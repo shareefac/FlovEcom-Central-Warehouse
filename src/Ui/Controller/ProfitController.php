@@ -138,7 +138,6 @@ final class ProfitController
             'd' => $d, 'links' => $links, 'chart' => $chart, 'line' => $line, 'wfChart' => $wfChart, 'hourChart' => $hourChart, 'waysChart' => $ways === [] ? null
                 : \CW\Ui\Charts::share($ways, Words::DASH['ways']), 'ways' => $ways, 'by' => $by, 'gifts' => $gifts, 'shopLinks' => $shopLinks,
             'shopName' => $store === null ? Words::DASH['all_shops'] : (string) ($names[$store] ?? ''), 'storeId' => $store, 'stores' => $stores, 'storeParam' => $sp,
-            'allShopsLink' => $at(self::PATH . '/dashboard', ['store' => $sc->param(null), 'period' => 'choose', 'from' => $from, 'to' => $to]),
             'period' => $period, 'periods' => \CW\Profit\OwnerDashboard::PERIODS, 'from' => $from, 'to' => $to, 'cut' => $cut, 'max' => $max, 'compare' => $compare,
             'today' => $today, 'asAt' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/London'))->format('H:i'),
             'firstName' => (string) (explode(' ', trim($me->displayName))[0] ?? ''),
@@ -244,10 +243,11 @@ final class ProfitController
             ->build($store, $from, $to, false, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m), $table, $by);
         $money = static fn (?int $p): ?string => $p === null ? null : ProfitViews::gbp($p);
         if ($table === 'shops') {
-            // Real profit: only with the expenses (as the page's column), of the rows the page reads (its shop, or all three)
+            // Real profit: only with the expenses (as the page's column), each shop's row (a shop not started: when it starts, as the page)
             $cols = [['shop', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ...($withExpenses ? [['real_profit', 'text']] : [])];
             $rows = array_map(static fn (array $r): array => [$r['name'], $r['f']['orders'], $money($r['f']['goods']), $money($r['f']['profit']), ProfitViews::pct($r['f']['margin_bp']),
-                ...($withExpenses ? [$r['real'] === null || !$r['real']['started'] || $r['real']['real'] === null ? '' : $money((int) $r['real']['real'])] : [])], $d['shops']);
+                ...($withExpenses ? [$r['real'] === null ? '' : (!$r['real']['started'] ? ($r['real']['from'] === null ? Words::DASH['no_start']
+                    : Words::say('DASH', 'not_started', Html::day((string) $r['real']['from']))) : ($r['real']['real'] === null ? '' : $money((int) $r['real']['real'])))] : [])], $d['shops']);
         } elseif ($table === 'products') {
             // the gift setting of the table: gifts left out unless gifts=1 (the page's tick)
             $cols = [['list', 'text'], ['name', 'text'], ['units', 'number'], ['sales_ex_vat', 'number'], ['cost', 'number'], ['profit', 'number'], ['margin_pct', 'text']];

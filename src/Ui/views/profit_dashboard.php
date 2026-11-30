@@ -213,14 +213,11 @@ $sumRows = static function (array $rows, string $k): int {
     <thead><tr><th scope="col"><?= $e($D['shop']) ?></th><th scope="col" class="num"><?= $e($D['orders']) ?></th><th scope="col" class="num"><?= $e($D['sales']) ?></th><th scope="col" class="num"><?= $e($D['profit_goods_col']) ?></th><th scope="col" class="num"><?= $e($D['margin']) ?></th><?php if ($d['withExpenses']): ?><th scope="col" class="num"><?= $e($D['real']) ?></th><?php endif; ?></tr></thead>
     <tbody>
 <?php foreach ($d['shops'] as $r): ?>
-      <tr><th scope="row" data-label="<?= $e($D['shop']) ?>"><a href="<?= $e($shopLinks[$r['id']]) ?>"><?= $e($r['name']) ?></a></th><td class="num" data-label="<?= $e($D['orders']) ?>"><?= $n($r['f']['orders']) ?></td><td class="num" data-label="<?= $e($D['sales']) ?>"><?= $e($pence($r['f']['goods'])) ?></td><td class="num" data-label="<?= $e($D['profit_goods_col']) ?>"><?= $e($pence($r['f']['profit'])) ?></td><td class="num" data-label="<?= $e($D['margin']) ?>"><?= $e($pctOf($r['f']['margin_bp'])) ?></td><?php if ($d['withExpenses']): ?><td class="num" data-label="<?= $e($D['real']) ?>"><?php if (!$r['read']): ?>-<?php elseif ($r['real'] === null || !$r['real']['started']): ?><?= $say('DASH', 'not_started', $r['real'] === null || $r['real']['from'] === null ? '-' : \CW\Ui\Html::day((string) $r['real']['from'])) ?><?php else: ?><?= $e($pence((int) $r['real']['real'])) ?><?php endif; ?></td><?php endif; ?></tr>
+      <tr><th scope="row" data-label="<?= $e($D['shop']) ?>"><a href="<?= $e($shopLinks[$r['id']]) ?>"><?= $e($r['name']) ?></a></th><td class="num" data-label="<?= $e($D['orders']) ?>"><?= $n($r['f']['orders']) ?></td><td class="num" data-label="<?= $e($D['sales']) ?>"><?= $e($pence($r['f']['goods'])) ?></td><td class="num" data-label="<?= $e($D['profit_goods_col']) ?>"><?= $e($pence($r['f']['profit'])) ?></td><td class="num" data-label="<?= $e($D['margin']) ?>"><?= $e($pctOf($r['f']['margin_bp'])) ?></td><?php if ($d['withExpenses']): ?><td class="num" data-label="<?= $e($D['real']) ?>"><?php if ($r['real'] === null || ($r['real']['started'] && $r['real']['real'] === null)): ?>-<?php elseif (!$r['real']['started']): ?><?php if ($r['real']['from'] === null): ?><?= $e($D['no_start']) ?><?php else: ?><?= $say('DASH', 'not_started', \CW\Ui\Html::day((string) $r['real']['from'])) ?><?php endif; ?><?php else: ?><?= $e($pence((int) $r['real']['real'])) ?><?php endif; ?></td><?php endif; ?></tr>
 <?php endforeach; ?>
     </tbody>
   </table>
   </div>
-<?php if ($d['withExpenses'] && $storeId !== null): ?>
-  <p class="muted"><a href="<?= $e($allShopsLink) ?>"><?= $e($D['real_each_shop']) ?></a></p>
-<?php endif; ?>
 </section>
 
 <section class="card dash-card dash-products" aria-labelledby="dash-products-h">

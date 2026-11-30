@@ -23175,8 +23175,9 @@ CsvWriter / XlsxWriter (safe cells, attachment with the sandbox policy), under p
 **OV16. The Codex review of stage B (30 Nov 2026):** (1) the Dashboard's reads are budgeted: a signed-in request at most 40 statements for one
 shop, 60 for All shops (the lead); Real profit reads each table ONCE for the shops together, each shop over its own days (ProfitViews::
 totalsMany, ExpenseViews' one expense, one regular cost and one card fee invoice read), its guard, shops and settings once per snapshot, the
-figures field for field those of before; a one-shop Dashboard reads that shop's rows only (the shops side by side show the trading figures
-of all three and the Real profit of the rows read, a link to All shops for every shop's); each download builds only what it exports; CW-1197's
+figures field for field those of before; the shops side by side show all three shops' Real profit on a one-shop page too (the lead, 30 Nov:
+the three rows read together cost no more statements than one; a shop not started "starts <day>"), the waterfall, tiles and checks the page's
+shop's row and day set only; each download builds only what it exports; CW-1197's
 evaluation at most once and its kept row consulted once per request (DE17). (2) A failed day check withholds the daily Real profit from every
 presentation (the line, the bars' tips, the day table and both day downloads, the chips, the days before); the trading figures and the
 waterfall stay. (3) The day check is exact: the shops of the rows only, each with exactly its counted days of the span; the waterfall adds up

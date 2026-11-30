@@ -102,6 +102,19 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
     public function testF5TheStatementBudgetOfASignedInOwnersDashboard(): void
     {
         $shops = self::shopsWithDays();
+        // card fees ON for Vape and Go's account (Vape and Go + Vape Big), as on production: their "still being spread" read is counted too
+        $gpFrom = (string) self::$db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'profit.gp_from_vpg_online'");
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('\"2026-11-01\"' AS JSON) WHERE setting_key = 'profit.gp_from_vpg_online'");
+        try {
+            $this->budget($shops);
+        } finally {
+            self::$db->exec("UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = 'profit.gp_from_vpg_online'", [$gpFrom]);
+        }
+    }
+
+    /** @param array<string, int> $shops */
+    private function budget(array $shops): void
+    {
         $owner = $this->ownerUser();
         $signedIn = $this->signIn($owner);
         $db = Db::connect(TestDb::config()->dbApp()->withDatabase(TestDb::name()));

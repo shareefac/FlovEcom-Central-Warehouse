@@ -282,9 +282,11 @@ final class OwnerDashboard
             $hasBefore = $page && $compare && $first !== null && $first <= $cf;
             $prev = $hasBefore ? $sum($cf, $ct) : null;
 
-            // real profit: Real profit's rows of the page's shop only (#5; All shops: the three), and the canonical day set (the day line, the
-            // chips, the days before); the shops side by side show the trading figures of all three and the Real profit of the rows read
-            $rows = $xv->realProfit($from, $to, $shop, $this->withExpenses, $mode);
+            // real profit: Real profit's rows of the three shops, read together (#5: one statement per table, as for one shop), for the shops side
+            // by side (the lead, 30 Nov: all three on a one-shop page too; the days download needs the page's shop only); the page's shop's
+            // rows (All shops: the three) for the waterfall, the tiles and the checks; and the canonical day set of the page's shop
+            $allRows = $xv->realProfit($from, $to, $what === 'days' ? $shop : null, $this->withExpenses, $mode);
+            $rows = $shop === null ? $allRows : array_values(array_filter($allRows, static fn (array $r): bool => (int) $r['shop_id'] === $shop));
             $days = $this->withExpenses && $what !== 'shops' ? $xv->realProfitDays($spanFrom, $spanTo, $shop, true, $mode) : [];
             if (self::$tamper !== null) {
                 $days = (self::$tamper)('days', $days);
@@ -322,11 +324,10 @@ final class OwnerDashboard
             $realPrev = $page && $compare && $this->withExpenses && $daysOk ? $realOn($cf, $ct) : null;
             $points = $this->points($byDay, $useDays, $from, $to, $prev !== null ? [$cf, $ct] : null);
             $names = array_column($shops, 'name', 'id');
-            $byId = array_column($rows, null, 'shop_id');
+            $byId = array_column($allRows, null, 'shop_id');
             $shopRows = [];
             foreach ($what === 'days' ? [] : $shopIds as $sid) {
-                $shopRows[] = ['id' => $sid, 'name' => (string) ($names[$sid] ?? $sid), 'f' => ProfitViews::figures($byShop[$sid] ?? []), 'real' => $byId[$sid] ?? null,
-                    'read' => isset($byId[$sid])];
+                $shopRows[] = ['id' => $sid, 'name' => (string) ($names[$sid] ?? $sid), 'f' => ProfitViews::figures($byShop[$sid] ?? []), 'real' => $byId[$sid] ?? null];
             }
             $out = ['from' => $from, 'to' => $to, 'cf' => $cf, 'ct' => $ct, 'compare' => $compare, 'hasBefore' => $hasBefore, 'first' => $first,
                 'cur' => $cur, 'prev' => $prev, 'realNow' => $realNow, 'realPrev' => $realPrev, 'rows' => $rows, 'wf' => $wf, 'daysOk' => $daysOk,
