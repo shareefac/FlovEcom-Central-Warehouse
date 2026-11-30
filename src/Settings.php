@@ -71,7 +71,7 @@ final class Settings
         'delivery.est_rate_min_parcels' => ['min' => 1, 'max' => 1000, 'required' => true],
         'delivery.est_rate_lookback_days' => ['min' => 7, 'max' => 90, 'required' => true],
         'delivery.est_unread' => ['pattern' => '/^((royal_mail|dpd):[a-z][a-z0-9_]{0,31}:[A-Za-z0-9-]{1,32}:20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$/D',
-            'pattern_says' => 'empty, or carrier:shop:the account whose prices are used:first day, like royal_mail:vapebig:0706703000:2026-12-01'],
+            'pattern_says' => 'empty, or four parts separated by colons: the carrier, the shop\'s code, the account number whose prices are used, the first day'],
         'delivery.est_unread_max_days' => ['min' => 1, 'max' => 120, 'required' => true],
         'delivery.est_alert_listed' => ['min' => 0, 'max' => 100000, 'required' => true],
         // Each shop's first real profit day (0079, EX39) is never before the first day CW holds that shop's sales: the floor is read from the

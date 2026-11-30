@@ -44,7 +44,7 @@ INSERT INTO app_setting (setting_key, value_type, value_json, provisional, decis
  ('delivery.est_bill_gap_days','int','10',0,'DE6','The bills of an account are a chain while each bill ends at most this many days after the one before; a bigger step is a missing week (its estimates stay, the alert names it)'),
  ('delivery.est_rate_min_parcels','int','10',0,'DE4','A price is worked out only from at least this many parcels (DPD per service on one bill; Royal Mail Special Delivery labels)'),
  ('delivery.est_rate_lookback_days','int','35',0,'DE4','How many days back the newest bill sample of a service is looked for'),
- ('delivery.est_unread','string','""',0,'DE7','A carrier account with no bills in CW whose parcels are estimated anyway: carrier:shop:the account whose prices are used:first day (Q3: royal_mail:vapebig:0706703000:2026-12-01); empty: none'),
+ ('delivery.est_unread','string','""',0,'DE7','A carrier account with no bills in CW whose parcels are estimated anyway: its carrier, its shop, the account whose prices are used and the first day, separated by colons (the go-live kit sets Vape Big''s Royal Mail from 1 Dec, the owner''s Q3); empty: none'),
  ('delivery.est_unread_max_days','int','120',0,'DE7','The unread account''s parcels: the estimate ends this many days after the label day'),
  ('delivery.est_alert_listed','int','25',0,'DE9','The health alert names the parcels "billed, not on its order" and "its bill was replaced or undone" above this many')
  ON DUPLICATE KEY UPDATE setting_key = setting_key;
