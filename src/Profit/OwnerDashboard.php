@@ -82,18 +82,23 @@ final class OwnerDashboard
         return [RegularCostMath::addDays($b, -($n - 1)), $b];
     }
 
+    /** The signed fields of a realProfit() row and of a day of the day set. */
+    public const FIELDS = ['goods', 'cost', 'delivery', 'delivery_cost', 'delivery_est', 'fees', 'gp', 'expenses', 'regular', 'real'];
+
     /**
      * The waterfall of Real profit's rows (the started shops summed): + goods, - cost, + delivery, - delivery_cost, - delivery_est (only while the
-     * estimate is on), - fees, - card fees, - expenses, - regular = real; `ok` is check (1): the signed steps add up to real.
+     * estimate is on), - fees, - card fees, - expenses, - regular = real; `ok` is check (1): the signed steps add up to real, for EACH started
+     * shop and for the shops together (the Codex review of stage B, #4: opposite errors in two shops never cancel).
      *
      * @param list<array<string, mixed>> $rows realProfit()'s rows
      * @return array{steps: list<array{key: string, amount: int}>, real: int, goods: int, ok: bool, est_on: bool, started: bool}
      */
     public static function waterfall(array $rows): array
     {
-        $sum = ['goods' => 0, 'cost' => 0, 'delivery' => 0, 'delivery_cost' => 0, 'delivery_est' => 0, 'fees' => 0, 'gp' => 0, 'expenses' => 0, 'regular' => 0, 'real' => 0];
+        $sum = array_fill_keys(self::FIELDS, 0);
         $estOn = false;
         $started = false;
+        $eachOk = true;
         foreach ($rows as $r) {
             if (!$r['started'] || $r['real'] === null) {
                 continue;
@@ -103,6 +108,9 @@ final class OwnerDashboard
             foreach ($sum as $k => $v) {
                 $sum[$k] = $v + (int) $r[$k];
             }
+            $own = (int) $r['goods'] - (int) $r['cost'] + (int) $r['delivery'] - (int) $r['delivery_cost'] - ((bool) $r['est_on'] ? (int) $r['delivery_est'] : 0)
+                - (int) $r['fees'] - (int) $r['gp'] - (int) $r['expenses'] - (int) $r['regular'];
+            $eachOk = $eachOk && $own === (int) $r['real'];
         }
         $steps = [['key' => 'goods', 'amount' => $sum['goods']], ['key' => 'cost', 'amount' => -$sum['cost']], ['key' => 'delivery', 'amount' => $sum['delivery']],
             ['key' => 'delivery_cost', 'amount' => -$sum['delivery_cost']]];
@@ -116,28 +124,66 @@ final class OwnerDashboard
         if (self::$tamper !== null) {
             $wf = (self::$tamper)('waterfall', $wf);
         }
-        $wf['ok'] = array_sum(array_map(static fn (array $s): int => (int) $s['amount'], $wf['steps'])) === (int) $wf['real'];
+        $wf['ok'] = $eachOk && array_sum(array_map(static fn (array $s): int => (int) $s['amount'], $wf['steps'])) === (int) $wf['real'];
         return $wf;
     }
 
     /**
-     * Check (2): the day set summed per field is the row per field, for every started shop. @param list<array<string, mixed>> $rows
+     * Check (2), exact (the Codex review of stage B, #4): the day set holds exactly the shops of the rows, each with exactly its counted calendar
+     * days of the span ($spanFrom..$spanTo, default the rows' days): from the later of the span's first day and the shop's first day (its row's
+     * `from`) to the span's last; none for a shop with no first day, or a first day after the span; never a shop the rows do not have. Every
+     * field of every day is a number, and for each started shop the days of the rows' days ($from..$to), summed per field, are the row.
+     * @param list<array<string, mixed>> $rows realProfit()'s rows
      * @param array<int, array<string, array<string, ?int>>> $days @return list<string> what differs ([] when it agrees)
      */
-    public static function daysAgree(array $rows, array $days, string $from, string $to): array
+    public static function daysAgree(array $rows, array $days, string $from, string $to, ?string $spanFrom = null, ?string $spanTo = null): array
     {
+        $spanFrom ??= $from;
+        $spanTo ??= $to;
         $out = [];
+        $byId = [];
         foreach ($rows as $r) {
-            if (!$r['started'] || $r['real'] === null) {
+            $byId[(int) $r['shop_id']] = $r;
+        }
+        foreach ($days as $sid => $list) {
+            if (!isset($byId[(int) $sid]) && $list !== []) {
+                $out[] = "shop {$sid}: days of a shop the rows do not have";
+            }
+        }
+        foreach ($byId as $sid => $r) {
+            $started = $r['started'] && $r['real'] !== null;
+            // the shop's first day: its row's `from` (a row without one: counted from the later of `counted_from` and the days' first)
+            $start = array_key_exists('from', $r) ? $r['from'] : ($r['counted_from'] ?? null);
+            $want = [];
+            if ($start !== null || $started) {
+                $first = is_string($start) && $start > $spanFrom ? $start : $spanFrom;
+                for ($d = $first; $d <= $spanTo; $d = RegularCostMath::addDays($d, 1)) {
+                    $want[] = $d;
+                }
+            }
+            $have = array_map('strval', array_keys($days[$sid] ?? []));
+            if ($have !== $want) {
+                $out[] = "shop {$sid}: the days are not its counted days" . ($want === [] ? ' (none)' : " {$want[0]}..{$spanTo}");
                 continue;
             }
-            foreach (['goods', 'cost', 'delivery', 'delivery_cost', 'delivery_est', 'fees', 'gp', 'expenses', 'regular', 'real'] as $f) {
+            foreach ($days[$sid] ?? [] as $d => $v) {
+                foreach (self::FIELDS as $f) {
+                    if (!is_int($v[$f] ?? null)) {
+                        $out[] = "shop {$sid} {$f}: day {$d} has no figure";
+                        continue 3;
+                    }
+                }
+            }
+            if (!$started) {
+                continue;
+            }
+            foreach (self::FIELDS as $f) {
                 $sum = 0;
-                foreach ($days[(int) $r['shop_id']] ?? [] as $d => $v) {
-                    $sum += $d >= $from && $d <= $to ? (int) $v[$f] : 0;
+                foreach ($days[$sid] ?? [] as $d => $v) {
+                    $sum += $d >= $from && $d <= $to ? $v[$f] : 0;
                 }
                 if ($sum !== (int) $r[$f]) {
-                    $out[] = "shop {$r['shop_id']} {$f}: days {$sum}, row {$r[$f]}";
+                    $out[] = "shop {$sid} {$f}: days {$sum}, row {$r[$f]}";
                 }
             }
         }
@@ -145,28 +191,37 @@ final class OwnerDashboard
     }
 
     /**
-     * Everything the page draws, from one snapshot. $shop null: all shops. $log: the request's log (the checks' failures).
+     * Everything the page draws, from one snapshot. $shop null: all shops. $log: the request's log (the checks' failures). $what: the page, or
+     * only what one download exports (the Codex review of stage B, #5): `days` (the day table: trading by day, the rows and the day set for
+     * the check), `shops` (the shops side by side) or `products` (the $by lists). $by: the products' list the page shows.
      *
      * @param \Closure(string): void $log
      * @return array<string, mixed>
      */
-    public function build(?int $shop, string $from, string $to, bool $compare, string $today, string $nowUtc, \Closure $log): array
+    public function build(?int $shop, string $from, string $to, bool $compare, string $today, string $nowUtc, \Closure $log, string $what = 'page', string $by = 'product'): array
     {
-        $sv = new ProfitViews($this->db, $this->estMode);
-        $xv = new ExpenseViews($this->db, $this->withExpenses ? $this->viewer : null);
-        return ProfitDays::snapshot($this->db, function () use ($sv, $xv, $shop, $from, $to, $compare, $today, $nowUtc, $log): array {
+        return ProfitDays::snapshot($this->db, function () use ($shop, $from, $to, $compare, $today, $nowUtc, $log, $what, $by): array {
+            // CW-1198 (#5): the estimate's mode read once for every read of the request (CW-1197's evaluation stays one per snapshot)
+            $mode = $this->estMode ?? DeliveryEstimates::mode($this->db);
+            $sv = new ProfitViews($this->db, $mode);
+            if ($what === 'products') {
+                return ['products' => RegularCostMath::days($from, $to) <= self::PRODUCT_MAX_DAYS ? [$by => $sv->topAndBottom($from, $to, $shop, $by)] : null];
+            }
+            $xv = new ExpenseViews($this->db, $this->withExpenses ? $this->viewer : null);
+            $page = $what === 'page';
             [$cf, $ct] = self::before($from, $to);
             $t = new \DateTimeImmutable($today);
-            $spanFrom = min($from, $cf, $t->modify('-30 days')->format('Y-m-d'), $t->format('Y-m-01'));
-            $spanTo = max($to, $today);
+            // the day set's span: the page's days, the days before and the chips' days (a download: its days only)
+            $spanFrom = $page ? min($from, $cf, $t->modify('-30 days')->format('Y-m-d'), $t->format('Y-m-01')) : $from;
+            $spanTo = $page ? max($to, $today) : $to;
             $shops = $xv->shops();
             $shopIds = array_map(static fn (array $s): int => (int) $s['id'], $shops);
             // the trading figures of "All shops" are every channel's, as Profit summary's (an id of 0 matches nothing: never an empty IN)
             $ids = $shop === null ? array_map(static fn (array $s): int => (int) $s['id'], $sv->stores()) : [$shop];
             $ids = $ids === [] ? [0] : $ids;
             $in = implode(', ', array_fill(0, count($ids), '?'));
-            // the shops side by side always show the three shops, whatever shop the page shows
-            $read = array_values(array_unique([...$ids, ...$shopIds]));
+            // the shops side by side (the page, its download) show the three shops, whatever shop the page shows
+            $read = $what === 'days' ? $ids : array_values(array_unique([...$ids, ...$shopIds]));
             $inRead = implode(', ', array_fill(0, count($read), '?'));
             // trading: the profit days per shop and day over the whole span (chart, chips, tiles, shops side by side)
             $byDay = [];
@@ -199,32 +254,39 @@ final class OwnerDashboard
                 return ProfitViews::figures($raw);
             };
             $cur = $sum($from, $to);
-            $cur['pending'] = array_sum($sv->pending($from, $to, $shop));
-            $first = $this->db->value("SELECT MIN(day) FROM profit_day WHERE channel_id IN ({$in})", $ids);
-            $hasBefore = $compare && $first !== null && (string) $first <= $cf;
+            $first = null;
+            if ($page) {
+                $cur['pending'] = array_sum($sv->pending($from, $to, $shop));
+                $first = $this->db->value("SELECT MIN(day) FROM profit_day WHERE channel_id IN ({$in})", $ids);
+            }
+            // the trading comparison: only when CW holds trading days from before (its own availability; the Codex review of stage B, #11)
+            $hasBefore = $page && $compare && $first !== null && (string) $first <= $cf;
             $prev = $hasBefore ? $sum($cf, $ct) : null;
 
-            // real profit: the rows (the waterfall, the tiles, the shops) and the canonical day set (the day line, the chips, the days before)
-            // Real profit's rows of every shop (the shops side by side), the page's shop among them
-            $allRows = $xv->realProfit($from, $to, null, $this->withExpenses, $this->estMode);
-            $rows = $shop === null ? $allRows : array_values(array_filter($allRows, static fn (array $r): bool => (int) $r['shop_id'] === $shop));
-            $days = $this->withExpenses ? $xv->realProfitDays($spanFrom, $spanTo, $shop, true, $this->estMode) : [];
+            // real profit: Real profit's rows of the page's shop only (#5; All shops: the three), and the canonical day set (the day line, the
+            // chips, the days before); the shops side by side show the trading figures of all three and the Real profit of the rows read
+            $rows = $xv->realProfit($from, $to, $shop, $this->withExpenses, $mode);
+            $days = $this->withExpenses && $what !== 'shops' ? $xv->realProfitDays($spanFrom, $spanTo, $shop, true, $mode) : [];
             if (self::$tamper !== null) {
                 $days = (self::$tamper)('days', $days);
             }
-            $wf = $this->withExpenses ? self::waterfall($rows) : null;
+            $wf = $this->withExpenses && $page ? self::waterfall($rows) : null;
             if ($wf !== null && $wf['started'] && !$wf['ok']) {
-                $log('dashboard: the waterfall check failed (its steps do not add up to real ' . $wf['real'] . ')');
+                $log('dashboard: the waterfall check failed (its steps do not add up to real ' . $wf['real'] . ', or a shop\'s steps do not add up to its own)');
             }
-            $differ = $this->withExpenses ? self::daysAgree($rows, $days, $from, $to) : [];
+            $differ = $this->withExpenses && $what !== 'shops' ? self::daysAgree($rows, $days, $from, $to, $spanFrom, $spanTo) : [];
             if ($differ !== []) {
                 $log('dashboard: the day set check failed: ' . implode('; ', array_slice($differ, 0, 5)));
             }
-            $realOn = static function (string $a, string $b) use ($days): ?array {
+            // a failed day check withholds the daily Real profit from EVERY presentation (the Codex review of stage B, #3: the line, the bars'
+            // tips, the day table and both day downloads, the chips, the days before); the trading figures and the waterfall stay
+            $daysOk = $differ === [];
+            $useDays = $this->withExpenses && $daysOk ? $days : [];
+            $realOn = static function (string $a, string $b) use ($useDays): ?array {
                 $real = 0;
                 $goods = 0;
                 $any = false;
-                foreach ($days as $ds) {
+                foreach ($useDays as $ds) {
                     foreach ($ds as $d => $v) {
                         if ($d >= $a && $d <= $b && $v['real'] !== null) {
                             $real += (int) $v['real'];
@@ -236,38 +298,33 @@ final class OwnerDashboard
                 return $any ? ['real' => $real, 'goods' => $goods] : null;
             };
             $realNow = $wf !== null && $wf['started'] ? ['real' => $wf['real'], 'goods' => $wf['goods']] : null;
-            $realPrev = $hasBefore && $this->withExpenses ? $realOn($cf, $ct) : null;
-
+            // the days before's Real profit: whenever the counted shop-days of those days hold one (#11: an expense-only day counts), whatever the
+            // trading comparison says
+            $realPrev = $page && $compare && $this->withExpenses && $daysOk ? $realOn($cf, $ct) : null;
+            $points = $this->points($byDay, $useDays, $from, $to, $prev !== null ? [$cf, $ct] : null);
+            $names = array_column($shops, 'name', 'id');
+            $byId = array_column($rows, null, 'shop_id');
+            $shopRows = [];
+            foreach ($what === 'days' ? [] : $shopIds as $sid) {
+                $shopRows[] = ['id' => $sid, 'name' => (string) ($names[$sid] ?? $sid), 'f' => ProfitViews::figures($byShop[$sid] ?? []), 'real' => $byId[$sid] ?? null,
+                    'read' => isset($byId[$sid])];
+            }
+            $out = ['from' => $from, 'to' => $to, 'cf' => $cf, 'ct' => $ct, 'compare' => $compare, 'hasBefore' => $hasBefore, 'first' => $first === null ? null : (string) $first,
+                'cur' => $cur, 'prev' => $prev, 'realNow' => $realNow, 'realPrev' => $realPrev, 'rows' => $rows, 'wf' => $wf, 'daysOk' => $daysOk,
+                'points' => $points, 'shops' => $shopRows, 'withExpenses' => $this->withExpenses];
+            if (!$page) {
+                return $out;
+            }
             $glance = [];
             foreach (['today' => [$today, $today], 'yesterday' => [$t->modify('-1 day')->format('Y-m-d'), $t->modify('-1 day')->format('Y-m-d')],
                 'last_7' => [$t->modify('-6 days')->format('Y-m-d'), $today], 'this_month' => [$t->format('Y-m-01'), $today]] as $k => [$a, $b]) {
                 $glance[] = ['key' => $k, 'from' => $a, 'to' => $b, 'sales' => $sum($a, $b)['goods'], 'real' => $this->withExpenses ? $realOn($a, $b) : null];
             }
-
-            $points = $this->points($byDay, $days, $from, $to, $prev !== null ? [$cf, $ct] : null);
-            $names = array_column($shops, 'name', 'id');
-            $shopRows = [];
-            foreach ($shopIds as $sid) {
-                $f = ProfitViews::figures($byShop[$sid] ?? []);
-                $r = null;
-                foreach ($allRows as $row) {
-                    $r = (int) $row['shop_id'] === $sid ? $row : $r;
-                }
-                $shopRows[] = ['id' => $sid, 'name' => (string) ($names[$sid] ?? $sid), 'f' => $f, 'real' => $r];
-            }
-            $daysN = RegularCostMath::days($from, $to);
-            $products = null;
-            if ($daysN <= self::PRODUCT_MAX_DAYS) {
-                $products = ['product' => $sv->topAndBottom($from, $to, $shop, 'product'), 'brand' => $sv->topAndBottom($from, $to, $shop, 'brand'),
-                    'supplier' => $sv->topAndBottom($from, $to, $shop, 'supplier')];
-            }
             $orders = $this->orderFacts($from, $to, $ids);
-            return [
-                'from' => $from, 'to' => $to, 'cf' => $cf, 'ct' => $ct, 'compare' => $compare, 'hasBefore' => $hasBefore, 'first' => $first === null ? null : (string) $first,
-                'cur' => $cur, 'prev' => $prev, 'realNow' => $realNow, 'realPrev' => $realPrev, 'rows' => $rows, 'wf' => $wf, 'daysOk' => $differ === [],
-                'glance' => $glance, 'points' => $points, 'shops' => $shopRows, 'products' => $products, 'today' => $this->todaySoFar($today, $nowUtc, $ids),
-                'orders' => $orders, 'partial' => $this->partial($from, $to, $ids), 'bills' => $this->seesBills ? $this->billsTo() : [],
-                'withExpenses' => $this->withExpenses,
+            return $out + [
+                'glance' => $glance, 'products' => RegularCostMath::days($from, $to) <= self::PRODUCT_MAX_DAYS ? [$by => $sv->topAndBottom($from, $to, $shop, $by)] : null,
+                'today' => $this->todaySoFar($today, $nowUtc, $ids), 'orders' => $orders, 'partial' => $this->partial($from, $to, $ids, $orders['resent']),
+                'bills' => $this->seesBills ? $this->billsTo() : [],
             ];
         });
     }
@@ -337,7 +394,7 @@ final class OwnerDashboard
 
     /**
      * Today so far against the same UK clock time a week ago (PLAN 4.3 W2): both sides from sale_order with ONE order definition (paid, not a
-     * re-send, units left: parent_ref IS NULL AND units > 0), cut at the same UK time of day; orders per UK hour.
+     * re-send, units left: parent_ref IS NULL AND units > 0), cut at the same UK time of day, the hours as the headline; orders per UK hour.
      *
      * @param list<int> $ids
      * @return array<string, mixed>
@@ -355,56 +412,71 @@ final class OwnerDashboard
             . "WHERE day IN (?, ?) AND paid_at IS NOT NULL AND parent_ref IS NULL AND units > 0 AND channel_id IN ({$in})", [$today, $last, ...$ids]) as $r) {
             $at = (new \DateTimeImmutable((string) $r['paid_at'], new \DateTimeZone('UTC')))->setTimezone($uk);
             $k = (string) $r['day'] === $today ? 'today' : 'last';
+            // last week cut at the same UK clock time as today, for the hours as for the headline (the Codex review of stage B, #14)
+            if ($k === 'last' && $at->format('H:i:s') > $cut) {
+                continue;
+            }
             $h = (int) $at->format('G');
             $side[$k]['hours'][$h]++;
             $side[$k]['hourSales'][$h] += (int) $r['goods'];
-            if ($k === 'today' || $at->format('H:i:s') <= $cut) {
-                $side[$k]['sales'] += (int) $r['goods'];
-                $side[$k]['cost'] += (int) $r['cost'];
-                $side[$k]['orders']++;
-            }
+            $side[$k]['sales'] += (int) $r['goods'];
+            $side[$k]['cost'] += (int) $r['cost'];
+            $side[$k]['orders']++;
         }
         return $side + ['cut' => $now->format('H:i'), 'hour' => (int) $now->format('G'), 'lastDay' => $last];
     }
 
     /**
-     * The orders' facts of the days (PLAN 4.3 W8-W10): by payment way (the order definition of the Orders tile), all paid orders that are not
-     * re-sends (refunds, discounts, re-sends, the ones with nothing left), the orders sold at a loss, and the discounts per day.
+     * The orders' facts of the days (PLAN 4.3 W8-W10), in ONE read (CW-1198, #5): by payment way (the order definition of the Orders tile: units
+     * left), all paid orders that are not re-sends (refunds, discounts, re-sends, the ones with nothing left), the orders sold at a loss, the
+     * discounts per day and the re-sent orders per day.
      *
      * @param list<int> $ids
-     * @return array<string, mixed>
+     * @return array{ways: array<string, int>, all: array<string, int>, discounts: array<string, array{inc: int, orders: int}>, resent: array<string, int>}
      */
     private function orderFacts(string $from, string $to, array $ids): array
     {
         $in = implode(', ', array_fill(0, count($ids), '?'));
-        $p = [$from, $to, ...$ids];
+        $keys = ['paid', 'nothing_left', 'refunded', 'goods_refund_inc', 'delivery_refund_inc', 'discount_inc', 'goods_inc', 'resends', 'resent_orders', 'resend_cost', 'at_loss'];
+        $all = array_fill_keys($keys, 0);
         $ways = [];
-        foreach ($this->db->all("SELECT gateway, COUNT(*) AS n FROM sale_order WHERE day BETWEEN ? AND ? AND paid_at IS NOT NULL AND parent_ref IS NULL AND units > 0 "
-            . "AND channel_id IN ({$in}) GROUP BY gateway ORDER BY n DESC, gateway", $p) as $r) {
-            $ways[(string) $r['gateway']] = (int) $r['n'];
-        }
-        $all = $this->db->one('SELECT COUNT(*) AS paid, COALESCE(SUM(units = 0), 0) AS nothing_left, COALESCE(SUM(line_refund_inc + order_refund_inc + delivery_refund_inc > 0), 0) AS refunded, '
-            . 'COALESCE(SUM(line_refund_inc + order_refund_inc), 0) AS goods_refund_inc, COALESCE(SUM(delivery_refund_inc), 0) AS delivery_refund_inc, '
-            . 'COALESCE(SUM(discount_inc), 0) AS discount_inc, COALESCE(SUM(goods_inc), 0) AS goods_inc, COALESCE(SUM(resends), 0) AS resends, '
-            . 'COALESCE(SUM(resends > 0), 0) AS resent_orders, COALESCE(SUM(resend_cost), 0) AS resend_cost, COALESCE(SUM(units > 0 AND margin_bp < 0), 0) AS at_loss '
-            . "FROM sale_order WHERE day BETWEEN ? AND ? AND paid_at IS NOT NULL AND parent_ref IS NULL AND channel_id IN ({$in})", $p) ?? [];
         $discounts = [];
-        foreach ($this->db->all("SELECT day, COALESCE(SUM(discount_inc), 0) AS d, COUNT(*) AS n, COALESCE(SUM(discount_inc > 0), 0) AS with_d FROM sale_order "
-            . "WHERE day BETWEEN ? AND ? AND paid_at IS NOT NULL AND parent_ref IS NULL AND channel_id IN ({$in}) GROUP BY day ORDER BY day", $p) as $r) {
-            $discounts[(string) $r['day']] = ['inc' => (int) $r['d'], 'orders' => (int) $r['with_d']];
+        $resent = [];
+        foreach ($this->db->all('SELECT day, gateway, COUNT(*) AS paid, SUM(units > 0) AS counted, SUM(units = 0) AS nothing_left, '
+            . 'SUM(line_refund_inc + order_refund_inc + delivery_refund_inc > 0) AS refunded, SUM(line_refund_inc + order_refund_inc) AS goods_refund_inc, '
+            . 'SUM(delivery_refund_inc) AS delivery_refund_inc, SUM(discount_inc) AS discount_inc, SUM(goods_inc) AS goods_inc, SUM(resends) AS resends, '
+            . 'SUM(resends > 0) AS resent_orders, SUM(resend_cost) AS resend_cost, SUM(units > 0 AND margin_bp < 0) AS at_loss, SUM(discount_inc > 0) AS with_d '
+            . "FROM sale_order WHERE day BETWEEN ? AND ? AND paid_at IS NOT NULL AND parent_ref IS NULL AND channel_id IN ({$in}) GROUP BY day, gateway", [$from, $to, ...$ids]) as $r) {
+            foreach ($keys as $k) {
+                $all[$k] += (int) $r[$k];
+            }
+            $g = (string) $r['gateway'];
+            if ((int) $r['counted'] > 0) {
+                $ways[$g] = ($ways[$g] ?? 0) + (int) $r['counted'];
+            }
+            $d = (string) $r['day'];
+            $discounts[$d] = ['inc' => ($discounts[$d]['inc'] ?? 0) + (int) $r['discount_inc'], 'orders' => ($discounts[$d]['orders'] ?? 0) + (int) $r['with_d']];
+            if ((int) $r['resent_orders'] > 0) {
+                $resent[$d] = ($resent[$d] ?? 0) + (int) $r['resent_orders'];
+            }
         }
-        return ['ways' => $ways, 'all' => array_map('intval', $all), 'discounts' => $discounts];
+        // the most used way first, then by name (as before: ORDER BY n DESC, gateway)
+        uksort($ways, static fn (string $a, string $b): int => [$ways[$b], $a] <=> [$ways[$a], $b]);
+        ksort($discounts);
+        return ['ways' => $ways, 'all' => $all, 'discounts' => $discounts, 'resent' => $resent];
     }
 
     /**
      * Sent in part and follow-ups per day (the owner's addition, PLAN 13): orders with a part parcel (sale_parcel.is_partial) and orders with two
-     * or more parcels, on the order's paid day; follow-up parcels (every live parcel of an order after its first, by label time) on their UK label
-     * day; re-sent orders on the paid day.
+     * or more parcels, on the order's paid day; follow-up parcels on their UK label day: every live labelled parcel of an order after its FIRST
+     * live labelled parcel, the first found over the order's whole history (the Codex review of stage B, #10: an order paid before the days
+     * still has its follow-ups in them); re-sent orders on the paid day ($resent: orderFacts()).
      *
      * @param list<int> $ids
+     * @param array<string, int> $resent day => re-sent orders
      * @return array{days: array<string, array{part: int, multi: int, follow: int, resent: int}>, total: array{part: int, multi: int, follow: int, resent: int}}
      */
-    private function partial(string $from, string $to, array $ids): array
+    private function partial(string $from, string $to, array $ids, array $resent): array
     {
         $in = implode(', ', array_fill(0, count($ids), '?'));
         $days = [];
@@ -413,24 +485,27 @@ final class OwnerDashboard
         $lo = (new \DateTimeImmutable($from . ' 00:00:00', $uk))->modify('-1 day')->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         $hi = (new \DateTimeImmutable($to . ' 23:59:59', $uk))->modify('+1 day')->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         $orders = [];
-        foreach ($this->db->all('SELECT p.channel_id, p.order_ref, p.label_at, p.is_partial, o.day FROM sale_parcel p JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref '
-            . "WHERE p.removed_at IS NULL AND p.channel_id IN ({$in}) AND o.parent_ref IS NULL AND ((o.day BETWEEN ? AND ?) OR (p.label_at BETWEEN ? AND ?)) "
-            . 'AND (p.is_partial = 1 OR EXISTS (SELECT 1 FROM sale_parcel q WHERE q.channel_id = p.channel_id AND q.order_ref = p.order_ref AND q.parcel_ref <> p.parcel_ref '
-            . 'AND q.removed_at IS NULL)) ORDER BY p.channel_id, p.order_ref, p.label_at', [...$ids, $from, $to, $lo, $hi]) as $r) {
+        // the orders paid on the days, and the orders with a parcel labelled around them (any paid day); then EVERY live parcel of those orders
+        // that is a part parcel or one of two or more
+        foreach ($this->db->all('SELECT p.channel_id, p.order_ref, p.parcel_ref, p.label_at, p.is_partial, o.day FROM ('
+            . "SELECT channel_id, order_ref FROM sale_order WHERE day BETWEEN ? AND ? AND parent_ref IS NULL AND channel_id IN ({$in}) "
+            . "UNION SELECT channel_id, order_ref FROM sale_parcel WHERE label_at BETWEEN ? AND ? AND removed_at IS NULL AND channel_id IN ({$in})) k "
+            . 'JOIN sale_order o ON o.channel_id = k.channel_id AND o.order_ref = k.order_ref AND o.parent_ref IS NULL '
+            . 'JOIN sale_parcel p ON p.channel_id = k.channel_id AND p.order_ref = k.order_ref AND p.removed_at IS NULL '
+            . 'WHERE p.is_partial = 1 OR EXISTS (SELECT 1 FROM sale_parcel q WHERE q.channel_id = p.channel_id AND q.order_ref = p.order_ref AND q.parcel_ref <> p.parcel_ref '
+            . 'AND q.removed_at IS NULL) ORDER BY p.channel_id, p.order_ref, p.label_at IS NULL, p.label_at, p.parcel_ref', [$from, $to, ...$ids, $lo, $hi, ...$ids]) as $r) {
             $orders[$r['channel_id'] . '|' . $r['order_ref']][] = $r;
         }
         foreach ($orders as $ps) {
             $day = (string) $ps[0]['day'];
-            $inDays = $day >= $from && $day <= $to;
-            if ($inDays) {
+            if ($day >= $from && $day <= $to) {
                 $days[$day] ??= $blank;
                 $days[$day]['part'] += array_filter($ps, static fn (array $p): bool => (int) $p['is_partial'] === 1) !== [] ? 1 : 0;
                 $days[$day]['multi'] += count($ps) >= 2 ? 1 : 0;
             }
-            foreach (array_slice($ps, 1) as $p) {
-                if ($p['label_at'] === null) {
-                    continue;
-                }
+            // the labelled parcels in label order (the query's): the first is never a follow-up, wherever its day
+            $labelled = array_values(array_filter($ps, static fn (array $p): bool => $p['label_at'] !== null));
+            foreach (array_slice($labelled, 1) as $p) {
                 $ld = (new \DateTimeImmutable((string) $p['label_at'], new \DateTimeZone('UTC')))->setTimezone($uk)->format('Y-m-d');
                 if ($ld >= $from && $ld <= $to) {
                     $days[$ld] ??= $blank;
@@ -438,10 +513,9 @@ final class OwnerDashboard
                 }
             }
         }
-        foreach ($this->db->all("SELECT day, COUNT(*) AS n FROM sale_order WHERE day BETWEEN ? AND ? AND paid_at IS NOT NULL AND parent_ref IS NULL AND resends > 0 "
-            . "AND channel_id IN ({$in}) GROUP BY day", [$from, $to, ...$ids]) as $r) {
-            $days[(string) $r['day']] ??= $blank;
-            $days[(string) $r['day']]['resent'] = (int) $r['n'];
+        foreach ($resent as $d => $n) {
+            $days[$d] ??= $blank;
+            $days[$d]['resent'] = $n;
         }
         ksort($days);
         $total = $blank;

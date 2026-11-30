@@ -9,6 +9,10 @@ declare(strict_types=1);
  *       READ ONLY: the switch (staff.owner_view), every live holder of the job ("holder <id> <active> <sessions>"), staff 1's and staff 2's jobs,
  *       each holder's live sessions with their code proof; the last line is "STATUS OK" only when there is at most one holder, it holds the job
  *       alone, staff 1 and 2 hold finance and not the job, and every live session of a holder has code_at and for_limited = 1.
+ *   php bin/owner_view.php --after-status --email=<address> [--staff=<id>,<id>] [--db=...]
+ *       READ ONLY, the go-live kit's `after` (the Codex review of stage B, #9): as --status, but strict: the switch ON, EXACTLY one live holder,
+ *       it is the account of <address>, switched on, holding the job ALONE, every live session of it with its code proof; the staff named
+ *       (default 1 and 2) hold finance and not the job. "STATUS OK" only then (the undo keeps --status: no holder is right there).
  *   php bin/owner_view.php --add --email=<address> --name=<name> [--shop=<code>] [--apply]
  *       the account with the job ALONE and its shop shown first (Staff\StaffAdmin::enrol, a server caller, while the switch is on). NO password
  *       anybody knows and NO secret is printed: the sign-up sheet this makes is thrown away; a People manager makes the sheet to hand over on
@@ -30,10 +34,14 @@ use CW\Staff\StaffRoles;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-exit(Cli::main('owner_view', ['status', 'add', 'end-all', 'email:', 'name:', 'shop:', 'reason:', 'apply'],
-    'usage: php bin/owner_view.php --status | --add --email=<address> --name=<name> [--shop=<code>] [--apply] | --end-all --reason=<why> [--apply]',
+exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email:', 'name:', 'shop:', 'staff:', 'reason:', 'apply'],
+    'usage: php bin/owner_view.php --status | --after-status --email=<address> [--staff=<id>,<id>] | --add --email=<address> --name=<name> [--shop=<code>] [--apply] '
+    . '| --end-all --reason=<why> [--apply]',
     static function (Cli $cli, array $opts): int {
-        $step = array_key_exists('status', $opts) ? 'status' : (array_key_exists('add', $opts) ? 'add' : (array_key_exists('end-all', $opts) ? 'end-all' : ''));
+        $step = '';
+        foreach (['status', 'after-status', 'add', 'end-all'] as $s) {
+            $step = $step === '' && array_key_exists($s, $opts) ? $s : $step;
+        }
         $apply = array_key_exists('apply', $opts);
         $limited = Permissions::LIMITED;
         $in = implode(', ', array_fill(0, count($limited), '?'));
@@ -41,22 +49,35 @@ exit(Cli::main('owner_view', ['status', 'add', 'end-all', 'email:', 'name:', 'sh
             . 'WHERE r2.staff_user_id = u.id AND r2.revoked_at IS NULL) AS roles FROM staff_user u WHERE EXISTS (SELECT 1 FROM staff_role r WHERE r.staff_user_id = u.id '
             . "AND r.revoked_at IS NULL AND r.role IN ({$in})) ORDER BY u.id", $limited);
         try {
-            if ($step === 'status') {
+            if ($step === 'status' || $step === 'after-status') {
+                $after = $step === 'after-status';
+                $email = strtolower(trim((string) ($opts['email'] ?? '')));
+                $staffIds = array_map('intval', array_filter(explode(',', (string) ($opts['staff'] ?? '1,2')), static fn (string $x): bool => ctype_digit(trim($x))));
+                if ($after && ($email === '' || $staffIds === [])) {
+                    throw new InvalidArgumentException('--after-status needs --email=<address> (and --staff=<id>,<id> when not 1 and 2)');
+                }
                 // plain lines (the kit greps them): no time stamp
                 $say = static function (string $line): void {
                     fwrite(STDOUT, $line . "\n");
                 };
-                $ok = true;
-                $say('switch ' . (RoleMap::switchOn($cli->db) ? 'on' : 'off'));
+                $on = RoleMap::switchOn($cli->db);
+                $say('switch ' . ($on ? 'on' : 'off'));
+                // after: the switch must be on (--status only says it)
+                $ok = !$after || $on;
                 $list = $holders();
                 foreach ($list as $h) {
                     $s = $cli->db->one('SELECT COUNT(*) AS n, COALESCE(SUM(code_at IS NULL OR for_limited = 0), 0) AS bad FROM staff_session WHERE staff_user_id = ? AND revoked = 0',
                         [(int) $h['id']]) ?? ['n' => 0, 'bad' => 0];
                     $say(sprintf('holder %d active=%d roles=%s live_sessions=%d without_proof=%d', (int) $h['id'], (int) $h['is_active'], (string) $h['roles'], (int) $s['n'], (int) $s['bad']));
                     $ok = $ok && (string) $h['roles'] === 'owner_view' && (int) $s['bad'] === 0;
+                    // after: the one holder is the intended account and is switched on
+                    $ok = $ok && (!$after || ((int) $h['is_active'] === 1 && strtolower((string) $h['email']) === $email));
                 }
-                $ok = $ok && count($list) <= 1;
-                foreach ([1, 2] as $staff) {
+                $ok = $ok && ($after ? count($list) === 1 : count($list) <= 1);
+                if ($after) {
+                    $say('holders ' . count($list) . ' (exactly 1 must be)');
+                }
+                foreach ($after ? $staffIds : [1, 2] as $staff) {
                     $roles = StaffRoles::of($cli->db, $staff);
                     $say(sprintf('staff %d roles=%s', $staff, implode(',', $roles)));
                     $ok = $ok && in_array('finance', $roles, true) && !Permissions::hasLimited($roles);
@@ -103,7 +124,7 @@ exit(Cli::main('owner_view', ['status', 'add', 'end-all', 'email:', 'name:', 'sh
                 $cli->log("live holders now: {$left}");
                 return $apply && $left > 0 ? Cli::PROBLEM : Cli::OK;
             }
-            throw new InvalidArgumentException('say --status, --add or --end-all');
+            throw new InvalidArgumentException('say --status, --after-status, --add or --end-all');
         } catch (CwException $e) {
             fwrite(STDERR, "owner_view: {$e->getMessage()}\n");
             return Cli::PROBLEM;

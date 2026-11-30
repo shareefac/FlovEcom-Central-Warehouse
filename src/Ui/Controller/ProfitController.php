@@ -63,8 +63,9 @@ final class ProfitController
         $compare = $req->param('cmp') === null || $req->param('compare') === '1';
         $me = $ctx->me();
         $withExpenses = $me->can(ExpensesController::PERM_VIEW);
+        $by = in_array($req->param('by'), ['product', 'brand', 'supplier'], true) ? (string) $req->param('by') : 'product';
         $d = (new \CW\Profit\OwnerDashboard($ctx->db, $ctx->caller(), $withExpenses, $me->can(DeliveryBillsController::PERM_VIEW)))
-            ->build($store, $from, $to, $compare, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m));
+            ->build($store, $from, $to, $compare, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m), 'page', $by);
         $sc = $ctx->storeChoice();
         $sp = $sc->param($store);
         $days = ['period' => 'choose', 'from' => $from, 'to' => $to];
@@ -126,22 +127,24 @@ final class ProfitController
         foreach ($d['orders']['ways'] as $code => $n) {
             $ways[] = ['label' => self::gateway((string) $code), 'value' => $n];
         }
-        $by = in_array($req->param('by'), ['product', 'brand', 'supplier'], true) ? (string) $req->param('by') : 'product';
         $gifts = $req->param('gifts') !== '1';
         $names = array_column($stores, 'name', 'id');
+        // a shop row opens that shop for this page only: no pick (only "Keep this shop" keeps one; the Codex review of stage B, #13)
         $shopLinks = [];
         foreach ($d['shops'] as $row) {
-            $shopLinks[$row['id']] = $at(self::PATH . '/dashboard', ['store' => $sc->param($row['id']), 'pick' => $sc->pick($row['id']), 'period' => 'choose', 'from' => $from, 'to' => $to]);
+            $shopLinks[$row['id']] = $at(self::PATH . '/dashboard', ['store' => $sc->param($row['id']), 'period' => 'choose', 'from' => $from, 'to' => $to]);
         }
         return $ctx->page('profit_dashboard', [
             'd' => $d, 'links' => $links, 'chart' => $chart, 'line' => $line, 'wfChart' => $wfChart, 'hourChart' => $hourChart, 'waysChart' => $ways === [] ? null
                 : \CW\Ui\Charts::share($ways, Words::DASH['ways']), 'ways' => $ways, 'by' => $by, 'gifts' => $gifts, 'shopLinks' => $shopLinks,
             'shopName' => $store === null ? Words::DASH['all_shops'] : (string) ($names[$store] ?? ''), 'storeId' => $store, 'stores' => $stores, 'storeParam' => $sp,
+            'allShopsLink' => $at(self::PATH . '/dashboard', ['store' => $sc->param(null), 'period' => 'choose', 'from' => $from, 'to' => $to]),
             'period' => $period, 'periods' => \CW\Profit\OwnerDashboard::PERIODS, 'from' => $from, 'to' => $to, 'cut' => $cut, 'max' => $max, 'compare' => $compare,
             'today' => $today, 'asAt' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/London'))->format('H:i'),
             'firstName' => (string) (explode(' ', trim($me->displayName))[0] ?? ''),
+            // a download is the table as shown: its shop, days, list and gift setting (the Codex review of stage B, #12)
             'download' => static fn (string $table, string $fmt): string => $at(self::PATH . '/dashboard.' . $fmt, ['table' => $table, 'period' => 'choose', 'from' => $from, 'to' => $to,
-                'store' => $sp, 'by' => $table === 'products' ? $by : null]),
+                'store' => $sp, 'by' => $table === 'products' ? $by : null, 'gifts' => $table === 'products' && !$gifts ? '1' : null]),
         ], 200, ['title' => Words::MENU['profit_dashboard']]);
     }
 
@@ -162,16 +165,18 @@ final class ProfitController
         [$store] = self::store($ctx, $views->stores());
         [, $from, $to] = self::period($ctx);
         $by = in_array($ctx->req->param('by'), ProfitViews::GROUPS, true) ? (string) $ctx->req->param('by') : 'day';
-        $rows = $views->periods($from, $to, $store, $by);
+        // the rows and whether the estimate is in them from ONE moment; with it on, its column is in the file as on the page (the Codex review of
+        // stage B, #12: the delivery after cost is then reconciled in the file too)
+        [$rows, $estOn] = ProfitDays::snapshot($ctx->db, static fn (): array => [$views->periods($from, $to, $store, $by), $views->estOn()]);
         $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['units', 'number'], ['goods_sold_ex_vat', 'number'], ['buying_cost', 'number'], ['profit', 'number'],
-            ['margin_pct', 'text'], ['delivery_charged_ex_vat', 'number'], ['delivery_cost', 'number'], ['charges_not_on_an_order', 'number'], ['delivery_after_cost', 'number'],
-            ['units_no_price', 'number']];
+            ['margin_pct', 'text'], ['delivery_charged_ex_vat', 'number'], ['delivery_cost', 'number'], ['charges_not_on_an_order', 'number'],
+            ...($estOn ? [['delivery_not_billed_estimated', 'number']] : []), ['delivery_after_cost', 'number'], ['units_no_price', 'number']];
         $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
         foreach ($rows as $r) {
             $f = $r['f'];
             $out->add([$r['from'], $r['to'], $f['orders'], $f['units'], ProfitViews::gbp($f['goods']), ProfitViews::gbp($f['cost']), ProfitViews::gbp($f['profit']),
                 ProfitViews::pct($f['margin_bp']), ProfitViews::gbp($f['delivery']), ProfitViews::gbp($f['delivery_cost']), ProfitViews::gbp($f['delivery_other']),
-                ProfitViews::gbp($f['delivery_result']), $f['no_cost'] + $f['pending']]);
+                ...($estOn ? [ProfitViews::gbp($f['delivery_est'])] : []), ProfitViews::gbp($f['delivery_result']), $f['no_cost'] + $f['pending']]);
         }
         return self::file($out, $fmt, 'profit-by-' . $by . '-' . $from . '-' . $to);
     }
@@ -233,26 +238,32 @@ final class ProfitController
         $me = $ctx->me();
         $withExpenses = $me->can(ExpensesController::PERM_VIEW);
         $table = in_array($req->param('table'), ['days', 'shops', 'products'], true) ? (string) $req->param('table') : 'days';
+        $by = in_array($req->param('by'), ['product', 'brand', 'supplier'], true) ? (string) $req->param('by') : 'product';
+        // only what the file exports is built (the Codex review of stage B, #5), with the page's own columns and filters (#12)
         $d = (new \CW\Profit\OwnerDashboard($ctx->db, $ctx->caller(), $withExpenses, false))
-            ->build($store, $from, $to, false, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m));
+            ->build($store, $from, $to, false, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m), $table, $by);
         $money = static fn (?int $p): ?string => $p === null ? null : ProfitViews::gbp($p);
         if ($table === 'shops') {
-            $cols = [['shop', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ['real_profit', 'text']];
+            // Real profit: only with the expenses (as the page's column), of the rows the page reads (its shop, or all three)
+            $cols = [['shop', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ...($withExpenses ? [['real_profit', 'text']] : [])];
             $rows = array_map(static fn (array $r): array => [$r['name'], $r['f']['orders'], $money($r['f']['goods']), $money($r['f']['profit']), ProfitViews::pct($r['f']['margin_bp']),
-                $r['real'] === null || !$r['real']['started'] || $r['real']['real'] === null ? '' : $money((int) $r['real']['real'])], $d['shops']);
+                ...($withExpenses ? [$r['real'] === null || !$r['real']['started'] || $r['real']['real'] === null ? '' : $money((int) $r['real']['real'])] : [])], $d['shops']);
         } elseif ($table === 'products') {
-            $by = in_array($req->param('by'), ['product', 'brand', 'supplier'], true) ? (string) $req->param('by') : 'product';
+            // the gift setting of the table: gifts left out unless gifts=1 (the page's tick)
             $cols = [['list', 'text'], ['name', 'text'], ['units', 'number'], ['sales_ex_vat', 'number'], ['cost', 'number'], ['profit', 'number'], ['margin_pct', 'text']];
             $rows = [];
-            foreach (['top', 'losses'] as $list) {
-                foreach ($d['products'][$by][$list] ?? [] as $r) {
+            $lists = ['top' => 'top', 'losses' => $req->param('gifts') === '1' ? 'losses' : 'losses_no_gifts'];
+            foreach ($lists as $list => $key) {
+                foreach ($d['products'][$by][$key] ?? [] as $r) {
                     $rows[] = [$list, $r['label'], $r['f']['units'], $money($r['f']['goods']), $money($r['f']['cost']), $money($r['f']['profit']), ProfitViews::pct($r['f']['margin_bp'])];
                 }
             }
         } else {
-            $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ['real_profit', 'text']];
+            // the daily Real profit only while the day check holds (#3) and with the expenses (the page's column)
+            $real = $withExpenses && $d['daysOk'];
+            $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ...($real ? [['real_profit', 'text']] : [])];
             $rows = array_map(static fn (array $p): array => [$p['from'], $p['to'], $p['orders'], $money($p['sales']), $money($p['profit']), ProfitViews::pct($p['margin_bp']),
-                $p['real'] === null ? '' : $money($p['real'])], $d['points']['list']);
+                ...($real ? [$p['real'] === null ? '' : $money($p['real'])] : [])], $d['points']['list']);
         }
         $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
         foreach ($rows as $r) {

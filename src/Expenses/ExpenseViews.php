@@ -33,12 +33,38 @@ final class ExpenseViews
     {
     }
 
-    /** @return list<array{id: int, code: string, name: string}> the three shops in their order (their ids) */
+    /** @var array{0: ?int, 1: list<array{id: int, code: string, name: string}>}|null CW-1198 (#5): the shops read in this snapshot (its serial, the list) */
+    private ?array $shopsRead = null;
+    /** @var array{0: int, 1: Settings}|null CW-1198 (#5): the settings read in this snapshot (its serial, them) */
+    private ?array $settingsRead = null;
+    /** CW-1198 (#5): the snapshot (its serial) in which the viewer was found to see the expenses */
+    private ?int $guardedIn = null;
+
+    /** @return list<array{id: int, code: string, name: string}> the three shops in their order (their ids); read once per snapshot (CW-1198, #5) */
     public function shops(): array
     {
-        return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name']],
+        $serial = ProfitDays::serial($this->db);
+        if ($serial !== null && $this->shopsRead !== null && $this->shopsRead[0] === $serial) {
+            return $this->shopsRead[1];
+        }
+        $list = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name']],
             $this->db->all('SELECT id, code, name FROM channel WHERE code IN (' . implode(', ', array_fill(0, count(self::SHOP_CODES), '?')) . ') ORDER BY id',
                 self::SHOP_CODES));
+        $this->shopsRead = [$serial, $list];
+        return $list;
+    }
+
+    /** The settings, read once per snapshot (CW-1198, #5: Real profit's reads of every shop's first day are one read); outside one, read each time. */
+    private function settings(): Settings
+    {
+        $serial = ProfitDays::serial($this->db);
+        if ($serial === null) {
+            return new Settings($this->db);
+        }
+        if ($this->settingsRead === null || $this->settingsRead[0] !== $serial) {
+            $this->settingsRead = [$serial, new Settings($this->db)];
+        }
+        return $this->settingsRead[1];
     }
 
     /** Whether channel $id is one of the three shops (the services take no other: the final review of 70ab3d2, astra MEDIUM; EX44). */
@@ -50,17 +76,26 @@ final class ExpenseViews
     /** The first day shop $code's real profit counts (its setting; null: none set, so never started). */
     public function realFrom(string $code): ?string
     {
-        $s = new Settings($this->db);
+        $s = $this->settings();
         $v = $s->has(self::REAL_FROM . $code) ? $s->get(self::REAL_FROM . $code) : null;
         return is_string($v) && RegularCostMath::isDay($v) ? $v : null;
     }
 
-    /** 403 unless the viewer (when given) sees the expenses; call inside the read's snapshot. */
+    /**
+     * 403 unless the viewer (when given) sees the expenses; call inside the read's snapshot. Read once per snapshot (CW-1198, #5): the reads of
+     * one snapshot are one moment, so the viewer's jobs found there hold for every read of it; a new snapshot reads them again.
+     */
     private function guard(): void
     {
-        if ($this->viewer !== null) {
-            ExpenseAccess::mayView($this->db, $this->viewer);
+        if ($this->viewer === null) {
+            return;
         }
+        $serial = ProfitDays::serial($this->db);
+        if ($serial !== null && $this->guardedIn === $serial) {
+            return;
+        }
+        ExpenseAccess::mayView($this->db, $this->viewer);
+        $this->guardedIn = $serial;
     }
 
     /**
@@ -92,18 +127,31 @@ final class ExpenseViews
     public function regularLines(string $from, string $to, ?int $shop): array
     {
         $this->guard();
+        return array_map(static fn (array $l): array => $l + ['share' => RegularCostMath::share($l['every'], $l['cost'], $l['from'], $l['until'], $from, $to)],
+            $this->regularRows($from, $to, $shop === null ? null : [$shop]));
+    }
+
+    /**
+     * The regular cost lines (not deleted) that run on at least one of the days $from..$to, of the shops $shops (null: every shop), without
+     * their share. Call after guard().
+     *
+     * @param list<int>|null $shops
+     * @return list<array{id: int, name: string, shop_id: int, shop: string, group: string, every: string, amount: int, vat_rate: int, vat: int, cost: int, from: string, until: ?string}>
+     */
+    private function regularRows(string $from, string $to, ?array $shops): array
+    {
         $out = [];
+        $in = $shops === null ? '' : ' AND r.channel_id IN (' . implode(', ', array_fill(0, max(1, count($shops)), '?')) . ')';
         foreach ($this->db->all('SELECT r.id, r.name, r.channel_id, c.name AS shop, t.name AS grp, r.every, r.amount_pence, r.vat_rate_bp, r.from_day, r.until_day '
             . 'FROM regular_cost r '
             . 'JOIN channel c ON c.id = r.channel_id JOIN expense_type t ON t.id = r.type_id WHERE r.deleted_at IS NULL AND r.from_day <= ? '
-            . 'AND (r.until_day IS NULL OR r.until_day >= ?)' . ($shop === null ? '' : ' AND r.channel_id = ?') . ' ORDER BY r.channel_id, t.sort_order, r.name, r.id',
-            [$to, $from, ...($shop === null ? [] : [$shop])]) as $r) {
+            . 'AND (r.until_day IS NULL OR r.until_day >= ?)' . $in . ' ORDER BY r.channel_id, t.sort_order, r.name, r.id',
+            [$to, $from, ...($shops === null ? [] : ($shops === [] ? [0] : $shops))]) as $r) {
             $until = $r['until_day'] === null ? null : (string) $r['until_day'];
             [$vat, $cost] = self::vatAndCost((int) $r['amount_pence'], (int) $r['vat_rate_bp']);
             $out[] = ['id' => (int) $r['id'], 'name' => (string) $r['name'], 'shop_id' => (int) $r['channel_id'], 'shop' => (string) $r['shop'], 'group' => (string) $r['grp'],
                 'every' => (string) $r['every'], 'amount' => (int) $r['amount_pence'], 'vat_rate' => (int) $r['vat_rate_bp'], 'vat' => $vat, 'cost' => $cost,
-                'from' => (string) $r['from_day'], 'until' => $until,
-                'share' => RegularCostMath::share((string) $r['every'], $cost, (string) $r['from_day'], $until, $from, $to)];
+                'from' => (string) $r['from_day'], 'until' => $until];
         }
         return $out;
     }
@@ -383,7 +431,11 @@ final class ExpenseViews
                     $gp[$ch] ??= ['account' => (string) $acct, 'from' => max((string) $c['from'], (string) ($c['shop_from'][$ch] ?? $c['from']))];
                 }
             }
+            // CW-1198 (the Codex review of stage B, #5): every read below is ONE statement for the shops together, each shop over its own days (the
+            // profit days, the units waiting for their cost, the card fees' invoices still being spread, the expenses, the regular costs), never
+            // one per shop; the figures are those of before, field for field
             $out = [];
+            $ranges = [];
             foreach ($this->shops() as $s) {
                 if ($shop !== null && $s['id'] !== $shop) {
                     continue;
@@ -394,16 +446,44 @@ final class ExpenseViews
                     'counted_from' => $start !== null && $start > $from && $start <= $to ? $start : null, 'goods' => null, 'cost' => null, 'delivery' => null,
                     'delivery_cost' => null, 'delivery_est' => null, 'est_on' => false, 'fees' => null, 'fees_other' => null, 'fees_from' => null, 'expenses' => null, 'expenses_count' => 0, 'regular' => null, 'real' => null, 'incomplete' => false,
                     'no_cost' => 0, 'own' => null, 'gp' => null, 'gp_est' => 0, 'gp_other' => 0, 'gp_on' => false, 'gp_due' => false, 'gp_from' => null];
+                if ($row['started']) {
+                    $ranges[$s['id']] = [$a, $to];
+                }
+                $out[] = $row;
+            }
+            if ($ranges === []) {
+                return $out;
+            }
+            $totals = $views->totalsMany($ranges);
+            $due = self::gpDueMany($this->db, array_intersect_key(array_map(static fn (array $g): string => $g['account'], $gp), $ranges), $ranges);
+            $exp = [];
+            $reg = [];
+            if ($withExpenses) {
+                [$where, $p] = ProfitViews::ranges($ranges, 'invoice_date');
+                foreach ($this->db->all("SELECT channel_id, SUM(net_pence) AS net, COUNT(*) AS n FROM expense WHERE deleted_at IS NULL AND ({$where}) GROUP BY channel_id", $p) as $r) {
+                    $exp[(int) $r['channel_id']] = ['net' => (int) $r['net'], 'count' => (int) $r['n']];
+                }
+                // each line's share of its shop's own days (a line running on none of them has none, as regularBy() of those days)
+                foreach ($this->regularRows(min(array_column($ranges, 0)), $to, array_keys($ranges)) as $l) {
+                    [$a] = $ranges[$l['shop_id']];
+                    if ($l['from'] <= $to && ($l['until'] === null || $l['until'] >= $a)) {
+                        $reg[$l['shop_id']] = ($reg[$l['shop_id']] ?? 0) + RegularCostMath::share($l['every'], $l['cost'], $l['from'], $l['until'], $a, $to);
+                    }
+                }
+            }
+            $set = $this->settings();
+            foreach ($out as $i => $row) {
                 if (!$row['started']) {
-                    $out[] = $row;
                     continue;
                 }
-                $f = $views->totals($a, $to, $s['id']);
+                $sid = $row['shop_id'];
+                [$a] = $ranges[$sid];
+                $f = $totals[$sid];
                 $deliveryCost = (int) $f['delivery_cost'] + (int) $f['delivery_other'];
                 // PayPal's fees (0080, docs/decisions.md PPF17): what the profit days hold of them on these days, as every other line (the same
                 // figures the order pages and the rebuild hold, so a month plus the next is the two months: fix round 1); the shop's first fee
                 // day only says whether its fees are read (fees_from: the note) and the "not on an order" part is its own line under them
-                $feesFrom = \CW\Profit\PaypalFees::feesFrom($this->db, $s['code']);
+                $feesFrom = \CW\Profit\PaypalFees::feesFromJson($set->raw(\CW\Profit\PaypalFees::FROM . $row['code']));
                 $fees = (int) $f['fee_cost'] + (int) $f['fee_other'];
                 // CW-1197 (DE10): the delivery not billed yet (estimated), its own line under the carriers' bills (which stay what the bills say), taken
                 // off the real profit; 0 and not drawn unless the estimate is on
@@ -419,14 +499,14 @@ final class ExpenseViews
                     // Global Payments' card fees (0084, docs/decisions.md GPF11): what the profit days hold of them on these days (the estimate, or a
                     // month's invoice spread); "estimated" while any part of them is, or an invoice of these days is still being spread
                     'gp' => (int) $f['gp'], 'gp_est' => (int) $f['gp_fee_est'], 'gp_other' => (int) $f['gp_other'],
-                    'gp_on' => isset($gp[$s['id']]) && $gp[$s['id']]['from'] <= $to, 'gp_from' => $gp[$s['id']]['from'] ?? null, 'gp_due' => isset($gp[$s['id']]) && self::gpDue($this->db, $gp[$s['id']]['account'], $a, $to)] + $row;
+                    'gp_on' => isset($gp[$sid]) && $gp[$sid]['from'] <= $to, 'gp_from' => $gp[$sid]['from'] ?? null, 'gp_due' => $due[$sid] ?? false] + $row;
                 if ($withExpenses) {
-                    $e = $this->expensesBy($a, $to, $s['id'])[$s['id']] ?? ['net' => 0, 'count' => 0];
-                    $reg = $this->regularBy($a, $to, $s['id'])[$s['id']] ?? 0;
-                    $row = ['expenses' => $e['net'], 'expenses_count' => $e['count'], 'regular' => $reg,
-                        'real' => $row['goods'] - $row['cost'] + $row['delivery'] - $deliveryCost - $deliveryEst - $row['fees'] - $row['gp'] - $e['net'] - $reg] + $row;
+                    $e = $exp[$sid] ?? ['net' => 0, 'count' => 0];
+                    $r = $reg[$sid] ?? 0;
+                    $row = ['expenses' => $e['net'], 'expenses_count' => $e['count'], 'regular' => $r,
+                        'real' => $row['goods'] - $row['cost'] + $row['delivery'] - $deliveryCost - $deliveryEst - $row['fees'] - $row['gp'] - $e['net'] - $r] + $row;
                 }
-                $out[] = $row;
+                $out[$i] = $row;
             }
             return $out;
         });
@@ -517,14 +597,37 @@ final class ExpenseViews
     }
 
     /**
-     * Whether an invoice of the account for a month touching $from..$to is still being spread, or such a month is queued to be spread again (a
-     * card order of it changed: the final review of 7332729, F6): its days are "estimated" until it is done (GPF11).
+     * Per shop in ONE statement (CW-1198, #5; before: one shop at a time): shop id => whether an invoice of its account for a month touching its own
+     * days is still being spread, or such a month is queued to be spread again (the final review of 7332729, F6): its days are "estimated" until
+     * it is done (GPF11).
+     *
+     * @param array<int, string> $accounts shop id => its Global Payments account (only the shops whose account is switched on)
+     * @param array<int, array{0: string, 1: string}> $ranges shop id => [from, to]
+     * @return array<int, bool>
      */
-    private static function gpDue(Db $db, string $acct, string $from, string $to): bool
+    private static function gpDueMany(Db $db, array $accounts, array $ranges): array
     {
-        $m = [$acct, substr($from, 0, 7), substr($to, 0, 7)];
-        return $db->value("SELECT 1 FROM gp_invoice WHERE account = ? AND month BETWEEN ? AND ? AND deleted_at IS NULL AND spread_state = 'due' LIMIT 1", $m) !== null
-            || $db->value('SELECT 1 FROM gp_due WHERE account = ? AND month BETWEEN ? AND ? LIMIT 1', $m) !== null;
+        if ($accounts === []) {
+            return [];
+        }
+        $accts = array_values(array_unique($accounts));
+        $in = implode(', ', array_fill(0, count($accts), '?'));
+        $lo = substr(min(array_map(static fn (int $sid): string => $ranges[$sid][0], array_keys($accounts))), 0, 7);
+        $hi = substr(max(array_map(static fn (int $sid): string => $ranges[$sid][1], array_keys($accounts))), 0, 7);
+        $months = [];
+        foreach ($db->all("SELECT account, month FROM gp_invoice WHERE account IN ({$in}) AND month BETWEEN ? AND ? AND deleted_at IS NULL AND spread_state = 'due' "
+            . "UNION SELECT account, month FROM gp_due WHERE account IN ({$in}) AND month BETWEEN ? AND ?", [...$accts, $lo, $hi, ...$accts, $lo, $hi]) as $r) {
+            $months[(string) $r['account']][] = (string) $r['month'];
+        }
+        $out = [];
+        foreach ($accounts as $sid => $acct) {
+            [$a, $b] = $ranges[$sid];
+            $out[$sid] = false;
+            foreach ($months[$acct] ?? [] as $m) {
+                $out[$sid] = $out[$sid] || ($m >= substr($a, 0, 7) && $m <= substr($b, 0, 7));
+            }
+        }
+        return $out;
     }
 
     /** @return array{0: string, 1: string} the first and last day of a month YYYY-MM */

@@ -413,6 +413,13 @@ final class Settings
         return self::decode((string) $row['value_type'], (string) $row['value_json']);
     }
 
+    /** The stored JSON of a setting as it is (CAST(value_json AS CHAR)); null when there is no such setting (CW-1198: PaypalFees::feesFromJson). */
+    public function raw(string $key): ?string
+    {
+        $row = $this->rows()[$key] ?? null;
+        return $row === null ? null : (string) $row['value_json'];
+    }
+
     /** Whether the setting exists (a later task's key on an older schema does not). */
     public function has(string $key): bool
     {

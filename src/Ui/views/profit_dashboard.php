@@ -40,6 +40,8 @@ $tiles = [
         'cmp' => $prev === null ? null : $change($c['units'], $prev['units']), 'was' => $prev === null ? null : number_format($prev['units']), 'href' => $links['products']],
 ];
 $wf = $d['wf'];
+// the daily Real profit (the day table's column): with the expenses and while the day check holds (the Codex review of stage B, #3)
+$dayReal = $d['withExpenses'] && $d['daysOk'];
 $tod = $d['today'];
 $weekday = (new \DateTimeImmutable($tod['lastDay']))->format('l');
 $loss = $d['orders']['all'];
@@ -104,7 +106,7 @@ $sumRows = static function (array $rows, string $k): int {
 
 <section class="hm-tiles dash-glance" aria-label="<?= $e($D['glance']) ?>">
 <?php foreach ($d['glance'] as $g): ?>
-  <a class="hm-tile<?php if ($g['from'] === $from && $g['to'] === $to): ?> on<?php endif; ?>" href="<?= $u('/ui/profit/dashboard', ['period' => $g['key'], 'store' => $storeParam]) ?>"<?php if ($g['from'] === $from && $g['to'] === $to): ?> aria-current="true"<?php endif; ?>><span class="hm-fig-t"><?= $e($D[$g['key']]) ?></span><span class="hm-fig-n num"><?= $e($gbp($g['sales'])) ?></span><?php if ($d['withExpenses']): ?><span class="hm-tile-sub"><?php if ($g['real'] !== null): ?><?= $say('DASH', 'glance_real', $gbp($g['real']['real'])) ?><?php else: ?><?= $e($D['glance_no_real']) ?><?php endif; ?></span><?php endif; ?></a>
+  <a class="hm-tile<?php if ($g['from'] === $from && $g['to'] === $to): ?> on<?php endif; ?>" href="<?= $u('/ui/profit/dashboard', ['period' => $g['key'], 'store' => $storeParam]) ?>"<?php if ($g['from'] === $from && $g['to'] === $to): ?> aria-current="true"<?php endif; ?>><span class="hm-fig-t"><?= $e($D[$g['key']]) ?></span><span class="hm-fig-n num"><?= $e($gbp($g['sales'])) ?></span><?php if ($d['withExpenses']): ?><span class="hm-tile-sub"><?php if ($g['real'] !== null): ?><?= $say('DASH', 'glance_real', $gbp($g['real']['real'])) ?><?php elseif (!$d['daysOk']): ?><?= $e($D['glance_checking']) ?><?php else: ?><?= $e($D['glance_no_real']) ?><?php endif; ?></span><?php endif; ?></a>
 <?php endforeach; ?>
 </section>
 
@@ -144,7 +146,7 @@ $sumRows = static function (array $rows, string $k): int {
   <div class="board-head"><h2 id="dash-days-h" class="board-title"><?= $e($D[$d['points']['by'] . '_chart']) ?></h2>
     <p class="dash-switch"><?php foreach (['real', 'profit', 'orders'] as $l): ?><?php if ($l === 'real' && !$d['withExpenses']) { continue; } ?><?php if ($l === $line): ?><span class="btn sm" aria-current="true"><strong><?= $e($D['line_' . $l]) ?></strong></span> <?php else: ?><a class="btn sm" href="<?= $u('/ui/profit/dashboard', ['period' => 'choose', 'from' => $from, 'to' => $to, 'store' => $storeParam, 'line' => $l]) ?>"><?= $e($D['line_' . $l]) ?></a> <?php endif; ?><?php endforeach; ?></p>
   </div>
-<?php if (!$d['daysOk'] && $line === 'real'): ?>
+<?php if ($d['withExpenses'] && !$d['daysOk']): ?>
   <p class="note" role="status"><?= $e($D['days_checking']) ?></p>
 <?php endif; ?>
   <figure class="dash-fig"><?= $svg($chart) ?>
@@ -155,10 +157,10 @@ $sumRows = static function (array $rows, string $k): int {
     <p class="muted"><?= $e($D['download']) ?>: <a href="<?= $e($download('days', 'csv')) ?>"><?= $e($D['csv']) ?></a> · <a href="<?= $e($download('days', 'xlsx')) ?>"><?= $e($D['xlsx']) ?></a></p>
     <div class="table-wrap">
     <table class="stack rp-table dash-days-table" data-sortable="1">
-      <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><th scope="col" class="num"><?= $e($D['orders']) ?></th><th scope="col" class="num"><?= $e($D['sales']) ?></th><th scope="col" class="num"><?= $e($D['profit_goods_col']) ?></th><th scope="col" class="num"><?= $e($D['margin']) ?></th><?php if ($d['withExpenses']): ?><th scope="col" class="num"><?= $e($D['real']) ?></th><?php endif; ?></tr></thead>
+      <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><th scope="col" class="num"><?= $e($D['orders']) ?></th><th scope="col" class="num"><?= $e($D['sales']) ?></th><th scope="col" class="num"><?= $e($D['profit_goods_col']) ?></th><th scope="col" class="num"><?= $e($D['margin']) ?></th><?php if ($dayReal): ?><th scope="col" class="num"><?= $e($D['real']) ?></th><?php endif; ?></tr></thead>
       <tbody>
 <?php foreach ($d['points']['list'] as $p): ?>
-        <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e($p['from'] === $p['to'] ? \CW\Ui\Html::day($p['from']) : \CW\Ui\Html::day($p['from']) . ' - ' . \CW\Ui\Html::day($p['to'])) ?></td><td class="num" data-label="<?= $e($D['orders']) ?>"><?= $n($p['orders']) ?></td><td class="num" data-label="<?= $e($D['sales']) ?>"><?= $e($pence($p['sales'])) ?></td><td class="num" data-label="<?= $e($D['profit_goods_col']) ?>"><?= $e($pence($p['profit'])) ?></td><td class="num" data-label="<?= $e($D['margin']) ?>"><?= $e($pctOf($p['margin_bp'])) ?></td><?php if ($d['withExpenses']): ?><td class="num" data-label="<?= $e($D['real']) ?>"><?= $e($p['real'] === null || !$d['daysOk'] ? '-' : $pence($p['real'])) ?></td><?php endif; ?></tr>
+        <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e($p['from'] === $p['to'] ? \CW\Ui\Html::day($p['from']) : \CW\Ui\Html::day($p['from']) . ' - ' . \CW\Ui\Html::day($p['to'])) ?></td><td class="num" data-label="<?= $e($D['orders']) ?>"><?= $n($p['orders']) ?></td><td class="num" data-label="<?= $e($D['sales']) ?>"><?= $e($pence($p['sales'])) ?></td><td class="num" data-label="<?= $e($D['profit_goods_col']) ?>"><?= $e($pence($p['profit'])) ?></td><td class="num" data-label="<?= $e($D['margin']) ?>"><?= $e($pctOf($p['margin_bp'])) ?></td><?php if ($dayReal): ?><td class="num" data-label="<?= $e($D['real']) ?>"><?= $e($p['real'] === null ? '-' : $pence($p['real'])) ?></td><?php endif; ?></tr>
 <?php endforeach; ?>
       </tbody>
     </table>
@@ -211,11 +213,14 @@ $sumRows = static function (array $rows, string $k): int {
     <thead><tr><th scope="col"><?= $e($D['shop']) ?></th><th scope="col" class="num"><?= $e($D['orders']) ?></th><th scope="col" class="num"><?= $e($D['sales']) ?></th><th scope="col" class="num"><?= $e($D['profit_goods_col']) ?></th><th scope="col" class="num"><?= $e($D['margin']) ?></th><?php if ($d['withExpenses']): ?><th scope="col" class="num"><?= $e($D['real']) ?></th><?php endif; ?></tr></thead>
     <tbody>
 <?php foreach ($d['shops'] as $r): ?>
-      <tr><th scope="row" data-label="<?= $e($D['shop']) ?>"><a href="<?= $e($shopLinks[$r['id']]) ?>"><?= $e($r['name']) ?></a></th><td class="num" data-label="<?= $e($D['orders']) ?>"><?= $n($r['f']['orders']) ?></td><td class="num" data-label="<?= $e($D['sales']) ?>"><?= $e($pence($r['f']['goods'])) ?></td><td class="num" data-label="<?= $e($D['profit_goods_col']) ?>"><?= $e($pence($r['f']['profit'])) ?></td><td class="num" data-label="<?= $e($D['margin']) ?>"><?= $e($pctOf($r['f']['margin_bp'])) ?></td><?php if ($d['withExpenses']): ?><td class="num" data-label="<?= $e($D['real']) ?>"><?php if ($r['real'] === null || !$r['real']['started']): ?><?= $say('DASH', 'not_started', $r['real'] === null || $r['real']['from'] === null ? '-' : \CW\Ui\Html::day((string) $r['real']['from'])) ?><?php else: ?><?= $e($pence((int) $r['real']['real'])) ?><?php endif; ?></td><?php endif; ?></tr>
+      <tr><th scope="row" data-label="<?= $e($D['shop']) ?>"><a href="<?= $e($shopLinks[$r['id']]) ?>"><?= $e($r['name']) ?></a></th><td class="num" data-label="<?= $e($D['orders']) ?>"><?= $n($r['f']['orders']) ?></td><td class="num" data-label="<?= $e($D['sales']) ?>"><?= $e($pence($r['f']['goods'])) ?></td><td class="num" data-label="<?= $e($D['profit_goods_col']) ?>"><?= $e($pence($r['f']['profit'])) ?></td><td class="num" data-label="<?= $e($D['margin']) ?>"><?= $e($pctOf($r['f']['margin_bp'])) ?></td><?php if ($d['withExpenses']): ?><td class="num" data-label="<?= $e($D['real']) ?>"><?php if (!$r['read']): ?>-<?php elseif ($r['real'] === null || !$r['real']['started']): ?><?= $say('DASH', 'not_started', $r['real'] === null || $r['real']['from'] === null ? '-' : \CW\Ui\Html::day((string) $r['real']['from'])) ?><?php else: ?><?= $e($pence((int) $r['real']['real'])) ?><?php endif; ?></td><?php endif; ?></tr>
 <?php endforeach; ?>
     </tbody>
   </table>
   </div>
+<?php if ($d['withExpenses'] && $storeId !== null): ?>
+  <p class="muted"><a href="<?= $e($allShopsLink) ?>"><?= $e($D['real_each_shop']) ?></a></p>
+<?php endif; ?>
 </section>
 
 <section class="card dash-card dash-products" aria-labelledby="dash-products-h">

@@ -113,6 +113,65 @@ final class ProfitViews
     }
 
     /**
+     * totals() of several shops at once, each over its OWN days (CW-1198, the Codex review of stage B, #5: Real profit's rows read the profit
+     * days, the units waiting for their cost and the estimate ONCE for the shops together, never once per shop). Shop id => exactly what
+     * totals($from, $to, $shop) gives for that shop's days, field for field.
+     *
+     * @param array<int, array{0: string, 1: string}> $ranges shop id => [from, to]
+     * @return array<int, array<string, int|null>>
+     */
+    public function totalsMany(array $ranges): array
+    {
+        return ProfitDays::snapshot($this->db, function () use ($ranges): array {
+            if ($ranges === []) {
+                return [];
+            }
+            [$where, $p] = self::ranges($ranges, 'day');
+            $sums = [];
+            foreach ($this->db->all('SELECT channel_id, ' . self::SUMS . " FROM profit_day WHERE {$where} GROUP BY channel_id", $p) as $r) {
+                $sid = (int) $r['channel_id'];
+                unset($r['channel_id']);
+                $sums[$sid] = $r;
+            }
+            // pending(): per shop, day and owner, only a day's positive sum counted (as pending() does day by day)
+            $pend = [];
+            foreach ($this->db->all('SELECT channel_id, day, item_owner IS NULL AS ours, SUM(units) AS u FROM sale_line WHERE cost_source IS NULL AND removed_at IS NULL '
+                . "AND restocked = 0 AND ({$where}) GROUP BY channel_id, day, ours", $p) as $r) {
+                if ((int) $r['u'] > 0) {
+                    $k = (int) $r['ours'] === 1 ? 'pending' : 'own_pending';
+                    $pend[(int) $r['channel_id']][$k] = ($pend[(int) $r['channel_id']][$k] ?? 0) + (int) $r['u'];
+                }
+            }
+            // CW-1197 (DE10): THE evaluation of this snapshot (one per snapshot), summed over each shop's own days
+            $ev = $this->estOn() ? DeliveryEstimates::evaluate($this->db) : null;
+            $out = [];
+            foreach ($ranges as $sid => [$a, $b]) {
+                $est = $ev === null ? null : DeliveryEstimates::sum($ev, $a, $b, $sid)['total'];
+                $out[$sid] = self::figures(($sums[$sid] ?? []) + ['pending' => $pend[$sid]['pending'] ?? 0, 'own_pending' => $pend[$sid]['own_pending'] ?? 0,
+                    'delivery_est' => $est ?? 0, 'est_on' => $est !== null]);
+            }
+            return $out;
+        });
+    }
+
+    /**
+     * The WHERE of several shops' own days: "(channel_id = ? AND <$day> BETWEEN ? AND ?) OR ...", with its values (CW-1198, #5).
+     *
+     * @param array<int, array{0: string, 1: string}> $ranges shop id => [from, to]
+     * @return array{0: string, 1: list<int|string>}
+     */
+    public static function ranges(array $ranges, string $day): array
+    {
+        $w = [];
+        $p = [];
+        foreach ($ranges as $sid => [$a, $b]) {
+            $w[] = "(channel_id = ? AND {$day} BETWEEN ? AND ?)";
+            array_push($p, (int) $sid, $a, $b);
+        }
+        return [implode(' OR ', $w), $p];
+    }
+
+    /**
      * The units of paid orders whose cost waits for the cost job (a few minutes at most), by day (index (cost_source, day)): until then their
      * cost is 0 in every figure, which the screens say (the Codex review of 92efa82, c6).
      *

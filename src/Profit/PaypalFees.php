@@ -33,6 +33,8 @@ final class PaypalFees
 {
     /** The days of one PayPal window (PayPal allows 31; a week of Vape and Go is about 2,000 rows, well under any limit of PayPal's). */
     public const WINDOW_DAYS = 7;
+    /** The prefix of each shop's first fee day setting (feesFrom(); CW-1198): this + the shop's code. */
+    public const FROM = 'profit.paypal_from_';
     /** The rows one guarded write decides (each takes the guard of every order it names: within the profit days' hold budget, PPF15). */
     public const CHUNK = 200;
     /** How long a run waits for another one of the same account, in seconds. */
@@ -191,7 +193,12 @@ final class PaypalFees
     /** The first UK day a shop's PayPal fees count (profit.paypal_from_<code>), null: not switched on. */
     public static function feesFrom(Db $db, string $shopCode): ?string
     {
-        $v = $db->value('SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ?', ['profit.paypal_from_' . $shopCode]);
+        return self::feesFromJson($db->value('SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ?', [self::FROM . $shopCode]));
+    }
+
+    /** feesFrom() of the setting's stored JSON (CW-1198, #5: Real profit reads it with the other settings, once): null unless a day. */
+    public static function feesFromJson(mixed $v): ?string
+    {
         $d = $v === null ? null : json_decode((string) $v, true);
         return is_string($d) && preg_match('/^20\d{2}-\d{2}-\d{2}$/D', $d) === 1 ? $d : null;
     }
