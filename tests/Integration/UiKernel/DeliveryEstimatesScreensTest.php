@@ -110,10 +110,12 @@ final class DeliveryEstimatesScreensTest extends KernelUiTestCase
         self::assertStringContainsString('£3.76', $lines[Words::PROFIT['real_delivery']][1], 'the carriers\' bills line stays what the bills say');
         $href = '/ui/profit/not-billed?period=choose&from=2026-11-01&to=2026-11-30&store=' . $this->vpg;
         self::assertContains($href, $real->hrefs(), 'the line opens the drill-down for the same days and shop');
+        self::assertStringContainsString(Words::say('PROFIT', 'est_as_of', '12:00'), $real->text(), 'when it was worked out (DE17 5)');
         $drill = $fin->get('/ui/profit/not-billed', $q + ['store' => $this->vpg]);
         self::assertSame(200, $drill->status, $drill->describe());
         self::assertStringContainsString(Words::say('PROFIT', 'est_total', '£3.76', '1', '£3.76', '£0.00'), $drill->text());
         self::assertStringContainsString(Words::say('PROFIT', 'est_real_line', '£3.76'), $drill->text(), 'H2: the drill-down total = Real profit\'s line');
+        self::assertStringContainsString(Words::say('PROFIT', 'est_as_of', '12:00'), $drill->text());
         self::assertContains(Words::PROFIT['est_column'], self::heads($fin->get('/ui/profit/periods', $q), 'rp-table'));
         self::assertContains(Words::PROFIT['est_column'], self::heads($fin->get('/ui/profit/by', $q + ['by' => 'shop']), 'profit-breakdown'));
         self::assertContains(Words::PROFIT['est_column'], self::heads($fin->get('/ui/profit'), 'profit-delivery-summary'));

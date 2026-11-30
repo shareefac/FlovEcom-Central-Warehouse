@@ -60,12 +60,14 @@ final class DeliveryEstimates
     public static int $backlogDays = 0;
     /** The go-live gate G5 only (PLAN 6.4): these days read as covered by no report (the wider scope of a missing report; nothing is written). @var list<string> */
     public static array $assumeUncovered = [];
-    /** How many evaluations ran (not memo hits): the tests and the kit's gate assert one per page snapshot (DE3). */
+    /** How many evaluations were worked out (not memo hits, not the kept one served: DE17 6): at most one per page snapshot (DE3), none warm. */
     public static int $evaluations = 0;
     /** @var array<string, array<string, mixed>> "connection:serial" => its evaluation */
     private static array $memo = [];
     /** @var array<string, string> "Y-m-d H" (UTC) => its UK day */
     private static array $ukDays = [];
+    /** The as_of of the last evaluation handed out (workedOut()). */
+    private static ?string $asOf = null;
 
     // ---- settings and mode ---------------------------------------------------------------------------------------------------------------
 
@@ -147,15 +149,58 @@ final class DeliveryEstimates
                 unset(self::$memo[$k]);
             }
         }
-        self::$evaluations++;
-        // the stamp of this snapshot's data, then the last evaluation when it was worked out from the same (DE16), else worked out here and kept
+        // the must-match stamp of this snapshot, then the kept evaluation when it is of the same stamp and fresh (DE16, DE17), else worked out here
+        // and kept; $evaluations counts the evaluations worked out (a page served the kept one works out none)
         $today = self::today();
-        $stamp = DeliveryEstimateCache::stamp($db, ['today' => $today, 'backlog' => self::$backlogDays, 'uncovered' => self::$assumeUncovered]);
-        $out = DeliveryEstimateCache::get($db, DeliveryEstimateCache::EVALUATION, $stamp, static fn (): array => self::work($db, $serial, $today));
+        $stamp = DeliveryEstimateCache::stamp($db, self::context($today));
+        $out = DeliveryEstimateCache::get($db, DeliveryEstimateCache::EVALUATION, $stamp, static function () use ($db, $serial, $today): array {
+            self::$evaluations++;
+            return self::work($db, $serial, $today);
+        });
         $out['serial'] = $serial;
         $out['stamp'] = $stamp;
+        self::$asOf = (string) $out['as_of'];
         self::$memo = array_slice(self::$memo, -1, null, true) + [$key => $out];
         return $out;
+    }
+
+    /**
+     * The refresh (DE17 3; bin/delivery_estimates.php --refresh, every 5 minutes under its job lock): in ONE snapshot (read only), the evaluation and
+     * its 60-day ended list worked out and kept together in one statement, unless the kept ones are of the same must-match stamp and under 4
+     * minutes old; one at a time with the pages. Nothing else is written. Off: nothing. $mode: the mode it runs in (null: the setting; the kit's
+     * gate and the timing script pass it, as the pages' $estMode).
+     *
+     * @return array{done: string, seconds: float, bytes: int}
+     */
+    public static function refresh(Db $db, ?string $mode = null): array
+    {
+        if (($mode ?? self::mode($db)) === 'off') {
+            return ['done' => 'off', 'seconds' => 0.0, 'bytes' => 0];
+        }
+        return ProfitDays::snapshot($db, static function (Db $db): array {
+            $serial = (int) ProfitDays::serial($db);
+            $today = self::today();
+            $stamp = DeliveryEstimateCache::stamp($db, self::context($today));
+            return DeliveryEstimateCache::refresh($db, $stamp, static function () use ($db, $serial, $today, $stamp): array {
+                self::$evaluations++;
+                $ev = self::work($db, $serial, $today);
+                $ev['serial'] = $serial;
+                $ev['stamp'] = $stamp;
+                return [$ev, self::exitsRead($db, $ev, null, 100)];
+            });
+        });
+    }
+
+    /** When the last evaluation handed out in this process was worked out (DB time, UTC): the pages' "worked out at" (DE17 5). */
+    public static function workedOut(): ?string
+    {
+        return self::$asOf;
+    }
+
+    /** @return array<string, mixed> what the must-match stamp takes from PHP: the UK day and the tests' and gate's knobs */
+    private static function context(string $today): array
+    {
+        return ['today' => $today, 'backlog' => self::$backlogDays, 'uncovered' => self::$assumeUncovered];
     }
 
     /** @return array<string, mixed> */
@@ -2021,6 +2066,16 @@ final class DeliveryEstimates
                         $a['carrier'] === 'dpd' ? 'DPD' : 'Royal Mail', $a['account_no'], $c['gap_after'], $c['gap_next']),
                     'data' => ['account' => (string) $a['account_no'], 'after' => $c['gap_after'], 'next' => $c['gap_next']]];
             }
+        }
+        // the refresh (DE17 4): its last run (rows written or kept) more than 15 minutes ago, or never: late (the pages then work the estimate out
+        // themselves, a page at a time)
+        $kept = DeliveryEstimateCache::state($db);
+        if ($kept !== null && ($kept['refreshed_at'] === null
+            || $now->getTimestamp() - Clock::fromDb($kept['refreshed_at'])->getTimestamp() > DeliveryEstimateCache::VALID_SECONDS)) {
+            $out[] = ['key' => 'est_refresh_late', 'kind' => 'est_refresh_late', 'detail' => sprintf('Delivery estimate refresh late: its last run %s (bin/delivery_estimates.php '
+                . '--refresh, every 5 minutes); the pages work the estimate out themselves meanwhile', $kept['refreshed_at'] === null ? 'never'
+                : 'at ' . Clock::fromDb($kept['refreshed_at'])->setTimezone(new \DateTimeZone('Europe/London'))->format('j M H:i') . ' (UK)'),
+                'data' => ['last' => $kept['refreshed_at']]];
         }
         $last = $db->one('SELECT MAX(taken_at) AS at, MAX(taken_day) AS d FROM delivery_est_snapshot');
         if ($last === null || $last['at'] === null || $now->getTimestamp() - Clock::fromDb((string) $last['at'])->getTimestamp() > 26 * 3600) {

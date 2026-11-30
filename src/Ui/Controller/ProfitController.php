@@ -185,7 +185,10 @@ final class ProfitController
         }
         // CW-1174 (0084, docs/decisions.md GPF9): the expenses of a Global Payments supplier that may be an invoice entered on Card fees (flagged)
         $gpDoubt = $canExpenses ? \CW\Profit\GpInvoices::doubtful($ctx->db, $from, $to, $store) : [];
+        // CW-1197 (DE17 5): when the estimate on the page was worked out (it updates every 5 minutes)
+        $estAt = \CW\Profit\DeliveryEstimates::workedOut();
         return $ctx->page('profit_real', ['shops' => $shops, 'links' => $links, 'canExpenses' => $canExpenses, 'vatPct' => ExpensesController::vatPct($ctx), 'gpDoubt' => $gpDoubt,
+            'estAt' => $estAt,
             'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store],
             200, ['title' => Words::MENU['profit_real']]);
     }

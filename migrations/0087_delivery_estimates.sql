@@ -10,11 +10,13 @@
 --    primary key at most once a night): per shop, paid day and carrier the real delivery figures and the estimate of that night, for the
 --    "how close was it" panel and the health alert. No page reads it for a figure. Never updated, never deleted (Grants: SELECT, INSERT).
 --    Shop, days, carrier, counts and pence only: nothing personal.
---  * delivery_est_cache (the production timing of a6ade73, the lead's decision of 30 Nov 2026: PLAN 6.4's fallback): the LAST evaluation
---    (row 1) and its 60-day ended list (row 2), each with the stamp of the data it was worked out from (DeliveryEstimateCache::stamp, read in
---    the page's own snapshot). A page reuses a row only when its own stamp is the same; else it works the evaluation out again and writes the
---    row whole in ONE statement. A cache, never a figure of its own: emptying it changes no page. Overwritten, never deleted (Grants:
---    SELECT, INSERT, UPDATE). Counts and pence by shop, day and order ref (as the pages show): nothing personal.
+--  * delivery_est_cache (the lead's decisions of 30 Nov 2026, DE16 and DE17: PLAN 6.4's fallback): the LAST evaluation (row 1) and its
+--    60-day ended list (row 2), each with the stamp of its MUST-MATCH inputs (the bills, the prices on the parcels, the reports, the settings,
+--    the day: DeliveryEstimateCache::stamp, read in the page's own snapshot) and when it was worked out. A page uses a row only when its own
+--    stamp is the same and the row is at most 15 minutes old (the order flow's writes wait for the 5-minute refresh, bin/delivery_estimates.php
+--    --refresh); else it works the evaluation out and writes the row whole in ONE statement. A cache, never a figure of its own: emptying it
+--    changes no page. Overwritten, never deleted (Grants: SELECT, INSERT, UPDATE). Counts and pence by shop, day and order ref (as the pages
+--    show): nothing personal.
 --  * The settings (each with its baseline, as 0084 / 0085): delivery.est_mode (off / preview / on; seeded OFF: installing this release
 --    changes no page until the go-live kit's switch step), the time limits, the bill chain's gap, the rate's sample size and lookback, the
 --    unread account (Q3, empty until the kit sets it), its age cap, the alert's listed-parcels limit.
@@ -47,11 +49,13 @@ CREATE TABLE IF NOT EXISTS delivery_est_cache (
   body            MEDIUMBLOB        NOT NULL COMMENT 'the result, compressed; it names its stamp again inside (a row whose two stamps differ is never used)',
   bytes           INT UNSIGNED      NOT NULL COMMENT 'the size of body',
   seconds         DECIMAL(9,3)      NOT NULL COMMENT 'how long the evaluation took',
-  made_at         DATETIME(6)       NOT NULL,
+  made_at         DATETIME(6)       NOT NULL COMMENT 'when it was worked out: it serves at most 15 minutes after (DE17)',
+  made_by         ENUM('page','refresh') NOT NULL COMMENT 'a page that found no row it may use, or the 5-minute refresh',
+  refreshed_at    DATETIME(6)       NULL COMMENT 'row 1: the refresh''s last run (it wrote or kept the rows): the health alert reads it',
   PRIMARY KEY (id),
   CONSTRAINT ck_delivery_est_cache CHECK (id IN (1, 2) AND REGEXP_LIKE(stamp, '^[0-9a-f]{64}$', 'c') AND bytes = LENGTH(body))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
-  COMMENT='the last delivery estimate with the stamp of its data (docs/decisions.md DE16): used only while the stamp is the same; overwritten, never deleted';
+  COMMENT='the last delivery estimate with the stamp of its bills, reports and settings (docs/decisions.md DE16, DE17): used only while the stamp is the same and for 15 minutes; overwritten, never deleted';
 
 INSERT INTO app_setting (setting_key, value_type, value_json, provisional, decision, description) VALUES
  ('delivery.est_mode','string','"off"',0,'DE2','Delivery not billed yet (estimated): off (every page as before), preview (the pages as before; the estimate page for settings.manage only), on (the line on Real profit, the column on the other profit pages)'),

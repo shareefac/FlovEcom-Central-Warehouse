@@ -46,6 +46,9 @@ abstract class EstTestCase extends StockTestCase
         self::$db->exec("INSERT INTO carrier_account_party (account_id, party_id, from_day) VALUES (?, ?, '2020-01-01')", [$this->dpdAcct, $this->rmFix['vpg_party']]);
         $this->at = self::TODAY;
         DeliveryEstimates::$testClock = fn (): \DateTimeImmutable => new \DateTimeImmutable($this->at, new \DateTimeZone('UTC'));
+        // the evaluation's own tests read it fresh after every write (DE17: a page may be served a kept one up to 15 minutes old after an order
+        // or parcel write); the kept one's tests turn it on (DeliveryEstimatesCacheTest)
+        \CW\Profit\DeliveryEstimateCache::$enabled = false;
         self::setting('delivery.est_mode', 'on');
         self::setting('delivery.est_rate_min_parcels', 1);
     }
@@ -53,6 +56,7 @@ abstract class EstTestCase extends StockTestCase
     protected function tearDown(): void
     {
         DeliveryEstimates::$testClock = null;
+        \CW\Profit\DeliveryEstimateCache::$enabled = true;
         HookedStatement::$before = [];
         parent::tearDown();
     }

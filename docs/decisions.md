@@ -23009,3 +23009,22 @@ code and the format; compared whole (sha256), never "newer than". A page reads t
 time (a named lock on a second connection), the row as it is now (another worker may have written it for the same stamp), else worked out in the
 page's snapshot and written whole in one statement; a row whose body names another stamp or cannot be read is never used; no lock within 15 s:
 worked out, not written. The gate G5 times a cold evaluation (2.5 s; 3.5 s with the backlog or a report day out) and every page warm.
+**DE17. The stamp split, and a 5-minute refresh (the production timing of 5f2fd602: the whole-data stamp cost 0.35 s and moved in 425 of 480
+minutes, so pages were nearly always cold; the lead's decision of 30 Nov 2026).** The kept evaluation's stamp holds only the MUST-MATCH inputs,
+the bill side and the staff's actions: the carrier bills (a new one; the live ones counted), the carrier allocations (a new one; the live label
+prices counted), the DPD lines' match states (counted per state on their index), the label reports (a new import; the days covered), the carrier
+accounts, their shops, the parties, the shops, the products, the estimate's settings, the UK day, the code and the format; each part one index
+read (the config tables, a few rows, read whole). A row of another must-match stamp is never served: the page works the evaluation out (one at a
+time) and keeps it, so a bill stored, replaced or undone, a re-plan, a re-match, a report day in or out, a setting, the next day are right at once
+with no job run. The LAG-ALLOWED inputs, what the order flow writes every minute (orders, payments, parcels, removed parcels, labels from the
+Click & Drop API, Parcel2Go's tracking numbers and parcel counts, reservations), are not in the stamp: a row serves them for at most 15 minutes
+after it was worked out, and bin/delivery_estimates.php --refresh (cron */5, timeout 60, nice 10, 256 MB; Cli::main's job lock; one snapshot,
+read only; both rows written in one statement; kept when the rows are of the same stamp and under 4 minutes old; off: nothing) keeps them fresh.
+A row more than 15 minutes old is never served (the page works it out) and the health alert says "delivery estimate refresh late" (the refresh's
+last run is noted on the row). The pages say when the estimate was worked out ("Delivery estimate worked out at 20:40 (updates every 5
+minutes)"). A warm page works out NO evaluation (DeliveryEstimates::$evaluations counts the evaluations worked out; the kept one served counts
+none). The public functions the Profit pages use keep their signatures (refresh() and workedOut() are added). A departure from PLAN lesson 21
+("no new job"): ONE cron line beside the nightly note; the kit's check verifies both lines exactly, its apply checks the installed cron holds
+them, undo full installs the rollback release's cron (neither line), undo quick leaves both and the refresh does nothing while off. Gate (G5
+and the timing script): warm adds at most 0.3 s with no evaluation; must-match changed: one evaluation at most 2.5 s, the page at most 3.5 s
+added; the refresh run at most 5 s; 160 MB (200 MB with bills 14 days late or a report day out).

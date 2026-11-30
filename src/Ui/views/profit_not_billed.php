@@ -18,7 +18,7 @@ $rateName = static function (string $key) use ($products): string {
 <?php if ($mode === 'preview'): ?>
 <p class="note" role="status"><?= $word('PROFIT', 'est_preview') ?></p>
 <?php endif; ?>
-<p class="muted"><?= $word('PROFIT', 'est_intro') ?> <?= $say('PROFIT', 'est_as_of', \CW\Clock::fromDb((string) $ev['as_of'])->setTimezone(new \DateTimeZone('Europe/London'))->format('j M Y, H:i:s')) ?></p>
+<p class="muted"><?= $word('PROFIT', 'est_intro') ?> <?= $say('PROFIT', 'est_as_of', \CW\Clock::fromDb((string) $ev['as_of'])->setTimezone(new \DateTimeZone('Europe/London'))->format('H:i')) ?></p>
 <p class="est-total"><strong><?= $e(\CW\Ui\Words::say('PROFIT', 'est_total', $gbp((int) $total['total']), (string) $total['parcels'], $gbp((int) $total['pence']), $gbp((int) $total['part_b']))) ?></strong></p>
 <p class="muted"><?= $e(\CW\Ui\Words::say('PROFIT', 'est_real_line', $gbp((int) $realLine))) ?> <?= $word('PROFIT', 'est_moves') ?></p>
 

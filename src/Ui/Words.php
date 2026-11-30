@@ -11361,7 +11361,7 @@ final class Words
             . 'are counted on their service day. All amounts without VAT.',
         'est_preview' => 'Preview: the estimate is worked out but no other profit page shows it yet.',
         'est_off' => 'The delivery estimate is switched off: every profit page is as before.',
-        'est_as_of' => 'As of %s (UK).',
+        'est_as_of' => 'Delivery estimate worked out at %s (updates every 5 minutes).',
         'est_total' => 'Total for these days: %s (%s parcels %s, labels priced still to be charged %s).',
         'est_real_line' => 'Real profit\'s line for the same days and shop, from the same moment: %s.',
         'est_days' => 'By day and carrier',

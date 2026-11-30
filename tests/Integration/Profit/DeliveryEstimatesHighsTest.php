@@ -243,6 +243,7 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
      */
     public function test_r1h4_no_half_published_state(): void
     {
+        \CW\Profit\DeliveryEstimateCache::$enabled = true; // the kept evaluation names the snapshot it was worked out in (DE16, DE17)
         self::dpdOrder($this->vpg, '7001', '2000001', '2026-11-26', '6530000001');
         self::dpdOrder($this->vpg, '7002', '2000002', '2026-11-26', '6530000002');
         $this->dpdBill([self::dpdLine('2026-11-26', '6530000002', 376)], '62300001');
@@ -276,6 +277,8 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
         self::assertNotSame($first['serial'], $inside['serial']);
 
         // the nightly note: killed mid-write, nothing; whole, once a night
+        // (an order just written is the order flow's: a kept evaluation serves it up to 15 minutes late, DE17; the note's own test reads it fresh)
+        \CW\Profit\DeliveryEstimateCache::$enabled = false;
         self::dpdOrder($this->vpg, '7003', '2000003', '2026-11-28', '6530000003');
         try {
             DeliveryEstimates::note(self::$db, static fn (): never => throw new \RuntimeException('killed'));

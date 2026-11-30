@@ -76,6 +76,9 @@ $gpOn = array_values(array_filter($shops, static fn (array $s): bool => $s['star
   </tbody>
 </table>
 </div>
+<?php if (in_array('real_delivery_est', array_column($lines, 0), true) && ($estAt ?? null) !== null): ?>
+<p class="muted est-worked-out"><?= $e(\CW\Ui\Words::say('PROFIT', 'est_as_of', \CW\Clock::fromDb((string) $estAt)->setTimezone(new \DateTimeZone('Europe/London'))->format('H:i'))) ?></p>
+<?php endif; ?>
 <?php foreach (array_filter($shops, static fn (array $s): bool => $s['started'] && ($s['own'] ?? null) !== null) as $s): ?>
 <?php if ($s['own']['incomplete']): ?>
 <p class="own-goods-line" role="note"><?= $e(\CW\Ui\Words::say('PROFIT', 'own_goods_line_unknown', (string) $s['shop'], $gbp((int) $s['own']['goods']), $gbp((int) $s['own']['cost']),
