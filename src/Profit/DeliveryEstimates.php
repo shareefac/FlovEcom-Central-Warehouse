@@ -94,8 +94,13 @@ final class DeliveryEstimates
     /** Today's UK day (the tests' clock when set). */
     public static function today(): string
     {
-        $now = self::$testClock !== null ? (self::$testClock)() : Clock::now();
-        return ReportRefresh::ukDay(Clock::db($now));
+        return ReportRefresh::ukDay(Clock::db(self::now()));
+    }
+
+    /** Now (the tests' clock when set): the evaluation's "as of" and the note's time. */
+    public static function now(): \DateTimeImmutable
+    {
+        return self::$testClock !== null ? (self::$testClock)() : Clock::now();
     }
 
     /**
@@ -553,7 +558,7 @@ final class DeliveryEstimates
         foreach ($acc as $id => $a) {
             $acc[$id]['scope'] = array_filter($scope, static fn (string $s, string $k): bool => str_starts_with($k, $a['carrier'] . '|'), ARRAY_FILTER_USE_BOTH);
         }
-        return ['serial' => $serial, 'today' => $today, 'as_of' => Clock::db(Clock::now()), 'days' => $days, 'parcels' => $parcels, 'real' => $real, 'buckets' => $tally,
+        return ['serial' => $serial, 'today' => $today, 'as_of' => Clock::db(self::now()), 'days' => $days, 'parcels' => $parcels, 'real' => $real, 'buckets' => $tally,
             'part_b' => $partB, 'rates' => $rates, 'accounts' => $acc, 'scope' => $scope, 'unread' => $unread, 'age_cap' => $ageCap,
             'candidates' => count($cands), 'seconds' => round(microtime(true) - $started, 3)];
     }
@@ -1236,7 +1241,7 @@ final class DeliveryEstimates
         }
         $rows = array_filter($rows, static fn (array $r): bool => array_filter($r) !== []);
         ksort($rows, SORT_STRING);
-        $now = Clock::db(Clock::now());
+        $now = Clock::db(self::now());
         $db->transaction(static function (Db $db) use ($rows, $ev, $taken, $now, $beforeWrite): void {
             $params = [];
             $n = 0;

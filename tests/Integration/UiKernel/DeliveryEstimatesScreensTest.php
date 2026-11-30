@@ -93,7 +93,7 @@ final class DeliveryEstimatesScreensTest extends KernelUiTestCase
         self::assertSame($off, $preview, 'preview: every page as the page of off');
         self::assertStringNotContainsString(Words::PROFIT['est_column'], $off[1]);
         self::assertSame(404, $fin->get('/ui/profit/not-billed', $q)->status, 'preview: not for Finance');
-        $admin = $this->signIn($this->uiUser(['finance', 'admin']));
+        $admin = $this->signIn($this->uiUser(['finance', 'reviewer']));
         $pv = $admin->get('/ui/profit/not-billed', $q);
         self::assertSame(200, $pv->status, $pv->describe());
         self::assertStringContainsString(Words::PROFIT['est_preview'], $pv->text());

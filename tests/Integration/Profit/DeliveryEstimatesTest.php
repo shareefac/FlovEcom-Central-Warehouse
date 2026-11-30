@@ -53,7 +53,7 @@ final class DeliveryEstimatesTest extends EstTestCase
         self::assertSame('real', self::st(self::ev(), $this->vpg, '3'));
         self::assertSame($s['sum'] + (390 - 376) - 2 * 376 + 2 * 390, $s2['sum'], 'its own real - rate, and the newest bill\'s price (3.90) for the two still waiting');
         // a parcel whose bill line came first (not matched, in "charges not on an order"), then the nightly re-match: real
-        $this->dpdBill([self::dpdLine('2026-11-26', '6600000008', 376)], '62400003');
+        $this->dpdBill([self::dpdLine('2026-11-26', '6600000008', 376, ['Senders Ref' => '3000008'])], '62400003');
         self::dpdOrder($this->vpg, '8', '3000008', '2026-11-26', '6600000008');
         self::assertSame('covered_dpd', self::st(self::ev(), $this->vpg, '8'));
         $before = self::sum('2026-11-26', '2026-11-26', $this->vpg);
@@ -88,10 +88,13 @@ final class DeliveryEstimatesTest extends EstTestCase
         self::rmOrder($this->vpg, '31', '3200031', '2026-11-20', 'JV620000031GB');
         $this->labels([RmFixtures::label('JV620000031GB', 'TPL48HV', '2026-11-20', '3200031')]);
         $this->rmBill([RmBill::line('2026-11-20', 'TPL', 1, 254, '901')], '9070000102', 'Nov 23, 2026');
-        $alloc = $this->p2g('JV620000030GB', '2026-11-26', 289, 'held');
+        [$inv, $alloc] = $this->p2g('JV620000030GB', '2026-11-26', 289);
         self::assertSame('estimated', self::st(self::ev(), $this->vpg, '30'), 'held money is in no profit: the estimate stays');
+        // placed again (Parcel2Go's replan): the held price ended, booked to the shop's "not on an order"
         self::$db->exec("UPDATE carrier_allocation SET ended_at = UTC_TIMESTAMP(6) WHERE id = ?", [$alloc]);
-        $this->p2g('JV620000030GB', '2026-11-26', 289, 'shop', 2);
+        self::$db->exec("INSERT INTO carrier_allocation (invoice_id, row_no, kind, how, label_id, dest, channel_id, day, pence, made_at) VALUES (?, 1, 'row', 'no_parcel', NULL, 'shop', ?, "
+            . "'2026-11-26', 289, UTC_TIMESTAMP(6))", [$inv, $this->vpg]);
+        ProfitDays::bump(self::$db, $this->vpg, '2026-11-26', ['delivery_other' => 289]);
         self::assertSame('covered_p2g', self::st(self::ev(), $this->vpg, '30'));
     }
 
@@ -203,10 +206,11 @@ final class DeliveryEstimatesTest extends EstTestCase
             self::assertSame(1, DeliveryEstimates::$evaluations - $n, "{$what}: one evaluation");
         }
         // the day rows add up to the total (a day with an estimate and no summary row is a row: 12 Nov has none)
-        [$days, $total] = ProfitDays::snapshot(self::$db, static fn (): array => [$views->periods('2026-11-01', '2026-11-30', $this->vpg, 'day'), $views->totals('2026-11-01', '2026-11-30', $this->vpg)]);
+        $vpg = $this->vpg;
+        [$days, $total] = ProfitDays::snapshot(self::$db, static fn (): array => [$views->periods('2026-11-01', '2026-11-30', $vpg, 'day'), $views->totals('2026-11-01', '2026-11-30', $vpg)]);
         self::assertSame($total['delivery_est'], array_sum(array_map(static fn (array $d): int => $d['f']['delivery_est'], $days)));
         self::assertContains('2026-11-12', array_column($days, 'from'));
-        $weeks = ProfitDays::snapshot(self::$db, static fn (): array => $views->periods('2026-11-01', '2026-11-30', $this->vpg, 'week'));
+        $weeks = ProfitDays::snapshot(self::$db, static fn (): array => $views->periods('2026-11-01', '2026-11-30', $vpg, 'week'));
         self::assertSame($total['delivery_est'], array_sum(array_map(static fn (array $d): int => $d['f']['delivery_est'], $weeks)), 'H2: the days, the weeks and the total agree');
         $real = (new ExpenseViews(self::$db))->realProfit('2026-11-01', '2026-11-30', $this->vpg, false)[0];
         self::assertSame($total['delivery_est'], $real['delivery_est'], 'H2: Real profit\'s line = the sum of the days');
@@ -290,9 +294,10 @@ final class DeliveryEstimatesTest extends EstTestCase
             . "AND subject_key = 'delivery.est_mode' AND action = 'baseline'"), true)['value'], 'seeded off, with its baseline');
     }
 
-    /** A Parcel2Go label priced (its tracking number known) and its money placed as $dest says (held, shop, order); @return int the allocation */
-    private function p2g(string $tracking, string $day, int $pence, string $dest, int $n = 1): int
+    /** A Parcel2Go label priced (its tracking number known), its money held (no tracking number when it was placed); @return array{0: int, 1: int} the bill, the allocation */
+    private function p2g(string $tracking, string $day, int $pence): array
     {
+        $n = 1;
         $acct = (int) (self::$db->value("SELECT id FROM carrier_account WHERE account_no = 'p2g-vapeandgo'") ?? self::$db->insert("INSERT INTO carrier_account (carrier, account_no, "
             . "name, bill_format, label_source, key_name, main_party_id, state) VALUES ('parcel2go', 'p2g-vapeandgo', 'Parcel2Go (Vape and Go)', 'p2g_api', 'p2g_api', "
             . "'p2g_vapeandgo', ?, 'active')", [$this->rmFix['vpg_party']]));
@@ -307,8 +312,7 @@ final class DeliveryEstimatesTest extends EstTestCase
             self::$db->exec("INSERT INTO p2g_parcel (account_id, order_line_id, parcel_no, tracking_no, tracking_source) VALUES (?, 150000002, 1, ?, 'tracking_api')", [$acct, $tracking]);
         }
         self::$db->exec("INSERT INTO p2g_charge (invoice_id, row_no, account_id, order_line_id, kind) VALUES (?, 1, ?, 150000002, 'price')", [$inv, $acct]);
-        return self::$db->insert('INSERT INTO carrier_allocation (invoice_id, row_no, kind, how, label_id, dest, channel_id, held_reason, day, pence, made_at) '
-            . "VALUES (?, 1, 'row', ?, NULL, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))", [$inv, $dest === 'held' ? 'no_tracking' : 'no_parcel', $dest, $dest === 'held' ? null : $this->vpg,
-                $dest === 'held' ? 'no_tracking' : null, $day, $pence]);
+        return [$inv, self::$db->insert('INSERT INTO carrier_allocation (invoice_id, row_no, kind, how, label_id, dest, channel_id, held_reason, day, pence, made_at) '
+            . "VALUES (?, 1, 'row', 'no_tracking', NULL, 'held', NULL, 'no_tracking', ?, ?, UTC_TIMESTAMP(6))", [$inv, $day, $pence])];
     }
 }

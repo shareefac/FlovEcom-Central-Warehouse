@@ -101,8 +101,8 @@ $rateName = static function (string $key) use ($products): string {
   <li><?php if ($a['through'] === null): ?><?= $e(\CW\Ui\Words::say('PROFIT', 'est_through_none', $label)) ?><?php else: ?><?= $e(\CW\Ui\Words::say('PROFIT', 'est_through', $label, \CW\Ui\Html::day((string) $a['through']))) ?><?php endif; ?>
 <?php if ($a['gap_after'] !== null): ?> <?= $chip('needs', \CW\Ui\Words::say('PROFIT', 'est_missing', $label, \CW\Ui\Html::day((string) $a['gap_after']), \CW\Ui\Html::day((string) $a['gap_next']))) ?><?php endif; ?></li>
 <?php endforeach; ?>
-<?php foreach ($ev['unread'] as $u): ?>
-  <li><?= $e(\CW\Ui\Words::say('PROFIT', 'est_unread', (string) ($names[$u['ch']] ?? $u['shop']), (string) ($ev['accounts'][$u['rate_acct']]['no'] ?? ''), \CW\Ui\Html::day((string) $u['from']))) ?></li>
+<?php foreach ($ev['unread'] as $unr): ?>
+  <li><?= $e(\CW\Ui\Words::say('PROFIT', 'est_unread', (string) ($names[$unr['ch']] ?? $unr['shop']), (string) ($ev['accounts'][$unr['rate_acct']]['no'] ?? ''), \CW\Ui\Html::day((string) $unr['from']))) ?></li>
 <?php endforeach; ?>
 </ul>
 
@@ -110,9 +110,9 @@ $rateName = static function (string $key) use ($products): string {
 <div class="table-wrap">
 <table class="stack rp-table est-buckets">
   <tbody>
-<?php foreach ($buckets as $k => $n): ?>
+<?php foreach ($buckets as $k => $count): ?>
 <?php if (!isset($P['est_bucket_' . $k])) { continue; } ?>
-    <tr><th scope="row"><?= $word('PROFIT', 'est_bucket_' . $k) ?></th><td class="num"><?= $e(\CW\Ui\Html::int((int) $n)) ?></td></tr>
+    <tr><th scope="row"><?= $word('PROFIT', 'est_bucket_' . $k) ?></th><td class="num"><?= $e(\CW\Ui\Html::int((int) $count)) ?></td></tr>
 <?php endforeach; ?>
   </tbody>
 </table>
