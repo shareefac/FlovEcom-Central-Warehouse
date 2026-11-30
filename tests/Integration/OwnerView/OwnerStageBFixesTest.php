@@ -18,7 +18,8 @@ use CW\Ui\Words;
 /**
  * CW-1198, the Codex review of stage B (codex_stageB.txt, 8cb0e941..0d6faecf): the code points, each shown failing first on 0d6faecf.
  *  #3  a failed day check hides the daily Real profit from EVERY presentation (line, tooltips, the day table, both day downloads);
- *  #5  the statement budget of a signed-in owner's Dashboard: one shop at most 40, All shops at most 60, CW-1197's evaluation once;
+ *  #5  the statement budget of a signed-in owner's Dashboard: one shop at most 40, All shops at most 60, CW-1197's evaluation at most once
+ *      and its kept row consulted once per request (DE17);
  *  #10 a follow-up parcel of an order paid before the days counts on its label day;
  *  #11 the days before's Real profit is there when the counted shop-days hold only an expense;
  *  #12 a download is the screen's own table (the estimate column of Profit by day; the gift setting of the products);
@@ -120,13 +121,18 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
                     foreach (['' => 'page', '.csv?days' => 'days', '.csv?shops' => 'shops', '.csv?products' => 'products'] as $suffix => $kind) {
                         RecordingStatement::$sql = [];
                         $n = DeliveryEstimates::$evaluations;
+                        $consults = \CW\Profit\DeliveryEstimateCache::$counts['hit'] + \CW\Profit\DeliveryEstimateCache::$counts['computed'];
                         $path = '/ui/profit/dashboard' . ($suffix === '' ? '' : '.csv');
                         $r = $web->get($path, ['store' => $store] + $pq + ($suffix === '' ? [] : ['table' => $kind, 'by' => 'product']));
                         $label = "{$mode} / {$what} / {$pName} / {$kind}";
                         self::assertSame(200, $r->status, $label . ' ' . $r->describe());
-                        // CW-1197's evaluation: once while the estimate is on (THE evaluation of the snapshot, through its cache), never otherwise;
-                        // the products' download reads no Real profit, so no estimate
-                        self::assertSame($mode === 'on' && $kind !== 'products' ? 1 : 0, DeliveryEstimates::$evaluations - $n, "{$label}: CW-1197's evaluations");
+                        // CW-1197's evaluation (DE17: counted only when worked out; a warm page works out none): at most one per request, and the
+                        // kept row consulted exactly ONCE while the estimate is on (THE evaluation of the snapshot: the Dashboard, its waterfall, its
+                        // day series and the downloads read the same row as Real profit), never otherwise (the products' download reads no Real profit)
+                        $want = $mode === 'on' && $kind !== 'products' ? 1 : 0;
+                        self::assertLessThanOrEqual($want, DeliveryEstimates::$evaluations - $n, "{$label}: CW-1197's evaluations worked out");
+                        self::assertSame($want, \CW\Profit\DeliveryEstimateCache::$counts['hit'] + \CW\Profit\DeliveryEstimateCache::$counts['computed'] - $consults,
+                            "{$label}: the kept estimate consulted once (one row for every part of the request)");
                         $list = array_map(static fn (string $s): string => substr((string) preg_replace('/\s+/', ' ', $s), 0, 110), RecordingStatement::$sql);
                         self::assertLessThanOrEqual($max, count($list), "{$label}: " . count($list) . " statements:\n" . implode("\n", $list));
                         self::assertLessThan(256 * 1048576, memory_get_peak_usage(), "{$label}: memory");
