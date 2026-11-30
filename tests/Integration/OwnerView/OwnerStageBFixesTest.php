@@ -134,22 +134,27 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
                     foreach (['' => 'page', '.csv?days' => 'days', '.csv?shops' => 'shops', '.csv?products' => 'products'] as $suffix => $kind) {
                         RecordingStatement::$sql = [];
                         $n = DeliveryEstimates::$evaluations;
-                        $consults = \CW\Profit\DeliveryEstimateCache::$counts['hit'] + \CW\Profit\DeliveryEstimateCache::$counts['computed'];
+                        $hits = \CW\Profit\DeliveryEstimateCache::$counts['hit'];
+                        $computed = \CW\Profit\DeliveryEstimateCache::$counts['computed'];
                         $path = '/ui/profit/dashboard' . ($suffix === '' ? '' : '.csv');
                         $r = $web->get($path, ['store' => $store] + $pq + ($suffix === '' ? [] : ['table' => $kind, 'by' => 'product']));
                         $label = "{$mode} / {$what} / {$pName} / {$kind}";
                         self::assertSame(200, $r->status, $label . ' ' . $r->describe());
-                        // CW-1197's evaluation (DE17: counted only when worked out; a warm page works out none): at most one per request, and the
-                        // kept row consulted exactly ONCE while the estimate is on (THE evaluation of the snapshot: the Dashboard, its waterfall, its
-                        // day series and the downloads read the same row as Real profit), never otherwise (the products' download reads no Real profit)
+                        // CW-1197's evaluation (DE17/DE18: counted only when worked out; a warm page works out none; a page that finds none of its
+                        // stamp has it worked out once, under the lock, then reads it): at most one worked out per request, and the kept row SERVED
+                        // exactly once while the estimate is on (THE evaluation of the snapshot: the Dashboard, its waterfall, its day series and the
+                        // downloads read the same row as Real profit), never otherwise (the products' download reads no Real profit)
                         $want = $mode === 'on' && $kind !== 'products' ? 1 : 0;
                         self::assertLessThanOrEqual($want, DeliveryEstimates::$evaluations - $n, "{$label}: CW-1197's evaluations worked out");
-                        self::assertSame($want, \CW\Profit\DeliveryEstimateCache::$counts['hit'] + \CW\Profit\DeliveryEstimateCache::$counts['computed'] - $consults,
-                            "{$label}: the kept estimate consulted once (one row for every part of the request)");
+                        self::assertLessThanOrEqual($want, \CW\Profit\DeliveryEstimateCache::$counts['computed'] - $computed, "{$label}: worked out at most once");
+                        self::assertSame($want, \CW\Profit\DeliveryEstimateCache::$counts['hit'] - $hits, "{$label}: the kept estimate served once (one row for every part of the request)");
                         $list = array_map(static fn (string $s): string => substr((string) preg_replace('/\s+/', ' ', $s), 0, 110), RecordingStatement::$sql);
                         self::assertLessThanOrEqual($max, count($list), "{$label}: " . count($list) . " statements:\n" . implode("\n", $list));
                         self::assertLessThan(256 * 1048576, memory_get_peak_usage(), "{$label}: memory");
                         $most[$what][$kind] = max($most[$what][$kind] ?? 0, count($list));
+                        if ($mode === 'on' && $kind === 'page') {
+                            fwrite(STDERR, "F5 {$label}: " . count($list) . ' statements' . (DeliveryEstimates::$evaluations - $n > 0 ? ' (the estimate worked out: cold)' : ' (warm)') . "\n");
+                        }
                     }
                 }
             }

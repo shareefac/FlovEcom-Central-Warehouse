@@ -45,7 +45,9 @@ final class OwnerEstUpdatingTest extends KernelUiTestCase
         }
         (new DeliveryBills(self::$db))->upload(Caller::system('est_test'), 'dpd', DpdCsv::file([DpdCsv::line('24/11/2026', '6700000001/0', 376, ['money' => ['Revenue' => 376]])],
             ['invoice' => '62500001']));
-        self::$db->exec('INSERT INTO profit_day (channel_id, day, orders, units, sale_ex, cost, delivery_ex) VALUES (?, ?, 2, 2, 5000, 3000, 832)', [$this->vpg, '2026-11-24']);
+        // the bill's upload rebuilt 24 Nov's profit day: its goods added (a real profit with goods, cost and delivery)
+        self::$db->exec('INSERT INTO profit_day (channel_id, day, orders, units, sale_ex, cost, delivery_ex) VALUES (?, ?, 2, 2, 5000, 3000, 832) '
+            . 'ON DUPLICATE KEY UPDATE sale_ex = sale_ex + 5000, cost = cost + 3000', [$this->vpg, '2026-11-24']);
         $this->savedFrom = (string) self::$db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'profit.real_from_vapeandgo'");
         self::$db->exec("UPDATE app_setting SET value_json = CAST('\"2026-11-01\"' AS JSON) WHERE setting_key = 'profit.real_from_vapeandgo'");
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('on') WHERE setting_key = 'delivery.est_mode'");

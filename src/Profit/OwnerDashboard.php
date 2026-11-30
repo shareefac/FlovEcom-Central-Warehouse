@@ -213,6 +213,11 @@ final class OwnerDashboard
             // CW-1198 (#5): the estimate's mode read once for every read of the request (CW-1197's evaluation stays one per snapshot)
             $mode = $this->estMode ?? self::$estModeFor ?? DeliveryEstimates::mode($this->db);
             $sv = new ProfitViews($this->db, $mode);
+            // CW-1197 (DE18): the estimate asked for FIRST (estOn(): mode on and not "updating"), so a page that finds none of its stamp stops
+            // before any other read, and once worked out every part reads THE row of this snapshot (the memo): Real profit's rows and days
+            if ($what !== 'products' && $sv->estOn()) {
+                DeliveryEstimates::evaluate($this->db);
+            }
             if ($what === 'products') {
                 return ['products' => RegularCostMath::days($from, $to) <= self::PRODUCT_MAX_DAYS ? [$by => $sv->topAndBottom($from, $to, $shop, $by)] : null];
             }
