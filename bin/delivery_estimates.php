@@ -14,20 +14,29 @@ declare(strict_types=1);
  *   php bin/delivery_estimates.php --snapshot
  *       the nightly note (delivery_est_snapshot: one transaction; a second the same night is refused), then health().
  *   php bin/delivery_estimates.php --refresh
- *       every 5 minutes (cron, DE17): the evaluation and its 60-day ended list worked out in ONE read-only snapshot and kept in delivery_est_cache
- *       (one statement; one at a time with the pages), unless the kept ones are of the same bills, reports and settings and under 4 minutes old;
- *       nothing else is written; off: nothing. Prints what it did, the time and the peak memory.
+ *       every minute (cron, DE17, DE18): off: nothing (the mode read before any lock). Kept at once (a few hundredths of a second) when the kept
+ *       evaluation and its ended list are of ONE generation, of the same must-match revision and UK day, and under 5 minutes old; else, under the
+ *       estimate's lock, both worked out in ONE read-only snapshot opened after the lock and kept in delivery_est_cache (one statement). Its own
+ *       job lock (delivery_estimates_refresh): never in the way of the nightly note's (delivery_estimates). Prints what it did, the time and the
+ *       peak memory.
+ *
+ * --show reads a kept evaluation when it may be used and never writes one (read only); --time always works one out here and keeps nothing.
  *
  * Exit codes: 0 done · 1 a problem (the note refused, health alerts) · 2 usage · 3 cannot run · 4 another run holds the job's lock.
  */
 
 use CW\Ops\Cli;
+use CW\Profit\DeliveryEstimateCache;
 use CW\Profit\DeliveryEstimates;
 use CW\Profit\ProfitDays;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-exit(Cli::main('delivery_estimates', ['show', 'time', 'snapshot', 'refresh', 'from:', 'to:', 'store:', 'backlog:'],
+// the refresh (every minute) and the nightly note keep DISTINCT job locks (DE18; the Codex review of 7ef6aadd: at 03:50 the refresh held the
+// note's lock and the note was skipped); --show and --time are read only and take none
+$refresh = in_array('--refresh', array_slice(is_array($_SERVER['argv'] ?? null) ? $_SERVER['argv'] : [], 1), true);
+
+exit(Cli::main($refresh ? 'delivery_estimates_refresh' : 'delivery_estimates', ['show', 'time', 'snapshot', 'refresh', 'from:', 'to:', 'store:', 'backlog:'],
     'usage: php bin/delivery_estimates.php --show [--from=YYYY-MM-DD --to=YYYY-MM-DD] [--store=<code>] | --time [--backlog=N] | --snapshot | --refresh',
     static function (Cli $cli, array $opts): int {
         $what = array_values(array_intersect(['show', 'time', 'snapshot', 'refresh'], array_keys($opts)));
@@ -36,13 +45,29 @@ exit(Cli::main('delivery_estimates', ['show', 'time', 'snapshot', 'refresh', 'fr
             return Cli::USAGE;
         }
         if ($what[0] === 'refresh') {
-            $r = DeliveryEstimates::refresh($cli->db);
+            // the mode first, before any lock (off: nothing at all)
+            $mode = DeliveryEstimates::mode($cli->db);
+            if ($mode === 'off') {
+                $cli->log('refresh: off');
+                return Cli::OK;
+            }
+            if (!$cli->tryLock()) {
+                $cli->log('skipped: another run of this job holds its lock');
+                return Cli::OK;
+            }
+            $r = DeliveryEstimates::refresh($cli->db, $mode);
             $cli->log(sprintf('refresh: %s, %.3f s, %d bytes kept, peak memory %.1f MB', $r['done'], $r['seconds'], $r['bytes'], memory_get_peak_usage(true) / 1048576));
             return Cli::OK;
         }
         $day = static fn (string $k, string $default): string => isset($opts[$k]) && is_string($opts[$k]) && preg_match('/^20\d{2}-\d{2}-\d{2}$/D', $opts[$k]) === 1
             ? $opts[$k] : $default;
         if ($what[0] === 'snapshot') {
+            if (!$cli->tryLock()) {
+                $cli->log('skipped: another run of this job holds its lock');
+                return Cli::OK;
+            }
+            // the note waits longer for the estimate another worker is working out (the refresh takes a few seconds)
+            DeliveryEstimateCache::$lockWait = 60;
             try {
                 $r = DeliveryEstimates::note($cli->db);
             } catch (\PDOException $e) {
@@ -58,6 +83,9 @@ exit(Cli::main('delivery_estimates', ['show', 'time', 'snapshot', 'refresh', 'fr
         }
         if ($what[0] === 'time') {
             $backlog = Cli::intOpt($opts, 'backlog', 0, 0, 60);
+            // always worked out here, in its own snapshot, and kept nowhere (a simulated backlog never reaches the shared rows: the Codex review
+            // of 7ef6aadd, Low)
+            DeliveryEstimateCache::$enabled = false;
             $t = microtime(true);
             $before = DeliveryEstimates::$evaluations;
             $ev = ProfitDays::snapshot($cli->db, static function () use ($cli, $backlog): array {
@@ -87,6 +115,8 @@ exit(Cli::main('delivery_estimates', ['show', 'time', 'snapshot', 'refresh', 'fr
             }
             $store = (int) $store;
         }
+        // read only: a kept evaluation when it may be used, else worked out here; never a lock, never a write (the Codex review of 7ef6aadd, Low)
+        DeliveryEstimateCache::$readOnly = true;
         $ev = ProfitDays::snapshot($cli->db, static fn (): array => DeliveryEstimates::evaluate($cli->db));
         $sum = DeliveryEstimates::sum($ev, $from, $to, $store);
         $cli->log(sprintf('mode %s; %s to %s%s: estimate %d pence = %d parcels %d pence + labels priced still to be charged %d pence', DeliveryEstimates::mode($cli->db), $from, $to,
@@ -114,4 +144,4 @@ exit(Cli::main('delivery_estimates', ['show', 'time', 'snapshot', 'refresh', 'fr
         }
         $cli->log(sprintf('  %d candidates, %.3f s', $ev['candidates'], $ev['seconds']));
         return Cli::OK;
-    }, true, true));
+    }, false, true));

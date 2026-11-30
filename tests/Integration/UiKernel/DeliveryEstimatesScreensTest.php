@@ -124,4 +124,42 @@ final class DeliveryEstimatesScreensTest extends KernelUiTestCase
         self::assertStringNotContainsString('style=', $drill->body);
         self::assertSame(404, $rev->get('/ui/profit/not-billed', $q)->status, 'on: profit.view only (the reviewer without Finance does not)');
     }
+
+    /**
+     * DE18 (the Codex review of 7ef6aadd, M lock timeout): another worker holds the estimate's lock past the page's wait: Real profit without its
+     * line and with the note "updating", the drill-down with the note only; the next page has the line again (each page decides for itself). A
+     * page's own evaluation shows the drill-down's ended list as coming with the next refresh; after the refresh, the list.
+     */
+    public function testPastTheLocksWaitThePagesSayUpdatingAndTheEndedListComesWithTheRefresh(): void
+    {
+        self::assertArrayHasKey('est_updating', Words::PROFIT, 'the words (DE18)');
+        $fin = $this->signIn($this->uiUser('finance'));
+        $q = ['period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30'];
+        self::mode('on');
+        $holder = \CW\Tests\Support\TestDb::connect();
+        self::assertSame(1, (int) $holder->value('SELECT GET_LOCK(?, 0)', [\CW\Profit\DeliveryEstimateCache::lockName(self::$db)]));
+        \CW\Profit\DeliveryEstimateCache::$lockWait = 1;
+        try {
+            $real = $fin->get('/ui/profit/real', $q);
+            self::assertSame(200, $real->status, $real->describe());
+            self::assertStringContainsString(Words::PROFIT['est_updating'], $real->text());
+            self::assertNotContains(Words::PROFIT['real_delivery_est'], array_column(self::rows($real, 'real-profit'), 0), 'Real profit without the estimate line');
+            $drill = $fin->get('/ui/profit/not-billed', $q + ['store' => $this->vpg]);
+            self::assertSame(200, $drill->status, $drill->describe());
+            self::assertStringContainsString(Words::PROFIT['est_updating'], $drill->text());
+            self::assertStringNotContainsString(Words::say('PROFIT', 'est_real_line', '£3.76'), $drill->text());
+        } finally {
+            $holder->value('SELECT RELEASE_LOCK(?)', [\CW\Profit\DeliveryEstimateCache::lockName(self::$db)]);
+            \CW\Profit\DeliveryEstimateCache::$lockWait = 15;
+        }
+        $real = $fin->get('/ui/profit/real', $q);
+        self::assertStringNotContainsString(Words::PROFIT['est_updating'], $real->text(), 'the next page decides for itself');
+        self::assertContains(Words::PROFIT['real_delivery_est'], array_column(self::rows($real, 'real-profit'), 0));
+        $drill = $fin->get('/ui/profit/not-billed', $q + ['store' => $this->vpg]);
+        self::assertStringContainsString(Words::PROFIT['est_ended_pending'], $drill->text(), 'a page\'s own evaluation: the ended list comes with the refresh');
+        \CW\Profit\DeliveryEstimates::refresh(self::$db);
+        $drill = $fin->get('/ui/profit/not-billed', $q + ['store' => $this->vpg]);
+        self::assertStringNotContainsString(Words::PROFIT['est_ended_pending'], $drill->text(), 'after the refresh: the list of its generation');
+        self::assertStringContainsString(Words::say('PROFIT', 'est_real_line', '£3.76'), $drill->text());
+    }
 }

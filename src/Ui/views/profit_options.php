@@ -42,3 +42,6 @@ $hidden = $hidden ?? [];
 <?php if (($warn ?? null) !== null): ?>
 <p class="note" role="status"><?= $e($warn) ?></p>
 <?php endif; ?>
+<?php if (\CW\Profit\DeliveryEstimates::updating()): ?>
+<p class="note est-updating" role="status"><?= $word('PROFIT', 'est_updating') ?></p>
+<?php endif; ?>

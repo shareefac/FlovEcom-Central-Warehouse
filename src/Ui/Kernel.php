@@ -170,6 +170,8 @@ final class Kernel
     {
         $rid = bin2hex(random_bytes(8));
         $this->deadCookie = false;
+        // CW-1197 (DE18): each page decides for itself whether the delivery estimate is being worked out past its wait ("updating")
+        \CW\Profit\DeliveryEstimates::markUpdating(false);
         try {
             $response = $this->dispatch($req, $rid);
         } catch (CwException $e) {

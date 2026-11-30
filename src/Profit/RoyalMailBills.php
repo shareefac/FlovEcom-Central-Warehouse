@@ -309,6 +309,7 @@ final class RoyalMailBills
                     Audit::write($db, $caller, 'delivery_bill.undo', 'carrier_invoice', (string) $inv['id'], null, ['carrier' => (string) $inv['carrier'],
                         'account' => (string) $inv['account'], 'invoice' => (string) $inv['invoice_no'], 'net_pence' => (int) $inv['net_pence'],
                         'allocations_ended' => count($s['end']), 'allocations_added' => count($s['add'])]);
+                    DeliveryEstimateRevision::bump($db, 'rm_bill.undo'); // the estimate's must-match revision, in this write (DE18)
                 });
             }));
             $this->pinAfter($caller, null);
@@ -816,6 +817,7 @@ final class RoyalMailBills
                         $db->exec('INSERT INTO carrier_day_cover (account_id, day, import_id) VALUES ' . implode(', ', array_fill(0, count($chunk), '(?, ?, ?)')),
                             array_merge(...array_map(static fn (string $d): array => [$account['id'], $d, $u['import_id']], $chunk)));
                     }
+                    DeliveryEstimateRevision::bump($db, 'rm_report.import'); // a report's days and labels in, in this write (DE18)
                 }
                 return $u;
             });
@@ -1146,6 +1148,7 @@ final class RoyalMailBills
                         'net_pence' => $bill['net'], 'sha256' => $bill['sha256'], 'allocations' => count(array_filter($s['desired'],
                             static fn (array $a): bool => $a['invoice_id'] === $id)), 'allocations_ended' => count($s['end']), 'allocations_added' => count($s['add'])]
                         + ($old === null ? [] : ['replaces' => (int) $old['id']]) + array_diff_key($audit, ['plan_sha256' => true]));
+                    DeliveryEstimateRevision::bump($db, $old === null ? 'rm_bill.store' : 'rm_bill.replace'); // made live in this write (DE18)
                     return $id;
                 });
             }));
@@ -1375,8 +1378,8 @@ final class RoyalMailBills
     private function abandon(int $id): void
     {
         try {
-            $this->db->exec("UPDATE carrier_invoice SET status = 'undone', ended_actor = ?, ended_at = ? WHERE id = ? AND status = 'loading'",
-                [self::NOT_STORED, Clock::db(($this->clock)()), $id]);
+            DeliveryEstimateRevision::ifChanged($this->db, 'rm_bill.abandon', fn (Db $db): int => $db->exec("UPDATE carrier_invoice SET status = 'undone', ended_actor = ?, "
+                . "ended_at = ? WHERE id = ? AND status = 'loading'", [self::NOT_STORED, Clock::db(($this->clock)()), $id]));
             $this->sweep();
         } catch (\Throwable) {
             // the connection is gone: the next write or the nightly (sweep) does it
@@ -1527,13 +1530,15 @@ final class RoyalMailBills
     {
         $this->drainPins();
         $now = Clock::db(($this->clock)());
-        $this->db->exec("UPDATE carrier_invoice SET status = 'undone', ended_actor = ?, ended_at = ? WHERE status = 'loading'", [self::NOT_STORED, $now]);
+        // each statement in its own transaction, the estimate's must-match revision moved on with it when it changed a row (DE18)
+        DeliveryEstimateRevision::ifChanged($this->db, 'rm_bill.sweep', static fn (Db $db): int => $db->exec("UPDATE carrier_invoice SET status = 'undone', ended_actor = ?, "
+            . "ended_at = ? WHERE status = 'loading'", [self::NOT_STORED, $now]));
         do {
             $ids = array_map('intval', $this->db->column("SELECT a.id FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
                 . "AND i.status IN ('superseded', 'undone') WHERE a.ended_at IS NULL ORDER BY a.id LIMIT 1000"));
             if ($ids !== []) {
-                $this->db->exec('UPDATE carrier_allocation SET ended_at = ? WHERE ended_at IS NULL AND id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')',
-                    [$now, ...$ids]);
+                DeliveryEstimateRevision::ifChanged($this->db, 'rm_bill.sweep', static fn (Db $db): int => $db->exec('UPDATE carrier_allocation SET ended_at = ? WHERE ended_at IS NULL '
+                    . 'AND id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')', [$now, ...$ids]));
             }
         } while (count($ids) === 1000);
     }
@@ -1585,6 +1590,7 @@ final class RoyalMailBills
                 self::apply($db, $s, Clock::db(($this->clock)()));
                 Audit::write($db, $caller, 'delivery_bill.replan', 'carrier_account', (string) $account['id'], null, ['keys' => count($s['keys']),
                     'allocations_ended' => count($s['end']), 'allocations_added' => count($s['add'])]);
+                DeliveryEstimateRevision::bump($db, 'rm_bill.replan'); // DE18
                 return count($s['end']) + count($s['add']);
             });
         }));

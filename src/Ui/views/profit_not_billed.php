@@ -18,6 +18,7 @@ $rateName = static function (string $key) use ($products): string {
 <?php if ($mode === 'preview'): ?>
 <p class="note" role="status"><?= $word('PROFIT', 'est_preview') ?></p>
 <?php endif; ?>
+<?php if (!($updating ?? false)): ?>
 <p class="muted"><?= $word('PROFIT', 'est_intro') ?> <?= $say('PROFIT', 'est_as_of', \CW\Clock::fromDb((string) $ev['as_of'])->setTimezone(new \DateTimeZone('Europe/London'))->format('H:i')) ?></p>
 <p class="est-total"><strong><?= $e(\CW\Ui\Words::say('PROFIT', 'est_total', $gbp((int) $total['total']), (string) $total['parcels'], $gbp((int) $total['pence']), $gbp((int) $total['part_b']))) ?></strong></p>
 <p class="muted"><?= $e(\CW\Ui\Words::say('PROFIT', 'est_real_line', $gbp((int) $realLine))) ?> <?= $word('PROFIT', 'est_moves') ?></p>
@@ -118,6 +119,9 @@ $rateName = static function (string $key) use ($products): string {
 </table>
 </div>
 
+<?php if ($exitsPending ?? false): ?>
+<p class="muted est-ended-pending"><?= $word('PROFIT', 'est_ended_pending') ?></p>
+<?php endif; ?>
 <?php if ($listed !== []): ?>
 <h2><?= $e(\CW\Ui\Words::say('PROFIT', 'est_listed', (string) \CW\Profit\ProfitViews::ROW_LIMIT)) ?></h2>
 <div class="table-wrap">
@@ -156,4 +160,5 @@ $rateName = static function (string $key) use ($products): string {
       \CW\Ui\Html::day($w['night']), $gbp($w['expected']), $gbp($w['billed']))) ?></li>
 <?php endforeach; ?>
 </ul>
+<?php endif; ?>
 <?php endif; ?>

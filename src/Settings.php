@@ -744,6 +744,9 @@ final class Settings
                 'version' => $v['version']] + ($provisional !== $was ? ($provisional === 0 ? ['confirmed' => true] : ['agreed' => false]) : [])
                 + ($loosened ? ['loosened' => true] : []));
             $this->rows = null;
+            if (str_starts_with($key, 'delivery.est_')) {
+                \CW\Profit\DeliveryEstimateRevision::bump($db, 'setting'); // an estimate setting: the estimate's must-match revision, in this write (DE18)
+            }
             return ['changed' => true, 'before' => $before, 'after' => $after, 'version' => $v['version']];
         });
     }

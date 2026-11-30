@@ -45,13 +45,19 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
         return DeliveryEstimateCache::$counts + ['hit' => 0, 'computed' => 0, 'stored' => 0, 'waited' => 0, 'stale' => 0];
     }
 
-    /** @return array{0: array<string, mixed>, 1: int, 2: int} the next page's evaluation, the evaluations it worked out, the kept rows it used */
+    /**
+     * The next page's evaluation, the evaluations worked out for it, and 1 when it was served the kept row at once (DE18: a page that finds none
+     * has it worked out under the lock in a snapshot of its own, then reads it: that is no kept row served).
+     *
+     * @return array{0: array<string, mixed>, 1: int, 2: int}
+     */
     private static function next(): array
     {
         $n = DeliveryEstimates::$evaluations;
-        $h = self::counts()['hit'];
+        $c = self::counts();
         $ev = self::ev();
-        return [$ev, DeliveryEstimates::$evaluations - $n, self::counts()['hit'] - $h];
+        $d = self::counts();
+        return [$ev, DeliveryEstimates::$evaluations - $n, ($d['missed'] ?? 0) === ($c['missed'] ?? 0) && $d['hit'] > $c['hit'] && DeliveryEstimates::$evaluations === $n ? 1 : 0];
     }
 
     /** What a page is served is exactly what the evaluation works out right now with nothing kept. */
@@ -67,7 +73,7 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
 
     private static function hasRefresh(): void
     {
-        self::assertTrue(method_exists(DeliveryEstimates::class, 'refresh'), 'the 5-minute refresh (DE17 3)');
+        self::assertTrue(method_exists(DeliveryEstimates::class, 'refresh'), 'the refresh (DE17 3, DE18: every minute)');
     }
 
     /** @return list<string> the kinds health() says now */
@@ -247,7 +253,7 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
     }
 
     /**
-     * D5 (DE17 3): the refresh runs under the job's lock (another run holding it: skipped) and one at a time with the pages: while a page holds
+     * D5 (DE17 3, DE18): the refresh runs under its own job's lock (another refresh holding it: skipped) and one at a time with the pages: while a page holds
      * the evaluation's lock the refresh writes nothing ("busy"); free, it writes both rows in one statement and a page reads them.
      */
     public function test_d5_the_refresh_under_its_job_lock_and_one_at_a_time_with_a_page(): void
@@ -265,12 +271,12 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
             return [proc_close($p), $out];
         };
         $job = TestDb::connect();
-        self::assertSame(1, (int) $job->value('SELECT GET_LOCK(?, 0)', ['cw_job:delivery_estimates:' . TestDb::name()]));
+        self::assertSame(1, (int) $job->value('SELECT GET_LOCK(?, 0)', ['cw_job:delivery_estimates_refresh:' . TestDb::name()]));
         [$code, $out] = $cli();
         self::assertSame(0, $code);
         self::assertStringContainsString('another run of this job holds its lock', $out);
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM delivery_est_cache'), 'nothing written');
-        $job->value('SELECT RELEASE_LOCK(?)', ['cw_job:delivery_estimates:' . TestDb::name()]);
+        $job->value('SELECT RELEASE_LOCK(?)', ['cw_job:delivery_estimates_refresh:' . TestDb::name()]);
         [$code, $out] = $cli();
         self::assertSame(0, $code, $out);
         self::assertStringContainsString('refresh: written', $out);
@@ -297,7 +303,7 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
         $this->rmBill([RmBill::line('2026-11-24', 'TPL', 1, 254, '901')], '9070002002', 'Nov 26, 2026');
         RmFixtures::report(new RoyalMailBills(self::$db, $this->clock()), self::system(), $this->rmAcct, [RmFixtures::label('JV970009101GB', 'TPL48HV', '2026-11-25', null,
             ['channel_code' => 'manual'])], '2026-11-25', '2026-11-25');
-        $config = ['carrier_account', 'carrier_account_party', 'delivery_party', 'channel', 'carrier_product', 'app_setting'];
+        $config = ['carrier_account', 'carrier_account_party', 'delivery_party', 'channel', 'carrier_product', 'app_setting', 'delivery_est_revision'];
         foreach (DeliveryEstimateCache::parts() as $part => $sql) {
             foreach (self::$db->all('EXPLAIN ' . $sql) as $r) {
                 $table = (string) ($r['table'] ?? '');
@@ -339,7 +345,10 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
         }
     }
 
-    /** R6 C4, the same meaning: a page that began before another wrote the row reuses it after the lock; past the lock's wait, worked out, not written. */
+    /**
+     * R6 C4 (DE18): a page that began before another wrote the row reuses it; past the lock's wait, the page is drawn without the estimate
+     * ("updating"): nothing worked out outside the lock, nothing written.
+     */
     public function test_d8_one_evaluation_at_a_time_between_pages(): void
     {
         self::dpdOrder($this->vpg, '7001', '2000001', '2026-11-26', '6530000001');
@@ -351,7 +360,8 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
             $eb = ProfitDays::snapshot($b, static fn (): array => DeliveryEstimates::evaluate($b));
             return [DeliveryEstimates::evaluate($a), $eb];
         });
-        self::assertSame([1, 1, 1], [DeliveryEstimates::$evaluations - $n, self::counts()['hit'] - $c0['hit'], self::counts()['stored'] - $c0['stored']]);
+        // b worked it out once (under the lock, in a snapshot of its own) and read it; a, whose snapshot began before, reads it as it is now
+        self::assertSame([1, 2, 1], [DeliveryEstimates::$evaluations - $n, self::counts()['hit'] - $c0['hit'], self::counts()['stored'] - $c0['stored']]);
         self::assertSame($eb['days'], $ea['days']);
         self::setting('delivery.est_close_days_dpd', 6);
         $holder = TestDb::connect();
@@ -359,38 +369,46 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
         DeliveryEstimateCache::$lockWait = 1;
         $before = (string) self::$db->value('SELECT stamp FROM delivery_est_cache WHERE id = 1');
         $c0 = self::counts();
-        [$ev, $evals] = self::next();
-        self::assertSame([1, 1, 0], [$evals, self::counts()['waited'] - $c0['waited'], self::counts()['stored'] - $c0['stored']]);
+        $n = DeliveryEstimates::$evaluations;
+        $real = (new ExpenseViews(self::$db))->realProfit('2026-11-01', '2026-11-30', $this->vpg, false, 'on');
+        self::assertSame([0, 1, 0], [DeliveryEstimates::$evaluations - $n, self::counts()['waited'] - $c0['waited'], self::counts()['stored'] - $c0['stored']]);
+        self::assertTrue(DeliveryEstimates::updating(), 'the page says it is updating');
+        self::assertSame([false, 0], [$real[0]['est_on'], $real[0]['delivery_est']], 'drawn without the estimate');
         self::assertSame($before, (string) self::$db->value('SELECT stamp FROM delivery_est_cache WHERE id = 1'), 'nothing written without the lock');
-        self::assertTruth($ev, 'without the lock');
         $holder->value('SELECT RELEASE_LOCK(?)', [DeliveryEstimateCache::lockName(self::$db)]);
     }
 
-    /** R6 C5, the same meaning: the 60-day ended list is read once for every shop and kept with the evaluation's stamp; a shop's list is its part. */
+    /**
+     * R6 C5 (DE18): the 60-day ended list is read once for every shop by the refresh and kept with the evaluation (one generation); a shop's list
+     * is its part; the pages read it (nothing worked out).
+     */
     public function test_d9_the_ended_list_is_kept_with_the_stamp(): void
     {
         self::dpdOrder($this->vpg, '7001', '2000001', '2026-11-10', '6530000001');
         self::dpdOrder($this->vpg, '7002', '2000002', '2026-11-26', '6530000002');
         $this->dpdBill([self::dpdLine('2026-11-26', '6530000002', 376)], '62400001');
         $list = static fn (?int $s): array => ProfitDays::snapshot(self::$db, static fn (): array => DeliveryEstimates::exits(self::$db, DeliveryEstimates::evaluate(self::$db), $s));
+        self::assertSame('written', DeliveryEstimates::refresh(self::$db)['done']);
         $c0 = self::counts();
+        $n = DeliveryEstimates::$evaluations;
         $all = $list(null);
         $mine = $list($this->vpg);
-        self::assertSame([2, 2], [self::counts()['computed'] - $c0['computed'], self::counts()['hit'] - $c0['hit']], 'worked out once each, then reused');
+        self::assertSame([0, 0, 4], [DeliveryEstimates::$evaluations - $n, self::counts()['computed'] - $c0['computed'], self::counts()['hit'] - $c0['hit']],
+            'the evaluation and its list read, twice: nothing worked out');
         self::assertSame(['7001'], array_column($mine, 'order_ref'));
         self::assertSame($all, $mine);
         DeliveryEstimateCache::$enabled = false;
         self::assertSame($mine, $list($this->vpg), 'what the list reads with nothing kept');
     }
 
-    /** DE17 8: the release's crons have the nightly note and the 5-minute refresh, one line each, in production's and staging's files alike. */
+    /** DE17 8, DE18: the release's crons have the nightly note and the every-minute refresh (its own log), one line each, in production's and staging's files alike. */
     public function test_d10_the_two_cron_lines(): void
     {
         foreach (['production/cw-prod.cron' => ['/opt/cw-prod', 'cw_prod'], 'staging/cw-staging.cron' => ['/opt/cw-staging', 'cw_staging']] as $file => [$root, $db]) {
             $cron = (string) file_get_contents(dirname(__DIR__, 3) . '/deploy/' . $file);
             self::assertSame(2, preg_match_all('#^[^\#\n]*bin/delivery_estimates\.php#m', $cron), "{$file}: two lines");
-            self::assertStringContainsString("\n*/5 * * * *  root  cd {$root} && timeout 60 nice -n 10 php -d memory_limit=256M bin/delivery_estimates.php --db={$db} --refresh "
-                . ">> /var/log/cw/delivery_estimates.log 2>&1\n", $cron);
+            self::assertStringContainsString("\n* * * * *  root  cd {$root} && timeout 50 nice -n 10 php -d memory_limit=256M bin/delivery_estimates.php --db={$db} --refresh "
+                . ">> /var/log/cw/delivery_estimates_refresh.log 2>&1\n", $cron);
             self::assertStringContainsString("\n50 3 * * *  root  cd {$root} && timeout 300 php -d memory_limit=512M bin/delivery_estimates.php --db={$db} --snapshot ", $cron);
         }
     }

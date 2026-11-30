@@ -44,16 +44,22 @@ final class Migration0087Test extends IntegrationTestCase
         $tables = $db->column("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1");
         $cols = $db->column("SELECT CONCAT(table_name, '.', column_name, ':', column_type) FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY 1");
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
-        self::assertSame(['delivery_est_cache', 'delivery_est_snapshot'], array_values(array_diff($db->column("SELECT TABLE_NAME FROM information_schema.TABLES "
-            . 'WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1'), $tables)), 'two new tables: the nightly note and the cache (DE16)');
+        self::assertSame(['delivery_est_cache', 'delivery_est_revision', 'delivery_est_snapshot'], array_values(array_diff($db->column("SELECT TABLE_NAME FROM information_schema.TABLES "
+            . 'WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1'), $tables)), 'three new tables: the nightly note, the cache (DE16) and the must-match revision (DE18)');
         $after = $db->column("SELECT CONCAT(table_name, '.', column_name, ':', column_type) FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY 1");
         self::assertSame([], array_values(array_filter(array_diff($after, $cols), static fn (string $c): bool => !str_starts_with($c, 'delivery_est_snapshot.')
-            && !str_starts_with($c, 'delivery_est_cache.'))),
+            && !str_starts_with($c, 'delivery_est_cache.') && !str_starts_with($c, 'delivery_est_revision.'))),
             'no column added to any other table (no profit_day column)');
         self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM delivery_est_snapshot'));
         self::assertSame(['Select', 'Insert'], Grants::desired('delivery_est_snapshot'), 'the note is written once a night, never changed or deleted');
         self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM delivery_est_cache'));
         self::assertSame(['Select', 'Insert', 'Update'], Grants::desired('delivery_est_cache'), 'the cache is overwritten, never deleted');
+        // DE18: the must-match revision, its one row seeded; only its counter, time and writer change (no INSERT, no DELETE)
+        self::assertSame([['id' => 1, 'rev' => 0, 'why' => 'seeded']], array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'rev' => (int) $r['rev'],
+            'why' => (string) $r['why']], $db->all('SELECT id, rev, why FROM delivery_est_revision')));
+        self::assertSame(['Select'], Grants::desired('delivery_est_revision'));
+        self::assertSame(['rev' => ['Update'], 'bumped_at' => ['Update'], 'why' => ['Update']], Grants::desiredColumns('delivery_est_revision'));
+        $db->exec("UPDATE delivery_est_revision SET rev = rev + 1, why = 'test' WHERE id = 1");
         $s = new Settings($db);
         self::assertSame(['off', 7, 14, 45, 10, 10, 35, '', 120, 25], array_map(static fn (string $k): mixed => $s->get($k), ['delivery.est_mode', 'delivery.est_close_days_dpd',
             'delivery.est_close_days_royal_mail', 'delivery.est_max_days', 'delivery.est_bill_gap_days', 'delivery.est_rate_min_parcels', 'delivery.est_rate_lookback_days',
@@ -65,6 +71,8 @@ final class Migration0087Test extends IntegrationTestCase
         }
         self::assertSame($after, $db->column("SELECT CONCAT(table_name, '.', column_name, ':', column_type) FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY 1"));
         self::assertSame($rows, $db->all("SELECT * FROM app_setting WHERE setting_key LIKE 'delivery.est\\_%' ORDER BY setting_key"), 'every statement again changes nothing');
+        self::assertSame([1, 'test'], [(int) $db->value('SELECT rev FROM delivery_est_revision WHERE id = 1'), (string) $db->value('SELECT why FROM delivery_est_revision WHERE id = 1')],
+            'run again, the revision is never set back');
         self::assertSame(10, (int) $db->value("SELECT COUNT(*) FROM config_change WHERE subject_type = 'setting' AND subject_key LIKE 'delivery.est\\_%'"));
     }
 }

@@ -23028,3 +23028,35 @@ none). The public functions the Profit pages use keep their signatures (refresh(
 them, undo full installs the rollback release's cron (neither line), undo quick leaves both and the refresh does nothing while off. Gate (G5
 and the timing script): warm adds at most 0.3 s with no evaluation; must-match changed: one evaluation at most 2.5 s, the page at most 3.5 s
 added; the refresh run at most 5 s; 160 MB (200 MB with bills 14 days late or a report day out).
+
+**DE18. A must-match revision; one generation; the lock before the snapshot; one clock; the refresh every minute (the Codex review of 7ef6aadd,
+2 High, 9 Medium, 1 Low, and the production timing of it; the lead's decision of 30 Nov 2026).** (1) THE REVISION: one counter row
+(delivery_est_revision, 0087, seeded) is moved on IN THE SAME TRANSACTION that makes a must-match change effective, as its last statement
+(DeliveryEstimateRevision::bump, ::inOne, ::ifChanged): a Royal Mail bill made live, replaced (its promotion from "loading"), undone, abandoned
+or swept; a re-plan; a report's labels and days in; a DPD bill stored, replaced, undone; DPD lines matched again; a Parcel2Go bill stored,
+placed, undone, switched on or off; the staff's Parcel2Go "My Orders" import (it fills tracking numbers of shares priced already); a
+delivery.est_* setting; a carrier account or party changed from the command line. The stamp = the revision, the UK day, the knobs, the code and,
+as a belt, the index reads of DE17. A DEPARTURE from "no change in any bill writer": the writers above each gained one statement; nothing else in
+them changed. DeliveryEstimateRevisionGuardTest reads src/ and bin/ and fails when a write of a must-match table (carrier_invoice, its lines, its
+rows, allocations, day covers, report imports, Parcel2Go imports and charges, carrier accounts, parties, products, channels, app_setting) is not
+inside a bump, a helper whose every caller bumps, or its short list of writes that change nothing the estimate reads (step A of a Royal Mail
+bill, "loading", counts nowhere until step B bumps; the go-live hold setting; the AI reader's settings; a channel's key, mode or first load).
+The order flow's writes stay lag-allowed (orders, payments, parcels, labels and Parcel2Go tracking from the APIs). (2) ONE GENERATION: the refresh
+publishes the evaluation and its 60-day ended list in one statement with one generation id; the drill-down shows the ended list only with the
+evaluation of its own generation (a page that works the evaluation out publishes it alone: its ended list "comes with the next update", within
+a minute); the refresh keeps the rows only when both are of one generation, the stamp, and fresh. The drill-down never works the ended list out
+on a page (the production timing: it was the cold drill-down's extra 1.2-1.7 s). (3) THE LOCK BEFORE THE SNAPSHOT: a page that finds no kept
+evaluation of its stamp (DeliveryEstimateMiss) has it worked out OUTSIDE its snapshot: the estimate's lock first, then a snapshot of its own
+(its stamp read again: a row published meanwhile is used), the evaluation published, then the page's reads run again whole in a new snapshot
+(ProfitDays::snapshot, at most twice). Past the lock's wait (15 s) the page is drawn WITHOUT the estimate and says "Delivery estimate updating:
+refresh the page in a moment" (Real profit without its line; the drill-down the note only); never worked out outside the lock, never twice;
+each page decides for itself (Kernel::handle). (4) ONE CLOCK: freshness by the UTC clock (DeliveryEstimates::now()); a row's time is its
+snapshot's (made_at = the evaluation's as_of: what the page says it was worked out at); a time still to come (a clock stepped back) is never
+served nor kept, and health says the refresh is late. (5) THE REFRESH EVERY MINUTE (`* * * * *`, timeout 50, its own log
+delivery_estimates_refresh.log): the mode read first (off: nothing, before any lock); its OWN job lock (delivery_estimates_refresh), never the
+nightly note's (delivery_estimates); kept at once (a few hundredths of a second) unless the revision or the day moved or the rows are 5 minutes
+old. A page is cold only between a must-match change and the next minute's refresh (and after each UK midnight). (6) The command line's --show
+reads a kept row when it may and never writes (read only); --time always works one out and keeps nothing (a simulated backlog never reaches the
+shared rows). (7) Health: "est_cache_missing" when the estimate is on and the kept rows' table or the revision's row is missing. Gates as DE17,
+plus the refresh kept at most 0.1 s; G5 times the authenticated pages (route, access, controller, rendered page) with the scheduled refresh held
+off by its job lock, and its simulated backlog in its own process.

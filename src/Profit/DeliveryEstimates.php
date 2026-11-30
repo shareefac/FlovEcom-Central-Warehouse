@@ -60,6 +60,11 @@ final class DeliveryEstimates
     public static int $backlogDays = 0;
     /** The go-live gate G5 only (PLAN 6.4): these days read as covered by no report (the wider scope of a missing report; nothing is written). @var list<string> */
     public static array $assumeUncovered = [];
+    /**
+     * The go-live gate G5 only (DE18: the authenticated pages timed in preview as the switch would show them): the mode this process reads in place of
+     * the setting (null: the setting). Nothing is written; every other process reads the setting.
+     */
+    public static ?string $gateMode = null;
     /** How many evaluations were worked out (not memo hits, not the kept one served: DE17 6): at most one per page snapshot (DE3), none warm. */
     public static int $evaluations = 0;
     /** @var array<string, array<string, mixed>> "connection:serial" => its evaluation */
@@ -68,6 +73,8 @@ final class DeliveryEstimates
     private static array $ukDays = [];
     /** The as_of of the last evaluation handed out (workedOut()). */
     private static ?string $asOf = null;
+    /** This request draws no estimate: it could not be worked out in time (updating(), DE18). */
+    private static bool $updating = false;
 
     // ---- settings and mode ---------------------------------------------------------------------------------------------------------------
 
@@ -96,6 +103,9 @@ final class DeliveryEstimates
     /** off, preview or on (DE2): a value not understood is off. */
     public static function mode(Db $db): string
     {
+        if (self::$gateMode !== null) {
+            return self::$gateMode;
+        }
         return (string) self::settings($db)['delivery.est_mode'];
     }
 
@@ -149,13 +159,18 @@ final class DeliveryEstimates
                 unset(self::$memo[$k]);
             }
         }
-        // the must-match stamp of this snapshot, then the kept evaluation when it is of the same stamp and fresh (DE16, DE17), else worked out here
-        // and kept; $evaluations counts the evaluations worked out (a page served the kept one works out none)
+        if (self::$updating) {
+            // the page's last run after the estimate could not be worked out in time (its lock busy past the wait): the pages draw none
+            throw new \RuntimeException('the delivery estimate is updating: ask updating() before evaluate()');
+        }
+        // the must-match stamp of this snapshot, then the kept evaluation of the same stamp, fresh (DE16, DE17, DE18); else, off or read only, worked
+        // out here; else a miss: ProfitDays::snapshot works it out under the lock in a snapshot of its own (fill()) and runs this page again.
+        // $evaluations counts the evaluations worked out (a page served the kept one works out none)
         $today = self::today();
         $stamp = DeliveryEstimateCache::stamp($db, self::context($today));
-        $out = DeliveryEstimateCache::get($db, DeliveryEstimateCache::EVALUATION, $stamp, static function () use ($db, $serial, $today): array {
+        $out = DeliveryEstimateCache::evaluation($db, $stamp, static function () use ($db, $serial, $today): array {
             self::$evaluations++;
-            return self::work($db, $serial, $today);
+            return self::work($db, $serial, $today) + ['generation' => str_repeat('0', 32)];
         });
         $out['serial'] = $serial;
         $out['stamp'] = $stamp;
@@ -165,30 +180,117 @@ final class DeliveryEstimates
     }
 
     /**
-     * The refresh (DE17 3; bin/delivery_estimates.php --refresh, every 5 minutes under its job lock): in ONE snapshot (read only), the evaluation and
-     * its 60-day ended list worked out and kept together in one statement, unless the kept ones are of the same must-match stamp and under 4
-     * minutes old; one at a time with the pages. Nothing else is written. Off: nothing. $mode: the mode it runs in (null: the setting; the kit's
-     * gate and the timing script pass it, as the pages' $estMode).
+     * A page found no kept evaluation of its stamp (DeliveryEstimateMiss): called by ProfitDays::snapshot OUTSIDE the page's snapshot. The estimate's
+     * lock first (one evaluation at a time: the pages and the refresh), THEN a snapshot of its own: its stamp, the row as it is now (another worker
+     * may have published it while this waited: used as it is), else the evaluation worked out there and published (one statement). False: the lock
+     * not had within the wait: the page is drawn without the estimate ("updating", DE18), never worked out outside the lock.
+     */
+    public static function fill(Db $db): bool
+    {
+        if (!DeliveryEstimateCache::lock($db)) {
+            return false;
+        }
+        try {
+            ProfitDays::snapshot($db, static function (Db $db): void {
+                $at = Clock::db(self::now()); // the snapshot's own time: its data are as old as this (DE18)
+                $serial = (int) ProfitDays::serial($db);
+                $today = self::today();
+                $stamp = DeliveryEstimateCache::stamp($db, self::context($today));
+                if (DeliveryEstimateCache::latest($db, $stamp) !== null) {
+                    return; // published meanwhile
+                }
+                $t = microtime(true);
+                self::$evaluations++;
+                $gen = bin2hex(random_bytes(16));
+                $ev = array_replace(self::work($db, $serial, $today), ['as_of' => $at, 'generation' => $gen]);
+                DeliveryEstimateCache::$counts['computed']++;
+                DeliveryEstimateCache::publish($db, [[DeliveryEstimateCache::EVALUATION, $stamp, $ev, microtime(true) - $t, $at]], $gen, 'page');
+            });
+        } finally {
+            DeliveryEstimateCache::unlock($db);
+        }
+        return true;
+    }
+
+    /**
+     * The refresh (DE17, DE18; bin/delivery_estimates.php --refresh, every minute under its own job lock): off: nothing (before any lock). The kept
+     * evaluation and its ended list of ONE generation, of this snapshot's stamp and under REFRESH_SECONDS old: kept at once (the run noted). Else
+     * the estimate's lock, then ONE snapshot of its own (read only): the evaluation and its ended list worked out and published together (one
+     * statement, one generation). The lock not had within the wait: "busy" (another worker is working it out; nothing written). $mode: the mode it
+     * runs in (null: the setting; the kit's gate and the timing script pass it, as the pages' $estMode).
      *
      * @return array{done: string, seconds: float, bytes: int}
      */
     public static function refresh(Db $db, ?string $mode = null): array
     {
+        $t = microtime(true);
         if (($mode ?? self::mode($db)) === 'off') {
             return ['done' => 'off', 'seconds' => 0.0, 'bytes' => 0];
         }
-        return ProfitDays::snapshot($db, static function (Db $db): array {
-            $serial = (int) ProfitDays::serial($db);
-            $today = self::today();
-            $stamp = DeliveryEstimateCache::stamp($db, self::context($today));
-            return DeliveryEstimateCache::refresh($db, $stamp, static function () use ($db, $serial, $today, $stamp): array {
+        $current = static fn (Db $snap, Db $rows): bool => DeliveryEstimateCache::current($rows, DeliveryEstimateCache::stamp($snap, self::context(self::today())),
+            DeliveryEstimateCache::REFRESH_SECONDS);
+        if (ProfitDays::snapshot($db, static fn (Db $db): bool => $current($db, $db))) {
+            DeliveryEstimateCache::noted($db);
+            DeliveryEstimateCache::$counts['skipped']++;
+            return ['done' => 'kept', 'seconds' => microtime(true) - $t, 'bytes' => 0];
+        }
+        if (!DeliveryEstimateCache::lock($db)) {
+            return ['done' => 'busy', 'seconds' => microtime(true) - $t, 'bytes' => 0];
+        }
+        try {
+            $bytes = ProfitDays::snapshot($db, static function (Db $db) use ($current): int {
+                $at = Clock::db(self::now()); // the snapshot's own time (DE18)
+                if ($current($db, DeliveryEstimateCache::$memory === null ? DeliveryEstimateCache::side($db) : $db)) {
+                    return -1; // published while this waited for the lock
+                }
+                $serial = (int) ProfitDays::serial($db);
+                $today = self::today();
+                $stamp = DeliveryEstimateCache::stamp($db, self::context($today));
+                $t = microtime(true);
                 self::$evaluations++;
-                $ev = self::work($db, $serial, $today);
-                $ev['serial'] = $serial;
-                $ev['stamp'] = $stamp;
-                return [$ev, self::exitsRead($db, $ev, null, 100)];
+                $gen = bin2hex(random_bytes(16));
+                $ev = array_replace(self::work($db, $serial, $today), ['as_of' => $at, 'generation' => $gen, 'serial' => $serial, 'stamp' => $stamp]);
+                $exits = self::exitsRead($db, $ev, null, 100);
+                DeliveryEstimateCache::$counts['computed']++;
+                $s = microtime(true) - $t;
+                return DeliveryEstimateCache::publish($db, [[DeliveryEstimateCache::EVALUATION, $stamp, $ev, $s, $at], [DeliveryEstimateCache::EXITS, $stamp, $exits, $s, $at]],
+                    $gen, 'refresh');
             });
-        });
+        } finally {
+            DeliveryEstimateCache::unlock($db);
+        }
+        if ($bytes < 0) {
+            DeliveryEstimateCache::noted($db);
+            DeliveryEstimateCache::$counts['skipped']++;
+            return ['done' => 'kept', 'seconds' => microtime(true) - $t, 'bytes' => 0];
+        }
+        DeliveryEstimateCache::$counts['refreshed']++;
+        return ['done' => 'written', 'seconds' => microtime(true) - $t, 'bytes' => $bytes];
+    }
+
+    /** The page's last run after the estimate could not be worked out in time: the pages draw Real profit without it (ProfitDays::snapshot, DE18). */
+    public static function markUpdating(bool $on): void
+    {
+        self::$updating = $on;
+    }
+
+    /** Whether this request draws no estimate because it is being worked out (its lock busy past the wait): the pages say "updating" (DE18). */
+    public static function updating(): bool
+    {
+        return self::$updating;
+    }
+
+    /**
+     * The drill-down's 60-day ended list (exits()) of the evaluation's own generation, as the refresh published it with the evaluation (DE18); null:
+     * not there for this generation yet (it comes with the next refresh: the page says so). Off or read only: read here.
+     *
+     * @param array<string, mixed> $ev
+     * @return ?list<array<string, mixed>>
+     */
+    public static function endedList(Db $db, array $ev, ?int $store): ?array
+    {
+        $all = DeliveryEstimateCache::endedList($db, (string) ($ev['stamp'] ?? ''), (string) ($ev['generation'] ?? ''), static fn (): array => self::exitsRead($db, $ev, null, 100));
+        return $all === null ? null : ($store === null ? $all : array_values(array_filter($all, static fn (array $x): bool => $x['ch'] === $store)));
     }
 
     /** When the last evaluation handed out in this process was worked out (DB time, UTC): the pages' "worked out at" (DE17 5). */
@@ -1808,11 +1910,13 @@ final class DeliveryEstimates
      */
     public static function exits(Db $db, array $ev, ?int $store, int $limit = 100): array
     {
-        // read once for every shop and kept with the evaluation's stamp (DE16): a shop's list is its part of it (the same reads per shop)
-        $stamp = $ev['stamp'] ?? null;
-        if ($limit === 100 && is_string($stamp) && DeliveryEstimateCache::known($db) === $stamp) {
-            $all = DeliveryEstimateCache::get($db, DeliveryEstimateCache::EXITS, $stamp, static fn (): array => self::exitsRead($db, $ev, null, 100));
-            return $store === null ? $all : array_values(array_filter($all, static fn (array $x): bool => $x['ch'] === $store));
+        // the list the refresh published with this evaluation (one generation, DE18) when it is there; else read here (a shop's list is its part
+        // of every shop's: the same reads per shop)
+        if ($limit === 100 && is_string($ev['stamp'] ?? null) && DeliveryEstimateCache::known($db) === $ev['stamp']) {
+            $kept = self::endedList($db, $ev, $store);
+            if ($kept !== null) {
+                return $kept;
+            }
         }
         return self::exitsRead($db, $ev, $store, $limit);
     }
@@ -2067,15 +2171,24 @@ final class DeliveryEstimates
                     'data' => ['account' => (string) $a['account_no'], 'after' => $c['gap_after'], 'next' => $c['gap_next']]];
             }
         }
-        // the refresh (DE17 4): its last run (rows written or kept) more than 15 minutes ago, or never: late (the pages then work the estimate out
-        // themselves, a page at a time)
+        // the refresh (DE17 4, DE18): its last run (rows written or kept) more than 15 minutes ago, never, or at a time still to come (a clock
+        // stepped back: the ONE clock is UTC): late (the pages then work the estimate out themselves, a page at a time). The kept rows' table
+        // missing while the estimate is on: said (a schema the release does not expect: the pages work it out every time, nothing kept)
         $kept = DeliveryEstimateCache::state($db);
-        if ($kept !== null && ($kept['refreshed_at'] === null
-            || $now->getTimestamp() - Clock::fromDb($kept['refreshed_at'])->getTimestamp() > DeliveryEstimateCache::VALID_SECONDS)) {
-            $out[] = ['key' => 'est_refresh_late', 'kind' => 'est_refresh_late', 'detail' => sprintf('Delivery estimate refresh late: its last run %s (bin/delivery_estimates.php '
-                . '--refresh, every 5 minutes); the pages work the estimate out themselves meanwhile', $kept['refreshed_at'] === null ? 'never'
-                : 'at ' . Clock::fromDb($kept['refreshed_at'])->setTimezone(new \DateTimeZone('Europe/London'))->format('j M H:i') . ' (UK)'),
-                'data' => ['last' => $kept['refreshed_at']]];
+        if ($kept === null || !DeliveryEstimateCache::hasRevision($db)) {
+            $out[] = ['key' => 'est_cache_missing', 'kind' => 'est_cache_missing', 'detail' => 'Delivery estimate: its kept rows\' table (delivery_est_cache) or its revision\'s '
+                . 'row (delivery_est_revision, migration 0087) is missing while the estimate is on: the pages work the estimate out themselves or miss a bill\'s change',
+                'data' => ['cache' => $kept === null ? 'missing' : 'there']];
+        }
+        if ($kept !== null) {
+            $age = $kept['refreshed_at'] === null ? null : $now->getTimestamp() - Clock::fromDb($kept['refreshed_at'])->getTimestamp();
+            if ($age === null || $age < 0 || $age > DeliveryEstimateCache::VALID_SECONDS) {
+                $out[] = ['key' => 'est_refresh_late', 'kind' => 'est_refresh_late', 'detail' => sprintf('Delivery estimate refresh late: its last run %s (bin/delivery_estimates.php '
+                    . '--refresh, every minute); the pages work the estimate out themselves meanwhile', $kept['refreshed_at'] === null ? 'never'
+                    : 'at ' . Clock::fromDb($kept['refreshed_at'])->setTimezone(new \DateTimeZone('Europe/London'))->format('j M H:i') . ' (UK)'
+                    . ($age < 0 ? ', a time still to come (the clock stepped back)' : '')),
+                    'data' => ['last' => $kept['refreshed_at']]];
+            }
         }
         $last = $db->one('SELECT MAX(taken_at) AS at, MAX(taken_day) AS d FROM delivery_est_snapshot');
         if ($last === null || $last['at'] === null || $now->getTimestamp() - Clock::fromDb((string) $last['at'])->getTimestamp() > 26 * 3600) {

@@ -116,6 +116,9 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
 <?php if ($o['parent_ref'] !== null): ?>
 <p class="note"><?= $word('PROFIT', 'delivery_resend_note') ?></p>
 <?php endif; ?>
+<?php if (\CW\Profit\DeliveryEstimates::updating()): ?>
+<p class="note est-updating" role="status"><?= $word('PROFIT', 'est_updating') ?></p>
+<?php endif; ?>
 <?php if ($delivery['not_billed'] > 0): ?>
 <p class="note"><?= $say('PROFIT', array_filter($delivery['parcels'], static fn (array $p): bool => ($p['estimate'] ?? null) !== null) !== [] ? 'not_billed_note_est' : 'not_billed_note', (string) $delivery['not_billed']) ?></p>
 <?php endif; ?>

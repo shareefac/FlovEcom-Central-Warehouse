@@ -166,6 +166,9 @@ final class ProfitController
         $canExpenses = $ctx->me()->can(ExpensesController::PERM_VIEW);
         // Without it the expense reads are not made at all (the final review of 70ab3d2, astra MEDIUM; EX48); with it they check it again inside.
         $shops = (new \CW\Expenses\ExpenseViews($ctx->db, $ctx->caller()))->realProfit($from, $to, $store, $canExpenses);
+        // CW-1197 (DE18): the estimate could not be worked out in time (another worker is working it out): Real profit without its line, and the
+        // page says "updating" (profit_options)
+        $estUpdating = \CW\Profit\DeliveryEstimates::updating();
         $query = ['period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null];
         $links = [];
         foreach ($shops as $s) {
@@ -185,8 +188,8 @@ final class ProfitController
         }
         // CW-1174 (0084, docs/decisions.md GPF9): the expenses of a Global Payments supplier that may be an invoice entered on Card fees (flagged)
         $gpDoubt = $canExpenses ? \CW\Profit\GpInvoices::doubtful($ctx->db, $from, $to, $store) : [];
-        // CW-1197 (DE17 5): when the estimate on the page was worked out (it updates every 5 minutes)
-        $estAt = \CW\Profit\DeliveryEstimates::workedOut();
+        // CW-1197 (DE17 5, DE18): when the estimate on the page was worked out (its snapshot's time); none while it is updating
+        $estAt = $estUpdating ? null : \CW\Profit\DeliveryEstimates::workedOut();
         return $ctx->page('profit_real', ['shops' => $shops, 'links' => $links, 'canExpenses' => $canExpenses, 'vatPct' => ExpensesController::vatPct($ctx), 'gpDoubt' => $gpDoubt,
             'estAt' => $estAt,
             'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store],
@@ -214,15 +217,25 @@ final class ProfitController
             if (!(($mode === 'on' && $me->can(self::PERM)) || ($mode === 'preview' && $me->can('settings.manage')))) {
                 return null;
             }
+            if (\CW\Profit\DeliveryEstimates::updating()) {
+                return ['mode' => $mode, 'updating' => true]; // DE18: being worked out by another worker past the wait: the page says so
+            }
             $ev = \CW\Profit\DeliveryEstimates::evaluate($ctx->db);
-            // Real profit's line from the same moment (the estimate as on: the preview shows what the switch would show), no expense read
+            // Real profit's line from the same moment (the estimate as on: the preview shows what the switch would show), no expense read; the
+            // 60-day ended list of the evaluation's own generation (DE18: the refresh keeps it with the evaluation; null until it has)
             return ['mode' => $mode, 'ev' => $ev, 'real' => $exp->realProfit($from, $to, $store, false, 'on'), 'panel' => \CW\Profit\DeliveryEstimates::panel($ctx->db, $ev, $store),
-                'exits' => \CW\Profit\DeliveryEstimates::exits($ctx->db, $ev, $store)];
+                'exits' => \CW\Profit\DeliveryEstimates::endedList($ctx->db, $ev, $store)];
         });
         if ($read === null) {
             return $ctx->error(404, 'not_found', Words::PROFIT['est_off'], [self::PATH . '/real', Words::MENU['profit_real']]);
         }
+        if ($read['updating'] ?? false) {
+            return $ctx->page('profit_not_billed', ['mode' => $read['mode'], 'updating' => true, 'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from,
+                'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store], 200, ['title' => Words::PROFIT['est_title']]);
+        }
         ['mode' => $mode, 'ev' => $ev, 'real' => $real, 'panel' => $panel, 'exits' => $exits] = $read;
+        $exitsPending = $exits === null;
+        $exits ??= [];
         $names = array_column($stores, 'name', 'id');
         // each shop from Real profit's own first day for it (EX39): the page explains exactly its line (the Codex review of d10a2030, M2)
         $shopFrom = [];
@@ -294,7 +307,7 @@ final class ProfitController
         foreach ($real as $r) {
             $realLine += $r['started'] ? (int) $r['delivery_est'] : 0;
         }
-        return $ctx->page('profit_not_billed', ['mode' => $mode, 'ev' => $ev, 'total' => $total, 'days' => $days,
+        return $ctx->page('profit_not_billed', ['mode' => $mode, 'ev' => $ev, 'total' => $total, 'days' => $days, 'exitsPending' => $exitsPending,
             'partB' => $partB, 'buckets' => $buckets, 'listed' => $listed, 'realLine' => $realLine, 'real' => $real, 'panel' => $panel, 'names' => $names,
             'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store],
             200, ['title' => Words::PROFIT['est_title']]);

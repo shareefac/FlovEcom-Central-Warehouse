@@ -306,6 +306,26 @@ final class ProfitDays
         }
         // CW-1197 (docs/decisions.md DE3): each outermost snapshot gets its own serial, so what is worked out once per snapshot (the delivery
         // estimate: DeliveryEstimates::evaluate) is never taken from an older one on the same connection. No money logic here.
+        // CW-1197 (DE18): a page whose snapshot finds no kept delivery estimate of its stamp (DeliveryEstimateMiss) has it worked out OUTSIDE the
+        // snapshot, under the estimate's lock and in a snapshot of its own opened after the lock (DeliveryEstimates::fill), then its reads run
+        // again whole in a new snapshot. The lock not had within the wait (another worker is working it out), or still missing after two: the
+        // reads run once more WITHOUT the estimate (DeliveryEstimates::updating(): the pages say "updating"); never worked out outside the lock.
+        // Once so, the rest of the request is drawn without it too (one page never mixes figures with and without it, nor waits twice).
+        for ($try = 0; ; $try++) {
+            try {
+                return self::once($db, $id, $fn);
+            } catch (DeliveryEstimateMiss) {
+                if ($try >= 2 || !DeliveryEstimates::fill($db)) {
+                    DeliveryEstimates::markUpdating(true);
+                    return self::once($db, $id, $fn);
+                }
+            }
+        }
+    }
+
+    /** One outermost snapshot (snapshot()): its own serial (DE3), REPEATABLE READ, read only. */
+    private static function once(Db $db, int $id, \Closure $fn): mixed
+    {
         self::$reading[$id] = ++self::$serials;
         try {
             // REPEATABLE READ for this one transaction (CW's sessions read committed: CW\Ops\Snapshot), read only, no lock taken.

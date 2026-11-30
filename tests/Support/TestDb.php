@@ -27,7 +27,9 @@ final class TestDb
         // 0078: the carriers, their bill products and weight bands (reference lists: carrier_invoice links to carrier).
         'carrier', 'carrier_product', 'carrier_band',
         // 0079: the expense types (seeded by the migration).
-        'expense_type'];
+        'expense_type',
+        // 0087 (CW-1197, DE18): the delivery estimate's must-match revision, one row the migration seeds; its counter only ever moves on
+        'delivery_est_revision'];
 
     private static ?Db $db = null;
 

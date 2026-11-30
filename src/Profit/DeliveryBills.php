@@ -184,6 +184,7 @@ final class DeliveryBills
                         [$caller->staffUserId, $caller->actor, $now, (int) $inv['id']]);
                     Audit::write($db, $caller, 'delivery_bill.undo', 'carrier_invoice', (string) $inv['id'], null, ['carrier' => (string) $inv['carrier'],
                         'account' => (string) $inv['account'], 'invoice' => (string) $inv['invoice_no'], 'net_pence' => (int) $inv['net_pence']]);
+                    DeliveryEstimateRevision::bump($db, 'dpd_bill.undo'); // the estimate's must-match revision, in this write (DE18)
                 }];
             });
         });
@@ -419,6 +420,7 @@ final class DeliveryBills
                 Audit::write($db, $caller, $old === null ? 'delivery_bill.upload' : 'delivery_bill.replace', 'carrier_invoice', (string) $id, null, [
                     'carrier' => $bill['carrier'], 'account' => $bill['account'], 'invoice' => $bill['invoice_no'], 'lines' => count($bill['lines']),
                     'net_pence' => $bill['net'], 'sha256' => $bill['sha256'], 'states' => $counts] + ($old === null ? [] : ['replaces' => (int) $old['id']]));
+                DeliveryEstimateRevision::bump($db, $old === null ? 'dpd_bill.store' : 'dpd_bill.replace'); // DE18
                 return [$id, $now];
             }];
         });
@@ -502,6 +504,9 @@ final class DeliveryBills
                 }
                 if ($states !== []) {
                     Audit::write($db, $caller, 'delivery_bill.rematch', 'carrier_invoice', null, null, ['changed' => $states]);
+                }
+                if ($n > 0) {
+                    DeliveryEstimateRevision::bump($db, 'dpd_bill.rematch'); // lines matched again, in this write (DE18)
                 }
                 return array_sum($states);
             }];

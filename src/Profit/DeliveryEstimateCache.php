@@ -9,51 +9,53 @@ use CW\Db;
 use CW\Reports\ReportRefresh;
 
 /**
- * The kept delivery estimate (CW-1197, docs/decisions.md DE16, DE17; the lead's decisions of 30 Nov 2026 after the production timings of a6ade73
- * and 5f2fd602): the evaluation is worked out exactly as before (DeliveryEstimates::work); this keeps the LAST one and hands it to the pages.
+ * The kept delivery estimate (CW-1197, docs/decisions.md DE16, DE17, DE18): the evaluation is worked out exactly as before (DeliveryEstimates::work);
+ * this keeps the LAST one, with its 60-day ended list, and hands it to the pages.
  *
- * The inputs are of two kinds (DE17; classified table by table in BUILDER_REPORT_R7):
- *  1. MUST-MATCH: the bill side and the staff's actions: the carrier bills stored, replaced or undone; the carrier allocations added, ended,
- *     re-planned (and so every price on a parcel); the DPD lines matched again; the label reports imported and the days they cover; the carrier
- *     accounts, their shops, the products, the estimate's settings; the UK day; the code. Their stamp (stamp(): index reads only, parts()) is
- *     read in the page's OWN snapshot; a row of another stamp is NEVER used: the page works the evaluation out (one at a time) and keeps it.
- *  2. LAG-ALLOWED: what the live order flow writes every minute (orders, payments, parcels, removed parcels, labels from the Click & Drop API,
- *     Parcel2Go's tracking numbers and parcel counts, reservations): not in the stamp. A row serves them for at most VALID_SECONDS after it was
- *     worked out (made_at): a parcel labelled a few minutes ago gets its estimate at the next refresh (bin/delivery_estimates.php --refresh,
- *     every 5 minutes); a row older than that is never used (the page works it out; DeliveryEstimates::health says the refresh is late).
+ * The inputs are of two kinds (DE17; the classification in BUILDER_REPORT_R7):
+ *  1. MUST-MATCH: the bill side and the staff's actions. Each write that makes one effective moves the revision on in its own transaction
+ *     (DeliveryEstimateRevision, DE18). The stamp (stamp()) is that revision, the UK day, the knobs, the code and, as a belt, a few index
+ *     reads (parts()); it is read in the page's OWN snapshot. A row of another stamp is NEVER used.
+ *  2. LAG-ALLOWED: what the live order flow writes every minute (orders, payments, parcels, labels from the API, Parcel2Go's tracking from its
+ *     API). Not in the stamp: a row serves them for at most VALID_SECONDS after its snapshot was opened (made_at). The refresh (every minute)
+ *     works the rows out again when the stamp moved or the row is REFRESH_SECONDS old; a row older than VALID_SECONDS, or of a time still to
+ *     come (a clock stepped back), is never used.
  *
- * The protocol (get()): the row as the page's snapshot sees it, used when its stamp is the page's and it is fresh; else, one evaluation at a time
- * (a named lock on a second connection, shared with the refresh), the row as it is now (another worker or the refresh may have just written it),
- * else worked out in the page's snapshot and written whole in ONE statement. A row whose body names another stamp, or cannot be read, is never
- * used. No lock within $lockWait seconds: worked out anyway (the right figure), not written.
+ * One generation: the refresh publishes the evaluation and its ended list together under one generation id; the drill-down shows the ended list
+ * only with the evaluation of its own generation (a page that works the evaluation out publishes it alone: its ended list comes with the next
+ * refresh). Every write is ONE statement, made under the estimate's lock (one evaluation at a time), its data read in a snapshot opened AFTER the
+ * lock was taken (DeliveryEstimates::fill, ::refresh).
  */
 final class DeliveryEstimateCache
 {
     /** The body's format: a change of what the result holds or how it is packed. */
-    public const FORMAT = 2;
+    public const FORMAT = 3;
     /** The rows of delivery_est_cache. */
     public const EVALUATION = 1;
     public const EXITS = 2;
-    /** A row serves the lag-allowed writes for at most this long after it was worked out (DE17). */
+    /** A row serves the lag-allowed writes for at most this long after its snapshot was opened (DE17). */
     public const VALID_SECONDS = 900;
-    /** The refresh leaves a row of the same stamp worked out less than this long ago (DE17: 4 minutes). */
-    public const SKIP_SECONDS = 240;
+    /** The refresh works the rows out again once they are this old (DE18: every minute's run otherwise leaves them). */
+    public const REFRESH_SECONDS = 300;
 
-    /** Off: every page works its evaluation out (the evaluation's own tests turn it off: EstTestCase). */
+    /** Off: nothing kept, every evaluation worked out where it is asked (the evaluation's own tests turn it off: EstTestCase). */
     public static bool $enabled = true;
+    /** Read only (bin/delivery_estimates.php --show): a kept row used when it may be, else worked out here; never a lock, never a write. */
+    public static bool $readOnly = false;
     /** Seconds a page or the refresh waits for the evaluation another worker is working out. */
     public static int $lockWait = 15;
     /**
      * The production timing script's store in memory instead of the table (production has no 0087 while it is timed; nothing is written there):
-     * row id => [stamp, body, made_at, refreshed_at]. Null: the table.
+     * row id => [stamp, body, made_at, refreshed_at, generation]. Null: the table.
      *
-     * @var array<int, array{0: string, 1: string, 2: string, 3: ?string}>|null
+     * @var array<int, array{0: string, 1: string, 2: string, 3: ?string, 4: string}>|null
      */
     public static ?array $memory = null;
     /** The timing script's probe of the database's share of a row read or write (it sends or fetches a body of the same size). */
     public static ?\Closure $probe = null;
     /** @var array<string, int> what happened (the tests and the timing script read it) */
-    public static array $counts = ['hit' => 0, 'computed' => 0, 'stored' => 0, 'waited' => 0, 'unread' => 0, 'stale' => 0, 'refreshed' => 0, 'skipped' => 0];
+    public static array $counts = ['hit' => 0, 'computed' => 0, 'stored' => 0, 'waited' => 0, 'unread' => 0, 'stale' => 0, 'future' => 0, 'refreshed' => 0, 'skipped' => 0,
+        'missed' => 0];
 
     /** @var array<string, string> "connection:serial" => the must-match stamp of that snapshot */
     private static array $stamps = [];
@@ -62,10 +64,12 @@ final class DeliveryEstimateCache
     private static ?string $code = null;
     /** The table is not there (a schema before 0087): no cache in this process. */
     private static bool $absent = false;
+    /** The revision's table is not there (production timed before 0087): the stamp is the belt alone. */
+    private static bool $noRevision = false;
 
     /**
-     * The must-match stamp's reads, each ONE index read (the PRIMARY key's end, a unique or covering index counted; the config tables, a few
-     * rows each, read whole): DE17 1, the report shows each one's EXPLAIN.
+     * The must-match stamp's reads (DE17, DE18): the revision (one row by its primary key) and, as a belt, each ONE index read (the PRIMARY key's end,
+     * a unique or covering index counted; the config tables, a few rows each, read whole).
      *
      * @return array<string, string> part => its SELECT (one value)
      */
@@ -73,21 +77,15 @@ final class DeliveryEstimateCache
     {
         $sum = static fn (string $cols): string => "CONCAT_WS(':', COUNT(*), BIT_XOR(CRC32(CONCAT_WS('|', {$cols}))))";
         $n = static fn (string $c): string => "IFNULL({$c}, '~')";
-        return [
-            // the bills: each new one (stored, a corrected file: a new id) and each that stops counting (undone, replaced: the live ones counted)
+        return (self::$noRevision ? [] : ['revision' => 'SELECT rev FROM delivery_est_revision WHERE id = 1']) + [
             'invoice_new' => 'SELECT MAX(id) FROM carrier_invoice',
             'invoice_live' => 'SELECT COUNT(live_key) FROM carrier_invoice FORCE INDEX (uq_carrier_invoice_live) WHERE live_key IS NOT NULL',
-            // the prices on the parcels and lines (Royal Mail, Parcel2Go): each added (a new id) and each label price ended (the live ones counted);
-            // a row's other allocations end only with their bill (counted above) or with new ones put in their place (a new id)
             'allocation_new' => 'SELECT MAX(id) FROM carrier_allocation',
             'allocation_live' => 'SELECT COUNT(live_label) FROM carrier_allocation FORCE INDEX (uq_carrier_allocation_label) WHERE live_label IS NOT NULL',
-            // the DPD lines matched again: the lines of each state (a new line comes with a new bill)
             'dpd_lines' => "SELECT GROUP_CONCAT(CONCAT(s, '=', n) ORDER BY s) FROM (SELECT match_state AS s, COUNT(*) AS n FROM carrier_invoice_line "
                 . 'FORCE INDEX (ix_carrier_invoice_line_state) GROUP BY match_state) t',
-            // the label reports: each import (a new id) and the days they cover (counted, and summed, by the primary key)
             'report_new' => 'SELECT MAX(id) FROM carrier_report_import',
             'report_days' => "SELECT CONCAT_WS(':', COUNT(*), SUM(TO_DAYS(day) + account_id * 1000003)) FROM carrier_day_cover",
-            // the configuration (staff actions; a few rows each)
             'accounts' => 'SELECT ' . $sum("id, carrier, account_no, name, state, {$n('main_party_id')}") . ' FROM carrier_account',
             'account_shops' => 'SELECT ' . $sum('account_id, party_id, from_day') . ' FROM carrier_account_party',
             'parties' => 'SELECT ' . $sum("id, {$n('channel_id')}, {$n('channel_from')}") . ' FROM delivery_party',
@@ -109,9 +107,20 @@ final class DeliveryEstimateCache
         if (isset(self::$stamps[$key])) {
             return self::$stamps[$key];
         }
-        $parts = self::parts();
-        $sql = 'SELECT ' . implode(', ', array_map(static fn (string $k, string $q): string => "({$q}) AS `{$k}`", array_keys($parts), $parts));
-        $row = $db->pdo()->query($sql)->fetch(\PDO::FETCH_ASSOC) ?: [];
+        $read = static function () use ($db): array {
+            $parts = self::parts();
+            return $db->pdo()->query('SELECT ' . implode(', ', array_map(static fn (string $k, string $q): string => "({$q}) AS `{$k}`", array_keys($parts), $parts)))
+                ->fetch(\PDO::FETCH_ASSOC) ?: [];
+        };
+        try {
+            $row = $read();
+        } catch (\PDOException $e) {
+            if (Db::driverCode($e) !== 1146 || self::$noRevision) {
+                throw $e;
+            }
+            self::$noRevision = true; // production timed before 0087: the belt alone
+            $row = $read();
+        }
         $stamp = hash('sha256', json_encode(['format' => self::FORMAT, 'code' => self::code(), 'context' => $context, 'data' => $row], JSON_THROW_ON_ERROR));
         self::$stamps = array_slice(self::$stamps, -3, null, true) + [$key => $stamp];
         return $stamp;
@@ -125,93 +134,163 @@ final class DeliveryEstimateCache
     }
 
     /**
-     * The page's path: row $id when its stamp is $stamp and it is fresh, else $compute() (in the caller's snapshot), written whole for the next page.
+     * The page's evaluation: the kept row of this stamp when it may be used (as the page's snapshot sees it, or as it is now: a worker published it
+     * meanwhile); else, off or read only, $compute() here (nothing written); else a MISS: ProfitDays::snapshot works it out under the lock in a
+     * snapshot of its own and runs the page's reads again (DeliveryEstimates::fill).
      *
      * @param \Closure(): array<mixed> $compute
      * @return array<mixed>
      */
-    public static function get(Db $db, int $id, string $stamp, \Closure $compute): array
+    public static function evaluation(Db $db, string $stamp, \Closure $compute): array
     {
         if (!self::$enabled || self::$absent) {
             self::$counts['computed']++;
             return $compute();
         }
-        // the row as the page's snapshot sees it
-        $row = self::read($db, $id);
-        if (self::$absent) {
-            self::$counts['computed']++;
-            return $compute();
+        $v = self::usable(self::read($db, self::EVALUATION), $stamp);
+        if ($v === null && !self::$absent) {
+            $v = self::usable(self::read(self::$memory === null && !self::$readOnly ? self::side($db) : $db, self::EVALUATION), $stamp);
         }
-        if (($v = self::usable($row, $stamp)) !== null) {
+        if ($v !== null) {
             self::$counts['hit']++;
             return $v;
         }
-        // one evaluation at a time (with the refresh); the row as it is now (another worker or the refresh may have written it meanwhile)
-        $side = self::$memory === null ? self::side($db) : null;
-        $got = self::lock($side, $db);
-        try {
-            if (($v = self::usable(self::read($side ?? $db, $id), $stamp)) !== null) {
+        if (self::$readOnly || self::$absent) {
+            self::$counts['computed']++;
+            return $compute();
+        }
+        self::$counts['missed']++;
+        throw new DeliveryEstimateMiss('no kept delivery estimate of this stamp');
+    }
+
+    /**
+     * The 60-day ended list of the evaluation's generation, kept with it (the refresh publishes both together). Null: not published for that
+     * generation yet (the drill-down says it comes with the next refresh). Off or read only: $compute() here.
+     *
+     * @param \Closure(): array<mixed> $compute
+     * @return ?array<mixed>
+     */
+    public static function endedList(Db $db, string $stamp, string $generation, \Closure $compute): ?array
+    {
+        if (!self::$enabled || self::$absent || self::$readOnly) {
+            self::$counts['computed']++;
+            return $compute();
+        }
+        foreach ([$db, self::$memory === null ? self::side($db) : $db] as $c) {
+            $row = self::read($c, self::EXITS);
+            if ($row !== null && $row[4] === $generation && ($v = self::usable($row, $stamp)) !== null) {
                 self::$counts['hit']++;
                 return $v;
             }
-            $at = Clock::db(DeliveryEstimates::now());
-            $t = microtime(true);
-            $v = $compute();
-            self::$counts['computed']++;
-            if ($got) {
-                self::write($side, [[$id, $stamp, self::encode($v, $stamp), microtime(true) - $t, $at]], 'page');
-                self::$counts['stored']++;
-            }
-            return $v;
-        } finally {
-            self::unlock($side, $db, $got);
         }
+        return null;
     }
 
     /**
-     * The refresh (bin/delivery_estimates.php --refresh, every 5 minutes; DE17 3), in the caller's ONE snapshot: the rows kept when they are of this
-     * stamp and worked out less than SKIP_SECONDS ago (the run noted), else the evaluation and its 60-day ended list worked out here and written
-     * together in ONE statement. One at a time with the pages (the same lock); the lock not had within $lockWait: nothing written ("busy").
+     * Whether the kept rows of $stamp are whole and of ONE generation (the evaluation and its ended list), fresh and younger than $age seconds.
      *
-     * @param \Closure(): array{0: array<mixed>, 1: array<mixed>} $compute the evaluation and its ended list
-     * @return array{done: string, seconds: float, bytes: int}
+     * @param Db $db as it sees them (a snapshot, or the second connection: as they are now)
      */
-    public static function refresh(Db $db, string $stamp, \Closure $compute): array
+    public static function current(Db $db, string $stamp, float $age): bool
     {
-        $t = microtime(true);
+        $a = self::read($db, self::EVALUATION, false);
+        $b = self::read($db, self::EXITS, false);
+        return $a !== null && $b !== null && $a[0] === $stamp && $b[0] === $stamp && $a[4] === $b[4] && self::fresh($a[2], self::VALID_SECONDS) && self::age($a[2]) < $age
+            && self::fresh($b[2], self::VALID_SECONDS);
+    }
+
+    /** The row as it is NOW (the second connection, or the memory store): the evaluation of $stamp when it may be used, else null. */
+    public static function latest(Db $db, string $stamp): ?array
+    {
+        return self::usable(self::read(self::$memory === null ? self::side($db) : $db, self::EVALUATION), $stamp);
+    }
+
+    /**
+     * The rows written whole in ONE statement, under the lock (fill(), refresh()): each [id, stamp, result, seconds, made_at]; one generation for
+     * all of them. The refresh notes its run on the evaluation row (refreshed_at); a page leaves the note as it was.
+     *
+     * @param list<array{0: int, 1: string, 2: array<mixed>, 3: float, 4: string}> $rows
+     */
+    public static function publish(Db $db, array $rows, string $generation, string $by): int
+    {
         $now = Clock::db(DeliveryEstimates::now());
-        $side = self::$memory === null ? self::side($db) : null;
-        $fresh = static function (?array $row) use ($stamp): bool {
-            return $row !== null && $row[0] === $stamp && self::age($row[2]) < self::SKIP_SECONDS;
-        };
-        if ($fresh(self::read($side ?? $db, self::EVALUATION)) && self::read($side ?? $db, self::EXITS) !== null) {
-            self::noted($side, $now);
-            self::$counts['skipped']++;
-            return ['done' => 'kept', 'seconds' => microtime(true) - $t, 'bytes' => 0];
+        $bytes = 0;
+        $vals = [];
+        foreach ($rows as [$id, $stamp, $v, $seconds, $at]) {
+            $body = self::encode($v, $stamp);
+            $bytes += strlen($body);
+            $vals[] = [$id, $stamp, $body, $seconds, $at];
         }
-        if (!self::lock($side, $db)) {
-            return ['done' => 'busy', 'seconds' => microtime(true) - $t, 'bytes' => 0];
-        }
-        try {
-            if ($fresh(self::read($side ?? $db, self::EVALUATION)) && self::read($side ?? $db, self::EXITS) !== null) {
-                self::noted($side, $now);
-                self::$counts['skipped']++;
-                return ['done' => 'kept', 'seconds' => microtime(true) - $t, 'bytes' => 0];
+        if (self::$memory !== null) {
+            foreach ($vals as [$id, $stamp, $body, , $at]) {
+                if (self::$probe !== null) {
+                    (self::$probe)('write', $body);
+                }
+                self::$memory[$id] = [$stamp, $body, $at, $by === 'refresh' ? $now : (self::$memory[$id][3] ?? null), $generation];
             }
-            [$ev, $exits] = $compute();
-            self::$counts['computed']++;
-            $a = self::encode($ev, $stamp);
-            $b = self::encode($exits, $stamp);
-            self::write($side, [[self::EVALUATION, $stamp, $a, microtime(true) - $t, $now], [self::EXITS, $stamp, $b, microtime(true) - $t, $now]], 'refresh');
-            self::$counts['refreshed']++;
-            return ['done' => 'written', 'seconds' => microtime(true) - $t, 'bytes' => strlen($a) + strlen($b)];
-        } finally {
-            self::unlock($side, $db, true);
+            self::$counts['stored']++;
+            return $bytes;
+        }
+        $params = [];
+        foreach ($vals as [$id, $stamp, $body, $seconds, $at]) {
+            array_push($params, $id, $stamp, $body, strlen($body), round(min($seconds, 999999.0), 3), $at, $by, $generation, $by === 'refresh' ? $now : null);
+        }
+        self::side($db)->exec('INSERT INTO delivery_est_cache (id, stamp, body, bytes, seconds, made_at, made_by, generation, refreshed_at) VALUES '
+            . implode(', ', array_fill(0, count($vals), '(?, ?, ?, ?, ?, ?, ?, ?, ?)')) . ' AS n ON DUPLICATE KEY UPDATE stamp = n.stamp, body = n.body, bytes = n.bytes, '
+            . 'seconds = n.seconds, made_at = n.made_at, made_by = n.made_by, generation = n.generation, refreshed_at = '
+            . ($by === 'refresh' ? 'n.refreshed_at' : 'delivery_est_cache.refreshed_at'), $params);
+        self::$counts['stored']++;
+        return $bytes;
+    }
+
+    /** Whether the must-match revision's one row is there (health(): a schema the release does not expect). */
+    public static function hasRevision(Db $db): bool
+    {
+        try {
+            return $db->value('SELECT rev FROM delivery_est_revision WHERE id = 1') !== null;
+        } catch (\PDOException $e) {
+            if (Db::driverCode($e) === 1146) {
+                return false;
+            }
+            throw $e;
+        }
+    }
+
+    /** The refresh ran and found the rows current: noted on the evaluation row (health()). */
+    public static function noted(Db $db): void
+    {
+        $now = Clock::db(DeliveryEstimates::now());
+        if (self::$memory !== null) {
+            if (isset(self::$memory[self::EVALUATION])) {
+                self::$memory[self::EVALUATION][3] = $now;
+            }
+            return;
+        }
+        self::side($db)->exec('UPDATE delivery_est_cache SET refreshed_at = ? WHERE id = ?', [$now, self::EVALUATION]);
+    }
+
+    /** The estimate's lock (one evaluation at a time, the pages and the refresh): had within $wait seconds? */
+    public static function lock(Db $db, ?int $wait = null): bool
+    {
+        if (self::$memory !== null) {
+            return true;
+        }
+        $got = (int) (self::side($db)->value('SELECT GET_LOCK(?, ?)', [self::lockName($db), $wait ?? self::$lockWait]) ?? 0) === 1;
+        if (!$got) {
+            self::$counts['waited']++;
+        }
+        return $got;
+    }
+
+    public static function unlock(Db $db): void
+    {
+        if (self::$memory === null) {
+            self::side($db)->value('SELECT RELEASE_LOCK(?)', [self::lockName($db)]);
         }
     }
 
     /**
-     * When the refresh last ran (wrote or kept the rows) and when the evaluation row was worked out, as the database has them now (health()).
+     * When the refresh last ran (wrote or kept the rows) and when the evaluation row's snapshot was opened, as the database has them now (health()).
      *
      * @return array{refreshed_at: ?string, made_at: ?string}|null null: no table
      */
@@ -254,37 +333,54 @@ final class DeliveryEstimateCache
         return $x[2];
     }
 
-    /** Seconds since a database time (the tests' clock when set). */
+    /** Seconds since a database time, by the ONE clock the estimate keeps (DeliveryEstimates::now(): UTC; the tests' clock when set). */
     public static function age(string $at): float
     {
         return (float) DeliveryEstimates::now()->format('U.u') - (float) Clock::fromDb($at)->format('U.u');
     }
 
-    /** @param ?array{0: string, 1: string, 2: string, 3: ?string} $row @return ?array<mixed> its result when it is of this stamp and fresh */
+    /** A row's time is fresh: not older than $max seconds and not still to come (a clock stepped back: never used, DE18). */
+    public static function fresh(string $at, float $max): bool
+    {
+        $age = self::age($at);
+        if ($age < 0) {
+            self::$counts['future']++;
+            return false;
+        }
+        return $age <= $max;
+    }
+
+    /** The lock the pages and the refresh share (one evaluation at a time per database). */
+    public static function lockName(Db $db): string
+    {
+        return 'cw_delivery_est.' . ($db->settings->database ?? '');
+    }
+
+    /** @param ?array{0: string, 1: string, 2: string, 3: ?string, 4: string} $row @return ?array<mixed> its result when it is of this stamp and fresh */
     private static function usable(?array $row, string $stamp): ?array
     {
         if ($row === null || $row[0] !== $stamp) {
             return null;
         }
-        if (self::age($row[2]) > self::VALID_SECONDS) {
+        if (!self::fresh($row[2], self::VALID_SECONDS)) {
             self::$counts['stale']++;
-            return null; // the refresh stopped: never served (health() says so)
+            return null; // too old (the refresh stopped) or of a time still to come: never served (health() says so)
         }
         return self::decode($row[1], $stamp);
     }
 
-    /** @return ?array{0: string, 1: string, 2: string, 3: ?string} [stamp, body, made_at, refreshed_at] of row $id as $db sees it */
-    private static function read(Db $db, int $id): ?array
+    /** @return ?array{0: string, 1: string, 2: string, 3: ?string, 4: string} [stamp, body, made_at, refreshed_at, generation] of row $id as $db sees it */
+    private static function read(Db $db, int $id, bool $body = true): ?array
     {
         if (self::$memory !== null) {
             $row = self::$memory[$id] ?? null;
-            if ($row !== null && self::$probe !== null) {
+            if ($row !== null && $body && self::$probe !== null) {
                 (self::$probe)('read', $row[1]);
             }
             return $row;
         }
         try {
-            $r = $db->pdo()->prepare('SELECT stamp, body, made_at, refreshed_at FROM delivery_est_cache WHERE id = ?');
+            $r = $db->pdo()->prepare('SELECT stamp, ' . ($body ? 'body' : "''") . ', made_at, refreshed_at, generation FROM delivery_est_cache WHERE id = ?');
             $r->execute([$id]);
             $row = $r->fetch(\PDO::FETCH_NUM);
             $r->closeCursor();
@@ -295,74 +391,11 @@ final class DeliveryEstimateCache
             }
             throw $e;
         }
-        return $row === false ? null : [(string) $row[0], (string) $row[1], (string) $row[2], $row[3] === null ? null : (string) $row[3]];
-    }
-
-    /**
-     * The rows written whole in ONE statement; the refresh notes its run on the evaluation row (refreshed_at), a page leaves the note as it was.
-     *
-     * @param list<array{0: int, 1: string, 2: string, 3: float, 4: string}> $rows [id, stamp, body, seconds, made_at]
-     */
-    private static function write(?Db $side, array $rows, string $by): void
-    {
-        $now = Clock::db(DeliveryEstimates::now());
-        if (self::$memory !== null) {
-            foreach ($rows as [$id, $stamp, $body, , $at]) {
-                if (self::$probe !== null) {
-                    (self::$probe)('write', $body);
-                }
-                self::$memory[$id] = [$stamp, $body, $at, $by === 'refresh' ? $now : (self::$memory[$id][3] ?? null)];
-            }
-            return;
-        }
-        $params = [];
-        foreach ($rows as [$id, $stamp, $body, $seconds, $at]) {
-            array_push($params, $id, $stamp, $body, strlen($body), round(min($seconds, 999999.0), 3), $at, $by, $by === 'refresh' ? $now : null);
-        }
-        $side?->exec('INSERT INTO delivery_est_cache (id, stamp, body, bytes, seconds, made_at, made_by, refreshed_at) VALUES '
-            . implode(', ', array_fill(0, count($rows), '(?, ?, ?, ?, ?, ?, ?, ?)')) . ' AS n ON DUPLICATE KEY UPDATE stamp = n.stamp, body = n.body, bytes = n.bytes, '
-            . 'seconds = n.seconds, made_at = n.made_at, made_by = n.made_by, refreshed_at = ' . ($by === 'refresh' ? 'n.refreshed_at' : 'delivery_est_cache.refreshed_at'), $params);
-    }
-
-    /** The refresh ran and kept the rows: noted on the evaluation row (health()). */
-    private static function noted(?Db $side, string $now): void
-    {
-        if (self::$memory !== null) {
-            if (isset(self::$memory[self::EVALUATION])) {
-                self::$memory[self::EVALUATION][3] = $now;
-            }
-            return;
-        }
-        $side?->exec('UPDATE delivery_est_cache SET refreshed_at = ? WHERE id = ?', [$now, self::EVALUATION]);
-    }
-
-    private static function lock(?Db $side, Db $db): bool
-    {
-        if ($side === null) {
-            return true;
-        }
-        $got = (int) ($side->value('SELECT GET_LOCK(?, ?)', [self::lockName($db), self::$lockWait]) ?? 0) === 1;
-        if (!$got) {
-            self::$counts['waited']++;
-        }
-        return $got;
-    }
-
-    private static function unlock(?Db $side, Db $db, bool $got): void
-    {
-        if ($side !== null && $got) {
-            $side->value('SELECT RELEASE_LOCK(?)', [self::lockName($db)]);
-        }
-    }
-
-    /** The lock the pages and the refresh share (one evaluation at a time per database). */
-    public static function lockName(Db $db): string
-    {
-        return 'cw_delivery_est.' . ($db->settings->database ?? '');
+        return $row === false ? null : [(string) $row[0], (string) $row[1], (string) $row[2], $row[3] === null ? null : (string) $row[3], (string) $row[4]];
     }
 
     /** The second connection to the same database (never in a transaction: the lock, the row as it is now, the write). */
-    private static function side(Db $db): Db
+    public static function side(Db $db): Db
     {
         $s = $db->settings;
         $key = $s->host . ':' . $s->port . '/' . ($s->database ?? '') . '@' . $s->user;

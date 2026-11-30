@@ -17,11 +17,15 @@
 --    --refresh); else it works the evaluation out and writes the row whole in ONE statement. A cache, never a figure of its own: emptying it
 --    changes no page. Overwritten, never deleted (Grants: SELECT, INSERT, UPDATE). Counts and pence by shop, day and order ref (as the pages
 --    show): nothing personal.
+--  * delivery_est_revision (DE18, the lead's decision after the Codex review of 7ef6aadd): ONE row, the must-match revision: moved on by every
+--    write that makes a bill, a price on a parcel, a DPD match, a report's days, a Parcel2Go import, an estimate setting or a carrier account
+--    change effective, in that write's own transaction (CW\Profit\DeliveryEstimateRevision). Only its counter, time and writer change
+--    (Grants: SELECT, UPDATE of those columns).
 --  * The settings (each with its baseline, as 0084 / 0085): delivery.est_mode (off / preview / on; seeded OFF: installing this release
 --    changes no page until the go-live kit's switch step), the time limits, the bill chain's gap, the rate's sample size and lookback, the
 --    unread account (Q3, empty until the kit sets it), its age cap, the alert's listed-parcels limit.
 --
--- HOW IT IS APPLIED: two CREATE TABLE IF NOT EXISTS (new, empty); the settings ON DUPLICATE KEY (a row that is there is never changed) and
+-- HOW IT IS APPLIED: three CREATE TABLE IF NOT EXISTS (new; the revision's one row seeded ON DUPLICATE KEY); the settings ON DUPLICATE KEY (a row that is there is never changed) and
 -- their baselines only when missing. Every statement can run again and changes nothing the second time. Rollback: the release before with
 -- this file added byte for byte (RollbackReleaseTest); the tables and the settings stay, unused (the release before never reads them).
 
@@ -49,13 +53,27 @@ CREATE TABLE IF NOT EXISTS delivery_est_cache (
   body            MEDIUMBLOB        NOT NULL COMMENT 'the result, compressed; it names its stamp again inside (a row whose two stamps differ is never used)',
   bytes           INT UNSIGNED      NOT NULL COMMENT 'the size of body',
   seconds         DECIMAL(9,3)      NOT NULL COMMENT 'how long the evaluation took',
-  made_at         DATETIME(6)       NOT NULL COMMENT 'when it was worked out: it serves at most 15 minutes after (DE17)',
-  made_by         ENUM('page','refresh') NOT NULL COMMENT 'a page that found no row it may use, or the 5-minute refresh',
+  made_at         DATETIME(6)       NOT NULL COMMENT 'the moment its snapshot was opened (its data''s time): it serves at most 15 minutes after (DE17, DE18)',
+  made_by         ENUM('page','refresh') NOT NULL COMMENT 'a page that found no row it may use, or the refresh',
+  generation      CHAR(32)          NOT NULL COMMENT 'the evaluation and its ended list published together carry the same generation (DE18)',
   refreshed_at    DATETIME(6)       NULL COMMENT 'row 1: the refresh''s last run (it wrote or kept the rows): the health alert reads it',
   PRIMARY KEY (id),
-  CONSTRAINT ck_delivery_est_cache CHECK (id IN (1, 2) AND REGEXP_LIKE(stamp, '^[0-9a-f]{64}$', 'c') AND bytes = LENGTH(body))
+  CONSTRAINT ck_delivery_est_cache CHECK (id IN (1, 2) AND REGEXP_LIKE(stamp, '^[0-9a-f]{64}$', 'c') AND REGEXP_LIKE(generation, '^[0-9a-f]{32}$', 'c')
+    AND bytes = LENGTH(body))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='the last delivery estimate with the stamp of its bills, reports and settings (docs/decisions.md DE16, DE17): used only while the stamp is the same and for 15 minutes; overwritten, never deleted';
+
+CREATE TABLE IF NOT EXISTS delivery_est_revision (
+  id              TINYINT UNSIGNED  NOT NULL COMMENT 'always 1',
+  rev             BIGINT UNSIGNED   NOT NULL COMMENT 'moved on by every write that makes a must-match change effective, in that write''s own transaction (DE18)',
+  bumped_at       DATETIME(6)       NULL COMMENT 'when it last moved (UTC)',
+  why             VARCHAR(48)       NOT NULL DEFAULT '' COMMENT 'the writer that last moved it',
+  PRIMARY KEY (id),
+  CONSTRAINT ck_delivery_est_revision CHECK (id = 1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='the delivery estimate''s must-match revision (docs/decisions.md DE18): one row, its counter only ever moved on';
+
+INSERT INTO delivery_est_revision (id, rev, why) VALUES (1, 0, 'seeded') ON DUPLICATE KEY UPDATE id = id;
 
 INSERT INTO app_setting (setting_key, value_type, value_json, provisional, decision, description) VALUES
  ('delivery.est_mode','string','"off"',0,'DE2','Delivery not billed yet (estimated): off (every page as before), preview (the pages as before; the estimate page for settings.manage only), on (the line on Real profit, the column on the other profit pages)'),

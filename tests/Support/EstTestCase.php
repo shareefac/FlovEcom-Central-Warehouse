@@ -56,7 +56,10 @@ abstract class EstTestCase extends StockTestCase
     protected function tearDown(): void
     {
         DeliveryEstimates::$testClock = null;
+        DeliveryEstimates::markUpdating(false);
         \CW\Profit\DeliveryEstimateCache::$enabled = true;
+        \CW\Profit\DeliveryEstimateCache::$readOnly = false;
+        \CW\Profit\DeliveryEstimateCache::$lockWait = 15;
         HookedStatement::$before = [];
         parent::tearDown();
     }

@@ -655,6 +655,7 @@ final class Parcel2Go
                         }
                         Audit::write($db, $caller, 'p2g.invoice', 'carrier_invoice', (string) $bill, null, ['account' => $acct['key'], 'invoice' => $inv['invoice_no'],
                             'net' => $inv['net'], 'rows' => count($inv['rows']), 'replaced' => $old === null ? null : (int) $old['id']]);
+                        DeliveryEstimateRevision::bump($db, 'p2g.invoice'); // the estimate's must-match revision, in this write (DE18)
                     }];
             });
         });
@@ -745,6 +746,7 @@ final class Parcel2Go
                         self::endAllocations($db, $was, $now);
                         self::insertAllocations($db, $want, $now);
                         self::pin($db, $acct, $plan['pins'], $now);
+                        DeliveryEstimateRevision::bump($db, 'p2g.place'); // DE18
                     }];
             });
         });
@@ -1044,6 +1046,9 @@ final class Parcel2Go
                 $days = array_map(static fn (array $l): string => ReportRefresh::ukDay($l['paid_at']), $csv['lines']);
                 $db->exec('INSERT INTO p2g_import (account_id, file_sha256, rows_read, line_count, lines_new, tracking_filled, first_day, last_day, actor, imported_at) VALUES '
                     . '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [$acct['id'], $csv['sha256'], $csv['rows'], count($csv['lines']), $new, $filled, min($days), max($days), mb_substr($caller->actor, 0, 64), $now]);
+                // the staff's import fills tracking numbers of shares priced already (the Codex review of 7ef6aadd, High 2): must-match (DE18); the
+                // job's own tracking reads from the API stay the order flow's (lag-allowed)
+                DeliveryEstimateRevision::bump($db, 'p2g.import');
                 return ['rows' => $csv['rows'], 'lines' => count($csv['lines']), 'lines_new' => $new, 'tracking_filled' => $filled];
             });
             $this->endRun($run, 'ok', ['listed' => $out['lines'], 'lines_new' => $out['lines_new'], 'tracking_found' => $out['tracking_filled']], 0, null);
@@ -1063,7 +1068,7 @@ final class Parcel2Go
         $this->locked(function () use ($caller, $key, $from): void {
             $acct = self::account($this->db, $key);
             (new Settings($this->db))->set($caller, self::FROM_SETTING . $acct['party'], $from, 'Parcel2Go switched on (go-live kit)');
-            $this->db->exec("UPDATE carrier_account SET state = 'active' WHERE id = ?", [$acct['id']]);
+            DeliveryEstimateRevision::inOne($this->db, 'p2g.switch_on', static fn (Db $db): int => $db->exec("UPDATE carrier_account SET state = 'active' WHERE id = ?", [$acct['id']]));
             $run = $this->startRun($acct, 'switch', $caller);
             $this->endRun($run, 'ok', [], 0, null);
             Audit::write($this->db, $caller, 'p2g.switch_on', 'carrier_account', (string) $acct['id'], null, ['account' => $key, 'from' => $from]);
@@ -1076,7 +1081,7 @@ final class Parcel2Go
         $this->locked(function () use ($caller, $key): void {
             $acct = self::account($this->db, $key);
             (new Settings($this->db))->set($caller, self::FROM_SETTING . $acct['party'], '', 'Parcel2Go switched off');
-            $this->db->exec("UPDATE carrier_account SET state = 'off' WHERE id = ?", [$acct['id']]);
+            DeliveryEstimateRevision::inOne($this->db, 'p2g.switch_off', static fn (Db $db): int => $db->exec("UPDATE carrier_account SET state = 'off' WHERE id = ?", [$acct['id']]));
             $run = $this->startRun($acct, 'switch', $caller);
             $this->endRun($run, 'ok', [], 0, null);
             Audit::write($this->db, $caller, 'p2g.switch_off', 'carrier_account', (string) $acct['id'], null, ['account' => $key]);
@@ -1113,6 +1118,7 @@ final class Parcel2Go
                             $db->exec("UPDATE p2g_line SET price_state = 'due', invoice_id = NULL, price_tries = 0, next_try_at = NULL, updated_at = ? WHERE invoice_id = ?", [$now, $bill]);
                             $n++;
                             $pence += (int) $db->value('SELECT net_pence FROM carrier_invoice WHERE id = ?', [$bill]);
+                            DeliveryEstimateRevision::bump($db, 'p2g.undo'); // DE18
                         }];
                     });
                 });

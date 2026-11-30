@@ -164,7 +164,7 @@ final class DeliveryViews
         // on it (DeliveryEstimates::hasBase: a relabel-only line or a wrong-weight share is no base charge; a shop with no account CW reads, Q3, too)
         // shows what evaluate() says of it (its estimate and rate, or why it has none) beside any adjustment already billed: ONE source, the same as
         // the profit pages'; evaluate() is asked only when such a parcel is there
-        if (DeliveryEstimates::mode($db) === 'on') {
+        if (DeliveryEstimates::mode($db) === 'on' && !DeliveryEstimates::updating()) {
             $open = [];
             foreach ($out as $i => $p) {
                 $carrier = strtolower((string) $p['carrier']);

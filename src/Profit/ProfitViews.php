@@ -52,10 +52,13 @@ final class ProfitViews
     {
     }
 
-    /** Whether the delivery estimate is in the figures (CW-1197, DE10): mode on. Read inside the page's snapshot. */
+    /**
+     * Whether the delivery estimate is in the figures (CW-1197, DE10): mode on. Read inside the page's snapshot. Not while it is being worked out
+     * and this page could not wait for it (DE18: the page is drawn without it and says "updating").
+     */
     public function estOn(): bool
     {
-        return ($this->estMode ?? DeliveryEstimates::mode($this->db)) === 'on';
+        return ($this->estMode ?? DeliveryEstimates::mode($this->db)) === 'on' && !DeliveryEstimates::updating();
     }
 
     /** @return list<array{id: int, code: string, name: string}> */

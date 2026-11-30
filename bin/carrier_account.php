@@ -139,6 +139,7 @@ function carrier_account_change(Cli $cli, array $opts, string $no): int
         $cli->db->transaction(static function (Db $db) use ($a, $new, $caller): void {
             $db->exec('UPDATE carrier_account SET account_no = ? WHERE id = ?', [$new, (int) $a['id']]);
             Audit::write($db, $caller, 'carrier_account.set', 'carrier_account', (string) $a['id'], null, ['account_no' => [$a['account_no'], $new]]);
+            \CW\Profit\DeliveryEstimateRevision::bump($db, 'carrier_account'); // the estimate's must-match revision, in this write (DE18)
         });
         $cli->log("account {$a['account_no']} is now {$new} (still {$a['state']})");
         return Cli::OK;
@@ -156,6 +157,7 @@ function carrier_account_change(Cli $cli, array $opts, string $no): int
     $cli->db->transaction(static function (Db $db) use ($a, $state, $caller): void {
         $db->exec('UPDATE carrier_account SET state = ? WHERE id = ?', [$state, (int) $a['id']]);
         Audit::write($db, $caller, 'carrier_account.set', 'carrier_account', (string) $a['id'], null, ['state' => [$a['state'], $state]]);
+        \CW\Profit\DeliveryEstimateRevision::bump($db, 'carrier_account'); // DE18
     });
     $cli->log("account {$a['account_no']}: {$state}");
     return Cli::OK;
@@ -181,6 +183,7 @@ function carrier_party_first_order(Cli $cli, string $code, int $first): int
     $cli->db->transaction(static function (Db $db) use ($p, $was, $first): void {
         $db->exec('UPDATE delivery_party SET first_order_no = ? WHERE id = ?', [$first, (int) $p['id']]);
         Audit::write($db, Caller::system('carrier_account'), 'delivery_party.set', 'delivery_party', (string) $p['id'], null, ['first_order_no' => [$was, $first]]);
+        \CW\Profit\DeliveryEstimateRevision::bump($db, 'delivery_party'); // DE18
     });
     $cli->log("{$p['code']}: first CW order number {$first} (was " . ($was ?? 'none') . '). The nightly re-plan puts its labels where they now belong (or run '
         . 'bin/match_delivery_bills.php).');

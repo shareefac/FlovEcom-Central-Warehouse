@@ -243,17 +243,15 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
      */
     public function test_r1h4_no_half_published_state(): void
     {
-        \CW\Profit\DeliveryEstimateCache::$enabled = true; // the kept evaluation names the snapshot it was worked out in (DE16, DE17)
         self::dpdOrder($this->vpg, '7001', '2000001', '2026-11-26', '6530000001');
         self::dpdOrder($this->vpg, '7002', '2000002', '2026-11-26', '6530000002');
+        self::dpdOrder($this->vpg, '7004', '2000004', '2026-11-26', '6530000004');
         $this->dpdBill([self::dpdLine('2026-11-26', '6530000002', 376)], '62300001');
         $n0 = DeliveryEstimates::$evaluations;
         $first = self::ev();
         // a bill stored while ONE snapshot is open, between two of the evaluation's reads (after the first ones, before the DPD lines): the
-        // evaluation on its own connection, the bill through the writer on the test's
+        // evaluation on its own connection, the bill through the writer on the test's (nothing kept: the evaluation in that snapshot, DE3)
         $conn = TestDb::connect();
-        // the evaluation worked out in that snapshot (the first one's row taken away: DE16 would hand the same stamp its row)
-        self::$db->exec('DELETE FROM delivery_est_cache');
         $conn->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\CW\Tests\Support\HookedStatement::class, []]);
         $hit = false;
         \CW\Tests\Support\HookedStatement::$before = ['SELECT l.match_state, l.channel_id, l.order_ref, l.parcel_ref, l.consignment' => function () use (&$hit): void {
@@ -267,14 +265,26 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
         self::assertSame('estimated', self::st($inside, $this->vpg, '7001'), 'the snapshot never sees it');
         self::assertSame($first['rates'], $inside['rates'], 'nor its price');
         self::assertSame($first['days'], $inside['days']);
-        // the row kept names the stamp of the snapshot it was worked out in (before the bill), never the bill's (DE16)
-        self::assertSame($first['stamp'], $inside['stamp']);
-        self::assertSame($inside['stamp'], (string) self::$db->value('SELECT stamp FROM delivery_est_cache WHERE id = 1'));
         $second = self::ev();
         self::assertSame('real', self::st($second, $this->vpg, '7001'), 'the next snapshot sees it whole');
-        self::assertNotSame($inside['stamp'], $second['stamp'], 'the bill moved the stamp');
         self::assertSame(3, DeliveryEstimates::$evaluations - $n0, 'each snapshot evaluates once');
         self::assertNotSame($first['serial'], $inside['serial']);
+        // kept (DE16, DE18): a page that finds no row works it out under the lock in a snapshot of its own; a bill stored in the middle of THAT
+        // evaluation: the row names the stamp of its snapshot (before the bill), and the page, which runs again after it, is never served that row
+        \CW\Profit\DeliveryEstimateCache::$enabled = true;
+        $hit = false;
+        \CW\Tests\Support\HookedStatement::$before = ['SELECT l.match_state, l.channel_id, l.order_ref, l.parcel_ref, l.consignment' => function () use (&$hit): void {
+            $hit = true;
+            $this->dpdBill([self::dpdLine('2026-11-27', '6530000004', 450)], '62300003');
+        }];
+        $n1 = DeliveryEstimates::$evaluations;
+        $page = ProfitDays::snapshot($conn, static fn (): array => DeliveryEstimates::evaluate($conn));
+        \CW\Tests\Support\HookedStatement::$before = [];
+        self::assertTrue($hit, 'the bill was stored in the middle of the kept evaluation');
+        self::assertSame('real', self::st($page, $this->vpg, '7004'), 'the page is served what the bills say after it');
+        self::assertSame(2, DeliveryEstimates::$evaluations - $n1, 'the row of the snapshot before the bill never served: worked out again');
+        self::assertSame($page['stamp'], (string) self::$db->value('SELECT stamp FROM delivery_est_cache WHERE id = 1'), 'the row names its own snapshot\'s stamp');
+        \CW\Profit\DeliveryEstimateCache::$enabled = false;
 
         // the nightly note: killed mid-write, nothing; whole, once a night
         // (an order just written is the order flow's: a kept evaluation serves it up to 15 minutes late, DE17; the note's own test reads it fresh)

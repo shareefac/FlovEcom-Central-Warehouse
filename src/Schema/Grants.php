@@ -202,6 +202,8 @@ final class Grants
      */
     public const UPDATE_ONLY_COLUMNS = [
         'app_setting' => ['value_json', 'provisional', 'updated_actor', 'updated_at'],
+        // 0087 (docs/decisions.md DE18): the delivery estimate's must-match revision, one row seeded by the migration; only moved on
+        'delivery_est_revision' => ['rev', 'bumped_at', 'why'],
         'document_type' => ['review_rule', 'review_limit_units', 'review_due_days', 'approval_rule', 'approval_limit_units', 'reject_action', 'size_approval',
             'size_units', 'size_value'],
         // 0063 (docs/decisions.md AK3): the keys of the APIs CW calls, one row per API made by the migration; Settings › APIs saves and
