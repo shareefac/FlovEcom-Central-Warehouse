@@ -12,6 +12,12 @@ use PHPUnit\Framework\TestCase;
  * the revision on in the same write (DeliveryEstimateRevision::bump, ::inOne, ::ifChanged), or inside a helper whose every caller does, or be
  * listed here with the reason it changes nothing the estimate reads. A new writer fails this test until it is one of the three.
  *
+ * DELIBERATELY NOT HERE (lag-allowed under DE17, so a later reader knows it is a choice): three writes of the order flow can change WHICH parcels
+ * count as billed, not only add or remove one: (1) the shop API's tracking number on sale_parcel (OrderSnapshots), which can make a parcel match a
+ * priced label or a DPD consignment; (2) Parcel2Go's API filling a tracking number on a share already priced (Parcel2Go::fillTracking with
+ * 'tracking_api'); (3) Parcel2Go's API raising a priced line's parcel count or adding its parcels (the shares stop fitting until place(), which
+ * bumps). Each moves no revision: a parcel's charge and its estimate can both show until the next refresh, about 5 minutes (15 at worst).
+ *
  * Read statically (PHP's tokens): the SQL text of each string inside each function (closures count as their function's).
  */
 final class DeliveryEstimateRevisionGuardTest extends TestCase

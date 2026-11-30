@@ -417,6 +417,30 @@ final class DeliveryEstimatesRevisionTest extends EstTestCase
         }
     }
 
+    /**
+     * F3 (the tester's check of R8, point 2): the nightly note waits for the estimate another run is working out: the estimate's lock held past one
+     * wait (60 s), the note tries again (up to 10 minutes) and is written once the lock is free; it never gives up after one wait.
+     */
+    public function test_f3_the_nightly_note_waits_for_the_lock_and_is_written(): void
+    {
+        $this->someData();
+        $holder = TestDb::connect();
+        self::assertSame(1, (int) $holder->value('SELECT GET_LOCK(?, 0)', [DeliveryEstimateCache::lockName(self::$db)]));
+        $root = dirname(__DIR__, 3);
+        $p = proc_open([PHP_BINARY, '-d', 'memory_limit=512M', "{$root}/bin/delivery_estimates.php", '--db=' . TestDb::name(), '--admin', '--snapshot'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+        self::assertIsResource($p);
+        sleep(65); // longer than one wait of the note for the lock
+        $holder->value('SELECT RELEASE_LOCK(?)', [DeliveryEstimateCache::lockName(self::$db)]);
+        $out = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($p);
+        self::assertStringContainsString('note of ', $out, 'written once the lock was free');
+        self::assertContains($code, [0, 1], $out);
+        self::assertGreaterThan(0, (int) self::$db->value('SELECT COUNT(*) FROM delivery_est_snapshot'));
+    }
+
     /** E9 (M, kit 0087): the estimate on and its kept rows' table or the revision's row missing: health says so. */
     public function test_e9_health_says_when_the_kept_rows_or_the_revision_are_missing(): void
     {

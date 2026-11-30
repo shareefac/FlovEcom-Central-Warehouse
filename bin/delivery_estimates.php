@@ -71,13 +71,30 @@ exit(Cli::main($refresh ? 'delivery_estimates_refresh' : 'delivery_estimates', [
                 $cli->log('skipped: another run of this job holds its lock');
                 return Cli::OK;
             }
-            // the note waits longer for the estimate another worker is working out (the refresh takes a few seconds)
+            // the note waits for the estimate another run is working out (the refresh holds the lock 2-3 s): 60 s a try, tried again for up to 10
+            // minutes (the tester's check of R8, point 2); only then, or when the estimate's tables are missing or refused, it fails loudly
             DeliveryEstimateCache::$lockWait = 60;
-            try {
-                $r = DeliveryEstimates::note($cli->db);
-            } catch (\PDOException $e) {
-                $cli->error('the note was not written (one a night; a second is refused): database error ' . (\CW\Db::driverCode($e) ?? 'unknown'));
-                return Cli::PROBLEM;
+            $until = microtime(true) + 600;
+            for ($try = 1; ; $try++) {
+                DeliveryEstimates::markUpdating(false);
+                try {
+                    $r = DeliveryEstimates::note($cli->db);
+                    break;
+                } catch (\PDOException $e) {
+                    $cli->error('the note was not written (one a night; a second is refused): database error ' . (\CW\Db::driverCode($e) ?? 'unknown'));
+                    return Cli::PROBLEM;
+                } catch (\RuntimeException $e) {
+                    if (!DeliveryEstimates::updating() || DeliveryEstimates::lastUnavailable() !== null || microtime(true) >= $until) {
+                        $cli->error('the note was not written: ' . (DeliveryEstimates::lastUnavailable() ?? (DeliveryEstimates::updating()
+                            ? "the delivery estimate could not be worked out in 10 minutes ({$try} tries: its lock busy)" : $e->getMessage())));
+                        foreach (DeliveryEstimates::health($cli->db, \CW\Clock::now()) as $p) {
+                            $cli->log(strtoupper($p['kind']) . ': ' . $p['detail']);
+                        }
+                        return Cli::CANNOT_RUN;
+                    }
+                    $cli->log("note: the delivery estimate is being worked out by another run (try {$try}): trying again");
+                    sleep(5);
+                }
             }
             $cli->log("note of {$r['taken_day']}: {$r['rows']} rows (shop, day, carrier)");
             $problems = DeliveryEstimates::health($cli->db, \CW\Clock::now());

@@ -77,6 +77,8 @@ final class DeliveryEstimates
     private static ?string $asOf = null;
     /** This request draws no estimate: it could not be worked out in time (updating(), DE18). */
     private static bool $updating = false;
+    /** Why the estimate's own tables failed in this process, if they did (unavailable()): the nightly note does not wait for that. */
+    private static ?string $lastUnavailable = null;
 
     // ---- settings and mode ---------------------------------------------------------------------------------------------------------------
 
@@ -299,6 +301,7 @@ final class DeliveryEstimates
     public static function unavailable(\Throwable $e): void
     {
         $msg = 'delivery estimate unavailable: ' . $e->getMessage();
+        self::$lastUnavailable = $e->getMessage();
         if (self::$log !== null) {
             (self::$log)($msg);
         } else {
@@ -311,6 +314,12 @@ final class DeliveryEstimates
     public static function markUpdating(bool $on): void
     {
         self::$updating = $on;
+    }
+
+    /** Why the estimate's own tables failed in this process (missing, refused, a lock or connection error), or null: they did not. */
+    public static function lastUnavailable(): ?string
+    {
+        return self::$lastUnavailable;
     }
 
     /** Whether this request draws no estimate because it is being worked out (its lock busy past the wait): the pages say "updating" (DE18). */

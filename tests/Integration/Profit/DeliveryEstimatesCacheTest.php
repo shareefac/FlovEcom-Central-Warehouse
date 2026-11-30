@@ -409,7 +409,7 @@ final class DeliveryEstimatesCacheTest extends EstTestCase
             self::assertSame(2, preg_match_all('#^[^\#\n]*bin/delivery_estimates\.php#m', $cron), "{$file}: two lines");
             self::assertStringContainsString("\n* * * * *  root  cd {$root} && timeout 50 nice -n 10 php -d memory_limit=256M bin/delivery_estimates.php --db={$db} --refresh "
                 . ">> /var/log/cw/delivery_estimates_refresh.log 2>&1\n", $cron);
-            self::assertStringContainsString("\n50 3 * * *  root  cd {$root} && timeout 300 php -d memory_limit=512M bin/delivery_estimates.php --db={$db} --snapshot ", $cron);
+            self::assertStringContainsString("\n50 3 * * *  root  cd {$root} && timeout 900 php -d memory_limit=512M bin/delivery_estimates.php --db={$db} --snapshot ", $cron);
         }
     }
 }

@@ -23041,7 +23041,12 @@ them changed. DeliveryEstimateRevisionGuardTest reads src/ and bin/ and fails wh
 rows, allocations, day covers, report imports, Parcel2Go imports and charges, carrier accounts, parties, products, channels, app_setting) is not
 inside a bump, a helper whose every caller bumps, or its short list of writes that change nothing the estimate reads (step A of a Royal Mail
 bill, "loading", counts nowhere until step B bumps; the go-live hold setting; the AI reader's settings; a channel's key, mode or first load).
-The order flow's writes stay lag-allowed (orders, payments, parcels, labels and Parcel2Go tracking from the APIs). (2) ONE GENERATION: the refresh
+The order flow's writes stay lag-allowed (orders, payments, parcels, labels and Parcel2Go tracking from the APIs). ACCEPTED under DE17 and listed so a
+later reader knows it is deliberate: three of those writes can change WHICH parcels count as billed, not only add or remove one: the shop API's
+tracking number on sale_parcel (it can make a parcel match a priced label or a DPD consignment), Parcel2Go's API filling a tracking number on a
+share already priced (fillTracking 'tracking_api'), and Parcel2Go's API raising a priced line's parcel count or adding its parcels (the shares
+stop fitting until place(), which bumps); until the next refresh, about 5 minutes (15 at worst), a parcel's charge and its estimate can both
+show. The pages say so ("Bills and settings show within a minute; new orders, parcels and tracking within 5 minutes"). (2) ONE GENERATION: the refresh
 publishes the evaluation and its 60-day ended list in one statement with one generation id; the drill-down shows the ended list only with the
 evaluation of its own generation (a page that works the evaluation out publishes it alone: its ended list "comes with the next update", within
 a minute); the refresh keeps the rows only when both are of one generation, the stamp, and fresh. The drill-down never works the ended list out
