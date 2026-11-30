@@ -22974,3 +22974,16 @@ charge (hasBase). The page is open to profit.view while on, settings.manage in p
 sums the listed parcels over the shops. The kit: markers bound to one run, the tip, the active release and the kit; preview's marker only after
 the lead's look; the switch stays pending until confirm, its way back verified; the trial target wired to its own release, schema and lock;
 apply resumes; the rollback release verified on the box; the gates G1 and G3 built independently.
+**DE14. Fix round 2 (the narrow Codex check of f84bc386; each High shown failing first on f84bc386, then green).** A Parcel2Go share that no
+longer fits its row's shares (a parcel added before Parcel2Go's replan) is placed only by its exact key (the parcel pinned to the CW parcel its
+share is on); no whole-row fallback: the estimate stays until the replan posts the shares again. A Special Delivery manifest's units are the
+rows the planner put on its labels (its live label allocations), never a no_batch, waiting or credit row. The waiting index holds the live
+waiting BASE rows of every flat and band product by account, product and service day, and a parcel is kept open only by its own accounts'
+rows. The booked excess is reached back from the earliest day a parcel of the read can claim, adding the earlier parcels with no priced label
+that can reach it and moving that day back, until none can (bounded by RECONCILE_FLOOR days before the age cap). A DPD child row counts only
+with the charged header row of its own shipment (matched to the same CW parcel, its order paid), live, or on the same bill when it stopped
+counting. Part B keeps its amounts by shop and profit day (the drill-down's table filters on them); the 60-day ended list skips every parcel
+the evaluation classified. The kit: one lock per step, every marker written whole and read back, dry runs change nothing, the expiring way back
+(watchdog) armed before the switch is pending and cancelled only after confirm's marker is read back; tools/selftest.sh runs golive.sh against a
+stub box; the gates enumerate the eligible parcels on their own (missing ones fail), compare Special Delivery per manifest by shop and profit day,
+and fail when a required scenario cannot run; staff 1 and 2's access is resolved by the application and must be OK before the preview marker.
