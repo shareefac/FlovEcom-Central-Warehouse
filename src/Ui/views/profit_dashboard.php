@@ -42,6 +42,9 @@ $tiles = [
 $wf = $d['wf'];
 // the daily Real profit (the day table's column): with the expenses and while the day check holds (the Codex review of stage B, #3)
 $dayReal = $d['withExpenses'] && $d['daysOk'];
+// CW-1197 DE18: the delivery estimate could not be read on this request ("updating"): every Real profit picture is without it and says so,
+// as Real profit's own page does (the lead, 30 Nov)
+$updating = $d['withExpenses'] && ($d['updating'] ?? false);
 $tod = $d['today'];
 $weekday = (new \DateTimeImmutable($tod['lastDay']))->format('l');
 $loss = $d['orders']['all'];
@@ -98,6 +101,9 @@ $sumRows = static function (array $rows, string $k): int {
 <?php if ($cut): ?>
 <p class="note" role="status"><?= $say('DASH', 'cut', $max) ?></p>
 <?php endif; ?>
+<?php if ($updating): ?>
+<p class="note est-updating" role="status"><?= $word('PROFIT', 'est_updating') ?></p>
+<?php endif; ?>
 <?php if ($compare && $d['hasBefore']): ?>
 <p class="muted dash-cmp"><?= $say('DASH', 'compare_line', \CW\Ui\Html::day($d['cf']), \CW\Ui\Html::day($d['ct'])) ?></p>
 <?php elseif ($compare && $d['first'] !== null): ?>
@@ -146,6 +152,9 @@ $sumRows = static function (array $rows, string $k): int {
   <div class="board-head"><h2 id="dash-days-h" class="board-title"><?= $e($D[$d['points']['by'] . '_chart']) ?></h2>
     <p class="dash-switch"><?php foreach (['real', 'profit', 'orders'] as $l): ?><?php if ($l === 'real' && !$d['withExpenses']) { continue; } ?><?php if ($l === $line): ?><span class="btn sm" aria-current="true"><strong><?= $e($D['line_' . $l]) ?></strong></span> <?php else: ?><a class="btn sm" href="<?= $u('/ui/profit/dashboard', ['period' => 'choose', 'from' => $from, 'to' => $to, 'store' => $storeParam, 'line' => $l]) ?>"><?= $e($D['line_' . $l]) ?></a> <?php endif; ?><?php endforeach; ?></p>
   </div>
+<?php if ($updating): ?>
+  <p class="note est-updating" role="status"><?= $word('PROFIT', 'est_updating') ?></p>
+<?php endif; ?>
 <?php if ($d['withExpenses'] && !$d['daysOk']): ?>
   <p class="note" role="status"><?= $e($D['days_checking']) ?></p>
 <?php endif; ?>
@@ -171,6 +180,9 @@ $sumRows = static function (array $rows, string $k): int {
 <?php if ($d['withExpenses']): ?>
 <section class="card dash-card dash-wf" aria-labelledby="dash-wf-h">
   <div class="board-head"><h2 id="dash-wf-h" class="board-title"><?= $e($D['wf']) ?></h2></div>
+<?php if ($updating): ?>
+  <p class="note est-updating" role="status"><?= $word('PROFIT', 'est_updating') ?></p>
+<?php endif; ?>
 <?php if ($wf === null || !$wf['started']): ?>
   <p class="muted"><?= $e($D['wf_none']) ?></p>
 <?php elseif (!$wf['ok']): ?>
@@ -208,6 +220,9 @@ $sumRows = static function (array $rows, string $k): int {
 
 <section class="card dash-card dash-shops" aria-labelledby="dash-shops-h">
   <div class="board-head"><h2 id="dash-shops-h" class="board-title"><?= $e($D['shops']) ?></h2><p class="muted"><?= $e($D['download']) ?>: <a href="<?= $e($download('shops', 'csv')) ?>"><?= $e($D['csv']) ?></a> · <a href="<?= $e($download('shops', 'xlsx')) ?>"><?= $e($D['xlsx']) ?></a></p></div>
+<?php if ($updating): ?>
+  <p class="note est-updating" role="status"><?= $word('PROFIT', 'est_updating') ?></p>
+<?php endif; ?>
   <div class="table-wrap">
   <table class="stack rp-table dash-shops-table" data-sortable="1">
     <thead><tr><th scope="col"><?= $e($D['shop']) ?></th><th scope="col" class="num"><?= $e($D['orders']) ?></th><th scope="col" class="num"><?= $e($D['sales']) ?></th><th scope="col" class="num"><?= $e($D['profit_goods_col']) ?></th><th scope="col" class="num"><?= $e($D['margin']) ?></th><?php if ($d['withExpenses']): ?><th scope="col" class="num"><?= $e($D['real']) ?></th><?php endif; ?></tr></thead>
@@ -253,6 +268,9 @@ $sumRows = static function (array $rows, string $k): int {
 <?php if ($d['withExpenses'] && $wf !== null && $wf['started']): ?>
 <section class="card dash-card dash-delivery" aria-labelledby="dash-del-h">
   <div class="board-head"><h2 id="dash-del-h" class="board-title"><?= $e($D['delivery']) ?></h2></div>
+<?php if ($updating): ?>
+  <p class="note est-updating" role="status"><?= $word('PROFIT', 'est_updating') ?></p>
+<?php endif; ?>
   <dl class="dash-dl">
     <div><dt><?= $e($D['charged']) ?></dt><dd class="num"><?= $e($gbp($sumRows($d['rows'], 'delivery'))) ?></dd></div>
     <div><dt><?= $e($D['bills']) ?></dt><dd class="num"><?= $e($gbp($sumRows($d['rows'], 'delivery_cost'))) ?></dd></div>

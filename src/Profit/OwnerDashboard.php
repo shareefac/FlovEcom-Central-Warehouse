@@ -209,7 +209,7 @@ final class OwnerDashboard
      */
     public function build(?int $shop, string $from, string $to, bool $compare, string $today, string $nowUtc, \Closure $log, string $what = 'page', string $by = 'product'): array
     {
-        return ProfitDays::snapshot($this->db, function () use ($shop, $from, $to, $compare, $today, $nowUtc, $log, $what, $by): array {
+        $out = ProfitDays::snapshot($this->db, function () use ($shop, $from, $to, $compare, $today, $nowUtc, $log, $what, $by): array {
             // CW-1198 (#5): the estimate's mode read once for every read of the request (CW-1197's evaluation stays one per snapshot)
             $mode = $this->estMode ?? self::$estModeFor ?? DeliveryEstimates::mode($this->db);
             $sv = new ProfitViews($this->db, $mode);
@@ -347,6 +347,9 @@ final class OwnerDashboard
                 'bills' => $this->seesBills ? $this->billsTo() : [],
             ];
         });
+        // CW-1197 (DE18): the estimate could not be read on this request ("updating": its lock busy past the wait, or its tables refused): the
+        // snapshot above ran without it (ProfitViews::estOn() is false, so is every row's est_on); the page and the downloads say so
+        return $out + ['updating' => DeliveryEstimates::updating()];
     }
 
     /**

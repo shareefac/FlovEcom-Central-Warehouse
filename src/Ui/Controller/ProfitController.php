@@ -177,6 +177,10 @@ final class ProfitController
                 ProfitViews::pct($f['margin_bp']), ProfitViews::gbp($f['delivery']), ProfitViews::gbp($f['delivery_cost']), ProfitViews::gbp($f['delivery_other']),
                 ...($estOn ? [ProfitViews::gbp($f['delivery_est'])] : []), ProfitViews::gbp($f['delivery_result']), $f['no_cost'] + $f['pending']]);
         }
+        // CW-1197 DE18: the estimate "updating" on this request (its column left out, as on the page): the file says so (its last row)
+        if (\CW\Profit\DeliveryEstimates::updating()) {
+            $out->add([Words::PROFIT['est_updating'], ...array_fill(0, count($cols) - 1, null)]);
+        }
         return self::file($out, $fmt, 'profit-by-' . $by . '-' . $from . '-' . $to);
     }
 
@@ -264,6 +268,10 @@ final class ProfitController
             $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ...($real ? [['real_profit', 'text']] : [])];
             $rows = array_map(static fn (array $p): array => [$p['from'], $p['to'], $p['orders'], $money($p['sales']), $money($p['profit']), ProfitViews::pct($p['margin_bp']),
                 ...($real ? [$p['real'] === null ? '' : $money($p['real'])] : [])], $d['points']['list']);
+        }
+        // CW-1197 DE18: the estimate "updating" on this request: the Real profit in the file is without it, and the file says so (its last row)
+        if (($d['updating'] ?? false) && $withExpenses && $table !== 'products') {
+            $rows[] = [Words::PROFIT['est_updating'], ...array_fill(0, count($cols) - 1, null)];
         }
         $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
         foreach ($rows as $r) {
