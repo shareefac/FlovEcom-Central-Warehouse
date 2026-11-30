@@ -213,6 +213,26 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
         }
     }
 
+    /** The lead's decision (30 Nov): a one-shop page shows the Real profit of ALL THREE shops side by side (read together), a shop not started "starts <day>". */
+    public function testAOneShopPageShowsTheRealProfitOfAllThreeShops(): void
+    {
+        $shops = self::shopsWithDays();
+        self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = ?', ['"2026-12-01"', 'profit.real_from_vapebig']);
+        $web = $this->signIn($this->ownerUser());
+        $page = $web->get('/ui/profit/dashboard', self::q($shops['vapeandgo']));
+        self::assertSame(200, $page->status, $page->describe());
+        $xp = new \DOMXPath($page->dom());
+        $cells = [];
+        foreach ($xp->query("//table[contains(@class, 'dash-shops-table')]/tbody/tr") ?: [] as $tr) {
+            $cells[trim((string) $xp->evaluate('string(th)', $tr))] = trim((string) $xp->evaluate('string(td[last()])', $tr));
+        }
+        self::assertCount(3, $cells, 'the three shops side by side');
+        self::assertStringStartsWith('£', $cells['Vape and Go'], 'the page\'s shop: its Real profit');
+        self::assertStringStartsWith('£', $cells['Electrofag'], 'another shop on a one-shop page: its Real profit too');
+        self::assertSame(\CW\Ui\Words::say('DASH', 'not_started', '1 Dec 2026'), $cells['Vape Big'], 'a shop not started: when it starts');
+        self::assertSame('starts 1 Dec 2026', $cells['Vape Big']);
+    }
+
     public function testF14HoursAndTheHeadlineShareOneUkCutOnBothClockChangeDays(): void
     {
         $shops = self::threeShops();
