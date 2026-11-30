@@ -433,6 +433,90 @@ final class ExpenseViews
     }
 
     /**
+     * The canonical day set of Real profit (CW-1198, PLAN 4.2; docs/decisions.md OV11; the Codex review of the plan, H3): per shop and for EVERY
+     * calendar day of its counted days (from the later of $from and its first day, profit.real_from_<code>, to $to; a shop not started has
+     * none), the same signed pence fields as a realProfit() row: goods, cost, delivery, delivery_cost (on orders + not on an order), delivery_est
+     * (CW-1197, both parts, only while the estimate is on: the same estOn() and ONE evaluation of the snapshot), fees (PayPal), gp (card fees),
+     * expenses (by invoice date), regular (each line's share of that day) and real. A day with only an expense, an estimate or regular costs is a
+     * row. Built from the same reads as realProfit() in one snapshot, grouped by day: summed per field it IS the realProfit() row (the Dashboard
+     * checks it on every request: Profit\OwnerDashboard). $withExpenses false: no expense read is made, expenses / regular / real are null.
+     *
+     * @return array<int, array<string, array<string, ?int>>> shop id => day => fields
+     */
+    public function realProfitDays(string $from, string $to, ?int $shop, bool $withExpenses = true, ?string $estMode = null): array
+    {
+        $views = new ProfitViews($this->db, $estMode);
+        return ProfitDays::snapshot($this->db, function () use ($views, $from, $to, $shop, $withExpenses): array {
+            if ($withExpenses) {
+                $this->guard();
+            }
+            $counted = [];
+            foreach ($this->shops() as $s) {
+                if ($shop !== null && $s['id'] !== $shop) {
+                    continue;
+                }
+                $start = $this->realFrom($s['code']);
+                $a = $start !== null && $start > $from ? $start : $from;
+                $counted[$s['id']] = $start !== null && $a <= $to ? $a : null;
+            }
+            $firsts = array_values(array_filter($counted, static fn (?string $a): bool => $a !== null));
+            $out = array_map(static fn (): array => [], $counted);
+            if ($firsts === []) {
+                return $out;
+            }
+            $lo = min($firsts);
+            $ids = array_keys(array_filter($counted, static fn (?string $a): bool => $a !== null));
+            $in = implode(', ', array_fill(0, count($ids), '?'));
+            $trading = [];
+            foreach ($this->db->all('SELECT channel_id, day, COALESCE(SUM(sale_ex), 0) AS sale_ex, COALESCE(SUM(order_refund_ex), 0) AS order_refund_ex, '
+                . 'COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(delivery_ex), 0) AS delivery_ex, COALESCE(SUM(delivery_cost), 0) AS delivery_cost, '
+                . 'COALESCE(SUM(delivery_other), 0) AS delivery_other, COALESCE(SUM(fee_cost), 0) AS fee_cost, COALESCE(SUM(fee_other), 0) AS fee_other, '
+                . 'COALESCE(SUM(gp_fee), 0) AS gp_fee, COALESCE(SUM(gp_other), 0) AS gp_other, COALESCE(SUM(own_sale_ex), 0) AS own_sale_ex, '
+                . "COALESCE(SUM(own_refund_ex), 0) AS own_refund_ex, COALESCE(SUM(own_cost), 0) AS own_cost FROM profit_day WHERE day BETWEEN ? AND ? AND channel_id IN ({$in}) "
+                . 'GROUP BY channel_id, day', [$lo, $to, ...$ids]) as $r) {
+                $f = ProfitViews::figures($r);
+                $trading[(int) $r['channel_id']][(string) $r['day']] = $f;
+            }
+            $ev = $views->estOn() ? \CW\Profit\DeliveryEstimates::evaluate($this->db) : null;
+            $exp = [];
+            $lines = [];
+            if ($withExpenses) {
+                foreach ($this->db->all("SELECT channel_id, invoice_date, SUM(net_pence) AS net FROM expense WHERE invoice_date BETWEEN ? AND ? AND deleted_at IS NULL "
+                    . "AND channel_id IN ({$in}) GROUP BY channel_id, invoice_date", [$lo, $to, ...$ids]) as $r) {
+                    $exp[(int) $r['channel_id']][(string) $r['invoice_date']] = (int) $r['net'];
+                }
+                foreach ($this->regularLines($lo, $to, $shop) as $l) {
+                    $lines[$l['shop_id']][] = $l;
+                }
+            }
+            foreach ($counted as $sid => $a) {
+                if ($a === null) {
+                    continue;
+                }
+                $est = $ev === null ? [] : \CW\Profit\DeliveryEstimates::byDay($ev, $a, $to, $sid);
+                for ($d = $a; $d <= $to; $d = RegularCostMath::addDays($d, 1)) {
+                    $t = $trading[$sid][$d] ?? null;
+                    $row = ['goods' => $t['goods'] ?? 0, 'cost' => $t['cost'] ?? 0, 'delivery' => $t['delivery'] ?? 0,
+                        'delivery_cost' => ($t['delivery_cost'] ?? 0) + ($t['delivery_other'] ?? 0), 'delivery_est' => $est[$d] ?? 0,
+                        'fees' => $t['fees'] ?? 0, 'gp' => $t['gp'] ?? 0, 'expenses' => null, 'regular' => null, 'real' => null];
+                    if ($withExpenses) {
+                        $reg = 0;
+                        foreach ($lines[$sid] ?? [] as $l) {
+                            $reg += RegularCostMath::share($l['every'], $l['cost'], $l['from'], $l['until'], $d, $d);
+                        }
+                        $row['expenses'] = $exp[$sid][$d] ?? 0;
+                        $row['regular'] = $reg;
+                        $row['real'] = $row['goods'] - $row['cost'] + $row['delivery'] - $row['delivery_cost'] - $row['delivery_est'] - $row['fees'] - $row['gp']
+                            - $row['expenses'] - $reg;
+                    }
+                    $out[$sid][$d] = $row;
+                }
+            }
+            return $out;
+        });
+    }
+
+    /**
      * Whether an invoice of the account for a month touching $from..$to is still being spread, or such a month is queued to be spread again (a
      * card order of it changed: the final review of 7332729, F6): its days are "estimated" until it is done (GPF11).
      */

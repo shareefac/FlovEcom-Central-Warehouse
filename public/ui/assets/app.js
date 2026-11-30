@@ -8975,3 +8975,134 @@
     show();
   });
 })();
+
+/* CW-1198 (docs/decisions.md OV13): the Profit pages' conveniences. Every page works without them. */
+(function () {
+  'use strict';
+  var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+  // The From / To rule (the owner, 30 Nov 2026): a change of From or To sets Days to "Choose the days"; a named period puts its dates in.
+  each(document.querySelectorAll('form.rp-options'), function (form) {
+    var period = form.querySelector('select[name="period"]');
+    if (!period) {
+      return;
+    }
+    each(form.querySelectorAll('input[name="from"], input[name="to"]'), function (box) {
+      box.addEventListener('change', function () {
+        if (period.querySelector('option[value="choose"]')) {
+          period.value = 'choose';
+        }
+      });
+    });
+  });
+
+  // The charts' tooltip: the bar under the pointer (or tapped, or focused) is highlighted and its figures shown (data-tip: one line per "|").
+  var tip = null;
+  var on = null;
+  var hide = function () {
+    if (tip) {
+      tip.hidden = true;
+    }
+    if (on) {
+      on.classList.remove('is-on');
+      on = null;
+    }
+  };
+  var show = function (el, x, y) {
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.className = 'chart-tip';
+      tip.setAttribute('role', 'status');
+      document.body.appendChild(tip);
+    }
+    if (on && on !== el) {
+      on.classList.remove('is-on');
+    }
+    on = el;
+    el.classList.add('is-on');
+    var lines = (el.getAttribute('data-tip') || '').split('|');
+    tip.textContent = '';
+    each(lines, function (line, i) {
+      var p = document.createElement(i === 0 ? 'strong' : 'span');
+      p.textContent = line;
+      tip.appendChild(p);
+      if (i > 0) {
+        tip.appendChild(document.createElement('br'));
+      }
+    });
+    tip.hidden = false;
+    var w = tip.offsetWidth;
+    var h = tip.offsetHeight;
+    var left = Math.min(Math.max(8, x + 12), window.innerWidth - w - 8);
+    var top = y - h - 12 < 8 ? y + 16 : y - h - 12;
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  };
+  each(document.querySelectorAll('svg [data-tip]'), function (el) {
+    el.addEventListener('mousemove', function (ev) { show(el, ev.clientX, ev.clientY); });
+    el.addEventListener('mouseleave', hide);
+    el.addEventListener('focus', function () {
+      var r = el.getBoundingClientRect();
+      show(el, r.left + r.width / 2, r.top);
+    });
+    el.addEventListener('blur', hide);
+    el.addEventListener('touchstart', function (ev) {
+      var t = ev.touches[0];
+      if (on !== el) {
+        ev.preventDefault(); // the first tap shows the figures; the next opens the page behind it
+        show(el, t.clientX, t.clientY);
+      }
+    }, { passive: false });
+  });
+  document.addEventListener('scroll', hide, { passive: true });
+
+  // A legend's series switch: the line on / off.
+  each(document.querySelectorAll('button[data-toggle-series]'), function (b) {
+    b.addEventListener('click', function () {
+      var fig = b.closest('figure');
+      var svg = fig ? fig.querySelector('svg.chart') : null;
+      if (!svg) {
+        return;
+      }
+      var name = b.getAttribute('data-toggle-series');
+      var hidden = svg.classList.toggle('is-hidden-' + name);
+      b.setAttribute('aria-pressed', hidden ? 'false' : 'true');
+    });
+  });
+
+  // Sortable tables: a click on a heading sorts the rows shown (numbers by value); the server's order is the first one.
+  each(document.querySelectorAll('table[data-sortable]'), function (table) {
+    var body = table.tBodies[0];
+    if (!body) {
+      return;
+    }
+    each(table.tHead ? table.tHead.rows[0].cells : [], function (th, col) {
+      th.setAttribute('data-sort', '1');
+      th.setAttribute('tabindex', '0');
+      var dir = 1;
+      var sort = function () {
+        var rows = Array.prototype.slice.call(body.rows);
+        var key = function (row) {
+          var cell = row.cells[col];
+          var text = cell ? cell.textContent.trim() : '';
+          var num = parseFloat(text.replace(/[£,%\s]/g, '').replace(/^-$/, ''));
+          return isNaN(num) ? text.toLowerCase() : num;
+        };
+        rows.sort(function (a, b) {
+          var x = key(a);
+          var y = key(b);
+          return (x < y ? -1 : x > y ? 1 : 0) * dir;
+        });
+        dir = -dir;
+        each(rows, function (row) { body.appendChild(row); });
+      };
+      th.addEventListener('click', sort);
+      th.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          sort();
+        }
+      });
+    });
+  });
+})();

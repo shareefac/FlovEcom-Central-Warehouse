@@ -23140,3 +23140,35 @@ before any read of the warehouse page; a person with no page at all gets "nothin
 the phone bar of a person with no Home is Dashboard, Real profit, Products, More; the refusal page offers the Dashboard. A holder of a limited job
 reaches only the open-to-all routes listed in `Kernel::LIMITED_ANY` (Home, his password and sign-out, Delivery not billed yet); every other
 open-to-all route answers 403 before its handler. The test `OwnerViewRoutesTest` holds its own hand-written list of every route he may reach.
+**OV4 amended (the Codex review of stage A, H1 and M2).** The proof is explicit at issuance: `Sessions::create(..., $codeChecked)` sets code_at
+only for a sign-in with its checked code and the set-up's confirm; a password change never records it. New column `staff_session.for_limited`
+(0088): whether the session was issued to a holder of a limited job, in the same statement as the row; a session lives only while it matches
+the jobs held now, so a role restore either way ends it (an owner session past its own limits never revives under Finance's).
+**OV4 amended (L5).** While 2-step is off for everyone the sign-in page offers an OPTIONAL code box to everyone; a limited job's holder without
+a right code gets exactly the failure of a wrong password (no answer tells that the password was right).
+**OV8 amended (L6-L8).** A kept shop is renewed by every Profit page shown (a record's page too, Context::page); the options forms' Show is
+page-local and their own "Keep this shop" button (name=pick, the session's form token) is the switch; the cookie is cleared only when the
+browser sent it, on sign-out and every session replacement (sign-in, set-up confirm, password change). A deleted predecessor's link is drawn only
+with papers.view (L9).
+**OV10. The undo's step and the server's way to end the job:** `StaffAdmin::endLimitedJob` (the grant re-read under the account's row lock,
+revoked, the account switched off, every session ended, audited `staff.owner_view_end`, one transaction; nothing held: `none`), used by
+`bin/owner_view.php --end-all` (M3). A role request never gives the job (`owner_view_request`, M4): it needs no approval, and only the People page
+and the server's tools read the switch under its lock.
+**OV11. The canonical day set** `ExpenseViews::realProfitDays($from, $to, $shop)`: per shop and every calendar day of its counted days, the
+signed fields of a realProfit() row, from the same reads in one snapshot (the estimate from the snapshot's one evaluation, both parts). Summed per
+field it is the row (RealProfitDaysTest: estimate off, preview, on; a shop's first day; an estimate-only day; an expense-only day; a credit).
+**OV12. The Dashboard's reads** `Profit\OwnerDashboard::build()`: one snapshot; trading figures from the profit days (every channel for All shops,
+as Profit summary), real profit from realProfit() and the day set; the two checks on every request, each withholding only its own picture
+("this picture is being checked" / "day figures are being checked") and logged with the request id (OwnerWaterfallTest forces each); the days
+at most the smaller of 366 and reports.sales_max_days, worked out once; compare = the same number of days before ("no earlier figures" before the
+first profit day); best sellers and losses from Profit by product's own read (ProfitViews::topAndBottom, up to 93 days, gifts under 5p a unit
+apart); today so far against the same UK clock time a week ago with one order definition; payment ways, refunds, discounts, re-sends; sent in
+part and follow-ups per day (orders on the paid day, follow-up parcels on their UK label day); discounts per day (the coupon / points split is
+not in CW yet: said on the card).
+**OV13. The charts** (`Ui\Charts`): server-drawn <svg>, colours by app.css classes, no inline style, each mark with a <title> and its figures
+in data-tip, inside a link to its page; app.js adds the tooltip (the bar under the pointer or tapped is highlighted), the series switches, the
+sortable tables and the From / To rule on every Profit options form (a change of From or To sets Days to "Choose the days").
+**OV14. Downloads** (the owner's Q1): the Dashboard's day, shops and products tables, Profit by day and Profit by product, CSV and Excel through
+CsvWriter / XlsxWriter (safe cells, attachment with the sandbox policy), under profit.view, GET only (listed in the route test's hand list).
+**OV15. The go-live kit** (`cw_work/kits/salman_cw1198`, outline): check / apply / gates / looked / switch / add / after, undo; the account made by
+`bin/owner_view.php --add` with no password and no secret shown (a People manager makes the sign-up sheet).

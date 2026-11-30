@@ -8,6 +8,9 @@ $groupWords = ['day' => \CW\Ui\Words::PROFIT['group_day'], 'week' => \CW\Ui\Word
 <?= $head(\CW\Ui\Words::MENU['profit_periods'], intro: 'profit_periods', aside: $explain('profit', \CW\Ui\Words::PROFIT['profit'])) ?>
 <?= $partial('profit_options', ['period' => $period, 'periods' => $periods, 'from' => $from, 'to' => $to, 'stores' => $stores, 'storeId' => $storeId, 'warn' => $warn,
     'extra' => ['by' => [\CW\Ui\Words::PROFIT['by'], $groupWords, $by]]]) ?>
+<?php if (($fileQuery ?? null) !== null): ?>
+<p class="muted rp-files"><?= $word('DASH', 'download') ?>: <a href="<?= $u('/ui/profit/periods.csv', $fileQuery) ?>"><?= $word('DASH', 'csv') ?></a> · <a href="<?= $u('/ui/profit/periods.xlsx', $fileQuery) ?>"><?= $word('DASH', 'xlsx') ?></a></p>
+<?php endif; ?>
 <?php if ($total['pending'] > 0): ?>
 <p class="note" role="status"><?= $word('PROFIT', 'pending_note') ?></p>
 <?php endif; ?>

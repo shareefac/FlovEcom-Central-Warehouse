@@ -21,7 +21,8 @@ use PHPUnit\Framework\TestCase;
 final class UiTemplatesTest extends TestCase
 {
     private const HELPERS = ['e', 'n', 'dec', 'dt', 'u', 'pct', 'partial', 'word', 'say', 'money', 'day', 'when', 'jobs', 'chip', 'stateChip', 'intro', 'explain',
-        'cards', 'empty', 'head', 'showMenu', 'groupPages', 'showStart', 'showEnd', 'showMine', 'showNav', 'sectionMore'];
+        'cards', 'empty', 'head', 'showMenu', 'groupPages', 'showStart', 'showEnd', 'showMine', 'showNav', 'sectionMore',
+        'svg']; // CW-1198 (OV13): a chart Ui\Charts drew
 
     /** @return array<string, string> file name => source */
     private static function templates(): array

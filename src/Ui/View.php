@@ -120,6 +120,8 @@ final class View
             'when' => static fn (mixed $v): string => Html::e(Html::when($v === null ? null : (string) $v)),
             'jobs' => static fn (array $roles): string => Html::e(Words::roles(array_values(array_map('strval', $roles)))),
             'chip' => static fn (string $tone, string $text): string => Html::chip($tone, $text),
+            // CW-1198 (OV13): a chart Ui\Charts drew (its texts escaped there); nothing when none
+            'svg' => static fn (?Svg $chart): string => $chart?->markup ?? '',
             'stateChip' => static fn (string $group, ?string $code): string => Html::chip(Words::tone($group, $code), Words::of($group, $code)),
             'intro' => static fn (string $page, ?string $lookOnly = null): string => Html::lede(...Words::introParts($page, $lookOnly)),
             'head' => fn (string $title, ?string $intro = null, ?string $look = null, string $chips = '', string $meta = '', string $aside = '',

@@ -32,7 +32,8 @@ final class OwnerShopTest extends OwnerViewTestCase
     private static function switchLink(UiResponse $r, string $name): string
     {
         $xp = new \DOMXPath($r->dom());
-        foreach ($xp->query("//div[contains(@class, 'dash-switch')]//a") ?: [] as $a) {
+        // the shops side by side: each shop's row is a switch (its link carries this session's pick)
+        foreach ($xp->query("//table[contains(@class, 'dash-shops-table')]//th//a") ?: [] as $a) {
             \assert($a instanceof \DOMElement);
             if (trim($a->textContent) === $name) {
                 return html_entity_decode($a->getAttribute('href'));

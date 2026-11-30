@@ -22,6 +22,9 @@ foreach ($sortLinks as $sl) {
 <?= $head(\CW\Ui\Words::MENU['profit_breakdown'], intro: 'profit_breakdown', aside: $explain('profit', \CW\Ui\Words::PROFIT['profit'])) ?>
 <?= $partial('profit_options', ['period' => $period, 'periods' => $periods, 'from' => $from, 'to' => $to, 'stores' => $stores, 'storeId' => $storeId, 'warn' => $warn,
     'extra' => ['by' => [\CW\Ui\Words::PROFIT['by'], $byWords, $by], 'sort' => [\CW\Ui\Words::PROFIT['sort'], $sortWords, $sort]]]) ?>
+<?php if (($fileQuery ?? null) !== null): ?>
+<p class="muted rp-files"><?= $word('DASH', 'download') ?>: <a href="<?= $u('/ui/profit/by.csv', $fileQuery) ?>"><?= $word('DASH', 'csv') ?></a> · <a href="<?= $u('/ui/profit/by.xlsx', $fileQuery) ?>"><?= $word('DASH', 'xlsx') ?></a></p>
+<?php endif; ?>
 <?php if ($rows === []): ?>
 <?= $empty(\CW\Ui\Words::PROFIT['nothing'], \CW\Ui\Words::PROFIT['nothing_text']) ?>
 <?php else: ?>

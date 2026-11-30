@@ -672,6 +672,13 @@ final class Kernel
         $r->add('GET', ProfitController::PATH . '/no-cost', ProfitController::PERM, $profit->noCost(...));
         // ---- CW-1198 (0088; docs/decisions.md OV9): the Dashboard, the Profit section's first page, read only (profit.view).
         $r->add('GET', ProfitController::PATH . '/dashboard', ProfitController::PERM, $profit->dashboard(...));
+        // its tables, and Profit by day's and Profit by product's, as files (CW-1198, PLAN 5.5; the owner's Q1: downloads yes)
+        $r->add('GET', ProfitController::PATH . '/dashboard.csv', ProfitController::PERM, $profit->dashboardCsv(...));
+        $r->add('GET', ProfitController::PATH . '/dashboard.xlsx', ProfitController::PERM, $profit->dashboardXlsx(...));
+        $r->add('GET', ProfitController::PATH . '/periods.csv', ProfitController::PERM, $profit->periodsCsv(...));
+        $r->add('GET', ProfitController::PATH . '/periods.xlsx', ProfitController::PERM, $profit->periodsXlsx(...));
+        $r->add('GET', ProfitController::PATH . '/by.csv', ProfitController::PERM, $profit->breakdownCsv(...));
+        $r->add('GET', ProfitController::PATH . '/by.xlsx', ProfitController::PERM, $profit->breakdownXlsx(...));
         // ---- The delivery bills (0077; docs/decisions.md DL23): Finance and the Delivery bills job look; the job uploads, replaces and undoes.
         $bills = new DeliveryBillsController();
         $r->add('GET', DeliveryBillsController::PATH, DeliveryBillsController::PERM_VIEW, $bills->list(...));

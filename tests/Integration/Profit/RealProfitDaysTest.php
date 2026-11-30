@@ -50,7 +50,7 @@ final class RealProfitDaysTest extends EstTestCase
         $x->add($sys, ['shop' => $this->vpg, 'supplier' => 'Viking Direct', 'new_supplier' => true, 'type' => $type, 'invoice_date' => '2026-11-14', 'invoice_no' => 'A1',
             'net' => '64.20', 'vat' => '12.84', 'note' => '']);
         $x->add($sys, ['shop' => $this->vpg, 'supplier' => 'Viking Direct Credit', 'new_supplier' => true, 'type' => $type, 'invoice_date' => '2026-11-15', 'invoice_no' => 'C1',
-            'net' => '-10.00', 'vat' => '0', 'note' => '']);
+            'net' => '10.00', 'vat' => '0', 'credit' => true, 'note' => '']);
         $x->add($sys, ['shop' => $this->ef, 'supplier' => 'Electro Paper', 'new_supplier' => true, 'type' => $type, 'invoice_date' => '2026-11-30', 'invoice_no' => 'E1',
             'net' => '20.00', 'vat' => '4.00', 'note' => '']);
         // Weekly and monthly regular costs, and Electrofag's from 1 Nov (it counts from its first day only).

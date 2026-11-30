@@ -4267,3 +4267,80 @@ form.record.expense-form .ex-drop > input[type="file"]::file-selector-button {
 /* The Expenses list's figures. */
 section.expense-figs .doc-step-big { font-variant-numeric: tabular-nums; }
 /* ==== end expenses ================================================================================================================= */
+
+/* ---- CW-1198 Profit > Dashboard (docs/decisions.md OV13; the approved design of 30 Nov 2026): the cards in CW's own look, the server-drawn
+   charts coloured here (no inline style), one column on a phone. */
+.dash-shown { margin: 0 0 12px; color: var(--ink-muted); }
+.dash-shown strong { color: var(--ink); }
+.dash-options { margin-bottom: 8px; }
+.dash-cmp, .dash-real-line { margin: 4px 0 12px; }
+.dash-glance { margin: 0 0 16px; }
+.dash-glance .hm-tile.on { border-color: var(--sec, var(--accent)); box-shadow: inset 0 0 0 1px var(--sec, var(--accent)); }
+.kpi .up { color: var(--positive); font-weight: 600; }
+.kpi .down { color: var(--negative); font-weight: 600; }
+.dash-grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 16px; }
+.dash-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dash-grid > .dash-days { grid-column: 1 / -1; }
+.dash-card { padding: 16px; margin: 0 0 16px; }
+.dash-grid > .dash-card { margin: 0; }
+.dash-card .board-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.dash-big { margin: 4px 0; color: var(--ink); font: 600 18px/24px var(--font); font-variant-numeric: tabular-nums; }
+.dash-switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.dash-switch [aria-current] { border-color: var(--sec, var(--accent)); }
+.dash-fig { margin: 8px 0 0; }
+.dash-list { margin: 0; padding-left: 18px; }
+.dash-list li + li { margin-top: 6px; }
+.dash-list.ways { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.dash-dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0 0 8px; }
+.dash-dl > div { display: contents; }
+.dash-dl dt { color: var(--ink-muted); }
+.dash-dl dd { margin: 0; text-align: right; }
+.dash-two { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dash-two caption { text-align: left; font-weight: 600; padding: 4px 0 8px; }
+svg.chart, svg.wf-chart, svg.share-bar { display: block; width: 100%; height: auto; overflow: visible; }
+svg.chart { aspect-ratio: 3 / 1; }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; }
+svg.chart .grid.zero, svg.wf-chart .grid.zero { stroke: var(--ink-muted); }
+svg.chart .tick, svg.chart .xlab, svg.wf-chart text { fill: var(--ink-muted); font: 400 11px var(--font); }
+svg.wf-chart .wf-label { fill: var(--ink); font-size: 13px; }
+svg.wf-chart .wf-amount { fill: var(--ink); font: 600 13px var(--font); }
+svg.chart .bar { fill: var(--sec-tint, #d8efe6); stroke: var(--st-green); stroke-width: .5; cursor: pointer; }
+svg.chart .bar.part { fill-opacity: .45; }
+svg.chart .bar.neg { fill: #f6d7dc; stroke: var(--st-red); }
+svg.chart .bar:hover, svg.chart .bar:focus, svg.chart .bar.is-on, svg.wf-chart rect:hover, svg.wf-chart rect:focus, svg.wf-chart rect.is-on, svg.share-bar rect:hover,
+svg.share-bar rect.is-on { fill-opacity: 1; stroke: var(--ink); stroke-width: 1.5; outline: none; }
+svg.chart .line { fill: none; stroke-width: 2; }
+svg.chart .line.main { stroke: var(--accent); }
+svg.chart .line.faint { stroke: var(--ink-muted); stroke-dasharray: 4 3; stroke-width: 1.5; }
+svg.chart .dot { fill: var(--accent); }
+svg.chart.is-hidden-line [data-series="line"], svg.chart.is-hidden-faint [data-series="faint"] { display: none; }
+svg.wf-chart .wf-up { fill: var(--st-green); }
+svg.wf-chart .wf-down { fill: var(--st-red); }
+svg.wf-chart .wf-total { fill: var(--ink); }
+svg.share-bar .way-0, .way-key.way-0 { fill: var(--st-green); background: var(--st-green); }
+svg.share-bar .way-1, .way-key.way-1 { fill: var(--accent); background: var(--accent); }
+svg.share-bar .way-2, .way-key.way-2 { fill: var(--st-amber); background: var(--st-amber); }
+svg.share-bar .way-3, .way-key.way-3 { fill: #3b6fd1; background: #3b6fd1; }
+svg.share-bar .way-4, .way-key.way-4, svg.share-bar .way-5, .way-key.way-5 { fill: var(--ink-muted); background: var(--ink-muted); }
+.way-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 6px; color: var(--ink-muted); font-size: 12px; }
+.chart-legend .key { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: default; }
+.chart-legend button.key { cursor: pointer; }
+.chart-legend button.key[aria-pressed="false"] { text-decoration: line-through; opacity: .6; }
+.chart-legend .key::before { content: ""; width: 14px; height: 10px; border-radius: 2px; }
+.chart-legend .key.bar::before { background: var(--sec-tint, #d8efe6); border: 1px solid var(--st-green); }
+.chart-legend .key.line::before { height: 2px; background: var(--accent); }
+.chart-legend .key.faint::before { height: 0; border-top: 2px dashed var(--ink-muted); }
+.chart-tip { position: fixed; z-index: 60; max-width: 260px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--ink); color: #fff;
+  font: 500 12px/17px var(--font); box-shadow: 0 6px 18px rgba(0, 0, 0, .18); pointer-events: none; }
+.chart-tip strong { display: block; font-weight: 600; margin-bottom: 2px; }
+table[data-sortable] th[data-sort] { cursor: pointer; }
+table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-muted); }
+@media (max-width: 719.98px) {
+  .dash-options { position: sticky; top: 0; z-index: 5; }
+  .dash-glance { display: flex; overflow-x: auto; gap: 8px; scroll-snap-type: x mandatory; }
+  .dash-glance .hm-tile { flex: 0 0 70%; scroll-snap-align: start; }
+  .dash-grid, .dash-grid.three, .dash-two { grid-template-columns: minmax(0, 1fr); }
+  svg.chart { aspect-ratio: 2 / 1; }
+  svg.chart .xlab { display: none; }
+}

@@ -218,6 +218,8 @@ final class ProfitViews
             'units' => "{$unitsOurs} DESC",
             'margin' => "{$incomplete}, {$margin} IS NULL, {$margin} DESC",
             'margin_low' => "{$incomplete}, {$margin} IS NULL, {$margin} ASC",
+            // CW-1198 (the Dashboard's biggest losses, PLAN 4.3 W6): the profit, the lowest first (never offered as a page's sort)
+            'profit_low' => "{$goods} - {$cost} ASC",
             default => "{$goods} - {$cost} DESC",
         };
         // A product, brand or supplier row with nothing of ours (only the shop's own goods) is not a row of our lists; a row that holds no own
@@ -257,6 +259,25 @@ final class ProfitViews
                 'f' => self::figures($r)];
         }
         return ['rows' => $out, 'more' => $more];
+    }
+
+    /**
+     * The Dashboard's best sellers and biggest losses (CW-1198, PLAN 4.3 W6): Profit by product's own rows (breakdown(): the same read, so each
+     * row IS its row there), the 10 with the most profit and the 10 that lost the most pounds, those sold under OwnerDashboard::GIFT_PENCE a unit
+     * (gifts) apart, by product, brand or supplier, from one snapshot.
+     *
+     * @return array{top: list<array<string, mixed>>, losses: list<array<string, mixed>>, losses_no_gifts: list<array<string, mixed>>, lost: int, lost_count: int}
+     */
+    public function topAndBottom(string $from, string $to, ?int $store, string $by): array
+    {
+        return ProfitDays::snapshot($this->db, function () use ($from, $to, $store, $by): array {
+            $top = array_values(array_filter($this->breakdownNow($from, $to, $store, $by, 'profit')['rows'], static fn (array $r): bool => $r['f']['profit'] > 0));
+            $low = array_values(array_filter($this->breakdownNow($from, $to, $store, $by, 'profit_low')['rows'], static fn (array $r): bool => $r['f']['profit'] < 0));
+            $gift = static fn (array $r): bool => $r['f']['units'] > 0 && $r['f']['goods'] < OwnerDashboard::GIFT_PENCE * $r['f']['units'];
+            return ['top' => array_slice($top, 0, 10), 'losses' => array_slice($low, 0, 10),
+                'losses_no_gifts' => array_slice(array_values(array_filter($low, static fn (array $r): bool => !$gift($r))), 0, 10),
+                'lost' => array_sum(array_map(static fn (array $r): int => $r['f']['profit'], $low)), 'lost_count' => count($low)];
+        });
     }
 
     /**

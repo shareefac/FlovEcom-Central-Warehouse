@@ -43,9 +43,10 @@ final class ProfitController
     }
 
     /**
-     * Profit > Dashboard (CW-1198, 0088; docs/decisions.md OV9; PLAN 4): the Profit section's first page, read only (profit.view). STAGE A of the
-     * build: the page with its shop switch (Ui\StoreChoice: each button a switch with this session's token) and the line that names the shop
-     * and the days shown; its figures (the tiles, the charts, the waterfall, the shops side by side) come with stage B.
+     * Profit > Dashboard (CW-1198, 0088; docs/decisions.md OV9, OV11-OV14; PLAN 4 and 13): the Profit section's first page, read only
+     * (profit.view). For the shop (Ui\StoreChoice) and the days chosen (at most the smaller of 366 days and reports.sales_max_days, worked out
+     * once: every link carries exactly those From / To dates), every figure from Profit\OwnerDashboard's one snapshot; each opens the Profit page
+     * behind it for the same shop and days. Without expenses.view the real profit parts are not read and not drawn (EX22).
      */
     public function dashboard(Context $ctx): HtmlResponse
     {
@@ -54,18 +55,210 @@ final class ProfitController
         if ($switched !== null) {
             return $switched;
         }
-        [$period, $from, $to, $warn] = self::period($ctx, 'this_month');
+        $req = $ctx->req;
+        $max = min(\CW\Profit\OwnerDashboard::MAX_DAYS, Settings::number($ctx->db, 'reports.sales_max_days', 366));
+        $today = ProfitViews::today();
+        [$period, $from, $to, $cut] = \CW\Profit\OwnerDashboard::period($req->param('period'), $req->param('from'), $req->param('to'), $today, $max);
+        // The tick: on unless the form (which always sends `cmp`) left it unticked.
+        $compare = $req->param('cmp') === null || $req->param('compare') === '1';
+        $me = $ctx->me();
+        $withExpenses = $me->can(ExpensesController::PERM_VIEW);
+        $d = (new \CW\Profit\OwnerDashboard($ctx->db, $ctx->caller(), $withExpenses, $me->can(DeliveryBillsController::PERM_VIEW)))
+            ->build($store, $from, $to, $compare, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m));
         $sc = $ctx->storeChoice();
-        $dates = $period === 'this_month' ? [] : ['period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null];
-        $switch = [];
-        foreach ([...$stores, ['id' => null, 'name' => Words::PROFIT['all_stores']]] as $s) {
-            $id = $s['id'] === null ? null : (int) $s['id'];
-            $switch[] = ['name' => (string) $s['name'], 'current' => $id === $store,
-                'href' => Html::url(self::PATH . '/dashboard', $dates + ['store' => $sc->param($id), 'pick' => $sc->pick($id ?? \CW\Ui\StoreChoice::ALL)])];
+        $sp = $sc->param($store);
+        $days = ['period' => 'choose', 'from' => $from, 'to' => $to];
+        $at = static fn (string $path, array $q = []): string => Html::url($path, $q);
+        $links = [
+            'orders' => $at(self::PATH . '/orders', $days + ['store' => $sp]),
+            'real' => $at(self::PATH . '/real', $days + ['store' => $sp]),
+            'periods' => $at(self::PATH . '/periods', $days + ['store' => $sp]),
+            'products' => $at(self::PATH . '/by', $days + ['by' => 'product', 'store' => $sp]),
+            'by_shop' => $at(self::PATH . '/by', $days + ['by' => 'shop', 'store' => $sp]),
+            'no_cost' => $at(self::PATH . '/no-cost', $days + ['store' => $sp]),
+            'loss' => $at(self::PATH . '/orders', $days + ['store' => $sp, 'low' => '1']),
+            'est' => $at(self::PATH . '/not-billed', $days + ['store' => $sp]),
+            'expenses' => $withExpenses ? $at(ExpensesController::PATH, ['from' => $from, 'to' => $to, 'shop' => $sp]) : null,
+            'regular' => $withExpenses ? $at(RegularCostsController::PATH, ['from' => $from, 'to' => $to, 'shop' => $sp]) : null,
+            'card_fees' => $withExpenses ? GpFeesController::PATH : null,
+            'bills' => $me->can(DeliveryBillsController::PERM_VIEW) ? DeliveryBillsController::PATH : null,
+            'refresh' => $at(self::PATH . '/dashboard', ['period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null,
+                'store' => $sp]),
+        ];
+        // The day chart's points, each bar a link to Profit by day for its days.
+        $line = in_array($req->param('line'), ['real', 'profit', 'orders'], true) ? (string) $req->param('line') : ($d['realNow'] !== null ? 'real' : 'profit');
+        $points = [];
+        foreach ($d['points']['list'] as $p) {
+            $lv = match ($line) { 'orders' => null, 'profit' => $p['profit'], default => $p['real'] };
+            $label = $d['points']['by'] === 'month' ? (new \DateTimeImmutable($p['from']))->format('M') : (new \DateTimeImmutable($p['from']))->format('j M');
+            $tip = [$p['from'] === $p['to'] ? Html::day($p['from']) : Html::day($p['from']) . ' - ' . Html::day($p['to']),
+                Words::DASH['sales'] . ' ' . \CW\Ui\Charts::pounds($p['sales']), Words::DASH['orders'] . ' ' . number_format($p['orders']),
+                Words::DASH['line_profit'] . ' ' . \CW\Ui\Charts::pounds($p['profit']) . ' (' . ProfitViews::pct($p['margin_bp']) . ')'];
+            if ($p['real'] !== null) {
+                $tip[] = Words::DASH['real'] . ' ' . \CW\Ui\Charts::pounds($p['real']);
+            }
+            $points[] = ['bar' => $line === 'orders' ? $p['orders'] : $p['sales'], 'line' => $lv, 'faint' => $line === 'orders' ? null : $p['before'], 'label' => $label,
+                'tip' => $tip, 'part' => $p['to'] === $today, 'href' => $at(self::PATH . '/periods', ['by' => 'day', 'period' => 'choose', 'from' => $p['from'], 'to' => $p['to'], 'store' => $sp])];
         }
+        $chart = \CW\Ui\Charts::bars($points, [$line === 'orders' ? Words::DASH['line_orders'] : Words::DASH['bars_sales'],
+            $line === 'orders' ? null : ($d['daysOk'] || $line === 'profit' ? Words::DASH['line_' . $line] : null), $d['prev'] !== null && $line !== 'orders' ? Words::DASH['faint_before'] : null],
+            'day-chart', $line !== 'orders');
+        // The waterfall's steps, each a link to what is in it.
+        $wfChart = null;
+        if ($d['wf'] !== null && $d['wf']['started'] && $d['wf']['ok']) {
+            $hrefs = ['goods' => $links['orders'], 'cost' => $links['orders'], 'delivery' => $links['by_shop'], 'delivery_cost' => $links['by_shop'], 'delivery_est' => $links['est'],
+                'fees' => $links['real'], 'gp' => $links['card_fees'], 'expenses' => $links['expenses'], 'regular' => $links['regular']];
+            $steps = array_map(static fn (array $st): array => ['label' => Words::DASH['wf_' . $st['key']], 'amount' => (int) $st['amount'], 'href' => $hrefs[$st['key']] ?? null,
+                'mark' => in_array($st['key'], ['delivery_est', 'gp'], true) ? Words::DASH['estimated'] : null], $d['wf']['steps']);
+            $wfChart = \CW\Ui\Charts::waterfall($steps, ['label' => Words::DASH['wf_real'], 'amount' => (int) $d['wf']['real'], 'href' => $links['real']]);
+        }
+        $hours = [];
+        foreach ($d['today']['today']['hours'] as $h => $n) {
+            if ($h > $d['today']['hour']) {
+                break;
+            }
+            $hours[] = ['bar' => $n, 'line' => $d['today']['last']['hours'][$h], 'faint' => null, 'label' => (string) $h, 'part' => $h === $d['today']['hour'],
+                'tip' => explode('|', Words::say('DASH', 'hour_tip', str_pad((string) $h, 2, '0', STR_PAD_LEFT), str_pad((string) (($h + 1) % 24), 2, '0', STR_PAD_LEFT),
+                    number_format($n), \CW\Ui\Charts::pounds($d['today']['today']['hourSales'][$h]), number_format($d['today']['last']['hours'][$h]))), 'href' => null];
+        }
+        $hourChart = \CW\Ui\Charts::bars($hours, [Words::DASH['hours'], Words::DASH['line_orders'], null], 'hour-chart', false);
+        $ways = [];
+        foreach ($d['orders']['ways'] as $code => $n) {
+            $ways[] = ['label' => self::gateway((string) $code), 'value' => $n];
+        }
+        $by = in_array($req->param('by'), ['product', 'brand', 'supplier'], true) ? (string) $req->param('by') : 'product';
+        $gifts = $req->param('gifts') !== '1';
         $names = array_column($stores, 'name', 'id');
-        return $ctx->page('profit_dashboard', ['switch' => $switch, 'shopName' => $store === null ? Words::PROFIT['all_stores'] : (string) ($names[$store] ?? ''),
-            'from' => $from, 'to' => $to, 'warn' => $warn, 'storeParam' => $sc->param($store)], 200, ['title' => Words::MENU['profit_dashboard']]);
+        $shopLinks = [];
+        foreach ($d['shops'] as $row) {
+            $shopLinks[$row['id']] = $at(self::PATH . '/dashboard', ['store' => $sc->param($row['id']), 'pick' => $sc->pick($row['id']), 'period' => 'choose', 'from' => $from, 'to' => $to]);
+        }
+        return $ctx->page('profit_dashboard', [
+            'd' => $d, 'links' => $links, 'chart' => $chart, 'line' => $line, 'wfChart' => $wfChart, 'hourChart' => $hourChart, 'waysChart' => $ways === [] ? null
+                : \CW\Ui\Charts::share($ways, Words::DASH['ways']), 'ways' => $ways, 'by' => $by, 'gifts' => $gifts, 'shopLinks' => $shopLinks,
+            'shopName' => $store === null ? Words::DASH['all_shops'] : (string) ($names[$store] ?? ''), 'storeId' => $store, 'stores' => $stores, 'storeParam' => $sp,
+            'period' => $period, 'periods' => \CW\Profit\OwnerDashboard::PERIODS, 'from' => $from, 'to' => $to, 'cut' => $cut, 'max' => $max, 'compare' => $compare,
+            'today' => $today, 'asAt' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/London'))->format('H:i'),
+            'firstName' => (string) (explode(' ', trim($me->displayName))[0] ?? ''),
+            'download' => static fn (string $table, string $fmt): string => $at(self::PATH . '/dashboard.' . $fmt, ['table' => $table, 'period' => 'choose', 'from' => $from, 'to' => $to,
+                'store' => $sp, 'by' => $table === 'products' ? $by : null]),
+        ], 200, ['title' => Words::MENU['profit_dashboard']]);
+    }
+
+    /** GET /ui/profit/periods.csv | .xlsx (CW-1198, PLAN 5.5, 7.2 b): Profit by day's rows as the page shows them, for its shop and days. */
+    public function periodsCsv(Context $ctx): HtmlResponse
+    {
+        return $this->periodsFile($ctx, 'csv');
+    }
+
+    public function periodsXlsx(Context $ctx): HtmlResponse
+    {
+        return $this->periodsFile($ctx, 'xlsx');
+    }
+
+    private function periodsFile(Context $ctx, string $fmt): HtmlResponse
+    {
+        $views = new ProfitViews($ctx->db);
+        [$store] = self::store($ctx, $views->stores());
+        [, $from, $to] = self::period($ctx);
+        $by = in_array($ctx->req->param('by'), ProfitViews::GROUPS, true) ? (string) $ctx->req->param('by') : 'day';
+        $rows = $views->periods($from, $to, $store, $by);
+        $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['units', 'number'], ['goods_sold_ex_vat', 'number'], ['buying_cost', 'number'], ['profit', 'number'],
+            ['margin_pct', 'text'], ['delivery_charged_ex_vat', 'number'], ['delivery_cost', 'number'], ['charges_not_on_an_order', 'number'], ['delivery_after_cost', 'number'],
+            ['units_no_price', 'number']];
+        $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
+        foreach ($rows as $r) {
+            $f = $r['f'];
+            $out->add([$r['from'], $r['to'], $f['orders'], $f['units'], ProfitViews::gbp($f['goods']), ProfitViews::gbp($f['cost']), ProfitViews::gbp($f['profit']),
+                ProfitViews::pct($f['margin_bp']), ProfitViews::gbp($f['delivery']), ProfitViews::gbp($f['delivery_cost']), ProfitViews::gbp($f['delivery_other']),
+                ProfitViews::gbp($f['delivery_result']), $f['no_cost'] + $f['pending']]);
+        }
+        return self::file($out, $fmt, 'profit-by-' . $by . '-' . $from . '-' . $to);
+    }
+
+    /** GET /ui/profit/by.csv | .xlsx (CW-1198, PLAN 5.5, 7.2 b): Profit by product / brand / supplier / shop rows as the page shows them. */
+    public function breakdownCsv(Context $ctx): HtmlResponse
+    {
+        return $this->breakdownFile($ctx, 'csv');
+    }
+
+    public function breakdownXlsx(Context $ctx): HtmlResponse
+    {
+        return $this->breakdownFile($ctx, 'xlsx');
+    }
+
+    private function breakdownFile(Context $ctx, string $fmt): HtmlResponse
+    {
+        $views = new ProfitViews($ctx->db);
+        [$store] = self::store($ctx, $views->stores());
+        [, $from, $to] = self::period($ctx);
+        $by = in_array($ctx->req->param('by'), ProfitViews::BY, true) ? (string) $ctx->req->param('by') : 'product';
+        $sort = in_array($ctx->req->param('sort'), ProfitViews::SORTS, true) ? (string) $ctx->req->param('sort') : 'profit';
+        $cols = [['name', 'text'], ['code', 'text'], ['units', 'number'], ['goods_sold_ex_vat', 'number'], ['buying_cost', 'number'], ['profit', 'number'], ['margin_pct', 'text']];
+        $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
+        foreach ($views->breakdown($from, $to, $store, $by, $sort)['rows'] as $r) {
+            $f = $r['f'];
+            $out->add([$r['label'], $r['code'], $f['units'], ProfitViews::gbp($f['goods']), ProfitViews::gbp($f['cost']), ProfitViews::gbp($f['profit']), ProfitViews::pct($f['margin_bp'])]);
+        }
+        return self::file($out, $fmt, 'profit-by-' . $by . '-' . $from . '-' . $to);
+    }
+
+    /** A download of a Profit table (FilesController::download: an attachment with its sandbox policy). */
+    private static function file(\CW\Output\CsvWriter|\CW\Output\XlsxWriter $out, string $fmt, string $name): HtmlResponse
+    {
+        return $fmt === 'xlsx' ? FilesController::download($out->output(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $name . '.xlsx')
+            : FilesController::download($out->output(), 'text/csv; charset=utf-8', $name . '.csv');
+    }
+
+    /** GET /ui/profit/dashboard.csv | .xlsx?table=days|shops|products (CW-1198, PLAN 5.5): the Dashboard's tables as shown, for its shop and days. */
+    public function dashboardCsv(Context $ctx): HtmlResponse
+    {
+        return $this->dashboardFile($ctx, 'csv');
+    }
+
+    public function dashboardXlsx(Context $ctx): HtmlResponse
+    {
+        return $this->dashboardFile($ctx, 'xlsx');
+    }
+
+    private function dashboardFile(Context $ctx, string $fmt): HtmlResponse
+    {
+        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
+        // A download never keeps a shop: the address's shop, or the shop the page would show
+        [$store] = self::store($ctx, $stores);
+        $req = $ctx->req;
+        $max = min(\CW\Profit\OwnerDashboard::MAX_DAYS, Settings::number($ctx->db, 'reports.sales_max_days', 366));
+        $today = ProfitViews::today();
+        [, $from, $to] = \CW\Profit\OwnerDashboard::period($req->param('period'), $req->param('from'), $req->param('to'), $today, $max);
+        $me = $ctx->me();
+        $withExpenses = $me->can(ExpensesController::PERM_VIEW);
+        $table = in_array($req->param('table'), ['days', 'shops', 'products'], true) ? (string) $req->param('table') : 'days';
+        $d = (new \CW\Profit\OwnerDashboard($ctx->db, $ctx->caller(), $withExpenses, false))
+            ->build($store, $from, $to, false, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m));
+        $money = static fn (?int $p): ?string => $p === null ? null : ProfitViews::gbp($p);
+        if ($table === 'shops') {
+            $cols = [['shop', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ['real_profit', 'text']];
+            $rows = array_map(static fn (array $r): array => [$r['name'], $r['f']['orders'], $money($r['f']['goods']), $money($r['f']['profit']), ProfitViews::pct($r['f']['margin_bp']),
+                $r['real'] === null || !$r['real']['started'] || $r['real']['real'] === null ? '' : $money((int) $r['real']['real'])], $d['shops']);
+        } elseif ($table === 'products') {
+            $by = in_array($req->param('by'), ['product', 'brand', 'supplier'], true) ? (string) $req->param('by') : 'product';
+            $cols = [['list', 'text'], ['name', 'text'], ['units', 'number'], ['sales_ex_vat', 'number'], ['cost', 'number'], ['profit', 'number'], ['margin_pct', 'text']];
+            $rows = [];
+            foreach (['top', 'losses'] as $list) {
+                foreach ($d['products'][$by][$list] ?? [] as $r) {
+                    $rows[] = [$list, $r['label'], $r['f']['units'], $money($r['f']['goods']), $money($r['f']['cost']), $money($r['f']['profit']), ProfitViews::pct($r['f']['margin_bp'])];
+                }
+            }
+        } else {
+            $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ['real_profit', 'text']];
+            $rows = array_map(static fn (array $p): array => [$p['from'], $p['to'], $p['orders'], $money($p['sales']), $money($p['profit']), ProfitViews::pct($p['margin_bp']),
+                $p['real'] === null ? '' : $money($p['real'])], $d['points']['list']);
+        }
+        $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
+        foreach ($rows as $r) {
+            $out->add($r);
+        }
+        return self::file($out, $fmt, 'dashboard-' . $table . '-' . $from . '-' . $to);
     }
 
     public function periods(Context $ctx): HtmlResponse
@@ -82,7 +275,10 @@ final class ProfitController
         [$rows, $total] = ProfitDays::snapshot($ctx->db, static fn (): array => [$views->periods($from, $to, $store, $by), $views->totals($from, $to, $store)]);
         return $ctx->page('profit_periods', ['rows' => $rows, 'total' => $total, 'by' => $by,
             'groups' => ProfitViews::GROUPS, 'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn,
-            'stores' => $stores, 'storeId' => $store], 200, ['title' => Words::MENU['profit_periods']]);
+            'stores' => $stores, 'storeId' => $store,
+            // CW-1198 (PLAN 5.5, 7.2 b): the rows shown, as a file
+            'fileQuery' => ['by' => $by, 'period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null,
+                'store' => self::param($ctx, $store)]], 200, ['title' => Words::MENU['profit_periods']]);
     }
 
     public function breakdown(Context $ctx): HtmlResponse
@@ -123,7 +319,9 @@ final class ProfitController
             'sorts' => ProfitViews::SORTS, 'sortLinks' => array_map(static fn (string $s): array => ['key' => $s, 'href' => Html::url(self::PATH . '/by', $query + ['sort' => $s]),
                 'current' => $s === $sort], ProfitViews::SORTS),
             'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store,
-            'limit' => ProfitViews::ROW_LIMIT], 200, ['title' => Words::MENU['profit_breakdown']]);
+            'limit' => ProfitViews::ROW_LIMIT,
+            // CW-1198 (PLAN 5.5, 7.2 b): the rows shown, as a file
+            'fileQuery' => $query + ['sort' => $sort]], 200, ['title' => Words::MENU['profit_breakdown']]);
     }
 
     public function orders(Context $ctx): HtmlResponse
