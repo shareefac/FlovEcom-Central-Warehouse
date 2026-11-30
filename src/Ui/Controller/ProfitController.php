@@ -251,9 +251,12 @@ final class ProfitController
         usort($days, static fn (array $a, array $b): int => [$b['day'], $a['shop'], $a['carrier']] <=> [$a['day'], $b['shop'], $b['carrier']]);
         $partB = [];
         foreach ($ev['part_b'] as $g) {
+            // each amount on its own shop and profit day (a Special Delivery rise lands on its order's paid day: the Codex check of f84bc386)
             $share = 0;
-            foreach ($g['shops'] as $ch => $p) {
-                $share += $in((int) $ch, (string) $g['day']) ? $p : 0;
+            foreach ($g['by'] ?? [] as $ch => $ds) {
+                foreach ($ds as $d => $p) {
+                    $share += $in((int) $ch, (string) $d) ? $p : 0;
+                }
             }
             if ($share !== 0) {
                 $partB[] = $g + ['share' => $share];
