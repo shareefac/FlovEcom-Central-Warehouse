@@ -23172,3 +23172,18 @@ sortable tables and the From / To rule on every Profit options form (a change of
 CsvWriter / XlsxWriter (safe cells, attachment with the sandbox policy), under profit.view, GET only (listed in the route test's hand list).
 **OV15. The go-live kit** (`cw_work/kits/salman_cw1198`, outline): check / apply / gates / looked / switch / add / after, undo; the account made by
 `bin/owner_view.php --add` with no password and no secret shown (a People manager makes the sign-up sheet).
+**OV16. The Codex review of stage B (30 Nov 2026):** (1) the Dashboard's reads are budgeted: a signed-in request at most 40 statements for one
+shop, 60 for All shops (the lead); Real profit reads each table ONCE for the shops together, each shop over its own days (ProfitViews::
+totalsMany, ExpenseViews' one expense, one regular cost and one card fee invoice read), its guard, shops and settings once per snapshot, the
+figures field for field those of before; a one-shop Dashboard reads that shop's rows only (the shops side by side show the trading figures
+of all three and the Real profit of the rows read, a link to All shops for every shop's); each download builds only what it exports; CW-1197's
+evaluation at most once and its kept row consulted once per request (DE17). (2) A failed day check withholds the daily Real profit from every
+presentation (the line, the bars' tips, the day table and both day downloads, the chips, the days before); the trading figures and the
+waterfall stay. (3) The day check is exact: the shops of the rows only, each with exactly its counted days of the span; the waterfall adds up
+for each started shop and for the shops together. (4) The days before's Real profit is there whenever the counted shop-days of those days hold
+one (an expense-only day); the trading comparison keeps its own rule. (5) Follow-up parcels: every live labelled parcel after the order's FIRST
+live labelled parcel over its whole history, on its UK label day. (6) Today so far: last week's hours cut at the same UK clock time as its
+headline. (7) A download is its table: Profit by day's estimate column while the estimate is on, the products' gift setting. (8) A shop row of
+the shops side by side opens that shop for the page only; only "Keep this shop" keeps one. (9) `bin/owner_view.php --after-status` is the kit's
+strict final check (the switch on, exactly one active holder = the intended account, the job alone, session proof); the undo keeps --status.
+(10) OwnerDashboard::$estModeFor: the go-live gate's own process times every estimate mode without writing the setting (never set by the web).
