@@ -165,8 +165,11 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
                         $true = self::dataStatements($db) - $c0;
                         $cold = DeliveryEstimates::$evaluations - $n > 0;
                         $list = array_map(static fn (string $s): string => substr((string) preg_replace('/\s+/', ' ', $s), 0, 110), RecordingStatement::$sql);
-                        // a warm request (the estimate's row kept: the normal state, DE18's refresh every minute) at most $max; a cold one (the
-                        // stamp moved: the row worked out under the lock, then the page read again whole, CW-1197's DE18) is reported apart
+                        // The lead's decision (30 Nov 2026): a WARM request (the estimate's row kept: the normal case, DE18's refresh every minute)
+                        // at most 40 statements for one shop (60 for All shops); a COLD one at most 50 (All shops 70): the stamp moved, so the row
+                        // is worked out under the lock and the page read again whole (CW-1197 DE18). That happens only while CW-1197's row is
+                        // being rebuilt, 0.51% of minutes on production (after a bill change or at UK midnight); its time is covered by
+                        // CW-1197's own gate (a cold page at most 3.5 s added; production measured about 2 s).
                         self::assertLessThanOrEqual($cold ? $max + 10 : $max, $true, "{$label}" . ($cold ? ' (cold)' : '') . ": {$true} statements ("
                             . count($list) . " prepared):\n" . implode("\n", $list));
                         self::assertLessThan(256 * 1048576, memory_get_peak_usage(), "{$label}: memory");
