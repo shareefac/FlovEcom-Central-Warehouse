@@ -45,6 +45,8 @@ final class DeliveryEstimates
         'estimated', 'no_rate', 'ended'];
     /** Why an estimate ended (rule 11, DE6). */
     public const ENDED = ['bills_past', 'never_charged', 'no_label', 'age_cap'];
+    /** The held reasons of a label that found its CW parcel (LabelDestinations::HELD less those of a label on no CW parcel). */
+    public const HELD_WITH_PARCEL = ['two_parcels', 'other_shop', 'carrier', 'ref_differs', 'ref_unusable', 'shop_differs'];
     /** The days a Royal Mail parcel with no label may have been manifested on: its label day to this many days after. */
     public const NO_LABEL_DAYS = 3;
     /** The panel scores a paid week once its estimate is below this share of its delivery cost (basis points: 1%). */
@@ -212,11 +214,14 @@ final class DeliveryEstimates
                 $cover[(int) $r['account_id'] . '|' . $r['day']] = true;
             }
         }
-        // the earliest day of a Royal Mail allocation held for a check or waiting for a report (both can stay estimated past the bills: DE6)
+        // the earliest day of a Royal Mail row waiting for a report, or of a label price held for a check that HAS a CW parcel (LabelDestinations'
+        // reasons of a label that found its parcel; a label on no CW parcel, held "shop not known" every day, has no parcel to estimate): both can
+        // stay estimated past the bills (DE6), so the read must reach them
         $heldFrom = null;
         if ($rmActive !== []) {
             $v = $db->value("SELECT MIN(a.day) FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'royal_mail' "
-                . "WHERE a.dest = 'held' AND a.day >= ? AND a.ended_at IS NULL AND (a.kind = 'label' OR a.how = 'waiting')", [$ageCap]);
+                . "WHERE a.dest = 'held' AND a.day >= ? AND a.ended_at IS NULL AND (a.how = 'waiting' OR (a.kind = 'label' AND a.held_reason IN ("
+                . self::marks(self::HELD_WITH_PARCEL) . ')))', [$ageCap, ...self::HELD_WITH_PARCEL]);
             $heldFrom = $v === null ? null : (string) $v;
         }
 
@@ -228,9 +233,10 @@ final class DeliveryEstimates
                 $through = self::minThrough($acc, $ids);
                 $s = $through === null ? $ageCap : self::addDays($through, -$close[$carrier] + 1);
                 if ($carrier === 'royal_mail') {
-                    for ($d = $ageCap; $d <= $today && $d < $s; $d = self::addDays($d, 1)) {
+                    // the first day covered by no report: every parcel whose four possible days include it can never be ended by the bills
+                    for ($d = $ageCap; $d <= $today && $d < self::addDays($s, self::NO_LABEL_DAYS); $d = self::addDays($d, 1)) {
                         if (!self::coveredAll($cover, $ids, $d)) {
-                            $s = $d;
+                            $s = min($s, self::addDays($d, -self::NO_LABEL_DAYS));
                             break;
                         }
                     }
