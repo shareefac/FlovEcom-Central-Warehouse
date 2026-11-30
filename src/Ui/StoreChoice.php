@@ -1,0 +1,251 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Ui;
+
+use CW\Settings;
+
+/**
+ * Which shop a Profit page (and the Dashboard) shows for the person who opens it (CW-1198, 0088; docs/decisions.md OV8; PLAN 3.2; the owner's
+ * Q2, 30 Nov 2026: "his shop switch is kept for 30 minutes of use; then Vape and Go again"). ONE rule, used by every Profit page with a shop
+ * filter (the six `store` pages, the Dashboard, and Expenses and Regular costs through their own `shop`):
+ *
+ *   the address says              a person WITH a shop shown first          a person with NONE (everyone today)
+ *   a shop of the page's list     that shop, for this page only             that shop (as today)
+ *   `all`                         all shops, for this page only             all shops (a new spelling, accepted)
+ *   the same with a valid pick    that choice, and it is KEPT: 303 to the   as without pick
+ *                                 same address without pick
+ *   nothing (or not a shop)       the kept choice while it lives, else      all shops (as today)
+ *                                 the shop shown first
+ *
+ * A drill link is not a switch: only the shop switch sends `pick`, a token of the CURRENT session (HMAC with ui_secret_key over
+ * "cw_pick|session|choice"; the select of the options form carries the form's token, choice "*"): any other (an old tab after a new sign-in,
+ * a copied address) is ignored. The kept choice is the cookie cw_shop = "<shop id or all>.<end>.<mac>" (mac: HMAC over
+ * "cw_shop|session|choice|end", its own label), honoured only when the mac fits the current session, the end is ahead by the server's clock
+ * and the shop is in the page's list; each Profit page view moves the end on (profit.shop_choice_minutes; 0 = never kept); picking the
+ * shop shown first again clears it; sign-out and every sign-in clear it. It never decides access: it only picks which shop's figures to show
+ * to someone who may see all of them. A person with no shop shown first never has the cookie read or written (PLAN 7.2: their pages are
+ * byte for byte as before).
+ */
+final class StoreChoice
+{
+    public const COOKIE = 'cw_shop';
+    public const ALL = 'all';
+    public const PICK = 'pick';
+    public const SETTING = 'profit.shop_choice_minutes';
+    /** The token the options form's select carries: valid for any shop of the page. */
+    public const FORM = '*';
+
+    /** Tests only: the server's clock in Unix seconds (null: the real one). */
+    public static ?\Closure $clock = null;
+
+    private ?int $default = null;
+    private bool $defaultRead = false;
+    private ?int $minutes = null;
+    /** @var array{0: string, 1: int}|null the cookie's choice and end, once checked (null: none or not honoured) */
+    private ?array $kept = null;
+    private bool $keptRead = false;
+    /** @var list<array{0: string, 1: string|int|null}> cookies to set or clear on the page's answer (finish()) */
+    private array $cookie = [];
+
+    public function __construct(private readonly Context $ctx, #[\SensitiveParameter] private readonly string $key)
+    {
+    }
+
+    /** The person's shop shown first (staff_user.default_channel_id), read once; null: none (or nobody signed in). */
+    public function defaultShop(): ?int
+    {
+        if (!$this->defaultRead) {
+            $this->defaultRead = true;
+            $who = $this->ctx->who;
+            $v = $who === null ? null : $this->ctx->db->value('SELECT default_channel_id FROM staff_user WHERE id = ?', [$who->id]);
+            $this->default = $v === null ? null : (int) $v;
+        }
+        return $this->default;
+    }
+
+    /** Whether the person has a shop shown first (only then is `all` written in links and the cookie used). */
+    public function hasDefault(): bool
+    {
+        return $this->defaultShop() !== null;
+    }
+
+    /**
+     * The shop this page shows: an id of $ids, or null for all shops; and, when the address carried a valid switch (pick), the 303 to the
+     * same address without it (the choice kept). $param: the page's own name for the shop (`store`, or `shop` on Expenses and Regular costs).
+     *
+     * @param list<int> $ids the page's shops
+     * @return array{0: ?int, 1: ?HtmlResponse}
+     */
+    public function resolve(array $ids, string $param = 'store'): array
+    {
+        $raw = $this->ctx->req->param($param);
+        $asked = self::parse($raw, $ids);
+        if (!$this->hasDefault()) {
+            // Everyone today: exactly as before (an empty or unknown value is all shops), the cookie never read or written.
+            return [$asked === null || $asked === self::ALL ? null : (int) $asked, null];
+        }
+        $minutes = $this->minutes();
+        $pick = $this->ctx->req->param(self::PICK);
+        if ($asked !== null && is_string($pick) && $this->validPick($pick, $asked)) {
+            $shop = $asked === self::ALL ? null : (int) $asked;
+            if ($minutes > 0 && $shop !== $this->defaultShop()) {
+                $this->keep($asked, $this->now() + $minutes * 60);
+            } else {
+                $this->cookie[] = [self::COOKIE, null];
+            }
+            return [$shop, $this->finish(HtmlResponse::redirect(self::withoutPick($this->ctx->req)))];
+        }
+        $kept = $minutes > 0 ? $this->kept($ids) : null;
+        if ($kept !== null) {
+            // A page view is use: the kept choice lives on (its end moved on), whatever this page shows.
+            $this->keep($kept[0], $this->now() + $minutes * 60);
+        } elseif ($this->ctx->req->cookie(self::COOKIE) !== null) {
+            $this->cookie[] = [self::COOKIE, null]; // ended, another session's, tampered or not a shop: cleared
+        }
+        if ($asked !== null) {
+            return [$asked === self::ALL ? null : (int) $asked, null]; // a drill link: this page only
+        }
+        if ($kept !== null) {
+            return [$kept[0] === self::ALL ? null : (int) $kept[0], null];
+        }
+        $d = $this->defaultShop();
+        return [in_array($d, $ids, true) ? $d : null, null];
+    }
+
+    /**
+     * The value a link carries for the shop shown ($shop null: all shops): the id, or `all` for a person with a shop shown first (so the link
+     * never lands on that shop instead), else nothing (as today).
+     */
+    public function param(?int $shop): int|string|null
+    {
+        return $shop ?? ($this->hasDefault() ? self::ALL : null);
+    }
+
+    /** The value of the options form's "All shops": `all` for a person with a shop shown first, else '' (as today). */
+    public function allValue(): string
+    {
+        return $this->hasDefault() ? self::ALL : '';
+    }
+
+    /**
+     * The switch's token for $choice (a shop id, `all`, or FORM for the options form's select) in this session; null for a person with no
+     * shop shown first (nothing to keep: the switch is an ordinary link).
+     */
+    public function pick(int|string $choice): ?string
+    {
+        $who = $this->ctx->who;
+        if ($who === null || !$this->hasDefault()) {
+            return null;
+        }
+        return substr(hash_hmac('sha256', 'cw_pick|' . $who->sessionId . '|' . $choice, $this->key), 0, 32);
+    }
+
+    /** $res with the cookie changes this request decided (a kept choice moved on, set or cleared). */
+    public function finish(HtmlResponse $res): HtmlResponse
+    {
+        foreach ($this->cookie as [$name, $value]) {
+            $res = $value === null ? $res->withoutCookie($name, $this->ctx->req->secure)
+                : $res->withCookie($name, (string) $value, $this->ctx->req->secure, max(60, $this->minutes() * 60));
+        }
+        $this->cookie = [];
+        return $res;
+    }
+
+    /** $res with the kept shop cleared (sign-out, every sign-in, a limited job's password change). */
+    public static function clear(HtmlResponse $res, bool $secure): HtmlResponse
+    {
+        return $res->withoutCookie(self::COOKIE, $secure);
+    }
+
+    /** The minutes a picked shop stays (profit.shop_choice_minutes, 0-240; missing or unreadable: 30). */
+    private function minutes(): int
+    {
+        if ($this->minutes === null) {
+            $raw = $this->ctx->db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ? AND value_type = 'int'", [self::SETTING]);
+            $rule = Settings::RULES[self::SETTING];
+            $v = is_string($raw) && preg_match('/^\d{1,3}$/D', trim($raw)) === 1 ? (int) trim($raw) : 30;
+            $this->minutes = $v < (int) $rule['min'] || $v > (int) $rule['max'] ? 30 : $v;
+        }
+        return $this->minutes;
+    }
+
+    /**
+     * The shop the address names: an id of $ids as text, `all`, or null (nothing, or not one of the page's shops).
+     *
+     * @param list<int> $ids
+     */
+    private static function parse(mixed $raw, array $ids): ?string
+    {
+        if (!is_string($raw)) {
+            return null;
+        }
+        if ($raw === self::ALL) {
+            return self::ALL;
+        }
+        $id = UiRequest::id($raw);
+        return $id !== null && in_array($id, $ids, true) ? (string) $id : null;
+    }
+
+    private function validPick(string $pick, string $choice): bool
+    {
+        if (preg_match('/^[0-9a-f]{32}$/D', $pick) !== 1) {
+            return false;
+        }
+        $own = $this->pick($choice);
+        $form = $this->pick(self::FORM);
+        return ($own !== null && hash_equals($own, $pick)) || ($form !== null && hash_equals($form, $pick));
+    }
+
+    /**
+     * The kept choice of the cookie when it is honoured: its mac fits THIS session, its end is ahead by the server's clock, and it names a shop
+     * of the page (or all); else null.
+     *
+     * @param list<int> $ids
+     * @return array{0: string, 1: int}|null
+     */
+    private function kept(array $ids): ?array
+    {
+        if (!$this->keptRead) {
+            $this->keptRead = true;
+            $raw = $this->ctx->req->cookie(self::COOKIE);
+            $who = $this->ctx->who;
+            if ($who !== null && is_string($raw) && preg_match('/^(all|[1-9][0-9]{0,5})\.([1-9][0-9]{0,11})\.([0-9a-f]{64})$/D', $raw, $m) === 1) {
+                $mac = hash_hmac('sha256', 'cw_shop|' . $who->sessionId . '|' . $m[1] . '|' . $m[2], $this->key);
+                if (hash_equals($mac, $m[3]) && (int) $m[2] > $this->now() && (int) $m[2] <= $this->now() + 240 * 60) {
+                    $this->kept = [$m[1], (int) $m[2]];
+                }
+            }
+        }
+        if ($this->kept === null || ($this->kept[0] !== self::ALL && !in_array((int) $this->kept[0], $ids, true))) {
+            return null;
+        }
+        return $this->kept;
+    }
+
+    /** Keeps $choice until $end (the cookie set on finish()). */
+    private function keep(string $choice, int $end): void
+    {
+        $who = $this->ctx->who;
+        if ($who === null) {
+            return;
+        }
+        $mac = hash_hmac('sha256', 'cw_shop|' . $who->sessionId . '|' . $choice . '|' . $end, $this->key);
+        $this->cookie = [[self::COOKIE, $choice . '.' . $end . '.' . $mac]];
+    }
+
+    private function now(): int
+    {
+        return self::$clock !== null ? (int) (self::$clock)() : time();
+    }
+
+    /** The request's own address without `pick` (the 303 of a switch taken: the address bar, back button and bookmarks never hold it). */
+    private static function withoutPick(UiRequest $req): string
+    {
+        $q = $req->query;
+        unset($q[self::PICK]);
+        $qs = http_build_query($q, '', '&', PHP_QUERY_RFC3986);
+        return $req->path . ($qs === '' ? '' : '?' . $qs);
+    }
+}

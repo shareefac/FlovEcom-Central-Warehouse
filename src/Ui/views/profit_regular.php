@@ -10,8 +10,28 @@ $gbp = static fn (int $p): string => \CW\Expenses\ExpenseMoney::gbp($p);
 <?php if ($cut !== null): ?>
 <p class="note" role="status"><?= $e($cut) ?></p>
 <?php endif; ?>
+<?php if (($shopFilter ?? null) !== null): ?>
+<form class="toolbar regular-shop" method="get" aria-label="<?= $word('EXPENSES', 'shop') ?>">
 <?php if ($range !== null): ?>
-<p class="note regular-period-total" role="status"><?= $say('REGULAR', 'period_total', $shopName ?? \CW\Ui\Words::EXPENSES['all_shops'], \CW\Ui\Html::day($range[0]), \CW\Ui\Html::day($range[1]), $gbp(array_sum($shares))) ?> <a href="/ui/profit/regular"><?= $word('REGULAR', 'all_lines') ?></a></p>
+  <input type="hidden" name="from" value="<?= $e($range[0]) ?>">
+  <input type="hidden" name="to" value="<?= $e($range[1]) ?>">
+<?php endif; ?>
+  <label><?= $word('EXPENSES', 'shop') ?>
+    <select name="shop">
+      <option value="<?= $e($shopAll ?? '') ?>"><?= $word('EXPENSES', 'all_shops') ?></option>
+<?php foreach ($shopFilter['shops'] as $s): ?>
+      <option value="<?= $e((string) $s['id']) ?>"<?php if ($shopFilter['shopId'] === $s['id']): ?> selected<?php endif; ?>><?= $e($s['name']) ?></option>
+<?php endforeach; ?>
+    </select>
+  </label>
+<?php if (($shopPick ?? null) !== null): ?>
+  <input type="hidden" name="pick" value="<?= $e($shopPick) ?>">
+<?php endif; ?>
+  <button type="submit" class="btn"><?= $word('EXPENSES', 'show') ?></button>
+</form>
+<?php endif; ?>
+<?php if ($range !== null): ?>
+<p class="note regular-period-total" role="status"><?= $say('REGULAR', 'period_total', $shopName ?? \CW\Ui\Words::EXPENSES['all_shops'], \CW\Ui\Html::day($range[0]), \CW\Ui\Html::day($range[1]), $gbp(array_sum($shares))) ?> <a href="<?= $e($allLinesHref ?? '/ui/profit/regular') ?>"><?= $word('REGULAR', 'all_lines') ?></a></p>
 <?php endif; ?>
 <?php if ($groups === []): ?>
 <?= $empty($R['none'], $canEdit ? $R['none_text'] : '', $canEdit ? '/ui/profit/regular/new' : null, $canEdit ? \CW\Ui\Words::NEW['profit_regular'] : null) ?>

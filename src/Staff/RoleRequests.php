@@ -205,6 +205,11 @@ final class RoleRequests
             if (StaffRoles::takesTheLastManager($db, $staffId, $after, true, true)) {
                 throw StaffRoles::lastManagerRefusal();
             }
+            // CW-1198 (OV3-OV5): a limited job is held alone, so it never comes with a guarded job through a request; refused all the same while
+            // its switch is off (read here without a lock: the set can only reach this point by a restore of an old request).
+            if (Permissions::hasLimited($added) && !\CW\Auth\RoleMap::switchOn($db)) {
+                throw new CwException('owner_view_off', 'the business owner\'s job is switched off (setting staff.owner_view): it cannot be given now', 409);
+            }
             $grantedBy = $r['requested_by'] === null ? null : (int) $r['requested_by'];
             foreach ($removed as $role) {
                 $db->exec('UPDATE staff_role SET revoked_at = NOW(6), revoked_by = ? WHERE staff_user_id = ? AND role = ? AND revoked_at IS NULL', [$grantedBy, $staffId, $role]);
@@ -212,6 +217,8 @@ final class RoleRequests
             foreach ($added as $role) {
                 $db->exec('INSERT INTO staff_role (staff_user_id, role, granted_by) VALUES (?, ?, ?)', [$staffId, $role, $grantedBy]);
             }
+            // Entering or leaving the business owner's job ends every session of the person, in this transaction (OV4).
+            StaffAdmin::endSessionsOnLimitedChange($db, new \CW\Auth\Sessions($db), $staffId, $live, $after);
             $db->exec("UPDATE staff_role_request SET state = 'approved', decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ?",
                 [$me, $now, $note === '' ? null : $note, $requestId]);
             Audit::write($db, $caller, 'staff.roles', 'staff_user', (string) $staffId, null, ['email' => $u['email'], 'before' => $live, 'after' => $after,

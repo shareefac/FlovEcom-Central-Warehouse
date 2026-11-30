@@ -20,6 +20,11 @@
       </div>
 <?php elseif (($signedOut ?? false) === true && $error === null): ?>
       <p class="note" role="status"><?= $word('UI', 'signed_out') ?></p>
+<?php elseif (($passwordChanged ?? false) === true && $error === null): ?>
+      <p class="note password-changed" role="status"><?= $word('SIGN_IN', 'changed_sign_in') ?></p>
+<?php endif; ?>
+<?php if (($codeNeeded ?? false) === true): ?>
+      <p class="note code-needed" role="status"><?= $word('SIGN_IN', 'code_always') ?></p>
 <?php endif; ?>
 <?php if ($error !== null): ?>
       <p class="error" role="alert"<?php if (($expired ?? false) === true): ?> data-code="csrf"<?php endif; ?>><?= $e($error) ?></p>

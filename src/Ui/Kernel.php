@@ -107,6 +107,13 @@ final class Kernel
     /** The step token of a sign-in being set up (Staff\Enrolment, /ui/new-code): only the browser that passed the first step has it. */
     public const SETUP_COOKIE = 'cw_setup';
 
+    /**
+     * The open-to-all routes (Route::ANY) a person who holds a limited job may reach (CW-1198, OV9), by method and pattern: Home (it sends them
+     * to the first page of their menu), their own password and sign-out, and Profit > Delivery not billed yet (its page asks profit.view
+     * itself). Every other ANY route answers them 403 (Kernel::guarded).
+     */
+    public const LIMITED_ANY = ['GET /ui', 'GET /ui/', 'GET /ui/password', 'POST /ui/password', 'POST /ui/logout', 'GET /ui/profit/not-billed'];
+
     private const BUSY_CODES = [1205, 1213];
     private const UNAVAILABLE_CODES = [1040, 1044, 1045, 1049, 1203, 2002, 2003, 2005, 2006, 2013];
 
@@ -331,6 +338,12 @@ final class Kernel
             if ($route->access !== Route::ANY && !$who->can($route->access)) {
                 throw new CwException($route->access === Route::LEAD ? 'lead_required' : 'role_not_allowed', self::refusal($route->access, $who, $req->method), 403);
             }
+            // CW-1198 (0088; docs/decisions.md OV9; the Codex review of the plan, H1): a person who holds a limited job reaches only the open-to-all
+            // routes listed by hand (Home, which sends them on; their own password and sign-out; the Real profit line's drill-down); every
+            // other one (a page that refuses the others itself) is refused here, before its handler, and a new one stays refused until listed.
+            if ($route->access === Route::ANY && Permissions::hasLimited($who->roles) && !in_array($route->method . ' ' . $route->pattern, self::LIMITED_ANY, true)) {
+                throw new CwException('role_not_allowed', Words::say('UI', 'limited_refused', Words::roles($who->roles)), 403);
+            }
         }
         if ($req->method === 'POST') {
             // Goods in on one page (docs/decisions.md GV19): a delivery's form whose photos and papers were too big together (PHP's
@@ -389,7 +402,9 @@ final class Kernel
                 $query['why'] = 'signed_out';
             }
             $own = $req->query;
-            unset($own['notice'], $own['prev']); // a "Done: …" of the last visit is not said again
+            // a "Done: …" of the last visit is not said again; a shop switch is never carried through the sign-in (CW-1198, OV8: it belongs
+            // to the session that drew it)
+            unset($own['notice'], $own['prev'], $own[StoreChoice::PICK]);
             $qs = http_build_query($own, '', '&', PHP_QUERY_RFC3986);
             $query['back'] = AuthController::safeBack($req->path . ($qs === '' ? '' : '?' . $qs));
         }
@@ -592,6 +607,8 @@ final class Kernel
         $r->add('POST', '/ui/people/{id}/sheet', 'staff.manage', $people->newSheet(...));
         $r->add('POST', '/ui/people/{id}/authenticator', 'staff.manage', $people->authenticator(...));
         $r->add('POST', '/ui/people/{id}/password', 'staff.manage', $people->password(...));
+        // CW-1198 (0088, OV8): the shop the person's Profit pages open on
+        $r->add('POST', '/ui/people/{id}/default-shop', 'staff.manage', $people->defaultShopSave(...));
         $r->add('POST', '/ui/people/{id}/sign-out', 'staff.manage', $people->signOut(...));
         $r->add('POST', '/ui/people/{id}/request/withdraw', 'staff.manage', $people->withdrawRequest(...));
         $requests = new StaffRequestsController();
@@ -653,6 +670,8 @@ final class Kernel
         $r->add('GET', ProfitController::PATH . '/orders', ProfitController::PERM, $profit->orders(...));
         $r->add('GET', ProfitController::PATH . '/orders/view', ProfitController::PERM, $profit->order(...));
         $r->add('GET', ProfitController::PATH . '/no-cost', ProfitController::PERM, $profit->noCost(...));
+        // ---- CW-1198 (0088; docs/decisions.md OV9): the Dashboard, the Profit section's first page, read only (profit.view).
+        $r->add('GET', ProfitController::PATH . '/dashboard', ProfitController::PERM, $profit->dashboard(...));
         // ---- The delivery bills (0077; docs/decisions.md DL23): Finance and the Delivery bills job look; the job uploads, replaces and undoes.
         $bills = new DeliveryBillsController();
         $r->add('GET', DeliveryBillsController::PATH, DeliveryBillsController::PERM_VIEW, $bills->list(...));
@@ -688,7 +707,8 @@ final class Kernel
         $r->add('POST', ExpensesController::PATH . '/suppliers/add', ExpensesController::PERM_EDIT, $exp->addSupplier(...));
         $r->add('POST', ExpensesController::PATH . '/suppliers/{id}/change', ExpensesController::PERM_EDIT, $exp->changeSupplier(...));
         $r->add('GET', ExpensesController::PATH . '/{id}', ExpensesController::PERM_VIEW, $exp->show(...));
-        $r->add('GET', ExpensesController::PATH . '/{id}/file', ExpensesController::PERM_VIEW, $exp->file(...));
+        // an expense's scanned file (its PDF or photo): papers.view (CW-1198, OV7; the owner's Q1: not the business owner's job)
+        $r->add('GET', ExpensesController::PATH . '/{id}/file', ExpensesController::PERM_PAPERS, $exp->file(...));
         $r->add('POST', ExpensesController::PATH . '/{id}/change', ExpensesController::PERM_EDIT, $exp->change(...));
         $r->add('POST', ExpensesController::PATH . '/{id}/delete', ExpensesController::PERM_EDIT, $exp->delete(...));
         $reg = new RegularCostsController();

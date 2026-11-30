@@ -38,7 +38,7 @@ final class Migration0087Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
-        self::assertSame(self::FILE, end($files), 'the newest migration');
+        self::assertSame('0088_owner_view.sql', $files[$at + 1] ?? null, 'followed by CW-1198\'s 0088 only');
         /** @var Db $db */
         [$db, $this->dir] = MigrationFixture::upTo('m87', $files[$at - 1]);
         $tables = $db->column("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1");

@@ -36,10 +36,11 @@ final class Permissions
 {
     /**
      * Every role, in the order of the staff_role ENUM (0007's fourteen; 0069 added people_manager at the end, 0074 finance after it, 0077
-     * delivery_bills after that, 0079 expenses after that).
+     * delivery_bills after that, 0079 expenses after that, 0088 owner_view after that: CW-1198, docs/decisions.md OV1).
      */
     public const ROLES = ['viewer', 'mapper', 'mapping_lead', 'warehouse', 'manager', 'admin', 'buyer', 'purchasing_manager',
-        'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'people_manager', 'finance', 'delivery_bills', 'expenses'];
+        'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'people_manager', 'finance', 'delivery_bills', 'expenses',
+        'owner_view'];
 
     /** Shown on the People and roles screen. */
     public const DESCRIPTIONS = [
@@ -61,6 +62,7 @@ final class Permissions
         'finance' => 'reads the profit on every order (0074): sale, buying cost, margin; changes nothing',
         'delivery_bills' => 'uploads the carriers\' delivery bills (DPD), replaces a bill with a corrected file, undoes an upload (0077)',
         'expenses' => 'adds, changes and deletes the expenses (invoices with their PDF) and the regular costs of each shop (0079)',
+        'owner_view' => 'sees the Dashboard and the Profit section only; changes nothing; never with another job (0088)',
     ];
 
     /** The roles' groups on the People and roles form (every role in exactly one). */
@@ -68,7 +70,7 @@ final class Permissions
         'Linking' => ['viewer', 'mapper', 'mapping_lead'],
         'Purchasing and receiving' => ['buyer', 'purchasing_manager', 'goods_in', 'purchasing_desk'],
         'Stock' => ['warehouse', 'manager', 'stock_controller'],
-        'Review and finance' => ['reviewer', 'accountant', 'auditor', 'finance', 'delivery_bills', 'expenses'],
+        'Review and finance' => ['reviewer', 'accountant', 'auditor', 'finance', 'delivery_bills', 'expenses', 'owner_view'],
         'Admin' => ['admin', 'people_manager'],
     ];
 
@@ -80,7 +82,29 @@ final class Permissions
      * (sanitise()) and the page refuses to give them one (problems(): `acting_job`). The look-only jobs admin may hold, and Finance (0074:
      * "reads the profit on every order; changes nothing"; the final review of 6d59eda, a-M7, PR111).
      */
-    public const LOOK_ONLY = [...self::ADMIN_COMPATIBLE, 'finance'];
+    public const LOOK_ONLY = [...self::ADMIN_COMPATIBLE, 'finance', 'owner_view'];
+
+    /**
+     * The limited jobs (CW-1198, 0088; docs/decisions.md OV1-OV6): a job that does NOT hold what every other job holds (catalogue.view,
+     * reference.view: Home, the items, the stock and the settings pages), capped on the grant AND on the read at its own tasks
+     * (OWNER_VIEW_TASKS: sanitise(), problems() `owner_view_job`), held by nobody together with another job (checkRoleSet(); a mixed set
+     * read anyway opens nothing: effective()), signed in only with a checked 6-digit code (Auth\Login, Auth\Sessions::resolve: the session's
+     * code_at), with its own shorter session limits, and switched on and off as a whole by the setting staff.owner_view (Auth\RoleMap: off,
+     * missing or unreadable = the job holds nothing). The business owner who looks (the owner, 30 Nov 2026).
+     */
+    public const LIMITED = ['owner_view'];
+
+    /** Every job but the limited ones: what catalogue.view and reference.view are held by (Home, the items, the stock, the settings pages). */
+    public const EVERYONE = ['viewer', 'mapper', 'mapping_lead', 'warehouse', 'manager', 'admin', 'buyer', 'purchasing_manager',
+        'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'people_manager', 'finance', 'delivery_bills', 'expenses'];
+
+    /**
+     * Everything the business owner's job (owner_view) may ever do, whatever the Roles and permissions page or a stored row says (OV2): the
+     * Profit pages and the Dashboard (profit.view), the expenses, regular costs and card fees (expenses.view) and the delivery bills
+     * (delivery.view), all to look at. A fourth is a code change with its own review, never a tick (the Codex review of the plan, H1: a
+     * ".view" permission is not always harmless).
+     */
+    public const OWNER_VIEW_TASKS = ['profit.view', 'expenses.view', 'delivery.view'];
 
     /**
      * Everything the People manager does (PM3): the people screens and what every job reads, and nothing else, whatever the Roles and
@@ -98,14 +122,15 @@ final class Permissions
 
     /** permission => the roles that hold it. */
     public const MAP = [
-        'catalogue.view' => self::ROLES,
+        // Every job but the limited ones (CW-1198, OV2): the business owner's job has no Home, items, stock or settings pages.
+        'catalogue.view' => self::EVERYONE,
         'linking.view' => ['viewer', 'mapper', 'mapping_lead', 'warehouse', 'manager', 'admin', 'auditor'],
         'mapping.decide' => ['mapper', 'mapping_lead'],
         'mapping.approve' => ['mapping_lead'],
         // The people screens (IM1, I13): the Admin, and the People manager (PM1-PM7) who adds and manages people beside their other jobs.
         'staff.view' => ['admin', 'auditor', 'people_manager'],
         'staff.manage' => ['admin', 'people_manager'],
-        'reference.view' => self::ROLES,
+        'reference.view' => self::EVERYONE,
         'documents.view' => ['buyer', 'purchasing_manager', 'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant',
             'auditor', 'manager', 'warehouse'],
         'documents.review' => ['reviewer'],
@@ -228,17 +253,23 @@ final class Permissions
         // ---- end of pack H ----
         // ---- Profit step 1 (0074; docs/decisions.md PR23): the Profit section, read only: what each order was sold for, what it cost to buy
         // and the margin. Only the Finance job holds it, and nobody has that job until the owner says who (he names them).
-        'profit.view' => ['finance'],
+        // CW-1198 (0088, OV2): the business owner's job too; production's stored row names finance only, so the job is added on the read
+        // (REQUIRED), as the People manager on staff.view (PM3): no stored row is changed.
+        'profit.view' => ['finance', 'owner_view'],
         // ---- Delivery cost in profit, step 2 part 1 (0077; docs/decisions.md DL15): the carriers' bills. Finance and the new job look at them
         // (Profit > Delivery bills); only the new job uploads a bill, replaces it with a corrected file or undoes an upload. Admin gives the
         // job and never holds the upload itself (I12: admin acts on people and roles only). Nobody has the job until the owner says who.
-        'delivery.view' => ['finance', 'delivery_bills'],
+        'delivery.view' => ['finance', 'delivery_bills', 'owner_view'],
         'delivery.upload' => ['delivery_bills'],
         // ---- CW-1150 (0079; docs/decisions.md EX12): the expenses and the regular costs. Finance and the new job look at them (Profit > Expenses,
         // Profit > Regular costs); only the new job adds, changes and deletes them (as the delivery bills: a job of its own, Finance only looks).
         // Admin gives the job and never holds the edit itself (I12). Nobody has the job until the owner says who (staff 1 and 2 at go-live).
-        'expenses.view' => ['finance', 'expenses'],
+        'expenses.view' => ['finance', 'expenses', 'owner_view'],
         'expenses.edit' => ['expenses'],
+        // CW-1198 (0088; docs/decisions.md OV7; the owner's Q1, 30 Nov 2026): the scanned file of an expense (its PDF or photo) and the deleted
+        // records of the expenses, regular costs and card fees: the people who open them today (Finance and the Expenses job), not the business
+        // owner's job. Look only, LOCKED.
+        'papers.view' => ['finance', 'expenses'],
     ];
 
     /** The screens not built yet (Phase I-4 to I-6; receiving is built, IM6; stock counts since pack A2a; supplier invoices and returns since pack C): Home names the ones the person's jobs will use (Ui\Words::COMING_LATER). */
@@ -302,6 +333,14 @@ final class Permissions
                     . ': the person who manages people and roles never posts, reviews or decides', 422, ['conflict' => $conflict]);
             }
         }
+        // A limited job is held alone (OV3): with another job it would either give the other job's pages to the business owner or take
+        // Home and the settings from the other job.
+        $limited = array_values(array_intersect($set, self::LIMITED));
+        if ($limited !== [] && count($set) > 1) {
+            $conflict = array_values(array_diff($set, [$limited[0]]));
+            throw new CwException('role_conflict', $limited[0] . ' cannot be combined with ' . implode(', ', $conflict)
+                . ': the business owner\'s job is held alone', 422, ['conflict' => $conflict, 'limited' => $limited[0]]);
+        }
         return $set;
     }
 
@@ -326,7 +365,18 @@ final class Permissions
      */
     public static function switchedOff(array $roles): array
     {
-        return array_values(array_diff($roles, self::effective($roles)));
+        return array_values(array_diff($roles, self::adminEffective($roles)));
+    }
+
+    /**
+     * Whether the roles are a limited job held with another job (never written by CW: a restore or SQL only), which opens nothing at all
+     * (effective(); OV3): the People page says so and bin/invariants.php reports it.
+     *
+     * @param list<string> $roles
+     */
+    public static function mixedLimited(array $roles): bool
+    {
+        return array_intersect($roles, self::LIMITED) !== [] && count(array_unique($roles)) > 1;
     }
 
     /**
@@ -361,18 +411,28 @@ final class Permissions
         // item 1; docs/decisions.md DL31).
         'delivery.view', 'delivery.upload',
         // 0079: the expenses, held as MAP says whatever the Roles page or a stored row says, as the delivery bills' (docs/decisions.md EX12).
-        'expenses.view', 'expenses.edit'];
+        'expenses.view', 'expenses.edit',
+        // 0088: the scans and deleted records (OV7).
+        'papers.view'];
     /**
      * The guarded jobs keep these whatever the screen says: an admin and a People manager see the people (production's row of 0034 for
      * staff.view names admin and auditor only: the People manager is added on the read, PM3); a reviewer can give the checks and the OKs.
      */
     public const REQUIRED = ['staff.view' => ['admin', 'people_manager'], 'documents.review' => ['reviewer'], 'documents.approve' => ['reviewer'],
-        'suppliers.approve' => ['reviewer']];
+        'suppliers.approve' => ['reviewer'], 'profit.view' => ['owner_view']];
 
     /** @var array<string, list<string>>|null the map read from the database (null: MAP) */
     private static ?array $live = null;
     /** @var array<string, list<string>>|null MAP, each permission's holders in ROLES order */
     private static ?array $defaults = null;
+    /**
+     * Whether the limited jobs (LIMITED) hold anything now: the setting staff.owner_view read with the stored map (Auth\RoleMap::load, on
+     * every request and inside every service's re-read). Off until something reads it `on` (fail-closed: a tool that never read it gives the
+     * job nothing; OV5).
+     */
+    private static bool $limitedOn = false;
+    /** @var array<string, list<string>>|null the map in force with the limited jobs taken out (the switch off), built once per map */
+    private static ?array $limitedOffMap = null;
 
     /** Whether a permission only lets a person look (its key ends in ".view"). */
     public static function isReadOnly(string $perm): bool
@@ -380,10 +440,41 @@ final class Permissions
         return str_ends_with($perm, '.view');
     }
 
-    /** @return array<string, list<string>> the map in force: permission => its holders in ROLES order, in MAP's order */
+    /**
+     * The map in force: permission => its holders in ROLES order, in MAP's order. While the switch staff.owner_view is not `on` (useLimited())
+     * the limited jobs hold nothing (OV5).
+     *
+     * @return array<string, list<string>>
+     */
     public static function map(): array
     {
-        return self::$live ?? self::defaults();
+        $map = self::$live ?? self::defaults();
+        if (self::$limitedOn) {
+            return $map;
+        }
+        return self::$limitedOffMap ??= array_map(static fn (array $holders): array => array_values(array_diff($holders, self::LIMITED)), $map);
+    }
+
+    /**
+     * Puts the switch of the limited jobs in force for this process (Auth\RoleMap::load reads staff.owner_view: `on` and nothing else is on;
+     * tests set it). Off: the limited jobs hold no permission at all, whatever the map says (OV5).
+     */
+    public static function useLimited(bool $on): void
+    {
+        self::$limitedOn = $on;
+        self::$limitedOffMap = null;
+    }
+
+    /** Whether the limited jobs hold their permissions now (useLimited()). */
+    public static function limitedOn(): bool
+    {
+        return self::$limitedOn;
+    }
+
+    /** @param list<string> $roles Whether the roles hold a limited job (LIMITED: owner_view), whatever the switch says. */
+    public static function hasLimited(array $roles): bool
+    {
+        return array_intersect($roles, self::LIMITED) !== [];
     }
 
     /** @return array<string, list<string>> MAP (what 0034 seeded, and the default of a permission with no row), holders in ROLES order */
@@ -413,6 +504,7 @@ final class Permissions
      */
     public static function useStored(?array $stored): void
     {
+        self::$limitedOffMap = null;
         if ($stored === null) {
             self::$live = null;
             return;
@@ -431,6 +523,7 @@ final class Permissions
     public static function denyAll(): void
     {
         self::$live = array_fill_keys(array_keys(self::MAP), []);
+        self::$limitedOffMap = null;
     }
 
     /**
@@ -465,6 +558,10 @@ final class Permissions
         }
         if (!in_array($perm, self::PEOPLE_MANAGER_TASKS, true)) {
             $set = array_values(array_diff($set, ['people_manager']));
+        }
+        // The business owner's job holds nothing outside its own three, whatever a stored row says (OV2; the Codex review of the plan, H1).
+        if (!in_array($perm, self::OWNER_VIEW_TASKS, true)) {
+            $set = array_values(array_diff($set, self::LIMITED));
         }
         return self::ordered([...$set, ...(self::REQUIRED[$perm] ?? [])]);
     }
@@ -501,6 +598,14 @@ final class Permissions
         }
         if (in_array('people_manager', $holders, true) && !in_array($perm, self::PEOPLE_MANAGER_TASKS, true)) {
             $out[] = 'people_manager_job';
+        }
+        // The business owner's job never gets a fourth task, a ".view" one included (OV2), and every task keeps a holder outside the limited
+        // jobs: the switch staff.owner_view turned off would otherwise leave nobody with it (the Codex review of the plan, round 2, M2).
+        if (array_intersect($holders, self::LIMITED) !== [] && !in_array($perm, self::OWNER_VIEW_TASKS, true)) {
+            $out[] = 'owner_view_job';
+        }
+        if ($holders !== [] && array_diff($holders, self::LIMITED) === [] && !in_array('no_holders', $out, true)) {
+            $out[] = 'no_holders';
         }
         if (array_diff(self::REQUIRED[$perm] ?? [], $holders) !== []) {
             $out[] = 'required';
@@ -539,6 +644,23 @@ final class Permissions
      * @return list<string>
      */
     private static function effective(array $roles): array
+    {
+        // A limited job with any other job (never written by CW: checkRoleSet refuses it; a restore or SQL only) counts as NO job at all,
+        // fail-closed both ways (OV3; the Codex review of the plan, round 2, H2): neither the Profit pages nor the other job's pages open until
+        // a People manager repairs the set (bin/invariants.php reports it).
+        if (self::mixedLimited($roles)) {
+            return [];
+        }
+        return self::adminEffective($roles);
+    }
+
+    /**
+     * The Admin rule alone (I12): a set holding admin with a role outside ADMIN_COMPATIBLE counts only admin and the compatible ones.
+     *
+     * @param list<string> $roles
+     * @return list<string>
+     */
+    private static function adminEffective(array $roles): array
     {
         if (!in_array('admin', $roles, true)) {
             return $roles;

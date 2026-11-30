@@ -123,6 +123,7 @@ final class RolePermissions
             'acting_job' => new CwException('acting_job', 'admin and the look-only jobs (' . implode(', ', Permissions::LOOK_ONLY)
                 . ') never get a permission that changes anything', 422),
             'people_manager_job' => new CwException('people_manager_job', 'people_manager only manages people: it never gets another task', 422),
+            'owner_view_job' => new CwException('owner_view_job', 'owner_view only looks at the Profit section: it never gets another task (CW-1198)', 422),
             'required' => new CwException('required_job', "{$perm} always stays with " . implode(', ', Permissions::REQUIRED[$perm] ?? []), 422,
                 ['required' => Permissions::REQUIRED[$perm] ?? []]),
             default => new CwException($code, $code, 422),

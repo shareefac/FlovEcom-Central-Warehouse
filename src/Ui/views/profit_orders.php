@@ -13,6 +13,8 @@
 <?php endif; ?>
 <?php if ($storeId !== null): ?>
   <input type="hidden" name="store" value="<?= $e($storeId) ?>">
+<?php elseif (($shopAll ?? '') !== ''): ?>
+  <input type="hidden" name="store" value="<?= $e($shopAll) ?>">
 <?php endif; ?>
   <div class="tb-search"><span class="ico ico-search" aria-hidden="true"></span><label class="visually-hidden" for="pf-q"><?= $word('PROFIT', 'search') ?></label><input id="pf-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="64" placeholder="<?= $word('PROFIT', 'search') ?>" enterkeyhint="search"></div>
   <button type="submit" class="btn sm"><?= $word('PROFIT', 'find') ?></button>

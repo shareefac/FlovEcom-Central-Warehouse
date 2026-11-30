@@ -43,7 +43,7 @@ $errorIn = $error === null || !$canEdit || $errorCode === 'changed_meanwhile' ||
 <?php if ($x['note'] !== null): ?>
     <tr><th scope="row"><?= $word('EXPENSES', 'f_note') ?></th><td><?= $e((string) $x['note']) ?></td></tr>
 <?php endif; ?>
-    <tr><th scope="row"><?= $word('EXPENSES', 'file') ?></th><td><?php if ($x['file_id'] !== null): ?><a href="<?= $u('/ui/profit/expenses/' . (int) $x['id'] . '/file') ?>"><?= $word('EXPENSES', 'open_file') ?></a><?php else: ?><?= $word('EXPENSES', 'no_file') ?><?php endif; ?></td></tr>
+    <tr><th scope="row"><?= $word('EXPENSES', 'file') ?></th><td><?php if ($x['file_id'] !== null && ($fileOk ?? true) === true): ?><a href="<?= $u('/ui/profit/expenses/' . (int) $x['id'] . '/file') ?>"><?= $word('EXPENSES', 'open_file') ?></a><?php elseif ($x['file_id'] !== null): ?><?= $word('EXPENSES', 'file_closed') ?><?php else: ?><?= $word('EXPENSES', 'no_file') ?><?php endif; ?></td></tr>
     <tr><th scope="row"><?= $word('EXPENSES', 'added_by') ?></th><td><?= $e((string) ($x['created_name'] ?? $x['created_actor'])) ?> <span class="muted"><?= $when($x['created_at']) ?></span></td></tr>
   </tbody>
 </table>

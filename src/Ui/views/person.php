@@ -28,6 +28,11 @@ $facts = [['label' => \CW\Ui\Words::STAFF['jobs'], 'value' => \CW\Ui\Words::role
   <?= $explain('admin_off', \CW\Ui\Words::UI['off']) ?>
 </div>
 <?php endif; ?>
+<?php if (($mixedLimited ?? null) !== null): ?>
+<div class="alert needs person-mixed" role="note">
+  <p class="alert-title"><?= $e($mixedLimited) ?></p>
+</div>
+<?php endif; ?>
 <?php if ($request !== null): ?>
 <div class="alert waiting person-request" role="note">
 <?php if ($request['kind'] === 'roles'): ?>
@@ -96,6 +101,25 @@ $facts = [['label' => \CW\Ui\Words::STAFF['jobs'], 'value' => \CW\Ui\Words::role
     <button type="submit" class="btn primary"><?= $word('STAFF', 'save') ?></button>
   </form>
 </section>
+<?php if (($defaultShop ?? null) !== null): ?>
+<section class="doc-related default-shop" aria-labelledby="shop-h">
+  <div class="board-head"><h2 id="shop-h" class="board-sub"><?= $word('STAFF', 'default_shop') ?></h2></div>
+  <form class="inline" method="post" action="<?= $u('/ui/people/' . $person['id'] . '/default-shop') ?>" data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>" data-leaves="1">
+    <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+    <input type="hidden" name="default_seen" value="<?= $e($defaultShop['current'] === null ? '' : (string) $defaultShop['current']) ?>">
+    <label><span class="visually-hidden"><?= $word('STAFF', 'default_shop') ?></span>
+      <select name="default_shop">
+        <option value=""><?= $word('STAFF', 'default_shop_none') ?></option>
+<?php foreach ($defaultShop['shops'] as $ds): ?>
+        <option value="<?= $e((string) $ds['id']) ?>"<?php if ($defaultShop['current'] === $ds['id']): ?> selected<?php endif; ?>><?= $e($ds['name']) ?></option>
+<?php endforeach; ?>
+      </select>
+    </label>
+    <button type="submit" class="btn"><?= $word('STAFF', 'default_shop_save') ?></button>
+  </form>
+  <p class="hint"><?= $word('STAFF', 'default_shop_help') ?></p>
+</section>
+<?php endif; ?>
 <?php endif; ?>
 
 <section class="doc-related" aria-labelledby="devices-h">

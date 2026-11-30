@@ -30,7 +30,7 @@ final class StaffSessions
         foreach ($db->all(
             'SELECT LEFT(s.id, ' . self::HANDLE . ') AS handle, s.staff_user_id, u.display_name, s.created_at, s.last_seen_at, s.ip '
             . 'FROM staff_session s JOIN staff_user u ON u.id = s.staff_user_id '
-            . 'WHERE ' . ($sessions ?? new Sessions($db))->liveSql('s') . ' AND u.is_active = 1 '
+            . 'WHERE ' . ($sessions ??= new Sessions($db))->liveSql('s') . ' AND ' . $sessions->limitedLiveSql('s') . ' AND u.is_active = 1 '
             . ($staffUserId === null ? '' : 'AND s.staff_user_id = ? ') . 'ORDER BY s.last_seen_at DESC LIMIT 200',
             $staffUserId === null ? [] : [$staffUserId],
         ) as $r) {

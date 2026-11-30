@@ -86,7 +86,8 @@ final class FilesController
             // kept as one, named by an expense now, or by any version of one (the Codex check r1, H11): expense_file holds every file any version
             // named, read by its file_id index (an ordinary download never reads the expenses' history: the final review of 70ab3d2, astra
             // MEDIUM; EX40).
-            if (!$can(\CW\Expenses\ExpenseAccess::PERM_VIEW) && ($kind === \CW\Expenses\ExpenseFiles::KIND
+            // CW-1198 (OV7; the owner's Q1): and papers.view, the scans' own permission (Finance and the Expenses job: nothing changes for them).
+            if ((!$can(\CW\Expenses\ExpenseAccess::PERM_VIEW) || !$can(\CW\Expenses\ExpenseAccess::PERM_PAPERS)) && ($kind === \CW\Expenses\ExpenseFiles::KIND
                 || $db->value('SELECT 1 FROM expense WHERE file_id = ? LIMIT 1', [$id]) !== null
                 || $db->value('SELECT 1 FROM expense_file WHERE file_id = ? LIMIT 1', [$id]) !== null)) {
                 return [403, 'role_not_allowed', Words::say('ERROR', 'file_expenses', Words::whoCan(\CW\Expenses\ExpenseAccess::PERM_VIEW))];

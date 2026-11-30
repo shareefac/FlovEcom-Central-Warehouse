@@ -290,6 +290,13 @@ final class Settings
         // hours: the defaults); at most 30 days away and 90 days in all.
         'session.idle_minutes' => ['min' => 30, 'max' => 43_200],
         'session.absolute_hours' => ['min' => 12, 'max' => 2_160],
+        // ---- CW-1198 (0088; docs/decisions.md OV5, OV6, OV8): the business owner's job as a whole (off: nobody can be given it and it opens
+        // nothing), its own session limits (the stricter of these and the two above; the owner's Q4: a day away, a week at most) and how long a
+        // shop picked on the shop switch stays for a person with a shop shown first (the owner's Q2: 30 minutes of use; 0 = never kept).
+        'staff.owner_view' => ['in' => ['off', 'on'], 'required' => true],
+        'session.owner_idle_minutes' => ['min' => 15, 'max' => 43_200],
+        'session.owner_absolute_hours' => ['min' => 1, 'max' => 2_160],
+        'profit.shop_choice_minutes' => ['min' => 0, 'max' => 240],
         // ---- 2-step verification switched off for a while (0048; docs/decisions.md TF1-TF6; Auth\SecondStep): a UK time as typed, at most
         // 90 days ahead, one that happens once that day in the UK (`uk_time`; checked against the clock when it is saved). Empty: the code.
         'auth.totp_off_until' => ['pattern' => \CW\Auth\SecondStep::FORM, 'pattern_says' => 'a UK date and time like 2026-10-27 18:00 (empty: the code is asked for)',

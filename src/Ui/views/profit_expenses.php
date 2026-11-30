@@ -41,7 +41,7 @@ $tileCount = static function (array $t) use ($gbp): string {
 <?php endif; ?>
   <label><?= $word('EXPENSES', 'shop') ?>
     <select name="shop">
-      <option value=""><?= $word('EXPENSES', 'all_shops') ?></option>
+      <option value="<?= $e($shopAll ?? '') ?>"><?= $word('EXPENSES', 'all_shops') ?></option>
 <?php foreach ($shops as $s): ?>
       <option value="<?= $e((string) $s['id']) ?>"<?php if ($shopId === $s['id']): ?> selected<?php endif; ?>><?= $e($s['name']) ?></option>
 <?php endforeach; ?>
@@ -50,15 +50,20 @@ $tileCount = static function (array $t) use ($gbp): string {
   <label><?= $word('EXPENSES', 'search_label') ?>
     <input type="search" name="q" value="<?= $e($q) ?>" placeholder="<?= $word('EXPENSES', 'search') ?>" maxlength="64">
   </label>
+<?php if (($papers ?? true) === true): ?>
   <label class="choice"><input type="checkbox" name="deleted" value="1"<?php if ($deleted): ?> checked<?php endif; ?>> <?= $word('EXPENSES', 'show_deleted') ?></label>
+<?php endif; ?>
+<?php if (($shopPick ?? null) !== null): ?>
+  <input type="hidden" name="pick" value="<?= $e($shopPick) ?>">
+<?php endif; ?>
   <button type="submit" class="btn"><?= $word('EXPENSES', 'show') ?></button>
 </form>
-<p class="muted"><a href="/ui/profit/expenses/suppliers"><?= $word('EXPENSES', 'suppliers') ?></a> · <a href="/ui/profit/regular"><?= $word('EXPENSES', 'regular_link') ?></a> · <a href="/ui/reference/expense-types"><?= $word('EXPENSES', 'types_link') ?></a></p>
+<p class="muted"><a href="/ui/profit/expenses/suppliers"><?= $word('EXPENSES', 'suppliers') ?></a> · <a href="/ui/profit/regular"><?= $word('EXPENSES', 'regular_link') ?></a><?php if (($typesLink ?? true) === true): ?> · <a href="/ui/reference/expense-types"><?= $word('EXPENSES', 'types_link') ?></a><?php endif; ?></p>
 <?php if ($cut !== null): ?>
 <p class="note" role="status"><?= $e($cut) ?></p>
 <?php endif; ?>
 <?php if ($range !== null): ?>
-<p class="note" role="status"><?= $say('EXPENSES', 'range_note', \CW\Ui\Html::day($range[0]), \CW\Ui\Html::day($range[1])) ?> <a href="<?= $u('/ui/profit/expenses', ['month' => substr($range[0], 0, 7), 'shop' => $shopId]) ?>"><?= $word('EXPENSES', 'by_month') ?></a></p>
+<p class="note" role="status"><?= $say('EXPENSES', 'range_note', \CW\Ui\Html::day($range[0]), \CW\Ui\Html::day($range[1])) ?> <a href="<?= $u('/ui/profit/expenses', ['month' => substr($range[0], 0, 7), 'shop' => $shopId ?? (($shopAll ?? '') !== '' ? $shopAll : null)]) ?>"><?= $word('EXPENSES', 'by_month') ?></a></p>
 <?php endif; ?>
 <?php if ($tiles !== []): ?>
 <section class="doc-progress rp-figs rp-keep expense-figs" aria-label="<?= $word('EXPENSES', 'tiles') ?>">
@@ -95,7 +100,7 @@ $tileCount = static function (array $t) use ($gbp): string {
       <td data-label="<?= $word('EXPENSES', 'col_shop') ?>"><?= $e($r['shop']) ?></td>
       <td class="num" data-label="<?= $word('EXPENSES', 'col_net') ?>"><?= $e($gbp($r['net'])) ?></td>
       <td class="num" data-label="<?= $word('EXPENSES', 'col_total') ?>"><?= $e($gbp($r['total'])) ?></td>
-      <td data-label="<?= $word('EXPENSES', 'col_pdf') ?>"><?php if ($r['has_file']): ?><a href="<?= $u('/ui/profit/expenses/' . $r['id'] . '/file') ?>"><?= $word('EXPENSES', 'pdf') ?></a><?php else: ?>-<?php endif; ?></td>
+      <td data-label="<?= $word('EXPENSES', 'col_pdf') ?>"><?php if ($r['has_file'] && isset(($fileOk ?? [])[$r['file_id'] ?? 0])): ?><a href="<?= $u('/ui/profit/expenses/' . $r['id'] . '/file') ?>"><?= $word('EXPENSES', 'pdf') ?></a><?php elseif ($r['has_file']): ?><?= $word('EXPENSES', 'file_closed_short') ?><?php else: ?>-<?php endif; ?></td>
     </tr>
 <?php endforeach; ?>
 <?php if ($g['regular'] > 0 && ($month !== null || $range !== null)): ?>

@@ -58,6 +58,15 @@ abstract class IntegrationTestCase extends TestCase
             . "WHEN 'delivery.est_rate_min_parcels' THEN CAST('10' AS JSON) WHEN 'delivery.est_rate_lookback_days' THEN CAST('35' AS JSON) "
             . "WHEN 'delivery.est_unread_max_days' THEN CAST('120' AS JSON) WHEN 'delivery.est_alert_listed' THEN CAST('25' AS JSON) "
             . "ELSE CAST('\"\"' AS JSON) END WHERE setting_key LIKE 'delivery.est\\_%'");
+        // CW-1198 (0088, OV5, OV6, OV8): the business owner's job starts back switched off, its two session limits and the shop choice's minutes
+        // as seeded (a schema before 0088 has none of these rows: nothing changes); the process's switch is read off until a request reads it.
+        self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'staff.owner_view' THEN CAST('\"off\"' AS JSON) "
+            . "WHEN 'session.owner_idle_minutes' THEN CAST('1440' AS JSON) WHEN 'session.owner_absolute_hours' THEN CAST('168' AS JSON) "
+            . "ELSE CAST('30' AS JSON) END WHERE setting_key IN ('staff.owner_view', 'session.owner_idle_minutes', 'session.owner_absolute_hours', "
+            . "'profit.shop_choice_minutes')");
+        if (method_exists(\CW\Auth\Permissions::class, 'useLimited')) {
+            \CW\Auth\Permissions::useLimited(false);
+        }
         // "Claude reads the upload" (0082, AI7) starts back at its seeded state after a test that set it: off, no key, the month's limit and
         // the prices as seeded (a schema before 0082 has none of these rows: nothing changes).
         self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'ai.read_uploads' THEN CAST('false' AS JSON) "

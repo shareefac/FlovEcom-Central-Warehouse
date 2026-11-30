@@ -36,6 +36,12 @@ final class DashboardController
 
     public function index(Context $ctx): HtmlResponse
     {
+        // CW-1198 (0088; docs/decisions.md OV9; the Codex review of the plan, H1): a person whose jobs give no Home (no catalogue.view: the business
+        // owner's job, or a mixed set that opens nothing) goes to the first page of their menu, decided FIRST, before any read of the warehouse page
+        // (HomeCounts, HomeTasks, DashboardTiles). A person with no job at all keeps the Home that says so (as before).
+        if ($ctx->me()->roles !== [] && !$ctx->me()->can('catalogue.view')) {
+            return self::noHome($ctx);
+        }
         $notice = self::NOTICES[$ctx->req->param('notice') ?? ''] ?? null;
         $me = $ctx->me();
         $counts = new HomeCounts($ctx);
@@ -54,6 +60,21 @@ final class DashboardController
             'stores' => $me->can('system.view') ? self::stores($ctx) : [],
             'today' => self::today($ctx),
         ], 200, ['title' => Words::HOME['title'], 'active' => 'home', 'notice' => $notice]);
+    }
+
+    /**
+     * Home for a person with no Home (OV9): 303 to the first page of their menu (the business owner: the Dashboard), the notice of a password
+     * change or a finished set-up carried along; a person with no page at all gets the plain "nothing here for you" page.
+     */
+    private static function noHome(Context $ctx): HtmlResponse
+    {
+        $menu = \CW\Ui\Sections::menu($ctx->me()->roles);
+        $first = $menu[0]['items'][0] ?? null;
+        if ($first === null) {
+            return $ctx->error(403, 'no_pages', Words::UI['no_pages']);
+        }
+        $n = (string) ($ctx->req->param('notice') ?? '');
+        return HtmlResponse::redirect(Html::url((string) $first['path'], $first['query'] + (isset(self::NOTICES[$n]) ? ['notice' => $n] : [])));
     }
 
     /**

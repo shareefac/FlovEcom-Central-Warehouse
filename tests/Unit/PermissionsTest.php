@@ -20,7 +20,8 @@ use PHPUnit\Framework\TestCase;
 final class PermissionsTest extends TestCase
 {
     private const ROLES = ['viewer', 'mapper', 'mapping_lead', 'warehouse', 'manager', 'admin', 'buyer', 'purchasing_manager',
-        'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'people_manager', 'finance', 'delivery_bills', 'expenses'];
+        'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'people_manager', 'finance', 'delivery_bills', 'expenses',
+        'owner_view'];
 
     public function testTheFifteenRolesAndTheirDescriptionsAndGroups(): void
     {
@@ -49,24 +50,30 @@ final class PermissionsTest extends TestCase
         // 0074 (profit step 1, docs/decisions.md PR23): finance after it, at the end again.
         self::assertSame(array_slice(Permissions::ROLES, 0, 16), $enum('0074_profit.sql'));
         self::assertSame('finance', Permissions::ROLES[15]);
-        self::assertSame(['finance'], Permissions::MAP['profit.view'], 'nobody else sees the profit until the owner says who');
+        // CW-1198 (0088, OV2): and the business owner's job (added on the read too: REQUIRED, as production's stored row names finance only).
+        self::assertSame(['finance', 'owner_view'], Permissions::MAP['profit.view'], 'nobody else sees the profit until the owner says who');
+        self::assertSame(['owner_view'], Permissions::REQUIRED['profit.view']);
         // 0077 (delivery bills, docs/decisions.md DL15): delivery_bills after it, at the end again; Finance also looks at the delivery bills.
         self::assertSame(array_slice(Permissions::ROLES, 0, 17), $enum('0077_delivery_bills.sql'));
         self::assertSame('delivery_bills', Permissions::ROLES[16]);
         // 0079 (expenses, CW-1150, docs/decisions.md EX): expenses after it, at the end again; Finance also looks at the expenses.
-        self::assertSame(Permissions::ROLES, $enum('0079_expenses.sql'));
+        self::assertSame(array_slice(Permissions::ROLES, 0, 18), $enum('0079_expenses.sql'));
         self::assertSame('expenses', Permissions::ROLES[17]);
-        self::assertSame(['catalogue.view', 'reference.view', 'profit.view', 'delivery.view', 'expenses.view'], Permissions::permissionsOf(['finance']),
-            'Finance looks at the profit, the delivery bills and the expenses and nothing else');
-        self::assertSame(['finance', 'expenses'], Permissions::MAP['expenses.view']);
+        // 0088 (CW-1198, docs/decisions.md OV1): owner_view after it, at the end again.
+        self::assertSame(Permissions::ROLES, $enum('0088_owner_view.sql'));
+        self::assertSame('owner_view', Permissions::ROLES[18]);
+        self::assertSame(['catalogue.view', 'reference.view', 'profit.view', 'delivery.view', 'expenses.view', 'papers.view'], Permissions::permissionsOf(['finance']),
+            'Finance looks at the profit, the delivery bills and the expenses (and, CW-1198 OV7, their scans and deleted records) and nothing else');
+        self::assertSame(['finance', 'expenses', 'owner_view'], Permissions::MAP['expenses.view']);
         self::assertSame(['expenses'], Permissions::MAP['expenses.edit'], 'only the new job adds, changes and deletes expenses and regular costs');
-        self::assertSame(['catalogue.view', 'reference.view', 'expenses.view', 'expenses.edit'], Permissions::permissionsOf(['expenses']), 'the new job sees no profit');
+        self::assertSame(['catalogue.view', 'reference.view', 'expenses.view', 'expenses.edit', 'papers.view'], Permissions::permissionsOf(['expenses']),
+            'the new job sees no profit (CW-1198 OV7: it opens the scans it adds)');
         self::assertNotContains('expenses', Permissions::LOOK_ONLY, 'it acts');
         self::assertSame(['locked'], Permissions::problems('expenses.edit', ['admin']));
         self::assertSame(['locked'], Permissions::problems('expenses.view', ['finance', 'expenses', 'viewer']));
         self::assertSame(['expenses'], Permissions::sanitise('expenses.edit', ['warehouse', 'finance']));
-        self::assertSame(['finance', 'expenses'], Permissions::sanitise('expenses.view', ['viewer']));
-        self::assertSame(['finance', 'delivery_bills'], Permissions::MAP['delivery.view']);
+        self::assertSame(['finance', 'expenses', 'owner_view'], Permissions::sanitise('expenses.view', ['viewer']));
+        self::assertSame(['finance', 'delivery_bills', 'owner_view'], Permissions::MAP['delivery.view']);
         self::assertSame(['delivery_bills'], Permissions::MAP['delivery.upload'], 'only the new job uploads, replaces and undoes a bill');
         self::assertSame(['catalogue.view', 'reference.view', 'delivery.view', 'delivery.upload'], Permissions::permissionsOf(['delivery_bills']),
             'the new job sees no profit');
@@ -76,7 +83,7 @@ final class PermissionsTest extends TestCase
         self::assertSame(['locked'], Permissions::problems('delivery.upload', ['warehouse', 'delivery_bills']));
         self::assertSame(['locked'], Permissions::problems('delivery.view', ['finance', 'delivery_bills', 'viewer']));
         self::assertSame(['delivery_bills'], Permissions::sanitise('delivery.upload', ['warehouse', 'finance']));
-        self::assertSame(['finance', 'delivery_bills'], Permissions::sanitise('delivery.view', ['viewer']));
+        self::assertSame(['finance', 'delivery_bills', 'owner_view'], Permissions::sanitise('delivery.view', ['viewer']));
     }
 
     public function testEveryRoleOfTheMapIsKnownAndTheMappingRolesAreUnchanged(): void
@@ -93,8 +100,10 @@ final class PermissionsTest extends TestCase
         // The linking rules keep their meaning (DecisionService checks these permissions).
         self::assertSame(DecisionService::DECIDERS, Permissions::MAP['mapping.decide']);
         self::assertSame([DecisionService::LEAD], Permissions::MAP['mapping.approve']);
-        self::assertSame(Permissions::ROLES, Permissions::MAP['catalogue.view']);
-        self::assertSame(Permissions::ROLES, Permissions::MAP['reference.view']);
+        // Every job but the limited ones (CW-1198, OV2: the business owner's job has no Home, items, stock or settings pages).
+        self::assertSame(Permissions::EVERYONE, Permissions::MAP['catalogue.view']);
+        self::assertSame(Permissions::EVERYONE, Permissions::MAP['reference.view']);
+        self::assertSame(array_values(array_diff(Permissions::ROLES, Permissions::LIMITED)), Permissions::EVERYONE);
         foreach (['buyer', 'purchasing_manager', 'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant'] as $new) {
             self::assertFalse(Permissions::can([$new], 'linking.view'), "{$new} never had the linking screens");
         }
@@ -143,7 +152,7 @@ final class PermissionsTest extends TestCase
         foreach (Permissions::ROLES as $role) {
             self::assertSame($role === 'reviewer', Permissions::can([$role], 'company.edit'), $role);
             self::assertSame($role === 'reviewer', Permissions::can([$role], 'company.confirm'), $role);
-            self::assertTrue(Permissions::can([$role], 'reference.view'), "{$role} reads the company details");
+            self::assertSame(!in_array($role, Permissions::LIMITED, true), Permissions::can([$role], 'reference.view'), "{$role} reads the company details (CW-1198: not the business owner's job)");
         }
         self::assertTrue(Permissions::can(['reviewer', 'mapping_lead'], 'company.edit'), "the owner's roles on staging");
     }
@@ -154,7 +163,7 @@ final class PermissionsTest extends TestCase
         self::assertSame(['mapping_lead', 'stock_controller', 'purchasing_manager'], Permissions::MAP['catalogue.edit']);
         foreach (Permissions::ROLES as $role) {
             self::assertSame(in_array($role, ['mapping_lead', 'stock_controller', 'purchasing_manager'], true), Permissions::can([$role], 'catalogue.edit'), $role);
-            self::assertTrue(Permissions::can([$role], 'catalogue.view'), "{$role} reads item cards");
+            self::assertSame(!in_array($role, Permissions::LIMITED, true), Permissions::can([$role], 'catalogue.view'), "{$role} reads item cards (CW-1198: not the business owner's job)");
         }
         self::assertFalse(Permissions::can(['admin', 'stock_controller'], 'catalogue.edit'), 'a set breaking the admin rule is read fail-closed');
     }
@@ -248,7 +257,7 @@ final class PermissionsTest extends TestCase
         self::assertFalse(Permissions::blockedByAdmin($owner, 'documents.review'));
 
         // With any working job; never with Admin (it would add nothing, and Admin goes only with the look-only jobs, I12).
-        foreach (array_diff(Permissions::ROLES, ['admin', 'people_manager']) as $role) {
+        foreach (array_diff(Permissions::ROLES, ['admin', 'people_manager'], Permissions::LIMITED) as $role) { // CW-1198: the owner's job goes alone
             self::assertSame(Permissions::ordered([$role, 'people_manager']), Permissions::ordered(Permissions::checkRoleSet([$role, 'people_manager'])), $role);
         }
         $e = self::refused(422, 'role_conflict', static fn () => Permissions::checkRoleSet(['admin', 'people_manager']));

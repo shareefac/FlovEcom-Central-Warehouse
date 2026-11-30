@@ -71,22 +71,29 @@ final class RolePermissionsTest extends MappingTestCase
     /** Nothing changes on deploy: the table is the code's map, each row with its baseline, and the nightly checks are clean. */
     public function testTheSeededTableIsTheCodeMapWithItsHistory(): void
     {
-        self::assertSame(array_keys(Permissions::MAP), array_values(array_intersect(array_keys(Permissions::MAP), array_keys($this->saved))));
+        // CW-1198 (0088, OV7): papers.view is LOCKED and has no row (a permission without one reads as the code says; never changed on the screen).
+        self::assertSame(array_values(array_diff(array_keys(Permissions::MAP), ['papers.view'])),
+            array_values(array_intersect(array_keys(Permissions::MAP), array_keys($this->saved))));
         foreach (Permissions::MAP as $perm => $holders) {
+            if ($perm === 'papers.view') {
+                continue;
+            }
             // 0069 added people_manager after 0034 (PM3): its rows are left as they were; the code gives it its four tasks on the read.
             // 0074 added finance (docs/decisions.md PR23, PR64): the two LOCKED permissions every job has (catalogue.view, reference.view) keep
             // 0034's rows, the code gives them to it whatever a row says; its own permission profit.view is a new row with its baseline (as 0038's).
             // 0077 added delivery_bills (docs/decisions.md DL15) the same way: delivery.view and delivery.upload are new rows with their baselines.
             // delivery.view and delivery.upload are LOCKED too (DL31), each its own row of 0077 as the code says.
             // 0079 added expenses (CW-1150, docs/decisions.md EX) the same way: expenses.view and expenses.edit are new LOCKED rows with their baselines.
-            $later = ['people_manager', ...(in_array($perm, Permissions::LOCKED, true) && !str_starts_with($perm, 'delivery.') && !str_starts_with($perm, 'expenses.')
+            // 0088 added owner_view (CW-1198, OV2): no row names it; the code gives it its three on the read (REQUIRED, LOCKED).
+            $later = ['people_manager', 'owner_view', ...(in_array($perm, Permissions::LOCKED, true) && !str_starts_with($perm, 'delivery.') && !str_starts_with($perm, 'expenses.')
                 ? ['finance', 'delivery_bills', 'expenses'] : [])];
             self::assertSame(implode(',', Permissions::ordered(array_diff($holders, $later))), $this->saved[$perm], $perm);
             $v1 = ConfigHistory::latest(self::$db, 'permission', $perm);
             self::assertSame([1, 'baseline', 'system:migrate', ['roles' => $this->saved[$perm]]], [$v1['version'], $v1['action'], $v1['actor'], $v1['state']], $perm);
         }
         RoleMap::load(self::$db);
-        self::assertSame(Permissions::defaults(), Permissions::map());
+        // the switch of the business owner's job is off (0088's seed): the limited jobs hold nothing, the rest is the code's map
+        self::assertSame(array_map(static fn (array $h): array => array_values(array_diff($h, Permissions::LIMITED)), Permissions::defaults()), Permissions::map());
         self::assertSame([], ConfigInvariants::check(self::$db));
     }
 

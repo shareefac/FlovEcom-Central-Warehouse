@@ -34,12 +34,17 @@ final class RoleMap
     {
         if (self::$withoutTable) {
             Permissions::useStored(null);
+            Permissions::useLimited(false);
             return;
         }
         try {
             $rows = $db->all('SELECT permission, roles FROM role_permission');
+            // CW-1198 (0088, docs/decisions.md OV5): the switch of the limited jobs (staff.owner_view), read with the map on every request: a
+            // row of another type or any value but "on", or none (a schema before 0088), is off.
+            $on = self::switchOn($db);
         } catch (\Throwable $e) {
             Permissions::denyAll();
+            Permissions::useLimited(false);
             throw $e;
         }
         $stored = [];
@@ -48,5 +53,20 @@ final class RoleMap
             $stored[(string) $r['permission']] = $roles === '' ? [] : explode(',', $roles);
         }
         Permissions::useStored($stored);
+        Permissions::useLimited($on);
+    }
+
+    /** The setting that switches the limited jobs (Permissions::LIMITED) on and off as a whole (0088; OV5): `off` or `on`. */
+    public const SWITCH = 'staff.owner_view';
+
+    /**
+     * Whether the switch is `on` now, read on its own; $lock (inside a transaction): FOR SHARE, so a change of it waits for the transaction
+     * and one made before is seen (a grant of the job: Staff\StaffAdmin; the undo sets it off first and a grant in flight finishes or fails).
+     */
+    public static function switchOn(Db $db, bool $lock = false): bool
+    {
+        $raw = $db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ? AND value_type = 'string'" . ($lock ? ' FOR SHARE' : ''),
+            [self::SWITCH]);
+        return $raw !== null && json_decode((string) $raw, false, 4) === 'on';
     }
 }

@@ -151,11 +151,12 @@ final class Words
         'finance' => 'Finance', // 0074, docs/decisions.md PR23
         'delivery_bills' => 'Delivery bills', // 0077, docs/decisions.md DL15
         'expenses' => 'Expenses', // 0079, docs/decisions.md EX12
+        'owner_view' => 'Business owner (view only)', // 0088, docs/decisions.md OV1
     ];
 
     /** The order jobs are named in a sentence: the jobs that check and decide first. */
     public const JOB_ORDER = ['reviewer', 'mapping_lead', 'mapper', 'buyer', 'purchasing_manager', 'goods_in', 'purchasing_desk', 'stock_controller',
-        'warehouse', 'manager', 'admin', 'people_manager', 'viewer', 'accountant', 'auditor', 'finance', 'delivery_bills', 'expenses'];
+        'warehouse', 'manager', 'admin', 'people_manager', 'viewer', 'accountant', 'auditor', 'finance', 'delivery_bills', 'expenses', 'owner_view'];
 
     /** "This page is for <these>". */
     public const ROLE_PLURAL = [
@@ -177,6 +178,7 @@ final class Words
         'finance' => 'Finance staff',
         'delivery_bills' => 'Staff who upload delivery bills',
         'expenses' => 'Staff who add expenses',
+        'owner_view' => 'The business owner (view only)',
     ];
 
     /** One line per job (People page, help). Permissions::DESCRIPTIONS keeps the short technical ones. */
@@ -201,6 +203,8 @@ final class Words
         'delivery_bills' => 'Uploads the carriers\' delivery bills (DPD), loads a corrected file of a bill, and undoes an upload. Sees the bills.',
         'expenses' => 'Adds the expenses (invoices with their PDF, each for one shop) and the regular costs (rent, leases and the like), changes and '
             . 'deletes them. Sees them, not the profit.',
+        'owner_view' => 'Sees the Dashboard and the Profit section only. Changes nothing. Goes alone, never with another job, and always signs in '
+            . 'with the 6-digit code.',
     ];
 
     /** Permissions::ROLE_GROUPS label => the heading on the People form. */
@@ -240,6 +244,13 @@ final class Words
         'count' => 'Count',
         'approvals' => 'Approvals',
         'more' => 'More',
+    ];
+
+    /** CW-1198 (OV9): the phone bar of a person with no Home (the business owner's job): its own entries, then NAV's More. */
+    public const NAV_NO_HOME = [
+        'dashboard' => 'Dashboard',
+        'real' => 'Real profit',
+        'products' => 'Products',
     ];
 
     /** Entry (and page) key => its name: the same word in the sidebar, the page title and the way back to it (RD1). */
@@ -317,6 +328,7 @@ final class Words
         'handovers' => 'Trade sales',
         'customers' => 'Customers',
         // Profit (0074, docs/decisions.md PR23-PR28)
+        'profit_dashboard' => 'Dashboard', // CW-1198 (0088, OV9)
         'profit_summary' => 'Profit summary',
         'profit_periods' => 'Profit by day',
         'profit_breakdown' => 'Profit by product',
@@ -474,6 +486,7 @@ final class Words
         'stock_by_store' => 'What each store can sell now, product by product.',
         'sales_by_store' => 'Orders and units each store sold, day by day.',
         // Profit (0074, docs/decisions.md PR23-PR28)
+        'profit_dashboard' => 'Sales, real profit and orders of a shop at a glance, against the days before.',
         'profit_summary' => 'What the goods sold for, what they cost to buy, and the margin: today, this week, this month.',
         'profit_periods' => 'The profit day by day, week by week or month by month.',
         'profit_breakdown' => 'The profit by shop, product, brand or supplier, the biggest first.',
@@ -810,6 +823,7 @@ final class Words
         'stock_by_store' => ['What each store can sell now, from the warehouse it sells from.', 'Choose a store. Open a product to see every change to its stock.'],
         'sales_by_store' => ['Orders and units each store sold, day by day.', 'Choose the days. The figures come from the orders the stores send to CW.'],
         // Profit (0074, docs/decisions.md PR23-PR28)
+        'profit_dashboard' => ['Sales, real profit, margin and orders of the shop and days you pick, against the days before.', 'Every figure opens the Profit page behind it.'],
         'profit_summary' => ['What the goods sold for, what they cost to buy, and the margin.', ''],
         'profit_periods' => ['The profit day by day, week by week or month by month.', ''],
         'profit_breakdown' => ['The profit by shop, product, brand or supplier.', ''],
@@ -2933,6 +2947,11 @@ final class Words
         // How long a person stays signed in (0047, docs/decisions.md SL4).
         'session.idle_minutes' => 'Minutes away before a person is signed out',
         'session.absolute_hours' => 'Hours a sign-in lasts at most',
+        // CW-1198 (0088, OV5, OV6, OV8)
+        'staff.owner_view' => 'Business owner (view only) job',
+        'session.owner_idle_minutes' => 'Business owner: minutes away before signed out',
+        'session.owner_absolute_hours' => 'Business owner: hours a sign-in lasts at most',
+        'profit.shop_choice_minutes' => 'Minutes a picked shop stays on the Profit pages',
         'auth.totp_off_until' => '2-step verification switched off until', // 0048, TF1
         // ---- Pack D (docs/decisions.md PD9) ----
         'sales.page_size' => 'Rows on a page of Sales',
@@ -3255,6 +3274,9 @@ final class Words
         // 2-step verification switched off for a while (auth.totp_off_until, docs/decisions.md TF4).
         'code_off' => '2-step verification is switched off until %s. Sign in with your e-mail and password.',
         'failed_no_code' => 'Sign-in did not work. Check your e-mail and password.',
+        // CW-1198 (OV4): the business owner's job always needs the code, and signs in again after a password change.
+        'code_always' => 'This account always needs the 6-digit code. Type your password again and the 6-digit code from the code app on your phone.',
+        'changed_sign_in' => 'Your password is changed. Sign in with the new password and a code.',
         'sign_in' => 'Sign in',
         // Behaviour item 3 (F059): the sign-in form was open longer than its cookie lives (1 hour).
         'expired' => 'This page was open too long. Please sign in again.',
@@ -3284,6 +3306,10 @@ final class Words
 
     /** The frame's own words. */
     public const UI = [
+        // CW-1198 (OV9): an open-to-all page that is not for the business owner's job
+        'limited_refused' => 'This page is not for your job. You work as: %s. Your pages are in the Profit menu.',
+        // CW-1198 (OV9): Home for a person whose jobs open no page at all
+        'no_pages' => 'There is nothing here for your job yet. Ask ' . self::ASK_ROLE . ' if you need a page.',
         // Said at the bottom of the screen when a link would leave a page whose form holds typed values (docs/decisions.md CV14): the same link
         // pressed again goes on.
         'unsaved_link' => 'You have changes on this page that are not saved. They are lost if you leave: save them first, or press the same link again to go '
@@ -4511,6 +4537,15 @@ final class Words
         'session.absolute_hours' => 'However active a person is, they are signed out this many hours after signing in. Closing the browser does not '
             . 'sign them out, so on a shared computer they should sign out themselves. 24 hours is a day; 168 is a week. A shorter time applies at '
             . 'once; a longer one from each person\'s next sign-in.',
+        // CW-1198 (0088; docs/decisions.md OV5, OV6, OV8)
+        'staff.owner_view' => 'Off: nobody can be given the job "Business owner (view only)" and it opens nothing, for every holder at once (the quick '
+            . 'stop). On: a People manager can give it, alone, and its holder sees the Dashboard and the Profit section.',
+        'session.owner_idle_minutes' => 'The business owner\'s job is signed out after this many minutes without opening a page (the shorter of this and '
+            . 'the minutes away for everyone). 1,440 minutes is a day.',
+        'session.owner_absolute_hours' => 'The business owner\'s job is signed out this many hours after signing in, however active (the shorter of this '
+            . 'and the hours for everyone). 168 hours is a week.',
+        'profit.shop_choice_minutes' => 'For a person with a shop shown first: a shop picked on the shop switch stays on every Profit page for this many '
+            . 'minutes of use, then the shop shown first again. 0: every page opens on the shop shown first.',
         // 2-step verification switched off for a while (0048, docs/decisions.md TF1, TF5): says plainly it is a risk and when it ends.
         'auth.totp_off_until' => 'A security risk: until this time, anyone who knows a person\'s password can sign in as them without the 6-digit code. '
             . 'Type a UK date and time, like 2026-10-27 18:00, at most 90 days ahead. At that time the code is asked for again by itself. '
@@ -4710,6 +4745,16 @@ final class Words
         'server_taken' => 'on the server',
         // Refusals, translated by code (the service messages stay the API's)
         'role_conflict' => 'Admin cannot go with %s. Nothing was saved. Untick Admin or %s, then save. (The person who gives access must not also do the work.)',
+        // CW-1198 (0088, OV3, OV5, OV8): the business owner's job, and the shop a person's Profit pages open on
+        'owner_conflict' => 'Business owner (view only) goes alone: it cannot go with any other job. Nothing was saved. Tick it alone, or untick it.',
+        'owner_view_off' => 'Business owner (view only) is switched off on the Settings page (Staff). Nothing was saved.',
+        'owner_mixed' => 'This person holds Business owner (view only) together with another job: none of their jobs opens anything until the set is put right. Tick Business owner (view only) alone, or untick it.',
+        'bad_shop' => 'Choose one of the shops, or none. Nothing was saved.',
+        'shop_changed' => 'Someone else changed the shop shown first since this page was shown. Nothing was saved: look at it again and save once more.',
+        'default_shop' => 'Shop shown first on the Profit pages',
+        'default_shop_none' => 'None (all shops)',
+        'default_shop_help' => 'The Dashboard and the Profit pages open on this shop. The person can still pick another shop each time.',
+        'default_shop_save' => 'Save the shop',
         'no_roles' => 'Tick at least one job. Nothing was saved. To stop someone using the system, use "Stop this person signing in" below.',
         'roles_changed' => 'Someone else changed this person\'s jobs while you had the page open. Nothing was saved. Their jobs now: %s. '
             . 'Your ticks are kept below. Check them and press Save again.',
@@ -4799,6 +4844,8 @@ final class Words
     /** Notices after a click on a staff member's page (PeopleController::NOTICES). */
     public const STAFF_NOTICE = [
         'roles_saved' => 'Saved. The change works the next time the person opens or refreshes a page.',
+        'shop_saved' => 'Saved: the Profit pages of this person open on this shop from their next page.', // CW-1198 (OV8)
+        'shop_unchanged' => 'Nothing changed: this was already the shop shown first.',
         'roles_unchanged' => 'Nothing changed: the person already had exactly these jobs.',
         'deactivated' => 'Done: this person can no longer sign in. They were signed out everywhere.',
         'activated' => 'Done: this person can sign in again.',
@@ -10992,6 +11039,7 @@ final class Words
         'delivery.upload' => 'Upload, replace and undo delivery bills', // 0077 (docs/decisions.md DL15)
         'expenses.view' => 'Look at the expenses and the regular costs', // 0079 (docs/decisions.md EX12)
         'expenses.edit' => 'Add, change and delete expenses and regular costs', // 0079 (docs/decisions.md EX12)
+        'papers.view' => 'Open the scanned files of the expenses and see deleted records', // 0088 (docs/decisions.md OV7)
     ];
 
     /** The "Who can do what" page (/ui/reference/access). */
@@ -11027,6 +11075,7 @@ final class Words
         'jobs_hint' => 'Tick every job that should be able to do this.',
         'admin_never' => 'Admin never does other work.',
         'people_manager_never' => 'A People manager only looks after staff access.',
+        'owner_never' => 'Business owner (view only) only looks at the Profit section: it never gets this task.', // CW-1198 (OV2)
         'looks_only' => 'This job can only look.',
         'always' => 'This job always keeps it.',
         'yours' => 'You have this job.',
@@ -11050,6 +11099,8 @@ final class Words
         'permission_locked' => 'This never changes on this page. Nothing was saved.',
         'acting_job' => 'Admin and the look-only jobs can never do this. Nothing was saved.',
         'people_manager_job' => 'A People manager only looks after staff access: it can never do this. Nothing was saved.',
+        // CW-1198 (0088, OV2): the business owner's job keeps its own three tasks and never gets another
+        'owner_view_job' => 'Business owner (view only) only looks at the Profit section: it can never get another task. Nothing was saved.',
         'required_job' => '%s always keep this. Nothing was saved.',
         'no_holders' => 'At least one job must be able to do this. Nothing was saved.',
         'bad_role' => 'Choose jobs from the list. Nothing was saved.',
@@ -11064,6 +11115,12 @@ final class Words
      */
     /** The Profit screens (0074; docs/decisions.md PR23-PR28). */
     public const PROFIT = [
+        // CW-1198 (0088, OV8, OV9): the Dashboard's line that names what is shown, its shop switch, and the shared pages' line
+        'dash_to' => 'to',
+        'dash_ex_vat' => 'amounts without VAT',
+        'dash_shop' => 'Shop shown',
+        'shared_bills' => 'These are all shops\' bills: a carrier\'s account serves several shops.',
+        'shared_fees' => 'These are all shops\' card accounts: an account serves several shops.',
         // 0079 (docs/decisions.md EX15): Profit > Real profit, the drawing ProfitMonth's lines
         'real_sales' => 'Sales (less refunds)',
         'real_cost' => '− What the goods cost us',
@@ -11521,6 +11578,9 @@ final class Words
         'deleted_by' => 'Deleted by %s on %s: %s',
         'file' => 'Invoice file',
         'open_file' => 'Open the file',
+        // CW-1198 (OV7): a scanned file this job does not open (papers.view: Finance and the Expenses job; or a supplier's invoice copy)
+        'file_closed' => 'A file is kept with this expense. Ask Finance to see it.',
+        'file_closed_short' => 'Kept',
         'no_file' => 'No file yet: add one with Change.',
         'added_by' => 'Added by',
         'change_title' => 'Change this expense',
@@ -15005,7 +15065,8 @@ final class Words
     {
         // The map in force (pack E: it can be changed on the screen), the code's order first so an unchanged map reads as it always did.
         $holders = Permissions::inCodeOrder($perm, Permissions::holders($perm));
-        if (count($holders) === count(Permissions::ROLES)) {
+        // Every job but the limited ones (CW-1198, OV2: Home and the settings pages are not the business owner's) still reads as before.
+        if (count($holders) === count(Permissions::ROLES) || ($holders !== [] && array_diff(Permissions::EVERYONE, $holders) === [])) {
             return 'everyone with a job';
         }
         return self::andList(array_map(static fn (string $r): string => self::of('ROLE_PLURAL', $r), $holders));

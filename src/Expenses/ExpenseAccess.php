@@ -20,6 +20,8 @@ final class ExpenseAccess
     public const JOB = 'expenses';
     public const PERM_VIEW = 'expenses.view';
     public const PERM_EDIT = 'expenses.edit';
+    /** CW-1198 (0088; docs/decisions.md OV7): the scanned files of the expenses and the deleted records (Finance and the Expenses job). */
+    public const PERM_PAPERS = 'papers.view';
 
     /**
      * Whether the caller sees the expenses (expenses.view: Finance and the Expenses job, LOCKED), re-read from their jobs now: the reads of

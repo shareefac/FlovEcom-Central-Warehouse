@@ -36,7 +36,7 @@ final class AuthController
     public function loginForm(Context $ctx): HtmlResponse
     {
         $why = $ctx->req->param('why');
-        return $this->form($ctx, '', null, 200, $why === 'signed_out' || $why === 'lost' ? $why : null, self::safeBack($ctx->req->param('back')));
+        return $this->form($ctx, '', null, 200, in_array($why, ['signed_out', 'lost', 'password_changed'], true) ? $why : null, self::safeBack($ctx->req->param('back')));
     }
 
     /** GET /ui/logout signed out (signed in, the kernel sends the person Home): the sign-in page (F043). Nobody is signed out by a GET. */
@@ -91,12 +91,17 @@ final class AuthController
             return HtmlResponse::redirect('/ui/new-code')->withCookie(Kernel::SETUP_COOKIE, $result['token'], $req->secure, Enrolment::NEXT_MINUTES * 60);
         }
         if ($result['status'] === 'ok' && $result['token'] !== null) {
-            // Back to the page that was asked for (behaviour item 1); a forced password change comes first.
-            return self::withSession(HtmlResponse::redirect($result['must_change'] ? '/ui/password' : ($back ?? '/ui/')), $ctx, $result['token'])
-                ->withoutCookie(Kernel::PRE_COOKIE, $req->secure);
+            // Back to the page that was asked for (behaviour item 1); a forced password change comes first. A new sign-in never keeps a shop
+            // picked before (CW-1198, OV8: the shop choice belongs to the session that made it).
+            return \CW\Ui\StoreChoice::clear(self::withSession(HtmlResponse::redirect($result['must_change'] ? '/ui/password' : ($back ?? '/ui/')), $ctx,
+                $result['token'])->withoutCookie(Kernel::PRE_COOKIE, $req->secure), $req->secure);
         }
         if ($result['status'] === 'locked') {
             return $this->form($ctx, $email, Words::SIGN_IN['locked'], 429, null, $back)->withHeader('Retry-After', (string) LoginLimiter::WINDOW_SECONDS);
+        }
+        if ($result['status'] === 'code_needed') {
+            // 2-step is switched off for everyone, but this account always needs the code (CW-1198, OV4): the form again WITH the code box.
+            return $this->form($ctx, $email, null, 401, null, $back, true);
         }
         return $this->form($ctx, $email, Words::SIGN_IN[$ctx->codeOffUntil() === null ? 'failed' : 'failed_no_code'], 401, null, $back);
     }
@@ -112,7 +117,7 @@ final class AuthController
         } catch (\Throwable $e) {
             $ctx->log('sign-out: the presence rows of the session were left (' . get_class($e) . ': ' . $e->getMessage() . ')');
         }
-        return HtmlResponse::redirect('/ui/login')->withoutCookie(Kernel::SESSION_COOKIE, $ctx->req->secure);
+        return \CW\Ui\StoreChoice::clear(HtmlResponse::redirect('/ui/login')->withoutCookie(Kernel::SESSION_COOKIE, $ctx->req->secure), $ctx->req->secure);
     }
 
     public function passwordForm(Context $ctx): HtmlResponse
@@ -146,6 +151,11 @@ final class AuthController
             if ($outcome['status'] === 'ok' && $outcome['token'] !== null) {
                 // Every session of the person ended, this one too: this browser continues on a new one.
                 return self::withSession(HtmlResponse::redirect('/ui/?notice=password_changed'), $ctx, $outcome['token']);
+            }
+            if ($outcome['status'] === 'ok') {
+                // A limited job's holder (CW-1198, OV4): every session ended and none was made: the sign-in page, with the new password and a code.
+                return \CW\Ui\StoreChoice::clear(HtmlResponse::redirect('/ui/login?why=password_changed')
+                    ->withoutCookie(Kernel::SESSION_COOKIE, $req->secure), $req->secure);
             }
             if ($outcome['status'] === 'locked') {
                 return $ctx->page('password', ['error' => Words::SIGN_IN['locked']], 429,
@@ -286,14 +296,15 @@ final class AuthController
      */
     private static function withSession(HtmlResponse $res, Context $ctx, string $token): HtmlResponse
     {
-        return $res->withCookie(Kernel::SESSION_COOKIE, $token, $ctx->req->secure, $ctx->sessions()->limits()['absolute']);
+        // A limited job's holder: the job's own absolute limit (CW-1198, OV6: the stricter one), read from the new session's person.
+        return $res->withCookie(Kernel::SESSION_COOKIE, $token, $ctx->req->secure, $ctx->sessions()->cookieSeconds($token));
     }
 
     /**
      * The sign-in page. $why: 'signed_out' (a session ended: say why) or 'lost' (a form sent while signed out was not saved);
      * $back: the safe page to return to after the sign-in (a hidden field of the form).
      */
-    private function form(Context $ctx, string $email, ?string $error, int $status, ?string $why = null, ?string $back = null): HtmlResponse
+    private function form(Context $ctx, string $email, ?string $error, int $status, ?string $why = null, ?string $back = null, bool $codeNeeded = false): HtmlResponse
     {
         $req = $ctx->req;
         $pre = $ctx->pre;
@@ -302,8 +313,10 @@ final class AuthController
         $email = mb_strcut($email, 0, 191, 'UTF-8');
         $res = $ctx->page('login', ['error' => $error, 'email' => $email, 'csrf' => $ctx->csrf->forPre($pre), 'signedOut' => $why === 'signed_out',
             'lost' => $why === 'lost', 'back' => $back, 'expired' => $error === Words::SIGN_IN['expired'],
-            // 2-step switched off for a while (TF4): no code field, and one line that says until when.
-            'codeOffUntil' => $ctx->codeOffUntil()],
+            // CW-1198 (OV4): after a limited job's password change, and when such an account was asked for its code while it is switched off
+            'passwordChanged' => $why === 'password_changed', 'codeNeeded' => $codeNeeded,
+            // 2-step switched off for a while (TF4): no code field, and one line that says until when (the code field back for codeNeeded).
+            'codeOffUntil' => $codeNeeded ? null : $ctx->codeOffUntil()],
             $status, ['title' => Words::title('login')]);
         return $fresh ? $res->withCookie(Kernel::PRE_COOKIE, $pre, $req->secure, 3600) : $res;
     }

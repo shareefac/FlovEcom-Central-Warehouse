@@ -227,6 +227,37 @@ final class Invariants
         // Global Payments' card fees (0084, docs/decisions.md GPF14): each counted row of a paid card order on its day, the days holding exactly the
         // rows, each spread invoice to the penny, nothing waiting long, no card order without its fee (GP1-GP5).
         array_push($v, ...Profit\GpInvariants::check($db));
+        // CW-1198 (0088, docs/decisions.md OV3, OV8): the business owner's job is held alone, and a person's shop shown first is a shop.
+        array_push($v, ...self::ownerView($db));
+        return $v;
+    }
+
+    /**
+     * OV1: no person holds a limited job (Auth\Permissions::LIMITED) together with another live job (never written by CW: a restore or SQL; such
+     * a set opens nothing). OV2: every staff_user.default_channel_id is one of the Profit pages' shops (the three). A schema before 0088 (no
+     * column) checks OV1 only.
+     *
+     * @return list<string>
+     */
+    private static function ownerView(Db $db): array
+    {
+        $v = [];
+        $limited = Auth\Permissions::LIMITED;
+        $in = implode(', ', array_fill(0, count($limited), '?'));
+        foreach ($db->all('SELECT r.staff_user_id, GROUP_CONCAT(CAST(r.role AS CHAR) ORDER BY r.role) AS roles FROM staff_role r WHERE r.revoked_at IS NULL '
+            . "AND r.staff_user_id IN (SELECT staff_user_id FROM staff_role WHERE revoked_at IS NULL AND role IN ({$in})) "
+            . 'GROUP BY r.staff_user_id HAVING COUNT(*) > 1 LIMIT ' . self::MAX_PER_CHECK, $limited) as $r) {
+            $v[] = "staff {$r['staff_user_id']} holds a limited job with other jobs ({$r['roles']}): none of them opens anything until the set is put right";
+        }
+        $hasColumn = $db->value("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'staff_user' AND COLUMN_NAME = 'default_channel_id'") !== null;
+        if ($hasColumn) {
+            $shops = array_map(static fn (array $s): int => (int) $s['id'], (new Expenses\ExpenseViews($db))->shops());
+            foreach ($db->all('SELECT id, default_channel_id FROM staff_user WHERE default_channel_id IS NOT NULL ORDER BY id LIMIT 1000') as $r) {
+                if (!in_array((int) $r['default_channel_id'], $shops, true)) {
+                    $v[] = "staff {$r['id']}: the shop shown first ({$r['default_channel_id']}) is not one of the shops";
+                }
+            }
+        }
         return $v;
     }
 

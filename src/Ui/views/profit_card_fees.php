@@ -9,6 +9,9 @@ $t = $typed;
 $today = \CW\Profit\ProfitViews::today();
 ?>
 <?= $head(\CW\Ui\Words::MENU['profit_card_fees'], intro: 'profit_card_fees') ?>
+<?php if (($sharedLine ?? false) === true): ?>
+<p class="note shared-page" role="status"><?= $word('PROFIT', 'shared_fees') ?></p>
+<?php endif; ?>
 <?php if ($notice !== null): ?>
 <p class="notice" role="status"><?= $e($notice) ?></p>
 <?php endif; ?>

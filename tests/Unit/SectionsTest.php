@@ -45,6 +45,9 @@ final class SectionsTest extends TestCase
             'a divider above Items and above Reports');
         self::assertSame(['home', 'receive', 'count', 'approvals'], array_keys(Sections::PHONE));
         self::assertSame(['Home', 'Receive', 'Count', 'Approvals', 'More'], array_values(Words::NAV), 'Phone.dc.html');
+        // CW-1198 (OV9): the bar of a person with no Home (the business owner's job)
+        self::assertSame(['dashboard', 'real', 'products'], array_keys(Sections::PHONE_NO_HOME));
+        self::assertSame(['Dashboard', 'Real profit', 'Products'], array_values(Words::NAV_NO_HOME));
         foreach (Sections::PHONE as $key => [$s, $t]) {
             self::assertArrayHasKey($s, Sections::MAP, $key);
             self::assertTrue($t === null || isset(Sections::MAP[$s]['tabs'][$t]), $key);

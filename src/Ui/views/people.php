@@ -75,6 +75,17 @@ $groupsShown = [['key' => 'active', 'tone' => 'done', 'rows' => array_values(arr
       </fieldset>
 <?php endforeach; ?>
     </div>
+<?php if (($defaultShop ?? null) !== null): ?>
+    <label><?= $word('STAFF', 'default_shop') ?>
+      <span class="hint"><?= $word('STAFF', 'default_shop_help') ?></span>
+      <select name="default_shop"<?php if ($errorCode === 'bad_shop'): ?> aria-invalid="true"<?php endif; ?>>
+        <option value=""><?= $word('STAFF', 'default_shop_none') ?></option>
+<?php foreach ($defaultShop['shops'] as $ds): ?>
+        <option value="<?= $e((string) $ds['id']) ?>"<?php if (($typed['default_shop'] ?? '') === (string) $ds['id']): ?> selected<?php endif; ?>><?= $e($ds['name']) ?></option>
+<?php endforeach; ?>
+      </select>
+    </label>
+<?php endif; ?>
     <button type="submit" class="btn primary"><?= $word('STAFF', 'add_button') ?></button>
   </form>
 </details>

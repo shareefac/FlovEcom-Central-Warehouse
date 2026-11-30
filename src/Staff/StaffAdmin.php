@@ -106,6 +106,7 @@ final class StaffAdmin
         $enc = $box->encrypt($secret);
 
         $id = $this->db->transaction(function (Db $db) use ($caller, $email, $roles, $display, $username, $hash, $enc): int {
+            self::limitedSwitch($db, $roles); // first: the switch's row before any account's (OV5)
             $this->authorise($db, $caller, null);
             self::refusePlaceholder($caller, $email, 'given a role');
             if ($db->value('SELECT id FROM staff_user WHERE email = ? OR username = ?', [$email, $username]) !== null) {
@@ -143,6 +144,7 @@ final class StaffAdmin
     public function setRoles(Caller $caller, int $staffUserId, array $roles, ?array $rolesSeen, bool $keepAManager = false): array
     {
         return $this->db->transaction(function (Db $db) use ($caller, $staffUserId, $roles, $rolesSeen, $keepAManager): array {
+            self::limitedSwitch($db, $roles); // first: the switch's row before any account's (OV5)
             $u = $this->authorise($db, $caller, $staffUserId);
             $live = $db->all('SELECT id, CAST(role AS CHAR) AS role FROM staff_role WHERE staff_user_id = ? AND revoked_at IS NULL', [$staffUserId]);
             $before = array_map(static fn (array $r): string => (string) $r['role'], $live);
@@ -180,8 +182,11 @@ final class StaffAdmin
             foreach ($added as $role) {
                 $db->exec('INSERT INTO staff_role (staff_user_id, role, granted_by) VALUES (?, ?, ?)', [$staffUserId, $role, $caller->staffUserId]);
             }
+            // Entering or leaving the business owner's job ends every session of the person, in this transaction (OV4).
+            $ended = self::endSessionsOnLimitedChange($db, $this->sessions(), $staffUserId, $before, $after);
             Audit::write($db, $caller, 'staff.roles', 'staff_user', (string) $staffUserId, null,
-                ['email' => $u['email'], 'before' => $before, 'after' => $after, 'added' => $added, 'removed' => $removed]);
+                ['email' => $u['email'], 'before' => $before, 'after' => $after, 'added' => $added, 'removed' => $removed]
+                + (Permissions::hasLimited($before) !== Permissions::hasLimited($after) ? ['sessions_ended' => $ended] : []));
             return ['before' => $before, 'after' => $after, 'added' => $added, 'removed' => $removed, 'result' => 'changed'];
         });
     }
@@ -308,7 +313,7 @@ final class StaffAdmin
      * @param list<string> $roles
      * @return array{id: int, email: string, roles: list<string>, request: ?int, otpauth: string, secret: string, setup_code: string, setup_until: string}
      */
-    public function enrol(Caller $caller, string $email, array $roles, SecretBox $box, ?string $name): array
+    public function enrol(Caller $caller, string $email, array $roles, SecretBox $box, ?string $name, ?int $defaultShop = null): array
     {
         $email = strtolower(trim($email));
         if (filter_var($email, FILTER_VALIDATE_EMAIL) === false || strlen($email) > 191) {
@@ -323,8 +328,12 @@ final class StaffAdmin
         $secret = Totp::newSecret();
         $enc = $box->encrypt($secret);
         $code = SetupCode::new();
-        $done = $this->db->transaction(function (Db $db) use ($caller, $email, $roles, $name, $hash, $enc, $code): array {
+        $done = $this->db->transaction(function (Db $db) use ($caller, $email, $roles, $name, $hash, $enc, $code, $defaultShop): array {
+            self::limitedSwitch($db, $roles); // first: the switch's row before any account's (OV5)
             $this->authorise($db, $caller, null);
+            if ($defaultShop !== null && !in_array($defaultShop, self::shopIds($db), true)) {
+                throw new CwException('bad_shop', 'the shop shown first must be one of the shops', 400, ['field' => 'default_shop']);
+            }
             self::refusePlaceholder($caller, $email, 'given a role');
             if ($db->value('SELECT id FROM staff_user WHERE email = ? OR username = ?', [$email, mb_substr($email, 0, 64)]) !== null) {
                 throw new CwException('staff_exists', "a staff user {$email} already exists", 409, ['field' => 'email']);
@@ -341,6 +350,11 @@ final class StaffAdmin
             }
             $until = (string) $db->value('SELECT setup_until FROM staff_user WHERE id = ?', [$id]);
             Audit::write($db, $caller, 'staff.create', 'staff_user', (string) $id, null, ['email' => $email, 'roles' => $now, 'via' => 'screen', 'setup_until' => $until]);
+            if ($defaultShop !== null) {
+                // CW-1198 (OV8): the shop the person's Profit pages open on, set with the account
+                $db->exec('UPDATE staff_user SET default_channel_id = ? WHERE id = ?', [$defaultShop, $id]);
+                Audit::write($db, $caller, 'staff.default_shop', 'staff_user', (string) $id, null, ['email' => $email, 'before' => null, 'after' => $defaultShop]);
+            }
             $request = $now === $roles ? null : RoleRequests::open($db, $caller, $id, $email, $now, $roles);
             return ['id' => $id, 'roles' => $now, 'request' => $request, 'setup_until' => $until];
         });
@@ -532,6 +546,81 @@ final class StaffAdmin
             }
             return $ended;
         });
+    }
+
+    /**
+     * CW-1198 (0088; docs/decisions.md OV3-OV5): a job set that holds a limited job (Permissions::LIMITED) is given only while the switch
+     * staff.owner_view is `on`, read FOR SHARE as the FIRST read of the change's transaction (before any account's row lock: the order of a
+     * settings change, its row then the people, so the two never wait for each other): a change of the switch waits for a grant in flight,
+     * and the next grant sees it (the undo sets it off first). 409 owner_view_off otherwise. Nothing is read for any other set.
+     *
+     * @param array<mixed> $roles the set asked for
+     */
+    public static function limitedSwitch(Db $db, array $roles): void
+    {
+        if (array_intersect(array_filter($roles, 'is_string'), Permissions::LIMITED) === []) {
+            return;
+        }
+        if (!\CW\Auth\RoleMap::switchOn($db, true)) {
+            throw new CwException('owner_view_off', 'the business owner\'s job is switched off (setting staff.owner_view): it cannot be given now', 409);
+        }
+    }
+
+    /**
+     * Entering OR leaving a limited job ends every session of the person, in the job change's own transaction (OV4; the Codex review of the
+     * plan, H2 and round 2, M1): nothing made under other jobs carries over, and a session of the job that had passed its own limits never comes
+     * alive again under the longer global ones. Returns how many live sessions ended (0 when the change neither enters nor leaves one).
+     *
+     * @param list<string> $before
+     * @param list<string> $after
+     */
+    public static function endSessionsOnLimitedChange(Db $db, Sessions $sessions, int $staffUserId, array $before, array $after): int
+    {
+        if (Permissions::hasLimited($before) === Permissions::hasLimited($after)) {
+            return 0;
+        }
+        return $sessions->revokeAll($staffUserId);
+    }
+
+    /**
+     * The shop a person's Profit pages and Dashboard open on (CW-1198, 0088; docs/decisions.md OV8): one of the shops (channel) or none (null).
+     * The People page's form (staff.manage, re-read here under the locks as every change of a person: authorise()), never on one's own account;
+     * $seen: the value the form showed ('' none), 409 changed_meanwhile when it is not the stored one (a stale form never overwrites someone
+     * else's change); nothing changed: result `unchanged`, no audit; else audit `staff.default_shop` {before, after}.
+     *
+     * @return array{before: ?int, after: ?int, result: string}
+     */
+    public function setDefaultShop(Caller $caller, int $staffUserId, ?int $channelId, ?string $seen): array
+    {
+        return $this->db->transaction(function (Db $db) use ($caller, $staffUserId, $channelId, $seen): array {
+            $u = $this->authorise($db, $caller, $staffUserId);
+            $now = $db->value('SELECT default_channel_id FROM staff_user WHERE id = ?', [$staffUserId]);
+            $before = $now === null ? null : (int) $now;
+            if ($seen !== null && $seen !== ($before === null ? '' : (string) $before)) {
+                throw new CwException('changed_meanwhile', 'the shop shown first was changed by someone else since the page was shown; reload it', 409,
+                    ['current' => $before]);
+            }
+            if ($channelId !== null && !in_array($channelId, self::shopIds($db), true)) {
+                throw new CwException('bad_shop', 'the shop shown first must be one of the shops', 400, ['field' => 'default_shop']);
+            }
+            if ($before === $channelId) {
+                return ['before' => $before, 'after' => $channelId, 'result' => 'unchanged'];
+            }
+            $db->exec('UPDATE staff_user SET default_channel_id = ? WHERE id = ?', [$channelId, $staffUserId]);
+            Audit::write($db, $caller, 'staff.default_shop', 'staff_user', (string) $staffUserId, null,
+                ['email' => $u['email'], 'before' => $before, 'after' => $channelId]);
+            return ['before' => $before, 'after' => $channelId, 'result' => 'changed'];
+        });
+    }
+
+    /**
+     * The shops a person's Profit pages may open on: the shops of the Profit pages (Expenses\ExpenseViews::shops, the three), by id.
+     *
+     * @return list<int>
+     */
+    public static function shopIds(Db $db): array
+    {
+        return array_map(static fn (array $s): int => (int) $s['id'], (new \CW\Expenses\ExpenseViews($db))->shops());
     }
 
     /**

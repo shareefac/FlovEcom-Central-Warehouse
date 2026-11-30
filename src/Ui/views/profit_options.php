@@ -31,12 +31,15 @@ $hidden = $hidden ?? [];
 <?php endif; ?>
   <div class="rp-opt"><label for="pf-store"><?= $word('PROFIT', 'store') ?></label>
     <select id="pf-store" name="store">
-      <option value=""><?= $word('PROFIT', 'all_stores') ?></option>
+      <option value="<?= $e($shopAll ?? '') ?>"><?= $word('PROFIT', 'all_stores') ?></option>
 <?php foreach ($stores as $s): ?>
       <option value="<?= $e($s['id']) ?>"<?php if ($storeId === $s['id']): ?> selected<?php endif; ?>><?= $e($s['name']) ?></option>
 <?php endforeach; ?>
     </select>
   </div>
+<?php if (($shopPick ?? null) !== null): ?>
+  <input type="hidden" name="pick" value="<?= $e($shopPick) ?>">
+<?php endif; ?>
   <button type="submit" class="btn primary"><?= $word('PROFIT', 'run') ?></button>
 </form>
 <?php if (($warn ?? null) !== null): ?>

@@ -23086,3 +23086,57 @@ its key too (a tracking number corrected after the match); the ended list leaves
 note's real figures on the orders are read from the orders paid on its days (profit_day's rule, whatever the lines' own dates). The cache is
 published in ONE statement on the connection that took the lock, each row's id NULL unless that connection holds the lock as it is written (no
 reconnection between a check and the write). The static guard scans each explicit transaction (beginTransaction .. commit) as its own scope.
+
+## The business owner's view-only sign-in and the Profit Dashboard (CW-1198, branch `salman-dash`, 30 Nov 2026; OV1-OV9; migration 0088)
+
+Design: `cw_work/cw1198_salman_dashboard/PLAN.md` v3 (two Codex rounds of the plan; the owner, 30 Nov 2026: "your design seems fine. start build";
+his answers Q1-Q5: the whole Profit section, view only, table downloads yes, scanned files and deleted records no; a picked shop kept for 30
+minutes of use; the job to Salman only, Shareef and Fazil see the Dashboard through Finance; on a phone signed out after a day unused, a week at
+most; one go-live, built and reviewed in two stages). Stage A (the sign-in and the access) is OV1-OV9; stage B adds the Dashboard's figures.
+
+**OV1. A new job `owner_view`, "Business owner (view only)"**, the 19th value at the END of `Permissions::ROLES` and of the `staff_role` ENUM
+(every stored grant keeps its number). Group "Review and finance"; look only (`LOOK_ONLY`).
+**OV2. Exactly three permissions, capped on the grant AND on the read** (`Permissions::OWNER_VIEW_TASKS`: profit.view, expenses.view,
+delivery.view). It is the first job WITHOUT catalogue.view and reference.view: both are held by `EVERYONE` (every job but the limited ones),
+so Home, the items, the stock and the settings pages are refused by the routes and absent from the menu. `sanitise()` drops the job from any
+other permission whatever a stored row says; `problems()` refuses it on the Roles page (`owner_view_job`, a ".view" one too) and refuses a
+permission whose holders would be only limited jobs (`no_holders`). profit.view's stored row on production names Finance only: the job is added
+on the read (`REQUIRED['profit.view']`, as the People manager on staff.view), so no permission row is written by the migration or the kit.
+**OV3. Held alone.** `checkRoleSet()` refuses it with any other job (422 `role_conflict`, detail `limited`) on every path that writes jobs
+(the People page, `bin/grant_role.php`, `bin/reset_staff.php --roles`: all through `StaffAdmin`). A set that holds it with another job anyway
+(a restore, SQL) opens NOTHING (`effective()` returns no job): neither the Profit pages nor the other job's; the person's page says so and
+`bin/invariants.php` reports it.
+**OV4. The 6-digit code always, with its proof on every request.** `Login::attempt` never takes the way without the code for a holder of a
+limited job: looked at first, and again inside `withoutCode()` under the account's row lock (a job given between the two). The form shows the
+code box again with one line (`code_needed`). New column `staff_session.code_at`: set by `Sessions::create()` only (called after a checked code
+or the set-up's confirm); `createBefore()` leaves it NULL. `Sessions::resolve()` gives a holder of a limited job a session only with code_at set
+and within the job's limits, else revokes it on the spot, however the job reached the account. Entering AND leaving the job end every session of
+the person in the job change's own transaction (`StaffAdmin::setRoles`, `RoleRequests::decide`). His password change ends every session and
+makes none: the sign-in page follows, "Your password is changed. Sign in with the new password and a code."
+**OV5. One switch for the whole job:** setting `staff.owner_view` (off / on; seeded off; history). While not `on` (missing or unreadable too)
+the job holds nothing (`RoleMap::load` reads it on every request; `Permissions::useLimited`) and cannot be given: every grant reads it FOR SHARE
+as the first read of its transaction (`StaffAdmin::limitedSwitch`), so a change of the switch waits for a grant in flight and the next grant
+sees it (409 `owner_view_off`). The People form offers the job only while it is on. It is the quick stop and the hold the undo works under.
+**OV6. Its own session limits:** `session.owner_idle_minutes` (1,440) and `session.owner_absolute_hours` (168), the stricter of these and the
+global ones, read in the same statement as the global ones (`Sessions::limits`), enforced in `resolve()` and in the session cookie's lifetime
+(`Sessions::cookieSeconds`). A person without the job keeps the global limits.
+**OV7. Scans and deleted records: `papers.view`** (LOCKED, look only; Finance and the Expenses job, so nothing changes for staff 1 and 2). It
+guards an expense's file (its own address and the general file address); without it the "Show deleted" tick is not drawn, `deleted=1` is
+ignored and a deleted expense's, regular cost's or card invoice's page is 404. A file link is drawn only when the file would open (papers.view,
+and invoices.view for a file that is also a supplier's invoice copy); the link to Settings > Expense types only with reference.view; item-card
+links only with catalogue.view.
+**OV8. The shop shown first** (`staff_user.default_channel_id`, NULL for everyone today; set on the People page by a People manager, never on
+one's own account, a stale form refused, audited `staff.default_shop`) and ONE rule for every Profit page with a shop filter (`Ui\StoreChoice`):
+a shop or `all` in the address shows that for the page only; only the shop switch keeps a choice, with a `pick` token of the CURRENT session
+(HMAC over "cw_pick|session|choice"; the options form's select carries the session's form token, choice "*"), answered 303 to the same address
+without it; the kept choice is the cookie `cw_shop` = "<shop or all>.<end>.<mac>" bound to the session, moved on by each Profit page view
+(`profit.shop_choice_minutes`, 30; 0 = never kept), ended by the server's clock, cleared by sign-out and every sign-in, ignored when tampered;
+the sign-in's return address drops `pick`. A person with no shop shown first never has the cookie read or written and sees "All shops" as the
+empty value, as before. Regular costs applies the shop on an ordinary visit and has a shop filter for a person with a shop shown first; Delivery
+bills and Card fees (shared by the shops) say so to that person.
+**OV9. The menu and Home.** The Dashboard (`/ui/profit/dashboard`, profit.view) is the Profit section's first entry for everyone who has the
+section. Both Home addresses send a person with no Home (no catalogue.view) to the first page of their menu as the handler's FIRST statement,
+before any read of the warehouse page; a person with no page at all gets "nothing here for you". A person with one section has it always open;
+the phone bar of a person with no Home is Dashboard, Real profit, Products, More; the refusal page offers the Dashboard. A holder of a limited job
+reaches only the open-to-all routes listed in `Kernel::LIMITED_ANY` (Home, his password and sign-out, Delivery not billed yet); every other
+open-to-all route answers 403 before its handler. The test `OwnerViewRoutesTest` holds its own hand-written list of every route he may reach.

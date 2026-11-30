@@ -345,6 +345,8 @@ final class DeliveryBillsController
         $stores = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'name' => (string) $r['name']], $ctx->db->all('SELECT id, name FROM channel ORDER BY id'));
         $accounts = (new RoyalMailViews($ctx->db))->accounts();
         return $ctx->page('profit_delivery', [
+            // CW-1198 (OV8): a person with a shop shown first is told these are all shops' bills (no shop filter here)
+            'sharedLine' => $ctx->storeChoice()->hasDefault(),
             'bills' => $bills,
             'canUpload' => $ctx->me()->can(self::PERM_UPLOAD),
             'carriers' => self::UPLOAD_CARRIERS,

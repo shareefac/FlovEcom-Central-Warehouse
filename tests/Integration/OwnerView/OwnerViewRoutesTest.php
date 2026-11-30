@@ -95,6 +95,7 @@ final class OwnerViewRoutesTest extends OwnerViewTestCase
         self::assertSame([], $opened, "{$variant}: every route not listed by hand is refused (403)");
         // (4) content, not counts: only the sessions, the sign-in attempts and the audit log may move
         self::assertSame($before, self::checksums(), "{$variant}: no business table's content changed");
-        self::assertSame(1, self::liveSessions($owner['id']), "{$variant}: still signed in (no request ended the session)");
+        self::assertSame(0, (int) self::$db->value('SELECT revoked FROM staff_session WHERE id = ?', [hash('sha256', (string) $web->cookies['cw_session'])]),
+            "{$variant}: still signed in (no request ended the session)");
     }
 }

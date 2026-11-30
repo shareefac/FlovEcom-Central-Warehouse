@@ -38,17 +38,25 @@ final class RegularCostsController
         [$from, $to] = [(string) ($ctx->req->param('from') ?? ''), (string) ($ctx->req->param('to') ?? '')];
         $range = RegularCostMath::isDay($from) && RegularCostMath::isDay($to) && $from <= $to ? [$from, $to] : null;
         [$range, $cut] = ExpensesController::capRange($ctx, $range);
-        $shop = \CW\Ui\UiRequest::id($ctx->req->param('shop'));
-        $shop = in_array($shop, array_column($views->shops(), 'id'), true) ? $shop : null;
+        // The shop through the one rule of the Profit pages (CW-1198, OV8): as before for a person with no shop shown first; for a person with
+        // one, the shop applies on an ordinary visit too (the Codex review of the plan, M4: it was dropped without dates) and the page has its
+        // own shop filter.
+        $sc = $ctx->storeChoice();
+        $shops = $views->shops();
+        [$shop, $switched] = $sc->resolve(array_map('intval', array_column($shops, 'id')), 'shop');
+        if ($switched !== null) {
+            return $switched;
+        }
+        $listShop = $range !== null || $sc->hasDefault() ? $shop : null;
         // The lines and their shares from ONE moment of the database (the Codex check r2, H5).
-        [$list, $shares] = \CW\Profit\ProfitDays::snapshot($ctx->db, static function () use ($views, $range, $shop, $today): array {
+        [$list, $shares] = \CW\Profit\ProfitDays::snapshot($ctx->db, static function () use ($views, $range, $shop, $today, $listShop): array {
             $shares = [];
             if ($range !== null) {
                 foreach ($views->regularLines($range[0], $range[1], $shop) as $l) {
                     $shares[$l['id']] = $l['share'];
                 }
             }
-            return [$views->regularList($today, $range === null ? null : $shop), $shares];
+            return [$views->regularList($today, $listShop), $shares];
         });
         return $ctx->page('profit_regular', [
             'groups' => $list['groups'],
@@ -58,6 +66,9 @@ final class RegularCostsController
             'range' => $range,
             'shares' => $shares,
             'shopName' => $shop === null ? null : (string) $ctx->db->value('SELECT name FROM channel WHERE id = ?', [$shop]),
+            // CW-1198 (OV8): the shop filter, and "every line" keeping the shop, only for a person with a shop shown first (else as before)
+            'shopFilter' => $sc->hasDefault() ? ['shops' => $shops, 'shopId' => $shop] : null,
+            'allLinesHref' => $sc->hasDefault() ? Html::url(self::PATH, ['shop' => $sc->param($shop)]) : self::PATH,
             'cut' => $cut,
             'vatPct' => ExpensesController::vatPct($ctx),
             'howCounts' => self::howCounts($ctx),
@@ -215,7 +226,8 @@ final class RegularCostsController
     private function one(Context $ctx, int $id, int $status, ?CwException $error, ?array $typed, ?string $notice, ?int $seen = null): HtmlResponse
     {
         $r = (new ExpenseViews($ctx->db, $ctx->caller()))->regular($id);
-        if ($r === null) {
+        // A deleted line's page only for papers.view (CW-1198, OV7; the owner's Q1): for anyone else it is not there.
+        if ($r === null || ($r['deleted_at'] !== null && !$ctx->me()->can(ExpensesController::PERM_PAPERS))) {
             return $ctx->error(404, 'not_found', Words::EXPENSES_ERROR['no_such_regular'], [self::PATH, Words::MENU['profit_regular']]);
         }
         $types = (new ExpenseTypes($ctx->db))->active('regular');

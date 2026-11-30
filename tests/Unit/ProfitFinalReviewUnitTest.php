@@ -195,7 +195,9 @@ final class ProfitFinalReviewUnitTest extends TestCase
             'the Roles and permissions page refuses to give Finance a task that changes something (a-M7)');
         self::assertNotContains('finance', Permissions::sanitise('doc.TRF.post', ['finance', 'stock_controller']),
             'a stored grant of it is dropped when it is read');
-        self::assertSame([], Permissions::problems('profit.view', ['finance']));
+        // CW-1198 (OV2): the business owner's job keeps profit.view (REQUIRED); Finance and it is a set the page saves
+        self::assertSame([], Permissions::problems('profit.view', ['finance', 'owner_view']));
+        self::assertSame(['required'], Permissions::problems('profit.view', ['finance']));
     }
 
     /** The Codex check of c48683e. */

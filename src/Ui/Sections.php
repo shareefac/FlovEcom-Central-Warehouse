@@ -223,6 +223,8 @@ final class Sections
         ]],
         // ---- Profit step 1 (0074; docs/decisions.md PR23): what each order sold for, cost to buy and the margin. Read only, the Finance job.
         'profit' => ['tabs' => [
+            // CW-1198 (0088; docs/decisions.md OV9): the Dashboard, the section's first entry (Finance, and the business owner's first page).
+            'profit_dashboard' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/dashboard', 'match' => ['/ui/profit/dashboard*']]]],
             'profit_summary' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit', 'match' => ['/ui/profit']]]],
             // CW-1150 (0079; docs/decisions.md EX15): the real profit per shop (the drawing ProfitMonth), Finance's.
             // CW-1197 (0087; DE12): Delivery not billed yet, the Real profit line's drill-down, under the same entry (no menu item of its own)
@@ -283,11 +285,22 @@ final class Sections
         'approvals' => ['approvals', null],
     ];
 
+    /**
+     * The phone's bottom bar of a person with no Home (CW-1198, OV9: the business owner's job): the Dashboard, Real profit, Products (Profit by
+     * product), then More (the whole sidebar). Each only for the people who may open it.
+     */
+    public const PHONE_NO_HOME = [
+        'dashboard' => ['profit', 'profit_dashboard'],
+        'real' => ['profit', 'profit_real'],
+        'products' => ['profit', 'profit_breakdown'],
+    ];
+
     /** The sprite's icon of each section (its chip in the sidebar) and of each phone bar entry (ico-<name>: no underscore). */
     public const ICON = [
         'home' => 'sec-home', 'approvals' => 'sec-approvals', 'items' => 'sec-items', 'inventory' => 'sec-inventory', 'purchases' => 'sec-purchases',
         'sales' => 'sec-sales', 'listings' => 'sec-listings', 'reports' => 'sec-reports', 'profit' => 'sec-profit', 'settings' => 'sec-settings',
         'receive' => 'receive', 'count' => 'count', 'more' => 'dots',
+        'dashboard' => 'sec-profit', 'real' => 'sec-profit', 'products' => 'sec-items',
     ];
 
     /** The sections whose list pages keep their figure tiles (the owner's rule of 30 Oct 2026: figures only on Home and the reports). */
@@ -461,9 +474,11 @@ final class Sections
             $words = count($counted) === 1 ? $counted[0]['countWords'] : Words::BADGE['section'];
             $mainInMap = count(array_filter(self::MAP[$s]['tabs'], static fn (array $t): bool => ($t['more'] ?? false) !== true));
             $current = $inSection($s);
+            // A person with ONE section (the business owner's job: Profit only, CW-1198 OV9) always has it open, on every page.
+            $open = ($current || count($tabsOf) === 1) && $mainInMap > 1;
             $nav[] = ['key' => $s, 'label' => Words::SECTION[$s], 'icon' => self::ICON[$s], 'href' => $first['href'], 'query' => $first['query'],
                 'count' => $count, 'countWords' => $words, 'gap' => (self::MAP[$s]['gap'] ?? false) === true, 'current' => $current,
-                'open' => $current && $mainInMap > 1, 'subs' => $current && $mainInMap > 1 ? array_map(static fn (array $t): array => array_diff_key($t, ['help' => 1]), $main) : []];
+                'open' => $open, 'subs' => $open ? array_map(static fn (array $t): array => array_diff_key($t, ['help' => 1]), $main) : []];
         }
 
         $pagebar = null;
@@ -508,16 +523,18 @@ final class Sections
             }
         }
 
-        // The phone's bar: Home, the PHONE entries the person has, then More (the whole sidebar).
+        // The phone's bar: Home, the PHONE entries the person has, then More (the whole sidebar); for a person with no Home but a Dashboard
+        // (CW-1198, OV9) the PHONE_NO_HOME entries instead.
         $phone = [];
-        if (isset($tabsOf['home'])) {
+        $bar = isset($tabsOf['home']) ? self::PHONE : (isset($tabsOf['profit']['profit_dashboard']) ? self::PHONE_NO_HOME : null);
+        if ($bar !== null) {
             $sections = array_column($nav, null, 'key');
-            foreach (self::PHONE as $key => [$s, $t]) {
+            foreach ($bar as $key => [$s, $t]) {
                 $to = $t === null ? ($sections[$s] ?? null) : ($tabsOf[$s][$t] ?? null);
                 if ($to === null) {
                     continue;
                 }
-                $phone[] = ['key' => $key, 'label' => Words::NAV[$key], 'icon' => self::ICON[$key], 'href' => $to['href'], 'query' => $to['query'],
+                $phone[] = ['key' => $key, 'label' => Words::NAV[$key] ?? Words::NAV_NO_HOME[$key], 'icon' => self::ICON[$key], 'href' => $to['href'], 'query' => $to['query'],
                     'count' => $key === 'home' ? 0 : $to['count'], 'countWords' => $to['countWords'], 'current' => $t === null ? $inSection($s) : $to['current']];
             }
             $phone[] = ['key' => 'more', 'label' => Words::NAV['more'], 'icon' => self::ICON['more'], 'href' => '#menu', 'query' => [], 'count' => 0, 'countWords' => '',

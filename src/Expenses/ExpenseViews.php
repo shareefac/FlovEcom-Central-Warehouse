@@ -221,7 +221,8 @@ final class ExpenseViews
             $groups[] = ['shop_id' => $s['id'], 'shop' => $s['name'], 'rows' => array_map(static fn (array $r): array => ['id' => (int) $r['id'],
                 'invoice_date' => (string) $r['invoice_date'], 'supplier' => (string) $r['supplier'], 'type' => (string) $r['type'], 'type_order' => (int) $r['type_order'],
                 'invoice_no' => (string) $r['invoice_no'], 'shop' => (string) $r['shop'], 'net' => (int) $r['net_pence'], 'vat' => (int) $r['vat_pence'],
-                'total' => (int) $r['total_pence'], 'has_file' => $r['file_id'] !== null, 'deleted' => $r['deleted_at'] !== null], $mine),
+                'total' => (int) $r['total_pence'], 'has_file' => $r['file_id'] !== null, 'file_id' => $r['file_id'] === null ? null : (int) $r['file_id'],
+                'deleted' => $r['deleted_at'] !== null], $mine),
                 'net' => array_sum(array_map(static fn (array $r): int => (int) $r['net_pence'], $live)),
                 'total' => array_sum(array_map(static fn (array $r): int => (int) $r['total_pence'], $live)), 'count' => count($live), 'regular' => $reg];
             // (the rows' shops are the three: an expense of another channel is never taken, EX44)

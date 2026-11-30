@@ -40,6 +40,8 @@ final class ExpensesController
     public const PATH = '/ui/profit/expenses';
     public const PERM_VIEW = ExpenseAccess::PERM_VIEW;
     public const PERM_EDIT = ExpenseAccess::PERM_EDIT;
+    /** CW-1198 (OV7): an expense's scanned file and the deleted records (papers.view: Finance and the Expenses job, not the business owner's job). */
+    public const PERM_PAPERS = ExpenseAccess::PERM_PAPERS;
     private const NOTICES = ['added', 'changed', 'unchanged', 'deleted', 'supplier_added', 'supplier_changed'];
 
     /** GET: the list of a month (?month=YYYY-MM | all, ?shop=, ?q=, ?deleted=1). */
@@ -50,11 +52,16 @@ final class ExpensesController
         $m = (string) ($ctx->req->param('month') ?? '');
         $month = $m === 'all' ? null : (ExpenseViews::isMonth($m) ? $m : substr($today, 0, 7));
         $shops = $views->shops();
-        $shop = UiRequest::id($ctx->req->param('shop'));
-        $shop = in_array($shop, array_column($shops, 'id'), true) ? $shop : null;
+        // The shop through the one rule of the Profit pages (CW-1198, OV8): as before for a person with no shop shown first.
+        [$shop, $switched] = $ctx->storeChoice()->resolve(array_map('intval', array_column($shops, 'id')), 'shop');
+        if ($switched !== null) {
+            return $switched;
+        }
         $q = trim((string) ($ctx->req->param('q') ?? ''));
         $q = mb_check_encoding($q, 'UTF-8') && mb_strlen($q) <= 64 && preg_match('/[\x00-\x1F\x7F]/', $q) !== 1 ? $q : '';
-        $deleted = $ctx->req->param('deleted') === '1';
+        // The deleted expenses only for papers.view (CW-1198, OV7; the owner's Q1): without it the tick is not drawn and deleted=1 is ignored.
+        $papers = $ctx->me()->can(self::PERM_PAPERS);
+        $deleted = $papers && $ctx->req->param('deleted') === '1';
         // Exact days (from Real profit's lines, the Codex check r1, M7): both real days, the first not after the last; else the month.
         [$from, $to] = [(string) ($ctx->req->param('from') ?? ''), (string) ($ctx->req->param('to') ?? '')];
         $range = RegularCostMath::isDay($from) && RegularCostMath::isDay($to) && $from <= $to ? [$from, $to] : null;
@@ -74,6 +81,12 @@ final class ExpensesController
             'shopId' => $shop,
             'q' => $q,
             'deleted' => $deleted,
+            // CW-1198 (OV7, OV8): the deleted tick, each row's file link (papers.view, and invoices.view for a file that is also a supplier's
+            // invoice copy), the link to Settings > Expense types (reference.view), "All shops" spelt `all` for a person with a shop shown first
+            'papers' => $papers,
+            'fileOk' => $papers ? self::openableFiles($ctx, array_values(array_filter(array_map(static fn (array $r): ?int => $r['file_id'] ?? null,
+                array_merge([], ...array_map(static fn (array $g): array => $g['rows'], $data['groups'] ?? [])))))) : [],
+            'typesLink' => $ctx->me()->can('reference.view'),
             'canEdit' => $ctx->me()->can(self::PERM_EDIT),
             'limit' => ExpenseViews::LIST_LIMIT,
             'cut' => $cut,
@@ -386,6 +399,32 @@ final class ExpensesController
         return HtmlResponse::redirect(Html::url(self::PATH . '/' . $id, ['notice' => 'deleted']));
     }
 
+    /**
+     * The stored files of $ids this person may open from the expenses' lists (CW-1198, OV7; the Codex review of the plan, L1: a link is drawn
+     * only when its file would open): every one for whoever holds invoices.view, else those that are not also a supplier's invoice copy
+     * (FilesController::isInvoiceCopy's rule, in one read).
+     *
+     * @param list<int> $ids
+     * @return array<int, true> file id => openable
+     */
+    public static function openableFiles(Context $ctx, array $ids): array
+    {
+        $ids = array_values(array_unique($ids));
+        if ($ids === []) {
+            return [];
+        }
+        $out = array_fill_keys($ids, true);
+        if ($ctx->me()->can('invoices.view')) {
+            return $out;
+        }
+        $in = implode(', ', array_fill(0, count($ids), '?'));
+        foreach ($ctx->db->all("SELECT id FROM stored_file WHERE id IN ({$in}) AND kind = 'supplier_invoice' "
+            . "UNION SELECT file_id FROM document_file WHERE file_id IN ({$in}) AND role = 'supplier_invoice'", [...$ids, ...$ids]) as $r) {
+            unset($out[(int) $r['id']]);
+        }
+        return $out;
+    }
+
     /** GET {id}/file: the invoice PDF or photo, as an attachment of its sniffed type (FilesController::download). */
     public function file(Context $ctx): HtmlResponse
     {
@@ -401,7 +440,7 @@ final class ExpensesController
         }
         // The same rules as the general file address: bytes that are also a supplier's invoice copy need invoices.view as well (the Codex check
         // r2, H8; EX24).
-        $refused = FilesController::refusal($ctx, (int) $x['file_id'], self::PERM_VIEW);
+        $refused = FilesController::refusal($ctx, (int) $x['file_id'], self::PERM_PAPERS);
         if ($refused !== null) {
             return $refused;
         }
@@ -723,7 +762,8 @@ final class ExpensesController
     {
         $views = new ExpenseViews($ctx->db, $ctx->caller());
         $x = $views->expense($id);
-        if ($x === null) {
+        // A deleted expense's page only for papers.view (CW-1198, OV7; the owner's Q1): for anyone else it is not there.
+        if ($x === null || ($x['deleted_at'] !== null && !$ctx->me()->can(self::PERM_PAPERS))) {
             return $ctx->error(404, 'not_found', Words::EXPENSES_ERROR['no_such_expense'], [self::PATH, Words::MENU['profit_expenses']]);
         }
         $types = (new ExpenseTypes($ctx->db))->active('expense');
@@ -747,6 +787,8 @@ final class ExpensesController
                 'total' => '', 'vat_way' => self::wayOf(abs((int) $x['net_pence']), abs((int) $x['vat_pence']), $bp), 'hand' => '', 'anchor' => false],
             'form' => $form,
             'canEdit' => $ctx->me()->can(self::PERM_EDIT) && $x['deleted_at'] === null,
+            // CW-1198 (OV7): the file's link only when this person may open it (papers.view, and invoices.view for a supplier's invoice copy)
+            'fileOk' => $x['file_id'] !== null && $ctx->me()->can(self::PERM_PAPERS) && self::openableFiles($ctx, [(int) $x['file_id']]) !== [],
             'error' => $error === null ? null : self::plain($error),
             'errorCode' => $error?->errorCode,
             'errorField' => is_string($error?->detail['field'] ?? null) ? $error->detail['field'] : null,

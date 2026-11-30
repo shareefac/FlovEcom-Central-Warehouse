@@ -64,7 +64,7 @@ final class PeopleManagerScreensTest extends KernelUiTestCase
         $page = $web->get('/ui/people/' . $buyer['id']);
         self::assertSame(200, $page->status, $page->describe());
         $form = $page->form('/ui/people/' . $buyer['id'] . '/roles');
-        self::assertCount(count(Permissions::ROLES), self::checkboxes($page));
+        self::assertCount(count(Permissions::EVERYONE), self::checkboxes($page)); // CW-1198 (OV5): the owner's job only while its switch is on
         foreach ([Words::ROLE['people_manager'], Words::ROLE_HELP['people_manager'], 'code: people_manager', Words::ROLE_GROUP['Admin']] as $shown) {
             self::assertStringContainsString($shown, $page->text(), $shown);
         }

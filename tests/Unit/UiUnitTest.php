@@ -492,8 +492,8 @@ final class UiUnitTest extends TestCase
         self::assertSame('company.confirm', $byPath['POST /ui/reference/company/reviews/{id}/reject']);
         self::assertSame('reference.view', $byPath['GET /ui/reference/company/sample.pdf']);
         self::assertSame('public', $byPath['GET /ui/logout'], 'the sign-out address opened from the history leads on (behaviour item 2); it signs nobody out');
-        self::assertSame(11, $people, 'GET /ui/people, GET /ui/people.csv, GET /ui/people/{id}, POST .../roles, POST .../active; since 0019 POST /ui/people '
-            . '(add a person), .../sheet, .../authenticator, .../password, .../sign-out, .../request/withdraw');
+        self::assertSame(12, $people, 'GET /ui/people, GET /ui/people.csv, GET /ui/people/{id}, POST .../roles, POST .../active; since 0019 POST /ui/people '
+            . '(add a person), .../sheet, .../authenticator, .../password, .../sign-out, .../request/withdraw; CW-1198 POST .../default-shop');
         self::assertSame(Route::PUBLIC, $byPath['GET /ui/enrol']);
         self::assertSame(Route::PUBLIC, $byPath['GET /ui/new-code']);
         self::assertSame(Route::PUBLIC, $byPath['POST /ui/new-code']);

@@ -140,6 +140,7 @@ final class GpFeesController
         $defaults = ['account' => '', 'month' => self::prev(substr($today, 0, 7)), 'merchant_no' => '', 'invoice_date' => '', 'sales' => '', 'net' => '', 'vat' => '0.00',
             'total' => '', 'note' => '', 'use_rate' => '1', 'gap_ok' => ''];
         return $ctx->page('profit_card_fees', ['accounts' => $accounts, 'canEdit' => $ctx->me()->can(self::PERM_EDIT), 'typed' => $typed + $defaults,
+            'sharedLine' => $ctx->storeChoice()->hasDefault(), // CW-1198 (OV8): all shops' card accounts, said to a person with a shop shown first
             'error' => $error === null ? null : ExpensesController::plain($error), 'errorField' => $error?->detail['field'] ?? null, 'notice' => $notice,
             'formKey' => ExpensesController::formKey($ctx, $error), 'gap' => $error !== null && $error->errorCode === 'gp_takings_gap' ? $error->detail : null,
             'current' => $error !== null && $error->errorCode === 'gp_current_month'],
@@ -150,7 +151,8 @@ final class GpFeesController
     private function one(Context $ctx, int $id, int $status, ?CwException $error, ?array $typed, ?string $notice, ?int $seen = null): HtmlResponse
     {
         $inv = $ctx->db->one('SELECT * FROM gp_invoice WHERE id = ?', [$id]);
-        if ($inv === null) {
+        // A deleted invoice's page only for papers.view (CW-1198, OV7; the owner's Q1): for anyone else it is not there.
+        if ($inv === null || ($inv['deleted_at'] !== null && !$ctx->me()->can(ExpensesController::PERM_PAPERS))) {
             return $ctx->error(404, 'not_found', 'there is no such invoice', [self::PATH, Words::MENU['profit_card_fees']]);
         }
         $history = $ctx->db->all('SELECT action, version, reason, actor, at, after_json FROM gp_invoice_history WHERE invoice_id = ? ORDER BY id DESC', [$id]);

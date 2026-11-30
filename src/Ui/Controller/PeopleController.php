@@ -131,8 +131,9 @@ final class PeopleController
             'lookOnly' => $me->can('staff.manage') ? null : Words::STAFF['look_only'],
             'clash' => array_filter($people, static fn (array $p): bool => Permissions::switchedOff($p['roles']) !== []) !== [],
             'canManage' => $me->can('staff.manage'),
-            'groups' => self::roleGroups($typed['roles'] ?? []),
-            'typed' => ['name' => (string) ($typed['name'] ?? ''), 'email' => (string) ($typed['email'] ?? '')],
+            'groups' => self::roleGroups($typed['roles'] ?? [], \CW\Auth\RoleMap::switchOn($ctx->db)),
+            'typed' => ['name' => (string) ($typed['name'] ?? ''), 'email' => (string) ($typed['email'] ?? ''), 'default_shop' => (string) ($typed['default_shop'] ?? '')],
+            'defaultShop' => self::defaultShop($ctx->db, null),
             'error' => $error === null ? null : self::plain($error, [], $typed['roles'] ?? []),
             'errorCode' => $error?->errorCode,
             'devices' => StaffSessions::live($ctx->db, null, $ctx->sessions()),
@@ -154,9 +155,13 @@ final class PeopleController
                 $roles[] = $role;
             }
         }
-        $typed = ['name' => (string) ($req->field('name') ?? ''), 'email' => (string) ($req->field('email') ?? ''), 'roles' => $roles];
+        $typed = ['name' => (string) ($req->field('name') ?? ''), 'email' => (string) ($req->field('email') ?? ''), 'roles' => $roles,
+            'default_shop' => (string) ($req->field('default_shop') ?? '')];
         try {
-            $made = (new StaffAdmin($ctx->db, $ctx->sessions()))->enrol($ctx->caller(), $typed['email'], $roles, $ctx->secretBox(), $typed['name']);
+            // CW-1198 (OV8): the shop the person's Profit pages open on, set with the account (none unless chosen)
+            $shop = $typed['default_shop'] === '' ? null : (\CW\Ui\UiRequest::id($typed['default_shop'])
+                ?? throw new CwException('bad_shop', 'the shop shown first must be one of the shops', 400, ['field' => 'default_shop']));
+            $made = (new StaffAdmin($ctx->db, $ctx->sessions()))->enrol($ctx->caller(), $typed['email'], $roles, $ctx->secretBox(), $typed['name'], $shop);
         } catch (CwException $e) {
             return $this->listPage($ctx, StaffRoles::people($ctx->db), [], $e->httpStatus, $e, $typed);
         }
@@ -283,17 +288,50 @@ final class PeopleController
      * @param list<string> $checked
      * @return list<array{label: string, roles: list<array<string, mixed>>}>
      */
-    private static function roleGroups(array $checked): array
+    private static function roleGroups(array $checked, bool $limitedOn = true, array $held = []): array
     {
         $groups = [];
         foreach (Permissions::ROLE_GROUPS as $label => $roles) {
             $items = [];
             foreach ($roles as $role) {
+                // The business owner's job is offered only while its switch is on (CW-1198, OV5); a person who holds it keeps the box (to untick).
+                if (!$limitedOn && in_array($role, Permissions::LIMITED, true) && !in_array($role, $held, true) && !in_array($role, $checked, true)) {
+                    continue;
+                }
                 $items[] = ['role' => $role, 'name' => Words::of('ROLE', $role), 'description' => Words::of('ROLE_HELP', $role), 'checked' => in_array($role, $checked, true)];
             }
             $groups[] = ['label' => Words::of('ROLE_GROUP', $label), 'roles' => $items];
         }
         return $groups;
+    }
+
+    /**
+     * The shop-shown-first choices (CW-1198, OV8): the Profit pages' shops, and the one chosen (null: none).
+     *
+     * @return array{shops: list<array{id: int, name: string}>, current: ?int}
+     */
+    private static function defaultShop(Db $db, ?int $current): array
+    {
+        return ['shops' => array_map(static fn (array $s): array => ['id' => (int) $s['id'], 'name' => (string) $s['name']], (new \CW\Expenses\ExpenseViews($db))->shops()),
+            'current' => $current];
+    }
+
+    /** POST /ui/people/{id}/default-shop (CW-1198, OV8): the shop a person's Profit pages open on (staff.manage; StaffAdmin re-checks). */
+    public function defaultShopSave(Context $ctx): HtmlResponse
+    {
+        $id = $ctx->id();
+        $raw = (string) ($ctx->req->field('default_shop') ?? '');
+        $seen = $ctx->req->field('default_seen');
+        $shop = $raw === '' ? null : \CW\Ui\UiRequest::id($raw);
+        if ($seen === null || ($raw !== '' && $shop === null)) {
+            return $this->personPage($ctx, $id, 400, new CwException('bad_form', Words::ERROR['bad_form'], 400), null);
+        }
+        try {
+            $r = (new StaffAdmin($ctx->db, $ctx->sessions()))->setDefaultShop($ctx->caller(), $id, $shop, $seen);
+        } catch (CwException $e) {
+            return $this->personPage($ctx, $id, $e->httpStatus, $e, null);
+        }
+        return HtmlResponse::redirect("/ui/people/{$id}?notice=" . ($r['result'] === 'unchanged' ? 'shop_unchanged' : 'shop_saved'));
     }
 
     /**
@@ -370,7 +408,7 @@ final class PeopleController
     private function personPage(Context $ctx, int $id, int $status, ?CwException $error, ?array $chosen, ?string $notice = null): HtmlResponse
     {
         $db = $ctx->db;
-        $person = $db->one('SELECT id, display_name, email, is_active, last_login_at, created_at FROM staff_user WHERE id = ?', [$id]);
+        $person = $db->one('SELECT id, display_name, email, is_active, last_login_at, created_at, default_channel_id FROM staff_user WHERE id = ?', [$id]);
         if ($person === null) {
             return $ctx->error(404, 'unknown_staff', 'there is no such person', ['/ui/people', Words::MENU['people']]);
         }
@@ -383,14 +421,7 @@ final class PeopleController
         } elseif ($me->id === $id) {
             $readOnly = Words::STAFF['yours'];
         }
-        $groups = [];
-        foreach (Permissions::ROLE_GROUPS as $label => $roles) {
-            $items = [];
-            foreach ($roles as $role) {
-                $items[] = ['role' => $role, 'name' => Words::of('ROLE', $role), 'description' => Words::of('ROLE_HELP', $role), 'checked' => in_array($role, $checked, true)];
-            }
-            $groups[] = ['label' => Words::of('ROLE_GROUP', $label), 'roles' => $items];
-        }
+        $groups = self::roleGroups($checked, \CW\Auth\RoleMap::switchOn($db), $live);
         $history = [];
         foreach (StaffRoles::history($db, $id) as $h) {
             $history[] = [
@@ -412,6 +443,10 @@ final class PeopleController
             'readOnly' => $readOnly,
             // Admin with working jobs: the jobs do nothing until Admin is unticked (plan F035; correction a: the one fix).
             'clash' => $off === [] ? null : Words::say('STAFF', 'clash_person', Words::andList(array_map(static fn (string $r): string => Words::of('ROLE', $r), $off))),
+            // CW-1198 (OV3): the business owner's job held with another job (a restore, SQL): nothing opens until the set is repaired
+            'mixedLimited' => Permissions::mixedLimited($live) ? Words::STAFF['owner_mixed'] : null,
+            // CW-1198 (OV8): the shop the person's Profit pages open on (a People manager changes it; never on their own account)
+            'defaultShop' => self::defaultShop($db, $person['default_channel_id'] === null ? null : (int) $person['default_channel_id']),
             'error' => $error === null ? null : self::plain($error, $live, $chosen ?? []),
             'errorCode' => $error?->errorCode,
             'history' => $history,
@@ -438,7 +473,7 @@ final class PeopleController
     {
         $jobs = static fn (array $roles): string => $roles === [] ? Words::UI['no_jobs'] : Words::andList(array_map(static fn (string $r): string => Words::of('ROLE', $r), $roles));
         return match ($e->errorCode) {
-            'role_conflict' => (static function () use ($e, $chosen, $jobs): string {
+            'role_conflict' => isset($e->detail['limited']) ? Words::STAFF['owner_conflict'] : (static function () use ($e, $chosen, $jobs): string {
                 $conflict = is_array($e->detail['conflict'] ?? null) ? array_map('strval', $e->detail['conflict'])
                     : array_values(array_diff($chosen, ['admin'], Permissions::ADMIN_COMPATIBLE));
                 $names = $jobs(self::inJobOrder($conflict));
@@ -452,6 +487,8 @@ final class PeopleController
             'last_manager' => Words::STAFF['last_manager'],
             'request_open', 'bad_name', 'bad_email', 'staff_exists', 'bad_session', 'not_set_up', 'code_reset_open', 'already_set_up' => Words::STAFF[$e->errorCode],
             'setup_open' => Words::STAFF['code_refused_open'],
+            'owner_view_off', 'bad_shop' => Words::STAFF[$e->errorCode],
+            'changed_meanwhile' => Words::STAFF['shop_changed'],
             'request_closed', 'unknown_request' => Words::STAFF_REQUESTS['request_closed'],
             default => Words::error($e->errorCode, $e->getMessage()),
         };

@@ -129,11 +129,23 @@ final class SessionLimitsTest extends KernelUiTestCase
         return $r;
     }
 
+    /**
+     * The two global limits of Sessions::limits() (CW-1198, 0088: the same read also gives the business owner's job its own two, the stricter of
+     * those and these; OwnerSessionsTest tests them).
+     *
+     * @param array<string, int> $l
+     * @return array{idle: int, absolute: int}
+     */
+    private static function two(array $l): array
+    {
+        return ['idle' => $l['idle'], 'absolute' => $l['absolute']];
+    }
+
     public function testTheDefaultsAreTheLimitsOfBefore(): void
     {
         self::assertSame([1800, 43200], [Sessions::IDLE_SECONDS, Sessions::ABSOLUTE_SECONDS], '30 minutes and 12 hours');
         self::assertSame(['30', '12'], [$this->saved[self::IDLE]['v'], $this->saved[self::ABSOLUTE]['v']], 'the baselines of 0047');
-        self::assertSame(['idle' => Sessions::IDLE_SECONDS, 'absolute' => Sessions::ABSOLUTE_SECONDS], (new Sessions(self::$appDb))->limits());
+        self::assertSame(['idle' => Sessions::IDLE_SECONDS, 'absolute' => Sessions::ABSOLUTE_SECONDS], self::two((new Sessions(self::$appDb))->limits()));
 
         $u = $this->uiUser('mapper');
         $web = $this->signIn($u);
@@ -153,7 +165,7 @@ final class SessionLimitsTest extends KernelUiTestCase
     public function testARaisedIdleLimitKeepsAPersonSignedInPastThirtyMinutesUntilTheNewLimit(): void
     {
         $this->store(self::IDLE, '600'); // 10 hours
-        self::assertSame(['idle' => 36000, 'absolute' => 43200], (new Sessions(self::$appDb))->limits());
+        self::assertSame(['idle' => 36000, 'absolute' => 43200], self::two((new Sessions(self::$appDb))->limits()));
         $u = $this->uiUser('buyer');
         $web = $this->signIn($u);
         self::assertSame(200, $this->after($web, 31, 31)->status, 'away for 31 minutes: still in (signed out before the setting)');
@@ -181,7 +193,7 @@ final class SessionLimitsTest extends KernelUiTestCase
     public function testARaisedAbsoluteLimitKeepsAPersonSignedInPastTwelveHoursUntilTheNewLimit(): void
     {
         $this->store(self::ABSOLUTE, '2160'); // 90 days
-        self::assertSame(['idle' => 1800, 'absolute' => 7776000], (new Sessions(self::$appDb))->limits());
+        self::assertSame(['idle' => 1800, 'absolute' => 7776000], self::two((new Sessions(self::$appDb))->limits()));
         $u = $this->uiUser('goods_in');
         $web = $this->signIn($u);
         self::assertSame(200, $this->after($web, 1, 12 * 60 + 1)->status, 'signed in 12 h 1 min ago and active: still in (out before the setting)');
@@ -199,7 +211,7 @@ final class SessionLimitsTest extends KernelUiTestCase
 
     public function testAMissingOrUnreadableSettingReadsAsTheLimitOfBefore(): void
     {
-        $limits = static fn (): array => (new Sessions(self::$appDb))->limits();
+        $limits = static fn (): array => self::two((new Sessions(self::$appDb))->limits());
         $default = ['idle' => Sessions::IDLE_SECONDS, 'absolute' => Sessions::ABSOLUTE_SECONDS];
         foreach (['"x"', '""', '"45"', '45.5', '29', '43201', '-60', 'true', '1000000000000'] as $json) {
             $this->store(self::IDLE, $json);

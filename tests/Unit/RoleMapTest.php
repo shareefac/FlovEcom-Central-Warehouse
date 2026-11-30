@@ -62,6 +62,7 @@ final class RoleMapTest extends TestCase
         self::assertCount(56, $seed, 'every permission of the code when 0034 was written (packs A2a, B, C, D, F and E)');
         // The seeded map, put in force, is the code's map: can() answers exactly as before for every job and permission.
         Permissions::useStored($seed);
+        Permissions::useLimited(true); // CW-1198 (OV5): with the business owner's switch on, its three are the code's too
         foreach (Permissions::MAP as $perm => $holders) {
             foreach (Permissions::ROLES as $role) {
                 self::assertSame(in_array($role, $holders, true), Permissions::can([$role], $perm), "{$role} {$perm}");
@@ -150,7 +151,11 @@ final class RoleMapTest extends TestCase
         self::assertSame('Buyers', Words::whoCan('reorder.view'), 'the words follow the map in force');
 
         Permissions::useStored(null);
+        Permissions::useLimited(true);
         self::assertSame(Permissions::defaults(), Permissions::map());
+        Permissions::useLimited(false);
+        self::assertSame(array_map(static fn (array $h): array => array_values(array_diff($h, Permissions::LIMITED)), Permissions::defaults()), Permissions::map(),
+            'CW-1198 (OV5): the switch off, the limited jobs hold nothing');
         self::assertTrue(Permissions::can(['purchasing_manager'], 'reorder.view'), 'back to the code');
         self::assertSame('Buyers, Purchasing managers, Reviewers, Auditors and Stock managers', Words::whoCan('reorder.view'), 'the code\'s order, as before');
         self::assertSame('Goods in staff, Purchasing desk staff and Purchasing managers', Words::whoCan('doc.GRN.post'));

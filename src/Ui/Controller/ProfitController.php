@@ -28,21 +28,54 @@ final class ProfitController
     {
         $views = new ProfitViews($ctx->db);
         $stores = $views->stores();
-        $store = self::store($ctx, $stores);
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
         $today = ProfitViews::today();
+        $storeParam = self::param($ctx, $store);
         $rows = array_map(static fn (array $p): array => $p + ['label' => Words::PROFIT[$p['key']],
-            'no_cost_href' => Html::url(self::PATH . '/no-cost', ['period' => 'choose', 'from' => $p['from'], 'to' => $p['to'], 'store' => $store]),
-            'orders_href' => Html::url(self::PATH . '/orders', ['period' => 'choose', 'from' => $p['from'], 'to' => $p['to'], 'store' => $store])],
+            'no_cost_href' => Html::url(self::PATH . '/no-cost', ['period' => 'choose', 'from' => $p['from'], 'to' => $p['to'], 'store' => $storeParam]),
+            'orders_href' => Html::url(self::PATH . '/orders', ['period' => 'choose', 'from' => $p['from'], 'to' => $p['to'], 'store' => $storeParam])],
             $views->summary($today, $store));
         return $ctx->page('profit_summary', ['rows' => $rows, 'stores' => $stores, 'storeId' => $store, 'today' => $today], 200,
             ['title' => Words::MENU['profit_summary']]);
+    }
+
+    /**
+     * Profit > Dashboard (CW-1198, 0088; docs/decisions.md OV9; PLAN 4): the Profit section's first page, read only (profit.view). STAGE A of the
+     * build: the page with its shop switch (Ui\StoreChoice: each button a switch with this session's token) and the line that names the shop
+     * and the days shown; its figures (the tiles, the charts, the waterfall, the shops side by side) come with stage B.
+     */
+    public function dashboard(Context $ctx): HtmlResponse
+    {
+        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
+        [$period, $from, $to, $warn] = self::period($ctx, 'this_month');
+        $sc = $ctx->storeChoice();
+        $dates = $period === 'this_month' ? [] : ['period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null];
+        $switch = [];
+        foreach ([...$stores, ['id' => null, 'name' => Words::PROFIT['all_stores']]] as $s) {
+            $id = $s['id'] === null ? null : (int) $s['id'];
+            $switch[] = ['name' => (string) $s['name'], 'current' => $id === $store,
+                'href' => Html::url(self::PATH . '/dashboard', $dates + ['store' => $sc->param($id), 'pick' => $sc->pick($id ?? \CW\Ui\StoreChoice::ALL)])];
+        }
+        $names = array_column($stores, 'name', 'id');
+        return $ctx->page('profit_dashboard', ['switch' => $switch, 'shopName' => $store === null ? Words::PROFIT['all_stores'] : (string) ($names[$store] ?? ''),
+            'from' => $from, 'to' => $to, 'warn' => $warn, 'storeParam' => $sc->param($store)], 200, ['title' => Words::MENU['profit_dashboard']]);
     }
 
     public function periods(Context $ctx): HtmlResponse
     {
         $views = new ProfitViews($ctx->db);
         $stores = $views->stores();
-        $store = self::store($ctx, $stores);
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
         [$period, $from, $to, $warn] = self::period($ctx);
         $by = in_array($ctx->req->param('by'), ProfitViews::GROUPS, true) ? (string) $ctx->req->param('by') : 'day';
         // The rows and the footer from ONE moment of the database (the final review of 6d59eda, c-M9, PR103).
@@ -56,11 +89,17 @@ final class ProfitController
     {
         $views = new ProfitViews($ctx->db);
         $stores = $views->stores();
-        $store = self::store($ctx, $stores);
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
         [$period, $from, $to, $warn] = self::period($ctx);
         $by = in_array($ctx->req->param('by'), ProfitViews::BY, true) ? (string) $ctx->req->param('by') : 'product';
         $sort = in_array($ctx->req->param('sort'), ProfitViews::SORTS, true) ? (string) $ctx->req->param('sort') : 'profit';
-        $query = ['by' => $by, 'period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null, 'store' => $store];
+        $query = ['by' => $by, 'period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null,
+            'store' => self::param($ctx, $store)];
+        // A product's name opens its item card only for who may open the cards (catalogue.view; CW-1198, the Codex review of the plan, L1).
+        $cards = $ctx->me()->can('catalogue.view');
         // By shop, each shop's expenses and regular costs of the days too, and its real profit (CW-1150, docs/decisions.md EX15), from the same moment;
         // only for those who see the expenses (expenses.view: the Codex check r1, H10; checked again inside the read, EX48). The three columns are
         // Real profit's own figures of the shop: counted from the shop's first day (EX39: "not started" before it, never a figure) and marked
@@ -71,7 +110,7 @@ final class ProfitController
             $by === 'shop' ? 0 : $views->orderRefunds($from, $to, $store), array_sum($views->pending($from, $to, $store)),
             $withExpenses ? $exp->realProfit($from, $to, $store) : []]);
         $rows = array_map(static fn (array $r): array => $r + ['href' => match (true) {
-            $by === 'product' && $r['id'] !== null && $r['id'] > 0 => '/ui/items/' . $r['id'],
+            $by === 'product' && $r['id'] !== null && $r['id'] > 0 => $cards ? '/ui/items/' . $r['id'] : null,
             $by === 'shop' && $r['id'] !== null => Html::url(self::PATH . '/orders', ['period' => $query['period'], 'from' => $query['from'], 'to' => $query['to'],
                 'store' => $r['id']]),
             default => null,
@@ -91,7 +130,10 @@ final class ProfitController
     {
         $views = new ProfitViews($ctx->db);
         $stores = $views->stores();
-        $store = self::store($ctx, $stores);
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
         [$period, $from, $to, $warn] = self::period($ctx);
         $q = trim((string) ($ctx->req->param('q') ?? ''));
         $q = preg_match('/^[\x21-\x7e]{1,64}$/D', $q) === 1 ? $q : '';
@@ -103,8 +145,8 @@ final class ProfitController
         $after = self::cursor($ctx, $low);
         // The rows and their chains' figures from ONE moment of the database (the Codex check of the fix round, MEDIUM 3, PR152).
         $r = ProfitDays::snapshot($ctx->db, static fn (): array => $views->orders($from, $to, $store, $q, $low, $after));
-        $query = ['period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null, 'store' => $store, 'q' => $q === '' ? null : $q,
-            'low' => $low ? '1' : null];
+        $query = ['period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null, 'store' => self::param($ctx, $store),
+            'q' => $q === '' ? null : $q, 'low' => $low ? '1' : null];
         $rows = array_map(static fn (array $o): array => $o + ['href' => Html::url(self::PATH . '/orders/view', ['store' => $o['store_id'], 'ref' => $o['ref']]),
             'gateway_words' => self::gateway($o['gateway'])], $r['rows']);
         return $ctx->page('profit_orders', ['rows' => $rows, 'total' => $r['total'], 'q' => $q, 'low' => $low,
@@ -126,6 +168,7 @@ final class ProfitController
         }
         $link = static fn (?string $r): ?string => $r === null ? null : Html::url(self::PATH . '/orders/view', ['store' => $store, 'ref' => $r]);
         return $ctx->page('profit_order', $o + ['parent_href' => $link($o['order']['parent_ref']), 'sub_href' => $link($o['order']['sub_of']),
+            'itemLinks' => $ctx->me()->can('catalogue.view'),
             'gateway_words' => self::gateway((string) $o['order']['gateway']),
             'resend_href' => array_map(static fn (array $r): string => (string) $link((string) $r['order_ref']), $o['resends'])],
             200, ['title' => Words::say('PROFIT', 'order_title', (string) ($o['order']['order_no'] !== '' ? $o['order']['order_no'] : $o['order']['order_ref']))]);
@@ -135,12 +178,16 @@ final class ProfitController
     {
         $views = new ProfitViews($ctx->db);
         $stores = $views->stores();
-        $store = self::store($ctx, $stores);
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
         [$period, $from, $to, $warn] = self::period($ctx);
         // CW-1153 (the Codex review of bd9104d, M20): the selling shop's own items with no price, a list of their own (never in ours)
         [$noCost, $pending, $ownRows, $ownPending] = ProfitDays::snapshot($ctx->db, static fn (): array => [$views->noCost($from, $to, $store),
             array_sum($views->pending($from, $to, $store)), $views->noCost($from, $to, $store, true), array_sum($views->pending($from, $to, $store, true))]);
         return $ctx->page('profit_no_cost', ['rows' => $noCost, 'pending' => $pending, 'own_rows' => $ownRows, 'own_pending' => $ownPending,
+            'itemLinks' => $ctx->me()->can('catalogue.view'),
             'own_shop' => (string) (\CW\Items\ItemOwners::shop($ctx->db)['name'] ?? ''),
             'limit' => ProfitViews::ROW_LIMIT, 'period' => $period,
             'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store],
@@ -157,7 +204,10 @@ final class ProfitController
     {
         // The three shops only, offered and taken (the Codex re-check of 8dbee81, C7; EX44): another channel asked for shows all three.
         $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
-        $store = self::store($ctx, $stores);
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
         // This month unless other days are asked for (the drawing's month), through the same choices and limit as a period chosen (the Codex
         // check r1, H6: the first page is exactly "This month" chosen).
         [$period, $from, $to, $warn] = self::period($ctx, 'this_month');
@@ -206,7 +256,10 @@ final class ProfitController
     public function notBilled(Context $ctx): HtmlResponse
     {
         $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
-        $store = self::store($ctx, $stores);
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
         [$period, $from, $to, $warn] = self::period($ctx, 'this_month');
         $exp = new \CW\Expenses\ExpenseViews($ctx->db, $ctx->caller());
         $me = $ctx->me();
@@ -358,11 +411,22 @@ final class ProfitController
         return $keyOk && $c !== null && preg_match('/^[\x21-\x7e]{1,64}$/D', $r) === 1 ? [$k, $c, $r] : null;
     }
 
-    /** @param list<array{id: int}> $stores */
-    private static function store(Context $ctx, array $stores): ?int
+    /**
+     * The shop the page shows (null: all shops) through the one rule of the Profit pages (CW-1198, Ui\StoreChoice; docs/decisions.md OV8):
+     * for a person with no shop shown first exactly as before; and the 303 of a shop switch taken (null: none).
+     *
+     * @param list<array{id: int}> $stores
+     * @return array{0: ?int, 1: ?HtmlResponse}
+     */
+    private static function store(Context $ctx, array $stores): array
     {
-        $id = UiRequest::id($ctx->req->param('store'));
-        return in_array($id, array_column($stores, 'id'), true) ? $id : null;
+        return $ctx->storeChoice()->resolve(array_map('intval', array_column($stores, 'id')));
+    }
+
+    /** The value a link carries for $store (null: all shops): `all` for a person with a shop shown first, else as before (OV8). */
+    private static function param(Context $ctx, ?int $store): int|string|null
+    {
+        return $ctx->storeChoice()->param($store);
     }
 
     /** @return array{0: string, 1: string, 2: string, 3: ?string} the period asked for (the reports' choices), at most reports.sales_max_days */

@@ -52,8 +52,10 @@ final class Login
 
     /**
      * `new_code`: the password and a "new sign-in code" were right; `token` is the step token of the fresh secret (no session yet).
+     * `code_needed` (CW-1198, OV4): 2-step is switched off for everyone, but this account holds a limited job, which always needs the 6-digit
+     * code: the code was not given or was wrong, and no session was made (the form shows the code box again).
      *
-     * @return array{status: 'ok'|'invalid'|'locked'|'new_code', token: ?string, must_change: bool}
+     * @return array{status: 'ok'|'invalid'|'locked'|'new_code'|'code_needed', token: ?string, must_change: bool}
      */
     public function attempt(
         string $email,
@@ -71,7 +73,7 @@ final class Login
     /**
      * attempt() under the limiter's locks.
      *
-     * @return array{status: 'ok'|'invalid'|'locked'|'new_code', token: ?string, must_change: bool}
+     * @return array{status: 'ok'|'invalid'|'locked'|'new_code'|'code_needed', token: ?string, must_change: bool}
      */
     private function attemptLocked(
         ?string $login,
@@ -97,14 +99,24 @@ final class Login
         if (!$passwordOk || (int) $user['is_active'] !== 1 || $user['totp_secret_enc'] === null || $user['totp_state'] === 'signup') {
             return $this->fail($login, $id, $ip, 'password');
         }
-        // A first look, without locks, at which way this sign-in goes; withoutCode() looks again under the locks (TF3).
-        if (SecondStep::offUntil($this->db) !== null) {
+        // A first look, without locks, at which way this sign-in goes; withoutCode() looks again under the locks (TF3). A person who holds a
+        // limited job never takes the way without the code (CW-1198, OV4: the Codex review of the plan, H2): looked at here, and again inside
+        // withoutCode() under the account's row lock (a job given between the two).
+        $codeOff = SecondStep::offUntil($this->db) !== null;
+        $limited = $codeOff && self::holdsLimited($this->db, $id);
+        if ($codeOff && !$limited) {
             return $this->withoutCode($login, $user, $ip, $userAgent, $oldToken);
         }
         $secret = $this->box->decrypt((string) $user['totp_secret_enc']);
         $last = $this->db->value('SELECT totp_last_step FROM staff_user WHERE id = ?', [$id]);
         $step = Totp::verify($secret, $code, $last === null ? null : (int) $last);
         if ($step === null) {
+            if ($limited) {
+                // The code box was hidden for everyone: the form shows it again for this account, with one plain line (a failed attempt all
+                // the same: it feeds the throttle).
+                $this->fail($login, $id, $ip, 'totp');
+                return ['status' => 'code_needed', 'token' => null, 'must_change' => false];
+            }
             return $this->fail($login, $id, $ip, 'totp');
         }
         if ($user['totp_state'] === 'reset') {
@@ -142,6 +154,13 @@ final class Login
         return ['status' => 'ok', 'token' => $session['token'], 'must_change' => (int) $user['password_must_change'] === 1];
     }
 
+    /** Whether the person holds a limited job now (Permissions::LIMITED), whatever the switch staff.owner_view says (OV4). */
+    private static function holdsLimited(Db $db, int $staffUserId): bool
+    {
+        $roles = $db->value('SELECT GROUP_CONCAT(role) FROM staff_role WHERE staff_user_id = ? AND revoked_at IS NULL', [$staffUserId]);
+        return is_string($roles) && Permissions::hasLimited(explode(',', $roles));
+    }
+
     /**
      * Under the account's row lock (FOR UPDATE, the lock the resets and switching an account off take): whether it is still the account
      * that was checked, the same password, the same secret and state, and active (TF7: Codex review of the switch, finding 1).
@@ -164,6 +183,9 @@ final class Login
      * one-time password both die here. Failures count towards the same throttle as sign-in (and run under
      * its locks). The write re-checks under the account's row lock that the password checked is still the
      * one stored, the account active and the session it came from live (TF14): `wrong_current` otherwise.
+     *
+     * A person who holds a limited job (CW-1198, OV4; the Codex review of the plan, round 2, M1) gets NO new session: status `ok` with token
+     * null, every session ended, and they sign in again with the new password and a code (so the job's 7 days never restart without a code).
      *
      * @return array{status: 'ok'|'wrong_current'|'locked', token: ?string}
      */
@@ -207,6 +229,13 @@ final class Login
             // A "new sign-in code" step waiting ends with the old password (TF11): it was started with it, perhaps by someone else.
             $db->exec('UPDATE staff_user SET password_hash = ?, password_must_change = 0, ' . \CW\Staff\StaffAdmin::CLEAR_NEXT . ' WHERE id = ?', [$hash, $staffUserId]);
             $ended = $this->sessions->revokeAll($staffUserId);
+            // The jobs read under the account's row lock (a job change takes it too): a limited job's holder signs in again (OV4).
+            if (self::holdsLimited($db, $staffUserId)) {
+                Audit::write($db, Caller::staff($staffUserId, $ip), 'password.change', 'staff_user', (string) $staffUserId, null, [
+                    'sessions_ended' => $ended, 'rotated' => false, 'sign_in_again' => true, 'from_session' => substr($currentSessionId, 0, 8),
+                ]);
+                return ['token' => null, 'id' => null];
+            }
             $session = $this->sessions->create($staffUserId, $ip, $userAgent);
             Audit::write($db, Caller::staff($staffUserId, $ip), 'password.change', 'staff_user', (string) $staffUserId, null, [
                 'sessions_ended' => $ended, 'rotated' => true, 'from_session' => substr($currentSessionId, 0, 8), 'session' => substr($session['id'], 0, 8),
@@ -229,7 +258,7 @@ final class Login
      * is recorded after (it resets the account's failures as any completed sign-in does).
      *
      * @param array<string, mixed> $user the row the checks read
-     * @return array{status: 'ok'|'invalid', token: ?string, must_change: bool}
+     * @return array{status: 'ok'|'invalid'|'code_needed', token: ?string, must_change: bool}
      */
     private function withoutCode(?string $login, array $user, string $ip, ?string $userAgent, ?string $oldToken): array
     {
@@ -242,6 +271,11 @@ final class Login
                     ?? throw new CwException('code_needed', 'the 2-step code is asked for again', 401);
                 if (!self::unchanged($db, $user)) {
                     return null;
+                }
+                // Under the account's row lock (a job change takes it first): a limited job given since the first look always needs the code
+                // (OV4; the Codex review of the plan, H2).
+                if (self::holdsLimited($db, $id)) {
+                    throw new CwException('code_needed', 'this account always needs the 6-digit code', 401, ['limited' => true]);
                 }
                 $db->exec('UPDATE staff_user SET last_login_at = NOW(6) WHERE id = ?', [$id]);
                 $this->sessions->revokeToken($oldToken);
@@ -257,7 +291,8 @@ final class Login
             if ($e->errorCode !== 'code_needed') {
                 throw $e;
             }
-            return $this->fail($login, $id, $ip, 'totp'); // the switch ended meanwhile: the code was needed and not given
+            $failed = $this->fail($login, $id, $ip, 'totp'); // the switch ended meanwhile, or a limited job came: the code was needed and not given
+            return ($e->detail['limited'] ?? false) === true ? ['status' => 'code_needed', 'token' => null, 'must_change' => false] : $failed;
         }
         if ($session === null) {
             return $this->fail($login, $id, $ip, 'password');
