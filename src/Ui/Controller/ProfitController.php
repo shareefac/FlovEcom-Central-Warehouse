@@ -64,7 +64,7 @@ final class ProfitController
         $me = $ctx->me();
         $withExpenses = $me->can(ExpensesController::PERM_VIEW);
         $by = in_array($req->param('by'), ['product', 'brand', 'supplier'], true) ? (string) $req->param('by') : 'product';
-        $d = (new \CW\Profit\OwnerDashboard($ctx->db, $ctx->caller(), $withExpenses, $me->can(DeliveryBillsController::PERM_VIEW)))
+        $d = (new \CW\Profit\OwnerDashboard($ctx->db, $ctx->caller(), $withExpenses, $me->can(DeliveryBillsController::PERM_VIEW), null, $stores))
             ->build($store, $from, $to, $compare, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m), 'page', $by);
         $sc = $ctx->storeChoice();
         $sp = $sc->param($store);
@@ -240,7 +240,7 @@ final class ProfitController
         $table = in_array($req->param('table'), ['days', 'shops', 'products'], true) ? (string) $req->param('table') : 'days';
         $by = in_array($req->param('by'), ['product', 'brand', 'supplier'], true) ? (string) $req->param('by') : 'product';
         // only what the file exports is built (the Codex review of stage B, #5), with the page's own columns and filters (#12)
-        $d = (new \CW\Profit\OwnerDashboard($ctx->db, $ctx->caller(), $withExpenses, false))
+        $d = (new \CW\Profit\OwnerDashboard($ctx->db, $ctx->caller(), $withExpenses, false, null, $stores))
             ->build($store, $from, $to, false, $today, gmdate('Y-m-d H:i:s'), static fn (string $m) => $ctx->log($m), $table, $by);
         $money = static fn (?int $p): ?string => $p === null ? null : ProfitViews::gbp($p);
         if ($table === 'shops') {

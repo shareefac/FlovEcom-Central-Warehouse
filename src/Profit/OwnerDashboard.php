@@ -35,9 +35,18 @@ final class OwnerDashboard
     public const WEEKS_MAX = 26;
     /** Tests only: changes the data a check guards before it runs (proves each check withholds its own picture): ($what, $data) => $data. */
     public static ?\Closure $tamper = null;
+    /**
+     * The go-live kit's gate G5 only (its own CLI process, never the web): the estimate's mode the Dashboard and its downloads are read in, so
+     * the gate times every mode (off / preview / on) without writing the setting; null: the constructor's, else the setting.
+     */
+    public static ?string $estModeFor = null;
 
+    /**
+     * @param list<array{id: int, code: string, name: string}>|null $shops the three shops as the request read them already (ExpenseViews::shops();
+     *   CW-1198, #5: not read again); null: read here
+     */
     public function __construct(private readonly Db $db, private readonly Caller $viewer, private readonly bool $withExpenses,
-        private readonly bool $seesBills = false, private readonly ?string $estMode = null)
+        private readonly bool $seesBills = false, private readonly ?string $estMode = null, private readonly ?array $shops = null)
     {
     }
 
@@ -202,12 +211,15 @@ final class OwnerDashboard
     {
         return ProfitDays::snapshot($this->db, function () use ($shop, $from, $to, $compare, $today, $nowUtc, $log, $what, $by): array {
             // CW-1198 (#5): the estimate's mode read once for every read of the request (CW-1197's evaluation stays one per snapshot)
-            $mode = $this->estMode ?? DeliveryEstimates::mode($this->db);
+            $mode = $this->estMode ?? self::$estModeFor ?? DeliveryEstimates::mode($this->db);
             $sv = new ProfitViews($this->db, $mode);
             if ($what === 'products') {
                 return ['products' => RegularCostMath::days($from, $to) <= self::PRODUCT_MAX_DAYS ? [$by => $sv->topAndBottom($from, $to, $shop, $by)] : null];
             }
             $xv = new ExpenseViews($this->db, $this->withExpenses ? $this->viewer : null);
+            if ($this->shops !== null) {
+                $xv->knownShops($this->shops);
+            }
             $page = $what === 'page';
             [$cf, $ct] = self::before($from, $to);
             $t = new \DateTimeImmutable($today);
@@ -223,17 +235,26 @@ final class OwnerDashboard
             // the shops side by side (the page, its download) show the three shops, whatever shop the page shows
             $read = $what === 'days' ? $ids : array_values(array_unique([...$ids, ...$shopIds]));
             $inRead = implode(', ', array_fill(0, count($read), '?'));
-            // trading: the profit days per shop and day over the whole span (chart, chips, tiles, shops side by side)
+            // trading: the profit days per shop and day over the whole span (chart, chips, tiles, shops side by side); the page: with, in the same
+            // statement (#5), the first day CW holds of the page's shops (a row of channel -1: no channel has that id)
             $byDay = [];
             $byShop = [];
+            $first = null;
+            $cols = ['orders', 'units', 'sale_ex', 'order_refund_ex', 'cost', 'units_no_cost', 'delivery_ex', 'own_units', 'own_sale_ex', 'own_refund_ex', 'own_cost', 'own_no_cost'];
             foreach ($this->db->all('SELECT channel_id, day, COALESCE(SUM(orders), 0) AS orders, COALESCE(SUM(units), 0) AS units, COALESCE(SUM(sale_ex), 0) AS sale_ex, '
                 . 'COALESCE(SUM(order_refund_ex), 0) AS order_refund_ex, COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(units_no_cost), 0) AS units_no_cost, '
                 . 'COALESCE(SUM(delivery_ex), 0) AS delivery_ex, COALESCE(SUM(own_units), 0) AS own_units, COALESCE(SUM(own_sale_ex), 0) AS own_sale_ex, '
                 . 'COALESCE(SUM(own_refund_ex), 0) AS own_refund_ex, COALESCE(SUM(own_cost), 0) AS own_cost, COALESCE(SUM(own_no_cost), 0) AS own_no_cost '
-                . "FROM profit_day WHERE day BETWEEN ? AND ? AND channel_id IN ({$inRead}) GROUP BY channel_id, day", [$spanFrom, $spanTo, ...$read]) as $r) {
-                $d = (string) $r['day'];
+                . "FROM profit_day WHERE day BETWEEN ? AND ? AND channel_id IN ({$inRead}) GROUP BY channel_id, day"
+                . ($page ? " UNION ALL SELECT -1, MIN(day), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 FROM profit_day WHERE channel_id IN ({$in})" : ''),
+                [$spanFrom, $spanTo, ...$read, ...($page ? $ids : [])]) as $r) {
                 $ch = (int) $r['channel_id'];
-                foreach (['orders', 'units', 'sale_ex', 'order_refund_ex', 'cost', 'units_no_cost', 'delivery_ex', 'own_units', 'own_sale_ex', 'own_refund_ex', 'own_cost', 'own_no_cost'] as $k) {
+                if ($ch === -1) {
+                    $first = $r['day'] === null ? null : (string) $r['day'];
+                    continue;
+                }
+                $d = (string) $r['day'];
+                foreach ($cols as $k) {
                     if (in_array($ch, $ids, true)) {
                         $byDay[$d][$k] = ($byDay[$d][$k] ?? 0) + (int) $r[$k];
                     }
@@ -254,13 +275,11 @@ final class OwnerDashboard
                 return ProfitViews::figures($raw);
             };
             $cur = $sum($from, $to);
-            $first = null;
             if ($page) {
                 $cur['pending'] = array_sum($sv->pending($from, $to, $shop));
-                $first = $this->db->value("SELECT MIN(day) FROM profit_day WHERE channel_id IN ({$in})", $ids);
             }
             // the trading comparison: only when CW holds trading days from before (its own availability; the Codex review of stage B, #11)
-            $hasBefore = $page && $compare && $first !== null && (string) $first <= $cf;
+            $hasBefore = $page && $compare && $first !== null && $first <= $cf;
             $prev = $hasBefore ? $sum($cf, $ct) : null;
 
             // real profit: Real profit's rows of the page's shop only (#5; All shops: the three), and the canonical day set (the day line, the
@@ -309,7 +328,7 @@ final class OwnerDashboard
                 $shopRows[] = ['id' => $sid, 'name' => (string) ($names[$sid] ?? $sid), 'f' => ProfitViews::figures($byShop[$sid] ?? []), 'real' => $byId[$sid] ?? null,
                     'read' => isset($byId[$sid])];
             }
-            $out = ['from' => $from, 'to' => $to, 'cf' => $cf, 'ct' => $ct, 'compare' => $compare, 'hasBefore' => $hasBefore, 'first' => $first === null ? null : (string) $first,
+            $out = ['from' => $from, 'to' => $to, 'cf' => $cf, 'ct' => $ct, 'compare' => $compare, 'hasBefore' => $hasBefore, 'first' => $first,
                 'cur' => $cur, 'prev' => $prev, 'realNow' => $realNow, 'realPrev' => $realPrev, 'rows' => $rows, 'wf' => $wf, 'daysOk' => $daysOk,
                 'points' => $points, 'shops' => $shopRows, 'withExpenses' => $this->withExpenses];
             if (!$page) {

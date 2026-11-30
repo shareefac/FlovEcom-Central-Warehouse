@@ -40,9 +40,26 @@ final class ExpenseViews
     /** CW-1198 (#5): the snapshot (its serial) in which the viewer was found to see the expenses */
     private ?int $guardedIn = null;
 
+    /**
+     * The three shops as the request read them already (CW-1198, #5: the Dashboard's controller reads them for its shop filter; the channels
+     * are fixed rows): shops() gives them without reading again.
+     *
+     * @param list<array{id: int, code: string, name: string}> $shops
+     */
+    public function knownShops(array $shops): void
+    {
+        $this->givenShops = $shops;
+    }
+
+    /** @var list<array{id: int, code: string, name: string}>|null */
+    private ?array $givenShops = null;
+
     /** @return list<array{id: int, code: string, name: string}> the three shops in their order (their ids); read once per snapshot (CW-1198, #5) */
     public function shops(): array
     {
+        if ($this->givenShops !== null) {
+            return $this->givenShops;
+        }
         $serial = ProfitDays::serial($this->db);
         if ($serial !== null && $this->shopsRead !== null && $this->shopsRead[0] === $serial) {
             return $this->shopsRead[1];

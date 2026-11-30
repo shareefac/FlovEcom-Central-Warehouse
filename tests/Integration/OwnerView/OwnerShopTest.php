@@ -32,14 +32,17 @@ final class OwnerShopTest extends OwnerViewTestCase
     private static function switchLink(UiResponse $r, string $name): string
     {
         $xp = new \DOMXPath($r->dom());
-        // the shops side by side: each shop's row is a switch (its link carries this session's pick)
-        foreach ($xp->query("//table[contains(@class, 'dash-shops-table')]//th//a") ?: [] as $a) {
-            \assert($a instanceof \DOMElement);
-            if (trim($a->textContent) === $name) {
-                return html_entity_decode($a->getAttribute('href'));
+        // the switch: "Keep this shop" with the shop chosen (the options form's own button and its pick). The shops side by side open a shop for
+        // the page only (the Codex review of stage B, #13: OwnerStageBFixesTest::testF13)
+        $pick = $xp->query("//form//button[@name='pick']")->item(0);
+        \assert($pick instanceof \DOMElement, 'no Keep this shop button');
+        foreach ($xp->query("//form//select[@name='store']/option") ?: [] as $o) {
+            \assert($o instanceof \DOMElement);
+            if (trim($o->textContent) === $name) {
+                return '/ui/profit/dashboard?' . http_build_query(['store' => $o->getAttribute('value'), 'pick' => $pick->getAttribute('value')]);
             }
         }
-        self::fail("no switch link {$name}");
+        self::fail("no shop {$name} to keep");
     }
 
     private static function go(KernelBrowser $web, string $href): UiResponse
