@@ -101,7 +101,6 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
     public function testF5TheStatementBudgetOfASignedInOwnersDashboard(): void
     {
         $shops = self::shopsWithDays();
-        self::$db->exec("UPDATE app_setting SET value_json = CAST('\"on\"' AS JSON) WHERE setting_key = 'delivery.est_mode'");
         $owner = $this->ownerUser();
         $signedIn = $this->signIn($owner);
         $db = Db::connect(TestDb::config()->dbApp()->withDatabase(TestDb::name()));
@@ -110,15 +109,35 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
         $web = new KernelBrowser(new Kernel(static fn (): Db => $db, static fn (): string => $key, static function (string $m): void {
         }, fn (Db $d): array => $this->handlers($d)));
         $web->cookies = $signedIn->cookies;
-        foreach (['one shop' => [self::q($shops['vapeandgo']), 40], 'All shops' => [['store' => 'all', 'period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30'], 60]]
-            as $what => [$q, $max]) {
-            RecordingStatement::$sql = [];
-            $n = DeliveryEstimates::$evaluations;
-            $r = $web->get('/ui/profit/dashboard', $q);
-            self::assertSame(200, $r->status, $r->describe());
-            self::assertSame(1, DeliveryEstimates::$evaluations - $n, "{$what}: CW-1197's evaluation once");
-            $list = array_map(static fn (string $s): string => substr((string) preg_replace('/\s+/', ' ', $s), 0, 110), RecordingStatement::$sql);
-            self::assertLessThanOrEqual($max, count($list), "{$what}: " . count($list) . " statements:\n" . implode("\n", $list));
+        // the lead's matrix (30 Nov): the estimate off / preview / on x this month, the last 7 days, a 60-day From / To; the page and each download
+        $periods = ['this month' => ['period' => 'this_month'], 'last 7 days' => ['period' => 'last_7'],
+            '60 days' => ['period' => 'choose', 'from' => '2026-10-02', 'to' => '2026-11-30']];
+        $most = [];
+        foreach (['off', 'preview', 'on'] as $mode) {
+            self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = ?', ['"' . $mode . '"', 'delivery.est_mode']);
+            foreach (['one shop' => [(string) $shops['vapeandgo'], 40], 'All shops' => ['all', 60]] as $what => [$store, $max]) {
+                foreach ($periods as $pName => $pq) {
+                    foreach (['' => 'page', '.csv?days' => 'days', '.csv?shops' => 'shops', '.csv?products' => 'products'] as $suffix => $kind) {
+                        RecordingStatement::$sql = [];
+                        $n = DeliveryEstimates::$evaluations;
+                        $path = '/ui/profit/dashboard' . ($suffix === '' ? '' : '.csv');
+                        $r = $web->get($path, ['store' => $store] + $pq + ($suffix === '' ? [] : ['table' => $kind, 'by' => 'product']));
+                        $label = "{$mode} / {$what} / {$pName} / {$kind}";
+                        self::assertSame(200, $r->status, $label . ' ' . $r->describe());
+                        // CW-1197's evaluation: once while the estimate is on (THE evaluation of the snapshot, through its cache), never otherwise;
+                        // the products' download reads no Real profit, so no estimate
+                        self::assertSame($mode === 'on' && $kind !== 'products' ? 1 : 0, DeliveryEstimates::$evaluations - $n, "{$label}: CW-1197's evaluations");
+                        $list = array_map(static fn (string $s): string => substr((string) preg_replace('/\s+/', ' ', $s), 0, 110), RecordingStatement::$sql);
+                        self::assertLessThanOrEqual($max, count($list), "{$label}: " . count($list) . " statements:\n" . implode("\n", $list));
+                        self::assertLessThan(256 * 1048576, memory_get_peak_usage(), "{$label}: memory");
+                        $most[$what][$kind] = max($most[$what][$kind] ?? 0, count($list));
+                    }
+                }
+            }
+        }
+        // the numbers for the report (stderr: not the test's output)
+        foreach ($most as $what => $kinds) {
+            fwrite(STDERR, "F5 most statements, {$what}: " . implode(', ', array_map(static fn (string $k, int $v): string => "{$k} {$v}", array_keys($kinds), $kinds)) . "\n");
         }
     }
 
