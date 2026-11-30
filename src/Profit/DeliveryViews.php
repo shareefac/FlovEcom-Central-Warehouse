@@ -160,6 +160,14 @@ final class DeliveryViews
                 $notBilled++;
             }
         }
+        // CW-1197 (docs/decisions.md DE10): a parcel not billed yet shows what evaluate() says of it (its estimate and rate, or why it has none),
+        // read only when the cheap test above left one waiting and the estimate is on: ONE source, the same as the profit pages'
+        if ($notBilled > 0 && DeliveryEstimates::mode($db) === 'on') {
+            $est = DeliveryEstimates::ofOrder($db, $channelId, $ref);
+            foreach ($out as $i => $p) {
+                $out[$i]['estimate'] = $p['not_billed'] ? ($est[strtolower((string) $p['parcel_ref'])] ?? null) : null;
+            }
+        }
         $pooledCost = array_sum(array_map(static fn (array $x): int => $x['pence'], $rm));
         $pooledN = (int) $db->value("SELECT COUNT(*) FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.channel_id = ? "
             . "AND a.order_ref = ? AND a.dest = 'order' AND a.ended_at IS NULL", [$channelId, $ref]);

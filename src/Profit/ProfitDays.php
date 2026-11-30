@@ -304,7 +304,9 @@ final class ProfitDays
         if (isset(self::$reading[$id]) || $db->inTransaction()) {
             return $fn($db);
         }
-        self::$reading[$id] = true;
+        // CW-1197 (docs/decisions.md DE3): each outermost snapshot gets its own serial, so what is worked out once per snapshot (the delivery
+        // estimate: DeliveryEstimates::evaluate) is never taken from an older one on the same connection. No money logic here.
+        self::$reading[$id] = ++self::$serials;
         try {
             // REPEATABLE READ for this one transaction (CW's sessions read committed: CW\Ops\Snapshot), read only, no lock taken.
             return \CW\Ops\Snapshot::read($db, $fn);
@@ -313,8 +315,19 @@ final class ProfitDays
         }
     }
 
-    /** @var array<int, true> the connections inside snapshot() (a snapshot asked for inside one joins it) */
+    /**
+     * The serial of the snapshot this connection is inside (snapshot(): one consistent REPEATABLE READ moment), null when it is in none (CW-1197,
+     * DE3: the delivery estimate refuses to be worked out outside one).
+     */
+    public static function serial(Db $db): ?int
+    {
+        return self::$reading[spl_object_id($db)] ?? null;
+    }
+
+    /** @var array<int, int> the connections inside snapshot() and the serial of each one's snapshot (a snapshot asked for inside one joins it) */
     private static array $reading = [];
+    /** The last serial handed out (CW-1197, DE3). */
+    private static int $serials = 0;
 
     /**
      * new - old per key and field, the keys in order, the rows with no difference left out.

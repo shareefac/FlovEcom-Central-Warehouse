@@ -61,6 +61,19 @@ final class Settings
         'delivery.p2g_from_vapebig' => ['pattern' => '/^(20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$/D', 'pattern_says' => 'a day like 2026-11-01 (empty: switched off)'],
         'delivery.p2g_tracking_wait_days' => ['min' => 0, 'max' => 30],
         'delivery.p2g_price_wait_hours' => ['min' => 1, 'max' => 168],
+        // 0087 (CW-1197, docs/decisions.md DE2, DE4, DE6, DE7, DE11): the delivery estimate. Its mode is three words (a string: "0", "1" and "true" are
+        // refused, never read as a switch); the time limits, the bill chain's gap, the rate's sample and lookback, the unread account (Q3), the alert
+        'delivery.est_mode' => ['in' => ['off', 'preview', 'on'], 'required' => true],
+        'delivery.est_close_days_dpd' => ['min' => 1, 'max' => 30, 'required' => true],
+        'delivery.est_close_days_royal_mail' => ['min' => 1, 'max' => 30, 'required' => true],
+        'delivery.est_max_days' => ['min' => 7, 'max' => 120, 'required' => true],
+        'delivery.est_bill_gap_days' => ['min' => 7, 'max' => 21, 'required' => true],
+        'delivery.est_rate_min_parcels' => ['min' => 1, 'max' => 1000, 'required' => true],
+        'delivery.est_rate_lookback_days' => ['min' => 7, 'max' => 90, 'required' => true],
+        'delivery.est_unread' => ['pattern' => '/^((royal_mail|dpd):[a-z][a-z0-9_]{0,31}:[A-Za-z0-9-]{1,32}:20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?$/D',
+            'pattern_says' => 'empty, or carrier:shop:the account whose prices are used:first day, like royal_mail:vapebig:0706703000:2026-12-01'],
+        'delivery.est_unread_max_days' => ['min' => 1, 'max' => 120, 'required' => true],
+        'delivery.est_alert_listed' => ['min' => 0, 'max' => 100000, 'required' => true],
         // Each shop's first real profit day (0079, EX39) is never before the first day CW holds that shop's sales: the floor is read from the
         // data (the shop's first day in profit_day), so it is always the real one (the Fable re-check of 8dbee81, F-A; docs/decisions.md EX63).
         'profit.real_from_vapeandgo' => ['sales_from' => 'vapeandgo'],

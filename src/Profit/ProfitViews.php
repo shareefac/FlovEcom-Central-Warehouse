@@ -44,8 +44,18 @@ final class ProfitViews
         . 'COALESCE(SUM(p.units_no_cost), 0) AS units_no_cost, COALESCE(SUM(p.own_units), 0) AS own_units, COALESCE(SUM(p.own_sale_ex), 0) AS own_sale_ex, '
         . 'COALESCE(SUM(p.own_cost), 0) AS own_cost, COALESCE(SUM(p.own_no_cost), 0) AS own_no_cost';
 
-    public function __construct(private readonly Db $db)
+    /**
+     * @param ?string $estMode CW-1197 (docs/decisions.md DE10): the delivery estimate's mode the figures are worked out in; null: the setting
+     *   (delivery.est_mode). Only "on" adds it: off and preview are the pages of before, figure for figure (the go-live kit's gate G2 passes "on")
+     */
+    public function __construct(private readonly Db $db, private readonly ?string $estMode = null)
     {
+    }
+
+    /** Whether the delivery estimate is in the figures (CW-1197, DE10): mode on. Read inside the page's snapshot. */
+    public function estOn(): bool
+    {
+        return ($this->estMode ?? DeliveryEstimates::mode($this->db)) === 'on';
     }
 
     /** @return list<array{id: int, code: string, name: string}> */
@@ -93,7 +103,10 @@ final class ProfitViews
     {
         $r = $this->db->one('SELECT ' . self::SUMS . ' FROM profit_day WHERE day BETWEEN ? AND ?' . ($store === null ? '' : ' AND channel_id = ?'),
             [$from, $to, ...($store === null ? [] : [$store])]) ?? [];
-        return self::figures($r + ['pending' => array_sum($this->pending($from, $to, $store)), 'own_pending' => array_sum($this->pending($from, $to, $store, true))]);
+        // CW-1197 (DE10): the delivery not billed yet (estimated) of the same days, from THE evaluation of this snapshot (one per snapshot)
+        $est = $this->estOn() ? DeliveryEstimates::sum(DeliveryEstimates::evaluate($this->db), $from, $to, $store)['total'] : null;
+        return self::figures($r + ['pending' => array_sum($this->pending($from, $to, $store)), 'own_pending' => array_sum($this->pending($from, $to, $store, true)),
+            'delivery_est' => $est ?? 0, 'est_on' => $est !== null]);
     }
 
     /**
@@ -132,10 +145,27 @@ final class ProfitViews
         $groups = [];
         $pending = $this->pending($from, $to, $store);
         $ownPending = $this->pending($from, $to, $store, true);
-        foreach ($this->db->all('SELECT day, ' . self::SUMS . ' FROM profit_day WHERE day BETWEEN ? AND ?' . ($store === null ? '' : ' AND channel_id = ?')
-            . ' GROUP BY day ORDER BY day', [$from, $to, ...($store === null ? [] : [$store])]) as $r) {
+        // CW-1197 (DE10): each day's delivery not billed yet (estimated), from THE evaluation of this snapshot; a day with an estimate and no
+        // summary row is a row too (its figures 0), so the days add up to the total
+        $on = $this->estOn();
+        $est = $on ? DeliveryEstimates::byDay(DeliveryEstimates::evaluate($this->db), $from, $to, $store) : [];
+        $rows = $this->db->all('SELECT day, ' . self::SUMS . ' FROM profit_day WHERE day BETWEEN ? AND ?' . ($store === null ? '' : ' AND channel_id = ?')
+            . ' GROUP BY day ORDER BY day', [$from, $to, ...($store === null ? [] : [$store])]);
+        if ($est !== []) {
+            $have = array_flip(array_map(static fn (array $r): string => (string) $r['day'], $rows));
+            foreach ($est as $d => $p) {
+                if (!isset($have[$d])) {
+                    $rows[] = ['day' => $d];
+                }
+            }
+            usort($rows, static fn (array $a, array $b): int => strcmp((string) $a['day'], (string) $b['day']));
+        }
+        foreach ($rows as $r) {
             $r['pending'] = $pending[(string) $r['day']] ?? 0;
             $r['own_pending'] = $ownPending[(string) $r['day']] ?? 0;
+            if ($on) {
+                $r['delivery_est'] = $est[(string) $r['day']] ?? 0;
+            }
             $d = new \DateTimeImmutable((string) $r['day']);
             [$gFrom, $gTo] = match ($by) {
                 'week' => [$d->modify('monday this week')->format('Y-m-d'), $d->modify('sunday this week')->format('Y-m-d')],
@@ -150,7 +180,7 @@ final class ProfitViews
             }
         }
         krsort($groups);
-        return array_values(array_map(static fn (array $g): array => ['from' => $g['from'], 'to' => $g['to'], 'f' => self::figures($g['raw'])], $groups));
+        return array_values(array_map(static fn (array $g): array => ['from' => $g['from'], 'to' => $g['to'], 'f' => self::figures($g['raw'] + ['est_on' => $on])], $groups));
     }
 
     /**
@@ -159,6 +189,12 @@ final class ProfitViews
      * @return array{rows: list<array<string, mixed>>, more: bool}
      */
     public function breakdown(string $from, string $to, ?int $store, string $by, string $sort): array
+    {
+        return ProfitDays::snapshot($this->db, fn (): array => $this->breakdownNow($from, $to, $store, $by, $sort));
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, more: bool} breakdown() inside the caller's snapshot */
+    private function breakdownNow(string $from, string $to, ?int $store, string $by, string $sort): array
     {
         // Goods sold as the rows show them (figures()): by shop, the lines less the refunds kept at order level (the Codex review of 92efa82,
         // c4); by product, brand or supplier, the lines (those refunds are on no product: the page says how much they are, c7).
@@ -206,8 +242,14 @@ final class ProfitViews
                 . " WHERE {$where} GROUP BY p.sku_id, s.name, s.code{$having} ORDER BY {$order}, p.sku_id LIMIT {$limit}", [...$params, ...$params]),
         };
         $more = count($rows) > self::ROW_LIMIT;
+        // CW-1197 (DE10): by shop, each shop's delivery not billed yet (estimated) of the days, from THE evaluation of this snapshot
+        $ev = $by === 'shop' && $this->estOn() ? DeliveryEstimates::evaluate($this->db) : null;
         $out = [];
         foreach (array_slice($rows, 0, self::ROW_LIMIT) as $r) {
+            if ($ev !== null) {
+                $r['delivery_est'] = DeliveryEstimates::sum($ev, $from, $to, (int) $r['id'])['total'];
+                $r['est_on'] = true;
+            }
             $out[] = ['id' => $r['id'] === null ? null : (int) $r['id'], 'label' => (string) $r['label'], 'code' => $r['code'] === null ? null : (string) $r['code'],
                 'f' => self::figures($r)];
         }
@@ -604,11 +646,14 @@ final class ProfitViews
         $delivery = (int) ($r['delivery_ex'] ?? 0);
         $deliveryCost = (int) ($r['delivery_cost'] ?? 0);
         $deliveryOther = (int) ($r['delivery_other'] ?? 0);
+        // CW-1197 (DE10): the delivery not billed yet (estimated), 0 unless the estimate is on; never inside the carriers' bills
+        $deliveryEst = (int) ($r['delivery_est'] ?? 0);
         return ['orders' => (int) ($r['orders'] ?? 0), 'resends' => (int) ($r['resends'] ?? 0), 'units' => (int) ($r['units'] ?? 0), 'goods' => $goods, 'cost' => $cost,
             'profit' => $goods - $cost, 'margin_bp' => ProfitMath::marginBp($goods - $cost, $goods), 'delivery' => $delivery,
             // Delivery on its own line, never in the goods margin (0077, docs/decisions.md DL23): what it cost on the orders, the carriers' charges on no
             // order, and delivery charged less both.
-            'delivery_cost' => $deliveryCost, 'delivery_other' => $deliveryOther, 'delivery_result' => $delivery - $deliveryCost - $deliveryOther,
+            'delivery_cost' => $deliveryCost, 'delivery_other' => $deliveryOther, 'delivery_est' => $deliveryEst, 'est_on' => (bool) ($r['est_on'] ?? false),
+            'delivery_result' => $delivery - $deliveryCost - $deliveryOther - $deliveryEst,
             // PayPal's money (0080, PPF7): on the orders, on no order, and both
             'fee_cost' => (int) ($r['fee_cost'] ?? 0), 'fee_other' => (int) ($r['fee_other'] ?? 0), 'fees' => (int) ($r['fee_cost'] ?? 0) + (int) ($r['fee_other'] ?? 0),
             // Global Payments' card fees (0084, GPF11): on the orders, the part of them still estimated, on no order, and all of them; they stay

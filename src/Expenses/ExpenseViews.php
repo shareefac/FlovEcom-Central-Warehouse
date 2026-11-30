@@ -366,9 +366,10 @@ final class ExpenseViews
      *
      * @return list<array{shop_id: int, shop: string, code: string, started: bool, from: ?string, counted_from: ?string, goods: ?int, cost: ?int, delivery: ?int, delivery_cost: ?int, fees: ?int, fees_other: ?int, fees_from: ?string, expenses: ?int, expenses_count: int, regular: ?int, real: ?int, incomplete: bool, no_cost: int}>
      */
-    public function realProfit(string $from, string $to, ?int $shop, bool $withExpenses = true): array
+    public function realProfit(string $from, string $to, ?int $shop, bool $withExpenses = true, ?string $estMode = null): array
     {
-        $views = new ProfitViews($this->db);
+        // CW-1197 (docs/decisions.md DE10): the delivery estimate's mode the figures are worked out in (null: the setting; the kit's gate passes it)
+        $views = new ProfitViews($this->db, $estMode);
         return ProfitDays::snapshot($this->db, function () use ($views, $from, $to, $shop, $withExpenses): array {
             if ($withExpenses) {
                 $this->guard();
@@ -390,7 +391,7 @@ final class ExpenseViews
                 $a = $start !== null && $start > $from ? $start : $from;
                 $row = ['shop_id' => $s['id'], 'shop' => $s['name'], 'code' => $s['code'], 'started' => $start !== null && $a <= $to, 'from' => $start,
                     'counted_from' => $start !== null && $start > $from && $start <= $to ? $start : null, 'goods' => null, 'cost' => null, 'delivery' => null,
-                    'delivery_cost' => null, 'fees' => null, 'fees_other' => null, 'fees_from' => null, 'expenses' => null, 'expenses_count' => 0, 'regular' => null, 'real' => null, 'incomplete' => false,
+                    'delivery_cost' => null, 'delivery_est' => null, 'est_on' => false, 'fees' => null, 'fees_other' => null, 'fees_from' => null, 'expenses' => null, 'expenses_count' => 0, 'regular' => null, 'real' => null, 'incomplete' => false,
                     'no_cost' => 0, 'own' => null, 'gp' => null, 'gp_est' => 0, 'gp_other' => 0, 'gp_on' => false, 'gp_due' => false, 'gp_from' => null];
                 if (!$row['started']) {
                     $out[] = $row;
@@ -403,7 +404,11 @@ final class ExpenseViews
                 // day only says whether its fees are read (fees_from: the note) and the "not on an order" part is its own line under them
                 $feesFrom = \CW\Profit\PaypalFees::feesFrom($this->db, $s['code']);
                 $fees = (int) $f['fee_cost'] + (int) $f['fee_other'];
-                $row = ['goods' => (int) $f['goods'], 'cost' => (int) $f['cost'], 'delivery' => (int) $f['delivery'], 'delivery_cost' => $deliveryCost, 'fees' => $fees,
+                // CW-1197 (DE10): the delivery not billed yet (estimated), its own line under the carriers' bills (which stay what the bills say), taken
+                // off the real profit; 0 and not drawn unless the estimate is on
+                $deliveryEst = (int) $f['delivery_est'];
+                $row = ['goods' => (int) $f['goods'], 'cost' => (int) $f['cost'], 'delivery' => (int) $f['delivery'], 'delivery_cost' => $deliveryCost,
+                    'delivery_est' => $deliveryEst, 'est_on' => (bool) $f['est_on'], 'fees' => $fees,
                     'fees_other' => (int) $f['fee_other'], 'fees_from' => $feesFrom !== null && $feesFrom <= $to ? $feesFrom : null,
                     // Not complete while ANY unit counted has no buying price or waits for it (the margin pages' 0.5% rule is for a margin; a real
                     // profit is an amount: the Codex check r3, H5).
@@ -418,7 +423,7 @@ final class ExpenseViews
                     $e = $this->expensesBy($a, $to, $s['id'])[$s['id']] ?? ['net' => 0, 'count' => 0];
                     $reg = $this->regularBy($a, $to, $s['id'])[$s['id']] ?? 0;
                     $row = ['expenses' => $e['net'], 'expenses_count' => $e['count'], 'regular' => $reg,
-                        'real' => $row['goods'] - $row['cost'] + $row['delivery'] - $deliveryCost - $row['fees'] - $row['gp'] - $e['net'] - $reg] + $row;
+                        'real' => $row['goods'] - $row['cost'] + $row['delivery'] - $deliveryCost - $deliveryEst - $row['fees'] - $row['gp'] - $e['net'] - $reg] + $row;
                 }
                 $out[] = $row;
             }

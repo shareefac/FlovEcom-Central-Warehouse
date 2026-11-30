@@ -75,7 +75,7 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
     public function test_r1h1_corrected_file_omits_parcels(): void
     {
         foreach (['3001' => '6510000001', '3002' => '6510000002', '3003' => '6510000003'] as $ref => $t) {
-            self::dpdOrder($this->vpg, $ref, '16' . $ref . '00', '2026-11-21', $t);
+            self::dpdOrder($this->vpg, (string) $ref, '16' . $ref . '00', '2026-11-21', $t);
         }
         self::dpdOrder($this->vpg, '3004', '1630040', '2026-11-28', '6510000004');
         $w1 = [self::dpdLine('2026-11-15', '6519999999', 500), self::dpdLine('2026-11-21', '6510000001', 380), self::dpdLine('2026-11-21', '6510000002', 380),
@@ -83,7 +83,8 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
         $bill1 = $this->dpdBill($w1, '62100001');
         $this->dpdBill([self::dpdLine('2026-11-28', '6510000004', 376)], '62100002');
         $ev = self::ev();
-        self::assertSame(['real', 'real', 'real', 'real'], array_map(fn (string $r): string => self::st($ev, $this->vpg, $r), ['3001', '3002', '3003', '3004']));
+        self::assertSame(['not read', 'not read', 'not read', 'real'], array_map(fn (string $r): string => self::st($ev, $this->vpg, $r), ['3001', '3002', '3003', '3004']),
+            'the 21 Nov parcels are before the read scope (billed: nothing to read)');
         self::assertSame('2026-11-28', $ev['accounts'][$this->dpdAcct]['through']);
         self::assertSame('2026-11-22', $ev['scope']['dpd|' . $this->vpg], 'the normal scope starts after the 21 Nov parcels');
         $before = self::sum('2026-11-21', '2026-11-21', $this->vpg);
@@ -91,7 +92,8 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
         // the corrected file: the 15 Nov line and parcel 3003's line of 21 Nov kept, parcels 3001 and 3002 left out
         (new DeliveryBills(self::$db, $this->clock()))->replace(self::system(), $bill1, \CW\Tests\Support\DpdCsv::file([$w1[0], $w1[3]], ['invoice' => '62100001']));
         $ev = self::ev();
-        self::assertSame(['estimated_replaced', 'estimated_replaced', 'real'], array_map(fn (string $r): string => self::st($ev, $this->vpg, $r), ['3001', '3002', '3003']));
+        self::assertSame(['estimated_replaced', 'estimated_replaced', 'not read'], array_map(fn (string $r): string => self::st($ev, $this->vpg, $r), ['3001', '3002', '3003']),
+            'the two left out are read by the re-opened bills\' read; 3003 is billed on the corrected file (before the scope)');
         self::assertSame(376, self::parcel($ev, $this->vpg, '3001')['rate'], 'the newest live bill\'s price');
         $after = self::sum('2026-11-21', '2026-11-21', $this->vpg);
         self::assertSame(['cost' => 390, 'other' => 0, 'est' => 752, 'sum' => 1142], $after);

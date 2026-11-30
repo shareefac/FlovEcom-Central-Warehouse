@@ -50,6 +50,14 @@ abstract class IntegrationTestCase extends TestCase
         self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'delivery.p2g_tracking_wait_days' THEN CAST('3' AS JSON) "
             . "WHEN 'delivery.p2g_price_wait_hours' THEN CAST('6' AS JSON) ELSE CAST('\"\"' AS JSON) END WHERE setting_key IN ('delivery.p2g_from_vapeandgo', "
             . "'delivery.p2g_from_vapebig', 'delivery.p2g_tracking_wait_days', 'delivery.p2g_price_wait_hours')");
+        // The delivery estimate (0087, CW-1197 DE2) starts back at its seeded settings: off, the limits as seeded, no unread account (a schema
+        // before 0087 has none of these rows: nothing changes); the tests' clock and evaluation memo of DeliveryEstimates are left to EstTestCase.
+        self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'delivery.est_mode' THEN CAST('\"off\"' AS JSON) "
+            . "WHEN 'delivery.est_close_days_dpd' THEN CAST('7' AS JSON) WHEN 'delivery.est_close_days_royal_mail' THEN CAST('14' AS JSON) "
+            . "WHEN 'delivery.est_max_days' THEN CAST('45' AS JSON) WHEN 'delivery.est_bill_gap_days' THEN CAST('10' AS JSON) "
+            . "WHEN 'delivery.est_rate_min_parcels' THEN CAST('10' AS JSON) WHEN 'delivery.est_rate_lookback_days' THEN CAST('35' AS JSON) "
+            . "WHEN 'delivery.est_unread_max_days' THEN CAST('120' AS JSON) WHEN 'delivery.est_alert_listed' THEN CAST('25' AS JSON) "
+            . "ELSE CAST('\"\"' AS JSON) END WHERE setting_key LIKE 'delivery.est\\_%'");
         // "Claude reads the upload" (0082, AI7) starts back at its seeded state after a test that set it: off, no key, the month's limit and
         // the prices as seeded (a schema before 0082 has none of these rows: nothing changes).
         self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'ai.read_uploads' THEN CAST('false' AS JSON) "
