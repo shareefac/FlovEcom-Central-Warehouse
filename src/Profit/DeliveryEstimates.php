@@ -45,6 +45,13 @@ final class DeliveryEstimates
         'estimated', 'no_rate', 'ended'];
     /** Why an estimate ended (rule 11, DE6). */
     public const ENDED = ['bills_past', 'never_charged', 'no_label', 'age_cap'];
+    /**
+     * The Royal Mail parcels labelled up to this many days before the read scope take part in the booked excess's reconciliation (rule 7: a unit
+     * of a day is the earliest parcel's that can have been manifested on it; the Codex review of d10a2030, H6): its label day + 3 reaches the
+     * scope's first possible days. The rows, labels and prices are read 3 days earlier still (a label is manifested at most 3 days before its
+     * parcel's label day: DeliveryBills::WINDOW_AFTER).
+     */
+    public const RECONCILE_BACK = self::NO_LABEL_DAYS + DeliveryBills::WINDOW_AFTER;
     /** The held reasons of a label that found its CW parcel (LabelDestinations::HELD less those of a label on no CW parcel). */
     public const HELD_WITH_PARCEL = ['two_parcels', 'other_shop', 'carrier', 'ref_differs', 'ref_unusable', 'shop_differs'];
     /** The days a Royal Mail parcel with no label may have been manifested on: its label day to this many days after. */
@@ -56,6 +63,8 @@ final class DeliveryEstimates
     public static ?\Closure $testClock = null;
     /** bin/delivery_estimates.php --time --backlog=N: the close days raised by N in that run only (bills N days late; nothing is written). */
     public static int $backlogDays = 0;
+    /** The go-live gate G5 only (PLAN 6.4): these days read as covered by no report (the wider scope of a missing report; nothing is written). @var list<string> */
+    public static array $assumeUncovered = [];
     /** How many evaluations ran (not memo hits): the tests and the kit's gate assert one per page snapshot (DE3). */
     public static int $evaluations = 0;
     /** @var array<string, array<string, mixed>> "connection:serial" => its evaluation */
@@ -156,6 +165,7 @@ final class DeliveryEstimates
         $svcProduct = [];
         $flat = [];
         $bandSvc = [];
+        $bandProducts = [];
         foreach ($products as $code => $p) {
             if ($p['service_code'] !== null) {
                 $svcProduct[(string) $p['service_code']] = (string) $code;
@@ -165,6 +175,7 @@ final class DeliveryEstimates
             }
             if ($p['kind'] === 'band' && $p['service_code'] !== null) {
                 $bandSvc[] = (string) $p['service_code'];
+                $bandProducts[] = (string) $code;
             }
         }
 
@@ -211,7 +222,9 @@ final class DeliveryEstimates
         if ($rmActive !== []) {
             foreach ($db->all('SELECT DISTINCT account_id, day FROM carrier_day_cover WHERE account_id IN (' . self::marks($rmActive) . ') AND day >= ?',
                 [...$rmActive, $ageCap]) as $r) {
-                $cover[(int) $r['account_id'] . '|' . $r['day']] = true;
+                if (!in_array((string) $r['day'], self::$assumeUncovered, true)) {
+                    $cover[(int) $r['account_id'] . '|' . $r['day']] = true;
+                }
             }
         }
         // the earliest day of a Royal Mail row waiting for a report, or of a label price held for a check that HAS a CW parcel (LabelDestinations'
@@ -264,6 +277,9 @@ final class DeliveryEstimates
         // 4. the candidates (one set read by label time from the read scope; the unread shops apart; the re-opened ones by key)
         $cands = [];
         $minStart = $scope === [] ? null : min($scope);
+        $rmStart = self::minOf($scope, 'royal_mail');
+        // the Royal Mail parcels just before the scope, for the booked excess only (H6): read, reconciled, then left out
+        $candFrom = $minStart === null ? null : ($rmStart === null ? $minStart : min($minStart, self::addDays($rmStart, -self::RECONCILE_BACK)));
         $sel = 'SELECT p.channel_id, p.order_ref, p.parcel_ref, p.carrier, p.service_code, p.service, p.tracking_no, p.label_at, p.is_manual, o.day FROM sale_parcel p '
             . 'JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref ';
         $where = "p.removed_at IS NULL AND o.day IS NOT NULL AND p.parcel_ref LIKE 'odl:%' AND p.label_at IS NOT NULL "
@@ -271,8 +287,8 @@ final class DeliveryEstimates
         $take = static function (array $r) use (&$cands): void {
             $cands[(int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2])] ??= $r;
         };
-        if ($minStart !== null) {
-            foreach (self::rows($db, $sel . 'WHERE p.label_at >= ? AND ' . $where, [Clock::db(ReportRefresh::bounds($minStart)[0])]) as $r) {
+        if ($candFrom !== null) {
+            foreach (self::rows($db, $sel . 'WHERE p.label_at >= ? AND ' . $where, [Clock::db(ReportRefresh::bounds($candFrom)[0])]) as $r) {
                 $take($r);
             }
         }
@@ -298,41 +314,31 @@ final class DeliveryEstimates
 
         // 5. the live evidence (set reads by index, from the scope)
         $dpdStart = self::minOf($scope, 'dpd');
-        $rmStart = self::minOf($scope, 'royal_mail');
         $dpdBase = [];
         $dpdOther = [];
+        $dpdTake = static function (array $r) use (&$dpdBase, &$dpdOther): void {
+            if ($r[0] === 'matched') {
+                if ((int) $r[7] === 1) {
+                    $dpdBase[(int) $r[1] . '|' . strtolower((string) $r[2]) . '|' . strtolower((string) $r[3])] = true;
+                }
+            } elseif ((int) $r[6] === 1 && $r[4] !== null && $r[4] !== '') {
+                $dpdOther[(string) $r[4]][] = (string) $r[5];
+            }
+        };
+        $dpdSel = "SELECT l.match_state, l.channel_id, l.order_ref, l.parcel_ref, l.consignment, l.line_date, (COALESCE(JSON_EXTRACT(l.money, '$.Revenue'), 0) > 0) AS rev, "
+            . self::dpdBaseSql('l', true) . " AS base FROM carrier_invoice_line l JOIN carrier_invoice i ON i.id = l.invoice_id AND i.status = 'live' AND i.carrier = 'dpd' "
+            . "WHERE l.match_state IN ('matched', 'not_matched', 'ambiguous') AND ";
         if ($dpdStart !== null) {
-            foreach (self::rows($db, "SELECT l.match_state, l.channel_id, l.order_ref, l.parcel_ref, l.consignment, l.line_date, "
-                . "(COALESCE(JSON_EXTRACT(l.money, '$.Revenue'), 0) > 0) AS rev, (JSON_LENGTH(l.money) = 0 AND l.header_parcel IS NOT NULL "
-                . "AND l.header_parcel <> COALESCE(l.parcel_no, '')) AS later FROM carrier_invoice_line l JOIN carrier_invoice i ON i.id = l.invoice_id "
-                . "AND i.status = 'live' AND i.carrier = 'dpd' WHERE l.match_state IN ('matched', 'not_matched', 'ambiguous') AND l.line_date >= ?",
-                [self::addDays($dpdStart, -DeliveryBills::WINDOW_AFTER)]) as $r) {
-                $base = (int) $r[6] === 1 || (int) $r[7] === 1;
-                if ($r[0] === 'matched') {
-                    if ($base) {
-                        $dpdBase[(int) $r[1] . '|' . strtolower((string) $r[2]) . '|' . strtolower((string) $r[3])] = true;
-                    }
-                } elseif ((int) $r[6] === 1 && $r[4] !== null && $r[4] !== '') {
-                    $dpdOther[(string) $r[4]][] = (string) $r[5];
-                }
+            foreach (self::rows($db, $dpdSel . 'l.line_date >= ?', [self::addDays($dpdStart, -DeliveryBills::WINDOW_AFTER)]) as $r) {
+                $dpdTake($r);
             }
         }
-        $rowsFrom = $rmStart === null ? null : self::addDays($rmStart, -DeliveryBills::WINDOW_AFTER);
-        // Parcel2Go's price rows booked to an order or a shop, by tracking number (rules 1, 2)
-        $p2gOn = [];
-        $p2gCovered = [];
-        if ($minStart !== null) {
-            foreach (self::rows($db, "SELECT pp.tracking_no, a.dest, a.channel_id, a.order_ref, a.parcel_ref FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
-                . "AND i.status = 'live' AND i.carrier = 'parcel2go' JOIN p2g_charge c ON c.invoice_id = a.invoice_id AND c.row_no = a.row_no AND c.kind = 'price' "
-                . 'JOIN p2g_parcel pp ON pp.account_id = c.account_id AND pp.order_line_id = c.order_line_id '
-                . "WHERE a.dest IN ('order', 'shop') AND a.day >= ? AND a.ended_at IS NULL AND pp.tracking_no IS NOT NULL", [self::addDays($minStart, -DeliveryBills::WINDOW_AFTER)]) as $r) {
-                $onKey = $r[1] === 'order' ? (int) $r[2] . '|' . strtolower((string) $r[3]) . '|' . strtolower((string) $r[4]) : null;
-                if ($onKey !== null) {
-                    $p2gOn[$onKey] = true;
-                }
-                $p2gCovered[strtoupper((string) $r[0])][] = $onKey;
-            }
-        }
+        // the Royal Mail evidence is read from before the parcels of the reconciliation (RECONCILE_BACK) less a label's 3 days
+        $rowsFrom = $rmStart === null ? null : self::addDays($rmStart, -self::RECONCILE_BACK - DeliveryBills::WINDOW_AFTER);
+        // Parcel2Go's price shares (rules 1, 2), each share on its own parcel, from the earliest candidate less Parcel2Go's own window (H1)
+        $p2g = $candFrom === null ? ['on' => [], 'covered' => []] : self::p2gShares($db, self::addDays($candFrom, -Parcel2Go::WINDOW_AFTER), []);
+        $p2gOn = $p2g['on'];
+        $p2gCovered = $p2g['covered'];
         // Royal Mail: the live rows of the flat products, the label prices and the waiting rows, the labels by tracking number
         $rows = [];
         $alloc = [];
@@ -368,16 +374,69 @@ final class DeliveryEstimates
         // the Special Delivery manifests (band): every live price of their labels and every live row of each, whatever its date (the Codex check r2,
         // H1), read once from the earlier of the lookback and the scope's rows: the base prices on the parcels (rule 1, 4-6), the rate, Part B
         $band = ($rmActive === [] || $bandSvc === [] || $rowsFrom === null) ? ['m' => [], 'label' => [], 'on_parcel' => []]
-            : self::bandManifests($db, $rmActive, $bandSvc, min($lookback, $rowsFrom));
+            : self::bandManifests($db, $rmActive, $bandSvc, $bandProducts, min($lookback, $rowsFrom));
         $rmOnParcel += $band['on_parcel'];
         $labelPrice += $band['label'];
+        // the re-opened parcels (rule 8) read whatever their label day: their own live evidence by tracking number and parcel, whatever its date (H2)
+        $reTrack = [];
+        $reOrders = [];
+        foreach ($reopened as $k => $x) {
+            if (isset($cands[$k])) {
+                $t = strtoupper((string) ($cands[$k][6] ?? ''));
+                if ($t !== '') {
+                    $reTrack[$t] = true;
+                }
+                $reOrders[(int) $cands[$k][0] . '|' . $cands[$k][1]] = [(int) $cands[$k][0], (string) $cands[$k][1]];
+            }
+        }
+        if ($reTrack !== []) {
+            foreach (array_chunk(array_map('strval', array_keys($reTrack)), 300) as $chunk) {
+                foreach (self::rows($db, $dpdSel . 'l.consignment IN (' . self::marks($chunk) . ')', $chunk) as $r) {
+                    $dpdTake($r);
+                }
+            }
+            $more = self::p2gShares($db, null, array_keys($reTrack));
+            $p2gOn += $more['on'];
+            foreach ($more['covered'] as $t => $list) {
+                $p2gCovered[$t] = [...($p2gCovered[$t] ?? []), ...$list];
+            }
+            if ($rmActive !== []) {
+                $ids = [];
+                foreach (array_chunk(array_map('strval', array_keys($reTrack)), 300) as $chunk) {
+                    foreach (self::rows($db, 'SELECT l.id, l.account_id, l.tracking_no, l.service_code, l.manifest_day, l.manifest_no FROM carrier_label l WHERE l.tracking_no IN ('
+                        . self::marks($chunk) . ') AND l.account_id IN (' . self::marks($rmActive) . ')', [...$chunk, ...$rmActive]) as $r) {
+                        if (!isset($labelById[(int) $r[0]])) {
+                            $l = ['id' => (int) $r[0], 'acct' => (int) $r[1], 'tracking' => strtoupper((string) $r[2]), 'svc' => $r[3] === null ? null : (string) $r[3],
+                                'day' => (string) $r[4], 'manifest' => $r[5] === null ? null : (int) $r[5]];
+                            $labels[$l['tracking']][] = $l;
+                            $labelById[$l['id']] = $l;
+                        }
+                        $ids[] = (int) $r[0];
+                    }
+                }
+                foreach (array_chunk($ids, 300) as $chunk) {
+                    foreach (self::rows($db, "SELECT a.label_id, a.dest, a.channel_id, a.party_id, a.held_reason, a.how FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
+                        . "AND i.status = 'live' AND i.carrier = 'royal_mail' WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.label_id IN (" . self::marks($chunk) . ')', $chunk) as $r) {
+                        $labelPrice[(int) $r[0]] ??= ['label_id' => (int) $r[0], 'dest' => (string) $r[1], 'channel_id' => $r[2] === null ? null : (int) $r[2],
+                            'party_id' => $r[3] === null ? null : (int) $r[3], 'held_reason' => $r[4] === null ? null : (string) $r[4], 'how' => (string) $r[5]];
+                    }
+                }
+                foreach (array_chunk(array_values($reOrders), 200) as $chunk) {
+                    foreach (self::rows($db, "SELECT a.channel_id, a.order_ref, a.parcel_ref FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' "
+                        . "AND i.carrier = 'royal_mail' WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.dest = 'order' AND ("
+                        . implode(' OR ', array_fill(0, count($chunk), '(a.channel_id = ? AND a.order_ref = ?)')) . ')', array_merge(...$chunk)) as $r) {
+                        $rmOnParcel[(int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2])] = true;
+                    }
+                }
+            }
+        }
         $rates = self::rates($db, $acc, $groups, $flat, $band['m'], $lookback, $rowsFrom, $minParcels, $cands);
         $bandB = [];
         foreach ($band['m'] as $id => $ms) {
             foreach ($ms as $m) {
-                if ($rowsFrom !== null && $m['day'] >= $rowsFrom && $m['units'] > 0 && $m['units'] < $m['labels']) {
+                if ($rmStart !== null && $m['day'] >= self::addDays($rmStart, -DeliveryBills::WINDOW_AFTER) && $m['units'] > 0 && $m['units'] < $m['labels']) {
                     $bandB[] = ['acct' => $id, 'manifest' => $m['manifest'], 'day' => $m['day'], 'product' => $m['product'], 'labels' => $m['labels'], 'units' => $m['units'],
-                        'price' => PooledPlanner::roundDiv($m['net'], $m['units']), 'h' => $m['h']];
+                        'price' => PooledPlanner::roundDiv($m['net'], $m['units']), 'list' => $m['list']];
                 }
             }
         }
@@ -410,12 +469,17 @@ final class DeliveryEstimates
                 continue; // the shop not served on the label's day by an active account of that carrier: never (DE5)
             }
             $re = isset($reopened[$k]);
+            $extra = false;
             if (!$re && !($isUnread ? $L >= $u['start'] : $L >= ($scope[$c . '|' . $ch] ?? '9999'))) {
-                continue;
+                // a Royal Mail parcel just before the scope takes part in the booked excess's reconciliation only (H6)
+                if ($c !== 'royal_mail' || $isUnread || $L < self::addDays($scope[$c . '|' . $ch] ?? '9999', -self::RECONCILE_BACK)) {
+                    continue;
+                }
+                $extra = true;
             }
             $p = ['ch' => $ch, 'order_ref' => (string) $ref, 'parcel_ref' => (string) $pref, 'carrier' => $c, 'service_code' => (string) $svc, 'service' => (string) $svcName,
                 'tracking' => $T, 'label_day' => $L, 'label_at' => (string) $labelAt, 'day' => (string) $paid, 'accounts' => $ids, 'unread' => $isUnread,
-                'status' => null, 'reason' => null, 'rate' => null, 'label' => null, 'product' => null, 'covered_by' => null];
+                'status' => null, 'reason' => null, 'rate' => null, 'label' => null, 'product' => null, 'covered_by' => null, 'extra' => $extra];
             if ($c === 'royal_mail') {
                 $p['product'] = $svcProduct[(string) $svc] ?? null;
             }
@@ -471,6 +535,12 @@ final class DeliveryEstimates
             $parcels[$k]['covered_by'] = $gk;
             unset($pend[$k]);
         }
+        // the parcels before the scope took their units: left out now (their estimates are ended by the bills: DE6)
+        foreach ($parcels as $k => $p) {
+            if ($p['extra']) {
+                unset($parcels[$k], $pend[$k]);
+            }
+        }
         // rules 8-11 for the parcels still open, and the held ones (rule 6: estimated at the rate, ended only by the age cap)
         foreach ($parcels as $k => $p) {
             if ($p['status'] !== null && $p['status'] !== 'estimated_held') {
@@ -478,6 +548,13 @@ final class DeliveryEstimates
             }
             $held = $p['status'] === 'estimated_held';
             if (!$held && $p['status'] === null && isset($reopened[$k])) {
+                // never ended by the bills; the age cap still ends it (the Codex review of d10a2030, H3)
+                if ($p['label_day'] < $ageCap) {
+                    $p['status'] = 'ended';
+                    $p['reason'] = 'age_cap';
+                    $parcels[$k] = $p;
+                    continue;
+                }
                 $p['status'] = 'estimated_replaced';
             } else {
                 $why = self::ended($p, $held, $acc, $ageCap, $today, $close, $cover, $waitDays, $labelById, (int) $set['delivery.est_unread_max_days']);
@@ -517,21 +594,33 @@ final class DeliveryEstimates
                 $days[$ch][$D]['part_b'] = ($days[$ch][$D]['part_b'] ?? 0) + $pence;
             }
         }
+        // a Special Delivery manifest averaged over more labels than units: when the rest is charged every label's price rises to the average charged
+        // unit, on each label's own destination (the band planner's: an order's paid day, a shop's line on the manifest day; a party, held or before
+        // CW start nowhere): each label's rise is its estimate there (the Codex review of d10a2030, M1)
+        $paidDay = self::paidDays($db, $bandB);
         foreach ($bandB as $m) {
             $id = $m['acct'];
             if (!self::open($acc[$id]['through'], $m['day'], $close['royal_mail']) || $m['day'] < $ageCap) {
                 continue;
             }
-            $b = self::partB(['n' => $m['labels'], 'q' => $m['units'], 'price' => $m['price'], 'first' => 1, 'wait' => 0, 'h' => $m['h']], $acc[$id]['main'],
-                $mainStart[$id], $m['day']);
-            if ($b === null) {
-                continue;
+            $shops = [];
+            $outstanding = 0;
+            foreach ($m['list'] as $l) {
+                $rise = max(0, $m['price'] - $l['pence']);
+                $outstanding += $rise;
+                $at = match ($l['dest']) {
+                    'order' => isset($paidDay[$l['ch'] . '|' . strtolower((string) $l['order_ref'])]) ? [$l['ch'], $paidDay[$l['ch'] . '|' . strtolower((string) $l['order_ref'])]] : null,
+                    'shop' => [$l['ch'], $m['day']],
+                    default => null,
+                };
+                if ($at !== null && $rise > 0) {
+                    $shops[$at[0]] = ($shops[$at[0]] ?? 0) + $rise;
+                    $days[$at[0]][$at[1]]['part_b'] = ($days[$at[0]][$at[1]]['part_b'] ?? 0) + $rise;
+                }
             }
+            ksort($shops);
             $partB[] = ['account' => $acc[$id]['no'], 'day' => $m['day'], 'product' => $m['product'], 'labels' => $m['labels'], 'units' => $m['units'], 'price' => $m['price'],
-                'outstanding' => $b['outstanding'], 'shops' => $b['shops'], 'kind' => 'band', 'manifest' => $m['manifest']];
-            foreach ($b['shops'] as $ch => $pence) {
-                $days[$ch][$m['day']]['part_b'] = ($days[$ch][$m['day']]['part_b'] ?? 0) + $pence;
-            }
+                'outstanding' => $outstanding, 'shops' => $shops, 'kind' => 'band', 'manifest' => $m['manifest']];
         }
         // 9. the result: the days, the listed parcels (every one that is not real), the buckets, the rates, the accounts
         $real = [];
@@ -666,6 +755,10 @@ final class DeliveryEstimates
         for ($i = 0; $i <= self::NO_LABEL_DAYS; $i++) {
             if (!self::coveredAll($cover, $p['accounts'], self::addDays($L, $i))) {
                 return null; // a report missing for one of its possible days: never by the bills (its bill may be in and waiting)
+            }
+            // its day's bill row still waiting (a report's cover committed before its re-plan): its money is in no profit yet (H5)
+            if (isset($waitDays[self::addDays($L, $i) . '|' . ($p['product'] ?? '')])) {
+                return null;
             }
         }
         return 'no_label';
@@ -952,100 +1045,232 @@ final class DeliveryEstimates
     }
 
     /**
-     * The Special Delivery manifests of the active accounts whose labels were manifested on or after $from: per account and manifest its
-     * usable labels (with a live base price: band or average), what their prices add up to, and the units charged by EVERY live row of the
-     * manifest, whatever its service date (the rows their prices came from, and the rows that name the manifest).
+     * The Special Delivery manifests of the active accounts whose labels were manifested on or after $from: per account and manifest its usable
+     * labels (with a live base price: band or average) and each label's price and destination, and the units charged by EVERY live row of the
+     * manifest whatever its service date, by the planner's rules (PooledPlanner::key): a row of a BAND product naming the manifest, or whose sales
+     * order is on the labels of that one manifest only, or a row the labels' prices came from; a row whose money still waits (held for a report)
+     * is not charged yet (the Codex review of d10a2030, H4); a credit is no unit.
      *
      * @param list<int> $ids
      * @param list<string> $bandSvc
-     * @return array{m: array<int, array<string, array<string, mixed>>>, label: array<int, array<string, mixed>>, on_parcel: array<string, true>} m: account id =>
-     *   "manifest" => figures; label: the labels' live base prices; on_parcel: the parcels they are on
+     * @param list<string> $bandProducts
+     * @return array{m: array<int, array<string, array<string, mixed>>>, label: array<int, array<string, mixed>>, on_parcel: array<string, true>}
      */
-    private static function bandManifests(Db $db, array $ids, array $bandSvc, string $from): array
+    private static function bandManifests(Db $db, array $ids, array $bandSvc, array $bandProducts, string $from): array
     {
         $labels = [];
-        foreach (self::rows($db, 'SELECT l.id, l.account_id, l.manifest_no, l.manifest_day, l.service_code FROM carrier_label l WHERE l.account_id IN (' . self::marks($ids)
+        $salesOf = [];
+        foreach (self::rows($db, 'SELECT l.id, l.account_id, l.manifest_no, l.manifest_day, l.service_code, l.sales_order FROM carrier_label l WHERE l.account_id IN (' . self::marks($ids)
             . ') AND l.manifest_day >= ? AND l.service_code IN (' . self::marks($bandSvc) . ') AND l.manifest_no IS NOT NULL', [...$ids, $from, ...$bandSvc]) as $r) {
             $labels[(int) $r[0]] = ['acct' => (int) $r[1], 'manifest' => (int) $r[2], 'day' => (string) $r[3], 'svc' => (string) $r[4]];
-        }
-        if ($labels === []) {
-            return ['m' => [], 'label' => [], 'on_parcel' => []];
-        }
-        $out = [];
-        $rowIds = [];
-        $labelPrice = [];
-        $onParcel = [];
-        foreach (array_chunk(array_keys($labels), 500) as $chunk) {
-            foreach (self::rows($db, "SELECT a.label_id, a.invoice_id, a.row_no, a.dest, a.channel_id, a.party_id, a.held_reason, a.pence, i.account, r.product_code, "
-                . "a.order_ref, a.parcel_ref, a.how FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'royal_mail' "
-                . 'JOIN carrier_bill_row r ON r.invoice_id = a.invoice_id AND r.row_no = a.row_no '
-                . "WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.how IN ('band', 'average') AND a.label_id IN (" . self::marks($chunk) . ')', $chunk) as $r) {
-                $l = $labels[(int) $r[0]];
-                $labelPrice[(int) $r[0]] ??= ['label_id' => (int) $r[0], 'dest' => (string) $r[3], 'channel_id' => $r[4] === null ? null : (int) $r[4],
-                    'party_id' => $r[5] === null ? null : (int) $r[5], 'held_reason' => $r[6] === null ? null : (string) $r[6], 'how' => (string) $r[12]];
-                if ($r[3] === 'order') {
-                    $onParcel[(int) $r[4] . '|' . strtolower((string) $r[10]) . '|' . strtolower((string) $r[11])] = true;
-                }
-                $mk = (string) $l['manifest'];
-                $m = &$out[$l['acct']][$mk];
-                $m ??= ['manifest' => $l['manifest'], 'day' => $l['day'], 'labels' => 0, 'label_pence' => 0, 'units' => 0, 'net' => 0, 'h' => [], 'seen' => [],
-                    'product' => (string) $r[9], 'rows' => []];
-                if (!isset($m['seen'][(int) $r[0]])) {
-                    $m['seen'][(int) $r[0]] = true;
-                    $m['labels']++;
-                    $hk = self::holderKey(['dest' => $r[3], 'channel_id' => $r[4], 'party_id' => $r[5], 'held_reason' => $r[6]]);
-                    $m['h'][$hk] = ($m['h'][$hk] ?? 0) + 1;
-                }
-                $m['label_pence'] += (int) $r[7];
-                $m['rows'][(int) $r[1] . ':' . (int) $r[2]] = true;
-                $rowIds[(int) $r[1] . ':' . (int) $r[2]] = [(int) $r[1], (int) $r[2]];
-                unset($m);
+            if ($r[5] !== null) {
+                $salesOf[(int) $r[1] . '|' . (string) $r[5]][(int) $r[2]] = true;
             }
         }
-        // every live row of each manifest: the rows priced onto its labels and the rows naming it
-        $named = [];
-        foreach ($out as $id => $ms) {
-            foreach ($ms as $mk => $m) {
-                $named[] = (string) $m['manifest'];
-            }
-        }
-        $rowsOf = [];
-        if ($named !== []) {
-            foreach (array_chunk(array_values(array_unique($named)), 500) as $chunk) {
-                foreach (self::rows($db, "SELECT r.invoice_id, r.row_no, r.ref_no, i.account, r.qty, r.net_pence FROM carrier_bill_row r JOIN carrier_invoice i ON i.id = r.invoice_id "
-                    . "AND i.status = 'live' AND i.carrier = 'royal_mail' WHERE r.ref_kind = 'manifest' AND r.ref_no IN (" . self::marks($chunk) . ')', $chunk) as $r) {
-                    $rowsOf[(string) $r[3] . '|' . (string) $r[2]][(int) $r[0] . ':' . (int) $r[1]] = [(int) $r[4], (int) $r[5]];
-                }
-            }
-        }
-        $priced = [];
-        foreach (array_chunk(array_values($rowIds), 300) as $chunk) {
-            $cond = implode(' OR ', array_fill(0, count($chunk), '(invoice_id = ? AND row_no = ?)'));
-            foreach (self::rows($db, "SELECT invoice_id, row_no, qty, net_pence FROM carrier_bill_row WHERE {$cond}", array_merge(...$chunk)) as $r) {
-                $priced[(int) $r[0] . ':' . (int) $r[1]] = [(int) $r[2], (int) $r[3]];
-            }
+        $empty = ['m' => [], 'label' => [], 'on_parcel' => []];
+        if ($labels === [] || $bandProducts === []) {
+            return $empty;
         }
         $acctNo = [];
         foreach ($db->all('SELECT id, account_no FROM carrier_account WHERE id IN (' . self::marks($ids) . ')', $ids) as $r) {
-            $acctNo[(int) $r['id']] = (string) $r['account_no'];
+            $acctNo[(string) $r['account_no']] = (int) $r['id'];
         }
+        $out = [];
+        $labelPrice = [];
+        $onParcel = [];
+        $rowOf = []; // "invoice:row" => [account id, manifest]
+        foreach (array_chunk(array_keys($labels), 500) as $chunk) {
+            foreach (self::rows($db, "SELECT a.label_id, a.invoice_id, a.row_no, a.dest, a.channel_id, a.party_id, a.held_reason, a.pence, r.product_code, "
+                . "a.order_ref, a.parcel_ref, a.how FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'royal_mail' "
+                . 'JOIN carrier_bill_row r ON r.invoice_id = a.invoice_id AND r.row_no = a.row_no '
+                . "WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.how IN ('band', 'average') AND a.label_id IN (" . self::marks($chunk) . ')', $chunk) as $r) {
+                $lid = (int) $r[0];
+                $l = $labels[$lid];
+                $labelPrice[$lid] ??= ['label_id' => $lid, 'dest' => (string) $r[3], 'channel_id' => $r[4] === null ? null : (int) $r[4],
+                    'party_id' => $r[5] === null ? null : (int) $r[5], 'held_reason' => $r[6] === null ? null : (string) $r[6], 'how' => (string) $r[11]];
+                if ($r[3] === 'order') {
+                    $onParcel[(int) $r[4] . '|' . strtolower((string) $r[9]) . '|' . strtolower((string) $r[10])] = true;
+                }
+                $mk = (string) $l['manifest'];
+                $out[$l['acct']][$mk] ??= ['manifest' => $l['manifest'], 'day' => $l['day'], 'labels' => 0, 'label_pence' => 0, 'units' => 0, 'net' => 0,
+                    'product' => (string) $r[8], 'list' => []];
+                $m = &$out[$l['acct']][$mk];
+                $m['list'][$lid] ??= ['pence' => 0, 'dest' => (string) $r[3], 'ch' => $r[4] === null ? null : (int) $r[4], 'order_ref' => $r[9] === null ? null : (string) $r[9]];
+                $m['list'][$lid]['pence'] += (int) $r[7];
+                $m['label_pence'] += (int) $r[7];
+                $m['labels'] = count($m['list']);
+                unset($m);
+                $rowOf[(int) $r[1] . ':' . (int) $r[2]] = [$l['acct'], $mk];
+            }
+        }
+        // the manifests' own rows of a band product: naming the manifest, or a sales order of its labels (of that manifest only)
+        $byManifest = [];
         foreach ($out as $id => $ms) {
             foreach ($ms as $mk => $m) {
-                $all = $m['rows'];
-                foreach (array_keys($rowsOf[($acctNo[$id] ?? '') . '|' . $m['manifest']] ?? []) as $rid) {
-                    $all[$rid] = true;
-                }
-                foreach (array_keys($all) as $rid) {
-                    [$q, $n] = $priced[$rid] ?? ($rowsOf[($acctNo[$id] ?? '') . '|' . $m['manifest']][$rid] ?? [0, 0]);
-                    if ($q > 0 && $n > 0) {
-                        $out[$id][$mk]['units'] += $q;
-                        $out[$id][$mk]['net'] += $n;
+                $byManifest[(string) $mk] = true;
+            }
+        }
+        $cand = [];
+        if ($byManifest !== []) {
+            foreach (array_chunk(array_map('strval', array_keys($byManifest)), 500) as $chunk) {
+                foreach (self::rows($db, "SELECT r.invoice_id, r.row_no, i.account, r.ref_no FROM carrier_bill_row r JOIN carrier_invoice i ON i.id = r.invoice_id AND i.status = 'live' "
+                    . "AND i.carrier = 'royal_mail' WHERE r.ref_kind = 'manifest' AND r.ref_no IN (" . self::marks($chunk) . ') AND r.product_code IN (' . self::marks($bandProducts) . ')',
+                    [...$chunk, ...$bandProducts]) as $r) {
+                    $id = $acctNo[(string) $r[2]] ?? null;
+                    if ($id !== null && isset($out[$id][(string) $r[3]])) {
+                        $cand[(int) $r[0] . ':' . (int) $r[1]] = [$id, (string) $r[3]];
                     }
                 }
-                unset($out[$id][$mk]['seen'], $out[$id][$mk]['rows']);
+            }
+            $sales = [];
+            foreach ($salesOf as $k => $ms) {
+                [$id, $so] = explode('|', $k);
+                if (count($ms) === 1 && isset($out[(int) $id][(string) array_key_first($ms)])) {
+                    $sales[$so][(int) $id] = (string) array_key_first($ms);
+                }
+            }
+            foreach (array_chunk(array_map('strval', array_keys($sales)), 500) as $chunk) {
+                foreach (self::rows($db, "SELECT r.invoice_id, r.row_no, i.account, r.sales_order FROM carrier_bill_row r JOIN carrier_invoice i ON i.id = r.invoice_id AND i.status = 'live' "
+                    . "AND i.carrier = 'royal_mail' WHERE r.product_code IN (" . self::marks($bandProducts) . ") AND r.ref_kind <> 'manifest' AND r.sales_order IN (" . self::marks($chunk) . ')',
+                    [...$bandProducts, ...$chunk]) as $r) {
+                    $id = $acctNo[(string) $r[2]] ?? null;
+                    if ($id !== null && isset($sales[(string) $r[3]][$id])) {
+                        $cand[(int) $r[0] . ':' . (int) $r[1]] = [$id, $sales[(string) $r[3]][$id]];
+                    }
+                }
+            }
+        }
+        $cand += $rowOf;
+        // their quantity and money, and whether their money still waits
+        $rows = [];
+        $waiting = [];
+        foreach (array_chunk(array_keys($cand), 300) as $chunk) {
+            $pairs = array_merge(...array_map(static fn (string $k): array => array_map('intval', explode(':', $k)), $chunk));
+            $cond = implode(' OR ', array_fill(0, count($chunk), '(invoice_id = ? AND row_no = ?)'));
+            foreach (self::rows($db, "SELECT invoice_id, row_no, qty, net_pence FROM carrier_bill_row WHERE {$cond}", $pairs) as $r) {
+                $rows[(int) $r[0] . ':' . (int) $r[1]] = [(int) $r[2], (int) $r[3]];
+            }
+            foreach (self::rows($db, "SELECT DISTINCT invoice_id, row_no FROM carrier_allocation WHERE ended_at IS NULL AND how = 'waiting' AND ({$cond})", $pairs) as $r) {
+                $waiting[(int) $r[0] . ':' . (int) $r[1]] = true;
+            }
+        }
+        foreach ($cand as $rid => [$id, $mk]) {
+            [$q, $n] = $rows[$rid] ?? [0, 0];
+            if ($q > 0 && $n > 0 && !isset($waiting[$rid])) {
+                $out[$id][$mk]['units'] += $q;
+                $out[$id][$mk]['net'] += $n;
             }
         }
         return ['m' => $out, 'label' => $labelPrice, 'on_parcel' => $onParcel];
+    }
+
+    /**
+     * The paid day of the orders the Special Delivery labels of these manifests are on (the band Part B's dates: M1).
+     *
+     * @param list<array<string, mixed>> $bandB
+     * @return array<string, string> "channel|lower-case ref" => its paid day
+     */
+    private static function paidDays(Db $db, array $bandB): array
+    {
+        $keys = [];
+        foreach ($bandB as $m) {
+            foreach ($m['list'] as $l) {
+                if ($l['dest'] === 'order' && $l['ch'] !== null && $l['order_ref'] !== null) {
+                    $keys[$l['ch'] . '|' . strtolower((string) $l['order_ref'])] = [(int) $l['ch'], (string) $l['order_ref']];
+                }
+            }
+        }
+        $out = [];
+        foreach (array_chunk(array_values($keys), 200) as $chunk) {
+            foreach (self::rows($db, 'SELECT channel_id, order_ref, day FROM sale_order WHERE day IS NOT NULL AND ('
+                . implode(' OR ', array_fill(0, count($chunk), '(channel_id = ? AND order_ref = ?)')) . ')', array_merge(...$chunk)) as $r) {
+                $out[(int) $r[0] . '|' . strtolower((string) $r[1])] = (string) $r[2];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Parcel2Go's price shares (rules 1, 2), each share on its own Parcel2Go parcel (the Codex review of d10a2030, H1): a price row's live allocations
+     * are its shares in parcel order (Parcel2Go::planBill: PooledPlanner::shares over the line's parcels, a share of 0 not written; replanned whole);
+     * a share booked to an order is on that CW parcel (rule 1: real) and covers another CW parcel of its tracking number; a share on a shop's line
+     * covers its own parcel's tracking number; a held, party or before-start share covers nothing. A row whose allocations do not fit its shares
+     * (changed since) covers every tracking number of its label when any share is booked (no estimate rather than a wrong one).
+     *
+     * @param ?string $from the live allocations from this day; null: those of the labels of $tracking
+     * @param list<string> $tracking
+     * @return array{on: array<string, true>, covered: array<string, list<?string>>}
+     */
+    private static function p2gShares(Db $db, ?string $from, array $tracking): array
+    {
+        $out = ['on' => [], 'covered' => []];
+        $sel = 'SELECT a.invoice_id, a.row_no, a.id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.pence, c.account_id, c.order_line_id, r.net_pence FROM carrier_allocation a '
+            . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'parcel2go' "
+            . "JOIN p2g_charge c ON c.invoice_id = a.invoice_id AND c.row_no = a.row_no AND c.kind = 'price' JOIN carrier_bill_row r ON r.invoice_id = a.invoice_id AND r.row_no = a.row_no "
+            . "WHERE a.ended_at IS NULL AND a.dest IN ('order', 'shop', 'party', 'before_start', 'held') AND ";
+        $allocs = [];
+        if ($from !== null) {
+            $allocs = self::rows($db, $sel . 'a.day >= ? ORDER BY a.invoice_id, a.row_no, a.id', [$from]);
+        } else {
+            $lines = [];
+            foreach (array_chunk(array_map('strval', $tracking), 300) as $chunk) {
+                foreach (self::rows($db, 'SELECT DISTINCT account_id, order_line_id FROM p2g_parcel WHERE tracking_no IN (' . self::marks($chunk) . ')', $chunk) as $r) {
+                    $lines[(int) $r[0] . ':' . (int) $r[1]] = [(int) $r[0], (int) $r[1]];
+                }
+            }
+            foreach (array_chunk(array_values($lines), 200) as $chunk) {
+                array_push($allocs, ...self::rows($db, $sel . '(' . implode(' OR ', array_fill(0, count($chunk), '(c.account_id = ? AND c.order_line_id = ?)'))
+                    . ') ORDER BY a.invoice_id, a.row_no, a.id', array_merge(...$chunk)));
+            }
+        }
+        if ($allocs === []) {
+            return $out;
+        }
+        $byRow = [];
+        $lines = [];
+        foreach ($allocs as $a) {
+            $byRow[(int) $a[0] . ':' . (int) $a[1]][] = $a;
+            $lines[(int) $a[8] . ':' . (int) $a[9]] = [(int) $a[8], (int) $a[9]];
+        }
+        $parcels = [];
+        $count = [];
+        foreach (array_chunk(array_values($lines), 200) as $chunk) {
+            $cond = implode(' OR ', array_fill(0, count($chunk), '(account_id = ? AND order_line_id = ?)'));
+            foreach (self::rows($db, "SELECT account_id, order_line_id, parcels FROM p2g_line WHERE {$cond}", array_merge(...$chunk)) as $r) {
+                $count[(int) $r[0] . ':' . (int) $r[1]] = (int) $r[2];
+            }
+            foreach (self::rows($db, "SELECT account_id, order_line_id, parcel_no, tracking_no FROM p2g_parcel WHERE {$cond} ORDER BY account_id, order_line_id, parcel_no",
+                array_merge(...$chunk)) as $r) {
+                $parcels[(int) $r[0] . ':' . (int) $r[1]][] = $r[3] === null ? null : strtoupper((string) $r[3]);
+            }
+        }
+        foreach ($byRow as $set) {
+            $line = (int) $set[0][8] . ':' . (int) $set[0][9];
+            $ps = $parcels[$line] ?? [];
+            $n = max(count($ps), max(1, $count[$line] ?? 1));
+            $shares = PooledPlanner::shares((int) $set[0][10], $n);
+            $nz = array_keys(array_filter($shares, static fn (int $p): bool => $p !== 0));
+            $fits = count($nz) === count($set);
+            foreach ($fits ? $set : [] as $j => $a) {
+                $fits = $fits && (int) $a[7] === $shares[$nz[$j]];
+            }
+            foreach ($set as $j => $a) {
+                $key = $a[3] === 'order' ? (int) $a[4] . '|' . strtolower((string) $a[5]) . '|' . strtolower((string) $a[6]) : null;
+                if ($key !== null) {
+                    $out['on'][$key] = true;
+                }
+                if (!in_array($a[3], ['order', 'shop'], true)) {
+                    continue;
+                }
+                $mine = $fits ? [$ps[$nz[$j]] ?? null] : $ps;
+                foreach ($mine as $t) {
+                    if ($t !== null) {
+                        $out['covered'][$t][] = $key;
+                    }
+                }
+            }
+        }
+        return $out;
     }
 
     /**
@@ -1101,32 +1326,48 @@ final class DeliveryEstimates
     }
 
     /**
-     * The parcels whose base charge is on a bill now replaced or undone and on no live bill (rule 8), by key, whatever their label day inside the
-     * age cap (one read of the ended bills first: none, nothing more is read).
+     * SQL: a DPD line (alias $a) is a BASE charge (DE5 rule 1; the Codex review of d10a2030, H7): its outbound postage (Revenue above 0), or a later
+     * parcel of a consignment with no money whose charged header row (the same consignment, its parcel number the header, Revenue above 0, in a
+     * shop's profit) is live ($live) or on the same bill ($live false: the history of a replaced or undone bill). One predicate both ways.
+     */
+    public static function dpdBaseSql(string $a, bool $live): string
+    {
+        $h = 'h' . $a;
+        return "(COALESCE(JSON_EXTRACT({$a}.money, '$.Revenue'), 0) > 0 OR (JSON_LENGTH({$a}.money) = 0 AND {$a}.header_parcel IS NOT NULL "
+            . "AND {$a}.header_parcel <> COALESCE({$a}.parcel_no, '') AND EXISTS (SELECT 1 FROM carrier_invoice_line {$h} "
+            . ($live ? "JOIN carrier_invoice {$h}i ON {$h}i.id = {$h}.invoice_id AND {$h}i.status = 'live' " : '')
+            . "WHERE {$h}.consignment = {$a}.consignment AND {$h}.parcel_no = {$a}.header_parcel AND {$h}.match_state <> 'before_start' "
+            . "AND COALESCE(JSON_EXTRACT({$h}.money, '$.Revenue'), 0) > 0" . ($live ? '' : " AND {$h}.invoice_id = {$a}.invoice_id") . ')))';
+    }
+
+    /**
+     * The parcels whose base charge was on a bill that COUNTED and was then replaced or undone, and that are on no live bill (rule 8), by key,
+     * whatever their label day inside the age cap. A bill never stored (RoyalMailBills::NOT_STORED: a load that failed) counted nowhere, and a
+     * Royal Mail price ended by a re-plan before its bill stopped counting was not taken away by it (the Codex review of d10a2030, H3): neither
+     * re-opens. One read of the ended bills first: none, nothing more is read.
      *
      * @return array<string, array{order_ref: string, parcel_ref: string}>
      */
     private static function reopened(Db $db, string $ageCap): array
     {
         $ended = [];
-        foreach ($db->all("SELECT id, carrier FROM carrier_invoice WHERE status IN ('superseded', 'undone') AND carrier IN ('dpd', 'royal_mail') AND period_to >= ?",
-            [self::addDays($ageCap, -DeliveryBills::WINDOW_AFTER)]) as $r) {
+        foreach ($db->all("SELECT id, carrier FROM carrier_invoice WHERE status IN ('superseded', 'undone') AND carrier IN ('dpd', 'royal_mail') AND period_to >= ? "
+            . 'AND ended_actor <> ?', [self::addDays($ageCap, -DeliveryBills::WINDOW_AFTER), RoyalMailBills::NOT_STORED]) as $r) {
             $ended[(string) $r['carrier']][] = (int) $r['id'];
         }
         $out = [];
         foreach (array_chunk($ended['dpd'] ?? [], 100) as $chunk) {
-            foreach (self::rows($db, "SELECT DISTINCT l.channel_id, l.order_ref, l.parcel_ref FROM carrier_invoice_line l WHERE l.invoice_id IN (" . self::marks($chunk) . ") "
-                . "AND l.match_state = 'matched' AND (COALESCE(JSON_EXTRACT(l.money, '$.Revenue'), 0) > 0 OR (JSON_LENGTH(l.money) = 0 AND l.header_parcel IS NOT NULL "
-                . "AND l.header_parcel <> COALESCE(l.parcel_no, ''))) AND NOT EXISTS (SELECT 1 FROM carrier_invoice_line l2 JOIN carrier_invoice i2 ON i2.id = l2.invoice_id "
-                . "AND i2.status = 'live' WHERE l2.channel_id = l.channel_id AND l2.order_ref = l.order_ref AND l2.parcel_ref = l.parcel_ref AND l2.match_state = 'matched' "
-                . "AND (COALESCE(JSON_EXTRACT(l2.money, '$.Revenue'), 0) > 0 OR (JSON_LENGTH(l2.money) = 0 AND l2.header_parcel IS NOT NULL "
-                . "AND l2.header_parcel <> COALESCE(l2.parcel_no, ''))))", $chunk) as $r) {
+            foreach (self::rows($db, 'SELECT DISTINCT l.channel_id, l.order_ref, l.parcel_ref FROM carrier_invoice_line l WHERE l.invoice_id IN (' . self::marks($chunk) . ') '
+                . "AND l.match_state = 'matched' AND " . self::dpdBaseSql('l', false) . ' AND NOT EXISTS (SELECT 1 FROM carrier_invoice_line l2 JOIN carrier_invoice i2 '
+                . "ON i2.id = l2.invoice_id AND i2.status = 'live' WHERE l2.channel_id = l.channel_id AND l2.order_ref = l.order_ref AND l2.parcel_ref = l.parcel_ref "
+                . "AND l2.match_state = 'matched' AND " . self::dpdBaseSql('l2', true) . ')', $chunk) as $r) {
                 $out[(int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2])] = ['order_ref' => (string) $r[1], 'parcel_ref' => (string) $r[2]];
             }
         }
         foreach (array_chunk($ended['royal_mail'] ?? [], 100) as $chunk) {
-            foreach (self::rows($db, "SELECT DISTINCT a.channel_id, a.order_ref, a.parcel_ref FROM carrier_allocation a WHERE a.invoice_id IN (" . self::marks($chunk) . ") "
-                . "AND a.kind = 'label' AND a.dest = 'order' AND NOT EXISTS (SELECT 1 FROM carrier_allocation a2 JOIN carrier_invoice i2 ON i2.id = a2.invoice_id "
+            foreach (self::rows($db, 'SELECT DISTINCT a.channel_id, a.order_ref, a.parcel_ref FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id '
+                . 'WHERE a.invoice_id IN (' . self::marks($chunk) . ") AND a.kind = 'label' AND a.dest = 'order' AND (a.ended_at IS NULL OR a.ended_at >= i.ended_at) "
+                . 'AND NOT EXISTS (SELECT 1 FROM carrier_allocation a2 JOIN carrier_invoice i2 ON i2.id = a2.invoice_id '
                 . "AND i2.status = 'live' WHERE a2.channel_id = a.channel_id AND a2.order_ref = a.order_ref AND a2.parcel_ref = a.parcel_ref AND a2.kind = 'label' "
                 . "AND a2.dest = 'order' AND a2.ended_at IS NULL)", $chunk) as $r) {
                 $out[(int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2])] = ['order_ref' => (string) $r[1], 'parcel_ref' => (string) $r[2]];
@@ -1207,6 +1448,66 @@ final class DeliveryEstimates
             }
             return $out;
         });
+    }
+
+    /**
+     * The cheap test of an order's page (DE10, M3): whether a parcel holds its BASE charge (two index reads): a live DPD line that is one
+     * (dpdBaseSql), a live Royal Mail label price on it, or a Parcel2Go price share on it.
+     */
+    public static function hasBase(Db $db, int $channelId, string $ref, string $parcelRef, string $carrier): bool
+    {
+        if (in_array($carrier, self::GROUPS['dpd'], true) && $db->value("SELECT 1 FROM carrier_invoice_line l JOIN carrier_invoice i ON i.id = l.invoice_id AND i.status = 'live' "
+            . "WHERE l.channel_id = ? AND l.order_ref = ? AND l.parcel_ref = ? AND l.match_state = 'matched' AND " . self::dpdBaseSql('l', true) . ' LIMIT 1',
+            [$channelId, $ref, $parcelRef]) !== null) {
+            return true;
+        }
+        return $db->value("SELECT 1 FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' LEFT JOIN p2g_charge c ON c.invoice_id = a.invoice_id "
+            . "AND c.row_no = a.row_no WHERE a.channel_id = ? AND a.order_ref = ? AND a.parcel_ref = ? AND a.dest = 'order' AND a.ended_at IS NULL "
+            . "AND ((i.carrier = 'royal_mail' AND a.kind = 'label') OR (i.carrier = 'parcel2go' AND c.kind = 'price')) LIMIT 1", [$channelId, $ref, $parcelRef]) !== null;
+    }
+
+    /**
+     * The parcels whose estimate the bills ended before today's read scope (DE6; the Codex review of d10a2030, M8): Profit > Delivery not billed yet
+     * lists them for 60 days with their reason, never in a sum. A bounded read (at most $limit per carrier, the newest first) of the candidates
+     * labelled from 60 days back to the scope with no base charge on them; the reason: older than the age cap, or the bills past them (DPD;
+     * Royal Mail: its label never charged, or no label in the report), or covered by a DPD line not on an order.
+     *
+     * @param array<string, mixed> $ev evaluate() of the page's snapshot
+     * @return list<array<string, mixed>>
+     */
+    public static function exits(Db $db, array $ev, ?int $store, int $limit = 100): array
+    {
+        $out = [];
+        $from = self::addDays((string) $ev['today'], -60);
+        foreach ($ev['scope'] as $k => $start) {
+            [$c, $ch] = explode('|', $k);
+            if (($store !== null && (int) $ch !== $store) || $start <= $from) {
+                continue;
+            }
+            $words = $c === 'dpd' ? "('dpd', 'dpd_local')" : "('royal_mail')";
+            $noBase = $c === 'dpd'
+                ? "NOT EXISTS (SELECT 1 FROM carrier_invoice_line l JOIN carrier_invoice i ON i.id = l.invoice_id AND i.status = 'live' WHERE l.channel_id = p.channel_id "
+                    . "AND l.order_ref = p.order_ref AND l.parcel_ref = p.parcel_ref AND l.match_state = 'matched' AND " . self::dpdBaseSql('l', true) . ')'
+                : "NOT EXISTS (SELECT 1 FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.channel_id = p.channel_id "
+                    . "AND a.order_ref = p.order_ref AND a.parcel_ref = p.parcel_ref AND a.dest = 'order' AND a.ended_at IS NULL AND a.kind = 'label')";
+            foreach (self::rows($db, 'SELECT p.channel_id, p.order_ref, p.parcel_ref, p.tracking_no, p.label_at, o.day FROM sale_parcel p JOIN sale_order o ON o.channel_id = p.channel_id '
+                . "AND o.order_ref = p.order_ref WHERE p.label_at >= ? AND p.label_at < ? AND p.channel_id = ? AND p.carrier IN {$words} AND p.removed_at IS NULL "
+                . "AND o.day IS NOT NULL AND p.parcel_ref LIKE 'odl:%' AND {$noBase} ORDER BY p.label_at DESC LIMIT " . max(1, $limit),
+                [Clock::db(ReportRefresh::bounds($from)[0]), Clock::db(ReportRefresh::bounds($start)[0]), (int) $ch]) as $r) {
+                $L = self::ukDayFast((string) $r[4]);
+                $reason = $L < (string) $ev['age_cap'] ? 'age_cap' : 'bills_past';
+                if ($c === 'royal_mail' && $reason === 'bills_past') {
+                    $reason = $db->value('SELECT 1 FROM carrier_label WHERE tracking_no = ? LIMIT 1', [(string) $r[3]]) === null ? 'no_label' : 'never_charged';
+                } elseif ($c === 'dpd' && $r[3] !== null && $db->value("SELECT 1 FROM carrier_invoice_line l JOIN carrier_invoice i ON i.id = l.invoice_id AND i.status = 'live' "
+                    . "WHERE l.consignment = ? AND l.match_state IN ('not_matched', 'ambiguous') AND COALESCE(JSON_EXTRACT(l.money, '$.Revenue'), 0) > 0 LIMIT 1", [(string) $r[3]]) !== null) {
+                    $reason = 'covered_dpd';
+                }
+                $out[] = ['ch' => (int) $r[0], 'order_ref' => (string) $r[1], 'parcel_ref' => (string) $r[2], 'carrier' => $c, 'label_day' => $L, 'day' => (string) $r[5],
+                    'status' => $reason === 'covered_dpd' ? 'covered_dpd' : 'ended', 'reason' => $reason === 'covered_dpd' ? null : $reason, 'rate' => null];
+            }
+        }
+        usort($out, static fn (array $a, array $b): int => [$b['label_day'], $a['order_ref']] <=> [$a['label_day'], $b['order_ref']]);
+        return $out;
     }
 
     // ---- the nightly note, the panel, the health alert --------------------------------------------------------------------------------------
@@ -1410,13 +1711,17 @@ final class DeliveryEstimates
             $out[] = ['key' => 'est_note_missing', 'kind' => 'est_note_missing', 'detail' => 'Delivery not billed yet: no nightly note for 26 hours (bin/delivery_estimates.php --snapshot)',
                 'data' => ['last' => $last['at'] ?? null]];
         } else {
+            // the night's buckets are the same on every row of a shop: one per shop, summed over the shops (the Codex review of d10a2030, M9)
+            $perShop = [];
+            foreach ($db->all('SELECT channel_id, CAST(buckets AS CHAR) AS buckets FROM delivery_est_snapshot WHERE taken_day = ? AND channel_id > 0', [(string) $last['d']]) as $r) {
+                $perShop[(int) $r['channel_id']] = json_decode((string) $r['buckets'], true);
+            }
             $listed = 0;
             $old = 0;
-            foreach ($db->all('SELECT channel_id, CAST(buckets AS CHAR) AS buckets FROM delivery_est_snapshot WHERE taken_day = ? AND channel_id > 0', [(string) $last['d']]) as $r) {
-                $b = json_decode((string) $r['buckets'], true);
-                $listed = max($listed, (int) (($b['covered_p2g'] ?? 0) + ($b['covered_dpd'] ?? 0) + ($b['covered_elsewhere'] ?? 0) + ($b['covered_excess'] ?? 0)
-                    + ($b['estimated_replaced'] ?? 0)));
-                $old = max($old, (int) ($b['unread_over_90'] ?? 0));
+            foreach ($perShop as $b) {
+                $listed += (int) (($b['covered_p2g'] ?? 0) + ($b['covered_dpd'] ?? 0) + ($b['covered_elsewhere'] ?? 0) + ($b['covered_excess'] ?? 0)
+                    + ($b['estimated_replaced'] ?? 0));
+                $old += (int) ($b['unread_over_90'] ?? 0);
             }
             if ($listed > (int) $set['delivery.est_alert_listed']) {
                 $out[] = ['key' => 'est_listed', 'kind' => 'est_listed', 'detail' => sprintf('Delivery not billed yet: %d parcels billed not on their order or with their bill '

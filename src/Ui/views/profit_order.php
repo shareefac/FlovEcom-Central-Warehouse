@@ -117,7 +117,7 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
 <p class="note"><?= $word('PROFIT', 'delivery_resend_note') ?></p>
 <?php endif; ?>
 <?php if ($delivery['not_billed'] > 0): ?>
-<p class="note"><?= $say('PROFIT', array_filter($delivery['parcels'], static fn (array $p): bool => array_key_exists('estimate', $p)) !== [] ? 'not_billed_note_est' : 'not_billed_note', (string) $delivery['not_billed']) ?></p>
+<p class="note"><?= $say('PROFIT', array_filter($delivery['parcels'], static fn (array $p): bool => ($p['estimate'] ?? null) !== null) !== [] ? 'not_billed_note_est' : 'not_billed_note', (string) $delivery['not_billed']) ?></p>
 <?php endif; ?>
 <div class="table-wrap">
 <table class="stack rp-table profit-order-delivery">
@@ -238,7 +238,7 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
       <td data-label="<?= $word('PROFIT', 'service') ?>"><?= $e($p['service']) ?></td>
       <td data-label="<?= $word('PROFIT', 'status') ?>"><?= $e($p['status']) ?></td>
       <td data-label="<?= $word('PROFIT', 'label_at') ?>"><?= $when($p['label_at']) ?></td>
-      <td class="num" data-label="<?= $word('PROFIT', 'bill') ?>"><?php if ($p['not_billed'] && array_key_exists('estimate', $p)): ?><span class="muted"><?= $e(\CW\Ui\Controller\ProfitController::estWords($p['estimate'])) ?></span><?php elseif ($p['not_billed']): ?><span class="muted"><?= $word('PROFIT', 'not_billed') ?></span><?php elseif ($p['bill_lines'] === [] && ($p['pooled'] ?? null) === null): ?><span class="muted">-</span><?php else: ?><?= $say('PROFIT', 'bill_line', \CW\Ui\Html::money($p['bill_cost'] / 100), implode(', ', $p['bills'])) ?><?php endif; ?></td>
+      <td class="num" data-label="<?= $word('PROFIT', 'bill') ?>"><?php if (($p['estimate'] ?? null) !== null): ?><?php if ($p['bill_lines'] !== [] || ($p['pooled'] ?? null) !== null): ?><?= $say('PROFIT', 'bill_line', \CW\Ui\Html::money($p['bill_cost'] / 100), implode(', ', $p['bills'])) ?> <?php endif; ?><span class="muted"><?= $e(\CW\Ui\Controller\ProfitController::estWords($p['estimate'])) ?></span><?php elseif ($p['not_billed']): ?><span class="muted"><?= $word('PROFIT', 'not_billed') ?></span><?php elseif ($p['bill_lines'] === [] && ($p['pooled'] ?? null) === null): ?><span class="muted">-</span><?php else: ?><?= $say('PROFIT', 'bill_line', \CW\Ui\Html::money($p['bill_cost'] / 100), implode(', ', $p['bills'])) ?><?php endif; ?></td>
     </tr>
 <?php endforeach; ?>
   </tbody>

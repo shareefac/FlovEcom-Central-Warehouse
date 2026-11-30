@@ -160,12 +160,24 @@ final class DeliveryViews
                 $notBilled++;
             }
         }
-        // CW-1197 (docs/decisions.md DE10): a parcel not billed yet shows what evaluate() says of it (its estimate and rate, or why it has none),
-        // read only when the cheap test above left one waiting and the estimate is on: ONE source, the same as the profit pages'
-        if ($notBilled > 0 && DeliveryEstimates::mode($db) === 'on') {
-            $est = DeliveryEstimates::ofOrder($db, $channelId, $ref);
+        // CW-1197 (docs/decisions.md DE10; the Codex review of d10a2030, M3): while the estimate is on, a DPD or Royal Mail parcel with no BASE charge
+        // on it (DeliveryEstimates::hasBase: a relabel-only line or a wrong-weight share is no base charge; a shop with no account CW reads, Q3, too)
+        // shows what evaluate() says of it (its estimate and rate, or why it has none) beside any adjustment already billed: ONE source, the same as
+        // the profit pages'; evaluate() is asked only when such a parcel is there
+        if (DeliveryEstimates::mode($db) === 'on') {
+            $open = [];
             foreach ($out as $i => $p) {
-                $out[$i]['estimate'] = $p['not_billed'] ? ($est[strtolower((string) $p['parcel_ref'])] ?? null) : null;
+                $carrier = strtolower((string) $p['carrier']);
+                if ($p['removed_at'] === null && $p['label_at'] !== null && (in_array($carrier, DeliveryBills::DPD_PARCELS, true) || $carrier === 'royal_mail')
+                    && !DeliveryEstimates::hasBase($db, $channelId, $ref, (string) $p['parcel_ref'], $carrier)) {
+                    $open[$i] = true;
+                }
+            }
+            if ($open !== []) {
+                $est = DeliveryEstimates::ofOrder($db, $channelId, $ref);
+                foreach ($out as $i => $p) {
+                    $out[$i]['estimate'] = isset($open[$i]) ? ($est[strtolower((string) $p['parcel_ref'])] ?? null) : null;
+                }
             }
         }
         $pooledCost = array_sum(array_map(static fn (array $x): int => $x['pence'], $rm));

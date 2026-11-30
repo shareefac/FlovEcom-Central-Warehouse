@@ -93,8 +93,9 @@ final class DeliveryEstimatesScreensTest extends KernelUiTestCase
         self::assertSame($off, $preview, 'preview: every page as the page of off');
         self::assertStringNotContainsString(Words::PROFIT['est_column'], $off[1]);
         self::assertSame(404, $fin->get('/ui/profit/not-billed', $q)->status, 'preview: not for Finance');
-        $admin = $this->signIn($this->uiUser(['finance', 'reviewer']));
-        $pv = $admin->get('/ui/profit/not-billed', $q);
+        // preview: settings.manage looks, Finance or not (an admin or a reviewer: the Codex review of d10a2030, M4)
+        $rev = $this->signIn($this->uiUser('reviewer'));
+        $pv = $rev->get('/ui/profit/not-billed', $q);
         self::assertSame(200, $pv->status, $pv->describe());
         self::assertStringContainsString(Words::PROFIT['est_preview'], $pv->text());
         self::assertNotContains(Words::PROFIT['real_delivery_est'], array_column(self::rows($fin->get('/ui/profit/real', $q), 'real-profit'), 0));
@@ -119,5 +120,6 @@ final class DeliveryEstimatesScreensTest extends KernelUiTestCase
         $order = $fin->get('/ui/profit/orders/view', ['store' => $this->vpg, 'ref' => '2']);
         self::assertStringContainsString(Words::say('PROFIT', 'est_order', '£3.76'), $order->text());
         self::assertStringNotContainsString('style=', $drill->body);
+        self::assertSame(404, $rev->get('/ui/profit/not-billed', $q)->status, 'on: profit.view only (the reviewer without Finance does not)');
     }
 }

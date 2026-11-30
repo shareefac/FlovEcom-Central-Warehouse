@@ -199,27 +199,46 @@ final class ProfitController
      */
     public function notBilled(Context $ctx): HtmlResponse
     {
-        $mode = \CW\Profit\DeliveryEstimates::mode($ctx->db);
-        if ($mode === 'off' || ($mode === 'preview' && !$ctx->me()->can('settings.manage'))) {
-            return $ctx->error(404, 'not_found', Words::PROFIT['est_off'], [self::PATH . '/real', Words::MENU['profit_real']]);
-        }
         $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
         $store = self::store($ctx, $stores);
         [$period, $from, $to, $warn] = self::period($ctx, 'this_month');
         $exp = new \CW\Expenses\ExpenseViews($ctx->db, $ctx->caller());
-        [$ev, $real, $panel] = ProfitDays::snapshot($ctx->db, static function () use ($ctx, $exp, $from, $to, $store): array {
+        $me = $ctx->me();
+        // the mode, who may look, and everything shown from ONE snapshot (the Codex review of d10a2030, M4): on, profit.view; preview, settings.manage
+        // (an admin or a reviewer, Finance or not); off, nobody
+        $read = ProfitDays::snapshot($ctx->db, static function () use ($ctx, $exp, $me, $from, $to, $store): ?array {
+            $mode = \CW\Profit\DeliveryEstimates::mode($ctx->db);
+            if (!(($mode === 'on' && $me->can(self::PERM)) || ($mode === 'preview' && $me->can('settings.manage')))) {
+                return null;
+            }
             $ev = \CW\Profit\DeliveryEstimates::evaluate($ctx->db);
             // Real profit's line from the same moment (the estimate as on: the preview shows what the switch would show), no expense read
-            return [$ev, $exp->realProfit($from, $to, $store, false, 'on'), \CW\Profit\DeliveryEstimates::panel($ctx->db, $ev, $store)];
+            return ['mode' => $mode, 'ev' => $ev, 'real' => $exp->realProfit($from, $to, $store, false, 'on'), 'panel' => \CW\Profit\DeliveryEstimates::panel($ctx->db, $ev, $store),
+                'exits' => \CW\Profit\DeliveryEstimates::exits($ctx->db, $ev, $store)];
         });
+        if ($read === null) {
+            return $ctx->error(404, 'not_found', Words::PROFIT['est_off'], [self::PATH . '/real', Words::MENU['profit_real']]);
+        }
+        ['mode' => $mode, 'ev' => $ev, 'real' => $real, 'panel' => $panel, 'exits' => $exits] = $read;
         $names = array_column($stores, 'name', 'id');
+        // each shop from Real profit's own first day for it (EX39): the page explains exactly its line (the Codex review of d10a2030, M2)
+        $shopFrom = [];
+        foreach ($real as $r) {
+            if ($r['started']) {
+                $shopFrom[(int) $r['shop_id']] = (string) ($r['counted_from'] ?? $from);
+            }
+        }
+        $in = static fn (int $ch, string $d): bool => isset($shopFrom[$ch]) && $d >= $shopFrom[$ch] && $d <= $to;
+        $total = ['parcels' => 0, 'pence' => 0, 'part_b' => 0, 'total' => 0];
+        foreach ($shopFrom as $ch => $f) {
+            foreach (\CW\Profit\DeliveryEstimates::sum($ev, $f, $to, $ch) as $k => $v) {
+                $total[$k] += $v;
+            }
+        }
         $days = [];
         foreach ($ev['days'] as $ch => $ds) {
-            if ($store !== null && $ch !== $store) {
-                continue;
-            }
             foreach ($ds as $d => $f) {
-                if ($d < $from || $d > $to) {
+                if (!$in((int) $ch, (string) $d)) {
                     continue;
                 }
                 foreach (['dpd', 'royal_mail'] as $c) {
@@ -234,17 +253,15 @@ final class ProfitController
         foreach ($ev['part_b'] as $g) {
             $share = 0;
             foreach ($g['shops'] as $ch => $p) {
-                if ($store === null || $ch === $store) {
-                    $share += $p;
-                }
+                $share += $in((int) $ch, (string) $g['day']) ? $p : 0;
             }
-            if ($share !== 0 && $g['day'] >= $from && $g['day'] <= $to) {
+            if ($share !== 0) {
                 $partB[] = $g + ['share' => $share];
             }
         }
         $buckets = [];
         foreach ($ev['buckets'] as $ch => $b) {
-            if ($store !== null && $ch !== $store) {
+            if (!isset($shopFrom[(int) $ch])) {
                 continue;
             }
             foreach ($b as $k => $n) {
@@ -253,10 +270,13 @@ final class ProfitController
                 }
             }
         }
+        foreach ($exits as $x) {
+            $buckets[$x['status'] === 'ended' ? 'ended_' . $x['reason'] : (string) $x['status']] = ($buckets[$x['status'] === 'ended' ? 'ended_' . $x['reason'] : (string) $x['status']] ?? 0) + 1;
+        }
         ksort($buckets);
         $listed = [];
-        foreach ($ev['parcels'] as $p) {
-            if (($store !== null && $p['ch'] !== $store) || $p['status'] === 'estimated' || $p['day'] < $from || $p['day'] > $to) {
+        foreach ([...array_values($ev['parcels']), ...$exits] as $p) {
+            if ($p['status'] === 'estimated' || !isset($shopFrom[(int) $p['ch']]) || ($p['status'] !== 'ended' && !$in((int) $p['ch'], (string) $p['day']))) {
                 continue;
             }
             $listed[] = $p + ['shop' => (string) ($names[$p['ch']] ?? $p['ch']), 'href' => Html::url(self::PATH . '/orders/view', ['store' => $p['ch'], 'ref' => $p['order_ref']])];
@@ -268,7 +288,7 @@ final class ProfitController
         foreach ($real as $r) {
             $realLine += $r['started'] ? (int) $r['delivery_est'] : 0;
         }
-        return $ctx->page('profit_not_billed', ['mode' => $mode, 'ev' => $ev, 'total' => \CW\Profit\DeliveryEstimates::sum($ev, $from, $to, $store), 'days' => $days,
+        return $ctx->page('profit_not_billed', ['mode' => $mode, 'ev' => $ev, 'total' => $total, 'days' => $days,
             'partB' => $partB, 'buckets' => $buckets, 'listed' => $listed, 'realLine' => $realLine, 'real' => $real, 'panel' => $panel, 'names' => $names,
             'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store],
             200, ['title' => Words::PROFIT['est_title']]);

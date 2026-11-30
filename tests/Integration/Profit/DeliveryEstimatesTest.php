@@ -43,15 +43,16 @@ final class DeliveryEstimatesTest extends EstTestCase
         $ev = self::ev();
         self::assertSame('estimated', self::st($ev, $this->vpg, '3'));
         self::assertSame('2026-11-24', self::parcel($ev, $this->vpg, '3')['day'], 'on the order\'s paid day, not the label day');
-        self::assertSame(['estimated', 'estimated', 'real', 'not read'], [self::st($ev, $this->vpg, '4'), self::st($ev, $this->vpg, '5'), self::st($ev, $this->vpg, '6'),
-            self::st($ev, $this->vpg, '7', 'orl:7')], 'relabel-only and collection-only lines are no base charge; a no-money later parcel is; a return never');
+        self::assertSame(['estimated', 'estimated', 'estimated', 'not read'], [self::st($ev, $this->vpg, '4'), self::st($ev, $this->vpg, '5'), self::st($ev, $this->vpg, '6'),
+            self::st($ev, $this->vpg, '7', 'orl:7')], 'relabel-only and collection-only lines are no base charge; a no-money later parcel whose consignment has no '
+            . 'live charged header row neither (the Codex review of d10a2030, H7); a return never');
         $s = self::sum('2026-11-24', '2026-11-24', $this->vpg);
-        self::assertSame(3 * 376, $s['est']);
+        self::assertSame(4 * 376, $s['est']);
         // the bill of the waiting one: real, the SUM moves by real - rate
         $this->dpdBill([self::dpdLine('2026-11-25', '6600000003', 390)], '62400002');
         $s2 = self::sum('2026-11-24', '2026-11-24', $this->vpg);
         self::assertSame('real', self::st(self::ev(), $this->vpg, '3'));
-        self::assertSame($s['sum'] + (390 - 376) - 2 * 376 + 2 * 390, $s2['sum'], 'its own real - rate, and the newest bill\'s price (3.90) for the two still waiting');
+        self::assertSame($s['sum'] + (390 - 376) - 3 * 376 + 3 * 390, $s2['sum'], 'its own real - rate, and the newest bill\'s price (3.90) for the three still waiting');
         // a parcel whose bill line came first (not matched, in "charges not on an order"), then the nightly re-match: real
         $this->dpdBill([self::dpdLine('2026-11-26', '6600000008', 376, ['Senders Ref' => '3000008'])], '62400003');
         self::dpdOrder($this->vpg, '8', '3000008', '2026-11-26', '6600000008');
@@ -292,6 +293,31 @@ final class DeliveryEstimatesTest extends EstTestCase
         self::assertSame(10, (int) self::$db->value("SELECT COUNT(*) FROM config_change WHERE subject_type = 'setting' AND subject_key LIKE 'delivery.est\\_%' AND action = 'baseline'"));
         self::assertSame('"off"', json_decode((string) self::$db->value("SELECT CAST(state AS CHAR) FROM config_change WHERE subject_type = 'setting' "
             . "AND subject_key = 'delivery.est_mode' AND action = 'baseline'"), true)['value'], 'seeded off, with its baseline');
+    }
+
+    /** The Mediums of the Codex review of d10a2030: the order page's base-charge test (M3), the 60-day ended list (M8), the alert summed over shops (M9). */
+    public function testTheBaseChargeTestTheEndedListAndTheAlertOverShops(): void
+    {
+        self::dpdOrder($this->vpg, '80', '3800080', '2026-11-20', '6600000080');
+        self::dpdOrder($this->vpg, '81', '3800081', '2026-11-27', '6600000081');
+        self::dpdOrder($this->vpg, '82', '3800082', '2026-11-27', '6600000082');
+        $this->dpdBill([self::dpdLine('2026-11-27', '6600000081', 376), self::dpdLine('2026-11-28', '6600000082', 150, ['money' => ['Relabel Charge' => 150]])], '62700001');
+        self::assertTrue(DeliveryEstimates::hasBase(self::$db, $this->vpg, '81', 'odl:81', 'dpd'));
+        self::assertFalse(DeliveryEstimates::hasBase(self::$db, $this->vpg, '82', 'odl:82', 'dpd'), 'a relabel-only line is no base charge');
+        $order = (new ProfitViews(self::$db))->order($this->vpg, '82');
+        self::assertSame('estimated', $order['parcels'][0]['estimate']['status'] ?? null, 'the order page shows the estimate beside the relabel charge');
+        // the bills to 28 Nov: the scope starts 22 Nov; the parcel of 20 Nov with no bill line is listed as ended (the bills past it), never summed
+        $ev = self::ev();
+        self::assertSame('2026-11-22', $ev['scope']['dpd|' . $this->vpg]);
+        $exits = ProfitDays::snapshot(self::$db, static fn (): array => DeliveryEstimates::exits(self::$db, DeliveryEstimates::evaluate(self::$db), null));
+        self::assertSame([['80', 'ended', 'bills_past']], array_map(static fn (array $x): array => [$x['order_ref'], $x['status'], $x['reason']], $exits));
+        self::assertSame(0, self::sum('2026-11-20', '2026-11-20', $this->vpg)['est']);
+        // the listed parcels' alert: 15 at Vape and Go and 15 at Electrofag are 30 above a limit of 25
+        foreach ([$this->vpg, $this->ef] as $ch) {
+            self::$db->exec("INSERT INTO delivery_est_snapshot (taken_day, channel_id, day, carrier, buckets, taken_at) VALUES ('2026-11-30', ?, '2026-11-29', 'dpd', ?, '2026-11-30 03:50:00')",
+                [$ch, json_encode(['covered_dpd' => 15])]);
+        }
+        self::assertContains('est_listed', array_column(DeliveryEstimates::health(self::$db, new \DateTimeImmutable('2026-11-30 12:00:00', new \DateTimeZone('UTC'))), 'kind'));
     }
 
     /** A Parcel2Go label priced (its tracking number known), its money held (no tracking number when it was placed); @return array{0: int, 1: int} the bill, the allocation */
