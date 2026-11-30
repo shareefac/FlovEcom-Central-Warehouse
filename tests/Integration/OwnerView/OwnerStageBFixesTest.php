@@ -1,0 +1,211 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Tests\Integration\OwnerView;
+
+use CW\Caller;
+use CW\Db;
+use CW\Profit\DeliveryEstimates;
+use CW\Profit\OwnerDashboard;
+use CW\Tests\Support\KernelBrowser;
+use CW\Tests\Support\OwnerViewTestCase;
+use CW\Tests\Support\RecordingStatement;
+use CW\Tests\Support\TestDb;
+use CW\Ui\Kernel;
+use CW\Ui\Words;
+
+/**
+ * CW-1198, the Codex review of stage B (codex_stageB.txt, 8cb0e941..0d6faecf): the code points, each shown failing first on 0d6faecf.
+ *  #3  a failed day check hides the daily Real profit from EVERY presentation (line, tooltips, the day table, both day downloads);
+ *  #5  the statement budget of a signed-in owner's Dashboard: one shop at most 40, All shops at most 60, CW-1197's evaluation once;
+ *  #10 a follow-up parcel of an order paid before the days counts on its label day;
+ *  #11 the days before's Real profit is there when the counted shop-days hold only an expense;
+ *  #12 a download is the screen's own table (the estimate column of Profit by day; the gift setting of the products);
+ *  #13 a shop row of the shops side by side opens that shop for the page only (no pick);
+ *  #14 today's and last week's hours are cut at the same UK clock time as the headline, on both clock-change days.
+ */
+final class OwnerStageBFixesTest extends OwnerViewTestCase
+{
+    /** @var array<string, string> */
+    private array $savedReal = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        foreach (['vapeandgo', 'electrofag', 'vapebig'] as $c) {
+            $this->savedReal[$c] = (string) self::$db->value('SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ?', ['profit.real_from_' . $c]);
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->savedReal as $c => $json) {
+            self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = ?', [$json, 'profit.real_from_' . $c]);
+        }
+        if (class_exists(OwnerDashboard::class)) {
+            OwnerDashboard::$tamper = null;
+        }
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('\"off\"' AS JSON) WHERE setting_key = 'delivery.est_mode'");
+        parent::tearDown();
+    }
+
+    /** Three shops started on 1 Nov, a few sales days each. @return array<string, int> */
+    private static function shopsWithDays(): array
+    {
+        $shops = self::threeShops();
+        foreach (array_keys($shops) as $c) {
+            self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = ?', ['"2026-11-01"', 'profit.real_from_' . $c]);
+        }
+        foreach ($shops as $id) {
+            foreach (['2026-11-03', '2026-11-04', '2026-11-10'] as $d) {
+                self::$db->exec('INSERT INTO profit_day (channel_id, day, orders, units, sale_ex, cost, delivery_ex, delivery_cost, fee_cost) VALUES (?, ?, 3, 7, 9000, 6000, 600, 500, 40)',
+                    [$id, $d]);
+            }
+        }
+        return $shops;
+    }
+
+    private static function q(int $shop, string $from = '2026-11-01', string $to = '2026-11-30'): array
+    {
+        return ['store' => (string) $shop, 'period' => 'choose', 'from' => $from, 'to' => $to];
+    }
+
+    public function testF3AFailedDayCheckHidesTheDailyRealProfitEverywhere(): void
+    {
+        $shops = self::shopsWithDays();
+        $web = $this->signIn($this->ownerUser());
+        OwnerDashboard::$tamper = static fn (string $what, array $data): array => $what === 'days' ? (static function (array $d): array {
+            foreach ($d as $sid => $days) {
+                $first = array_key_first($days);
+                if ($first !== null) {
+                    $d[$sid][$first]['real'] += 1;
+                }
+            }
+            return $d;
+        })($data) : $data;
+        $page = $web->get('/ui/profit/dashboard', self::q($shops['vapeandgo']));
+        self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+        self::assertStringContainsString(Words::DASH['days_checking'], $page->text());
+        self::assertStringNotContainsString(Words::DASH['real'] . ' £', html_entity_decode($page->body), 'no daily Real profit in any tooltip');
+        foreach (['csv', 'xlsx'] as $fmt) {
+            $file = $web->get('/ui/profit/dashboard.' . $fmt, self::q($shops['vapeandgo']) + ['table' => 'days']);
+            self::assertSame(200, $file->status, $file->describe());
+            if ($fmt === 'csv') {
+                self::assertStringNotContainsString('real_profit', $file->body, 'the day download leaves the Real profit column out');
+            }
+        }
+        self::assertStringContainsString('class="wf-chart"', $page->body, 'the waterfall stays');
+    }
+
+    public function testF5TheStatementBudgetOfASignedInOwnersDashboard(): void
+    {
+        $shops = self::shopsWithDays();
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('\"on\"' AS JSON) WHERE setting_key = 'delivery.est_mode'");
+        $owner = $this->ownerUser();
+        $signedIn = $this->signIn($owner);
+        $db = Db::connect(TestDb::config()->dbApp()->withDatabase(TestDb::name()));
+        $db->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [RecordingStatement::class, []]);
+        $key = self::$uiKey;
+        $web = new KernelBrowser(new Kernel(static fn (): Db => $db, static fn (): string => $key, static function (string $m): void {
+        }, fn (Db $d): array => $this->handlers($d)));
+        $web->cookies = $signedIn->cookies;
+        foreach (['one shop' => [self::q($shops['vapeandgo']), 40], 'All shops' => [['store' => 'all', 'period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30'], 60]]
+            as $what => [$q, $max]) {
+            RecordingStatement::$sql = [];
+            $n = DeliveryEstimates::$evaluations;
+            $r = $web->get('/ui/profit/dashboard', $q);
+            self::assertSame(200, $r->status, $r->describe());
+            self::assertSame(1, DeliveryEstimates::$evaluations - $n, "{$what}: CW-1197's evaluation once");
+            $list = array_map(static fn (string $s): string => substr((string) preg_replace('/\s+/', ' ', $s), 0, 110), RecordingStatement::$sql);
+            self::assertLessThanOrEqual($max, count($list), "{$what}: " . count($list) . " statements:\n" . implode("\n", $list));
+        }
+    }
+
+    public function testF10AFollowUpOfAnOrderPaidBeforeTheDaysCounts(): void
+    {
+        $shops = self::threeShops();
+        $vg = $shops['vapeandgo'];
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, vat_bp, units, snapshot_version, first_at, updated_at) "
+            . "VALUES (?, 'F10', 'F10', '2026-11-01 09:00:00', '2026-11-01', 2000, 2, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$vg]);
+        foreach ([['odl:1', '2026-11-02 10:00:00'], ['odl:2', '2026-11-10 10:00:00']] as [$ref, $at]) {
+            self::$db->exec("INSERT INTO sale_parcel (channel_id, order_ref, parcel_ref, carrier, label_at, first_at, updated_at) VALUES (?, 'F10', ?, 'royal_mail', ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+                [$vg, $ref, $at]);
+        }
+        $d = (new OwnerDashboard(self::$db, Caller::system('t'), false))->build($vg, '2026-11-10', '2026-11-10', false, '2026-11-30', '2026-11-30 12:00:00', static function (string $m): void {
+        });
+        self::assertSame(1, $d['partial']['days']['2026-11-10']['follow'] ?? 0, 'the 10 Nov parcel is a follow-up of the order paid 1 Nov');
+    }
+
+    public function testF11TheDaysBeforeRealProfitFromCountedShopDays(): void
+    {
+        $shops = self::threeShops();
+        $vg = $shops['vapeandgo'];
+        self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = ?', ['"2026-11-01"', 'profit.real_from_vapeandgo']);
+        $type = (int) self::$db->value("SELECT id FROM expense_type WHERE kind = 'expense' AND name = 'Stationery and packaging'");
+        (new \CW\Expenses\Expenses(self::$db))->add(Caller::system('t'), ['shop' => $vg, 'supplier' => 'First Day Ltd', 'new_supplier' => true, 'type' => $type,
+            'invoice_date' => '2026-11-01', 'invoice_no' => 'F11', 'net' => '50.00', 'vat' => '0', 'note' => '']);
+        self::$db->exec('INSERT INTO profit_day (channel_id, day, orders, units, sale_ex, cost) VALUES (?, ?, 1, 1, 1000, 600)', [$vg, '2026-11-02']);
+        $d = (new OwnerDashboard(self::$db, Caller::system('t'), true))->build($vg, '2026-11-02', '2026-11-02', true, '2026-11-30', '2026-11-30 12:00:00', static function (string $m): void {
+        });
+        self::assertNotNull($d['realPrev'], 'the day before holds a counted shop-day (an expense): Real profit compares');
+        self::assertSame(-5000, $d['realPrev']['real']);
+        self::assertFalse($d['hasBefore'], 'the trading comparison has no earlier figures (its own availability)');
+    }
+
+    public function testF12ADownloadIsTheScreensOwnTable(): void
+    {
+        $shops = self::shopsWithDays();
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('\"on\"' AS JSON) WHERE setting_key = 'delivery.est_mode'");
+        $web = $this->signIn($this->ownerUser());
+        $csv = $web->get('/ui/profit/periods.csv', ['period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30', 'store' => (string) $shops['vapeandgo']]);
+        self::assertSame(200, $csv->status);
+        self::assertStringContainsString('delivery_not_billed_estimated', $csv->body, 'with the estimate on, its column is in the download as on the page');
+        // the products: a gift loss (under 5p a unit) hidden by default on the page is left out of the default download too
+        $sku = self::makeSku('Gift product');
+        self::$db->exec('INSERT INTO profit_item_day (channel_id, day, sku_id, units, sale_ex, cost) VALUES (?, ?, ?, 100, 100, 900)', [$shops['vapeandgo'], '2026-11-03', $sku]);
+        $q = ['period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30', 'store' => (string) $shops['vapeandgo'], 'table' => 'products', 'by' => 'product'];
+        self::assertStringNotContainsString('Gift product', $web->get('/ui/profit/dashboard.csv', $q)->body, 'gifts left out, as the table');
+        self::assertStringContainsString('Gift product', $web->get('/ui/profit/dashboard.csv', $q + ['gifts' => '1'])->body, 'gifts shown, as the table');
+    }
+
+    public function testF13AShopRowOpensThatShopForThePageOnly(): void
+    {
+        $shops = self::shopsWithDays();
+        $owner = $this->ownerUser();
+        (new \CW\Staff\StaffAdmin(self::$db))->setDefaultShop(Caller::staff($this->uiUser('people_manager')['id']), $owner['id'], $shops['vapeandgo'], '');
+        $web = $this->signIn($owner);
+        $page = $web->get('/ui/profit/dashboard');
+        $xp = new \DOMXPath($page->dom());
+        $links = [];
+        foreach ($xp->query("//table[contains(@class, 'dash-shops-table')]//th//a") ?: [] as $a) {
+            \assert($a instanceof \DOMElement);
+            $links[] = html_entity_decode($a->getAttribute('href'));
+        }
+        self::assertCount(3, $links);
+        foreach ($links as $l) {
+            self::assertStringNotContainsString('pick=', $l, 'a row link keeps nothing');
+        }
+    }
+
+    public function testF14HoursAndTheHeadlineShareOneUkCutOnBothClockChangeDays(): void
+    {
+        $shops = self::threeShops();
+        $vg = $shops['vapeandgo'];
+        // 29 Mar 2026: the clocks go forward (GMT -> BST); 25 Oct 2026: back (BST -> GMT). Last week was the other time on both days.
+        foreach ([['2026-03-29', '2026-03-29 09:15:00', '2026-03-22 10:45:00', '2026-03-22 10:05:00'], ['2026-10-25', '2026-10-25 10:15:00', '2026-10-18 09:45:00', '2026-10-18 09:05:00']]
+            as $i => [$today, $nowUtc, $lateUtc, $earlyUtc]) {
+            // now = 10:15 UK on both days; last week: one order at 10:45 UK (after the cut) and one at 10:05 UK (before it)
+            foreach ([['L' . $i, $lateUtc], ['E' . $i, $earlyUtc]] as [$ref, $at]) {
+                $day = substr($at, 0, 10);
+                self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, vat_bp, units, sale_ex, snapshot_version, first_at, updated_at) "
+                    . 'VALUES (?, ?, ?, ?, ?, 2000, 1, 1000, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))', [$vg, $ref, $ref, $at, $day]);
+            }
+            $d = (new OwnerDashboard(self::$db, Caller::system('t'), false))->build($vg, $today, $today, false, $today, $nowUtc, static function (string $m): void {
+            });
+            self::assertSame('10:15', $d['today']['cut'], "{$today}: now is 10:15 UK");
+            self::assertSame(1, $d['today']['last']['orders'], "{$today}: the headline counts the 10:05 order only");
+            self::assertSame(1, $d['today']['last']['hours'][10], "{$today}: the 10:00 point counts the same order only");
+        }
+    }
+}

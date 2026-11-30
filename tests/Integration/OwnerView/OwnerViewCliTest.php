@@ -51,4 +51,31 @@ final class OwnerViewCliTest extends OwnerViewTestCase
         self::assertSame(0, (int) self::$db->value('SELECT is_active FROM staff_user WHERE id = ?', [$id]));
         self::assertStringNotContainsString('holder ', self::cli('--status')['out']);
     }
+
+    /**
+     * The Codex review of stage B, #9: `after` has its own strict check: the switch on, exactly ONE active holder and it is the intended account,
+     * holding the job alone, every live session with its code proof, and the named Finance people holding finance and not the job.
+     */
+    public function testTheAfterStatusIsStrict(): void
+    {
+        self::threeShops();
+        self::switchOwner(true);
+        $f1 = $this->uiUser('finance');
+        $f2 = $this->uiUser('finance');
+        $staff = '--staff=' . $f1['id'] . ',' . $f2['id'];
+        $none = self::cli('--after-status', '--email=owner.after@test.example', $staff);
+        self::assertNotSame(0, $none['code'], 'no holder: not as it must be');
+        self::assertStringContainsString('STATUS NOT AS IT MUST BE', $none['out']);
+        self::assertSame(0, self::cli('--add', '--email=owner.after@test.example', '--name=Owner After', '--apply')['code']);
+        $ok = self::cli('--after-status', '--email=owner.after@test.example', $staff);
+        self::assertSame(0, $ok['code'], $ok['out'] . $ok['err']);
+        self::assertStringEndsWith("STATUS OK\n", $ok['out']);
+        self::assertNotSame(0, self::cli('--after-status', '--email=someone.else@test.example', $staff)['code'], 'another account than the intended one');
+        $id = (int) self::$db->value("SELECT id FROM staff_user WHERE email = 'owner.after@test.example'");
+        self::$db->exec('UPDATE staff_user SET is_active = 0 WHERE id = ?', [$id]);
+        self::assertNotSame(0, self::cli('--after-status', '--email=owner.after@test.example', $staff)['code'], 'the holder switched off');
+        self::$db->exec('UPDATE staff_user SET is_active = 1 WHERE id = ?', [$id]);
+        self::switchOwner(false);
+        self::assertNotSame(0, self::cli('--after-status', '--email=owner.after@test.example', $staff)['code'], 'the switch off');
+    }
 }

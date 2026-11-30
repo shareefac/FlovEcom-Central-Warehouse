@@ -80,6 +80,36 @@ final class RealProfitDaysTest extends EstTestCase
         }
     }
 
+    /**
+     * The Codex review of stage B, #8: both parts of CW-1197's estimate, a day whose estimate is Part B ONLY (labels the bill charged fewer units
+     * for, shared over the shops; no parcel of its own estimated): the day set carries it on its day and still adds up to the row.
+     */
+    public function testAPartBOnlyDayIsInTheDaysAsInTheRow(): void
+    {
+        $labels = [];
+        for ($i = 0; $i < 12; $i++) {
+            self::rmOrder($this->vpg, (string) (4100 + $i), (string) (1710000 + $i), '2026-11-25', sprintf('JV2100%05dGB', $i));
+            $labels[] = RmFixtures::label(sprintf('JV2100%05dGB', $i), 'TPL48HV', '2026-11-25', (string) (1710000 + $i));
+        }
+        for ($i = 0; $i < 4; $i++) {
+            self::rmOrder($this->ef, (string) (4200 + $i), (string) (6000 + $i), '2026-11-25', sprintf('JV2200%05dGB', $i));
+            $labels[] = RmFixtures::label(sprintf('JV2200%05dGB', $i), 'TPL48HV', '2026-11-25', (string) (6000 + $i));
+        }
+        for ($i = 0; $i < 3; $i++) {
+            $labels[] = RmFixtures::label(sprintf('JV2300%05dGB', $i), 'TPL48HV', '2026-11-25', '#' . (900 + $i), ['channel_code' => 'woocommerce']);
+        }
+        $labels[] = RmFixtures::label('JV240000000GB', 'TPL48HV', '2026-11-25', null, ['channel_code' => 'manual']);
+        $this->labels($labels);
+        $this->rmBill([RmBill::line('2026-11-25', 'TPL', 12, 3048, '903')], '9070000010', 'Nov 30, 2026');
+        $views = new ExpenseViews(self::$db);
+        [$rows, $days, $parts] = \CW\Profit\ProfitDays::snapshot(self::$db, fn (): array => [$views->realProfit('2026-11-01', '2026-11-30', null),
+            $views->realProfitDays('2026-11-01', '2026-11-30', null), \CW\Profit\DeliveryEstimates::sum(\CW\Profit\DeliveryEstimates::evaluate(self::$db), '2026-11-25', '2026-11-25', $this->vpg)]);
+        self::assertGreaterThan(0, $parts['part_b'], 'Part B on 25 Nov');
+        self::assertSame(0, $parts['pence'], 'and no parcel of its own estimated: a Part B-only day');
+        self::assertSame($parts['part_b'], (int) $days[$this->vpg]['2026-11-25']['delivery_est'], 'the day carries Part B');
+        self::assertDaysEqualRows($rows, $days, 'Part B only');
+    }
+
     public function testTheDaysEqualTheRowPerFieldInEveryEstimateMode(): void
     {
         self::assertTrue(method_exists(ExpenseViews::class, 'realProfitDays'), 'the canonical day set exists (ExpenseViews::realProfitDays)');
