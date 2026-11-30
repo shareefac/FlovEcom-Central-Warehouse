@@ -248,7 +248,7 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
         $this->dpdBill([self::dpdLine('2026-11-26', '6530000002', 376)], '62300001');
         $n0 = DeliveryEstimates::$evaluations;
         $first = self::ev();
-        // a bill stored while ONE snapshot is open, between two of the evaluation's reads (after the candidates, before the DPD lines): the
+        // a bill stored while ONE snapshot is open, between two of the evaluation's reads (after the first ones, before the DPD lines): the
         // evaluation on its own connection, the bill through the writer on the test's
         $conn = TestDb::connect();
         $conn->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\CW\Tests\Support\HookedStatement::class, []]);

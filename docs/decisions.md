@@ -22987,3 +22987,13 @@ the evaluation classified. The kit: one lock per step, every marker written whol
 (watchdog) armed before the switch is pending and cancelled only after confirm's marker is read back; tools/selftest.sh runs golive.sh against a
 stub box; the gates enumerate the eligible parcels on their own (missing ones fail), compare Special Delivery per manifest by shop and profit day,
 and fail when a required scenario cannot run; staff 1 and 2's access is resolved by the application and must be OK before the preview marker.
+**DE15. The production timing (94d9e0b on production, read only: PERF STOP, 47,518 candidates, 206-253 MB; each fix shown failing first on
+94d9e0b, then green).** A day before an account's first Click & Drop report, or at or before its main shop's CW start (RoyalMailBills::waits
+holds no such day), is no missing report: it never widens the read and never keeps an estimate (one rule, missing(), for the scope and rule 11;
+an account with no report yet misses none, its bills' rows wait and widen the read). The booked excess is reached back only through parcels that
+can take a unit (one of their possible days holds a unit above its labels at one of their accounts); the days before the scope's rows are
+counted by the database (groupsLite: the same units, price, waiting rows and labels as groups(), holders apart), also for the rates' lookback.
+The evidence is read before the candidates and each candidate is classified as it is read: a real parcel leaves its key only, a parcel read
+before its shop's scope only what the booked excess needs; the big reads go row by row (each()) and keep labels, label prices and flat holders
+in small shared forms. An evaluation of a connection's earlier snapshot is let go before the next is built. The result names why each scope
+starts where it does (scope_why) and how many parcels were reached back to.

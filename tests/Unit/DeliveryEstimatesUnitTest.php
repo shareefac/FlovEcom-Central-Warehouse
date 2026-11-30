@@ -87,14 +87,13 @@ final class DeliveryEstimatesUnitTest extends TestCase
         return [$rows, $labels, $ctx, PooledPlanner::plan($rows, $labels, $ctx)];
     }
 
-    /** The planner's allocations as DeliveryEstimates reads them (rmAllocations): the flat label prices by row. */
+    /** The planner's allocations as DeliveryEstimates reads them (rmAllocations): the flat label prices by row, each label id => its holder. */
     private static function flatOf(array $alloc): array
     {
         $flat = [];
         foreach ($alloc as $a) {
             if ($a['kind'] === 'label' && $a['how'] === 'flat') {
-                $flat[$a['invoice_id'] . ':' . $a['row_no']][] = ['label_id' => $a['label_id'], 'dest' => $a['dest'], 'channel_id' => $a['channel_id'], 'party_id' => $a['party_id'],
-                    'held_reason' => $a['held_reason'], 'how' => 'flat'];
+                $flat[$a['invoice_id'] . ':' . $a['row_no']][$a['label_id']] ??= DeliveryEstimates::holderKey($a['dest'], $a['channel_id'], $a['party_id'], $a['held_reason']);
             }
         }
         return $flat;
