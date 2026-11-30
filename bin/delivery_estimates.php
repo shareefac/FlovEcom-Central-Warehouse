@@ -56,6 +56,11 @@ exit(Cli::main($refresh ? 'delivery_estimates_refresh' : 'delivery_estimates', [
                 return Cli::OK;
             }
             $r = DeliveryEstimates::refresh($cli->db, $mode);
+            if ($r['done'] === 'failed') {
+                // its tables missing or refused: a non-zero exit (cron mails it) and health says so (est_cache_missing / est_refresh_late)
+                $cli->error('refresh: FAILED (' . ($r['error'] ?? 'unknown') . ')');
+                return Cli::PROBLEM;
+            }
             $cli->log(sprintf('refresh: %s, %.3f s, %d bytes kept, peak memory %.1f MB', $r['done'], $r['seconds'], $r['bytes'], memory_get_peak_usage(true) / 1048576));
             return Cli::OK;
         }

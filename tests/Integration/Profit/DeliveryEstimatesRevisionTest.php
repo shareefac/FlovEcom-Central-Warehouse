@@ -352,6 +352,71 @@ final class DeliveryEstimatesRevisionTest extends EstTestCase
         self::assertSame($before, self::$db->column('SELECT CONCAT(id, stamp, generation, made_at) FROM delivery_est_cache ORDER BY id'), 'the kept rows as they were');
     }
 
+    /**
+     * F1 (the lead, after the production timing of d5c5c848 stopped: 1142 on delivery_est_revision): the timing script's memory store keeps the
+     * revision in its process (as it keeps the rows): the stamp reads no revision table (one indexed single-row read probed in its place), works on a
+     * schema without it, moves with the simulated revision, and writes nothing.
+     */
+    public function test_f1_the_memory_store_keeps_the_revision_in_its_process(): void
+    {
+        DeliveryEstimateCache::$memory = [];
+        try {
+            self::assertStringNotContainsString('delivery_est_revision', implode(' ', DeliveryEstimateCache::parts()), 'memory: no revision table read');
+            $this->someData();
+            self::$db->exec('RENAME TABLE delivery_est_revision TO delivery_est_revision_gone');
+            try {
+                $a = self::ev();
+                DeliveryEstimateCache::$memoryRevision++;
+                $b = self::ev();
+            } finally {
+                self::$db->exec('RENAME TABLE delivery_est_revision_gone TO delivery_est_revision');
+            }
+            self::assertFalse(DeliveryEstimates::updating());
+            self::assertNotSame($a['stamp'], $b['stamp'], 'the simulated revision moves the stamp');
+            self::assertSame($a['days'], $b['days']);
+            self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM delivery_est_cache'), 'nothing written');
+        } finally {
+            DeliveryEstimateCache::$memory = null;
+        }
+    }
+
+    /**
+     * F2 (the lead, graceful failure): the revision unreadable on a live page (here its table missing): Real profit and one order's page are
+     * drawn WITHOUT the estimate, say "updating" and log the error, never fail; the refresh fails (the command exits non-zero) and health says so.
+     */
+    public function test_f2_a_missing_revision_table_never_fails_a_page(): void
+    {
+        $logged = [];
+        if (property_exists(DeliveryEstimates::class, 'log')) {
+            DeliveryEstimates::$log = static function (string $m) use (&$logged): void {
+                $logged[] = $m;
+            };
+        }
+        $this->someData();
+        self::$db->exec('RENAME TABLE delivery_est_revision TO delivery_est_revision_gone');
+        try {
+            $rows = (new ExpenseViews(self::$db))->realProfit('2026-11-01', '2026-11-30', null);
+            self::assertTrue(DeliveryEstimates::updating(), 'Real profit says the estimate is updating');
+            foreach (array_filter($rows, static fn (array $r): bool => $r['started']) as $r) {
+                self::assertSame([false, 0], [$r['est_on'], $r['delivery_est']], "{$r['shop']}: drawn without the estimate");
+            }
+            self::assertTrue(property_exists(DeliveryEstimates::class, 'log'), 'the estimate logs what it could not read');
+            self::assertNotSame([], $logged, 'the error logged');
+            DeliveryEstimates::markUpdating(false);
+            self::assertSame([], DeliveryEstimates::ofOrder(self::$db, $this->vpg, '7002'), 'one order: no estimate, no failure');
+            self::assertSame('failed', DeliveryEstimates::refresh(self::$db)['done'], 'the refresh fails');
+            [$code, $out] = self::cli('--refresh');
+            self::assertSame(1, $code, $out);
+            self::assertStringContainsString('refresh: FAILED', $out);
+            self::assertContains('est_cache_missing', $this->health(), 'health says so');
+        } finally {
+            self::$db->exec('RENAME TABLE delivery_est_revision_gone TO delivery_est_revision');
+            if (property_exists(DeliveryEstimates::class, 'log')) {
+                DeliveryEstimates::$log = null;
+            }
+        }
+    }
+
     /** E9 (M, kit 0087): the estimate on and its kept rows' table or the revision's row missing: health says so. */
     public function test_e9_health_says_when_the_kept_rows_or_the_revision_are_missing(): void
     {

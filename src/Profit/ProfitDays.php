@@ -319,6 +319,10 @@ final class ProfitDays
                     DeliveryEstimates::markUpdating(true);
                     return self::once($db, $id, $fn);
                 }
+            } catch (DeliveryEstimateUnavailable $e) {
+                // the estimate's own tables failed (missing, refused, a lock or connection error): logged, the reads run once more without it
+                DeliveryEstimates::unavailable($e);
+                return self::once($db, $id, $fn);
             }
         }
     }

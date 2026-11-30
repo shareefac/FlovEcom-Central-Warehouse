@@ -53,6 +53,8 @@ final class DeliveryEstimateCache
     public static ?array $memory = null;
     /** The timing script's probe of the database's share of a row read or write (it sends or fetches a body of the same size). */
     public static ?\Closure $probe = null;
+    /** The timing script's memory store keeps the revision in its process too (production is timed before 0087): moved on to simulate a change. */
+    public static int $memoryRevision = 0;
     /** @var array<string, int> what happened (the tests and the timing script read it) */
     public static array $counts = ['hit' => 0, 'computed' => 0, 'stored' => 0, 'waited' => 0, 'unread' => 0, 'stale' => 0, 'future' => 0, 'refreshed' => 0, 'skipped' => 0,
         'missed' => 0];
@@ -62,14 +64,11 @@ final class DeliveryEstimateCache
     /** @var array<string, Db> the second connection per database (the lock, the row as it is now, the write) */
     private static array $side = [];
     private static ?string $code = null;
-    /** The table is not there (a schema before 0087): no cache in this process. */
-    private static bool $absent = false;
-    /** The revision's table is not there (production timed before 0087): the stamp is the belt alone. */
-    private static bool $noRevision = false;
 
     /**
      * The must-match stamp's reads (DE17, DE18): the revision (one row by its primary key) and, as a belt, each ONE index read (the PRIMARY key's end,
-     * a unique or covering index counted; the config tables, a few rows each, read whole).
+     * a unique or covering index counted; the config tables, a few rows each, read whole). The memory store (the timing script) reads no revision
+     * table: its revision is kept in the process, and one row read by its primary key stands in for the read's cost.
      *
      * @return array<string, string> part => its SELECT (one value)
      */
@@ -77,7 +76,8 @@ final class DeliveryEstimateCache
     {
         $sum = static fn (string $cols): string => "CONCAT_WS(':', COUNT(*), BIT_XOR(CRC32(CONCAT_WS('|', {$cols}))))";
         $n = static fn (string $c): string => "IFNULL({$c}, '~')";
-        return (self::$noRevision ? [] : ['revision' => 'SELECT rev FROM delivery_est_revision WHERE id = 1']) + [
+        return ['revision' => self::$memory !== null ? 'SELECT ' . self::$memoryRevision . ' + 0 * COUNT(*) FROM channel FORCE INDEX (PRIMARY) WHERE id = 1'
+            : 'SELECT rev FROM delivery_est_revision WHERE id = 1'] + [
             'invoice_new' => 'SELECT MAX(id) FROM carrier_invoice',
             'invoice_live' => 'SELECT COUNT(live_key) FROM carrier_invoice FORCE INDEX (uq_carrier_invoice_live) WHERE live_key IS NOT NULL',
             'allocation_new' => 'SELECT MAX(id) FROM carrier_allocation',
@@ -115,11 +115,7 @@ final class DeliveryEstimateCache
         try {
             $row = $read();
         } catch (\PDOException $e) {
-            if (Db::driverCode($e) !== 1146 || self::$noRevision) {
-                throw $e;
-            }
-            self::$noRevision = true; // production timed before 0087: the belt alone
-            $row = $read();
+            throw self::unavailable('the must-match stamp', $e); // its revision's table missing or refused: never a weaker stamp
         }
         $stamp = hash('sha256', json_encode(['format' => self::FORMAT, 'code' => self::code(), 'context' => $context, 'data' => $row], JSON_THROW_ON_ERROR));
         self::$stamps = array_slice(self::$stamps, -3, null, true) + [$key => $stamp];
@@ -143,19 +139,26 @@ final class DeliveryEstimateCache
      */
     public static function evaluation(Db $db, string $stamp, \Closure $compute): array
     {
-        if (!self::$enabled || self::$absent) {
+        if (!self::$enabled) {
             self::$counts['computed']++;
             return $compute();
         }
-        $v = self::usable(self::read($db, self::EVALUATION), $stamp);
-        if ($v === null && !self::$absent) {
-            $v = self::usable(self::read(self::$memory === null && !self::$readOnly ? self::side($db) : $db, self::EVALUATION), $stamp);
+        try {
+            $v = self::usable(self::read($db, self::EVALUATION), $stamp);
+            if ($v === null) {
+                $v = self::usable(self::read(self::$memory === null && !self::$readOnly ? self::side($db) : $db, self::EVALUATION), $stamp);
+            }
+        } catch (DeliveryEstimateUnavailable $e) {
+            if (!self::$readOnly) {
+                throw $e;
+            }
+            $v = null; // read only (bin/delivery_estimates.php --show): worked out here
         }
         if ($v !== null) {
             self::$counts['hit']++;
             return $v;
         }
-        if (self::$readOnly || self::$absent) {
+        if (self::$readOnly) {
             self::$counts['computed']++;
             return $compute();
         }
@@ -172,7 +175,7 @@ final class DeliveryEstimateCache
      */
     public static function endedList(Db $db, string $stamp, string $generation, \Closure $compute): ?array
     {
-        if (!self::$enabled || self::$absent || self::$readOnly) {
+        if (!self::$enabled || self::$readOnly) {
             self::$counts['computed']++;
             return $compute();
         }
@@ -235,10 +238,14 @@ final class DeliveryEstimateCache
         foreach ($vals as [$id, $stamp, $body, $seconds, $at]) {
             array_push($params, $id, $stamp, $body, strlen($body), round(min($seconds, 999999.0), 3), $at, $by, $generation, $by === 'refresh' ? $now : null);
         }
-        self::side($db)->exec('INSERT INTO delivery_est_cache (id, stamp, body, bytes, seconds, made_at, made_by, generation, refreshed_at) VALUES '
-            . implode(', ', array_fill(0, count($vals), '(?, ?, ?, ?, ?, ?, ?, ?, ?)')) . ' AS n ON DUPLICATE KEY UPDATE stamp = n.stamp, body = n.body, bytes = n.bytes, '
-            . 'seconds = n.seconds, made_at = n.made_at, made_by = n.made_by, generation = n.generation, refreshed_at = '
-            . ($by === 'refresh' ? 'n.refreshed_at' : 'delivery_est_cache.refreshed_at'), $params);
+        try {
+            self::side($db)->exec('INSERT INTO delivery_est_cache (id, stamp, body, bytes, seconds, made_at, made_by, generation, refreshed_at) VALUES '
+                . implode(', ', array_fill(0, count($vals), '(?, ?, ?, ?, ?, ?, ?, ?, ?)')) . ' AS n ON DUPLICATE KEY UPDATE stamp = n.stamp, body = n.body, bytes = n.bytes, '
+                . 'seconds = n.seconds, made_at = n.made_at, made_by = n.made_by, generation = n.generation, refreshed_at = '
+                . ($by === 'refresh' ? 'n.refreshed_at' : 'delivery_est_cache.refreshed_at'), $params);
+        } catch (\PDOException $e) {
+            throw self::unavailable('the kept rows\' write', $e);
+        }
         self::$counts['stored']++;
         return $bytes;
     }
@@ -249,8 +256,8 @@ final class DeliveryEstimateCache
         try {
             return $db->value('SELECT rev FROM delivery_est_revision WHERE id = 1') !== null;
         } catch (\PDOException $e) {
-            if (Db::driverCode($e) === 1146) {
-                return false;
+            if (in_array(Db::driverCode($e), [1142, 1143, 1146], true)) {
+                return false; // missing, or the app login may not read it
             }
             throw $e;
         }
@@ -266,7 +273,11 @@ final class DeliveryEstimateCache
             }
             return;
         }
-        self::side($db)->exec('UPDATE delivery_est_cache SET refreshed_at = ? WHERE id = ?', [$now, self::EVALUATION]);
+        try {
+            self::side($db)->exec('UPDATE delivery_est_cache SET refreshed_at = ? WHERE id = ?', [$now, self::EVALUATION]);
+        } catch (\PDOException $e) {
+            throw self::unavailable('the refresh\'s note', $e);
+        }
     }
 
     /** The estimate's lock (one evaluation at a time, the pages and the refresh): had within $wait seconds? */
@@ -275,7 +286,11 @@ final class DeliveryEstimateCache
         if (self::$memory !== null) {
             return true;
         }
-        $got = (int) (self::side($db)->value('SELECT GET_LOCK(?, ?)', [self::lockName($db), $wait ?? self::$lockWait]) ?? 0) === 1;
+        try {
+            $got = (int) (self::side($db)->value('SELECT GET_LOCK(?, ?)', [self::lockName($db), $wait ?? self::$lockWait]) ?? 0) === 1;
+        } catch (\PDOException $e) {
+            throw self::unavailable('the estimate\'s lock', $e);
+        }
         if (!$got) {
             self::$counts['waited']++;
         }
@@ -285,7 +300,11 @@ final class DeliveryEstimateCache
     public static function unlock(Db $db): void
     {
         if (self::$memory === null) {
-            self::side($db)->value('SELECT RELEASE_LOCK(?)', [self::lockName($db)]);
+            try {
+                self::side($db)->value('SELECT RELEASE_LOCK(?)', [self::lockName($db)]);
+            } catch (\PDOException) {
+                // the side connection gone: MySQL released the lock with it
+            }
         }
     }
 
@@ -303,8 +322,8 @@ final class DeliveryEstimateCache
         try {
             $r = $db->one('SELECT made_at, refreshed_at FROM delivery_est_cache WHERE id = ?', [self::EVALUATION]);
         } catch (\PDOException $e) {
-            if (Db::driverCode($e) === 1146) {
-                return null;
+            if (in_array(Db::driverCode($e), [1142, 1143, 1146], true)) {
+                return null; // missing, or the app login may not read it
             }
             throw $e;
         }
@@ -385,13 +404,15 @@ final class DeliveryEstimateCache
             $row = $r->fetch(\PDO::FETCH_NUM);
             $r->closeCursor();
         } catch (\PDOException $e) {
-            if (Db::driverCode($e) === 1146) {
-                self::$absent = true; // a schema before 0087: no cache (the evaluation is worked out each time, as before)
-                return null;
-            }
-            throw $e;
+            throw self::unavailable('the kept rows', $e); // missing or refused: the page is drawn without the estimate, never worked out unlocked
         }
         return $row === false ? null : [(string) $row[0], (string) $row[1], (string) $row[2], $row[3] === null ? null : (string) $row[3], (string) $row[4]];
+    }
+
+    /** Why the estimate cannot be had on this request (DeliveryEstimateUnavailable): what could not be read or written and the database's code. */
+    public static function unavailable(string $what, \PDOException $e): DeliveryEstimateUnavailable
+    {
+        return new DeliveryEstimateUnavailable(sprintf('%s could not be read or written: database error %s', $what, Db::driverCode($e) ?? 'unknown'), 0, $e);
     }
 
     /** The second connection to the same database (never in a transaction: the lock, the row as it is now, the write). */
@@ -407,7 +428,11 @@ final class DeliveryEstimateCache
                 $side = null; // gone: a new one
             }
         }
-        return self::$side[$key] = $side ?? Db::connect($s);
+        try {
+            return self::$side[$key] = $side ?? Db::connect($s);
+        } catch (\PDOException $e) {
+            throw self::unavailable('the second connection', $e);
+        }
     }
 
     /** A fingerprint of the code the evaluation runs (a release that changes it never reads an older release's row). */

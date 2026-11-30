@@ -65,6 +65,8 @@ final class DeliveryEstimates
      * the setting (null: the setting). Nothing is written; every other process reads the setting.
      */
     public static ?string $gateMode = null;
+    /** Where an error of the estimate's own tables is logged (null: PHP's error log; the tests catch it). @var (\Closure(string): void)|null */
+    public static ?\Closure $log = null;
     /** How many evaluations were worked out (not memo hits, not the kept one served: DE17 6): at most one per page snapshot (DE3), none warm. */
     public static int $evaluations = 0;
     /** @var array<string, array<string, mixed>> "connection:serial" => its evaluation */
@@ -187,6 +189,16 @@ final class DeliveryEstimates
      */
     public static function fill(Db $db): bool
     {
+        try {
+            return self::fillLocked($db);
+        } catch (DeliveryEstimateUnavailable $e) {
+            self::unavailable($e);
+            return false;
+        }
+    }
+
+    private static function fillLocked(Db $db): bool
+    {
         if (!DeliveryEstimateCache::lock($db)) {
             return false;
         }
@@ -227,6 +239,18 @@ final class DeliveryEstimates
         if (($mode ?? self::mode($db)) === 'off') {
             return ['done' => 'off', 'seconds' => 0.0, 'bytes' => 0];
         }
+        try {
+            return self::refreshOn($db, $t);
+        } catch (DeliveryEstimateUnavailable $e) {
+            // its tables missing or refused: the run fails (bin/delivery_estimates.php exits non-zero) and health says so (est_cache_missing, late)
+            self::unavailable($e);
+            return ['done' => 'failed', 'seconds' => microtime(true) - $t, 'bytes' => 0, 'error' => $e->getMessage()];
+        }
+    }
+
+    /** @return array{done: string, seconds: float, bytes: int} refresh() with the mode on or preview */
+    private static function refreshOn(Db $db, float $t): array
+    {
         $current = static fn (Db $snap, Db $rows): bool => DeliveryEstimateCache::current($rows, DeliveryEstimateCache::stamp($snap, self::context(self::today())),
             DeliveryEstimateCache::REFRESH_SECONDS);
         if (ProfitDays::snapshot($db, static fn (Db $db): bool => $current($db, $db))) {
@@ -266,6 +290,21 @@ final class DeliveryEstimates
         }
         DeliveryEstimateCache::$counts['refreshed']++;
         return ['done' => 'written', 'seconds' => microtime(true) - $t, 'bytes' => $bytes];
+    }
+
+    /**
+     * The estimate's own tables failed on this request (DeliveryEstimateUnavailable: a missing table, a grant refused, a lock or connection error):
+     * logged, and this request draws the pages without the estimate ("updating"), never a failed page (the lead, after the timing of d5c5c848).
+     */
+    public static function unavailable(\Throwable $e): void
+    {
+        $msg = 'delivery estimate unavailable: ' . $e->getMessage();
+        if (self::$log !== null) {
+            (self::$log)($msg);
+        } else {
+            error_log('[cw] ' . $msg);
+        }
+        self::$updating = true;
     }
 
     /** The page's last run after the estimate could not be worked out in time: the pages draw Real profit without it (ProfitDays::snapshot, DE18). */
@@ -1871,6 +1910,9 @@ final class DeliveryEstimates
     public static function ofOrder(Db $db, int $channelId, string $ref): array
     {
         return ProfitDays::snapshot($db, static function (Db $db) use ($channelId, $ref): array {
+            if (self::updating()) {
+                return []; // the estimate unavailable on this request: none shown, never a failed page
+            }
             $ev = self::evaluate($db);
             $prefix = $channelId . '|' . strtolower($ref) . '|';
             $out = [];
@@ -2177,7 +2219,8 @@ final class DeliveryEstimates
         $kept = DeliveryEstimateCache::state($db);
         if ($kept === null || !DeliveryEstimateCache::hasRevision($db)) {
             $out[] = ['key' => 'est_cache_missing', 'kind' => 'est_cache_missing', 'detail' => 'Delivery estimate: its kept rows\' table (delivery_est_cache) or its revision\'s '
-                . 'row (delivery_est_revision, migration 0087) is missing while the estimate is on: the pages work the estimate out themselves or miss a bill\'s change',
+                . 'row (delivery_est_revision, migration 0087) is missing or not readable by the app login while the estimate is on: the pages are drawn without '
+                . 'the estimate ("updating") and the refresh fails',
                 'data' => ['cache' => $kept === null ? 'missing' : 'there']];
         }
         if ($kept !== null) {

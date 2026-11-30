@@ -126,6 +126,47 @@ final class DeliveryEstimatesScreensTest extends KernelUiTestCase
     }
 
     /**
+     * The lead, after the production timing of d5c5c848 (1142 on delivery_est_revision): the app login refused the revision's table (its SELECT grant
+     * taken away): every profit page that shows the estimate is drawn without it, says "updating" and logs the error; none fails.
+     */
+    public function testAGrantRefusedOnTheRevisionNeverFailsAPage(): void
+    {
+        $logged = [];
+        if (property_exists(DeliveryEstimates::class, 'log')) {
+            DeliveryEstimates::$log = static function (string $m) use (&$logged): void {
+                $logged[] = $m;
+            };
+        }
+        $fin = $this->signIn($this->uiUser('finance'));
+        $q = ['period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30'];
+        self::mode('on');
+        $user = (string) \CW\Tests\Support\TestDb::config()->appDbUser();
+        self::$db->pdo()->exec('REVOKE SELECT ON ' . \CW\Db::ident(\CW\Tests\Support\TestDb::name()) . '.delivery_est_revision FROM ' . \CW\Schema\Grants::account($user));
+        try {
+            $real = $fin->get('/ui/profit/real', $q);
+            self::assertSame(200, $real->status, $real->describe());
+            self::assertStringContainsString(Words::PROFIT['est_updating'], $real->text());
+            self::assertNotContains(Words::PROFIT['real_delivery_est'], array_column(self::rows($real, 'real-profit'), 0), 'Real profit without the estimate line');
+            foreach (['/ui/profit/not-billed' => $q + ['store' => $this->vpg], '/ui/profit' => [], '/ui/profit/periods' => $q + ['by' => 'day'],
+                '/ui/profit/by' => $q + ['by' => 'shop'], '/ui/profit/orders/view' => ['store' => $this->vpg, 'ref' => '2']] as $path => $query) {
+                $page = $fin->get($path, $query);
+                self::assertSame(200, $page->status, $path . ': ' . $page->describe());
+                self::assertStringContainsString(Words::PROFIT['est_updating'], $page->text(), $path);
+            }
+            self::assertTrue(property_exists(DeliveryEstimates::class, 'log'), 'the estimate logs what it could not read');
+            self::assertNotSame([], $logged, 'the error logged');
+            self::assertContains('est_cache_missing', array_column(DeliveryEstimates::health(self::$appDb, new \DateTimeImmutable('2026-11-30 12:00:00', new \DateTimeZone('UTC'))), 'kind'));
+            self::assertSame('failed', DeliveryEstimates::refresh(self::$appDb)['done']);
+        } finally {
+            \CW\Schema\Grants::apply(self::$db, \CW\Tests\Support\TestDb::name(), $user);
+            if (property_exists(DeliveryEstimates::class, 'log')) {
+                DeliveryEstimates::$log = null;
+            }
+        }
+        self::assertStringNotContainsString(Words::PROFIT['est_updating'], $fin->get('/ui/profit/real', $q)->text(), 'the grant back: the estimate again');
+    }
+
+    /**
      * DE18 (the Codex review of 7ef6aadd, M lock timeout): another worker holds the estimate's lock past the page's wait: Real profit without its
      * line and with the note "updating", the drill-down with the note only; the next page has the line again (each page decides for itself). A
      * page's own evaluation shows the drill-down's ended list as coming with the next refresh; after the refresh, the list.
