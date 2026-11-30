@@ -112,6 +112,16 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
         }
     }
 
+    /** The data statements MySQL counted on this connection so far (the SHOW itself is none of them). */
+    private static function dataStatements(Db $db): int
+    {
+        $n = 0;
+        foreach ($db->pdo()->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_select', 'Com_insert', 'Com_update', 'Com_delete', 'Com_replace')", \PDO::FETCH_NUM) ?: [] as $r) {
+            $n += (int) $r[1];
+        }
+        return $n;
+    }
+
     /** @param array<string, int> $shops */
     private function budget(array $shops): void
     {
@@ -133,6 +143,7 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
                 foreach ($periods as $pName => $pq) {
                     foreach (['' => 'page', '.csv?days' => 'days', '.csv?shops' => 'shops', '.csv?products' => 'products'] as $suffix => $kind) {
                         RecordingStatement::$sql = [];
+                        $c0 = self::dataStatements($db);
                         $n = DeliveryEstimates::$evaluations;
                         $hits = \CW\Profit\DeliveryEstimateCache::$counts['hit'];
                         $computed = \CW\Profit\DeliveryEstimateCache::$counts['computed'];
@@ -148,12 +159,20 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
                         self::assertLessThanOrEqual($want, DeliveryEstimates::$evaluations - $n, "{$label}: CW-1197's evaluations worked out");
                         self::assertLessThanOrEqual($want, \CW\Profit\DeliveryEstimateCache::$counts['computed'] - $computed, "{$label}: worked out at most once");
                         self::assertSame($want, \CW\Profit\DeliveryEstimateCache::$counts['hit'] - $hits, "{$label}: the kept estimate served once (one row for every part of the request)");
+                        // every data statement the request made on its connection, as MySQL counts them (Com_select / insert / update / delete /
+                        // replace): the prepared ones listed below AND the direct ones (CW-1197's must-match stamp, its revision read, is a
+                        // PDO::query: one statement per snapshot that the list does not show)
+                        $true = self::dataStatements($db) - $c0;
+                        $cold = DeliveryEstimates::$evaluations - $n > 0;
                         $list = array_map(static fn (string $s): string => substr((string) preg_replace('/\s+/', ' ', $s), 0, 110), RecordingStatement::$sql);
-                        self::assertLessThanOrEqual($max, count($list), "{$label}: " . count($list) . " statements:\n" . implode("\n", $list));
+                        // a warm request (the estimate's row kept: the normal state, DE18's refresh every minute) at most $max; a cold one (the
+                        // stamp moved: the row worked out under the lock, then the page read again whole, CW-1197's DE18) is reported apart
+                        self::assertLessThanOrEqual($cold ? $max + 10 : $max, $true, "{$label}" . ($cold ? ' (cold)' : '') . ": {$true} statements ("
+                            . count($list) . " prepared):\n" . implode("\n", $list));
                         self::assertLessThan(256 * 1048576, memory_get_peak_usage(), "{$label}: memory");
-                        $most[$what][$kind] = max($most[$what][$kind] ?? 0, count($list));
+                        $most[$what][$kind . ($cold ? ' cold' : '')] = max($most[$what][$kind . ($cold ? ' cold' : '')] ?? 0, $true);
                         if ($mode === 'on' && $kind === 'page') {
-                            fwrite(STDERR, "F5 {$label}: " . count($list) . ' statements' . (DeliveryEstimates::$evaluations - $n > 0 ? ' (the estimate worked out: cold)' : ' (warm)') . "\n");
+                            fwrite(STDERR, "F5 {$label}: {$true} statements, " . count($list) . ' prepared' . ($cold ? ' (cold: the estimate worked out)' : ' (warm)') . "\n");
                         }
                     }
                 }

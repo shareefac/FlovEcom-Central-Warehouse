@@ -245,17 +245,26 @@ final class OwnerDashboard
             $byDay = [];
             $byShop = [];
             $first = null;
+            $pending = 0;
             $cols = ['orders', 'units', 'sale_ex', 'order_refund_ex', 'cost', 'units_no_cost', 'delivery_ex', 'own_units', 'own_sale_ex', 'own_refund_ex', 'own_cost', 'own_no_cost'];
             foreach ($this->db->all('SELECT channel_id, day, COALESCE(SUM(orders), 0) AS orders, COALESCE(SUM(units), 0) AS units, COALESCE(SUM(sale_ex), 0) AS sale_ex, '
                 . 'COALESCE(SUM(order_refund_ex), 0) AS order_refund_ex, COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(units_no_cost), 0) AS units_no_cost, '
                 . 'COALESCE(SUM(delivery_ex), 0) AS delivery_ex, COALESCE(SUM(own_units), 0) AS own_units, COALESCE(SUM(own_sale_ex), 0) AS own_sale_ex, '
                 . 'COALESCE(SUM(own_refund_ex), 0) AS own_refund_ex, COALESCE(SUM(own_cost), 0) AS own_cost, COALESCE(SUM(own_no_cost), 0) AS own_no_cost '
                 . "FROM profit_day WHERE day BETWEEN ? AND ? AND channel_id IN ({$inRead}) GROUP BY channel_id, day"
-                . ($page ? " UNION ALL SELECT -1, MIN(day), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 FROM profit_day WHERE channel_id IN ({$in})" : ''),
-                [$spanFrom, $spanTo, ...$read, ...($page ? $ids : [])]) as $r) {
+                . ($page ? " UNION ALL SELECT -1, MIN(day), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 FROM profit_day WHERE channel_id IN ({$in})"
+                    // and the units waiting for their cost per day (ProfitViews::pending()'s read, ours: the Orders tile's note; channel -2)
+                    . ' UNION ALL SELECT -2, day, SUM(units), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 FROM sale_line WHERE cost_source IS NULL AND day BETWEEN ? AND ? '
+                    . "AND removed_at IS NULL AND restocked = 0 AND item_owner IS NULL AND channel_id IN ({$in}) GROUP BY day" : ''),
+                [$spanFrom, $spanTo, ...$read, ...($page ? [...$ids, $from, $to, ...$ids] : [])]) as $r) {
                 $ch = (int) $r['channel_id'];
                 if ($ch === -1) {
                     $first = $r['day'] === null ? null : (string) $r['day'];
+                    continue;
+                }
+                if ($ch === -2) {
+                    // as pending(): a day counts only with a positive sum
+                    $pending += max(0, (int) $r['orders']);
                     continue;
                 }
                 $d = (string) $r['day'];
@@ -281,7 +290,7 @@ final class OwnerDashboard
             };
             $cur = $sum($from, $to);
             if ($page) {
-                $cur['pending'] = array_sum($sv->pending($from, $to, $shop));
+                $cur['pending'] = $pending;
             }
             // the trading comparison: only when CW holds trading days from before (its own availability; the Codex review of stage B, #11)
             $hasBefore = $page && $compare && $first !== null && $first <= $cf;

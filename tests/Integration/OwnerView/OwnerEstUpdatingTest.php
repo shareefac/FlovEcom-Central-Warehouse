@@ -99,7 +99,8 @@ final class OwnerEstUpdatingTest extends KernelUiTestCase
         foreach ((new \DOMXPath($page->dom()))->query("//*[contains(@class, 'wf-chart')]//title") ?: [] as $t) {
             $steps[] = trim((string) $t->textContent);
         }
-        $shop = self::csv($web->get('/ui/profit/dashboard.csv', $q + ['table' => 'shops']), 'real_profit')['Vape and Go'] ?? '';
+        // the one shop of the fixture (its name as the fixture made it): the file's first row (a note row, when there is one, comes last)
+        $shop = array_values(self::csv($web->get('/ui/profit/dashboard.csv', $q + ['table' => 'shops']), 'real_profit'))[0] ?? '';
         $days = self::csv($web->get('/ui/profit/dashboard.csv', $q + ['table' => 'days']), 'real_profit');
         return [$steps, $shop, $days, $page];
     }
