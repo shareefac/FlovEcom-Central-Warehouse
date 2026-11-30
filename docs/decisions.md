@@ -22960,3 +22960,17 @@ note's covered / replaced parcels above `delivery.est_alert_listed` (25), an unr
 profit's line for the same days and shop from the same snapshot, by day and carrier, Part B, the prices and their basis, the bills loaded per
 account (a missing week said), the buckets and the parcels with no estimate or one of their own, "How close it was". No new permission, job or
 role; the one new table is append only (Grants).
+**DE13. Fix round 1 (the Codex review of d10a2030: 8 High, 9 Medium; each High shown failing first on d10a2030, then green).** Parcel2Go
+coverage is per price SHARE (a row's live allocations are its shares in parcel order; a held share covers nothing) and read within Parcel2Go's own
+window (14 days). A re-opened parcel reads its own live evidence by tracking number and parcel whatever its date. A bill never stored
+(RoyalMailBills::NOT_STORED) and a price ended by a re-plan before its bill stopped counting re-open nothing; the age cap ends a re-opened parcel.
+Special Delivery rows count by the planner's band and manifest rules (a band product naming the manifest, or its one manifest's sales order),
+a waiting row is not charged yet. A parcel with no label is never ended while a row of one of its possible days waits. The booked excess is
+reconciled with the Royal Mail parcels up to RECONCILE_BACK (6) days before the scope, which are then left out. A DPD child row with no money
+counts only with its consignment's charged header row live (one SQL predicate, dpdBaseSql, live and history). The band Part B rises each label
+to the average on its own destination and date (an order's paid day). The drill-down counts each shop from Real profit's first day for it and
+lists the parcels the bills ended in the last 60 days (a bounded read, never summed). The order page asks evaluate() when a parcel has no BASE
+charge (hasBase). The page is open to profit.view while on, settings.manage in preview, nobody while off, decided in its snapshot. The alert
+sums the listed parcels over the shops. The kit: markers bound to one run, the tip, the active release and the kit; preview's marker only after
+the lead's look; the switch stays pending until confirm, its way back verified; the trial target wired to its own release, schema and lock;
+apply resumes; the rollback release verified on the box; the gates G1 and G3 built independently.
