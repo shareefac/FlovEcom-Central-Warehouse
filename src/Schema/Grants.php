@@ -288,7 +288,9 @@ final class Grants
         'gp_fee_order', 'gp_run',
         // 0085 (docs/decisions.md PGL3, PGL4, PGL9): a Parcel2Go label (its fields filled, its price state moved, never removed), its parcels (their
         // tracking numbers and pins filled from NULL) and each run of bin/p2g_pull.php.
-        'p2g_line', 'p2g_parcel', 'p2g_run'];
+        'p2g_line', 'p2g_parcel', 'p2g_run',
+        // 0087 (docs/decisions.md DE16): the last delivery estimate and its stamp (overwritten, never removed)
+        'delivery_est_cache'];
     public const FULL = ['Select', 'Insert', 'Update', 'Delete'];
 
     /** @return list<string> privileges (mysql.tables_priv spelling) the app login should hold on $table */

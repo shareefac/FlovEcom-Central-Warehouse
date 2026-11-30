@@ -102,22 +102,23 @@ final class DeliveryEstimatesTest extends EstTestCase
     /** 5 + 8: the parcel's own facts read live: removed and restored, a late label time, no label time, the account off, the order's day moved, unpaid, manual. */
     public function testTheParcelsOwnFactsAreReadLive(): void
     {
+        // a parcel's row changed as its one writer changes it (OrderSnapshots: updated_at with every write; the cache's stamp reads it, DE16)
         self::dpdOrder($this->vpg, '40', '3300040', '2026-11-25', '6600000040');
         self::dpdOrder($this->vpg, '41', '3300041', '2026-11-25', '6600000041');
         $this->dpdBill([self::dpdLine('2026-11-25', '6600000041', 376)], '62400010');
         self::assertSame('estimated', self::st(self::ev(), $this->vpg, '40'));
-        self::$db->exec("UPDATE sale_parcel SET removed_at = UTC_TIMESTAMP(6) WHERE order_ref = '40'");
+        self::$db->exec("UPDATE sale_parcel SET removed_at = UTC_TIMESTAMP(6), updated_at = UTC_TIMESTAMP(6) WHERE order_ref = '40'");
         self::assertSame('not read', self::st(self::ev(), $this->vpg, '40'), 'removed: gone at once');
-        self::$db->exec("UPDATE sale_parcel SET removed_at = NULL WHERE order_ref = '40'");
+        self::$db->exec("UPDATE sale_parcel SET removed_at = NULL, updated_at = UTC_TIMESTAMP(6) WHERE order_ref = '40'");
         self::assertSame('estimated', self::st(self::ev(), $this->vpg, '40'), 'restored: back at once');
         self::$db->exec("UPDATE sale_order SET day = '2026-11-27', paid_at = '2026-11-27 09:00:00' WHERE order_ref = '40'");
         self::assertSame('2026-11-27', self::parcel(self::ev(), $this->vpg, '40')['day'], 'the order\'s day moved: at once');
         self::$db->exec("UPDATE sale_order SET day = NULL, paid_at = NULL WHERE order_ref = '40'");
         self::assertSame('not read', self::st(self::ev(), $this->vpg, '40'), 'not paid: never');
         self::$db->exec("UPDATE sale_order SET day = '2026-11-25', paid_at = '2026-11-25 09:00:00' WHERE order_ref = '40'");
-        self::$db->exec("UPDATE sale_parcel SET label_at = NULL WHERE order_ref = '40'");
+        self::$db->exec("UPDATE sale_parcel SET label_at = NULL, updated_at = UTC_TIMESTAMP(6) WHERE order_ref = '40'");
         self::assertSame('not read', self::st(self::ev(), $this->vpg, '40'), 'no label time: never');
-        self::$db->exec("UPDATE sale_parcel SET label_at = '2026-11-25 10:00:00' WHERE order_ref = '40'");
+        self::$db->exec("UPDATE sale_parcel SET label_at = '2026-11-25 10:00:00', updated_at = UTC_TIMESTAMP(6) WHERE order_ref = '40'");
         self::$db->exec("UPDATE carrier_account SET state = 'off' WHERE id = ?", [$this->dpdAcct]);
         self::assertSame('not read', self::st(self::ev(), $this->vpg, '40'), 'the account off: never');
         self::$db->exec("UPDATE carrier_account SET state = 'active' WHERE id = ?", [$this->dpdAcct]);

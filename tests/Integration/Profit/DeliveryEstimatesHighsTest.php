@@ -251,6 +251,8 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
         // a bill stored while ONE snapshot is open, between two of the evaluation's reads (after the first ones, before the DPD lines): the
         // evaluation on its own connection, the bill through the writer on the test's
         $conn = TestDb::connect();
+        // the evaluation worked out in that snapshot (the first one's row taken away: DE16 would hand the same stamp its row)
+        self::$db->exec('DELETE FROM delivery_est_cache');
         $conn->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\CW\Tests\Support\HookedStatement::class, []]);
         $hit = false;
         \CW\Tests\Support\HookedStatement::$before = ['SELECT l.match_state, l.channel_id, l.order_ref, l.parcel_ref, l.consignment' => function () use (&$hit): void {
@@ -264,8 +266,12 @@ final class DeliveryEstimatesHighsTest extends EstTestCase
         self::assertSame('estimated', self::st($inside, $this->vpg, '7001'), 'the snapshot never sees it');
         self::assertSame($first['rates'], $inside['rates'], 'nor its price');
         self::assertSame($first['days'], $inside['days']);
+        // the row kept names the stamp of the snapshot it was worked out in (before the bill), never the bill's (DE16)
+        self::assertSame($first['stamp'], $inside['stamp']);
+        self::assertSame($inside['stamp'], (string) self::$db->value('SELECT stamp FROM delivery_est_cache WHERE id = 1'));
         $second = self::ev();
         self::assertSame('real', self::st($second, $this->vpg, '7001'), 'the next snapshot sees it whole');
+        self::assertNotSame($inside['stamp'], $second['stamp'], 'the bill moved the stamp');
         self::assertSame(3, DeliveryEstimates::$evaluations - $n0, 'each snapshot evaluates once');
         self::assertNotSame($first['serial'], $inside['serial']);
 

@@ -148,17 +148,21 @@ final class DeliveryEstimates
             }
         }
         self::$evaluations++;
-        $out = self::work($db, $serial);
+        // the stamp of this snapshot's data, then the last evaluation when it was worked out from the same (DE16), else worked out here and kept
+        $today = self::today();
+        $stamp = DeliveryEstimateCache::stamp($db, ['today' => $today, 'backlog' => self::$backlogDays, 'uncovered' => self::$assumeUncovered]);
+        $out = DeliveryEstimateCache::get($db, DeliveryEstimateCache::EVALUATION, $stamp, static fn (): array => self::work($db, $serial, $today));
+        $out['serial'] = $serial;
+        $out['stamp'] = $stamp;
         self::$memo = array_slice(self::$memo, -1, null, true) + [$key => $out];
         return $out;
     }
 
     /** @return array<string, mixed> */
-    private static function work(Db $db, int $serial): array
+    private static function work(Db $db, int $serial, string $today): array
     {
         $started = microtime(true);
         $set = self::settings($db);
-        $today = self::today();
         $close = ['dpd' => (int) $set['delivery.est_close_days_dpd'] + self::$backlogDays, 'royal_mail' => (int) $set['delivery.est_close_days_royal_mail'] + self::$backlogDays];
         $ageCap = self::addDays($today, -(int) $set['delivery.est_max_days']);
         $minParcels = max(1, (int) $set['delivery.est_rate_min_parcels']);
@@ -1758,6 +1762,18 @@ final class DeliveryEstimates
      * @return list<array<string, mixed>>
      */
     public static function exits(Db $db, array $ev, ?int $store, int $limit = 100): array
+    {
+        // read once for every shop and kept with the evaluation's stamp (DE16): a shop's list is its part of it (the same reads per shop)
+        $stamp = $ev['stamp'] ?? null;
+        if ($limit === 100 && is_string($stamp) && DeliveryEstimateCache::known($db) === $stamp) {
+            $all = DeliveryEstimateCache::get($db, DeliveryEstimateCache::EXITS, $stamp, static fn (): array => self::exitsRead($db, $ev, null, 100));
+            return $store === null ? $all : array_values(array_filter($all, static fn (array $x): bool => $x['ch'] === $store));
+        }
+        return self::exitsRead($db, $ev, $store, $limit);
+    }
+
+    /** @return list<array<string, mixed>> exits() read (the bounded reads, per carrier and shop of the scope) */
+    private static function exitsRead(Db $db, array $ev, ?int $store, int $limit): array
     {
         $out = [];
         $from = self::addDays((string) $ev['today'], -60);

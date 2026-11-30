@@ -22997,3 +22997,15 @@ The evidence is read before the candidates and each candidate is classified as i
 before its shop's scope only what the booked excess needs; the big reads go row by row (each()) and keep labels, label prices and flat holders
 in small shared forms. An evaluation of a connection's earlier snapshot is let go before the next is built. The result names why each scope
 starts where it does (scope_why) and how many parcels were reached back to.
+**DE16. The stamp-checked cache (the production timing of a6ade73: one evaluation 1.8 s; the lead's decision of 30 Nov 2026, PLAN 6.4's
+fallback).** The evaluation itself is unchanged; the last one is kept (delivery_est_cache, row 1; its 60-day ended list, read for every shop,
+row 2) with the stamp of the data it was worked out from, and a page uses it only while its OWN stamp is the same. The stamp is one statement read
+in the page's snapshot from every table the evaluation and the list read, each by a figure that moves with every write that can change what is
+read: the exact sum of sale_parcel.updated_at (its one writer sets it to the moment of each write: a guard test keeps every writer so), the paid
+days of sale_order weighted by the order's key, checksums of the rows that change in place (the DPD lines' match states, the bills, the report
+cover, Parcel2Go, the accounts, parties, shops, products, the estimate's settings), counts of the rows only added or set once (allocations and
+their ending, labels and their filled fields, bill rows), each main shop's CW start, today, the backlog and report-day knobs, a fingerprint of the
+code and the format; compared whole (sha256), never "newer than". A page reads the row in its snapshot; a different stamp: one evaluation at a
+time (a named lock on a second connection), the row as it is now (another worker may have written it for the same stamp), else worked out in the
+page's snapshot and written whole in one statement; a row whose body names another stamp or cannot be read is never used; no lock within 15 s:
+worked out, not written. The gate G5 times a cold evaluation (2.5 s; 3.5 s with the backlog or a report day out) and every page warm.

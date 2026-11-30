@@ -29,7 +29,7 @@ final class Migration0087Test extends IntegrationTestCase
         }
     }
 
-    public function testItAddsTheNoteAndTheSettingsOffAndRunsAgainCleanly(): void
+    public function testItAddsTheNoteTheCacheAndTheSettingsOffAndRunsAgainCleanly(): void
     {
         $sql = (string) file_get_contents(dirname(__DIR__, 2) . '/migrations/' . self::FILE);
         self::assertDoesNotMatchRegularExpression('/\bDELETE\s+FROM\b|\bUPDATE\s+\w+\s+SET\b|\bDROP\s+(TABLE|COLUMN|INDEX)\b|\bALTER\s+TABLE\b/i', $sql,
@@ -44,13 +44,16 @@ final class Migration0087Test extends IntegrationTestCase
         $tables = $db->column("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1");
         $cols = $db->column("SELECT CONCAT(table_name, '.', column_name, ':', column_type) FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY 1");
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
-        self::assertSame(['delivery_est_snapshot'], array_values(array_diff($db->column("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1"),
-            $tables)), 'one new table');
+        self::assertSame(['delivery_est_cache', 'delivery_est_snapshot'], array_values(array_diff($db->column("SELECT TABLE_NAME FROM information_schema.TABLES "
+            . 'WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1'), $tables)), 'two new tables: the nightly note and the cache (DE16)');
         $after = $db->column("SELECT CONCAT(table_name, '.', column_name, ':', column_type) FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY 1");
-        self::assertSame([], array_values(array_filter(array_diff($after, $cols), static fn (string $c): bool => !str_starts_with($c, 'delivery_est_snapshot.'))),
+        self::assertSame([], array_values(array_filter(array_diff($after, $cols), static fn (string $c): bool => !str_starts_with($c, 'delivery_est_snapshot.')
+            && !str_starts_with($c, 'delivery_est_cache.'))),
             'no column added to any other table (no profit_day column)');
         self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM delivery_est_snapshot'));
         self::assertSame(['Select', 'Insert'], Grants::desired('delivery_est_snapshot'), 'the note is written once a night, never changed or deleted');
+        self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM delivery_est_cache'));
+        self::assertSame(['Select', 'Insert', 'Update'], Grants::desired('delivery_est_cache'), 'the cache is overwritten, never deleted');
         $s = new Settings($db);
         self::assertSame(['off', 7, 14, 45, 10, 10, 35, '', 120, 25], array_map(static fn (string $k): mixed => $s->get($k), ['delivery.est_mode', 'delivery.est_close_days_dpd',
             'delivery.est_close_days_royal_mail', 'delivery.est_max_days', 'delivery.est_bill_gap_days', 'delivery.est_rate_min_parcels', 'delivery.est_rate_lookback_days',
