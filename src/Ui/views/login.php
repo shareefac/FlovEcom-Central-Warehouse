@@ -23,9 +23,7 @@
 <?php elseif (($passwordChanged ?? false) === true && $error === null): ?>
       <p class="note password-changed" role="status"><?= $word('SIGN_IN', 'changed_sign_in') ?></p>
 <?php endif; ?>
-<?php if (($codeNeeded ?? false) === true): ?>
-      <p class="note code-needed" role="status"><?= $word('SIGN_IN', 'code_always') ?></p>
-<?php endif; ?>
+
 <?php if ($error !== null): ?>
       <p class="error" role="alert"<?php if (($expired ?? false) === true): ?> data-code="csrf"<?php endif; ?>><?= $e($error) ?></p>
 <?php endif; ?>
@@ -47,6 +45,11 @@
         <label><?= $word('SIGN_IN', 'code_label') ?>
           <span class="hint"><?= $word('SIGN_IN', 'code_hint') ?></span>
           <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required>
+        </label>
+<?php else: ?>
+        <label><?= $word('SIGN_IN', 'code_optional') ?>
+          <span class="hint"><?= $word('SIGN_IN', 'code_optional_hint') ?></span>
+          <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8">
         </label>
 <?php endif; ?>
         <button type="submit" class="btn primary"><?= $word('SIGN_IN', 'sign_in') ?></button>

@@ -355,7 +355,7 @@ foreach ($profileRoles as $name => $roles) {
         $id = (int) $id;
     }
     $admin->exec('UPDATE staff_user SET password_must_change = 0 WHERE id = ?', [$id]);
-    $s = $sessions->create($id, '198.51.100.77', 'cw-perf');
+    $s = $sessions->create($id, '198.51.100.77', 'cw-perf', true);
     $browsers[$name] = ['b' => new PerfBrowser($kernel, $s['token'], $csrfMaker->forSession($s['id']), $name), 'roles' => $roles, 'id' => $id];
     fwrite(STDERR, "profile {$name}: staff {$id} (" . implode(',', $roles) . ")\n");
 }

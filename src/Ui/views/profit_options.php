@@ -37,10 +37,10 @@ $hidden = $hidden ?? [];
 <?php endforeach; ?>
     </select>
   </div>
-<?php if (($shopPick ?? null) !== null): ?>
-  <input type="hidden" name="pick" value="<?= $e($shopPick) ?>">
-<?php endif; ?>
   <button type="submit" class="btn primary"><?= $word('PROFIT', 'run') ?></button>
+<?php if (($shopPick ?? null) !== null): ?>
+  <button type="submit" class="btn" name="pick" value="<?= $e($shopPick) ?>" title="<?= $word('PROFIT', 'keep_shop_help') ?>"><?= $word('PROFIT', 'keep_shop') ?></button>
+<?php endif; ?>
 </form>
 <?php if (($warn ?? null) !== null): ?>
 <p class="note" role="status"><?= $e($warn) ?></p>

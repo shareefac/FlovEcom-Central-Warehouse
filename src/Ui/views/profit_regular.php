@@ -24,10 +24,10 @@ $gbp = static fn (int $p): string => \CW\Expenses\ExpenseMoney::gbp($p);
 <?php endforeach; ?>
     </select>
   </label>
-<?php if (($shopPick ?? null) !== null): ?>
-  <input type="hidden" name="pick" value="<?= $e($shopPick) ?>">
-<?php endif; ?>
   <button type="submit" class="btn"><?= $word('EXPENSES', 'show') ?></button>
+<?php if (($shopPick ?? null) !== null): ?>
+  <button type="submit" class="btn" name="pick" value="<?= $e($shopPick) ?>" title="<?= $word('PROFIT', 'keep_shop_help') ?>"><?= $word('PROFIT', 'keep_shop') ?></button>
+<?php endif; ?>
 </form>
 <?php endif; ?>
 <?php if ($range !== null): ?>

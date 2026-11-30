@@ -122,6 +122,9 @@ final class RoleRequests
      */
     public static function open(Db $db, Caller $caller, int $staffUserId, ?string $email, array $before, array $after): int
     {
+        if (Permissions::hasLimited($after)) { // CW-1198 (M4): never through a request
+            throw new CwException('owner_view_request', 'the business owner\'s job is never given through a request: a People manager gives it on the People page', 409);
+        }
         if ($db->value("SELECT id FROM staff_role_request WHERE staff_user_id = ? AND state = 'open'", [$staffUserId]) !== null) {
             throw new CwException('request_open', 'a change of this person\'s jobs is already waiting for a reviewer: withdraw it first', 409);
         }
@@ -205,10 +208,10 @@ final class RoleRequests
             if (StaffRoles::takesTheLastManager($db, $staffId, $after, true, true)) {
                 throw StaffRoles::lastManagerRefusal();
             }
-            // CW-1198 (OV3-OV5): a limited job is held alone, so it never comes with a guarded job through a request; refused all the same while
-            // its switch is off (read here without a lock: the set can only reach this point by a restore of an old request).
-            if (Permissions::hasLimited($added) && !\CW\Auth\RoleMap::switchOn($db)) {
-                throw new CwException('owner_view_off', 'the business owner\'s job is switched off (setting staff.owner_view): it cannot be given now', 409);
+            // CW-1198 (OV3-OV5; the Codex review of stage A, M4): a limited job is held alone and needs no approval, so a request never gives it
+            // (one restored from old rows would race the switch, which only the People page and the server's tools read under its lock).
+            if (Permissions::hasLimited($after)) {
+                throw new CwException('owner_view_request', 'the business owner\'s job is never given through a request: a People manager gives it on the People page', 409);
             }
             $grantedBy = $r['requested_by'] === null ? null : (int) $r['requested_by'];
             foreach ($removed as $role) {

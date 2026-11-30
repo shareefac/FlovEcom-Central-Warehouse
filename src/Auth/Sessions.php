@@ -97,20 +97,30 @@ final class Sessions
     }
 
     /**
-     * A new, fully authenticated session (call ONLY after the password and the TOTP code were checked, or the set-up's confirm checked a
-     * code): its code_at says a code was checked for it (0088, OV4), the proof a limited job's session needs on every request (resolve()).
+     * A new, fully authenticated session (the second step done: mfa_at). $codeChecked says explicitly whether THIS issuance followed a checked
+     * 6-digit code (a sign-in with its code, the set-up's confirm): only then is code_at set (0088, OV4; the Codex review of stage A, H1: a
+     * password change made a session with the proof though no code was checked). for_limited records whether the person holds a limited job
+     * at this moment (in the same statement: the callers hold the account's row lock, which a job change takes too; M2).
      *
      * @return array{token: string, id: string}
      */
-    public function create(int $staffUserId, string $ip, ?string $userAgent): array
+    public function create(int $staffUserId, string $ip, ?string $userAgent, bool $codeChecked): array
     {
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $id = hash('sha256', $token);
         $this->db->exec(
-            'INSERT INTO staff_session (id, staff_user_id, mfa_at, code_at, ip, user_agent_hash) VALUES (?, ?, NOW(6), NOW(6), ?, ?)',
-            [$id, $staffUserId, mb_substr($ip, 0, 45), $userAgent === null || $userAgent === '' ? null : hash('sha256', $userAgent)],
+            'INSERT INTO staff_session (id, staff_user_id, mfa_at, code_at, for_limited, ip, user_agent_hash) '
+            . 'SELECT ?, ?, NOW(6), ' . ($codeChecked ? 'NOW(6)' : 'NULL') . ', ' . self::limitedNowSql('?') . ', ?, ? FROM DUAL',
+            [$id, $staffUserId, $staffUserId, mb_substr($ip, 0, 45), $userAgent === null || $userAgent === '' ? null : hash('sha256', $userAgent)],
         );
         return ['token' => $token, 'id' => $id];
+    }
+
+    /** SQL: 1 when the person ($who: a placeholder or a column) holds a limited job now, else 0 (fixed job names, never typed text). */
+    private static function limitedNowSql(string $who): string
+    {
+        $roles = implode(', ', array_map(static fn (string $r): string => "'" . $r . "'", Permissions::LIMITED));
+        return "EXISTS (SELECT 1 FROM staff_role lr WHERE lr.staff_user_id = {$who} AND lr.revoked_at IS NULL AND lr.role IN ({$roles}))";
     }
 
     /**
@@ -125,8 +135,9 @@ final class Sessions
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $id = hash('sha256', $token);
         $made = $this->db->exec(
-            'INSERT INTO staff_session (id, staff_user_id, mfa_at, ip, user_agent_hash) SELECT ?, ?, NOW(6), ?, ? FROM DUAL WHERE NOW(6) < ?',
-            [$id, $staffUserId, mb_substr($ip, 0, 45), $userAgent === null || $userAgent === '' ? null : hash('sha256', $userAgent), \CW\Clock::db($before)],
+            'INSERT INTO staff_session (id, staff_user_id, mfa_at, for_limited, ip, user_agent_hash) SELECT ?, ?, NOW(6), ' . self::limitedNowSql('?') . ', ?, ? '
+            . 'FROM DUAL WHERE NOW(6) < ?',
+            [$id, $staffUserId, $staffUserId, mb_substr($ip, 0, 45), $userAgent === null || $userAgent === '' ? null : hash('sha256', $userAgent), \CW\Clock::db($before)],
         );
         return $made === 1 ? ['token' => $token, 'id' => $id] : null;
     }
@@ -145,7 +156,7 @@ final class Sessions
         // The roles are read here, on every request (I11): a role taken away stops working on the person's next page.
         $l = $this->limits();
         $r = $this->db->one(
-            'SELECT s.staff_user_id, s.revoked, u.email, u.display_name, u.is_active, u.password_must_change, '
+            'SELECT s.staff_user_id, s.revoked, s.for_limited, u.email, u.display_name, u.is_active, u.password_must_change, '
             . '(SELECT GROUP_CONCAT(r.role ORDER BY r.role) FROM staff_role r WHERE r.staff_user_id = u.id AND r.revoked_at IS NULL) AS roles, '
             . '(' . $this->liveSql('s') . ') AS live, '
             // CW-1198 (OV4, OV6): what a limited job's session needs besides: a checked code, and its own two limits (whole numbers, never text)
@@ -159,9 +170,11 @@ final class Sessions
         }
         $roles = $r['roles'] === null || $r['roles'] === '' ? [] : explode(',', (string) $r['roles']);
         // A person who holds a limited job (however the job reached the account: the People page, a restore, SQL) gets a session only with a
-        // checked code and within the job's own limits; otherwise it ends here (the Codex review of the plan, round 2, H2).
+        // checked code and within the job's own limits; otherwise it ends here (the Codex review of the plan, round 2, H2). And a session lives
+        // only while it matches what it was issued for: one issued for a limited job ends when the account no longer holds it, one issued for any
+        // other job ends when the account comes to hold one (a role restore either way: the Codex review of stage A, M2).
         $limited = Permissions::hasLimited($roles);
-        if ((int) $r['live'] !== 1 || (int) $r['is_active'] !== 1 || ($limited && (int) $r['owner_live'] !== 1)) {
+        if ((int) $r['live'] !== 1 || (int) $r['is_active'] !== 1 || ($limited && (int) $r['owner_live'] !== 1) || ((int) $r['for_limited'] === 1) !== $limited) {
             $this->revoke($id); // expired, the person was switched off, or no code was checked for a limited job: the row can never come back
             return null;
         }
@@ -197,10 +210,9 @@ final class Sessions
             throw new \InvalidArgumentException('bad alias');
         }
         $l = $this->limits();
-        $roles = implode(', ', array_map(static fn (string $r): string => "'" . $r . "'", Permissions::LIMITED)); // fixed job names, never typed text
-        return "(NOT EXISTS (SELECT 1 FROM staff_role lr WHERE lr.staff_user_id = {$alias}.staff_user_id AND lr.revoked_at IS NULL AND lr.role IN ({$roles})) "
-            . "OR ({$alias}.code_at IS NOT NULL AND {$alias}.created_at > NOW(6) - INTERVAL {$l['owner_absolute']} SECOND "
-            . "AND {$alias}.last_seen_at > NOW(6) - INTERVAL {$l['owner_idle']} SECOND))";
+        $now = self::limitedNowSql("{$alias}.staff_user_id");
+        return "(({$alias}.for_limited = 0 AND NOT {$now}) OR ({$alias}.for_limited = 1 AND {$now} AND {$alias}.code_at IS NOT NULL "
+            . "AND {$alias}.created_at > NOW(6) - INTERVAL {$l['owner_absolute']} SECOND AND {$alias}.last_seen_at > NOW(6) - INTERVAL {$l['owner_idle']} SECOND))";
     }
 
     public function revoke(string $id): void

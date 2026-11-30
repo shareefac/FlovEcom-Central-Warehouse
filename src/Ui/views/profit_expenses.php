@@ -53,10 +53,10 @@ $tileCount = static function (array $t) use ($gbp): string {
 <?php if (($papers ?? true) === true): ?>
   <label class="choice"><input type="checkbox" name="deleted" value="1"<?php if ($deleted): ?> checked<?php endif; ?>> <?= $word('EXPENSES', 'show_deleted') ?></label>
 <?php endif; ?>
-<?php if (($shopPick ?? null) !== null): ?>
-  <input type="hidden" name="pick" value="<?= $e($shopPick) ?>">
-<?php endif; ?>
   <button type="submit" class="btn"><?= $word('EXPENSES', 'show') ?></button>
+<?php if (($shopPick ?? null) !== null): ?>
+  <button type="submit" class="btn" name="pick" value="<?= $e($shopPick) ?>" title="<?= $word('PROFIT', 'keep_shop_help') ?>"><?= $word('PROFIT', 'keep_shop') ?></button>
+<?php endif; ?>
 </form>
 <p class="muted"><a href="/ui/profit/expenses/suppliers"><?= $word('EXPENSES', 'suppliers') ?></a> · <a href="/ui/profit/regular"><?= $word('EXPENSES', 'regular_link') ?></a><?php if (($typesLink ?? true) === true): ?> · <a href="/ui/reference/expense-types"><?= $word('EXPENSES', 'types_link') ?></a><?php endif; ?></p>
 <?php if ($cut !== null): ?>

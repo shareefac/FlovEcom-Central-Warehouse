@@ -94,14 +94,10 @@ final class AuthController
             // Back to the page that was asked for (behaviour item 1); a forced password change comes first. A new sign-in never keeps a shop
             // picked before (CW-1198, OV8: the shop choice belongs to the session that made it).
             return \CW\Ui\StoreChoice::clear(self::withSession(HtmlResponse::redirect($result['must_change'] ? '/ui/password' : ($back ?? '/ui/')), $ctx,
-                $result['token'])->withoutCookie(Kernel::PRE_COOKIE, $req->secure), $req->secure);
+                $result['token'])->withoutCookie(Kernel::PRE_COOKIE, $req->secure), $req);
         }
         if ($result['status'] === 'locked') {
             return $this->form($ctx, $email, Words::SIGN_IN['locked'], 429, null, $back)->withHeader('Retry-After', (string) LoginLimiter::WINDOW_SECONDS);
-        }
-        if ($result['status'] === 'code_needed') {
-            // 2-step is switched off for everyone, but this account always needs the code (CW-1198, OV4): the form again WITH the code box.
-            return $this->form($ctx, $email, null, 401, null, $back, true);
         }
         return $this->form($ctx, $email, Words::SIGN_IN[$ctx->codeOffUntil() === null ? 'failed' : 'failed_no_code'], 401, null, $back);
     }
@@ -117,7 +113,7 @@ final class AuthController
         } catch (\Throwable $e) {
             $ctx->log('sign-out: the presence rows of the session were left (' . get_class($e) . ': ' . $e->getMessage() . ')');
         }
-        return \CW\Ui\StoreChoice::clear(HtmlResponse::redirect('/ui/login')->withoutCookie(Kernel::SESSION_COOKIE, $ctx->req->secure), $ctx->req->secure);
+        return \CW\Ui\StoreChoice::clear(HtmlResponse::redirect('/ui/login')->withoutCookie(Kernel::SESSION_COOKIE, $ctx->req->secure), $ctx->req);
     }
 
     public function passwordForm(Context $ctx): HtmlResponse
@@ -149,13 +145,13 @@ final class AuthController
         if ($error === null) {
             $outcome = $this->service($ctx)->changePassword($me->id, $me->sessionId, $req->ip, $req->header('user-agent'), $current, $new);
             if ($outcome['status'] === 'ok' && $outcome['token'] !== null) {
-                // Every session of the person ended, this one too: this browser continues on a new one.
-                return self::withSession(HtmlResponse::redirect('/ui/?notice=password_changed'), $ctx, $outcome['token']);
+                // Every session of the person ended, this one too: this browser continues on a new one (a shop kept for the old one cleared).
+                return \CW\Ui\StoreChoice::clear(self::withSession(HtmlResponse::redirect('/ui/?notice=password_changed'), $ctx, $outcome['token']), $req);
             }
             if ($outcome['status'] === 'ok') {
                 // A limited job's holder (CW-1198, OV4): every session ended and none was made: the sign-in page, with the new password and a code.
                 return \CW\Ui\StoreChoice::clear(HtmlResponse::redirect('/ui/login?why=password_changed')
-                    ->withoutCookie(Kernel::SESSION_COOKIE, $req->secure), $req->secure);
+                    ->withoutCookie(Kernel::SESSION_COOKIE, $req->secure), $req);
             }
             if ($outcome['status'] === 'locked') {
                 return $ctx->page('password', ['error' => Words::SIGN_IN['locked']], 429,
@@ -241,8 +237,8 @@ final class AuthController
         }
         $result = $svc->confirm($token, $code, $new, $req->ip, $req->header('user-agent'), $req->cookie(Kernel::SESSION_COOKIE));
         if ($result['status'] === 'ok' && $result['token'] !== null) {
-            return self::withSession(HtmlResponse::redirect($result['must_change'] ? '/ui/password' : '/ui/?notice=signed_in_new_code'), $ctx, $result['token'])
-                ->withoutCookie(Kernel::SETUP_COOKIE, $req->secure)->withoutCookie(Kernel::PRE_COOKIE, $req->secure);
+            return \CW\Ui\StoreChoice::clear(self::withSession(HtmlResponse::redirect($result['must_change'] ? '/ui/password' : '/ui/?notice=signed_in_new_code'), $ctx,
+                $result['token'])->withoutCookie(Kernel::SETUP_COOKIE, $req->secure)->withoutCookie(Kernel::PRE_COOKIE, $req->secure), $req);
         }
         if ($result['status'] === 'locked') {
             return $this->newCodePage($ctx, Words::SIGN_IN['locked'], 429)->withHeader('Retry-After', (string) LoginLimiter::WINDOW_SECONDS);
@@ -304,7 +300,7 @@ final class AuthController
      * The sign-in page. $why: 'signed_out' (a session ended: say why) or 'lost' (a form sent while signed out was not saved);
      * $back: the safe page to return to after the sign-in (a hidden field of the form).
      */
-    private function form(Context $ctx, string $email, ?string $error, int $status, ?string $why = null, ?string $back = null, bool $codeNeeded = false): HtmlResponse
+    private function form(Context $ctx, string $email, ?string $error, int $status, ?string $why = null, ?string $back = null): HtmlResponse
     {
         $req = $ctx->req;
         $pre = $ctx->pre;
@@ -313,10 +309,11 @@ final class AuthController
         $email = mb_strcut($email, 0, 191, 'UTF-8');
         $res = $ctx->page('login', ['error' => $error, 'email' => $email, 'csrf' => $ctx->csrf->forPre($pre), 'signedOut' => $why === 'signed_out',
             'lost' => $why === 'lost', 'back' => $back, 'expired' => $error === Words::SIGN_IN['expired'],
-            // CW-1198 (OV4): after a limited job's password change, and when such an account was asked for its code while it is switched off
-            'passwordChanged' => $why === 'password_changed', 'codeNeeded' => $codeNeeded,
-            // 2-step switched off for a while (TF4): no code field, and one line that says until when (the code field back for codeNeeded).
-            'codeOffUntil' => $codeNeeded ? null : $ctx->codeOffUntil()],
+            // CW-1198 (OV4): after a limited job's password change
+            'passwordChanged' => $why === 'password_changed',
+            // 2-step switched off for a while (TF4): one line that says until when; the code box stays, optional (an account of the business
+            // owner's job always needs it; offered to everyone, so no answer tells whose account needs it: the Codex review of stage A, L5).
+            'codeOffUntil' => $ctx->codeOffUntil()],
             $status, ['title' => Words::title('login')]);
         return $fresh ? $res->withCookie(Kernel::PRE_COOKIE, $pre, $req->secure, 3600) : $res;
     }

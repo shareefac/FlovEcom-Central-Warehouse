@@ -19,9 +19,9 @@ use CW\Settings;
  *   nothing (or not a shop)       the kept choice while it lives, else      all shops (as today)
  *                                 the shop shown first
  *
- * A drill link is not a switch: only the shop switch sends `pick`, a token of the CURRENT session (HMAC with ui_secret_key over
- * "cw_pick|session|choice"; the select of the options form carries the form's token, choice "*"): any other (an old tab after a new sign-in,
- * a copied address) is ignored. The kept choice is the cookie cw_shop = "<shop id or all>.<end>.<mac>" (mac: HMAC over
+ * A drill link is not a switch, nor is an ordinary Show of a filter (the Codex review of stage A, L7): only the shop switch sends `pick`, a
+ * token of the CURRENT session (HMAC with ui_secret_key over "cw_pick|session|choice"): the Dashboard's shop buttons, and the options form's own
+ * "Keep this shop" button (its value the form's token, choice "*"); any other (an old tab after a new sign-in, a copied address) is ignored. The kept choice is the cookie cw_shop = "<shop id or all>.<end>.<mac>" (mac: HMAC over
  * "cw_shop|session|choice|end", its own label), honoured only when the mac fits the current session, the end is ahead by the server's clock
  * and the shop is in the page's list; each Profit page view moves the end on (profit.shop_choice_minutes; 0 = never kept); picking the
  * shop shown first again clears it; sign-out and every sign-in clear it. It never decides access: it only picks which shop's figures to show
@@ -153,10 +153,29 @@ final class StoreChoice
         return $res;
     }
 
-    /** $res with the kept shop cleared (sign-out, every sign-in, a limited job's password change). */
-    public static function clear(HtmlResponse $res, bool $secure): HtmlResponse
+    /**
+     * $res with the kept shop cleared when the browser sent one (sign-out and every session replacement: a sign-in, a finished set-up, a password
+     * change). A browser that holds none gets no extra header (the Codex review of stage A, L8: everyone else's answers as before).
+     */
+    public static function clear(HtmlResponse $res, UiRequest $req): HtmlResponse
     {
-        return $res->withoutCookie(self::COOKIE, $secure);
+        return $req->cookie(self::COOKIE) === null ? $res : $res->withoutCookie(self::COOKIE, $req->secure);
+    }
+
+    /**
+     * A Profit page shown (any of them, a record's page too): a kept shop that is still honoured lives on, its end moved on (the Codex review of
+     * stage A, L6: the 30 minutes are of USE of the Profit pages, not only of the pages with a shop filter). Nothing for a person with no shop
+     * shown first, nothing when this request already decided the cookie (resolve()).
+     */
+    public function renew(): void
+    {
+        if ($this->cookie !== [] || !$this->hasDefault() || $this->minutes() === 0) {
+            return;
+        }
+        $kept = $this->kept(null);
+        if ($kept !== null) {
+            $this->keep($kept[0], $this->now() + $this->minutes() * 60);
+        }
     }
 
     /** The minutes a picked shop stays (profit.shop_choice_minutes, 0-240; missing or unreadable: 30). */
@@ -202,10 +221,10 @@ final class StoreChoice
      * The kept choice of the cookie when it is honoured: its mac fits THIS session, its end is ahead by the server's clock, and it names a shop
      * of the page (or all); else null.
      *
-     * @param list<int> $ids
+     * @param list<int>|null $ids null: any shop (a renewal on a page with no shop filter)
      * @return array{0: string, 1: int}|null
      */
-    private function kept(array $ids): ?array
+    private function kept(?array $ids): ?array
     {
         if (!$this->keptRead) {
             $this->keptRead = true;
@@ -218,7 +237,7 @@ final class StoreChoice
                 }
             }
         }
-        if ($this->kept === null || ($this->kept[0] !== self::ALL && !in_array((int) $this->kept[0], $ids, true))) {
+        if ($this->kept === null || ($ids !== null && $this->kept[0] !== self::ALL && !in_array((int) $this->kept[0], $ids, true))) {
             return null;
         }
         return $this->kept;

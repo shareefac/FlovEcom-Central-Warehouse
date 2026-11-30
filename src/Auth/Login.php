@@ -52,10 +52,10 @@ final class Login
 
     /**
      * `new_code`: the password and a "new sign-in code" were right; `token` is the step token of the fresh secret (no session yet).
-     * `code_needed` (CW-1198, OV4): 2-step is switched off for everyone, but this account holds a limited job, which always needs the 6-digit
-     * code: the code was not given or was wrong, and no session was made (the form shows the code box again).
+     * CW-1198 (OV4): while 2-step is switched off for everyone, an account that holds a limited job still needs its 6-digit code: without a
+     * right one the answer is `invalid`, exactly as for a wrong password.
      *
-     * @return array{status: 'ok'|'invalid'|'locked'|'new_code'|'code_needed', token: ?string, must_change: bool}
+     * @return array{status: 'ok'|'invalid'|'locked'|'new_code', token: ?string, must_change: bool}
      */
     public function attempt(
         string $email,
@@ -73,7 +73,7 @@ final class Login
     /**
      * attempt() under the limiter's locks.
      *
-     * @return array{status: 'ok'|'invalid'|'locked'|'new_code'|'code_needed', token: ?string, must_change: bool}
+     * @return array{status: 'ok'|'invalid'|'locked'|'new_code', token: ?string, must_change: bool}
      */
     private function attemptLocked(
         ?string $login,
@@ -111,12 +111,8 @@ final class Login
         $last = $this->db->value('SELECT totp_last_step FROM staff_user WHERE id = ?', [$id]);
         $step = Totp::verify($secret, $code, $last === null ? null : (int) $last);
         if ($step === null) {
-            if ($limited) {
-                // The code box was hidden for everyone: the form shows it again for this account, with one plain line (a failed attempt all
-                // the same: it feeds the throttle).
-                $this->fail($login, $id, $ip, 'totp');
-                return ['status' => 'code_needed', 'token' => null, 'must_change' => false];
-            }
+            // A limited job's holder with no or a wrong code while 2-step is off for everyone: the same failure as a wrong password (no answer
+            // tells that the password was right: the Codex review of stage A, L5); the sign-in page offers the code box all the while.
             return $this->fail($login, $id, $ip, 'totp');
         }
         if ($user['totp_state'] === 'reset') {
@@ -143,7 +139,7 @@ final class Login
                 return null; // the same code, used a moment ago
             }
             $this->sessions->revokeToken($oldToken);
-            $session = $this->sessions->create($id, $ip, $userAgent);
+            $session = $this->sessions->create($id, $ip, $userAgent, true); // the code was checked above
             Audit::write($db, Caller::staff($id, $ip), 'login.ok', 'staff_user', (string) $id, null, ['session' => substr($session['id'], 0, 8)]);
             return $session;
         });
@@ -236,7 +232,7 @@ final class Login
                 ]);
                 return ['token' => null, 'id' => null];
             }
-            $session = $this->sessions->create($staffUserId, $ip, $userAgent);
+            $session = $this->sessions->create($staffUserId, $ip, $userAgent, false); // no code is checked by a password change (H1)
             Audit::write($db, Caller::staff($staffUserId, $ip), 'password.change', 'staff_user', (string) $staffUserId, null, [
                 'sessions_ended' => $ended, 'rotated' => true, 'from_session' => substr($currentSessionId, 0, 8), 'session' => substr($session['id'], 0, 8),
             ]);
@@ -258,7 +254,7 @@ final class Login
      * is recorded after (it resets the account's failures as any completed sign-in does).
      *
      * @param array<string, mixed> $user the row the checks read
-     * @return array{status: 'ok'|'invalid'|'code_needed', token: ?string, must_change: bool}
+     * @return array{status: 'ok'|'invalid', token: ?string, must_change: bool}
      */
     private function withoutCode(?string $login, array $user, string $ip, ?string $userAgent, ?string $oldToken): array
     {
@@ -291,8 +287,7 @@ final class Login
             if ($e->errorCode !== 'code_needed') {
                 throw $e;
             }
-            $failed = $this->fail($login, $id, $ip, 'totp'); // the switch ended meanwhile, or a limited job came: the code was needed and not given
-            return ($e->detail['limited'] ?? false) === true ? ['status' => 'code_needed', 'token' => null, 'must_change' => false] : $failed;
+            return $this->fail($login, $id, $ip, 'totp'); // the switch ended meanwhile, or a limited job came: the code was needed and not given
         }
         if ($session === null) {
             return $this->fail($login, $id, $ip, 'password');

@@ -141,7 +141,10 @@ final class TotpOffTest extends KernelUiTestCase
 
         $u = $this->uiUser('buyer');
         [$web, $page] = $this->loginPage();
-        self::assertSame(['csrf', 'email', 'password'], array_keys($page->form('/ui/login')), 'no code field');
+        // CW-1198 (the Codex review of stage A, L5): the code box stays, OPTIONAL (an account of the business owner's job always needs it; offered to
+        // everyone so no answer tells whose account needs it); nobody else has to fill it in.
+        self::assertSame(['csrf', 'email', 'password', 'code'], array_keys($page->form('/ui/login')), 'an optional code field');
+        self::assertStringNotContainsString('maxlength="8" required', $page->body, 'not required');
         self::assertStringContainsString(Words::say('SIGN_IN', 'code_off', self::shown($until)), $page->text(), 'one plain line, with the time it ends');
 
         // A wrong password still fails, is counted and says so without asking for a code.

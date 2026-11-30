@@ -245,6 +245,10 @@ final class RegularCostsController
         // moment) ends before this one starts, and stays so when this one is deleted (the Fable review of 70ab3d2, M1; the Codex re-check of
         // 8dbee81, C5: by date across the whole chain): its page says so on the delete form and once deleted.
         $before = $r['replaces_id'] === null ? null : $r['prev'];
+        // CW-1198 (the Codex review of stage A, L9): a link to another line of the chain only when it would open (a deleted line needs papers.view)
+        $papers = $ctx->me()->can(ExpensesController::PERM_PAPERS);
+        $opens = static fn (?int $other): bool => $other !== null && ($papers
+            || $ctx->db->value('SELECT 1 FROM regular_cost WHERE id = ? AND deleted_at IS NULL', [$other]) !== null);
         return $ctx->page('profit_regular_one', [
             'r' => $r,
             'types' => $types,
@@ -272,6 +276,8 @@ final class RegularCostsController
             'before' => $before === null || $before['until_day'] === null ? null
                 : ['id' => (int) $before['id'], 'until' => (string) $before['until_day']],
             'vatPct' => ExpensesController::vatPct($ctx),
+            'replacesOk' => $opens($r['replaces_id'] === null ? null : (int) $r['replaces_id']),
+            'nextOk' => $opens(($r['next'] ?? null) === null ? null : (int) $r['next']['id']),
         ], $status, ['title' => (string) $r['name'], 'notice' => $notice]);
     }
 }

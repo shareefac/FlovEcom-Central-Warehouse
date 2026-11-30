@@ -25,12 +25,25 @@ final class OwnerSignInTest extends OwnerViewTestCase
         self::assertNull($r['token']);
         self::assertSame(0, self::liveSessions($owner['id']), 'no session was made');
         $web = $this->browser();
+        self::assertArrayHasKey('code', $web->get('/ui/login')->form('/ui/login'), 'the code box is offered (optional) while 2-step is off for everyone');
         $page = $this->signInWithoutCode($owner, $web);
         self::assertSame(401, $page->status, $page->describe());
         self::assertArrayNotHasKey('cw_session', $web->cookies);
-        self::assertArrayHasKey('code', $page->form('/ui/login'), 'the code box is back for this account');
-        self::assertStringContainsString(Words::SIGN_IN['code_always'], $page->text());
+        self::assertArrayHasKey('code', $page->form('/ui/login'));
+        // No answer tells that the password was right (the Codex review of stage A, L5): the same failure as a wrong password, word for word.
+        $wrong = $web->post('/ui/login', ['csrf' => $page->form('/ui/login')['csrf'], 'email' => $owner['email'], 'password' => 'not-the-password-at-all']);
+        self::assertSame(401, $wrong->status);
+        $msg = static fn (\CW\Tests\Support\UiResponse $r): string => trim((string) (new \DOMXPath($r->dom()))->evaluate('string(//p[contains(@class, "error")])'));
+        self::assertSame(Words::SIGN_IN['failed_no_code'], $msg($page));
+        self::assertSame($msg($wrong), $msg($page), 'the same words for a right and a wrong password without the code');
         self::assertSame(0, self::liveSessions($owner['id']));
+        // The right password WITH the code while it is off for everyone: signed in, with the proof.
+        self::$db->exec('UPDATE staff_user SET totp_last_step = NULL WHERE id = ?', [$owner['id']]);
+        $ok = $web->post('/ui/login', ['csrf' => $web->get('/ui/login')->form('/ui/login')['csrf'], 'email' => $owner['email'], 'password' => $owner['password'],
+            'code' => self::code($owner['secret'])]);
+        self::assertSame(303, $ok->status, $ok->describe());
+        self::assertSame(1, self::liveSessions($owner['id']));
+        self::$db->exec('UPDATE staff_session SET revoked = 1, revoked_at = NOW(6) WHERE staff_user_id = ? AND revoked = 0', [$owner['id']]);
         // With the code it signs in, and the session carries the proof that a code was checked.
         $in = $this->signIn($owner);
         $sid = hash('sha256', (string) $in->cookies['cw_session']);

@@ -159,7 +159,7 @@ final class Enrolment
                 $sessions = $this->sessions ?? new Sessions($db);
                 $sessions->revokeToken($oldToken);
                 $ended = $sessions->revokeAll($id);
-                $s = $sessions->create($id, $ip, $userAgent);
+                $s = $sessions->create($id, $ip, $userAgent, true); // the fresh secret's code was checked (CW-1198, OV4)
                 Audit::write($db, Caller::staff($id, $ip), $route === 'enrol' ? 'staff.setup' : 'staff.new_code', 'staff_user', (string) $id, null,
                     ['route' => $route, 'sessions_ended' => $ended, 'session' => substr($s['id'], 0, 8)]);
                 return $s;

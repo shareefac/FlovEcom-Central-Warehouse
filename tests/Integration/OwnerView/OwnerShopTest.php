@@ -114,6 +114,54 @@ final class OwnerShopTest extends OwnerViewTestCase
         self::assertStringContainsString(\CW\Ui\Words::PROFIT['shared_fees'], $web->get('/ui/profit/card-fees')->text());
     }
 
+    /** CW-1198, the Codex review of stage A, L6-L8: renewal on every Profit page, an ordinary Show never keeps, the cookie cleared only when held. */
+    public function testRenewedOnEveryProfitPageAndOnlyItsOwnButtonKeepsAShop(): void
+    {
+        $shops = self::threeShops();
+        $owner = $this->ownerUser();
+        $mgr = $this->uiUser('people_manager');
+        (new StaffAdmin(self::$db))->setDefaultShop(Caller::staff($mgr['id']), $owner['id'], $shops['vapeandgo'], '');
+        $web = $this->signIn($owner);
+        $now = time();
+        StoreChoice::$clock = static fn (): int => $now;
+        self::go($web, self::switchLink($web->get('/ui/profit/dashboard'), 'Electrofag'));
+        // L6: 25 minutes later a page with no shop filter (the delivery bills) is use too; 31 minutes after the switch the shop is still kept.
+        StoreChoice::$clock = static fn (): int => $now + 25 * 60;
+        self::assertSame(200, $web->get('/ui/profit/delivery')->status);
+        StoreChoice::$clock = static fn (): int => $now + 31 * 60;
+        self::assertSame((string) $shops['electrofag'], self::chosen($web->get('/ui/profit/real')), 'renewed by the page without a filter');
+        // L7: a drill link's shop, then only the dates changed and Show pressed: page-local; the next page is the kept shop.
+        $drill = $web->get('/ui/profit/orders', ['store' => (string) $shops['vapebig']]);
+        $xp = new \DOMXPath($drill->dom());
+        $fields = [];
+        foreach ($xp->query('//form[contains(@class, "rp-options")]//select | //form[contains(@class, "rp-options")]//input') ?: [] as $f) {
+            \assert($f instanceof \DOMElement);
+            $v = $f->tagName === 'select' ? ($xp->query('option[@selected]', $f)->item(0)?->getAttribute('value') ?? '') : $f->getAttribute('value');
+            $fields[$f->getAttribute('name')] = $v;
+        }
+        self::assertSame((string) $shops['vapebig'], $fields['store']);
+        self::assertArrayNotHasKey('pick', $fields, 'the switch is a button of its own, not a hidden field');
+        $fields['period'] = 'last_7';
+        $shown = $web->get('/ui/profit/orders', $fields);
+        self::assertSame(200, $shown->status, 'Show is page-local: ' . $shown->describe());
+        self::assertSame((string) $shops['electrofag'], self::chosen($web->get('/ui/profit/real')), 'an ordinary Show never keeps a shop');
+        $keep = $xp->query('//form[contains(@class, "rp-options")]//button[@name="pick"]')->item(0);
+        self::assertInstanceOf(\DOMElement::class, $keep, 'the "Keep this shop" button');
+        $kept = $web->get('/ui/profit/orders', $fields + ['pick' => $keep->getAttribute('value')]);
+        self::assertSame(303, $kept->status, 'its own button keeps the shop');
+        self::assertSame((string) $shops['vapebig'], self::chosen($web->get('/ui/profit/real')));
+        StoreChoice::$clock = null;
+        // L8: a person who never held the cookie gets no extra header at sign-in or sign-out.
+        $fin = $this->uiUser('finance');
+        $b = $this->browser();
+        $form = $b->get('/ui/login')->form('/ui/login');
+        self::$db->exec('UPDATE staff_user SET totp_last_step = NULL WHERE id = ?', [$fin['id']]);
+        $in = $b->post('/ui/login', ['csrf' => $form['csrf'], 'email' => $fin['email'], 'password' => $fin['password'], 'code' => self::code($fin['secret'])]);
+        self::assertNull($in->setCookie(StoreChoice::COOKIE), 'no cookie header for someone who holds none');
+        $out = $b->post('/ui/logout', ['csrf' => $b->get('/ui/password')->form('/ui/logout')['csrf']]);
+        self::assertNull($out->setCookie(StoreChoice::COOKIE));
+    }
+
     public function testAPersonWithNoShopShownFirstSeesThePagesAsBefore(): void
     {
         $shops = self::threeShops();

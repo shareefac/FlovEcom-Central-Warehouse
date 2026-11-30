@@ -70,9 +70,10 @@ final class Migration0088Test extends IntegrationTestCase
         $after = self::state($db);
         self::assertSame("enum('" . implode("','", Permissions::ROLES) . "')", $after['enum'], 'the 19 jobs, owner_view last');
         self::assertSame($roleNumber, (int) $db->value('SELECT role + 0 FROM staff_role WHERE staff_user_id = ?', [$staff]), 'a stored grant keeps its number');
-        self::assertSame(['staff_session.code_at:datetime(6):YES', 'staff_user.default_channel_id:smallint unsigned:YES'],
+        self::assertSame(['staff_session.code_at:datetime(6):YES', 'staff_session.for_limited:tinyint(1):NO', 'staff_user.default_channel_id:smallint unsigned:YES'],
             array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => !str_starts_with($c, 'staff_role.role:'))),
-            'two new columns, both NULL-able (and the ENUM\'s type changed)');
+            'three new columns (and the ENUM\'s type changed)');
+        self::assertSame(0, (int) $db->value('SELECT for_limited FROM staff_session WHERE staff_user_id = ?', [$staff]), 'an existing session was not issued for a limited job');
         self::assertContains('staff_user.fk_staff_user_default_channel', $after['fks']);
         self::assertNull($db->value('SELECT code_at FROM staff_session WHERE staff_user_id = ?', [$staff]), 'an existing session has no proof of a code');
         self::assertNull($db->value('SELECT default_channel_id FROM staff_user WHERE id = ?', [$staff]), 'nobody has a shop shown first');
@@ -98,8 +99,9 @@ final class Migration0088Test extends IntegrationTestCase
             $db->pdo()->exec('PREPARE cw_r FROM @cw_reset');
             $db->pdo()->exec('EXECUTE cw_r');
             $db->pdo()->exec('DEALLOCATE PREPARE cw_r');
-            $db->pdo()->exec('ALTER TABLE staff_user DROP COLUMN default_channel_id');
-            $db->pdo()->exec('ALTER TABLE staff_session DROP COLUMN code_at');
+            // COPY: dropping and adding INSTANT columns again and again would reach InnoDB's row-version limit (64) on the scratch table
+            $db->pdo()->exec('ALTER TABLE staff_user DROP COLUMN default_channel_id, ALGORITHM = COPY');
+            $db->pdo()->exec('ALTER TABLE staff_session DROP COLUMN code_at, DROP COLUMN for_limited, ALGORITHM = COPY');
             $db->exec("DELETE FROM config_change WHERE subject_type = 'setting' AND subject_key IN ('staff.owner_view', 'session.owner_idle_minutes', "
                 . "'session.owner_absolute_hours', 'profit.shop_choice_minutes')");
             $db->exec("DELETE FROM app_setting WHERE setting_key IN ('staff.owner_view', 'session.owner_idle_minutes', 'session.owner_absolute_hours', 'profit.shop_choice_minutes')");

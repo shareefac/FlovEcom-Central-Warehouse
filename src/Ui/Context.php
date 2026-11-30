@@ -254,15 +254,19 @@ final class Context
         $token = $this->token();
         $shared = ['csrf' => $token, 'who' => $this->who];
         if ($this->storeChoice !== null) {
-            // CW-1198 (OV8): a Profit page's shop filter: "All shops" spelt `all` and the switch's form token, for a person with a shop shown
-            // first only ('' and null for everyone else: their forms are as before).
+            // CW-1198 (OV8): a Profit page's shop filter: "All shops" spelt `all` and the token of its own "Keep this shop" button, for a person
+            // with a shop shown first only ('' and null for everyone else: their forms are as before).
             $shared += ['shopAll' => $this->storeChoice->allValue(), 'shopPick' => $this->storeChoice->pick(StoreChoice::FORM)];
         }
         $view = new View(View::defaultDir(), $shared);
         $layout += $this->frame();
         $layout['active'] = self::ACTIVE_ALIAS[$layout['active']] ?? $layout['active'];
         $res = new HtmlResponse($status, $view->page($template, $vars, $layout));
-        // CW-1198 (OV8): the kept shop of a Profit page moved on, set or cleared (only for a person with a shop shown first).
+        // CW-1198 (OV8): the kept shop of a Profit page moved on, set or cleared (only for a person with a shop shown first); every Profit page
+        // shown is use of them, a record's page too (the Codex review of stage A, L6).
+        if ($status < 400 && $this->who !== null && str_starts_with($this->req->path, '/ui/profit')) {
+            $this->storeChoice()->renew();
+        }
         return $this->storeChoice?->finish($res) ?? $res;
     }
 

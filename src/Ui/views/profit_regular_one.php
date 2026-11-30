@@ -39,9 +39,9 @@ $errorIn = $error === null || !$canEdit ? null : match ($form) { 'change', 'dele
     <tr><th scope="row"><?= $word('REGULAR', 'from') ?></th><td><?= $day($r['from_day']) ?></td></tr>
     <tr><th scope="row"><?= $word('REGULAR', 'until') ?></th><td><?php if ($r['until_day'] === null): ?><?= $word('EXPENSES', 'no_end') ?><?php else: ?><?= $day($r['until_day']) ?><?php endif; ?></td></tr>
 <?php if ($r['replaces_id'] !== null): ?>
-    <tr><th scope="row"><?= $word('REGULAR', 'continues') ?></th><td><a href="<?= $u('/ui/profit/regular/' . (int) $r['replaces_id']) ?>"><?= $word('REGULAR', 'old_line') ?></a></td></tr>
+    <tr><th scope="row"><?= $word('REGULAR', 'continues') ?></th><td><?php if (($replacesOk ?? true) === true): ?><a href="<?= $u('/ui/profit/regular/' . (int) $r['replaces_id']) ?>"><?= $word('REGULAR', 'old_line') ?></a><?php else: ?><?= $word('REGULAR', 'old_line') ?><?php endif; ?></td></tr>
 <?php endif; ?>
-<?php if ($r['next'] !== null): ?>
+<?php if ($r['next'] !== null && ($nextOk ?? true) === true): ?>
     <tr><th scope="row"><?= $word('REGULAR', 'continued_by') ?></th><td><a href="<?= $u('/ui/profit/regular/' . (int) $r['next']['id']) ?>"><?= $say('REGULAR', 'new_line', $gbp((int) $r['next']['amount_pence']), \CW\Ui\Html::day((string) $r['next']['from_day'])) ?></a></td></tr>
 <?php endif; ?>
 <?php if ($r['note'] !== null): ?>

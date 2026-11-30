@@ -8,7 +8,9 @@
 --  * staff_user.default_channel_id: the shop a person's Profit pages and Dashboard open on (NULL: none, everyone today); set on the People
 --    page by a People manager (Staff\StaffAdmin::setDefaultShop, audited).
 --  * staff_session.code_at: when a 6-digit code was really checked for this session (NULL: made without one, the password-only sign-in of
---    the 2-step switch, or before this release). A session of a limited job is live only with it (Auth\Sessions::resolve).
+--    the 2-step switch, a password change, or before this release). A session of a limited job is live only with it (Auth\Sessions::resolve).
+--  * staff_session.for_limited: whether the session was issued to a holder of a limited job (0 for every session before this release); a
+--    session is live only while it matches the jobs held now, so a role restore either way ends it (the Codex review of stage A, M2).
 --  * Four settings with their baselines: staff.owner_view (off / on: the job as a whole), session.owner_idle_minutes (1,440 = 24 hours) and
 --    session.owner_absolute_hours (168 = 7 days): the job's own session limits (the stricter of these and the global ones), and
 --    profit.shop_choice_minutes (30: how long a shop picked on the switch stays, 0 = never kept).
@@ -41,6 +43,14 @@ SET @cw_0088_session = (SELECT IF(COUNT(*) = 0,
   'DO 0')
   FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'staff_session' AND COLUMN_NAME = 'code_at');
 PREPARE cw_0088 FROM @cw_0088_session;
+EXECUTE cw_0088;
+DEALLOCATE PREPARE cw_0088;
+
+SET @cw_0088_limited = (SELECT IF(COUNT(*) = 0,
+  'ALTER TABLE staff_session ADD COLUMN for_limited TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: issued to a holder of a limited job (0088, OV4); must match the jobs held now'', ALGORITHM = INSTANT',
+  'DO 0')
+  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'staff_session' AND COLUMN_NAME = 'for_limited');
+PREPARE cw_0088 FROM @cw_0088_limited;
 EXECUTE cw_0088;
 DEALLOCATE PREPARE cw_0088;
 

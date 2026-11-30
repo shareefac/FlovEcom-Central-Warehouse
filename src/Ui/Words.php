@@ -3273,9 +3273,11 @@ final class Words
         'code_hint' => 'For example Google Authenticator. It changes every 30 seconds.',
         // 2-step verification switched off for a while (auth.totp_off_until, docs/decisions.md TF4).
         'code_off' => '2-step verification is switched off until %s. Sign in with your e-mail and password.',
-        'failed_no_code' => 'Sign-in did not work. Check your e-mail and password.',
-        // CW-1198 (OV4): the business owner's job always needs the code, and signs in again after a password change.
-        'code_always' => 'This account always needs the 6-digit code. Type your password again and the 6-digit code from the code app on your phone.',
+        'failed_no_code' => 'Sign-in did not work. Check your e-mail and password, and the 6-digit code if your account always needs it.',
+        // CW-1198 (OV4): the business owner's job always needs the code (the box stays while it is switched off for everyone), and signs in again
+        // after a password change.
+        'code_optional' => '6-digit code from the code app on your phone (only if your account always needs it)',
+        'code_optional_hint' => 'Most people can leave this empty for now.',
         'changed_sign_in' => 'Your password is changed. Sign in with the new password and a code.',
         'sign_in' => 'Sign in',
         // Behaviour item 3 (F059): the sign-in form was open longer than its cookie lives (1 hour).
@@ -11119,6 +11121,8 @@ final class Words
         'dash_to' => 'to',
         'dash_ex_vat' => 'amounts without VAT',
         'dash_shop' => 'Shop shown',
+        'keep_shop' => 'Keep this shop',
+        'keep_shop_help' => 'Show this shop on every Profit page while you go on using them. Show alone changes this page only.',
         'shared_bills' => 'These are all shops\' bills: a carrier\'s account serves several shops.',
         'shared_fees' => 'These are all shops\' card accounts: an account serves several shops.',
         // 0079 (docs/decisions.md EX15): Profit > Real profit, the drawing ProfitMonth's lines

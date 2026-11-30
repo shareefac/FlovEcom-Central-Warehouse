@@ -583,6 +583,42 @@ final class StaffAdmin
     }
 
     /**
+     * Ends a person's limited job (CW-1198, 0088; docs/decisions.md OV10; the Codex review of stage A, M3): the undo's step for each holder, and a
+     * People manager's or the server's way to take it away (setRoles refuses an empty set, and the job is held alone). ONE transaction, the
+     * person's row locked first (authorise(): a server tool, or a People manager who is not the person): the grant re-read under that lock; when
+     * the person holds a limited job, its grant is revoked, the account switched off (with its set-up window and half-finished set-up closed) and
+     * every session ended; audit `staff.owner_view_end` {before, sessions_ended, reason}. Nothing held: result `none`, nothing written.
+     *
+     * @return array{result: string, before: list<string>, sessions_ended: int}
+     */
+    public function endLimitedJob(Caller $caller, int $staffUserId, string $reason): array
+    {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < 3 || mb_strlen($reason) > 500) {
+            throw new CwException('bad_reason', 'say in 3 to 500 characters why', 400, ['field' => 'reason']);
+        }
+        return $this->db->transaction(function (Db $db) use ($caller, $staffUserId, $reason): array {
+            $u = $this->authorise($db, $caller, $staffUserId);
+            $before = StaffRoles::of($db, $staffUserId);
+            $limited = array_values(array_intersect($before, Permissions::LIMITED));
+            if ($limited === []) {
+                return ['result' => 'none', 'before' => $before, 'sessions_ended' => 0];
+            }
+            $in = implode(', ', array_fill(0, count($limited), '?'));
+            $n = $db->exec("UPDATE staff_role SET revoked_at = NOW(6), revoked_by = ? WHERE staff_user_id = ? AND revoked_at IS NULL AND role IN ({$in})",
+                [$caller->staffUserId, $staffUserId, ...$limited]);
+            if ($n !== count($limited)) {
+                throw new \LogicException('a live grant changed under the person\'s row lock');
+            }
+            $db->exec('UPDATE staff_user SET is_active = 0, ' . self::CLOSE_WINDOW . ', ' . self::CLEAR_NEXT . ' WHERE id = ?', [$staffUserId]);
+            $ended = $this->sessions()->revokeAll($staffUserId);
+            Audit::write($db, $caller, 'staff.owner_view_end', 'staff_user', (string) $staffUserId, null,
+                ['email' => $u['email'], 'before' => $before, 'revoked' => $limited, 'active' => false, 'sessions_ended' => $ended, 'reason' => $reason]);
+            return ['result' => 'ended', 'before' => $before, 'sessions_ended' => $ended];
+        });
+    }
+
+    /**
      * The shop a person's Profit pages and Dashboard open on (CW-1198, 0088; docs/decisions.md OV8): one of the shops (channel) or none (null).
      * The People page's form (staff.manage, re-read here under the locks as every change of a person: authorise()), never on one's own account;
      * $seen: the value the form showed ('' none), 409 changed_meanwhile when it is not the stored one (a stale form never overwrites someone
