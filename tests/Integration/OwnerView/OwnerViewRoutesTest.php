@@ -89,6 +89,9 @@ final class OwnerViewRoutesTest extends OwnerViewTestCase
             }
             if ($r->status !== 403) {
                 $opened[] = "{$key} ({$r->status})";
+            } elseif ($route->access === \CW\Ui\Route::ANY) {
+                // an open-to-all route not listed for him is refused by the kernel itself, before its handler (Kernel::LIMITED_ANY)
+                self::assertStringContainsString(\CW\Ui\Words::say('UI', 'limited_refused', \CW\Ui\Words::ROLE['owner_view']), $r->text(), "{$variant} {$key}");
             }
         }
         // (1) a route the router knows, not in the hand list, never lets him in
