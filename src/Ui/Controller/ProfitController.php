@@ -179,6 +179,8 @@ final class ProfitController
                 'regular' => Html::url(RegularCostsController::PATH, ['from' => $a, 'to' => $to, 'shop' => $s['shop_id']]),
                 // CW-1174 (GPF11): the card fees line opens Profit > Card fees (for those who see it: expenses.view)
                 'gp' => $canExpenses ? GpFeesController::PATH : null,
+                // CW-1197 (DE10): the estimate line opens Profit > Delivery not billed yet for exactly these days and this shop
+                'est' => Html::url(self::PATH . '/not-billed', $q + ['store' => $s['shop_id']]),
             ];
         }
         // CW-1174 (0084, docs/decisions.md GPF9): the expenses of a Global Payments supplier that may be an invoice entered on Card fees (flagged)
@@ -186,6 +188,106 @@ final class ProfitController
         return $ctx->page('profit_real', ['shops' => $shops, 'links' => $links, 'canExpenses' => $canExpenses, 'vatPct' => ExpensesController::vatPct($ctx), 'gpDoubt' => $gpDoubt,
             'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store],
             200, ['title' => Words::MENU['profit_real']]);
+    }
+
+    /**
+     * Profit > Delivery not billed yet (CW-1197, docs/decisions.md DE10, DE12; read only, profit.view): for the days chosen (this month unless asked)
+     * and a shop or all, per day and carrier the parcels estimated and their amount, the Royal Mail labels priced whose units are still to be charged,
+     * the prices in use and their basis, the bills loaded per account (and a missing week), each bucket of parcels with no estimate and why, the
+     * parcels themselves, and how close the estimate was (from CW's nightly note). Everything from THE evaluation of the page's ONE snapshot, beside
+     * Real profit's own line for the same days and shop from the same moment. Off: there is no such page; preview: settings.manage only.
+     */
+    public function notBilled(Context $ctx): HtmlResponse
+    {
+        $mode = \CW\Profit\DeliveryEstimates::mode($ctx->db);
+        if ($mode === 'off' || ($mode === 'preview' && !$ctx->me()->can('settings.manage'))) {
+            return $ctx->error(404, 'not_found', Words::PROFIT['est_off'], [self::PATH . '/real', Words::MENU['profit_real']]);
+        }
+        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
+        $store = self::store($ctx, $stores);
+        [$period, $from, $to, $warn] = self::period($ctx, 'this_month');
+        $exp = new \CW\Expenses\ExpenseViews($ctx->db, $ctx->caller());
+        [$ev, $real, $panel] = ProfitDays::snapshot($ctx->db, static function () use ($ctx, $exp, $from, $to, $store): array {
+            $ev = \CW\Profit\DeliveryEstimates::evaluate($ctx->db);
+            // Real profit's line from the same moment (the estimate as on: the preview shows what the switch would show), no expense read
+            return [$ev, $exp->realProfit($from, $to, $store, false, 'on'), \CW\Profit\DeliveryEstimates::panel($ctx->db, $ev, $store)];
+        });
+        $names = array_column($stores, 'name', 'id');
+        $days = [];
+        foreach ($ev['days'] as $ch => $ds) {
+            if ($store !== null && $ch !== $store) {
+                continue;
+            }
+            foreach ($ds as $d => $f) {
+                if ($d < $from || $d > $to) {
+                    continue;
+                }
+                foreach (['dpd', 'royal_mail'] as $c) {
+                    if (($f[$c][0] ?? 0) > 0) {
+                        $days[] = ['day' => $d, 'shop' => (string) ($names[$ch] ?? $ch), 'carrier' => $c, 'parcels' => (int) $f[$c][0], 'pence' => (int) $f[$c][1]];
+                    }
+                }
+            }
+        }
+        usort($days, static fn (array $a, array $b): int => [$b['day'], $a['shop'], $a['carrier']] <=> [$a['day'], $b['shop'], $b['carrier']]);
+        $partB = [];
+        foreach ($ev['part_b'] as $g) {
+            $share = 0;
+            foreach ($g['shops'] as $ch => $p) {
+                if ($store === null || $ch === $store) {
+                    $share += $p;
+                }
+            }
+            if ($share !== 0 && $g['day'] >= $from && $g['day'] <= $to) {
+                $partB[] = $g + ['share' => $share];
+            }
+        }
+        $buckets = [];
+        foreach ($ev['buckets'] as $ch => $b) {
+            if ($store !== null && $ch !== $store) {
+                continue;
+            }
+            foreach ($b as $k => $n) {
+                if ($k !== 'real') {
+                    $buckets[$k] = ($buckets[$k] ?? 0) + $n;
+                }
+            }
+        }
+        ksort($buckets);
+        $listed = [];
+        foreach ($ev['parcels'] as $p) {
+            if (($store !== null && $p['ch'] !== $store) || $p['status'] === 'estimated' || $p['day'] < $from || $p['day'] > $to) {
+                continue;
+            }
+            $listed[] = $p + ['shop' => (string) ($names[$p['ch']] ?? $p['ch']), 'href' => Html::url(self::PATH . '/orders/view', ['store' => $p['ch'], 'ref' => $p['order_ref']])];
+            if (count($listed) >= ProfitViews::ROW_LIMIT) {
+                break;
+            }
+        }
+        $realLine = 0;
+        foreach ($real as $r) {
+            $realLine += $r['started'] ? (int) $r['delivery_est'] : 0;
+        }
+        return $ctx->page('profit_not_billed', ['mode' => $mode, 'ev' => $ev, 'total' => \CW\Profit\DeliveryEstimates::sum($ev, $from, $to, $store), 'days' => $days,
+            'partB' => $partB, 'buckets' => $buckets, 'listed' => $listed, 'realLine' => $realLine, 'real' => $real, 'panel' => $panel, 'names' => $names,
+            'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store],
+            200, ['title' => Words::PROFIT['est_title']]);
+    }
+
+    /** What an order's page says of a parcel not billed yet (CW-1197, DE10): its estimate and rate, or why it has none (evaluate()'s own entry). */
+    public static function estWords(?array $p): string
+    {
+        if ($p === null) {
+            return Words::PROFIT['not_billed'];
+        }
+        $gbp = \CW\Expenses\ExpenseMoney::gbp((int) ($p['rate'] ?? 0));
+        return match ((string) $p['status']) {
+            'estimated' => Words::say('PROFIT', 'est_order', $gbp),
+            'estimated_held' => Words::say('PROFIT', 'est_order_held', $gbp),
+            'estimated_replaced' => Words::say('PROFIT', 'est_order_replaced', $gbp),
+            'covered_p2g', 'covered_dpd', 'covered_elsewhere', 'covered_excess', 'outside', 'no_rate', 'ended' => Words::PROFIT['est_order_' . $p['status']],
+            default => Words::PROFIT['not_billed'],
+        };
     }
 
     /** A payment way in words: the shop's code (CONTRACT change 3) named, an unknown one as it came. */

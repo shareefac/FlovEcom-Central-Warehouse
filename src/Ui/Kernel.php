@@ -670,6 +670,8 @@ final class Kernel
         // ---- CW-1150 (0079; docs/decisions.md EX13-EX15): the real profit (Finance), the expenses and the regular costs (Finance and the
         // Expenses job look; the job writes), Settings > Expense types (everyone looks; an admin or a reviewer changes them).
         $r->add('GET', ProfitController::PATH . '/real', ProfitController::PERM, $profit->real(...));
+        // CW-1197 (0087; docs/decisions.md DE12): Profit > Delivery not billed yet, read only (no POST), the Real profit line's drill-down
+        $r->add('GET', ProfitController::PATH . '/not-billed', ProfitController::PERM, $profit->notBilled(...));
         $exp = new ExpensesController();
         $r->add('GET', ExpensesController::PATH, ExpensesController::PERM_VIEW, $exp->list(...));
         $r->add('GET', ExpensesController::PATH . '/new', ExpensesController::PERM_EDIT, $exp->newForm(...));

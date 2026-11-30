@@ -91,7 +91,9 @@ final class Grants
         // 0084 (docs/decisions.md GPF10): every add, change, delete and spread of a Global Payments invoice.
         'gp_invoice_history',
         // 0085 (docs/decisions.md PGL5, PGL8): a Parcel2Go bill row's label (written once with its row) and each export read.
-        'p2g_charge', 'p2g_import'];
+        'p2g_charge', 'p2g_import',
+        // 0087 (docs/decisions.md DE9): the nightly note of the delivery estimate: written once a night, never changed or deleted.
+        'delivery_est_snapshot'];
     /**
      * Append-only tables whose listed columns are the only ones the app may UPDATE (column-level
      * grant): a proposal's status, a decision's settlement, the end of a link period, an item's value

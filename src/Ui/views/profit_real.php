@@ -18,6 +18,11 @@ $lines = [
     ['real_regular', 'regular', 'regular'],
     ['real_profit', 'real', null],
 ];
+// CW-1197 (docs/decisions.md DE10): the delivery not billed yet (estimated), its own line under the carriers' bills, only while the estimate is on
+// (off and preview: the page as before)
+if (array_filter($shops, static fn (array $s): bool => $s['started'] && ($s['est_on'] ?? false)) !== []) {
+    array_splice($lines, 4, 0, [['real_delivery_est', 'delivery_est', 'est']]);
+}
 if (!$canExpenses) {
     // Without expenses.view (profit.view given on the Roles page to a job that does not see the expenses: the Codex check r1, H10) the lines
     // of the expenses, the regular costs and the real profit are not drawn.
@@ -63,7 +68,7 @@ $gpOn = array_values(array_filter($shops, static fn (array $s): bool => $s['star
       <td class="num muted" data-label="<?= $e($s['shop']) ?>"><?= $e($notStarted($s['from'])) ?></td>
 <?php else: ?>
 <?php $href = $link === null ? null : ($links[$s['shop_id']][$link] ?? null); ?>
-      <td class="num" data-label="<?= $e($s['shop']) ?>"><?php if ($href !== null): ?><a href="<?= $e($href) ?>"><?php endif; ?><?= $e($gbp((int) $s[$field])) ?><?php if ($href !== null): ?></a><?php endif; ?><?php if ($key === 'real_profit' && $s['incomplete']): ?> <?= $chip('needs', \CW\Ui\Words::PROFIT['real_cell_incomplete']) ?><?php endif; ?><?php if ($key === 'real_gp' && ($s['gp_on'] ?? false) && ((int) ($s['gp_est'] ?? 0) > 0 || ($s['gp_due'] ?? false))): ?> <?= $chip('waiting', \CW\Ui\Words::PROFIT['real_gp_estimated']) ?><?php endif; ?><?php if ($key === 'real_gp' && (int) ($s['gp_other'] ?? 0) !== 0): ?> <span class="muted"><?= $e(\CW\Ui\Words::say('PROFIT', 'real_gp_other', $gbp((int) $s['gp_other']))) ?></span><?php endif; ?></td>
+      <td class="num" data-label="<?= $e($s['shop']) ?>"><?php if ($href !== null): ?><a href="<?= $e($href) ?>"><?php endif; ?><?= $e($gbp((int) $s[$field])) ?><?php if ($href !== null): ?></a><?php endif; ?><?php if ($key === 'real_profit' && $s['incomplete']): ?> <?= $chip('needs', \CW\Ui\Words::PROFIT['real_cell_incomplete']) ?><?php endif; ?><?php if ($key === 'real_gp' && ($s['gp_on'] ?? false) && ((int) ($s['gp_est'] ?? 0) > 0 || ($s['gp_due'] ?? false))): ?> <?= $chip('waiting', \CW\Ui\Words::PROFIT['real_gp_estimated']) ?><?php endif; ?><?php if ($key === 'real_delivery_est' && (int) ($s['delivery_est'] ?? 0) > 0): ?> <?= $chip('waiting', \CW\Ui\Words::PROFIT['est_chip']) ?><?php endif; ?><?php if ($key === 'real_gp' && (int) ($s['gp_other'] ?? 0) !== 0): ?> <span class="muted"><?= $e(\CW\Ui\Words::say('PROFIT', 'real_gp_other', $gbp((int) $s['gp_other']))) ?></span><?php endif; ?></td>
 <?php endif; ?>
 <?php endforeach; ?>
     </tr>

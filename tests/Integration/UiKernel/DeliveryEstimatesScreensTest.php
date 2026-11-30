@@ -1,0 +1,123 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Tests\Integration\UiKernel;
+
+use CW\Caller;
+use CW\Profit\DeliveryBills;
+use CW\Profit\DeliveryEstimates;
+use CW\Tests\Support\DpdCsv;
+use CW\Tests\Support\KernelUiTestCase;
+use CW\Tests\Support\RmFixtures;
+use CW\Tests\Support\UiResponse;
+use CW\Ui\Words;
+
+/**
+ * The delivery estimate on the screens (CW-1197, docs/decisions.md DE2, DE10, DE12), through the real /ui kernel as cw_app: off and preview
+ * draw the pages of before (no line, no column; Delivery not billed yet is no page for Finance); on draws Real profit's line with its chip and
+ * its link for the same days and shop, the column on Summary, by day and by shop, the order page's words, and the drill-down whose total is
+ * Real profit's line. SYNTHETIC data only.
+ */
+final class DeliveryEstimatesScreensTest extends KernelUiTestCase
+{
+    private int $vpg;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->vpg = (int) $this->site('vapeandgo', 'live')->channelId;
+        self::$db->exec("INSERT INTO reservation (channel_id, order_ref, status, committed_at, created_at) VALUES (?, '9000000', 'committed', '2026-10-28 10:28:00', '2026-10-28 10:28:00')",
+            [$this->vpg]);
+        $fix = RmFixtures::account(self::$db, $this->vpg);
+        $dpd = self::$db->insert("INSERT INTO carrier_account (carrier, account_no, name, bill_format, label_source, key_name, main_party_id, state) "
+            . "VALUES ('dpd', '3012002', 'DPD (Vape and Go)', 'dpd_csv', 'connector', NULL, ?, 'active')", [$fix['vpg_party']]);
+        self::$db->exec("INSERT INTO carrier_account_party (account_id, party_id, from_day) VALUES (?, ?, '2020-01-01')", [$dpd, $fix['vpg_party']]);
+        DeliveryEstimates::$testClock = static fn (): \DateTimeImmutable => new \DateTimeImmutable('2026-11-30 12:00:00', new \DateTimeZone('UTC'));
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('1' AS JSON) WHERE setting_key = 'delivery.est_rate_min_parcels'");
+        // two DPD orders of 24 Nov: one billed at 3.76 (the price), one waiting
+        foreach (['1' => '6700000001', '2' => '6700000002'] as $ref => $t) {
+            self::$db->exec('INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, vat_bp, delivery_ex, snapshot_version, first_at, updated_at) '
+                . "VALUES (?, ?, ?, '2026-11-24 09:00:00', '2026-11-24', 2000, 416, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$this->vpg, (string) $ref, '370000' . $ref]);
+            self::$db->exec("INSERT INTO sale_parcel (channel_id, order_ref, parcel_ref, tracking_no, carrier, service_code, service, label_at, first_at, updated_at) "
+                . "VALUES (?, ?, ?, ?, 'dpd', '12', 'DPD', '2026-11-24 10:00:00', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$this->vpg, (string) $ref, 'odl:' . $ref, $t]);
+        }
+        (new DeliveryBills(self::$db))->upload(Caller::system('est_test'), 'dpd', DpdCsv::file([DpdCsv::line('24/11/2026', '6700000001/0', 376, ['money' => ['Revenue' => 376]])],
+            ['invoice' => '62500001']));
+    }
+
+    protected function tearDown(): void
+    {
+        DeliveryEstimates::$testClock = null;
+        parent::tearDown();
+    }
+
+    private static function mode(string $m): void
+    {
+        self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE(?) WHERE setting_key = 'delivery.est_mode'", [$m]);
+    }
+
+    /** @return list<list<string>> */
+    private static function rows(UiResponse $r, string $class): array
+    {
+        $xp = new \DOMXPath($r->dom());
+        $out = [];
+        foreach ($xp->query("//table[contains(@class, \"{$class}\")]/tbody/tr") ?: [] as $tr) {
+            $row = [];
+            foreach ($xp->query('th|td', $tr) ?: [] as $c) {
+                $row[] = trim((string) preg_replace('/\s+/u', ' ', (string) $c->textContent));
+            }
+            $out[] = $row;
+        }
+        return $out;
+    }
+
+    /** @return list<string> */
+    private static function heads(UiResponse $r, string $class): array
+    {
+        return array_map(static fn (\DOMNode $n): string => trim((string) $n->textContent),
+            iterator_to_array((new \DOMXPath($r->dom()))->query("//table[contains(@class, \"{$class}\")]/thead//th") ?: []));
+    }
+
+    public function testOffAndPreviewAreThePagesOfBeforeOnDrawsTheLineTheColumnsAndTheDrillDown(): void
+    {
+        $fin = $this->signIn($this->uiUser('finance'));
+        $q = ['period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30'];
+        self::mode('off');
+        $off = array_map(static fn (UiResponse $r): string => $r->text(), [$fin->get('/ui/profit/real', $q), $fin->get('/ui/profit/periods', $q), $fin->get('/ui/profit/by', $q + ['by' => 'shop']),
+            $fin->get('/ui/profit/orders/view', ['store' => $this->vpg, 'ref' => '2'])]);
+        self::assertSame(404, $fin->get('/ui/profit/not-billed', $q)->status, 'off: no such page');
+        self::mode('preview');
+        $preview = array_map(static fn (UiResponse $r): string => $r->text(), [$fin->get('/ui/profit/real', $q), $fin->get('/ui/profit/periods', $q), $fin->get('/ui/profit/by', $q + ['by' => 'shop']),
+            $fin->get('/ui/profit/orders/view', ['store' => $this->vpg, 'ref' => '2'])]);
+        self::assertSame($off, $preview, 'preview: every page as the page of off');
+        self::assertStringNotContainsString(Words::PROFIT['est_column'], $off[1]);
+        self::assertSame(404, $fin->get('/ui/profit/not-billed', $q)->status, 'preview: not for Finance');
+        $admin = $this->signIn($this->uiUser(['finance', 'admin']));
+        $pv = $admin->get('/ui/profit/not-billed', $q);
+        self::assertSame(200, $pv->status, $pv->describe());
+        self::assertStringContainsString(Words::PROFIT['est_preview'], $pv->text());
+        self::assertNotContains(Words::PROFIT['real_delivery_est'], array_column(self::rows($fin->get('/ui/profit/real', $q), 'real-profit'), 0));
+
+        self::mode('on');
+        $real = $fin->get('/ui/profit/real', $q);
+        self::assertSame(200, $real->status, $real->describe());
+        $lines = array_column(self::rows($real, 'real-profit'), null, 0);
+        self::assertArrayHasKey(Words::PROFIT['real_delivery_est'], $lines);
+        self::assertStringContainsString('£3.76', $lines[Words::PROFIT['real_delivery_est']][1]);
+        self::assertStringContainsString(Words::PROFIT['est_chip'], $lines[Words::PROFIT['real_delivery_est']][1]);
+        self::assertStringContainsString('£3.76', $lines[Words::PROFIT['real_delivery']][1], 'the carriers\' bills line stays what the bills say');
+        $href = '/ui/profit/not-billed?period=choose&from=2026-11-01&to=2026-11-30&store=' . $this->vpg;
+        self::assertContains($href, $real->hrefs(), 'the line opens the drill-down for the same days and shop');
+        $drill = $fin->get('/ui/profit/not-billed', $q + ['store' => $this->vpg]);
+        self::assertSame(200, $drill->status, $drill->describe());
+        self::assertStringContainsString(Words::say('PROFIT', 'est_total', '£3.76', '1', '£3.76', '£0.00'), $drill->text());
+        self::assertStringContainsString(Words::say('PROFIT', 'est_real_line', '£3.76'), $drill->text(), 'H2: the drill-down total = Real profit\'s line');
+        self::assertContains(Words::PROFIT['est_column'], self::heads($fin->get('/ui/profit/periods', $q), 'rp-table'));
+        self::assertContains(Words::PROFIT['est_column'], self::heads($fin->get('/ui/profit/by', $q + ['by' => 'shop']), 'profit-breakdown'));
+        self::assertContains(Words::PROFIT['est_column'], self::heads($fin->get('/ui/profit'), 'profit-delivery-summary'));
+        $order = $fin->get('/ui/profit/orders/view', ['store' => $this->vpg, 'ref' => '2']);
+        self::assertStringContainsString(Words::say('PROFIT', 'est_order', '£3.76'), $order->text());
+        self::assertStringNotContainsString('style=', $drill->body);
+    }
+}

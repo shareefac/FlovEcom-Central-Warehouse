@@ -22890,3 +22890,73 @@ refusal is tried again by its next try (24 h), never by updated_at. pdftotext al
 the shop's start is placed again too (its order may be another shop's). The kit takes the window pins from the command line at the switch
 and after (a pins-only change needs no new apply), proves the export is the key's account before the switch, prints the export's service
 and parcels against the invoice in the probe, and lets an upgrade go over quick-stopped accounts with their live bills kept.
+
+## Delivery not billed yet (estimated) (CW-1197, branch `est-delivery`, 30 Nov 2026; DE1-DE12; migration 0087)
+
+Design: `cw_work/cw1197_estimated_delivery/PLAN.md` v3 (two Codex rounds of the plan; the owner's answers of 30 Nov 2026: Q1 yes, its own line
+"Delivery not billed yet (estimated)" taken off Real profit; Q2 yes, an estimate ends when the bills are 7 days (DPD) / 14 days (Royal Mail)
+past it, 45 days at most, listed with the reason, a missing week's estimates kept; Q3 yes, Vape Big's Royal Mail parcels estimated from 1 Dec).
+
+**DE1. Nothing about the estimate is stored.** It is ONE pure evaluation, `CW\Profit\DeliveryEstimates::evaluate()`, run inside the page's own
+consistent snapshot (`ProfitDays::snapshot`, REPEATABLE READ: the same moment as the profit_day sums), from the live tables: no list, no job,
+no stored rate, no profit_day column, no change in any bill writer or in the order snapshots. An undo, a replacement, a re-plan, a re-match is
+seen by the very next page, in the same snapshot as the real figures; nothing can be half published (the plan's Codex r1 H1, H4).
+**DE2. The switch** is `delivery.est_mode` (a string, off / preview / on; seeded off): off and preview are the pages of before, figure for
+figure and byte for byte; preview opens Profit > Delivery not billed yet to settings.manage only (and `bin/delivery_estimates.php --show`
+prints what on would show). "0", "1", "true" are refused (Settings::RULES 'in').
+**DE3. Once per page snapshot.** ProfitDays hands out a serial when the outermost snapshot starts (its only change); evaluate() refuses to run
+outside one (LogicException) and its memo is keyed by the connection and that serial, so the Summary's six totals, by day, by shop and Real
+profit share ONE evaluation and a new snapshot never reuses an old one (`DeliveryEstimates::$evaluations` counts them: tests and the kit's gate).
+**DE4. The rates (Part C)**, per carrier ACCOUNT, worked out in the same snapshot: Royal Mail flat products (TPL, TPM, TRN) the day price
+(as PooledPlanner::flat: the first charging bill's charges' net / units, half up) of the newest FULLY charged service day (units >= labels
+priced, a charge) inside `delivery.est_rate_lookback_days` (35): from the scope's rows, else ONE aggregate over the lookback (a bill waiting for
+its report never erases a rate: r2 H3); Special Delivery the average base label price (band / average allocations, never wrong weight) of the
+lookback's fully charged manifests (every live row of the manifest counted), at least `delivery.est_rate_min_parcels` (10) labels; DPD per
+service code AND name of the parcel the average base cost (Revenue above 0) of its parcels on the account's newest live bill holding at least
+the minimum of them (a credit or a parcel of no cost never in a basis). No fallback across services: "no price yet", counted.
+**DE5. Part A: one status per parcel, the first rule that fits** (`statusOf()` and the evaluation): (1) its base charge is on it (a live
+matched DPD line with Revenue above 0, or a later parcel of a consignment with no money; a live Royal Mail label price on it; a Parcel2Go
+PRICE row's allocation on it): real; (2) its tracking number's Parcel2Go price booked to another parcel or a shop: covered; (3) a live DPD line
+not matched / ambiguous with Revenue for its consignment inside the matcher's window: covered (in "charges not on an order"); (4-6) its Royal
+Mail label (an active account serving its shop) priced: on another order or the shop's line covered, a party or before start outside, held:
+estimated (held for a check); (7) the units billed above a day's labels (account x day x product: that money IS in the main shop's line) take
+the parcels with no priced label BY COUNT (parcels by label time then key, each its possible days in order: its label's manifest day, or its
+label day to label day + 3; each unit once): covered; (8) its base charge on a bill now superseded / undone and none live: estimated (its bill
+was replaced or undone), never ended by the bills, read whatever its label day inside the age cap; (9) estimated at its rate; (10) no price
+yet; (11) ended with its reason (DE6). Manual labels with a Royal Mail number are never estimated (counted); returns (orl:), collections,
+surcharges, wrong weight, Parcel2Go and international never. A candidate is a live parcel with a label time of a paid order whose shop an
+ACTIVE account of the carrier serves on the label's UK day (from_day, channel_from). Estimates count on the ORDER's paid day.
+**DE6. The bill chain, the limits, the read scope.** Per account its live bills by period_to from today - (max days + 30): billed through =
+the end of the unbroken start where each bill ends at most `delivery.est_bill_gap_days` (10) after the one before; a later bill after a gap
+does not move it (the gap is said). Ends: DPD when billed through >= label day + `delivery.est_close_days_dpd` (7); Royal Mail with a label in
+the report never priced and no unit for it (its day not waiting) or with no label and the report covering its four possible days, when billed
+through >= label day + `delivery.est_close_days_royal_mail` (14); a report missing for one of those days: never by the bills; any parcel at
+`delivery.est_max_days` (45). The read scope per carrier and shop starts at the earliest of billed through - close days + 1, the first label day
+with a day of its four not covered by a report, the earliest held / waiting Royal Mail allocation less the matcher's window (10 days), never
+before the age cap; the re-opened parcels of rule 8 are read by key. So the scope only leaves out what the rules would end.
+**DE7. The unread account (Q3).** `delivery.est_unread` = carrier:shop:the account whose prices are used:first day
+(royal_mail:vapebig:0706703000:2026-12-01 once the kit sets it): that shop's parcels of that carrier from that day are candidates although its
+own account is off, at the named account's rates, with no bills-past rule and their own age cap `delivery.est_unread_max_days` (120).
+**DE8. Part B: Royal Mail charges still to come for labels already priced.** Per account x service day x flat product, from the rows not
+waiting: (labels priced - units charged) x the first charging bill's price, only when the day has a charge and fewer units than labels; split
+between the holders of its priced labels exactly as PooledPlanner::split() splits a day line (each holder but the main shop its share
+truncated, the main shop the rest; the main shop before its CW start holds nothing estimated); only a SHOP's share counts, on the service day in
+that shop (where the day line and the tail's money land). Credits and the planner's rounding are never part of it (the day line is never read:
+r1 H2). A Special Delivery manifest whose charges were averaged over more labels than units: (labels - units) x its average charged unit, on its
+manifest day, every live row and allocation of the manifest read by label and manifest number whatever their dates (r2 H1). A day is open
+while its account's billed-through is before day + 14 and the day is inside the age cap.
+**DE9. The nightly note** (`bin/delivery_estimates.php --snapshot`, cron 03:50 after the re-match): one evaluate() and the real delivery figures
+per shop, day and carrier in ONE snapshot, written in ONE transaction (`delivery_est_snapshot`, a marker row per night: a second note the same
+night is refused by the key). Pages never read it for a figure; "How close it was" compares, per paid week whose estimate is now under 1% of its
+cost, the first night after the week's expectation (bills + estimate) with what the bills say now.
+**DE10. Where it shows.** ProfitViews::figures() gets delivery_est (0 unless on) and delivery_result less it; Real profit a line "− Delivery
+not billed yet (estimated)" after the carriers' bills (which stay what the bills say), chip "estimated", linked to the drill-down for the same
+effective days and shop, taken off the real profit; Summary, by day / week / month and by shop a column "Not billed yet (est.)" (a day with an
+estimate and no summary row is a row); an order's page says per parcel not billed yet evaluate()'s own status and rate (asked only when the
+cheap test leaves one waiting). ProfitViews and ExpenseViews::realProfit take the mode as an argument (the kit's gate G2).
+**DE11. Health** (Alerts, while on or in preview): a missing bill week per account (from carrier_invoice alone), no note for 26 hours, the last
+note's covered / replaced parcels above `delivery.est_alert_listed` (25), an unread account's parcels older than 90 days.
+**DE12. Profit > Delivery not billed yet** (`/ui/profit/not-billed`, profit.view, GET only, under the Real profit entry): the total beside Real
+profit's line for the same days and shop from the same snapshot, by day and carrier, Part B, the prices and their basis, the bills loaded per
+account (a missing week said), the buckets and the parcels with no estimate or one of their own, "How close it was". No new permission, job or
+role; the one new table is append only (Grants).

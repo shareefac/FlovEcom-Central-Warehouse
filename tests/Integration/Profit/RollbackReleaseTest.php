@@ -30,7 +30,7 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * (CW-1182, docs/decisions.md AI14) went live on top of 86c21af (CW-1180), whose last is 0081. PayPal's fees (CW-1172) go live on top of
      * 19980e0 (CW-1182, live 25 Nov 22:13), whose migrations stop at 0079 and add 0081 and 0082 (BEFORE_ALSO): its own 0080 sorts before them.
      */
-    public const BEFORE_LAST = '0084_gp_fees.sql'; // CW-1160 (docs/decisions.md PGL12): the release before is 43b0183 (CW-1152, live 26 Nov 22:53), its files up to 0084 + 0086
+    public const BEFORE_LAST = '0086_goods_in_without_invoice.sql'; // CW-1197 (docs/decisions.md DE1-): the release before is 9af3cb3 (CW-1160 Parcel2Go, live), its files up to 0086
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -48,10 +48,11 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * its plain rollback source (kit noinv_cw1152) was 15e32fa's code with 0086 added, byte for byte. CW-1160 (Parcel2Go, docs/decisions.md
      * PGL12) goes live on top of 43b0183 (CW-1152, live 26 Nov 22:53), whose migrations stop at 0084 and add 0086 (BEFORE_ALSO); its plain
      * rollback source (kit p2g_cw1160, branch p2gkit-rollback) is 43b0183's code with 0085 added, byte for byte. 0085 sorts before 0086: the
-     * migrator applies what is pending whatever its order (Migrator::pending). */
-    public const ROLLBACK_FILES = ['0085_parcel2go.sql'];
-    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): CW-1152's 0086 for CW-1160. */
-    public const BEFORE_ALSO = ['0086_goods_in_without_invoice.sql'];
+     * migrator applies what is pending whatever its order (Migrator::pending). CW-1197 (the delivery estimate, docs/decisions.md DE1-) goes live on top
+     * of 9af3cb3 (CW-1160, live), whose migrations stop at 0086; its plain rollback source is 9af3cb3's code with 0087 added, byte for byte. */
+    public const ROLLBACK_FILES = ['0087_delivery_estimates.sql'];
+    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for CW-1197. */
+    public const BEFORE_ALSO = [];
 
     private ?string $dir = null;
     private ?string $rollback = null;

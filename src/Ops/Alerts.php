@@ -51,6 +51,11 @@ use CW\Settings;
  *     p2g_failed           its newest run failed (Parcel2Go not read, its key refused)
  *     p2g_gap              a full recent list of only new labels (some may be missing) and no export read since
  *     p2g_waiting          paid labels without a price for longer than delivery.p2g_price_wait_hours
+ *   the delivery estimate, while it is on or in preview (CW-1197, docs/decisions.md DE11; DeliveryEstimates::health):
+ *     est_bill_missing     an account's bills skip a week (a later bill after a gap of more than delivery.est_bill_gap_days): the week is named
+ *     est_note_missing     no nightly note (bin/delivery_estimates.php --snapshot) for 26 hours
+ *     est_listed           the last note's parcels billed not on their order or with their bill replaced or undone above delivery.est_alert_listed
+ *     est_unread_old       an unread account's parcels (Q3) estimated for more than 90 days
  *   "Claude reads uploads", only while it is switched on (CW-1182, docs/decisions.md AI17; DocumentReader::health):
  *     ai_waiting         a document waiting more than 10 minutes to be read (the reader, bin/ai_read.php, is not running or is stuck)
  *     ai_reader_failed   the reader's last run failed (an error, or it never ended), until a run ends well
@@ -120,6 +125,11 @@ final class Alerts
         // paid labels without a price for longer than delivery.p2g_price_wait_hours
         foreach (\CW\Profit\Parcel2Go::health($this->db, Clock::now()) as $p) {
             $out[] = $p;
+        }
+        // The delivery estimate (0087, docs/decisions.md DE11): while it is on or in preview, a missing bill week, no nightly note for 26 hours, too
+        // many parcels billed not on their order or with their bill replaced, an unread account's parcels older than 90 days
+        foreach (\CW\Profit\DeliveryEstimates::health($this->db, Clock::now()) as $p) {
+            $out[] = $p + ['channel' => null, 'channel_id' => null, 'name' => null, 'mode' => null];
         }
         // Claude reads the upload (AI17): a document waiting too long, the reader's last run failed; quiet while reading is switched off
         foreach (\CW\Ai\DocumentReader::health($this->db, Clock::now()) as $p) {

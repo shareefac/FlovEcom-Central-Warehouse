@@ -5,6 +5,8 @@
 // costs and real profit as Profit > Real profit has them (0079, EX15, EX39: from the shop's first day, "not started" before it; marked not
 // complete while any unit counted has no buying price).
 // A shop whose real profit has not started on these days (its first day after them; docs/decisions.md EX39): "not started (from 1 Dec 2026)".
+// CW-1197 (DE10): by shop, the delivery not billed yet (estimated) column, only while the estimate is on
+$estOn = $by === 'shop' && ($rows[0]['f']['est_on'] ?? false) === true;
 $notStarted = static fn (?string $first): string => $first === null ? \CW\Ui\Words::PROFIT['real_not_set'] : \CW\Ui\Words::say('PROFIT', 'real_not_started', \CW\Ui\Html::day($first));
 $byWords = ['shop' => \CW\Ui\Words::PROFIT['by_shop'], 'product' => \CW\Ui\Words::PROFIT['by_product'], 'brand' => \CW\Ui\Words::PROFIT['by_brand'],
     'supplier' => \CW\Ui\Words::PROFIT['by_supplier']];
@@ -47,6 +49,9 @@ foreach ($sortLinks as $sl) {
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery') ?></th>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_cost') ?></th>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_other') ?></th>
+<?php if ($estOn): ?>
+      <th scope="col" class="num"><?= $word('PROFIT', 'est_column') ?></th>
+<?php endif; ?>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_result') ?></th>
 <?php if ($withExpenses): ?>
       <th scope="col" class="num"><?= $word('PROFIT', 'col_expenses') ?></th>
@@ -70,6 +75,9 @@ foreach ($sortLinks as $sl) {
       <td class="num" data-label="<?= $word('PROFIT', 'delivery') ?>"><?= $money($r['f']['delivery'] / 100) ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_cost') ?>"><?= $money($r['f']['delivery_cost'] / 100) ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_other') ?>"><?= $money($r['f']['delivery_other'] / 100) ?></td>
+<?php if ($estOn): ?>
+      <td class="num" data-label="<?= $word('PROFIT', 'est_column') ?>"><?= $money($r['f']['delivery_est'] / 100) ?></td>
+<?php endif; ?>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_result') ?>"><?= $money($r['f']['delivery_result'] / 100) ?></td>
 <?php if ($withExpenses): ?>
 <?php $rp = $real[(int) $r['id']] ?? null; ?>

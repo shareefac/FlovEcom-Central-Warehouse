@@ -1,6 +1,8 @@
 <?php
 // Profit › Profit by day (docs/decisions.md PR25): the days chosen, day by day, week by week (from Monday) or month by month, newest
 // first, each with its margin, and their total. On a phone each row is a card.
+// CW-1197 (DE10): the delivery not billed yet (estimated) column, only while the estimate is on
+$estOn = ($total['est_on'] ?? false) === true;
 $groupWords = ['day' => \CW\Ui\Words::PROFIT['group_day'], 'week' => \CW\Ui\Words::PROFIT['group_week'], 'month' => \CW\Ui\Words::PROFIT['group_month']];
 ?>
 <?= $head(\CW\Ui\Words::MENU['profit_periods'], intro: 'profit_periods', aside: $explain('profit', \CW\Ui\Words::PROFIT['profit'])) ?>
@@ -27,6 +29,9 @@ $groupWords = ['day' => \CW\Ui\Words::PROFIT['group_day'], 'week' => \CW\Ui\Word
       <th scope="col" class="num"><?= $word('PROFIT', 'no_cost_short') ?></th>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_cost') ?></th>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_other') ?></th>
+<?php if ($estOn): ?>
+      <th scope="col" class="num"><?= $word('PROFIT', 'est_column') ?></th>
+<?php endif; ?>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_result') ?></th>
     </tr>
   </thead>
@@ -44,6 +49,9 @@ $groupWords = ['day' => \CW\Ui\Words::PROFIT['group_day'], 'week' => \CW\Ui\Word
       <td class="num" data-label="<?= $word('PROFIT', 'no_cost_short') ?>"><?= $n($r['f']['no_cost']) ?><?php if ($r['f']['pending'] > 0): ?> <span class="muted"><?= $say('PROFIT', 'waiting_count', (string) $r['f']['pending']) ?></span><?php endif; ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_cost') ?>"><?= $money($r['f']['delivery_cost'] / 100) ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_other') ?>"><?= $money($r['f']['delivery_other'] / 100) ?></td>
+<?php if ($estOn): ?>
+      <td class="num" data-label="<?= $word('PROFIT', 'est_column') ?>"><?= $money($r['f']['delivery_est'] / 100) ?></td>
+<?php endif; ?>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_result') ?>"><?= $money($r['f']['delivery_result'] / 100) ?></td>
     </tr>
 <?php endforeach; ?>
@@ -59,6 +67,9 @@ $groupWords = ['day' => \CW\Ui\Words::PROFIT['group_day'], 'week' => \CW\Ui\Word
       <td class="num" data-label="<?= $word('PROFIT', 'no_cost_short') ?>"><?= $n($total['no_cost']) ?><?php if ($total['pending'] > 0): ?> <span class="muted"><?= $say('PROFIT', 'waiting_count', (string) $total['pending']) ?></span><?php endif; ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_cost') ?>"><?= $money($total['delivery_cost'] / 100) ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_other') ?>"><?= $money($total['delivery_other'] / 100) ?></td>
+<?php if ($estOn): ?>
+      <td class="num" data-label="<?= $word('PROFIT', 'est_column') ?>"><?= $money($total['delivery_est'] / 100) ?></td>
+<?php endif; ?>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_result') ?>"><?= $money($total['delivery_result'] / 100) ?></td>
     </tr>
   </tbody>

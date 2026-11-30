@@ -225,7 +225,8 @@ final class Sections
         'profit' => ['tabs' => [
             'profit_summary' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit', 'match' => ['/ui/profit']]]],
             // CW-1150 (0079; docs/decisions.md EX15): the real profit per shop (the drawing ProfitMonth), Finance's.
-            'profit_real' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/real', 'match' => ['/ui/profit/real*']]]],
+            // CW-1197 (0087; DE12): Delivery not billed yet, the Real profit line's drill-down, under the same entry (no menu item of its own)
+            'profit_real' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/real', 'match' => ['/ui/profit/real*', '/ui/profit/not-billed*']]]],
             'profit_periods' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/periods', 'match' => ['/ui/profit/periods*']]]],
             'profit_breakdown' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/by', 'match' => ['/ui/profit/by*']]]],
             'profit_orders' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/orders', 'match' => ['/ui/profit/orders*']]]],

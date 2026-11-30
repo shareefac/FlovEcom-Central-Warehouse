@@ -3,6 +3,8 @@
 // one: orders, goods sold ex VAT, buying cost, profit, margin, delivery charged ex VAT, and the units with no buying price (a link to their
 // list). One row per period; on a phone each row is a card. Delivery in a table of its own (0077, DL23): charged, its cost on the orders, the
 // carriers' charges not on an order, and delivery after its cost.
+// CW-1197 (DE10): the delivery not billed yet (estimated) column, only while the estimate is on
+$estOn = ($rows[0]['f']['est_on'] ?? false) === true;
 ?>
 <?= $head(\CW\Ui\Words::MENU['profit_summary'], intro: 'profit_summary', aside: $explain('profit', \CW\Ui\Words::PROFIT['profit'])) ?>
 <?= $partial('profit_options', ['period' => null, 'periods' => [], 'from' => '', 'to' => '', 'stores' => $stores, 'storeId' => $storeId]) ?>
@@ -81,6 +83,9 @@
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery') ?></th>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_cost') ?></th>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_other') ?></th>
+<?php if ($estOn): ?>
+      <th scope="col" class="num"><?= $word('PROFIT', 'est_column') ?></th>
+<?php endif; ?>
       <th scope="col" class="num"><?= $word('PROFIT', 'delivery_result') ?></th>
     </tr>
   </thead>
@@ -91,6 +96,9 @@
       <td class="num" data-label="<?= $word('PROFIT', 'delivery') ?>"><?= $money($r['f']['delivery'] / 100) ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_cost') ?>"><?= $money($r['f']['delivery_cost'] / 100) ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_other') ?>"><?= $money($r['f']['delivery_other'] / 100) ?></td>
+<?php if ($estOn): ?>
+      <td class="num" data-label="<?= $word('PROFIT', 'est_column') ?>"><?= $money($r['f']['delivery_est'] / 100) ?></td>
+<?php endif; ?>
       <td class="num" data-label="<?= $word('PROFIT', 'delivery_result') ?>"><?= $money($r['f']['delivery_result'] / 100) ?></td>
     </tr>
 <?php endforeach; ?>

@@ -52,6 +52,8 @@ final class DeliveryEstimates
 
     /** @var (\Closure(): \DateTimeImmutable)|null the tests' clock (today), else now */
     public static ?\Closure $testClock = null;
+    /** bin/delivery_estimates.php --time --backlog=N: the close days raised by N in that run only (bills N days late; nothing is written). */
+    public static int $backlogDays = 0;
     /** How many evaluations ran (not memo hits): the tests and the kit's gate assert one per page snapshot (DE3). */
     public static int $evaluations = 0;
     /** @var array<string, array<string, mixed>> "connection:serial" => its evaluation */
@@ -139,7 +141,7 @@ final class DeliveryEstimates
         $started = microtime(true);
         $set = self::settings($db);
         $today = self::today();
-        $close = ['dpd' => (int) $set['delivery.est_close_days_dpd'], 'royal_mail' => (int) $set['delivery.est_close_days_royal_mail']];
+        $close = ['dpd' => (int) $set['delivery.est_close_days_dpd'] + self::$backlogDays, 'royal_mail' => (int) $set['delivery.est_close_days_royal_mail'] + self::$backlogDays];
         $ageCap = self::addDays($today, -(int) $set['delivery.est_max_days']);
         $minParcels = max(1, (int) $set['delivery.est_rate_min_parcels']);
         $lookback = self::addDays($today, -(int) $set['delivery.est_rate_lookback_days']);
