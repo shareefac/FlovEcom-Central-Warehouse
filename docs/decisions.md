@@ -23292,13 +23292,14 @@ snapshot stored or queued (OO2), no selling-mode row / site writer / relay grant
 allocated units per (line, item) = the manifest's holds plus its undecided parcels' rows; per sent parcel CW's still-shipped units whose ship
 row carries the parcel's note = its rows per (line, item), each normal or pre_count, the pre_count ones listed; nothing more on either side;
 `ok` and exit 0 only when every entry matches, else the differences and exit 1), `--totals` (per item: allocated, shipped, pre_count ship rows),
-`--finance` (HY11). The manifest's JSON shape is written in the class docblock (the connector's dry run writes it). A3 (the lead): a PINNED
-cut, the dry run's time (`--pinned-at=<UTC>`, else the manifest's `pinned_at`): an order the manifest does not hold whose FIRST commit in CW
-is after the pin, and a parcel (a ship note) no manifest parcel names whose every still-shipped unit was sent after the pin, are listed under
-`after_pin` with their units and items, never a difference; a manifest order is compared as it stood at the pin (allocated now + its units
-sent after the pin). Anything before the pin that differs stays a difference (e.g. a refund between the dry run and the run; a parcel sent
-before the pin that the manifest missed). `--totals` still counts every unit. CW knows when it first heard an order paid (the commit), not
-the shop's own paid time: an order paid just before the pin but imported after it is listed after the pin.
+`--finance` (HY11). The manifest's JSON shape is written in the class docblock (the connector's dry run writes it). A PINNED cut with the
+SHOP's own events (A3, then the final review #3: CW's own times - a commit's or a ship's, all made by the backfill - prove nothing): the dry
+run's time (`--pinned-at=<UTC>`, else the manifest's `pinned_at`) and the connector's events after it (the manifest's `events`, or
+`--events=<file>`): per order `woo_order_id`, `woo_paid_at` and its `lines` [{line_id, item, units}]; per parcel its ship `note`,
+`woo_order_id`, `label_at` and `rows` [{line_id, item}]. What a post-pin event EXPLAINS - at most the units it names, per line and item, of its
+order - is listed under `after_pin`, not a difference; a manifest order is compared as it stood at the pin (allocated now + its units an
+explained post-pin parcel took off). Everything else stays a difference: an order or parcel the manifest misses with no event, an event at or
+before the pin, units beyond what an event names. `--totals` still counts every unit.
 **HY14. Dispatch, the owner's Q3.** Hayati's paid orders are on the EXISTING Dispatch "paid, not sent" list like the other shops' (the list
 reads every channel's allocated units; nothing was needed but linked units): late after `sales.late_hours`, never released by CW (holds stay
 until packed or cancelled). No separate 7-day list.
@@ -23345,5 +23346,12 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
   fees' and PayPal's shop lists if anyone named it). Its rows stay (orders_only_exception, channel.kind, its reservations): the old code reads
   neither the column nor the table, lists its reservations on Dispatch like a site's, and books nothing for it while it is `off` (the off gate);
   a later go-live starts from the rollback release (the kit's `check` recognises it: the live REVISION is PIN_RB, 0089 recorded).
-- THE BASELINE: the finance fingerprint BEFORE S1 runs on the live release with tools/finance_fingerprint.php (HY11; copied to /tmp, --release
-  = the live release folder, today 04953cc7): the same function and bytes as the new release's hayati_check.php --finance.
+- THE BASELINE (final review #1, #18): the fingerprint is `CW\Ops\FinanceFingerprint` (src/: production ships src/ and bin/, never tools/ or
+  tests/; ReleasePackagingTest assembles the release by the two packaging scripts' own excludes and runs the gate from it). AFTER:
+  `bin/finance_fingerprint.php` and `bin/hayati_check.php --finance` (that class). BEFORE, on the live release folder (today 04953cc7): the kit
+  copies tools/finance_fingerprint.php AND the tip's src/Ops/FinanceFingerprint.php to /tmp and runs the runner with --release = the live
+  folder: it loads exactly that class file (it says its sha256) beside the live release's own classes, so both sides print with the same code.
+  The fingerprint holds every figure the profit pages read: profit_day, profit_item_day and owner_day_fact summed per shop over EVERY numeric
+  column (fee_other, fee_cost, gp_fee, gp_other, delivery_cost ... ), gp_fee_order per shop / account / state, paypal_txn's money columns
+  including alloc_pence per allocation, the PayPal forms, the delivery parties and the Royal Mail allocations; a GBP 10 change in any of them
+  moves it (HayatiCheckTest).

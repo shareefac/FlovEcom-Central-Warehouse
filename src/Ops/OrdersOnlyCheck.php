@@ -26,12 +26,17 @@ use CW\OrdersOnlyCodes;
  *                   move: normal, or pre_count (listed: the count review);
  *                 - nothing more: an allocated unit of an order the manifest does not hold, a ship row of a note no manifest parcel has.
  *               ok only when every entry matches on both sides.
- *               A3 (the lead, 1 Dec 2026): with a PIN (the dry run's time: --pinned-at, else the manifest's `pinned_at`), what happened AFTER it
- *               is no difference but listed under `after_pin` with its units: an order the manifest does not hold whose FIRST commit in CW
- *               (its earliest ref's committed_at, when CW first heard it paid) is after the pin, and a parcel no manifest parcel names whose
- *               every still-shipped unit was sent (its ship's time) after the pin; a manifest order is compared as it stood AT the pin: its
- *               allocated units plus its units sent after the pin. Anything before the pin that differs stays a difference (a refund between
- *               the dry run and the run, a parcel sent before the pin that the manifest missed). --totals covers every unit, pinned or not.
+ *               With a PIN (the dry run's time: --pinned-at, else the manifest's `pinned_at`) and the shop's own EVENTS after it (Codex final
+ *               #3: CW's own times - when a commit or a ship reached CW - prove nothing, the backfill makes them all), what such an event
+ *               EXPLAINS is no difference but listed under `after_pin`: an order the manifest does not hold whose Woo payment (`woo_paid_at`)
+ *               is after the pin explains at most the units its event lines name (per line and item); a ship note no manifest parcel names
+ *               whose label (`label_at`) is after the pin explains at most its event rows (per line and item, of its order). A manifest order
+ *               is compared as it stood at the pin: its allocated units plus its units an explained post-pin parcel took off. Anything an
+ *               event does not explain - an order or a parcel with no event, an event at or before the pin, units beyond what it names -
+ *               stays a difference.
+ *               The events (from the connector's dry run: the manifest's `events`, or --events=<file> with the same shape):
+ *                 {"orders":  [{"woo_order_id": 702, "woo_paid_at": "<UTC ISO>", "lines": [{"line_id": 1, "item": "CW-000123", "units": 1}]}],
+ *                  "parcels": [{"note": "wp:11", "woo_order_id": 700, "label_at": "<UTC ISO>", "rows": [{"line_id": 1, "item": "CW-000123"}]}]}
  *   totals()    per item: CW's allocated units, shipped units and pre_count ship rows of the channel (PLAN 8's daily line).
  *
  * The manifest (JSON, ids and item codes only; written by the connector's dry run):
@@ -87,10 +92,11 @@ final class OrdersOnlyCheck
     /**
      * @param array<string, mixed> $manifest
      * @param ?string $pinnedAt the pin given on the command line (wins over the manifest's `pinned_at`)
+     * @param ?array<string, mixed> $events the shop's events given on the command line (win over the manifest's `events`)
      * @return array{ok: bool, pinned_at: ?string, orders: int, parcels: int, undecided: int, units_held: int, units_shipped: int, differences: list<string>,
      *     pre_count: list<array{parcel: string, unit_id: string, item: string}>, after_pin: array{orders: list<array<string, mixed>>, parcels: list<array<string, mixed>>, units: int}}
      */
-    public function manifest(array $ch, array $manifest, ?string $pinnedAt = null): array
+    public function manifest(array $ch, array $manifest, ?string $pinnedAt = null, ?array $events = null): array
     {
         if (isset($manifest['channel']) && $manifest['channel'] !== $ch['code']) {
             throw new CwException('bad_manifest', 'the manifest is for channel ' . mb_substr((string) json_encode($manifest['channel']), 0, 40), 422);
@@ -107,8 +113,14 @@ final class OrdersOnlyCheck
         $orders = self::list($manifest, 'orders');
         $parcels = self::list($manifest, 'parcels');
         $undecided = self::list($manifest, 'undecided');
+        $events ??= $manifest['events'] ?? [];
+        if (!is_array($events) || ($events !== [] && array_is_list($events))) {
+            throw new CwException('bad_manifest', 'events must be an object {orders, parcels}', 422);
+        }
+        $evOrders = self::list($events, 'orders');
+        $evParcels = self::list($events, 'parcels');
         $codes = [];
-        foreach ([...$orders, ...$parcels, ...$undecided] as $o) {
+        foreach ([...$orders, ...$parcels, ...$undecided, ...$evOrders, ...$evParcels] as $o) {
             foreach (array_merge(self::list($o, 'lines'), self::list($o, 'rows')) as $l) {
                 $codes[self::str($l, 'item')] = true;
             }
@@ -147,42 +159,109 @@ final class OrdersOnlyCheck
             $k = $m[2] . '|' . (string) ($u['code'] ?? '?');
             $have[(int) $m[1]][$k] = ($have[(int) $m[1]][$k] ?? 0) + 1;
         }
-        // A3: with a pin, the units sent AFTER it (their newest ship's time) were still held at the pin: added back to their order
-        $shippedAll = $this->shippedUnits($ch['id']);
-        $afterSent = [];
-        if ($pin !== null) {
-            foreach ($shippedAll as $su) {
-                if ($su['at'] !== null && $su['at'] > $pin && preg_match(self::UNIT_FORM, $su['unit_id'], $m) === 1) {
-                    $k = $m[2] . '|' . $su['code'];
-                    $afterSent[(int) $m[1]][$k] = ($afterSent[(int) $m[1]][$k] ?? 0) + 1;
-                }
+        // Codex final #3: the shop's own events after the pin (never CW's times): per order its paid time and lines, per ship note its label
+        // time and rows; an event at or before the pin explains nothing
+        $time = static function (array $e, string $k): string {
+            try {
+                return Clock::db(Clock::parse($e[$k] ?? null, $k));
+            } catch (CwException) {
+                throw new CwException('bad_manifest', "{$k} must be a UTC time like 2026-12-04T18:30:00Z", 422);
+            }
+        };
+        $paidAfter = [];
+        foreach ($evOrders as $e) {
+            $woo = self::int($e, 'woo_order_id');
+            $at = $time($e, 'woo_paid_at');
+            if ($pin === null || $at <= $pin) {
+                continue;
+            }
+            $paidAfter[$woo] ??= ['at' => $at, 'units' => []];
+            foreach (self::list($e, 'lines') as $l) {
+                $k = self::int($l, 'line_id') . '|' . $item(self::str($l, 'item'));
+                $paidAfter[$woo]['units'][$k] = ($paidAfter[$woo]['units'][$k] ?? 0) + self::int($l, 'units');
             }
         }
-        $firstPaid = [];
-        foreach ($this->db->all("SELECT order_ref, committed_at FROM reservation WHERE channel_id = ? AND status = 'committed'", [$ch['id']]) as $r) {
-            if (preg_match('/^W([0-9]{1,12})\./', (string) $r['order_ref'], $m) === 1 && $r['committed_at'] !== null) {
-                $firstPaid[(int) $m[1]] = min($firstPaid[(int) $m[1]] ?? (string) $r['committed_at'], (string) $r['committed_at']);
+        $labelAfter = [];
+        foreach ($evParcels as $e) {
+            $note = self::str($e, 'note');
+            $woo = self::int($e, 'woo_order_id');
+            $at = $time($e, 'label_at');
+            if ($pin === null || $at <= $pin) {
+                continue;
+            }
+            $labelAfter[$note] ??= ['at' => $at, 'woo' => $woo, 'units' => []];
+            foreach (self::list($e, 'rows') as $r) {
+                $k = self::int($r, 'line_id') . '|' . $item(self::str($r, 'item'));
+                $labelAfter[$note]['units'][$k] = ($labelAfter[$note]['units'][$k] ?? 0) + 1;
+            }
+        }
+        // the still-shipped units by note; a note no manifest parcel names is explained only by its post-pin label event, unit by unit (of its
+        // order, per line and item, at most the rows the event names); what it explains was still held at the pin: added back to its order
+        $shippedAll = $this->shippedUnits($ch['id']);
+        $byNote = [];
+        foreach ($shippedAll as $su) {
+            $byNote[$su['note'] ?? ''][] = $su;
+        }
+        ksort($byNote, SORT_STRING);
+        $manifestNotes = [];
+        foreach ($parcels as $p) {
+            $manifestNotes[array_key_exists('note', $p) ? self::str($p, 'note') : (string) self::int($p, 'parcel_id')] = true;
+        }
+        $addBack = [];
+        $afterParcels = [];
+        foreach ($byNote as $n => $units) {
+            if ($n !== '' && isset($manifestNotes[$n])) {
+                continue;
+            }
+            $ev = $n === '' ? null : ($labelAfter[$n] ?? null);
+            $left = $ev['units'] ?? [];
+            $explained = [];
+            $unexplained = 0;
+            foreach ($units as $u) {
+                $ok = $ev !== null && preg_match(self::UNIT_FORM, $u['unit_id'], $m) === 1 && (int) $m[1] === $ev['woo'];
+                $k = $ok ? $m[2] . '|' . $u['code'] : null;
+                if ($ok && ($left[$k] ?? 0) > 0) {
+                    $left[$k]--;
+                    $explained[] = $u['code'];
+                    $addBack[(int) $m[1]][$k] = ($addBack[(int) $m[1]][$k] ?? 0) + 1;
+                } else {
+                    $unexplained++;
+                }
+            }
+            if ($explained !== []) {
+                $items = array_count_values($explained);
+                ksort($items, SORT_STRING);
+                $afterParcels[] = ['note' => (string) $n, 'label_at' => Clock::iso($ev['at']), 'units' => count($explained), 'items' => $items];
+            }
+            if ($unexplained > 0) {
+                $diff[] = "CW has {$unexplained} units taken off with the note " . ($n === '' ? '(no note)' : $n) . ', which no manifest parcel or label after the pin explains';
             }
         }
         $afterOrders = [];
         foreach ($hold + array_fill_keys(array_keys($have), []) as $woo => $want) {
             $got = $have[$woo] ?? [];
             if (!isset($hold[$woo])) {
-                if ($pin !== null && isset($firstPaid[$woo]) && $firstPaid[$woo] > $pin) {
-                    $items = [];
-                    foreach ($got as $k => $n) {
-                        $code = explode('|', (string) $k, 2)[1];
-                        $items[$code] = ($items[$code] ?? 0) + $n;
+                // not in the manifest: only what its post-pin payment event names is explained; the rest is a difference
+                $ev = $paidAfter[$woo] ?? null;
+                $items = [];
+                foreach ($got as $k => $n) {
+                    $ok = min($n, $ev['units'][$k] ?? 0);
+                    [$line, $code] = explode('|', (string) $k, 2);
+                    if ($ok > 0) {
+                        $items[$code] = ($items[$code] ?? 0) + $ok;
                     }
-                    ksort($items, SORT_STRING);
-                    $afterOrders[] = ['woo_order_id' => (int) $woo, 'first_paid' => Clock::iso($firstPaid[$woo]), 'units' => array_sum($got), 'items' => $items];
-                    continue;
+                    if ($n > $ok) {
+                        $diff[] = "order {$woo} line {$line} item {$code}: CW holds " . ($n - $ok) . ' units the manifest does not hold and no payment after the pin explains';
+                    }
                 }
-                $diff[] = "order {$woo}: CW holds " . array_sum($got) . ' units, the manifest holds none';
+                if ($items !== []) {
+                    ksort($items, SORT_STRING);
+                    $afterOrders[] = ['woo_order_id' => (int) $woo, 'woo_paid_at' => Clock::iso($ev['at']), 'units' => array_sum($items), 'items' => $items];
+                }
                 continue;
             }
-            foreach ($afterSent[$woo] ?? [] as $k => $n) {
-                $got[$k] = ($got[$k] ?? 0) + $n; // held at the pin, sent after it
+            foreach ($addBack[$woo] ?? [] as $k => $n) {
+                $got[$k] = ($got[$k] ?? 0) + $n; // held at the pin, taken off by an explained parcel after it
             }
             foreach ($want + $got as $k => $_) {
                 if (($want[$k] ?? 0) !== ($got[$k] ?? 0)) {
@@ -228,29 +307,6 @@ final class OrdersOnlyCheck
                 }
             }
         }
-        // the still-shipped units of a note no manifest parcel has: after the pin when every one was sent after it, else a difference
-        $byNote = [];
-        foreach ($shippedAll as $su) {
-            $byNote[$su['note'] ?? ''][] = $su;
-        }
-        ksort($byNote, SORT_STRING);
-        $afterParcels = [];
-        foreach ($byNote as $n => $units) {
-            if ($n !== '' && isset($notes[$n])) {
-                continue;
-            }
-            $late = $pin !== null && $n !== '' && array_filter($units, static fn (array $u): bool => $u['at'] === null || $u['at'] <= $pin) === [];
-            if ($late) {
-                $items = [];
-                foreach ($units as $u) {
-                    $items[$u['code']] = ($items[$u['code']] ?? 0) + 1;
-                }
-                ksort($items, SORT_STRING);
-                $afterParcels[] = ['note' => (string) $n, 'sent' => Clock::iso(min(array_column($units, 'at'))), 'units' => count($units), 'items' => $items];
-                continue;
-            }
-            $diff[] = 'CW has units taken off with the note ' . ($n === '' ? '(no note)' : $n) . ', which no manifest parcel has';
-        }
         return ['ok' => $diff === [], 'pinned_at' => $pin === null ? null : Clock::iso($pin), 'orders' => count($orders), 'parcels' => count($parcels),
             'undecided' => count($undecided), 'units_held' => $held, 'units_shipped' => $shipped, 'differences' => array_slice($diff, 0, self::MAX_DIFFERENCES),
             'pre_count' => $pre, 'after_pin' => ['orders' => $afterOrders, 'parcels' => $afterParcels,
@@ -288,14 +344,7 @@ final class OrdersOnlyCheck
      */
     public function finance(string $from, string $to): array
     {
-        self::financeTool();
-        return cw_finance_fingerprint($this->db, $from, $to);
-    }
-
-    /** R1 (Codex #12): ONE source: tools/finance_fingerprint.php holds the fingerprint, standalone, for the baseline on the live release. */
-    public static function financeTool(): void
-    {
-        require_once dirname(__DIR__, 2) . '/tools/finance_fingerprint.php';
+        return FinanceFingerprint::of($this->db, $from, $to); // Codex final #1: the class the release ships (src/), one source
     }
 
     /**
