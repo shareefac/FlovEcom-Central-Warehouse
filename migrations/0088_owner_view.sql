@@ -70,3 +70,40 @@ INSERT INTO config_change (subject_type, subject_key, version, action, state, ac
 ALTER TABLE staff_role MODIFY COLUMN role ENUM('viewer','mapper','mapping_lead','warehouse','manager','admin','buyer','purchasing_manager',
     'goods_in','purchasing_desk','stock_controller','reviewer','accountant','auditor','people_manager','finance','delivery_bills','expenses','owner_view') NOT NULL,
   ALGORITHM = COPY, LOCK = SHARED;
+
+-- The Dashboard's order cards per shop and UK day (docs/decisions.md OV17; the lead, 1 Dec 2026, after the year-size benchmark): a sibling of
+-- profit_day, kept with it (Profit\OwnerDayFacts: OrderSnapshots under the same day guards, ProfitDays::rebuild in the same transaction). Empty
+-- until the go-live's backfill (bin/rebuild_profit_days.php --owner-facts --apply) marks it whole (profit_job 'owner_day_fact'); the page shows
+-- the cards only then. Two new tables, nothing else read or changed.
+CREATE TABLE IF NOT EXISTS owner_day_fact (
+  channel_id          SMALLINT UNSIGNED NOT NULL,
+  day                 DATE     NOT NULL COMMENT 'UK day: the paid day of the orders counted, and the LABEL day of the follow-up parcels',
+  paid                INT      NOT NULL DEFAULT 0 COMMENT 'paid orders that are not re-sends',
+  counted             INT      NOT NULL DEFAULT 0 COMMENT 'of them with units left (the Orders tile)',
+  nothing_left        INT      NOT NULL DEFAULT 0,
+  refunded            INT      NOT NULL DEFAULT 0,
+  goods_refund_inc    BIGINT   NOT NULL DEFAULT 0,
+  delivery_refund_inc BIGINT   NOT NULL DEFAULT 0,
+  discount_inc        BIGINT   NOT NULL DEFAULT 0,
+  goods_inc           BIGINT   NOT NULL DEFAULT 0,
+  resends             INT      NOT NULL DEFAULT 0,
+  resent_orders       INT      NOT NULL DEFAULT 0,
+  resend_cost         BIGINT   NOT NULL DEFAULT 0,
+  at_loss             INT      NOT NULL DEFAULT 0,
+  with_discount       INT      NOT NULL DEFAULT 0,
+  part_orders         INT      NOT NULL DEFAULT 0 COMMENT 'with a part parcel',
+  multi_orders        INT      NOT NULL DEFAULT 0 COMMENT 'in two or more live parcels',
+  follow_parcels      INT      NOT NULL DEFAULT 0 COMMENT 'live parcels LABELLED this UK day after their order''s first labelled parcel',
+  PRIMARY KEY (day, channel_id),
+  KEY ix_owner_day_fact_channel (channel_id, day)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='per store and UK day: the Profit Dashboard''s order cards (0088, OV17; kept with profit_day)';
+
+CREATE TABLE IF NOT EXISTS owner_day_way (
+  channel_id  SMALLINT UNSIGNED NOT NULL,
+  day         DATE        NOT NULL,
+  gateway     VARCHAR(32) NOT NULL,
+  orders      INT         NOT NULL DEFAULT 0 COMMENT 'paid orders not re-sends with units left, by payment way',
+  PRIMARY KEY (day, channel_id, gateway)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='per store, UK day and payment way: the Profit Dashboard''s payment ways (0088, OV17)';

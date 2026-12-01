@@ -47,9 +47,9 @@ $dayReal = $d['withExpenses'] && $d['daysOk'];
 $updating = $d['withExpenses'] && ($d['updating'] ?? false);
 $tod = $d['today'];
 $weekday = (new \DateTimeImmutable($tod['lastDay']))->format('l');
-// the order-based cards: read up to OwnerDashboard::ORDERS_MAX_DAYS (null over it: each says so)
+// the order cards: from the daily facts (OwnerDayFacts, OV17) once they are whole; before that (the go-live's backfill) each says so
 $loss = $d['orders']['all'] ?? null;
-$ordersOver = \CW\Ui\Words::say('DASH', 'orders_over', (string) \CW\Profit\OwnerDashboard::ORDERS_MAX_DAYS);
+$ordersOver = \CW\Ui\Words::DASH['facts_preparing'];
 $lookNoCost = 0;
 $gpEst = false;
 $notStarted = [];

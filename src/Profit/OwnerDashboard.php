@@ -28,12 +28,6 @@ final class OwnerDashboard
     public const MAX_DAYS = 366;
     /** The products' lists are read up to this many days; over it the card links to Profit by product (PLAN 5.6). */
     public const PRODUCT_MAX_DAYS = 93;
-    /**
-     * The order-based cards (payment ways, refunds and discounts, sent in part and follow-ups, discounts per day, the orders sold at a loss) are
-     * read up to this many days, as the products' lists (the lead, 1 Dec 2026, after the year-size benchmark: they read every order of the days);
-     * over it they say "shown for up to 93 days"; the sales and profit figures and charts (the profit days) show the whole range.
-     */
-    public const ORDERS_MAX_DAYS = self::PRODUCT_MAX_DAYS;
     /** A product sold under this many pence a unit is a gift (the tick "leave out gifts"). */
     public const GIFT_PENCE = 5;
     /** The day chart: by day up to this many days, by week up to WEEKS_MAX weeks, else by month. */
@@ -360,11 +354,13 @@ final class OwnerDashboard
                 'last_7' => [$t->modify('-6 days')->format('Y-m-d'), $today], 'this_month' => [$t->format('Y-m-01'), $today]] as $k => [$a, $b]) {
                 $glance[] = ['key' => $k, 'from' => $a, 'to' => $b, 'sales' => $sum($a, $b)['goods'], 'real' => $this->withExpenses ? $realOn($a, $b) : null];
             }
-            $orderDays = RegularCostMath::days($from, $to) <= self::ORDERS_MAX_DAYS;
-            $orders = $orderDays ? $this->orderFacts($from, $to, $ids) : null;
+            // the order cards from the daily facts (OwnerDayFacts, OV17: one row per shop and day, whatever the days), once they are whole
+            $facts = OwnerDayFacts::ready($this->db) !== null ? OwnerDayFacts::read($this->db, $from, $to, $ids) : null;
             return $out + [
                 'glance' => $glance, 'products' => RegularCostMath::days($from, $to) <= self::PRODUCT_MAX_DAYS ? [$by => $sv->topAndBottom($from, $to, $shop, $by)] : null,
-                'today' => $this->todaySoFar($today, $nowUtc, $ids), 'orders' => $orders, 'partial' => $orders === null ? null : $this->partial($from, $to, $ids, $orders['resent']),
+                'today' => $this->todaySoFar($today, $nowUtc, $ids),
+                'orders' => $facts === null ? null : ['ways' => $facts['ways'], 'all' => $facts['all'], 'discounts' => $facts['discounts'], 'resent' => $facts['resent']],
+                'partial' => $facts['partial'] ?? null,
                 'bills' => $this->seesBills ? $this->billsTo() : [],
             ];
         });
@@ -468,104 +464,6 @@ final class OwnerDashboard
             $side[$k]['orders']++;
         }
         return $side + ['cut' => $now->format('H:i'), 'hour' => (int) $now->format('G'), 'lastDay' => $last];
-    }
-
-    /**
-     * The orders' facts of the days (PLAN 4.3 W8-W10), in ONE read (CW-1198, #5): by payment way (the order definition of the Orders tile: units
-     * left), all paid orders that are not re-sends (refunds, discounts, re-sends, the ones with nothing left), the orders sold at a loss, the
-     * discounts per day and the re-sent orders per day.
-     *
-     * @param list<int> $ids
-     * @return array{ways: array<string, int>, all: array<string, int>, discounts: array<string, array{inc: int, orders: int}>, resent: array<string, int>}
-     */
-    private function orderFacts(string $from, string $to, array $ids): array
-    {
-        $in = implode(', ', array_fill(0, count($ids), '?'));
-        $keys = ['paid', 'nothing_left', 'refunded', 'goods_refund_inc', 'delivery_refund_inc', 'discount_inc', 'goods_inc', 'resends', 'resent_orders', 'resend_cost', 'at_loss'];
-        $all = array_fill_keys($keys, 0);
-        $ways = [];
-        $discounts = [];
-        $resent = [];
-        foreach ($this->db->all('SELECT day, gateway, COUNT(*) AS paid, SUM(units > 0) AS counted, SUM(units = 0) AS nothing_left, '
-            . 'SUM(line_refund_inc + order_refund_inc + delivery_refund_inc > 0) AS refunded, SUM(line_refund_inc + order_refund_inc) AS goods_refund_inc, '
-            . 'SUM(delivery_refund_inc) AS delivery_refund_inc, SUM(discount_inc) AS discount_inc, SUM(goods_inc) AS goods_inc, SUM(resends) AS resends, '
-            . 'SUM(resends > 0) AS resent_orders, SUM(resend_cost) AS resend_cost, SUM(units > 0 AND margin_bp < 0) AS at_loss, SUM(discount_inc > 0) AS with_d '
-            // the days' index (ix_sale_order_day): never the channel's whole primary key (the year-size benchmark: the optimiser took it)
-            . "FROM sale_order FORCE INDEX (ix_sale_order_day) WHERE day BETWEEN ? AND ? AND paid_at IS NOT NULL AND parent_ref IS NULL AND channel_id IN ({$in}) "
-            . 'GROUP BY day, gateway', [$from, $to, ...$ids]) as $r) {
-            foreach ($keys as $k) {
-                $all[$k] += (int) $r[$k];
-            }
-            $g = (string) $r['gateway'];
-            if ((int) $r['counted'] > 0) {
-                $ways[$g] = ($ways[$g] ?? 0) + (int) $r['counted'];
-            }
-            $d = (string) $r['day'];
-            $discounts[$d] = ['inc' => ($discounts[$d]['inc'] ?? 0) + (int) $r['discount_inc'], 'orders' => ($discounts[$d]['orders'] ?? 0) + (int) $r['with_d']];
-            if ((int) $r['resent_orders'] > 0) {
-                $resent[$d] = ($resent[$d] ?? 0) + (int) $r['resent_orders'];
-            }
-        }
-        // the most used way first, then by name (as before: ORDER BY n DESC, gateway)
-        uksort($ways, static fn (string $a, string $b): int => [$ways[$b], $a] <=> [$ways[$a], $b]);
-        ksort($discounts);
-        return ['ways' => $ways, 'all' => $all, 'discounts' => $discounts, 'resent' => $resent];
-    }
-
-    /**
-     * Sent in part and follow-ups per day (the owner's addition, PLAN 13): orders with a part parcel (sale_parcel.is_partial) and orders with two
-     * or more parcels, on the order's paid day; follow-up parcels on their UK label day: every live labelled parcel of an order after its FIRST
-     * live labelled parcel, the first found over the order's whole history (the Codex review of stage B, #10: an order paid before the days
-     * still has its follow-ups in them); re-sent orders on the paid day ($resent: orderFacts()).
-     *
-     * @param list<int> $ids
-     * @param array<string, int> $resent day => re-sent orders
-     * @return array{days: array<string, array{part: int, multi: int, follow: int, resent: int}>, total: array{part: int, multi: int, follow: int, resent: int}}
-     */
-    private function partial(string $from, string $to, array $ids, array $resent): array
-    {
-        $in = implode(', ', array_fill(0, count($ids), '?'));
-        $days = [];
-        $blank = ['part' => 0, 'multi' => 0, 'follow' => 0, 'resent' => 0];
-        $uk = new \DateTimeZone('Europe/London');
-        $lo = (new \DateTimeImmutable($from . ' 00:00:00', $uk))->modify('-1 day')->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-        $hi = (new \DateTimeImmutable($to . ' 23:59:59', $uk))->modify('+1 day')->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-        // the orders paid on the days (by ix_sale_order_day) with their live parcels: those with a part parcel, those with two or more; per paid
-        // day (the year-size benchmark of e05ecc6: ONE statement over a union of orders and parcels took 5.5 s for a month, the join of every
-        // parcel of the whole table; these two each read their own index range)
-        foreach ($this->db->all('SELECT day, COALESCE(SUM(n >= 2), 0) AS multi, COALESCE(SUM(part = 1), 0) AS part FROM (SELECT o.day AS day, COUNT(*) AS n, '
-            . 'MAX(p.is_partial) AS part FROM sale_order o FORCE INDEX (ix_sale_order_day) JOIN sale_parcel p ON p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL '
-            . "WHERE o.day BETWEEN ? AND ? AND o.parent_ref IS NULL AND o.channel_id IN ({$in}) GROUP BY o.channel_id, o.order_ref, o.day "
-            . 'HAVING COUNT(*) >= 2 OR MAX(p.is_partial) = 1) x GROUP BY day', [$from, $to, ...$ids]) as $r) {
-            $d = (string) $r['day'];
-            $days[$d] = ['part' => (int) $r['part'], 'multi' => (int) $r['multi']] + $blank;
-        }
-        // the follow-ups: the live parcels labelled around the days (by ix_sale_parcel_label) of orders that are not re-sends, each with an EARLIER
-        // live labelled parcel of its order (label time, then its key: the order's first labelled parcel, over its whole history, is never one)
-        // counted per UTC hour in the database (a UK day is whole UTC hours, both clock changes too), the hours put on their UK day here
-        foreach ($this->db->all("SELECT DATE_FORMAT(p.label_at, '%Y-%m-%d %H:00:00') AS h, COUNT(*) AS n FROM sale_parcel p FORCE INDEX (ix_sale_parcel_label) "
-            . 'JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref AND o.parent_ref IS NULL '
-            . "WHERE p.label_at BETWEEN ? AND ? AND p.removed_at IS NULL AND p.channel_id IN ({$in}) AND EXISTS (SELECT 1 FROM sale_parcel q "
-            . 'WHERE q.channel_id = p.channel_id AND q.order_ref = p.order_ref AND q.removed_at IS NULL AND q.label_at IS NOT NULL '
-            . 'AND (q.label_at < p.label_at OR (q.label_at = p.label_at AND q.parcel_ref < p.parcel_ref))) GROUP BY h', [$lo, $hi, ...$ids]) as $r) {
-            $ld = (new \DateTimeImmutable((string) $r['h'], new \DateTimeZone('UTC')))->setTimezone($uk)->format('Y-m-d');
-            if ($ld >= $from && $ld <= $to) {
-                $days[$ld] ??= $blank;
-                $days[$ld]['follow'] += (int) $r['n'];
-            }
-        }
-        foreach ($resent as $d => $n) {
-            $days[$d] ??= $blank;
-            $days[$d]['resent'] = $n;
-        }
-        ksort($days);
-        $total = $blank;
-        foreach ($days as $d) {
-            foreach ($blank as $k => $_) {
-                $total[$k] += $d[$k];
-            }
-        }
-        return ['days' => $days, 'total' => $total];
     }
 
     /** The newest day each carrier's live bills reach (PLAN 4.3 W7): carrier => day. @return array<string, string> */

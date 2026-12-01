@@ -741,15 +741,29 @@ final class OrderSnapshots
         $override = array_change_key_case($override, CASE_LOWER);
         // The day guards first (ProfitDays::guard: before any row of the order, the lock order a rebuild keeps too): the day the order counted
         // on (only this order's writer, holding its guard, changes it) and the day it counts on now.
-        $cur = $db->one('SELECT day, gateway FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+        $cur = $db->one('SELECT day, gateway, parent_ref FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
         $oldDay = $cur['day'] ?? null;
         $newDay = $body['paid_at'] === null ? null : ReportRefresh::ukDay((string) $body['paid_at']);
+        // CW-1198 (0088, docs/decisions.md OV17): the Dashboard's daily facts move on the label days of the order's parcels (before and now: its
+        // follow-ups) and on the paid day of the first order of its chain (its re-send figures): those days' guards too, in the same day order,
+        // so a rebuild of one of them never misses this write
+        $factDays = OwnerDayFacts::labelDays([...$db->all('SELECT label_at FROM sale_parcel WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]),
+            ...array_map(static fn (array $p): array => ['label_at' => $p['label_at'] ?? null], $body['parcels'])]);
+        foreach ([$cur['parent_ref'] ?? null, $body['parent_ref']] as $p) {
+            if ($p !== null) {
+                $rootDay = $db->value('SELECT day FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, self::rootOf($db, $channelId, (string) $p)]);
+                if ($rootDay !== null) {
+                    $factDays[] = (string) $rootDay;
+                }
+            }
+        }
         // A card order (before or now): Global Payments' first days held before its day guards (0084; the check of 513fa3d, M4), so a snapshot that
         // waits for one being saved holds no guard of its day meanwhile (the other orders of the day go on); the card fee reads them under it.
         if (($body['gateway'] ?? null) === GpFees::GATEWAY || ($cur['gateway'] ?? null) === GpFees::GATEWAY) {
             GpFees::holdFirstDays($db);
         }
-        ProfitDays::guard($db, $channelId, array_values(array_filter([$oldDay === null ? null : (string) $oldDay, $newDay], static fn (?string $d): bool => $d !== null)));
+        ProfitDays::guard($db, $channelId, array_values(array_filter([$oldDay === null ? null : (string) $oldDay, $newDay, ...$factDays],
+            static fn (?string $d): bool => $d !== null)));
         $old = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
         if ($old !== null) {
             // The order's own ref as stored (the key compares without case): a snapshot sent as ord1 of ORD1 writes its new lines under ORD1, so
@@ -953,7 +967,11 @@ final class OrderSnapshots
                 throw new CwException('bad_snapshot', "line {$other} belongs to another order", 400, ['field' => "lines[{$i}].line_id"]);
             }
         }
+        // CW-1198 (OV17): the order's parcels as stored before and after (its daily facts: part, two or more, follow-ups by label day)
+        $parcelCols = 'SELECT parcel_ref, label_at, is_partial, removed_at FROM sale_parcel WHERE channel_id = ? AND order_ref = ?';
+        $oldParcels = $db->all($parcelCols, [$channelId, $ref]);
         $this->parcels($db, $channelId, $ref, $body['parcels'], $now);
+        $newParcels = $db->all($parcelCols, [$channelId, $ref]);
         // The re-send figures of the first order(s) of the chain(s) this one is (or was) in: its parent followed up to the order that is none's
         // re-send (PR143).
         $parents = [];
@@ -979,6 +997,8 @@ final class OrderSnapshots
         [$gpOld, $gpNew] = ($this->gp ??= new GpFees($this->db, $this->clock))->onSnapshot($db, $channelId, $ref, $old, $order, $now);
         ProfitDays::change($db, $channelId, ProfitDays::orderShare($old, $oldLines, $delivery, $fee, $gpOld),
             ProfitDays::orderShare($order, $newLines, $delivery, $fee, $gpNew));
+        // CW-1198 (OV17): the Dashboard's daily facts the same way: what the order and its parcels count now less before
+        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $oldParcels), OwnerDayFacts::ofOrder($order, $newParcels));
         // Its PayPal chargebacks (0080, docs/decisions.md PPF54, PPF59): whether each counts rests on this order's refunds and payment, so when it
         // has any the order is queued in THIS transaction (paypal_order_due: durable with the snapshot; no PayPal row written or locked, so this
         // snapshot never waits for one a PayPal read holds while it holds the order's guard and its days) and they are decided again right after
@@ -1175,7 +1195,7 @@ final class OrderSnapshots
     /** The re-sends of $parent's chain (paid, stored) and their cost on its row, and its margin with them; a replacement holds none (PR143). */
     public static function refreshParent(Db $db, int $channelId, string $parent): void
     {
-        $p = $db->one('SELECT sale_ex, cost, units_no_cost, margin_bp, parent_ref FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $parent]);
+        $p = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $parent]);
         if ($p === null || $p['parent_ref'] !== null) {
             return;
         }
@@ -1186,9 +1206,13 @@ final class OrderSnapshots
             . 'AND units > 0 AND restocked = 0',
             [$channelId, $parent]);
         $complete = (int) $p['units_no_cost'] === 0 && $ownOpen === 0 && (int) $rs['nc'] === 0 && (int) $rs['open'] === 0;
+        $margin = $complete ? ProfitMath::marginBp((int) $p['sale_ex'] - (int) $p['cost'] - (int) $rs['c'], (int) $p['sale_ex']) : null;
         $db->exec('UPDATE sale_order SET resends = ?, resend_cost = ?, margin_bp = ? WHERE channel_id = ? AND order_ref = ?',
-            [(int) $rs['n'], (int) $rs['c'], $complete ? ProfitMath::marginBp((int) $p['sale_ex'] - (int) $p['cost'] - (int) $rs['c'], (int) $p['sale_ex']) : null,
-                $channelId, $parent]);
+            [(int) $rs['n'], (int) $rs['c'], $margin, $channelId, $parent]);
+        // CW-1198 (OV17): its paid day's facts (re-sends, their cost, sold at a loss) moved with it; its parcels did not move (none counted here),
+        // under its paid day's guard (apply() took it)
+        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($p, []),
+            OwnerDayFacts::ofOrder(['resends' => (int) $rs['n'], 'resend_cost' => (int) $rs['c'], 'margin_bp' => $margin] + $p, []));
     }
 
     /**

@@ -65,7 +65,6 @@ final class OwnerDayFactsTest extends StockTestCase
         $site = $this->site('vapeandgo', 'live');
         $ch = (int) $site->channelId;
         $a = $this->item('legacy');
-        self::price($a, 30000);
         $this->listing($site, '9300009', $a);
         $s = new OrderSnapshots(self::$db);
         $p1 = self::parcel('odl:1', '2026-11-02T10:00:00Z');

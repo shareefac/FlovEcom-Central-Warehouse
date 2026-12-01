@@ -179,6 +179,8 @@ final class ProfitDays
                 $db->exec('INSERT INTO profit_day (channel_id, day, ' . implode(', ', self::DAY_FIELDS) . ') VALUES (?, ?, '
                     . implode(', ', array_fill(0, count(self::DAY_FIELDS), '?')) . ')', [$channelId, $day, ...array_values($f)]);
             }
+            // CW-1198 (0088, docs/decisions.md OV17): the Dashboard's daily facts of the store's day, worked out again in the same transaction
+            OwnerDayFacts::rebuild($db, $channelId, $day);
             return $f;
         });
     }

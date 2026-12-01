@@ -229,6 +229,8 @@ final class Invariants
         array_push($v, ...Profit\GpInvariants::check($db));
         // CW-1198 (0088, docs/decisions.md OV3, OV8): the business owner's job is held alone, and a person's shop shown first is a shop.
         array_push($v, ...self::ownerView($db));
+        // CW-1198 (0088, docs/decisions.md OV17): once whole, the Dashboard's daily facts of every shop's last days are what its orders and parcels say.
+        array_push($v, ...Profit\OwnerDayFacts::invariants($db, Reports\ReportRefresh::ukDay(Clock::db(Clock::now()))));
         return $v;
     }
 
