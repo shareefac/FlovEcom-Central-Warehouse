@@ -117,11 +117,11 @@ final class ProfitController
                 'mark' => $st['key'] === 'delivery_est' || ($st['key'] === 'gp' && $gpEst) ? Words::DASH['estimated'] : null,
                 // and the card fees' row shows it as a chip, as the Payment fees card does (the owner, 1 Dec 2026); the delivery's row says it in
                 // its own words ("Delivery not billed yet (estimated)")
-                'chips' => $st['key'] === 'gp' && $gpEst ? [Words::DASH['estimated']] : []], $d['wf']['steps']);
-            // the Real profit row: exactly the Real profit tile's chips (one list, realMarks), so the two never disagree
+                'chips' => $st['key'] === 'gp' && $gpEst ? [['text' => Words::DASH['estimated'], 'tip' => Words::DASH['gp_tip']]] : []], $d['wf']['steps']);
+            // the Real profit row: exactly the Real profit tile's chips, their tips too (one list, realMarks), so the two never disagree
             $realWords = array_column($marks['chips'], 'text');
             $wfChart = \CW\Ui\Charts::waterfall($steps, ['label' => Words::DASH['wf_real'], 'amount' => (int) $d['wf']['real'], 'href' => $links['real'],
-                'mark' => $realWords === [] ? null : implode(', ', $realWords), 'chips' => $realWords]);
+                'mark' => $realWords === [] ? null : implode(', ', $realWords), 'chips' => $marks['chips']]);
         }
         $hours = [];
         foreach ($d['today']['today']['hours'] as $h => $n) {

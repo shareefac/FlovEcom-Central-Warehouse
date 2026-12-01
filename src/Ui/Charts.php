@@ -5,18 +5,21 @@ declare(strict_types=1);
 namespace CW\Ui;
 
 /**
- * The Dashboard's charts (CW-1198; PLAN 5.2; docs/decisions.md OV13): drawn on the server as inline <svg> text (CSP: nothing from another site,
- * no inline style, no script needed to see them). Pure: numbers in, markup out. Geometry in attributes, colours by CSS classes of app.css; every
- * mark carries a <title> (what a screen reader and a long press say) and its figures in data-tip (app.js's tooltip: one line per "|"), and sits
- * inside an <a> to the page behind it when it has one. Amounts are pence; labels whole pounds.
+ * The Dashboard's charts (CW-1198; PLAN 5.2; docs/decisions.md OV13): drawn on the server (CSP: nothing from another site, no inline style, no
+ * script needed to see them). Pure: numbers in, markup out. The MARKS are inline <svg> (geometry in attributes, colours by CSS classes of
+ * app.css); every WORD (amounts, days, hours, a waterfall row's name, chips and amount) is HTML around the picture, so it keeps the page's text
+ * size at any width (LOOK2, the lead, 1 Dec 2026: inside a picture scaled to a 375 px phone the words were ~5-7 px). Every mark carries a <title>
+ * and its figures in data-tip (app.js's tooltip: one line per "|"); a bar chart's bars sit inside an <a> to the page behind them when they have
+ * one, a waterfall row's name is that link. Amounts are pence; labels whole pounds.
  */
 final class Charts
 {
+    /** A bar chart's picture: its marks only, from its top (the highest amount) to its foot (the lowest), edge to edge. */
     private const W = 720;
     private const H = 240;
-    private const PAD_L = 64;
-    private const PAD_B = 28;
-    private const PAD_T = 12;
+    /** A waterfall bar's picture (stretched to its column: one scale for every row). */
+    private const WF_W = 1000;
+    private const WF_H = 20;
 
     /** Whole pounds with the sign: "£1,234" / "-£56". */
     public static function pounds(int $pence): string
@@ -49,7 +52,10 @@ final class Charts
     /**
      * Bars (one series) with up to two lines over them (PLAN 4.3 W3, W2): $points list of ['bar' => int, 'line' => ?int, 'faint' => ?int, 'label'
      * => string (x), 'tip' => list<string>, 'href' => ?string, 'part' => bool]. Negative values draw below the zero line. $kind names the chart
-     * (its class) and $legend the series' words [bar, line, faint].
+     * (its class) and $legend the series' words [bar, line, faint]. The markup (LOOK2): <div class="chart-box {kind}-box"> holding the amounts up
+     * the side (.chart-y, lowest first, one per grid line: app.css spreads them evenly over the picture's height, each centred on its line), the
+     * picture (<svg class="{kind} chart">: grid lines, bars, lines; no word) and one slot under each bar (.chart-x) holding its day or hour when
+     * it is one shown (every bar up to 12, else the first, the last and every n/6th: as before).
      *
      * @param list<array<string, mixed>> $points
      * @param array{0: string, 1: ?string, 2: ?string} $legend
@@ -57,8 +63,8 @@ final class Charts
     public static function bars(array $points, array $legend, string $kind, bool $money = true): Svg
     {
         $n = count($points);
-        $w = self::W - self::PAD_L - 8;
-        $h = self::H - self::PAD_B - self::PAD_T;
+        $w = self::W;
+        $h = self::H;
         $vals = [0];
         foreach ($points as $p) {
             foreach (['bar', 'line', 'faint'] as $k) {
@@ -73,20 +79,22 @@ final class Charts
         $top = (int) (ceil(max($hi, 1) / $step) * $step);
         $bottom = $lo < 0 ? (int) (floor($lo / $step) * $step) : 0;
         $range = max(1, $top - $bottom);
-        $y = static fn (int $v): float => round(self::PAD_T + ($top - $v) * $h / $range, 1);
+        $y = static fn (int $v): float => round(($top - $v) * $h / $range, 1);
         $fmt = static fn (int $v): string => $money ? self::pounds($v) : number_format($v);
         $out = '<svg class="' . self::e($kind) . ' chart" viewBox="0 0 ' . self::W . ' ' . self::H . '" role="img" aria-label="' . self::e($legend[0]) . '" preserveAspectRatio="none">';
+        $side = '';
         for ($v = $bottom; $v <= $top; $v += $step) {
-            $out .= '<line class="grid' . ($v === 0 ? ' zero' : '') . '" x1="' . self::PAD_L . '" x2="' . self::W . '" y1="' . $y($v) . '" y2="' . $y($v) . '"/>'
-                . '<text class="tick" x="' . (self::PAD_L - 6) . '" y="' . ($y($v) + 4) . '" text-anchor="end">' . self::e($fmt($v)) . '</text>';
+            $out .= '<line class="grid' . ($v === 0 ? ' zero' : '') . '" x1="0" x2="' . self::W . '" y1="' . $y($v) . '" y2="' . $y($v) . '"/>';
+            $side .= '<span>' . self::e($fmt($v)) . '</span>';
         }
         $slot = $n > 0 ? $w / $n : $w;
         $bw = max(1.0, round($slot * 0.7, 1));
         $line = [];
         $faint = [];
+        $under = '';
         foreach ($points as $i => $p) {
-            $x = round(self::PAD_L + $i * $slot + ($slot - $bw) / 2, 1);
-            $cx = round(self::PAD_L + $i * $slot + $slot / 2, 1);
+            $x = round($i * $slot + ($slot - $bw) / 2, 1);
+            $cx = round($i * $slot + $slot / 2, 1);
             $v = (int) $p['bar'];
             $y0 = $y(0);
             $y1 = $y($v);
@@ -100,9 +108,8 @@ final class Charts
             if (isset($p['faint']) && $p['faint'] !== null) {
                 $faint[] = $cx . ',' . $y((int) $p['faint']);
             }
-            if ($n <= 12 || $i === 0 || $i === $n - 1 || $i % (int) ceil($n / 6) === 0) {
-                $out .= '<text class="xlab" x="' . $cx . '" y="' . (self::H - 8) . '" text-anchor="middle">' . self::e((string) ($p['label'] ?? '')) . '</text>';
-            }
+            $shown = $n <= 12 || $i === 0 || $i === $n - 1 || $i % (int) ceil($n / 6) === 0;
+            $under .= '<span>' . ($shown ? self::e((string) ($p['label'] ?? '')) : '') . '</span>';
         }
         if ($faint !== [] && $legend[2] !== null) {
             $out .= '<polyline class="line faint" data-series="faint" points="' . implode(' ', $faint) . '"/>';
@@ -114,31 +121,26 @@ final class Charts
                 $out .= '<circle class="dot" data-series="line" cx="' . $px . '" cy="' . $py . '" r="2.5"/>';
             }
         }
-        return new Svg($out . '</svg>');
+        return new Svg('<div class="chart-box ' . self::e($kind) . '-box"><div class="chart-y" aria-hidden="true">' . $side . '</div>' . $out . '</svg>'
+            . '<div class="chart-x" aria-hidden="true">' . $under . '</div></div>');
     }
 
     /**
-     * The waterfall (PLAN 4.3 W4): each step a row (its own group) whose bar starts where the one before ended (green up, red down, the last
-     * solid), a link to its page. $steps list of ['label' => string, 'amount' => int, 'href' => ?string, 'mark' => ?string, 'chips' => list<string>];
-     * $total ['label', 'amount', 'href', 'mark', 'chips']. A row's mark is in its tip and title; its chips (the owner, 1 Dec 2026: the card fees
-     * row said nothing of its estimate) are drawn ON the row, under its label: the page's amber pill (chip needs: the tone's tint and words,
-     * app.css), the row one line taller. A pill is as wide as its words need in the page's font, the words centred in it.
+     * The waterfall (PLAN 4.3 W4; LOOK2, the lead, 1 Dec 2026: readable on a phone and on a desktop): HTML rows (<div class="wf-chart">, a row
+     * each, the total last), each row its name (.wf-name: a link to its page when it has one) with its chips (the page's own <span class="chip
+     * needs">, its tip as the title), its bar (a small <svg class="wf-bar">, no word in it: the step starts where the one before ended, green up,
+     * red down, the total solid from 0; every row on one scale, 0..1000 over the column) and its amount (.wf-amount); app.css lays them out
+     * name | bar | amount, and on a phone the name and the amount with the bar under them. $steps list of ['label' => string, 'amount' => int,
+     * 'href' => ?string, 'mark' => ?string, 'chips' => list<array{text: string, tip: string}>]; $total the same keys. A row's mark is in its bar's
+     * tip and title.
      *
      * @param list<array<string, mixed>> $steps
-     * @param array{label: string, amount: int, href: ?string, mark?: ?string, chips?: list<string>} $total
+     * @param array{label: string, amount: int, href: ?string, mark?: ?string, chips?: list<array{text: string, tip: string}>} $total
      */
     public static function waterfall(array $steps, array $total): Svg
     {
         $all = [...$steps, ['label' => $total['label'], 'amount' => (int) $total['amount'], 'href' => $total['href'], 'mark' => $total['mark'] ?? null,
             'chips' => $total['chips'] ?? [], 'total' => true]];
-        $rh = 30;
-        $chipLine = 22;
-        $h = 8;
-        foreach ($all as $s) {
-            $h += $rh + (($s['chips'] ?? []) !== [] ? $chipLine : 0);
-        }
-        $lab = 250;
-        $w = self::W - $lab - 110;
         $run = 0;
         $hi = 0;
         $lo = 0;
@@ -149,11 +151,9 @@ final class Charts
         }
         $hi = max($hi, (int) $total['amount'], 1);
         $lo = min($lo, (int) $total['amount']);
-        $x = static fn (int $v): float => round($lab + ($v - $lo) * $w / max(1, $hi - $lo), 1);
-        $out = '<svg class="wf-chart" viewBox="0 0 ' . self::W . ' ' . $h . '" role="img" aria-label="' . self::e($total['label']) . '">';
-        $out .= '<line class="grid zero" x1="' . $x(0) . '" x2="' . $x(0) . '" y1="0" y2="' . $h . '"/>';
+        $x = static fn (int $v): float => round(($v - $lo) * self::WF_W / max(1, $hi - $lo), 1);
+        $out = '<div class="wf-chart" role="list" aria-label="' . self::e($total['label']) . '">';
         $run = 0;
-        $yy = 4;
         foreach ($all as $s) {
             $a = (int) $s['amount'];
             $isTotal = ($s['total'] ?? false) === true;
@@ -161,32 +161,21 @@ final class Charts
             $run = $isTotal ? $run : $run + $a;
             $cls = $isTotal ? 'wf-total' : ($a >= 0 ? 'wf-up' : 'wf-down');
             $tip = $s['label'] . '|' . self::pounds($a) . (($s['mark'] ?? null) !== null ? '|' . $s['mark'] : '');
+            $name = ($s['href'] ?? null) !== null
+                ? '<a class="wf-name" href="' . self::e((string) $s['href']) . '">' . self::e((string) $s['label']) . '</a>'
+                : '<span class="wf-name">' . self::e((string) $s['label']) . '</span>';
             $chips = '';
-            $cx = 0.0;
-            foreach ($s['chips'] ?? [] as $word) {
-                $cw = self::chipWidth((string) $word);
-                $chips .= '<g class="wf-chip chip needs"><rect x="' . $cx . '" y="' . ($yy + 27) . '" width="' . $cw . '" height="20" rx="10"/>'
-                    . '<text x="' . round($cx + $cw / 2, 1) . '" y="' . ($yy + 41) . '" text-anchor="middle">' . self::e((string) $word) . '</text></g>';
-                $cx = round($cx + $cw + 6, 1);
+            foreach ($s['chips'] ?? [] as $c) {
+                $chips .= ' <span class="chip needs" title="' . self::e((string) $c['tip']) . '">' . self::e((string) $c['text']) . '</span>';
             }
-            $mark = '<text class="wf-label" x="0" y="' . ($yy + 18) . '">' . self::e((string) $s['label']) . '</text>'
-                . '<rect class="' . $cls . '" x="' . min($x($from), $x($to)) . '" y="' . ($yy + 4) . '" width="' . max(1.0, abs($x($to) - $x($from)))
-                . '" height="' . ($rh - 10) . '" data-tip="' . self::e($tip) . '" tabindex="0"><title>' . self::e(str_replace('|', ' - ', $tip)) . '</title></rect>'
-                . '<text class="wf-amount" x="' . self::W . '" y="' . ($yy + 18) . '" text-anchor="end">' . self::e(self::pounds($a)) . '</text>' . $chips;
-            $out .= '<g class="wf-row">' . (($s['href'] ?? null) !== null ? '<a href="' . self::e((string) $s['href']) . '">' . $mark . '</a>' : $mark) . '</g>';
-            $yy += $rh + ($chips !== '' ? $chipLine : 0);
+            $bar = '<svg class="wf-bar" viewBox="0 0 ' . self::WF_W . ' ' . self::WF_H . '" preserveAspectRatio="none" aria-hidden="true" focusable="false">'
+                . '<line class="wf-zero" x1="' . $x(0) . '" x2="' . $x(0) . '" y1="0" y2="' . self::WF_H . '"/>'
+                . '<rect class="' . $cls . '" x="' . min($x($from), $x($to)) . '" y="3" width="' . max(2.0, round(abs($x($to) - $x($from)), 1)) . '" height="' . (self::WF_H - 6)
+                . '" data-tip="' . self::e($tip) . '"><title>' . self::e(str_replace('|', ' - ', $tip)) . '</title></rect></svg>';
+            $out .= '<div class="wf-row' . ($isTotal ? ' wf-row-total' : '') . '" role="listitem"><span class="wf-label">' . $name . $chips . '</span>' . $bar
+                . '<span class="wf-amount num">' . self::e(self::pounds($a)) . '</span></div>';
         }
-        return new Svg($out . '</svg>');
-    }
-
-    /**
-     * A waterfall chip's pill width: its words at 12 px semi-bold (the page's .chip) in its font (Poppins, ~7 px a letter, generous for the narrower
-     * fallbacks) and 8 px either side. The words are centred in it (text-anchor middle), so a font a little wider or narrower only moves the
-     * padding.
-     */
-    private static function chipWidth(string $word): float
-    {
-        return round(mb_strlen($word, 'UTF-8') * 7 + 16, 1);
+        return new Svg($out . '</div>');
     }
 
     /**

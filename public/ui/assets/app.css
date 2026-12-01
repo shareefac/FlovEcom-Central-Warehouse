@@ -4298,30 +4298,44 @@ section.expense-figs .doc-step-big { font-variant-numeric: tabular-nums; }
 .dash-dl dd { margin: 0; text-align: right; }
 .dash-two { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dash-two caption { text-align: left; font-weight: 600; padding: 4px 0 8px; }
-svg.chart, svg.wf-chart, svg.share-bar { display: block; width: 100%; height: auto; overflow: visible; }
+svg.chart, svg.share-bar { display: block; width: 100%; height: auto; overflow: visible; }
+/* LOOK2 (the lead, 1 Dec 2026): a picture holds marks only; every word of a chart is HTML around it, so it keeps its size at any width (inside
+   a picture scaled to a 375 px phone the words were ~5-7 px). A bar chart: the amounts up the side (lowest at the foot, each centred on its
+   grid line: the picture's lines run evenly from its top to its foot), the picture, one slot under each bar for its day or hour (centred,
+   it may run into the empty slots beside it). */
+.chart-box { display: grid; grid-template-columns: max-content minmax(0, 1fr); grid-template-areas: "y plot" ". x"; column-gap: 8px; row-gap: 4px; padding: 9px 0; }
+.chart-box > svg.chart { grid-area: plot; }
+.chart-y { grid-area: y; display: flex; flex-direction: column-reverse; justify-content: space-between; margin: -9px 0; color: var(--ink-muted); font: 400 12px/18px var(--font); font-variant-numeric: tabular-nums; text-align: right; }
+.chart-x { grid-area: x; display: flex; min-width: 0; color: var(--ink-muted); }
+.chart-x > span { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; white-space: nowrap; font: 400 12px/18px var(--font); }
 svg.chart { aspect-ratio: 3 / 1; }
-svg.chart .grid { stroke: var(--line); stroke-width: 1; }
-svg.chart .grid.zero, svg.wf-chart .grid.zero { stroke: var(--ink-muted); }
-svg.chart .tick, svg.chart .xlab, svg.wf-chart text { fill: var(--ink-muted); font: 400 11px var(--font); }
-svg.wf-chart .wf-label { fill: var(--ink); font-size: 13px; }
-svg.wf-chart .wf-amount { fill: var(--ink); font: 600 13px var(--font); }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+svg.chart .grid.zero { stroke: var(--ink-muted); }
 svg.chart .bar { fill: var(--sec-tint, #d8efe6); stroke: var(--st-green); stroke-width: .5; cursor: pointer; }
 svg.chart .bar.part { fill-opacity: .45; }
 svg.chart .bar.neg { fill: #f6d7dc; stroke: var(--st-red); }
-svg.chart .bar:hover, svg.chart .bar:focus, svg.chart .bar.is-on, svg.wf-chart rect:hover, svg.wf-chart rect:focus, svg.wf-chart rect.is-on, svg.share-bar rect:hover,
+svg.chart .bar:hover, svg.chart .bar:focus, svg.chart .bar.is-on, svg.wf-bar rect:hover, svg.wf-bar rect.is-on, svg.share-bar rect:hover,
 svg.share-bar rect.is-on { fill-opacity: 1; stroke: var(--ink); stroke-width: 1.5; outline: none; }
 svg.chart .line { fill: none; stroke-width: 2; }
 svg.chart .line.main { stroke: var(--accent); }
 svg.chart .line.faint { stroke: var(--ink-muted); stroke-dasharray: 4 3; stroke-width: 1.5; }
 svg.chart .dot { fill: var(--accent); }
 svg.chart.is-hidden-line [data-series="line"], svg.chart.is-hidden-faint [data-series="faint"] { display: none; }
-svg.wf-chart .wf-up { fill: var(--st-green); }
-svg.wf-chart .wf-down { fill: var(--st-red); }
-svg.wf-chart .wf-total { fill: var(--ink); }
-/* A waterfall row's chip (Ui\Charts: under its label): the page's amber pill (.chip.needs: the tone's tint, its words in the tone's ink); a pill
-   is no bar, so no hover outline */
-svg.wf-chart .wf-chip rect { fill: var(--t-soft, var(--sf-amber)); stroke: none; }
-svg.wf-chart .wf-chip text { fill: var(--t-ink, var(--sf-amber-ink)); font-weight: 600; font-size: 12px; }
+/* The waterfall (Ui\Charts::waterfall): HTML rows, name (with its chips, the page's .chip.needs) | bar | amount, the words at the card's own
+   text size; every row's bar column the same width, so all bars share one scale; the total row ruled off and bold. On a phone: the name and
+   the amount, the bar under them. */
+.wf-chart { display: grid; gap: 6px; }
+.wf-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 6rem; grid-template-areas: "label bar amount"; align-items: center; column-gap: 12px; row-gap: 2px; min-width: 0; }
+.wf-row-total { margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--line); }
+.wf-label { grid-area: label; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.wf-row-total .wf-name { font-weight: 600; }
+.wf-label .chip { margin-left: 4px; }
+.wf-amount { grid-area: amount; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+svg.wf-bar { grid-area: bar; display: block; width: 100%; height: 16px; overflow: visible; }
+svg.wf-bar .wf-zero { stroke: var(--ink-muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
+svg.wf-bar .wf-up { fill: var(--st-green); }
+svg.wf-bar .wf-down { fill: var(--st-red); }
+svg.wf-bar .wf-total { fill: var(--ink); }
 svg.share-bar .way-0, .way-key.way-0 { fill: var(--st-green); background: var(--st-green); }
 svg.share-bar .way-1, .way-key.way-1 { fill: var(--accent); background: var(--accent); }
 svg.share-bar .way-2, .way-key.way-2 { fill: var(--st-amber); background: var(--st-amber); }
@@ -4355,5 +4369,6 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
   .dash-glance .hm-tile { flex: 0 0 70%; scroll-snap-align: start; }
   .dash-grid, .dash-grid.three, .dash-two { grid-template-columns: minmax(0, 1fr); }
   svg.chart { aspect-ratio: 2 / 1; }
-  svg.chart .xlab { display: none; }
+  .chart-x { display: none; }
+  .wf-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label amount" "bar bar"; }
 }

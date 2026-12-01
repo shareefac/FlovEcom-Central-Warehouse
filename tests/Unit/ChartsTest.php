@@ -61,7 +61,7 @@ final class ChartsTest extends TestCase
         self::assertSame(1, substr_count($svg, 'class="wf-total"'));
         self::assertStringContainsString('Expenses &amp; co', $svg);
         self::assertStringContainsString('data-tip="Expenses &amp; co|-£100|estimated"', $svg);
-        self::assertStringContainsString('<a href="/real">', $svg);
+        self::assertStringContainsString('<a class="wf-name" href="/real">', $svg, 'the total row\'s name links to Real profit (LOOK2: the name is the link)');
         self::assertStringNotContainsString('style=', $svg);
         self::assertSame('-£1,235', Charts::pounds(-123456));
         self::assertSame('£0', Charts::pounds(49));
