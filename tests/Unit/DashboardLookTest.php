@@ -50,9 +50,11 @@ final class DashboardLookTest extends TestCase
             'a solid line with a dot');
         self::assertStringContainsString('repeating-linear-gradient(90deg, var(--ink-muted) 0 4px, transparent 4px 7px) center / 100% 2px no-repeat', self::rule('.legend-key.faint'),
             'a dashed line, the days before\'s dash');
-        // a switched-off series looks off
-        self::assertStringContainsString('opacity:', self::rule('.chart-legend button.legend-item[aria-pressed="false"]'));
+        // a switched-off series looks off: its words crossed out at FULL contrast (LOOK3, Codex #8: the faded label was ~2.3:1), only its key faded
         self::assertStringContainsString('text-decoration: line-through;', self::rule('.chart-legend button.legend-item[aria-pressed="false"] .legend-label'));
+        self::assertStringContainsString('opacity:', self::rule('.chart-legend button.legend-item[aria-pressed="false"] .legend-key'));
+        self::assertDoesNotMatchRegularExpression('/^\.chart-legend button\.legend-item\[aria-pressed="false"\](?: \.legend-label)? \{[^}]*(?:opacity|color)/m',
+            (string) file_get_contents(self::CSS), 'the switch and its words keep their contrast');
         // the payment ways' list under its bar: its items side by side on one line each (no item pushed down by the list's row spacing)
         $ways = self::rule('.dash-list.ways li');
         self::assertStringContainsString('margin: 0;', $ways);
@@ -85,19 +87,38 @@ final class DashboardLookTest extends TestCase
      */
     public function testTheWaterfallAndTheChartsWordsAreHtmlInAGrid(): void
     {
-        $row = self::rule('.wf-row');
+        // LOOK3 (Codex #2): a row's cells (name | bar | amount) are ONE link when the row has a page: the grid is on them
+        $row = self::rule('.wf-cells');
         foreach (['display: grid;', 'grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 6rem;', 'grid-template-areas: "label bar amount";', 'align-items: center;'] as $want) {
             self::assertStringContainsString($want, $row, 'a waterfall row: name | bar | amount on one line');
         }
-        $phone = self::phoneRule('.wf-row');
+        $link = self::rule('a.wf-cells');
+        self::assertStringContainsString('color: inherit;', $link);
+        self::assertStringContainsString('text-decoration: none;', $link);
+        $phone = self::phoneRule('.wf-cells');
         self::assertStringContainsString('grid-template-columns: minmax(0, 1fr) auto;', $phone);
         self::assertStringContainsString('grid-template-areas: "label amount" "bar bar";', $phone, 'on a phone: the name and the amount, the bar under them');
+        // LOOK3 (Codex #4): stacked by the CARD's width too (a container query; the phone rule above stays the fallback); a chip never spills
+        self::assertStringContainsString('container: wf / inline-size;', self::rule('.wf-chart'));
+        $css = (string) file_get_contents(self::CSS);
+        self::assertMatchesRegularExpression('/^@container wf \(max-width: 479\.98px\) \{\n  \.wf-cells \{ grid-template-columns: minmax\(0, 1fr\) auto; grid-template-areas: "label amount" "bar bar"; \}\n\}/m', $css,
+            'a narrow card stacks its rows');
+        self::assertStringContainsString('max-width: 100%;', self::rule('.wf-label .chip'), 'a chip never wider than its column');
+        self::assertStringContainsString('flex-wrap: wrap;', self::rule('.wf-label'), 'the name and its chips wrap as whole pieces');
         foreach (['.wf-chart', '.wf-label', '.wf-amount'] as $sel) {
             self::assertDoesNotMatchRegularExpression('/font-size:|font: /', self::rule($sel), "{$sel}: the card's own text size");
         }
         self::assertStringContainsString('white-space: nowrap;', self::rule('.wf-amount'));
         self::assertStringContainsString('font-weight: 600;', self::rule('.wf-amount'));
         self::assertStringContainsString('overflow-wrap: anywhere;', self::rule('.wf-label'), 'a long name wraps inside its column, never past the page');
+        // the tooltip on the row link's focus and hover (app.js binds it with the bars')
+        self::assertStringContainsString("document.querySelectorAll('svg [data-tip], .wf-cells[data-tip]')", (string) file_get_contents(dirname(self::CSS) . '/app.js'));
+        // LOOK3 (Codex #3): the picture is never shorter than its amounts need (18 px each between the end lines): one rule per count (2..9)
+        for ($n = 2; $n <= 9; $n++) {
+            self::assertMatchesRegularExpression('/min-height: (\d+)px;/', self::rule('.chart-box[data-ticks="' . $n . '"] > svg.chart'), "{$n} amounts");
+            preg_match('/min-height: (\d+)px;/', self::rule('.chart-box[data-ticks="' . $n . '"] > svg.chart'), $m);
+            self::assertGreaterThanOrEqual(($n - 1) * 18, (int) $m[1], "{$n} amounts need at least " . (($n - 1) * 18) . ' px');
+        }
         $bar = self::rule('svg.wf-bar');
         self::assertStringContainsString('grid-area: bar;', $bar);
         self::assertStringContainsString('width: 100%;', $bar);

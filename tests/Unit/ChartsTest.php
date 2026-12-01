@@ -68,10 +68,11 @@ final class ChartsTest extends TestCase
     }
 
     /**
-     * CW-1198 follow-up, LOOK2 (the lead, 1 Dec 2026: "the waterfall must stay readable on a phone and on desktop"): the waterfall is HTML
-     * rows: each row's words (its name, a link when it has a page, and its chips: the page's own chip needs) and its amount are HTML text, only
-     * its bar is a picture (a small <svg> with no word in it, every row's bar on ONE scale: a step starts where the one before ended). The
-     * mark stays in the bar's tip and title. Seen failing on 3b565853 on its assertion (one scaled <svg>, its words <text>).
+     * CW-1198 follow-up, LOOK2 + LOOK3 (the lead and the final Codex review, 1 Dec 2026): the waterfall is HTML rows; each row's words (its name,
+     * its chips: the page's own chip needs, and its amount) are HTML text, only its bar is a picture (no word in it, every row's bar on ONE
+     * scale: a step starts where the one before ended); a row with a page is ONE link holding its name, bar and amount (Codex #2: clicking the
+     * amount or the bar opens the page again, the tooltip on the link's focus and hover: its data-tip), never a link inside a link; a row
+     * without a page is not focusable. LOOK2 seen failing on 3b565853, LOOK3 on 3bd7cc80, each on its assertion.
      */
     public function testTheWaterfallIsHtmlRowsWithOnlyTheBarsDrawn(): void
     {
@@ -86,21 +87,35 @@ final class ChartsTest extends TestCase
         self::assertSame(0, $x->query('//*[local-name()="text"]')->length, 'no word drawn inside a picture');
         $rows = $x->query('/div[@class="wf-chart"]/div[contains(concat(" ", @class, " "), " wf-row ")]');
         self::assertSame(4, $rows->length, 'HTML rows, one per step and the total last');
+        // a row with a page: ONE link (a.wf-cells) holding name | bar | amount, the tooltip's figures on it; no link inside it
+        $cells = [];
+        foreach ($rows as $i => $row) {
+            $c = $x->query('./*[contains(concat(" ", @class, " "), " wf-cells ")]', $row);
+            self::assertSame(1, $c->length, "row {$i}: its cells");
+            $cells[] = $c->item(0);
+            $kids = array_values(array_filter(iterator_to_array($c->item(0)->childNodes), static fn (\DOMNode $k): bool => $k instanceof \DOMElement));
+            self::assertSame(['span', 'svg', 'span'], array_map(static fn (\DOMElement $k): string => $k->localName, $kids), "row {$i}: name | bar | amount inside its cells");
+            self::assertSame(0, $x->query('.//*[local-name()="a"]', $c->item(0))->length, "row {$i}: no link inside");
+            self::assertSame(0, $x->query('.//*[@data-tip]', $c->item(0))->length, "row {$i}: the bar carries no tooltip of its own");
+        }
+        self::assertSame([['a', '/a'], ['a', '/gp'], ['div', ''], ['a', '/real']], array_map(static fn (\DOMElement $c): array => [$c->localName, $c->getAttribute('href')], $cells),
+            'a row with a page is one link; a row without one is no link');
+        self::assertSame(['Sales|£1,000', 'Card fees|-£20|estimated', 'Cost &amp; co|-£600', 'Real profit|£380|estimated, &lt;not&gt; complete'],
+            array_map(static fn (\DOMElement $c): string => htmlspecialchars($c->getAttribute('data-tip'), ENT_NOQUOTES), $cells), 'the tooltip\'s figures on the row (app.js: focus and hover)');
+        self::assertSame('', $cells[2]->getAttribute('tabindex'), 'a row without a page is not a tab stop');
         $texts = static fn (string $q, \DOMNode $in): array => array_map(static fn (\DOMNode $n): string => trim($n->textContent), iterator_to_array($x->query($q, $in) ?: []));
         $got = [];
-        foreach ($rows as $row) {
-            $got[] = [$texts('./*[@class="wf-label"]/*[@class="wf-name"]', $row), $texts('./*[contains(concat(" ", @class, " "), " wf-amount ")]', $row),
-                $texts('./*[@class="wf-label"]/span[@class="chip needs"]', $row)];
+        foreach ($cells as $c) {
+            $got[] = [$texts('./*[@class="wf-label"]/*[@class="wf-name"]', $c), $texts('./*[contains(concat(" ", @class, " "), " wf-amount ")]', $c),
+                $texts('./*[@class="wf-label"]/span[@class="chip needs"]', $c)];
         }
         self::assertSame([[['Sales'], ['£1,000'], []], [['Card fees'], ['-£20'], ['estimated']], [['Cost & co'], ['-£600'], []],
             [['Real profit'], ['£380'], ['estimated', '<not> complete']]], $got, 'each row: its name, its amount, its chips, as HTML text');
-        self::assertSame(['a', 'a', 'span', 'a'], array_map(static fn (\DOMNode $n): string => $n->nodeName, iterator_to_array($x->query('//*[@class="wf-name"]'))),
-            'a row with a page is a link');
         self::assertSame(['Card fees tip', 'why 1', 'why 2'], array_map(static fn (\DOMElement $n): string => $n->getAttribute('title'), iterator_to_array($x->query('//span[@class="chip needs"]'))),
             'each chip says why');
         // the bar: the row's only picture, one rect, no word; the bars on one scale (0..1000): the card fees start where the sales ended, the total from 0
-        $bar = static function (int $i) use ($x, $rows): array {
-            $svg = $x->query('./*[local-name()="svg"]', $rows->item($i));
+        $bar = static function (int $i) use ($x, $cells): array {
+            $svg = $x->query('./*[local-name()="svg"]', $cells[$i]);
             self::assertSame(1, $svg->length, "row {$i}: one picture");
             $r = $x->query('./*[local-name()="rect"]', $svg->item(0));
             self::assertSame(1, $r->length, "row {$i}: one bar");
@@ -116,9 +131,7 @@ final class ChartsTest extends TestCase
         self::assertEqualsWithDelta($l1, $r2, 0.11, 'the cost starts where the card fees ended');
         self::assertEqualsWithDelta($l0, $l3, 0.11, 'the total from 0, as the sales');
         self::assertSame('0 0 1000 20', $x->query('//*[local-name()="svg"]')->item(0)->getAttribute('viewBox'));
-        self::assertStringContainsString('data-tip="Card fees|-£20|estimated"', $html, 'the mark in the bar\'s tip');
-        self::assertStringContainsString('data-tip="Real profit|£380|estimated, &lt;not&gt; complete"', $html);
-        self::assertStringContainsString('<title>Card fees - -£20 - estimated</title>', $html, 'and its title');
+        self::assertStringContainsString('<title>Card fees - -£20 - estimated</title>', $html, 'the bar\'s title keeps the mark');
         self::assertStringContainsString('Cost &amp; co', $html, 'escaped');
         self::assertStringNotContainsString('style=', $html);
     }
@@ -143,11 +156,21 @@ final class ChartsTest extends TestCase
         self::assertSame(6, $lines->length, 'one grid line per amount');
         self::assertSame(['240', '0'], [$lines->item(0)->getAttribute('y1'), $lines->item(5)->getAttribute('y1')], 'from the foot to the top of the picture');
         self::assertSame(1, $x->query('/div/*[local-name()="svg"][@class="day-chart chart"]')->length, 'the picture keeps its classes (app.js: svg.chart)');
+        // LOOK3 (Codex #3): the box names its number of amounts, so app.css gives the picture the height they need (never less)
+        self::assertSame(1, $x->query('/div[@class="chart-box day-chart-box"][@data-ticks="6"]')->length, 'the box says: 6 amounts up the side');
         $many = new \DOMDocument();
         self::assertTrue($many->loadXML(Charts::bars(self::points(array_fill(0, 20, 100)), ['Sales', null, null], 'day-chart')->markup));
         $slots = array_map(static fn (\DOMNode $n): string => $n->textContent, iterator_to_array((new \DOMXPath($many))->query('//div[@class="chart-x"]/span')));
         self::assertCount(20, $slots, 'a slot under each bar');
-        self::assertSame(['1', '5', '9', '13', '17', '20'], array_values(array_filter($slots, static fn (string $t): bool => $t !== '')), 'the words in every 4th and the last, as before');
+        self::assertSame(['1', '5', '9', '13', '20'], array_values(array_filter($slots, static fn (string $t): bool => $t !== '')),
+            'the words in every 4th and the last; LOOK3: one closer to the last than that gap (17) left out');
+        // LOOK3 (Codex #5): 1 Oct - 1 Nov (32 bars): the last is always shown, so a word closer to it than the others' gap (6 slots) is left
+        // out (31 Oct and 1 Nov overlapped on a 600 px picture)
+        $month = new \DOMDocument();
+        self::assertTrue($month->loadXML(Charts::bars(self::points(array_fill(0, 32, 100)), ['Sales', null, null], 'day-chart')->markup));
+        $slots = array_map(static fn (\DOMNode $n): string => $n->textContent, iterator_to_array((new \DOMXPath($month))->query('//div[@class="chart-x"]/span')));
+        self::assertCount(32, $slots);
+        self::assertSame(['1', '7', '13', '19', '25', '32'], array_values(array_filter($slots, static fn (string $t): bool => $t !== '')), 'no word one slot before the last');
     }
 
     public function testTheShareBarAddsUpToTheWhole(): void

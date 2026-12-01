@@ -195,8 +195,8 @@ final class OwnerDashLookTest extends OwnerViewTestCase
     /**
      * LOOK2 (the lead, 1 Dec 2026: "the waterfall must stay readable on a phone and on desktop"): on the page the waterfall's names and amounts
      * are HTML text (the card's size), its rows in Real profit's order with Real profit's figures, each bar a picture with no word in it; the day
-     * chart's and the hour chart's words (amounts up the side, days or hours under the bars) are HTML around their pictures. Seen failing on
-     * 3b565853 on its assertion.
+     * chart's and the hour chart's words (amounts up the side, days or hours under the bars) are HTML around their pictures. LOOK3: each row
+     * one link (name, bar, amount). Seen failing on 3b565853 (LOOK2) and 3bd7cc80 (LOOK3) on its assertion.
      */
     public function testTheChartsWordsAreHtmlText(): void
     {
@@ -211,14 +211,19 @@ final class OwnerDashLookTest extends OwnerViewTestCase
         $texts = static fn (string $q, ?\DOMNode $in = null): array => array_map(static fn (\DOMNode $n): string => trim((string) $n->textContent), iterator_to_array($x->query($q, $in) ?: []));
         $D = Words::DASH;
         self::assertSame([$D['wf_goods'], $D['wf_cost'], $D['wf_delivery'], $D['wf_delivery_cost'], $D['wf_fees'], $D['wf_gp'], $D['wf_expenses'], $D['wf_regular'], $D['wf_real']],
-            $texts(".//*[{$cls('wf-row')}]/*[{$cls('wf-label')}]/*[{$cls('wf-name')}]", $wf), 'the names, Real profit\'s order, the total last');
+            $texts(".//*[{$cls('wf-row')}]/*[{$cls('wf-cells')}]/*[{$cls('wf-label')}]/*[{$cls('wf-name')}]", $wf), 'the names, Real profit\'s order, the total last');
         // three days of £90 sales, £60 cost, £6 delivery charged, £5 billed, 40p PayPal, £120 card fees
         $p = static fn (int $pence): string => \CW\Ui\Charts::pounds($pence);
         self::assertSame([$p(27000), $p(-18000), $p(1800), $p(-1500), $p(-120), $p(-36000), $p(0), $p(0), $p(27000 - 18000 + 1800 - 1500 - 120 - 36000)],
-            $texts(".//*[{$cls('wf-row')}]/*[{$cls('wf-amount')}]", $wf), 'the amounts as HTML text, the signs as before');
+            $texts(".//*[{$cls('wf-row')}]/*[{$cls('wf-cells')}]/*[{$cls('wf-amount')}]", $wf), 'the amounts as HTML text, the signs as before');
+        // LOOK3 (Codex #2): every row here has a page: ONE link holding name | bar | amount, the tooltip on it, no link inside it
         foreach ($x->query(".//*[{$cls('wf-row')}]", $wf) ?: [] as $i => $row) {
-            $kids = array_values(array_filter(iterator_to_array($row->childNodes), static fn (\DOMNode $c): bool => $c instanceof \DOMElement));
-            self::assertSame(['span', 'svg', 'span'], array_map(static fn (\DOMElement $k): string => $k->nodeName, $kids), "row {$i}: name | bar | amount");
+            $links = $x->query(".//a", $row);
+            self::assertSame(1, $links->length, "row {$i}: one link");
+            $cell = $links->item(0);
+            self::assertTrue(self::has($cell, 'wf-cells') && $cell->getAttribute('href') !== '' && $cell->getAttribute('data-tip') !== '', "row {$i}: the link is the row's cells, with the tooltip");
+            $kids = self::children($cell);
+            self::assertSame(['span', 'svg', 'span'], array_map(static fn (\DOMElement $k): string => $k->nodeName, $kids), "row {$i}: name | bar | amount inside the link");
             self::assertSame(1, $x->query(".//*[local-name()='rect']", $kids[1])->length, "row {$i}: one bar");
         }
         foreach (['dash-days' => '/^-?£[\d,]+$/', 'dash-today' => '/^\d[\d,]*$/'] as $card => $number) {
