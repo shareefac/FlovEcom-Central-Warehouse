@@ -18,13 +18,30 @@ final class HayatiCheckTest extends StockTestCase
 {
     /** @var list<string> */
     private array $files = [];
+    private ?string $scratchDir = null;
 
     protected function tearDown(): void
     {
         foreach ($this->files as $f) {
             @unlink($f);
         }
+        if ($this->scratchDir !== null) {
+            \CW\Tests\Support\MigrationFixture::drop('m89f', $this->scratchDir);
+        }
         parent::tearDown();
+    }
+
+    /** @return array{code: int, out: string, err: string} the standalone tool at $path with --release = this tree */
+    private static function tool(string $path, string ...$args): array
+    {
+        $root = dirname(__DIR__, 3);
+        $p = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', $path, "--release={$root}", '--admin', ...$args], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, sys_get_temp_dir());
+        self::assertIsResource($p);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return ['code' => proc_close($p), 'out' => $out, 'err' => $err];
     }
 
     /** @return array{code: int, out: string, err: string} */
@@ -192,6 +209,39 @@ final class HayatiCheckTest extends StockTestCase
         $r = self::cli('--manifest=' . $this->file((string) json_encode(['pinned_at' => 'yesterday'] + $manifest)));
         self::assertSame(1, $r['code']);
         self::assertStringContainsString('bad_manifest', $r['err']);
+    }
+
+    /**
+     * R1 (Codex #12): the BEFORE baseline is taken on the release live now, before 0089 exists: tools/finance_fingerprint.php, ONE file the
+     * kit copies anywhere, prints the SAME bytes as hayati_check.php --finance (one function), needs nothing of this release (no class of it,
+     * no 0089 table or column: run here on a schema migrated only to 0088).
+     */
+    public function testTheStandaloneBaselinePrintsTheSameBytesFromAnyFolderAndNeedsNo0089(): void
+    {
+        $this->site('vapeandgo');
+        $this->site('electrofag');
+        $root = dirname(__DIR__, 3);
+        $src = "{$root}/tools/finance_fingerprint.php";
+        self::assertFileExists($src);
+        self::assertDoesNotMatchRegularExpression('/ChannelKind|OrdersOnly|orders_only|0089/', (string) file_get_contents($src), 'nothing of this release');
+        $after = self::cli('--finance', '--from=2026-10-01', '--to=2026-11-29');
+        self::assertSame(0, $after['code'], $after['err']);
+        $copy = $this->file((string) file_get_contents($src));
+        rename($copy, $copy . '.php');
+        $this->files[] = $copy . '.php';
+        foreach ([$src, $copy . '.php'] as $path) {
+            $r = self::tool($path, '--db=' . TestDb::name(), '--from=2026-10-01', '--to=2026-11-29');
+            self::assertSame(0, $r['code'], $path . ': ' . $r['err']);
+            self::assertSame(hash('sha256', $after['out']), hash('sha256', $r['out']), "{$path}: byte for byte the output of hayati_check.php --finance");
+        }
+        // a schema before 0089 (as production is before S1): it runs and prints the same shape
+        [, $this->scratchDir] = \CW\Tests\Support\MigrationFixture::upTo('m89f', '0088_owner_view.sql');
+        $r = self::tool($copy . '.php', '--db=' . \CW\Tests\Support\MigrationFixture::schema('m89f'), '--from=2026-10-01', '--to=2026-11-29');
+        self::assertSame(0, $r['code'], $r['err']);
+        self::assertStringEndsWith("\nok\n", $r['out']);
+        self::assertSame(['check', 'from', 'to', 'paypal_forms', 'paypal_txn', 'profit_day', 'delivery_party', 'rm_allocation'], array_keys(self::json($r['out'])));
+        // usage: no release folder
+        self::assertSame(2, self::tool($copy . '.php', '--release=/nonexistent', '--db=' . TestDb::name())['code'], 'a second --release is a usage error');
     }
 
     public function testTheFinanceFingerprintIsTheSameBeforeAndAfterTheChannelIsMade(): void

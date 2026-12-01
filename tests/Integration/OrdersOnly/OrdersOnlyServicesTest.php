@@ -172,6 +172,41 @@ final class OrdersOnlyServicesTest extends StockTestCase
             ['action' => 'suggest', 'listing_id' => $l, 'expected_map_version' => 0, 'sku_id' => $sku])));
     }
 
+    /** R1 (Codex #7): the listing intake refuses an orders_only channel in the service itself: the push, the import (CLI too), the state-only load. */
+    public function testTheListingIntakeRefusesTheKindInTheServiceAndTheCli(): void
+    {
+        $hy = $this->hayati();
+        $db = self::$db;
+        $one = [['variant_id' => 'CW-000001', 'product_title' => 'X', 'variant_title' => 'Y', 'barcodes' => [], 'price' => '1.00']];
+        $svc = new \CW\Mapping\ListingIngestService($db);
+        self::assertSame('orders_only_channel', self::refused(static fn () => $svc->push($hy, $one)));
+        self::assertSame('orders_only_channel', self::refused(static fn () => $svc->ingest(Caller::system('import_listings'), $hy->channelId, $one)));
+        self::assertSame('orders_only_channel', self::refused(static fn () => $svc->stateOnly(Caller::system('import_listings'), $hy->channelId, $one,
+            new \DateTimeImmutable('2026-09-26 10:00:00', new \DateTimeZone('UTC')), false)));
+        self::assertSame('orders_only_channel', self::refused(static fn () => \CW\Mapping\ListingIngestService::recordFirstLoad($db, $hy->channelId)));
+        self::assertSame('orders_only_channel', self::refused(static fn () => (new \CW\Mapping\StoreChoices($db))->receive($hy, [['variant_id' => 'CW-000001']])));
+        // the command line: bin/import_listings.php for the channel refuses, nothing is made
+        $dir = sys_get_temp_dir() . '/cw-hylist-' . bin2hex(random_bytes(4));
+        mkdir($dir, 0700);
+        $file = "{$dir}/hayati_listings_20260926T100000Z.jsonl.gz";
+        file_put_contents($file, gzencode(json_encode(['site' => 'hayativapes', 'variant_id' => 9001, 'product_id' => 9001, 'product_title' => 'Product 9001',
+            'variant_title' => 'Variant 9001', 'brand' => 'Acme', 'barcodes' => [], 'attributes' => [], 'price' => 4.99, 'units_30d' => 1, 'units_365d' => 2], JSON_THROW_ON_ERROR) . "\n"));
+        $root = dirname(__DIR__, 3);
+        $p = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', "{$root}/bin/import_listings.php", '--db=' . \CW\Tests\Support\TestDb::name(), '--admin', '--channel=hayativapes',
+            "--file={$file}"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+        self::assertIsResource($p);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($p);
+        @unlink($file);
+        @rmdir($dir);
+        self::assertNotSame(0, $code, $out . $err);
+        self::assertStringContainsString('orders_only', $err);
+        self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM channel_listing WHERE channel_id = ?', [$hy->channelId]), 'nothing made');
+    }
+
     // ---- the pages leave it out (HY8) -----------------------------------------------------------------------------------------------
 
     public function testThePagesThatListWebsitesLeaveItOutAndHealthSaysWhatItNeeds(): void

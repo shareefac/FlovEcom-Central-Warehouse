@@ -282,6 +282,26 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
             ["{$hy->channelId}:W400.1:W400.1.1"]));
     }
 
+    /** R1 (Codex #2): a count TAKEN before the return's event but POSTED after CW asked does not clear the review; one taken after it does. */
+    public function testACountTakenBeforeTheReturnButPostedAfterTheAskLeavesTheReviewOpen(): void
+    {
+        [$hy, $key, $a] = $this->shipped();
+        $this->book('count', $a, 6, 'MAIN', self::ago(1500)); // 25 min ago: between the cancel start (-30) and the cancel (-20)
+        $body = ['unit_ids' => ['W400.1.1'], 'at' => self::ago(1200), 'earliest' => self::ago(1800)];
+        self::assertSame(['W400.1.1' => 'needs_count'], self::results($this->post($key, 'W400.1', 'unship', $body)));
+        // a count taken 22 minutes ago (before the cancel at -20) is posted only now: it may not have the returned unit
+        $this->book('count', $a, 6, 'MAIN', self::ago(1320));
+        self::assertSame(['W400.1.1' => 'needs_count'], self::results($this->post($key, 'W400.1', 'unship', $body)), 'the review stays open');
+        $this->assertBal(6, 0, 0, $a);
+        self::assertSame('shipped', $this->unitOf($hy, 'W400.1.1'));
+        self::assertSame('open', self::$db->value("SELECT status FROM count_review WHERE source = 'orders_only_return' AND ref = ?", ["{$hy->channelId}:W400.1:W400.1.1"]));
+        // a count taken after the cancel clears it: only the hold returns
+        $this->book('count', $a, 7, 'MAIN', self::ago(60));
+        self::assertSame(['W400.1.1' => 'unshipped_pre_count'], self::results($this->post($key, 'W400.1', 'unship', $body)));
+        $this->assertBal(7, 1, 0, $a);
+        self::assertSame('resolved', self::$db->value("SELECT status FROM count_review WHERE source = 'orders_only_return' AND ref = ?", ["{$hy->channelId}:W400.1:W400.1.1"]));
+    }
+
     public function testAnUndoCancelsTheUnitInOneStepUnlessTheItemWasCountedSinceTheDispatch(): void
     {
         [$hy, $key, $a] = $this->shipped();
