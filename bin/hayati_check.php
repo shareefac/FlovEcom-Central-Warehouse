@@ -7,7 +7,9 @@ declare(strict_types=1);
  * for the go-live kit and the daily status line. Writes nothing, locks nothing.
  *
  *   php bin/hayati_check.php [--channel=hayativapes] --codes-file=<path>   which CW item codes (one per line) a commit could NOT link, and why
- *   php bin/hayati_check.php [--channel=hayativapes] --manifest=<path>     the go-live manifest (JSON) against CW's units and ledger
+ *   php bin/hayati_check.php [--channel=hayativapes] --manifest=<path> [--pinned-at=<UTC>]   the go-live manifest (JSON) against CW's units
+ *                                                                         and ledger; what was first paid / sent after the pin (the dry run's
+ *                                                                         time; else the manifest's `pinned_at`) is listed under after_pin
  *   php bin/hayati_check.php [--channel=hayativapes] --totals              per item: allocated, shipped, pre_count ship rows
  *   php bin/hayati_check.php --finance [--from=YYYY-MM-DD --to=YYYY-MM-DD] PLAN 4.4's fingerprint (PayPal forms, PayPal rows, profit days,
  *                                                                         delivery parties, Royal Mail allocations): the kit compares the
@@ -26,8 +28,8 @@ use CW\Ops\OrdersOnlyCheck;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-$usage = 'usage: php bin/hayati_check.php [--channel=hayativapes] (--codes-file=<path> | --manifest=<path> | --totals | --finance [--from=D --to=D])';
-exit(Cli::main('hayati_check', ['channel:', 'codes-file:', 'manifest:', 'totals', 'finance', 'from:', 'to:'], $usage, static function (Cli $cli, array $opts) use ($usage): int {
+$usage = 'usage: php bin/hayati_check.php [--channel=hayativapes] (--codes-file=<path> | --manifest=<path> [--pinned-at=<UTC>] | --totals | --finance [--from=D --to=D])';
+exit(Cli::main('hayati_check', ['channel:', 'codes-file:', 'manifest:', 'pinned-at:', 'totals', 'finance', 'from:', 'to:'], $usage, static function (Cli $cli, array $opts) use ($usage): int {
     $modes = array_values(array_filter(['codes-file', 'manifest', 'totals', 'finance'], static fn (string $k): bool => array_key_exists($k, $opts)));
     $channel = $opts['channel'] ?? 'hayativapes';
     if (count($modes) !== 1 || !is_string($channel) || (isset($opts['codes-file']) && !is_string($opts['codes-file']))
@@ -66,7 +68,7 @@ exit(Cli::main('hayati_check', ['channel:', 'codes-file:', 'manifest:', 'totals'
             if (!is_array($m) || array_is_list($m)) {
                 throw new CwException('bad_manifest', 'the manifest is not a JSON object', 422);
             }
-            $out = $check->manifest($ch, $m);
+            $out = $check->manifest($ch, $m, is_string($opts['pinned-at'] ?? null) ? $opts['pinned-at'] : null);
             $ok = $out['ok'];
         } else {
             $out = $check->totals($ch);

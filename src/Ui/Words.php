@@ -14048,6 +14048,7 @@ final class Words
         'code' => 'Item number',
         'shop' => 'Shop',
         'order' => 'Order',
+        'last_ref' => '(last sent as %s; seen %s times)', // A3: one open row per order and code, refreshed by every try
         'units' => 'Units',
         'why' => 'Why',
         'since' => 'Since',

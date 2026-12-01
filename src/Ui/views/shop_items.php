@@ -31,7 +31,7 @@
     <tr id="shop-item-<?= $e($r['id']) ?>">
       <th scope="row"><?= $e($r['item_code']) ?></th>
       <td data-label="<?= $word('SHOP_ITEMS', 'shop') ?>"><?= $e($r['channel']) ?></td>
-      <td data-label="<?= $word('SHOP_ITEMS', 'order') ?>"><?= $e($r['order_ref']) ?></td>
+      <td data-label="<?= $word('SHOP_ITEMS', 'order') ?>"><?= $e($r['order_key']) ?> <span class="hint"><?= $say('SHOP_ITEMS', 'last_ref', $r['order_ref'], $r['seen']) ?></span></td>
       <td class="num" data-label="<?= $word('SHOP_ITEMS', 'units') ?>"><?= $n($r['units']) ?></td>
       <td data-label="<?= $word('SHOP_ITEMS', 'why') ?>"><?= $e($r['why']) ?></td>
       <td data-label="<?= $word('SHOP_ITEMS', 'since') ?>"><?= $e($r['since']) ?><?php if ($r['closed'] !== null): ?><br><span class="hint"><?= $e($r['closed']) ?></span><?php endif; ?>

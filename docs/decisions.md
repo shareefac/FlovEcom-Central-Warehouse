@@ -23232,7 +23232,9 @@ feed row for the link (no website reads this channel's listings; the commit's ow
 on such a listing (link, unlink, ignore, landing, a suggestion ...) is refused 409 `orders_only_listing`; a merge or split moves it with the
 item's other listings.
 **HY5. The staff exception.** Each code a commit could not link opens an `orders_only_exception` row (channel, order ref, code, reason,
-units, first / last seen; 0089), at most ONE OPEN row per (channel, code, ref) (a generated `open_order_ref` under the unique key). It closes
+units, first / last seen, seen; 0089), at most ONE OPEN row per (channel, code, ORDER) - the ref up to its last dot, W<woo id> - under the
+unique key (a generated `open_order_key`): the connector's retry of an unlinkable code under a new ref (or the same ref, a new key) refreshes
+that row (its latest ref, units and reason, last seen, seen + 1) and never opens a second (A3, the lead 1 Dec 2026). It closes
 by itself when its units no longer need it: the code links on a later commit of that channel (`linked`, "linked by <ref>"), or every unit
 of its ORDER (the ref up to its last dot: W<woo id>) is cancelled after a cancel or an undo (`cancelled`, "order cancelled (<ref>)"); and by
 hand on Store listings > More > Shop items not linked (linking.view looks) with a typed reason of 10 to 191 characters, by a holder of
@@ -23288,7 +23290,13 @@ snapshot stored or queued (OO2), no selling-mode row / site writer / relay grant
 allocated units per (line, item) = the manifest's holds plus its undecided parcels' rows; per sent parcel CW's still-shipped units whose ship
 row carries the parcel's note = its rows per (line, item), each normal or pre_count, the pre_count ones listed; nothing more on either side;
 `ok` and exit 0 only when every entry matches, else the differences and exit 1), `--totals` (per item: allocated, shipped, pre_count ship rows),
-`--finance` (HY11). The manifest's JSON shape is written in the class docblock (the connector's dry run writes it).
+`--finance` (HY11). The manifest's JSON shape is written in the class docblock (the connector's dry run writes it). A3 (the lead): a PINNED
+cut, the dry run's time (`--pinned-at=<UTC>`, else the manifest's `pinned_at`): an order the manifest does not hold whose FIRST commit in CW
+is after the pin, and a parcel (a ship note) no manifest parcel names whose every still-shipped unit was sent after the pin, are listed under
+`after_pin` with their units and items, never a difference; a manifest order is compared as it stood at the pin (allocated now + its units
+sent after the pin). Anything before the pin that differs stays a difference (e.g. a refund between the dry run and the run; a parcel sent
+before the pin that the manifest missed). `--totals` still counts every unit. CW knows when it first heard an order paid (the commit), not
+the shop's own paid time: an order paid just before the pin but imported after it is listed after the pin.
 **HY14. Dispatch, the owner's Q3.** Hayati's paid orders are on the EXISTING Dispatch "paid, not sent" list like the other shops' (the list
 reads every channel's allocated units; nothing was needed but linked units): late after `sales.late_hours`, never released by CW (holds stay
 until packed or cancelled). No separate 7-day list.
@@ -23306,3 +23314,8 @@ new key for a new try (PLAN 6.4). Not stored: 401/403/404 route answers, 409 cha
 any stop). It goes on top of CW-1198's 0088 (`salman-dash`), which goes live first.
 **HY20. Contract with the connector 0.4.19:** the routes, request fields and per-unit answers above; unit ids `W<woo id>.<line id>.<n>` and refs
 `W<woo id>.<seq>` (PLAN 6.4; the check tool reads them); the ship `note` = the manifest parcel's `note`.
+**HY21. A dispatch older than 90 days is refused, also for an orders_only shop** (the lead, 1 Dec 2026: keep CW's rule): ship's
+`dispatched_at` must be within Reservations::EVENT_MAX_AGE_SEC (90 days) of CW's clock, else 400 `bad_time`, not stored (Clock::checkWindow,
+src/Reservations.php ship()). After a connector stop longer than 90 days such units therefore stay ALLOCATED in CW (held from the 3 shops)
+and the connector's needs-a-look list shows them; a person decides (count the item, then take them off another way). No code change: CW
+never books a dispatch it cannot place in time.

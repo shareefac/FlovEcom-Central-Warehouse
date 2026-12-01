@@ -454,9 +454,11 @@ final class Reservations
     }
 
     /**
-     * HY5: opens a staff exception per code this commit could not record (or refreshes the OPEN one of the same ref and code: units, reason,
-     * last seen; a closed exception never reopens, a new problem opens a new row: the unique key holds open rows only), and closes every open
-     * exception of the codes it linked (`linked`: the item links now, the connector's later commit recorded it). In the commit's transaction.
+     * HY5: opens a staff exception per code this commit could not record, or refreshes the OPEN one of the same ORDER and code (A3: the
+     * connector retries an unlinkable code under the refused ref or a new one; either refreshes that row: the latest ref, units and reason,
+     * last seen, seen + 1; a closed exception never reopens, a new problem opens a new row: the unique key holds open rows only), and closes
+     * every open exception of the codes it linked (`linked`: the item links now, the connector's later commit recorded it). In the commit's
+     * transaction.
      *
      * @param array<string, array{reason: string, units: int}> $refused code => why, units
      * @param array<string, array{code: string, sku_id: ?int}> $links
@@ -466,9 +468,10 @@ final class Reservations
         ksort($refused, SORT_STRING);
         foreach ($refused as $code => $r) {
             $this->db->exec(
-                'INSERT INTO orders_only_exception (channel_id, order_ref, item_code, reason, units, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?) AS n '
-                . 'ON DUPLICATE KEY UPDATE reason = n.reason, units = n.units, last_seen_at = n.last_seen_at',
-                [$channelId, $orderRef, mb_substr((string) $code, 0, 64), $r['reason'], $r['units'], $now, $now],
+                'INSERT INTO orders_only_exception (channel_id, order_key, order_ref, item_code, reason, units, first_seen_at, last_seen_at) '
+                . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?) AS n ON DUPLICATE KEY UPDATE order_ref = n.order_ref, reason = n.reason, units = n.units, '
+                . 'last_seen_at = n.last_seen_at, seen = orders_only_exception.seen + 1',
+                [$channelId, self::orderKey($orderRef), $orderRef, mb_substr((string) $code, 0, 64), $r['reason'], $r['units'], $now, $now],
             );
         }
         $done = [];
@@ -492,8 +495,7 @@ final class Reservations
      */
     private function closeCancelledOrderExceptions(int $channelId, string $orderRef, string $idemKey): void
     {
-        $dot = strrpos($orderRef, '.');
-        $order = $dot === false ? $orderRef : substr($orderRef, 0, $dot);
+        $order = self::orderKey($orderRef);
         $like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $order) . '.%';
         $live = (int) $this->db->value("SELECT COUNT(*) FROM reservation_unit u JOIN reservation r ON r.id = u.reservation_id WHERE r.channel_id = ? "
             . "AND (r.order_ref = ? OR r.order_ref LIKE ?) AND u.state IN ('held', 'allocated', 'shipped', 'returned')", [$channelId, $order, $like]);
@@ -501,8 +503,14 @@ final class Reservations
             return;
         }
         $this->db->exec("UPDATE orders_only_exception SET status = 'closed', closed_at = ?, closed_how = 'cancelled', closed_note = ? "
-            . "WHERE channel_id = ? AND status = 'open' AND (order_ref = ? OR order_ref LIKE ?)",
-            [Clock::db($this->now()), mb_substr("order cancelled ({$orderRef})", 0, 191), $channelId, $order, $like]);
+            . "WHERE channel_id = ? AND order_key = ? AND status = 'open'", [Clock::db($this->now()), mb_substr("order cancelled ({$orderRef})", 0, 191), $channelId, $order]);
+    }
+
+    /** HY5: the ORDER of a ref: the ref up to its last dot (W<woo id>.<seq> -> W<woo id>, PLAN 6.4); a ref without a dot is its own order. */
+    public static function orderKey(string $orderRef): string
+    {
+        $dot = strrpos($orderRef, '.');
+        return $dot === false || $dot === 0 ? $orderRef : substr($orderRef, 0, $dot);
     }
 
     /**
