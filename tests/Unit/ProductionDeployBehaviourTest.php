@@ -25,7 +25,7 @@ final class ProductionDeployBehaviourTest extends TestCase
 {
     private const DIR = __DIR__ . '/../../deploy/production';
     private const STUBS = __DIR__ . '/../fixtures/deploy_stubs/bin';
-    private const SCRIPTS = ['provision.sh', 'push_code.sh', 'install_cron.sh', 'install_file_store.sh', 'enable_https.sh', 'set_db_password.sh'];
+    private const SCRIPTS = ['provision.sh', 'push_code.sh', 'install_cron.sh', 'install_file_store.sh', 'enable_https.sh', 'set_db_password.sh', 'install_pause.sh'];
     /** The first lines after `set -euo pipefail` (and their comment) in every script. */
     private const PREAMBLE = "R=\${CW_DEPLOY_ROOT:-/}\nR=\${R%/}\nif [[ -n \$R ]]; then\n    kernel_host=\n"
         . "    read -r kernel_host 2>/dev/null < /proc/sys/kernel/hostname || true\n"
@@ -48,7 +48,7 @@ final class ProductionDeployBehaviourTest extends TestCase
     ];
     /** What a run must never leave on this machine: the box's own paths (not /srv/cw-docs: the test machine's own store is there). */
     private const OUTSIDE = ['/opt/cw-prod', '/opt/cw-prod-release', '/opt/cw-prod-releases', '/opt/cw-prod-incoming', '/etc/cron.d/cw-prod',
-        '/etc/cron.d/cw-web-logrotate', '/etc/cw/cw-prod.cron.paused', '/etc/cw/cw-https.paused', '/etc/cw/cw-fpm.stopped',
+        '/etc/cron.d/cw-web-logrotate', '/etc/cw/cw-prod.cron.paused', '/etc/cw/cw-https.paused', '/etc/cw/cw-fpm.stopped', '/etc/cw/cw-prod.paused-for',
         '/etc/logrotate.d/cw-prod', '/run/lock/cw-prod-install.lock', '/var/lib/cw-acme', '/var/log/cw-web',
         '/etc/php/8.3/fpm/pool.d/cw-web.conf', '/etc/apache2/sites-available/cw-https.conf', '/etc/letsencrypt/live/warehouse.floverfy.com',
         '/root/central-warehouse'];
@@ -809,6 +809,126 @@ final class ProductionDeployBehaviourTest extends TestCase
     // ---- the tree, the stubs, the runs ----
 
     /** Skips where these must not or cannot run; builds the empty tree and the stub directory. */
+    /**
+     * CW-1145 F2 (Codex T2-3): a --migrate run records WHICH release paused the writers and for which migrations, under the lock and BEFORE
+     * the first writer is paused; install_pause.sh (read only) prints it under the same lock, and says PAUSED THIS only for that release and
+     * exactly those migrations. A later run that finds the writers paused keeps the first run's record; the record goes once every writer is
+     * back. While an install holds the lock nothing is read (LOCKED).
+     */
+    public function testAMigratePauseIsRecordedForItsReleaseAndReadUnderTheLock(): void
+    {
+        $this->needBox();
+        $this->installedBox();
+        $this->answer('migrate_status', self::PENDING);
+        $this->answer('migrate_exit', '1');
+        $expect = ['--expect-revision=' . self::NEW, '--expect-pending=0047_next.sql'];
+        [$code, $out, $err] = $this->runScript('install_cron.sh', ['--migrate']);
+        self::assertSame(1, $code, $out . $err);
+        self::assertSame($this->paused(), $this->running());
+        $record = $this->root . '/etc/cw/cw-prod.paused-for';
+        self::assertMatchesRegularExpression('/^revision=' . self::NEW . '\nrunning=' . self::OLD . '\npending=0047_next\.sql\nat=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\n$/D',
+            is_file($record) ? (string) file_get_contents($record) : '(no record)', 'the paused run says which release paused the writers, for which migrations');
+        self::assertSame('644 root:root', $this->stat('etc/cw/cw-prod.paused-for'));
+        self::assertLessThan((int) strpos($out, 'cron paused'), (int) strpos($out, 'pause recorded'), 'recorded before the first writer is paused');
+        self::assertFileDoesNotExist($record . '.tmp');
+
+        $tree = $this->tree();
+        [$code, $out, $err] = $this->runScript('install_pause.sh', $expect);
+        self::assertSame(0, $code, $out . $err);
+        $lines = explode("\n", trim($out));
+        self::assertMatchesRegularExpression('/^INSTALL paused=yes markers=cron,web,fpm record=ok revision=' . self::NEW . ' running=' . self::OLD
+            . ' pending=0047_next\.sql at=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z staged=' . self::NEW . ' live=' . self::OLD . '$/D', $lines[0]);
+        self::assertSame(['PAUSED THIS'], array_slice($lines, 1));
+        self::assertSame($tree, $this->tree(), 'read only');
+        self::assertStringContainsString('flock -w 30', $this->calls(), 'under the install lock');
+        $verdict = fn (array $args): string => (string) array_slice(explode("\n", trim($this->runScript('install_pause.sh', $args)[1])), -1)[0];
+        self::assertSame('PAUSED OTHER: paused while installing release ' . self::NEW . ', not ' . self::MID,
+            $verdict(['--expect-revision=' . self::MID, '--expect-pending=0047_next.sql']));
+        self::assertSame('PAUSED OTHER: paused for the migrations 0047_next.sql, not 0089_orders_only_channel.sql',
+            $verdict(['--expect-revision=' . self::NEW, '--expect-pending=0089_orders_only_channel.sql']));
+        self::assertSame('PAUSED OTHER: paused for the migrations 0047_next.sql, not 0046_rollback_settings.sql,0047_next.sql',
+            $verdict(['--expect-revision=' . self::NEW, '--expect-pending=0046_rollback_settings.sql,0047_next.sql']));
+        self::assertSame('PAUSED', $verdict([]));
+
+        // a later run finds the writers paused (nothing pending now, the grants failing again): the first run's record stays as it was
+        $first = (string) file_get_contents($record);
+        $this->answer('migrate_status', self::APPLIED);
+        [$code, $out, $err] = $this->runScript('install_cron.sh', ['--migrate']);
+        self::assertSame(1, $code, $out . $err);
+        self::assertSame($first, (string) file_get_contents($record));
+        self::assertStringNotContainsString('pause recorded', $out);
+
+        // an install or a push holds the lock: LOCKED, exit 3, nothing read
+        $this->lock = fopen($this->root . '/run/lock/cw-prod-install.lock', 'c') ?: null;
+        self::assertNotNull($this->lock);
+        self::assertTrue(flock($this->lock, LOCK_EX | LOCK_NB));
+        $this->answer('flock_wait', '1');
+        [$code, $out, $err] = $this->runScript('install_pause.sh', $expect);
+        self::assertSame([3, 'LOCKED'], [$code, trim($out)], $err);
+        flock($this->lock, LOCK_UN);
+        fclose($this->lock);
+        $this->lock = null;
+        unlink($this->stub . '/answers/flock_wait');
+
+        // the run that succeeds: every writer back, the record gone
+        unlink($this->stub . '/answers/migrate_exit');
+        [$code, $out, $err] = $this->runScript('install_cron.sh', ['--migrate']);
+        self::assertSame(0, $code, $out . $err);
+        self::assertSame($this->resumed(), $this->running());
+        self::assertFileDoesNotExist($record);
+        self::assertSame(['INSTALL paused=no markers=none record=absent revision=- running=- pending=- at=- staged=' . self::NEW . ' live=' . self::NEW, 'CLEAR'],
+            explode("\n", trim($this->runScript('install_pause.sh', $expect)[1])));
+    }
+
+    /**
+     * CW-1145 F2 (T2-3): a pause with no whole record of the run that made it (an installer older than this one, a person, a record cut short
+     * or tampered with) is never PAUSED THIS; a record with no paused writer is no pause; the expectations go together and are whole.
+     */
+    public function testAPauseWithoutAWholeRecordIsNeverThisRelease(): void
+    {
+        $this->needBox();
+        $this->installedBox();
+        $expect = ['--expect-revision=' . self::NEW, '--expect-pending=0047_next.sql'];
+        touch($this->root . '/etc/cw/cw-https.paused');
+        [$code, $out, $err] = $this->runScript('install_pause.sh', $expect);
+        self::assertSame(0, $code, $out . $err);
+        self::assertSame(['INSTALL paused=yes markers=web record=absent revision=- running=- pending=- at=- staged=' . self::NEW . ' live=' . self::OLD,
+            'PAUSED OTHER: no whole record of the run that paused the writers (record=absent: an installer older than CW-1145 F2, or a person)'], explode("\n", trim($out)));
+        $good = 'revision=' . self::NEW . "\nrunning=" . self::OLD . "\npending=0047_next.sql\nat=2026-12-04T18:30:00Z\n";
+        $record = $this->root . '/etc/cw/cw-prod.paused-for';
+        $bad = [
+            'cut short' => 'revision=' . self::NEW . "\nrunning=" . self::OLD . "\npending=0047_next.sql\n",
+            'a key twice' => $good . 'revision=' . self::NEW . "\n",
+            'a key it does not know' => $good . "extra=1\n",
+            'a pending list with more in it' => str_replace('0047_next.sql', '0047_next.sql; rm -rf x', $good),
+            'a short revision' => str_replace('revision=' . self::NEW, 'revision=bbbb', $good),
+            'a line with no key' => "=x\n" . $good,
+            'empty' => '',
+        ];
+        foreach ($bad as $what => $content) {
+            file_put_contents($record, $content);
+            $lines = explode("\n", trim($this->runScript('install_pause.sh', $expect)[1]));
+            self::assertStringContainsString(' record=bad revision=- running=- pending=- at=- ', $lines[0], $what);
+            self::assertSame('PAUSED OTHER: no whole record of the run that paused the writers (record=bad: an installer older than CW-1145 F2, or a person)', $lines[1], $what);
+        }
+        unlink($record);
+        file_put_contents($this->base . '/elsewhere-record', $good);
+        symlink($this->base . '/elsewhere-record', $record);
+        self::assertStringStartsWith('PAUSED OTHER: no whole record', explode("\n", trim($this->runScript('install_pause.sh', $expect)[1]))[1], 'a link is not the record');
+        unlink($record);
+        file_put_contents($record, rtrim($good, "\n")); // no newline at the end: still whole
+        self::assertSame('PAUSED THIS', explode("\n", trim($this->runScript('install_pause.sh', $expect)[1]))[1]);
+        // a record and no paused writer (a run that stopped before it paused anything): no pause
+        unlink($this->root . '/etc/cw/cw-https.paused');
+        self::assertSame('CLEAR', explode("\n", trim($this->runScript('install_pause.sh', $expect)[1]))[1]);
+        // the expectations go together, whole; nothing else is taken
+        foreach ([['--expect-revision=' . self::NEW], ['--expect-pending=0047_next.sql'], ['--expect-revision=bbbb', '--expect-pending=0047_next.sql'],
+            ['--expect-revision=' . self::NEW, '--expect-pending=0047_next.sql,'], [...$expect, '--expect-revision=' . self::NEW], ['--now']] as $args) {
+            [$code, $out] = $this->runScript('install_pause.sh', $args);
+            self::assertSame([2, ''], [$code, $out], implode(' ', $args));
+        }
+    }
+
     private function needBox(): void
     {
         if (PHP_OS_FAMILY !== 'Linux' || !function_exists('posix_geteuid') || posix_geteuid() !== 0) {

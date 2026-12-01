@@ -208,27 +208,42 @@ final class HayatiCheckTest extends StockTestCase
         self::assertSame(1, $r['code'], $r['out']);
         $d = self::json($r['out']);
         self::assertSame('2026-09-26T12:00:00.000000Z', $d['pinned_at']);
+        // F2 (T2-5): 705's event names 1 of CW's 2 (the shop holds 1: CW one too many); 704's payment is before the pin and the manifest
+        // does not hold it: the shop's 1 unit and CW's 1 unit are both differences
         self::assertEqualsCanonicalizing([
             "order 703 line 1 item {$cb}: CW holds 1 units the manifest does not hold and no payment after the pin explains",
             "order 704 line 1 item {$cb}: CW holds 1 units the manifest does not hold and no payment after the pin explains",
-            "order 705 line 1 item {$cb}: CW holds 1 units the manifest does not hold and no payment after the pin explains",
+            'order 704: the shop holds 1 units for it, paid at 2026-09-26T11:00:00.000000Z, at or before the pin, and the manifest does not hold it',
+            "order 705 line 1 item {$cb}: CW holds 2, the shop holds 1 after the pin",
             'CW has 1 units taken off with the note wpa:10, which no manifest parcel or label after the pin explains',
-        ], $d['differences'], 'order 700 is as it stood at the pin: 1 held + 1 taken off by the explained wpa:11');
+        ], $d['differences'], 'order 700 is as it stood at the pin: 2, less the 1 its parcel wpa:11 took off after it = CW\'s 1 held');
         self::assertSame([['woo_order_id' => 702, 'woo_paid_at' => '2026-09-26T13:00:00.000000Z', 'units' => 1, 'items' => [$cb => 1]],
             ['woo_order_id' => 705, 'woo_paid_at' => '2026-09-26T13:10:00.000000Z', 'units' => 1, 'items' => [$cb => 1]]], $d['after_pin']['orders']);
         self::assertSame([['note' => 'wpa:11', 'label_at' => '2026-09-26T13:25:00.000000Z', 'units' => 1, 'items' => [$ca => 1]]], $d['after_pin']['parcels']);
-        // the pin on the command line wins and an --events file replaces the manifest's: at 09:00 the 11:00 payment of 704 is after it; 703 and
-        // 701's parcel have no event: still differences
+        // the pin on the command line wins and an --events file replaces the manifest's: at 09:00 the 11:00 payment of 704 is after it; 703
+        // has no event; 701's parcel is labelled after the pin, but nothing says its order was paid after it (no `seen`, no event of 701)
         $events = $manifest['events'];
         $events['parcels'][] = ['note' => 'wpa:10', 'woo_order_id' => 701, 'label_at' => '2026-09-26T10:20:00Z', 'rows' => [['line_id' => 1, 'item' => $ca]]];
         $r = self::cli('--manifest=' . $this->file((string) json_encode($manifest)), '--pinned-at=2026-09-26T09:00:00Z', '--events=' . $this->file((string) json_encode($events)));
         $d = self::json($r['out']);
         self::assertEqualsCanonicalizing([
             "order 703 line 1 item {$cb}: CW holds 1 units the manifest does not hold and no payment after the pin explains",
-            "order 705 line 1 item {$cb}: CW holds 1 units the manifest does not hold and no payment after the pin explains",
+            "order 705 line 1 item {$cb}: CW holds 2, the shop holds 1 after the pin",
+            'parcel wpa:10 (label after the pin) is for order 701, which the manifest does not hold and no payment after the pin explains',
+            'CW has 1 units taken off with the note wpa:10, which no manifest parcel or label after the pin explains',
         ], $d['differences']);
         self::assertSame([702, 704, 705], array_column($d['after_pin']['orders'], 'woo_order_id'));
+        self::assertSame(['wpa:11'], array_column($d['after_pin']['parcels'], 'note'));
+        // N2: with `seen` (every order the dry run saw at the pin) 701 was not there: paid after the pin, its parcel explained; 703 was seen paid
+        $seen = $manifest + ['seen' => [['woo_order_id' => 700, 'status' => 'processing', 'paid' => true], ['woo_order_id' => 703, 'status' => 'processing', 'paid' => true],
+            ['woo_order_id' => 704, 'status' => 'pending', 'paid' => false]]];
+        $d = self::json(self::cli('--manifest=' . $this->file((string) json_encode($seen)), '--pinned-at=2026-09-26T09:00:00Z', '--events=' . $this->file((string) json_encode($events)))['out']);
+        self::assertEqualsCanonicalizing([
+            "order 703 line 1 item {$cb}: CW holds 1 units the manifest does not hold and the order was paid at the pin",
+            "order 705 line 1 item {$cb}: CW holds 2, the shop holds 1 after the pin",
+        ], $d['differences']);
         self::assertSame(['wpa:10', 'wpa:11'], array_column($d['after_pin']['parcels'], 'note'));
+        self::assertSame(3, $d['seen']);
         // without events nothing is after the pin, whatever CW's own times say
         unset($manifest['events']);
         $d = self::json(self::cli('--manifest=' . $this->file((string) json_encode($manifest)))['out']);
@@ -238,11 +253,153 @@ final class HayatiCheckTest extends StockTestCase
         // --totals covers every unit
         $t = self::json(self::cli('--totals')['out']);
         self::assertSame([6, 2], [$t['allocated'], $t['shipped']]);
-        // an event time that is no time refuses the file
-        $bad = $manifest + ['events' => ['orders' => [['woo_order_id' => 702, 'woo_paid_at' => 'today', 'lines' => []]], 'parcels' => []]];
+        // L4: an event time that is no time sets that event aside ALONE (needs_look), never the whole file: 702 is then explained by nothing
+        $bad = $manifest + ['events' => ['orders' => [['woo_order_id' => 702, 'woo_paid_at' => 'today', 'lines' => [['line_id' => 1, 'item' => $cb, 'units' => 1]]]], 'parcels' => []]];
         $r = self::cli('--manifest=' . $this->file((string) json_encode($bad)));
         self::assertSame(1, $r['code']);
+        self::assertStringNotContainsString('bad_manifest', $r['err']);
+        $d = self::json($r['out']);
+        self::assertSame([['kind' => 'order', 'woo_order_id' => 702, 'reason' => 'not a UTC time: nothing proves its payment is after the pin', 'compared' => false]], $d['needs_look']);
+        self::assertContains("order 702 line 1 item {$cb}: CW holds 1 units the manifest does not hold and no payment after the pin explains", $d['differences']);
+        // a field of the wrong type still refuses the file
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($manifest + ['events' => ['orders' => [['woo_order_id' => 'x', 'lines' => []]]]])));
+        self::assertSame(1, $r['code']);
         self::assertStringContainsString('bad_manifest', $r['err']);
+    }
+
+    /**
+     * F2 (Codex T2-5 + T1-3): both directions at one cutoff, every unit: what the shop says after the pin (an order's holds at the cutoff, a
+     * parcel's rows) that CW holds or has taken off FEWER of is a difference, as is an order or a parcel of the shop CW has nothing of; one
+     * (line, item) of an order never hides another line of the same item. Red before F2: CW holding 1 of a post-pin event's 2 passed.
+     */
+    public function testEveryUnitTheShopNamesAtTheCutoffIsInCwAndNoMore(): void
+    {
+        $hy = $this->hayati();
+        $a = $this->item('strict', 20);
+        $b = $this->item('strict', 20);
+        [$ca, $cb] = [self::code($a), self::code($b)];
+        $this->now = new \DateTimeImmutable('2026-09-26 14:30:00', new \DateTimeZone('UTC'));
+        $this->ok($this->commit($hy, 'W700.1', [self::line($ca, 'W700.1.1', 'W700.1.2')], 'unreserved'));
+        $this->ok($this->res->ship($hy, 'W700.1', ['W700.1.1'], '2026-09-26T13:30:00Z', $this->key('ship'), 'wpa:11'));
+        $this->ok($this->commit($hy, 'W707.1', [self::line($ca, 'W707.1.1')], 'unreserved'));
+        $this->ok($this->commit($hy, 'W702.1', [self::line($cb, 'W702.1.1')], 'unreserved'));
+        $this->ok($this->commit($hy, 'W708.1', [self::line($ca, 'W708.1.1')], 'unreserved'));
+        $this->ok($this->commit($hy, 'W708.2', [self::line($ca, 'W708.2.1', 'W708.2.2')], 'unreserved'));
+        $this->ok($this->commit($hy, 'W709.1', [self::line($ca, 'W709.1.1')], 'unreserved'));
+        $this->ok($this->commit($hy, 'W710.1', [self::line($cb, 'W710.1.1')], 'unreserved'));
+        $manifest = ['channel' => 'hayativapes', 'pinned_at' => '2026-09-26T12:00:00Z',
+            'orders' => [['woo_order_id' => 700, 'lines' => [['line_id' => 1, 'item' => $ca, 'units' => 2]]],
+                ['woo_order_id' => 707, 'lines' => [['line_id' => 1, 'item' => $ca, 'units' => 1]]]],
+            'parcels' => [], 'undecided' => [],
+            'seen' => [['woo_order_id' => 700, 'status' => 'processing', 'paid' => true], ['woo_order_id' => 707, 'status' => 'processing', 'paid' => true],
+                ['woo_order_id' => 709, 'status' => 'processing', 'paid' => true], ['woo_order_id' => 710, 'status' => 'pending', 'paid' => false]],
+            'events' => ['cutoff' => '2026-09-26T15:00:00Z',
+                'orders' => [
+                    ['woo_order_id' => 702, 'woo_paid_at' => '2026-09-26T13:00:00Z', 'lines' => [['line_id' => 1, 'item' => $cb, 'units' => 2]]],
+                    ['woo_order_id' => 706, 'woo_paid_at' => '2026-09-26T13:05:00Z', 'lines' => [['line_id' => 1, 'item' => $cb, 'units' => 1]]],
+                    ['woo_order_id' => 708, 'woo_paid_at' => '2026-09-26T13:10:00Z', 'lines' => [['line_id' => 1, 'item' => $ca, 'units' => 1], ['line_id' => 2, 'item' => $ca, 'units' => 1]]],
+                    ['woo_order_id' => 710, 'woo_paid_at' => '2026-09-26T11:30:00Z', 'lines' => [['line_id' => 1, 'item' => $cb, 'units' => 1]]]],
+                'parcels' => [
+                    ['note' => 'wpa:11', 'woo_order_id' => 700, 'label_at' => '2026-09-26T13:25:00Z', 'rows' => [['line_id' => 1, 'item' => $ca], ['line_id' => 1, 'item' => $ca]]],
+                    ['note' => 'wpa:12', 'woo_order_id' => 707, 'label_at' => '2026-09-26T14:00:00Z', 'rows' => [['line_id' => 1, 'item' => $ca]]]]]];
+        $ledger = $this->ledgerCount();
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($manifest)));
+        self::assertSame(1, $r['code'], $r['out'] . $r['err']);
+        self::assertStringNotContainsString("\nok\n", $r['out']);
+        $d = self::json($r['out']);
+        self::assertEqualsCanonicalizing([
+            "order 702 line 1 item {$cb}: CW holds 1, the shop holds 2 after the pin",                 // THE red case: the shop's 2, CW's 1
+            "order 706 line 1 item {$cb}: CW holds 0, the shop holds 1 after the pin",                 // an order of the shop CW has nothing of
+            "order 708 line 2 item {$ca}: CW holds 2, the shop holds 1 after the pin",                 // line 1 of the same item matches: line 2 still counts
+            "order 709 line 1 item {$ca}: CW holds 1 units the manifest does not hold and the order was paid at the pin",
+            "parcel wpa:11 (order 700, label after the pin) line 1 item {$ca}: CW has 1 units taken off, the shop's label 2 rows",
+            "order 700 line 1 item {$ca}: CW holds 1, the manifest 2 less 2 sent after the pin (= 0)",
+            "parcel wpa:12 (order 707, label after the pin) line 1 item {$ca}: CW has 0 units taken off, the shop's label 1 rows", // a parcel CW has nothing of
+            "order 707 line 1 item {$ca}: CW holds 1, the manifest 1 less 1 sent after the pin (= 0)",
+        ], $d['differences'], 'order 710 (created before the pin, unpaid then, paid after it: N2) matches and is no difference');
+        self::assertSame('2026-09-26T15:00:00.000000Z', $d['cutoff']);
+        self::assertSame([702, 706, 708, 710], array_column($d['after_pin']['orders'], 'woo_order_id'));
+        self::assertSame(['wpa:11', 'wpa:12'], array_column($d['after_pin']['parcels'], 'note'));
+        self::assertSame([], $d['needs_look']);
+        self::assertSame($ledger, $this->ledgerCount(), 'read only');
+        // the same with CW matching the shop unit for unit: ok
+        $fixed = $manifest;
+        $fixed['events']['orders'][0]['lines'][0]['units'] = 1;
+        $fixed['events']['orders'] = array_values(array_filter($fixed['events']['orders'], static fn (array $o): bool => $o['woo_order_id'] !== 706));
+        $fixed['events']['orders'][1]['lines'][1]['units'] = 2;
+        $fixed['events']['parcels'][0]['rows'] = [['line_id' => 1, 'item' => $ca]];
+        $fixed['events']['parcels'] = [$fixed['events']['parcels'][0]];
+        $fixed['seen'][2]['paid'] = false; // 709 unpaid at the pin, paid after it: its event explains CW's unit
+        $fixed['events']['orders'][] = ['woo_order_id' => 709, 'woo_paid_at' => '2026-09-26T12:30:00Z', 'lines' => [['line_id' => 1, 'item' => $ca, 'units' => 1]]];
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($fixed)));
+        self::assertSame(0, $r['code'], $r['out'] . $r['err']);
+        self::assertStringEndsWith("\nok\n", $r['out']);
+        self::assertSame([], self::json($r['out'])['differences']);
+        // a cutoff before the pin refuses the file
+        $fixed['events']['cutoff'] = '2026-09-26T11:00:00Z';
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($fixed)));
+        self::assertSame(1, $r['code']);
+        self::assertStringContainsString('bad_manifest: events.cutoff is before the pin', $r['err']);
+    }
+
+    /**
+     * F2, N2 (the lead's choice a) + L4: the manifest's `seen` lists every order the dry run saw at the pin with its status. An order created
+     * before the pin and paid after it (absent, or seen unpaid) is explained by that payment whatever its Woo time says; one seen PAID at the
+     * pin that the manifest does not hold stays a difference. An event with no time, or after the cutoff, is set aside ALONE (needs_look).
+     */
+    public function testAnOrderNotPaidAtThePinIsExplainedByItsPaymentAfterIt(): void
+    {
+        $hy = $this->hayati();
+        $a = $this->item('strict', 10);
+        $b = $this->item('strict', 10);
+        [$ca, $cb] = [self::code($a), self::code($b)];
+        $this->now = new \DateTimeImmutable('2026-09-26 14:30:00', new \DateTimeZone('UTC'));
+        $this->ok($this->commit($hy, 'W710.1', [self::line($cb, 'W710.1.1')], 'unreserved'));
+        $this->ok($this->commit($hy, 'W711.1', [self::line($cb, 'W711.1.1')], 'unreserved'));
+        $manifest = ['channel' => 'hayativapes', 'pinned_at' => '2026-09-26T12:00:00Z', 'orders' => [], 'parcels' => [], 'undecided' => [],
+            'seen' => [['woo_order_id' => 710, 'status' => 'pending', 'paid' => false]],
+            'events' => ['cutoff' => '2026-09-26T15:00:00Z',
+                'orders' => [['woo_order_id' => 710, 'woo_paid_at' => '2026-09-26T11:30:00Z', 'lines' => [['line_id' => 1, 'item' => $cb, 'units' => 1]]],
+                    ['woo_order_id' => 711, 'woo_paid_at' => null, 'lines' => [['line_id' => 1, 'item' => $cb, 'units' => 1]]]],
+                'parcels' => []]];
+        // 710: created 11:30 (its Woo time, before the pin), seen unpaid at the pin, paid after: explained; 711: not seen at all, no time (L4):
+        // compared all the same, named
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($manifest)));
+        self::assertSame(0, $r['code'], $r['out'] . $r['err']);
+        self::assertStringEndsWith("\nok\n", $r['out']);
+        $d = self::json($r['out']);
+        self::assertSame([], $d['differences']);
+        self::assertSame([['woo_order_id' => 710, 'woo_paid_at' => '2026-09-26T11:30:00.000000Z', 'units' => 1, 'items' => [$cb => 1]],
+            ['woo_order_id' => 711, 'woo_paid_at' => null, 'units' => 1, 'items' => [$cb => 1]]], $d['after_pin']['orders']);
+        self::assertSame([['kind' => 'order', 'woo_order_id' => 711, 'reason' => 'no time (compared all the same: with `seen` the manifest decides whether it was paid after the pin)',
+            'compared' => true]], $d['needs_look']);
+        // 710 seen PAID at the pin and not held by the manifest: both the shop's unit and CW's are differences (Codex final #3)
+        $paid = $manifest;
+        $paid['seen'][0] = ['woo_order_id' => 710, 'status' => 'processing', 'paid' => true];
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($paid)));
+        self::assertSame(1, $r['code']);
+        self::assertEqualsCanonicalizing([
+            'order 710: the shop holds 1 units for it, it was paid at the pin and the manifest does not hold it',
+            "order 710 line 1 item {$cb}: CW holds 1 units the manifest does not hold and the order was paid at the pin",
+        ], self::json($r['out'])['differences']);
+        // L4: a parcel with no label time and an order paid after the cutoff are set aside alone; the rest of the file is checked
+        $more = $manifest;
+        $more['events']['parcels'][] = ['note' => 'wp:99', 'woo_order_id' => 712, 'label_at' => null, 'rows' => [['line_id' => 1, 'item' => $ca]]];
+        $more['events']['orders'][] = ['woo_order_id' => 713, 'woo_paid_at' => '2026-09-26T16:00:00Z', 'lines' => [['line_id' => 1, 'item' => $cb, 'units' => 1]]];
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($more)));
+        self::assertSame(0, $r['code'], $r['out'] . $r['err']);
+        $d = self::json($r['out']);
+        self::assertSame([711, 713, 712], array_column($d['needs_look'], 'woo_order_id'));
+        self::assertSame(['no time (compared all the same: with `seen` the manifest decides whether it was paid after the pin)', 'after the cutoff',
+            'no time: its label time is the only proof the parcel went after the pin'], array_column($d['needs_look'], 'reason'));
+        self::assertSame([true, false, false], array_column($d['needs_look'], 'compared'));
+        self::assertSame([710, 711], array_column($d['after_pin']['orders'], 'woo_order_id'));
+        // `seen` is read strictly
+        $bad = $manifest;
+        $bad['seen'][0]['paid'] = 'no';
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($bad)));
+        self::assertSame(1, $r['code']);
+        self::assertStringContainsString('bad_manifest: seen[].paid must be true or false', $r['err']);
     }
 
     /**
@@ -287,10 +444,50 @@ final class HayatiCheckTest extends StockTestCase
         $r = self::tool("{$dir}/finance_fingerprint.php", '--db=' . \CW\Tests\Support\MigrationFixture::schema('m89f'), '--from=2026-10-01', '--to=2026-11-29');
         self::assertSame(0, $r['code'], $r['err']);
         self::assertStringEndsWith("\nok\n", $r['out']);
-        self::assertSame(['check', 'from', 'to', 'paypal_forms', 'paypal_txn', 'profit_day', 'profit_item_day', 'owner_day_fact', 'gp_fee_order', 'delivery_party',
-            'rm_allocation'], array_keys(self::json($r['out'])));
+        self::assertSame(['check', 'format', 'code', 'pins', 'from', 'to', 'paypal_forms', 'paypal_txn', 'profit_day', 'profit_item_day', 'owner_day_fact', 'gp_fee_order',
+            'delivery_party', 'rm_allocation'], array_keys(self::json($r['out'])));
         self::assertSame(2, self::tool("{$dir}/finance_fingerprint.php", '--release=/nonexistent', '--db=' . TestDb::name())['code'], 'a second --release is a usage error');
         @rmdir($dir);
+    }
+
+    /**
+     * F2 (Codex T2-10): the fingerprint says what it is - its format, the sha256 of the class file that printed it, the release pins the kit
+     * gave (both or neither, 40 lowercase hex each) and its window - and the three runners print the same bytes for the same pins; other pins
+     * or another window print other bytes, so the kit refuses a stale finance_before.json before it switches anything.
+     */
+    public function testTheFingerprintSaysItsFormatCodePinsAndWindow(): void
+    {
+        $this->site('vapeandgo');
+        $root = dirname(__DIR__, 3);
+        [$tip, $live] = [str_repeat('a', 40), str_repeat('b', 40)];
+        $args = ['--from=2026-10-01', '--to=2026-11-29', "--pin-cw-tip={$tip}", "--pin-cw-live={$live}"];
+        $r = self::cli('--finance', ...$args);
+        self::assertSame(0, $r['code'], $r['err']);
+        self::assertStringEndsWith("\nok\n", $r['out']);
+        $d = self::json($r['out']);
+        self::assertSame(['check', 'format', 'code', 'pins', 'from', 'to'], array_slice(array_keys($d), 0, 6));
+        self::assertSame(['finance', 2, hash_file('sha256', "{$root}/src/Ops/FinanceFingerprint.php"), ['cw_tip' => $tip, 'cw_live' => $live], '2026-10-01', '2026-11-29'],
+            [$d['check'], $d['format'], $d['code'], $d['pins'], $d['from'], $d['to']]);
+        $bin = self::proc([PHP_BINARY, "{$root}/bin/finance_fingerprint.php", '--admin', '--db=' . TestDb::name(), ...$args]);
+        self::assertSame(hash('sha256', $r['out']), hash('sha256', $bin['out']), 'bin/finance_fingerprint.php: the same bytes for the same pins');
+        $tool = self::tool("{$root}/tools/finance_fingerprint.php", '--db=' . TestDb::name(), ...$args);
+        self::assertSame(hash('sha256', $r['out']), hash('sha256', $tool['out']), 'the BEFORE runner: the same bytes for the same pins');
+        // no pins: null; other pins, another window: other bytes
+        self::assertNull(self::json(self::cli('--finance', '--from=2026-10-01', '--to=2026-11-29')['out'])['pins']);
+        self::assertNotSame(hash('sha256', $r['out']), hash('sha256', self::cli('--finance', '--from=2026-10-01', '--to=2026-11-29', "--pin-cw-tip={$tip}",
+            '--pin-cw-live=' . str_repeat('c', 40))['out']));
+        self::assertNotSame(hash('sha256', $r['out']), hash('sha256', self::cli('--finance', '--from=2026-10-01', '--to=2026-11-28', "--pin-cw-tip={$tip}",
+            "--pin-cw-live={$live}")['out']));
+        // half the pins, a short id, an upper-case id: a usage error (2), never `ok`, from all three runners
+        foreach ([["--pin-cw-tip={$tip}"], ["--pin-cw-tip={$tip}", '--pin-cw-live=abc123'], ['--pin-cw-tip=' . strtoupper($tip), "--pin-cw-live={$live}"]] as $bad) {
+            foreach ([self::cli('--finance', ...$bad), self::proc([PHP_BINARY, "{$root}/bin/finance_fingerprint.php", '--admin', '--db=' . TestDb::name(), ...$bad]),
+                self::tool("{$root}/tools/finance_fingerprint.php", '--db=' . TestDb::name(), ...$bad)] as $i => $x) {
+                self::assertSame(2, $x['code'], "runner {$i}: " . implode(' ', $bad) . ': ' . $x['err']);
+                self::assertStringNotContainsString("ok\n", $x['out']);
+            }
+        }
+        // the pins go with --finance only
+        self::assertSame(2, self::cli('--totals', "--pin-cw-tip={$tip}", "--pin-cw-live={$live}")['code']);
     }
 
     /** Codex final #18: a GBP 10 change in any figure the profit pages read (fee_other, fee_cost, gp_fee, delivery_cost, a card fee, a PayPal allocation, the Dashboard's daily facts) moves the fingerprint. */
