@@ -196,8 +196,8 @@ final class OrdersOnlyServicesTest extends StockTestCase
             (new ChannelHealth(self::$db))->problems(null, 180, ['feed_lag' => 60]));
         self::assertSame(['feed_lag:vapeandgo'], $problems());
         // an item code it could not link: `hayati_item`, with the codes, units and age
-        self::$db->exec("INSERT INTO orders_only_exception (channel_id, order_ref, item_code, reason, units, first_seen_at, last_seen_at) "
-            . "VALUES (?, 'W1.1', 'CW-999999', 'unknown_item', 2, NOW(6) - INTERVAL 2 HOUR, NOW(6))", [$hy->channelId]);
+        self::$db->exec("INSERT INTO orders_only_exception (channel_id, order_key, order_ref, item_code, reason, units, first_seen_at, last_seen_at) "
+            . "VALUES (?, 'W1', 'W1.1', 'CW-999999', 'unknown_item', 2, NOW(6) - INTERVAL 2 HOUR, NOW(6))", [$hy->channelId]);
         self::assertSame(['hayati_item:hayativapes', 'feed_lag:vapeandgo'], $problems());
         $p = (new ChannelHealth(self::$db))->problems(null, 180, [])[0];
         self::assertSame(['hayati_item', 1, 2, 'CW-999999'], [$p['problem'], $p['data']['open'], $p['data']['units'], $p['data']['codes']]);

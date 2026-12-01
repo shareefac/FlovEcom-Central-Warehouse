@@ -8,7 +8,8 @@
 --    enforced on the SERVER (HY2-HY8): the API routes such a channel may call, the services that refuse it, the pages that leave it out and
 --    the invariants (HY12). Every existing channel reads `site` (the default), so nothing a site does changes.
 --  * orders_only_exception: the staff exceptions of an orders_only channel (HY5): a CW item code a paid order of the shop names that CW
---    cannot link (no such item; a shop's own item): the units, why, since when. At most one OPEN row per (channel, code, ref); it closes by
+--    cannot link (no such item; a shop's own item): the units, why, since when. At most one OPEN row per (channel, code, ORDER) - the ref up
+--    to its last dot, W<woo id> - so the connector's retry under a new ref refreshes it (A3, the lead 1 Dec 2026); it closes by
 --    itself when the code links on a later commit (`linked`) or every unit of its order is cancelled (`cancelled`), or by a mapping lead or
 --    a manager with a reason (`person`, audited). A closed row never reopens: a new problem opens a new row. The health check and the page
 --    Store listings > Shop items not linked list the open ones with their age (ChannelHealth problem `hayati_item`, Alerts).
@@ -30,10 +31,12 @@ DEALLOCATE PREPARE cw_0089;
 CREATE TABLE IF NOT EXISTS orders_only_exception (
   id             BIGINT UNSIGNED   NOT NULL AUTO_INCREMENT,
   channel_id     SMALLINT UNSIGNED NOT NULL COMMENT 'an orders_only channel (0089, HY5)',
-  order_ref      VARCHAR(64)       NOT NULL COMMENT 'the reservation ref the commit named',
+  order_key      VARCHAR(64)       NOT NULL COMMENT 'the ORDER: the commit''s ref up to its last dot (W<woo id>), the ref itself when it has none',
+  order_ref      VARCHAR(64)       NOT NULL COMMENT 'the ref of the latest commit that named the code (a retry under a new ref refreshes it)',
   item_code      VARCHAR(64)       NOT NULL COMMENT 'the CW item code the order line named, as CW normalised it (upper case)',
   reason         VARCHAR(32)       NOT NULL COMMENT 'unknown_item (no such CW item) | own_item (a shop''s own item, CW-1153)',
-  units          INT UNSIGNED      NOT NULL COMMENT 'the units of that code the commit could not record',
+  units          INT UNSIGNED      NOT NULL COMMENT 'the units of that code the latest commit could not record',
+  seen           INT UNSIGNED      NOT NULL DEFAULT 1 COMMENT 'how many commits named it while it was open (a retry refreshes the open row)',
   status         ENUM('open','closed') NOT NULL DEFAULT 'open',
   first_seen_at  DATETIME(6)       NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   last_seen_at   DATETIME(6)       NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -41,16 +44,16 @@ CREATE TABLE IF NOT EXISTS orders_only_exception (
   closed_how     ENUM('linked','cancelled','person') NULL COMMENT 'linked: the code linked on a later commit; cancelled: every unit of its order cancelled; person: closed by hand',
   closed_by      INT UNSIGNED      NULL COMMENT 'person: who closed it (a mapping lead or a manager)',
   closed_note    VARCHAR(191)      NULL COMMENT 'linked by <ref> | order cancelled (<ref>) | the person''s reason (10 characters or more)',
-  open_order_ref VARCHAR(64)       GENERATED ALWAYS AS (IF(status = 'open', order_ref, NULL)) STORED
-                 COMMENT 'one OPEN exception per (channel, code, ref): a closed one never reopens, a new problem opens a new row',
+  open_order_key VARCHAR(64)       GENERATED ALWAYS AS (IF(status = 'open', order_key, NULL)) STORED
+                 COMMENT 'one OPEN exception per (channel, code, ORDER): a retry under any ref refreshes it; a closed one never reopens, a new problem opens a new row',
   PRIMARY KEY (id),
-  UNIQUE KEY uq_orders_only_exception_open (channel_id, item_code, open_order_ref),
+  UNIQUE KEY uq_orders_only_exception_open (channel_id, item_code, open_order_key),
   KEY ix_orders_only_exception_open (status, channel_id, first_seen_at),
-  KEY ix_orders_only_exception_ref (channel_id, order_ref),
+  KEY ix_orders_only_exception_order (channel_id, order_key),
   KEY ix_orders_only_exception_by (closed_by),
   CONSTRAINT fk_orders_only_exception_channel FOREIGN KEY (channel_id) REFERENCES channel (id),
   CONSTRAINT fk_orders_only_exception_by FOREIGN KEY (closed_by) REFERENCES staff_user (id),
-  CONSTRAINT ck_orders_only_exception_units CHECK (units > 0),
+  CONSTRAINT ck_orders_only_exception_units CHECK (units > 0 AND seen > 0),
   CONSTRAINT ck_orders_only_exception_closed CHECK ((status = 'open') = (closed_at IS NULL) AND (status = 'open') = (closed_how IS NULL)
     AND (closed_how <=> 'person') = (closed_by IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci

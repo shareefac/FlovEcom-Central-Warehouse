@@ -144,6 +144,56 @@ final class HayatiCheckTest extends StockTestCase
         self::assertStringContainsString('bad_manifest', $r['err']);
     }
 
+    /** A3 (the lead): a pinned cut (the dry run's time): what was first paid / sent after it is listed apart, not a difference; before it, it is. */
+    public function testTheManifestsPinnedCutBothSides(): void
+    {
+        $hy = $this->hayati();
+        $a = $this->item('strict', 10);
+        $b = $this->item('strict', 10);
+        [$ca, $cb] = [self::code($a), self::code($b)];
+        $at = fn (string $t) => $this->now = new \DateTimeImmutable("2026-09-26 {$t}:00", new \DateTimeZone('UTC'));
+        // before the pin (12:00): order 700 held (in the manifest); order 701 paid and sent at 10:30 (the manifest misses its parcel);
+        // order 703 paid at 11:00 (the manifest misses it)
+        $at('10:00');
+        $this->ok($this->commit($hy, 'W700.1', [self::line($ca, 'W700.1.1', 'W700.1.2')], 'unreserved'));
+        $this->ok($this->commit($hy, 'W701.1', [self::line($ca, 'W701.1.1')], 'unreserved'));
+        $at('10:40');
+        $this->ok($this->res->ship($hy, 'W701.1', ['W701.1.1'], '2026-09-26T10:30:00Z', $this->key('ship'), 'wpa:10'));
+        $at('11:00');
+        $this->ok($this->commit($hy, 'W703.1', [self::line($cb, 'W703.1.1')], 'unreserved'));
+        // after the pin: order 702 first paid at 13:00; one unit of the manifest's order 700 sent at 13:30
+        $at('13:00');
+        $this->ok($this->commit($hy, 'W702.1', [self::line($cb, 'W702.1.1')], 'unreserved'));
+        $at('14:00');
+        $this->ok($this->res->ship($hy, 'W700.1', ['W700.1.1'], '2026-09-26T13:30:00Z', $this->key('ship'), 'wpa:11'));
+        $manifest = ['channel' => 'hayativapes', 'pinned_at' => '2026-09-26T12:00:00Z',
+            'orders' => [['woo_order_id' => 700, 'lines' => [['line_id' => 1, 'item' => $ca, 'units' => 2]]]], 'parcels' => [], 'undecided' => []];
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($manifest)));
+        self::assertSame(1, $r['code'], 'before the pin, differences stay: ' . $r['out']);
+        $d = self::json($r['out']);
+        self::assertSame('2026-09-26T12:00:00.000000Z', $d['pinned_at']);
+        self::assertEqualsCanonicalizing(['order 703: CW holds 1 units, the manifest holds none', 'CW has units taken off with the note wpa:10, which no manifest parcel has'],
+            $d['differences'], 'order 700 is as it stood at the pin (1 held + 1 sent after it)');
+        self::assertSame([['woo_order_id' => 702, 'first_paid' => '2026-09-26T13:00:00.000000Z', 'units' => 1, 'items' => [$cb => 1]]], $d['after_pin']['orders']);
+        self::assertSame([['note' => 'wpa:11', 'sent' => '2026-09-26T13:30:00.000000Z', 'units' => 1, 'items' => [$ca => 1]]], $d['after_pin']['parcels']);
+        self::assertSame(2, $d['after_pin']['units']);
+        // the pin on the command line wins: at 09:00 everything above happened after it -> ok
+        $r = self::cli('--manifest=' . $this->file((string) json_encode($manifest)), '--pinned-at=2026-09-26T09:00:00Z');
+        self::assertSame(0, $r['code'], $r['out'] . $r['err']);
+        self::assertStringEndsWith("\nok\n", $r['out']);
+        $d = self::json($r['out']);
+        self::assertSame([], $d['differences']);
+        self::assertSame([702, 703], array_column($d['after_pin']['orders'], 'woo_order_id'));
+        self::assertSame(['wpa:10', 'wpa:11'], array_column($d['after_pin']['parcels'], 'note'));
+        // --totals covers every unit, pinned or not
+        $t = self::json(self::cli('--totals')['out']);
+        self::assertSame([3, 2], [$t['allocated'], $t['shipped']]);
+        // a pin that is no time refuses the file
+        $r = self::cli('--manifest=' . $this->file((string) json_encode(['pinned_at' => 'yesterday'] + $manifest)));
+        self::assertSame(1, $r['code']);
+        self::assertStringContainsString('bad_manifest', $r['err']);
+    }
+
     public function testTheFinanceFingerprintIsTheSameBeforeAndAfterTheChannelIsMade(): void
     {
         $this->site('vapeandgo');

@@ -103,6 +103,29 @@ final class OrdersOnlyExceptionsTest extends ApiKernelTestCase
         self::assertSame(['W601.1', 'CW-999998', 'open', null], self::exceptions()[1], 'W6010 is another order than W601');
     }
 
+    /** A3 (the lead): ONE open row per channel + code + ORDER: the connector's retry under a new ref (or the same ref, a new key) refreshes it. */
+    public function testARetryUnderANewRefRefreshesTheOneOpenRowOfItsOrder(): void
+    {
+        [, $key] = $this->hayati();
+        $open = static fn (string $code): array => self::$db->all("SELECT order_ref, units FROM orders_only_exception WHERE item_code = ? AND status = 'open' ORDER BY id", [$code]);
+        self::data($this->commitHy($key, 'W630.1', [self::line('CW-999999', 'W630.1.1')]));
+        self::assertSame([['order_ref' => 'W630.1', 'units' => 1]], array_map(static fn (array $r): array => ['order_ref' => (string) $r['order_ref'], 'units' => (int) $r['units']], $open('CW-999999')));
+        $first = self::$db->one('SELECT id, first_seen_at, last_seen_at FROM orders_only_exception');
+        // the retry under a new ref of the same order (2 units now): the same row, refreshed
+        self::data($this->commitHy($key, 'W630.2', [self::line('CW-999999', 'W630.1.2', 'W630.1.3')]));
+        self::assertSame([['order_ref' => 'W630.2', 'units' => 2]], array_map(static fn (array $r): array => ['order_ref' => (string) $r['order_ref'], 'units' => (int) $r['units']], $open('CW-999999')),
+            'still ONE open row of the order and code, refreshed');
+        // and again under the same ref with a new key (CW recorded nothing of it)
+        self::data($this->commitHy($key, 'W630.2', [self::line('CW-999999', 'W630.1.2', 'W630.1.3')]));
+        $row = self::$db->one('SELECT id, order_key, seen, first_seen_at, last_seen_at FROM orders_only_exception');
+        self::assertSame([(int) $first['id'], 'W630', 3, (string) $first['first_seen_at']], [(int) $row['id'], (string) $row['order_key'], (int) $row['seen'], (string) $row['first_seen_at']]);
+        self::assertGreaterThanOrEqual((string) $first['last_seen_at'], (string) $row['last_seen_at']);
+        // another order with the same code: its own row
+        self::data($this->commitHy($key, 'W6300.1', [self::line('CW-999999', 'W6300.1.1')]));
+        self::assertCount(2, $open('CW-999999'));
+        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM orders_only_exception WHERE order_key = 'W630'"));
+    }
+
     public function testItClosesByItselfWhenTheCodeLinksAndNeverReopens(): void
     {
         [, $key] = $this->hayati();
