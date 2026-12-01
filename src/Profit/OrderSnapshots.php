@@ -28,7 +28,8 @@ use CW\Reports\ReportRefresh;
  *               holds the latest snapshot WORKED OUT, the one the order's rows say) and its queue row taken away only while that snapshot
  *               is still the newest (a newer one stays queued). A refused snapshot never reaches order_snapshot.
  *  store()      accept() and the order's apply at once (the bulk files, tests): the same result as the API, worked out now.
- *  apply()      the order (sale_order), its lines (sale_line) and parcels (sale_parcel), the re-send figures of the order it is a re-send
+ *  apply()      the order (sale_order), its lines (sale_line) and parcels (sale_parcel), its points and coupon codes (sale_discount and
+ *               sale_discount_entry, CW-1204), the re-send figures of the order it is a re-send
  *               of, and the day summaries (profit_day, profit_item_day: by the difference between what the order counted before and
  *               now, in key order; its delivery bill lines' cost goes with its day: docs/decisions.md DL12).
  *  recompute()  apply() again with the stored snapshot (the returns sweep; the ERPNext import and the re-cost with their costs).
@@ -39,7 +40,7 @@ use CW\Reports\ReportRefresh;
  * the listing's link when the line is first stored.
  *
  * Lock order (the money work): the order's guards (named locks), the profit_day rows of its days, its sale_order and sale_line rows, its
- * sale_parcel rows, the sale_order row of the order it is a re-send of, profit_item_day and profit_day rows in key order, and
+ * sale_parcel rows, its sale_discount / sale_discount_entry rows (CW-1204: its own, nobody else's), the sale_order row of the order it is a re-send of, profit_item_day and profit_day rows in key order, and
  * last its order_snapshot row, then its order_snapshot_queue row (both at the very end). The API locks only the queue row.
  */
 final class OrderSnapshots
@@ -1011,6 +1012,9 @@ final class OrderSnapshots
         $oldParcels = $db->all($parcelCols, [$channelId, $ref]);
         $this->parcels($db, $channelId, $ref, $body['parcels'], $now);
         $newParcels = $db->all($parcelCols, [$channelId, $ref]);
+        // CW-1204 (0090, docs/decisions.md PC4-PC5): the order's points and coupon codes as this snapshot's list says, replaced whole (none kept
+        // when it has no list: an older connector); its own rows only, under its guards, after its sale_order row (their foreign key)
+        SaleDiscounts::write($db, $channelId, $ref, $body['discounts'] ?? null, $order, $now);
         // The re-send figures of the first order(s) of the chain(s) this one is (or was) in: its parent followed up to the order that is none's
         // re-send (PR143).
         $parents = [];

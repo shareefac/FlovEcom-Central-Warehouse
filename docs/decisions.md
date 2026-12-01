@@ -23397,3 +23397,61 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
   base, tip, base: base1 = base2 proves nothing moved in between; all three equal = pass. It proves the tip reads finance as the base does;
   that our own steps change no finance row rests on HY19 (0089 is structure only), HY11 (create's tests), OO6 and the frozen baseline kept
   as evidence.
+
+## Points and coupon codes per order (CW-1204, branch `discount-split`, 1 Dec 2026; PC1-PC8; migration 0090; connector 0.4.21)
+
+The owner, 1 Dec 2026 ~18:50 UK, on order 1360050's Profit page: "doesnt this page shows how much was in terms of points and coupons used and
+which coupon was used. a break?"; then: "i dont think i need mulitbuy. i just need points and coupon codes. those breakdown. multibuuy will be an
+overkill." So: points and coupon codes only; no multi-buy or offer split.
+
+**PC1. Where the figures come from.** The shops keep both in `orders_additional_charges`: `oac_type` Coupon (oac_code = the code typed,
+oac_final_amount = the GBP taken off inc VAT) and points (oac_amount = the points spent, oac_final_amount = their GBP value inc VAT). Together they
+are the shop's order discount spread over the lines (`ordi_discount_amount`, CW's sale_line.discount_inc). orders_master.ord_coupon_code /
+ord_coupon_id are never filled and are not read. Other types (shipment, the admin's manual charges) are no discount and are not sent. Connector
+0.4.21 sends them in the order snapshot as an optional `discounts` list (one indexed, batched query per read batch; only where the table has an
+index on oac_ord_id). From code only, a likely reason the November totals differ by GBP 3 (order discount GBP 57,175.54, coupons + points GBP
+57,172.54): the admin's Create order screen saves `ord_total_discount` straight from its form (app_config/modules/order.php, the allow-lists of
+update_order) with no orders_additional_charges row, so a staff discount on an office order is in the order discount and in neither list
+(the mark, PC4, finds such orders).
+
+**PC2. The contract (SnapshotBody).** `discounts` absent: no key in the normalised body (exactly what CW stored before: its hash unchanged, an
+older connector's snapshot stays "same"; the order shows "not sent by this shop yet"). `[]`: none on the order. Otherwise a list of at most 20
+objects: {kind: coupon, code, amount_inc, refunded} or {kind: points, points, amount_inc, refunded}; kind exactly coupon / points; a coupon's code
+key present, null or 1-64 of A-Z 0-9 - _ (the connector trims and upper-cases, and sends null for any other shape: never a name or an e-mail);
+points a whole number 0..2,147,483,647; amount_inc whole pence 0..MAX_PENCE; refunded true / false. A bad list or entry is 400 bad_snapshot
+naming the field (discounts[1].code), never its content; `"discounts": {}` in the JSON is refused (it would decode as an empty list). An entry
+keeps only its own fields (a points entry never keeps a code, unknown keys are never kept). The list is the body's last key.
+
+**PC3. No flood after the upgrade (connector side).** A body that grows changes its hash, so every order with a discount would look changed to
+the connector's sweeps and nightly pass. The connector therefore treats a stored hash equal to the new body's hash WITHOUT the list
+(cw_snapshot_hash_legacy) as unchanged: an order CW holds from an older connector is sent with its list only when it changes for real, or on
+purpose by the back-fill (`bin/snapshot_sweep.php --discounts --from=YYYY-MM-DD [--to=] [--only-with-discounts] [--per-second=N] [--go]`: a dry
+run unless --go; at most 10 orders a second by default, only while fewer than 250 snapshot rows wait in the outbox, so the live feed keeps room;
+its place saved per page, so a stopped run continues).
+
+**PC4. The mark.** When points + coupons differ from the order's discount on its lines (sale_order.discount_inc) by more than 5 pence
+(SaleDiscounts::DIFF_PENCE: the shop's spread leaves pennies), both are kept as sent and the order is marked (`sale_discount.differs`); its page
+says both figures and the Dashboard counts such orders. Nothing is refused for it.
+
+**PC5. Storage (0090).** `sale_discount` (per order: the entries added up, its day, the mark, the snapshot version) and `sale_discount_entry`
+(each entry as sent, in its order), written only by OrderSnapshots::apply (SaleDiscounts::write) inside the snapshot's transaction, holding the
+order's guards, after its sale_order row: replaced whole with each newer snapshot; a snapshot without the list leaves none. The day is the
+order's paid UK day when it is paid and not a re-send (owner_day_fact's definition of the discounts card), else NULL; only apply() changes an
+order's day or parent, and it rewrites these rows each time, so the day always matches the order. The list changes no money figure (no profit,
+cost, day summary or fee moves). The app login has full rights on both (rows are replaced); the undo drops them (entries first).
+
+**PC6. The order's page.** A "Points and coupons" block after the money: one row per entry ("Points spent: 1,250 points" with their value;
+"Coupon ZZTEST20" by its code; a code in another shape "Coupon (its code was in another shape: not kept)"; an entry given back on a refund says
+so), then "Discount total". An empty list: "No points or coupon were used on this order."; no list: "Points and coupons: not sent by this shop
+yet."; the mark: "The discount on this order's lines is X; its points and coupons add up to Y."
+
+**PC7. The Dashboard's discounts card.** Read only with the order cards (once the daily facts are whole), in the page's one snapshot, by the
+same shops, days and order definition: each day's row keeps its orders with a discount and its discounts (owner_day_fact) and adds Points (GBP,
+orders with points), Coupons (GBP, orders with a coupon) and Not split (the rest: orders whose shop has not sent the list, a staff discount,
+pennies); then "Coupon codes used" for the days and shop: code, orders, GBP taken off, the 20 largest by money (then orders, then code), the rest
+added up in one row, the coupons' total; both tables sortable. Two indexed reads (sale_discount by (channel, day); sale_discount_entry by
+(channel, day, kind)). The card full width (eight columns). The same permission as the card always had (profit.view; the business owner's
+view-only job sees exactly this card, no new page or link).
+
+**PC8. Not built (the owner's word):** multi-buy / offer split; the coupon's own settings (marketing_coupon_settings, which may hold a customer's
+e-mail) are never read; the Dashboard's downloads carry no discounts table (none did before).

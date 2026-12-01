@@ -12,6 +12,9 @@
 // card was charged, or its share of the month's invoice; none: nothing shown.
 // CW-1153 (the Codex review of bd9104d, M7 and M8): the goods, cost, re-send cost and profits above are OURS (ProfitViews::split(), the same
 // calculation as Profit by order's rows); the selling shop's own goods on the order (and its own goods re-sent) are in a table of their own.
+// CW-1204 (0090, docs/decisions.md PC6): its points and coupons as its shop sent them (connector 0.4.21): one row per entry (points spent
+// with their value, each coupon by its code; one given back on a refund says so), their total; when they differ from the discount on the order's
+// lines by more than a few pence, a note says both; none: "none used"; no list from its shop: "not sent by this shop yet".
 $o = $order;
 $ours = $split['ours'];
 $shopOwn = $split['own'];
@@ -110,6 +113,27 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
   </tbody>
 </table>
 </div>
+<?php endif; ?>
+
+<h2><?= $word('PROFIT', 'disc_table') ?></h2>
+<?php if ($discounts === null): ?>
+<p class="muted"><?= $word('PROFIT', 'disc_not_sent') ?></p>
+<?php elseif ($discounts['entries'] === []): ?>
+<p class="muted"><?= $word('PROFIT', 'disc_none') ?></p>
+<?php else: ?>
+<div class="table-wrap">
+<table class="stack rp-table profit-order-discounts">
+  <tbody>
+<?php foreach ($discounts['entries'] as $dx): ?>
+    <tr><th scope="row"><?php if ($dx['kind'] === 'points'): ?><?= $say('PROFIT', 'disc_points', (int) $dx['points']) ?><?php elseif ($dx['code'] !== null): ?><?= $say('PROFIT', 'disc_coupon', (string) $dx['code']) ?><?php else: ?><?= $word('PROFIT', 'disc_coupon_nocode') ?><?php endif; ?><?php if ($dx['refunded']): ?> <span class="muted"><?= $word('PROFIT', 'disc_refunded') ?></span><?php endif; ?></th><td class="num"><?= $money($dx['amount_inc'] / 100) ?></td></tr>
+<?php endforeach; ?>
+    <tr class="rp-total"><th scope="row"><?= $word('PROFIT', 'disc_total') ?></th><td class="num"><?= $money($discounts['total'] / 100) ?></td></tr>
+  </tbody>
+</table>
+</div>
+<?php endif; ?>
+<?php if ($discounts !== null && $discounts['differs']): ?>
+<p class="note disc-differs" role="status"><?= $say('PROFIT', 'disc_differs', \CW\Ui\Html::money($discounts['order_discount'] / 100), \CW\Ui\Html::money($discounts['total'] / 100)) ?></p>
 <?php endif; ?>
 
 <h2><?= $word('PROFIT', 'delivery_table') ?></h2>

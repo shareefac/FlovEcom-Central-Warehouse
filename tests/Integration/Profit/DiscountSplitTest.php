@@ -30,7 +30,8 @@ final class DiscountSplitTest extends OwnerViewTestCase
             'currency' => 'GBP', 'parent_ref' => null, 'lines' => [
                 ['line_id' => '91000011', 'variant_id' => '1', 'qty' => 1, 'price_inc' => 2000, 'discount_inc' => 1000, 'cancelled' => false, 'refund_inc' => 0, 'free' => false],
                 ['line_id' => '91000012', 'variant_id' => '1', 'qty' => 1, 'price_inc' => 1500, 'discount_inc' => 570, 'cancelled' => false, 'refund_inc' => 0, 'free' => false]],
-            'delivery' => null, 'order_refund_inc' => 0, 'grand_inc' => 1930, 'parcels' => []] + $more;
+            'delivery' => null, 'order_refund_inc' => 0, 'grand_inc' => 1930, 'parcels' => []];
+        $b = $more + $b; // what the test names wins
         if ($discounts !== null) {
             $b['discounts'] = $discounts;
         }
@@ -132,6 +133,27 @@ final class DiscountSplitTest extends OwnerViewTestCase
         self::assertSame(['2026-11-18', ['2026-11-18', '2026-11-18']], [self::head($ch, '1567473')['day'], array_column(self::entries($ch, '1567473'), 6)]);
     }
 
+    public function testTheInvariantFindsAListThatNoLongerAddsUpOrCountsOnAnotherDay(): void
+    {
+        self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');
+        $ch = (int) $this->site('vapeandgo', 'live')->channelId;
+        $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->modify('-5 minutes')->format('Y-m-d\TH:i:s\Z');
+        (new OrderSnapshots(self::$db))->store($ch, '1567490', self::body(1, self::list(), ['placed_at' => $now, 'paid_at' => $now,
+            'lines' => [['line_id' => '91000111'] + self::body(1, null)['lines'][0], ['line_id' => '91000112'] + self::body(1, null)['lines'][1]]]), 'api');
+        $today = \CW\Reports\ReportRefresh::ukDay(\CW\Clock::db(\CW\Clock::now()));
+        self::assertSame([], \CW\Profit\SaleDiscounts::invariants(self::$db, $today), 'as written: clean');
+        self::$db->exec("UPDATE sale_discount SET coupons_inc = coupons_inc + 1 WHERE order_ref = '1567490'");
+        self::assertStringContainsString('coupons_inc', implode(' | ', \CW\Profit\SaleDiscounts::invariants(self::$db, $today)), 'a sum that no longer adds up');
+        self::$db->exec("UPDATE sale_discount SET coupons_inc = coupons_inc - 1 WHERE order_ref = '1567490'");
+        self::$db->exec("UPDATE sale_discount_entry SET day = DATE_SUB(day, INTERVAL 1 DAY) WHERE order_ref = '1567490' AND pos = 1");
+        self::assertStringContainsString('an entry counts on', implode(' | ', \CW\Profit\SaleDiscounts::invariants(self::$db, $today)), 'an entry on another day');
+        self::$db->exec("UPDATE sale_discount_entry SET day = DATE_ADD(day, INTERVAL 1 DAY) WHERE order_ref = '1567490' AND pos = 1");
+        self::$db->exec("UPDATE sale_discount SET differs = 1 WHERE order_ref = '1567490'");
+        self::assertStringContainsString('its mark says 1', implode(' | ', \CW\Profit\SaleDiscounts::invariants(self::$db, $today)), 'a mark its figures do not say');
+        self::$db->exec("UPDATE sale_discount SET differs = 0 WHERE order_ref = '1567490'");
+        self::assertSame([], \CW\Profit\SaleDiscounts::invariants(self::$db, $today), 'put back: clean (the after-test invariants run too)');
+    }
+
     /** @return list<list<string>> the rows of a table (by class) as text */
     private static function rows(UiResponse $r, string $class, string $part = 'tbody'): array
     {
@@ -192,7 +214,8 @@ final class DiscountSplitTest extends OwnerViewTestCase
             'cancelled' => false, 'refund_inc' => 0, 'free' => false];
         $order = static function (string $ref, string $paid, int $disc, ?array $list, array $more = []) use ($s, $ch, $line): void {
             $b = ['v' => 1, 'version' => 1, 'order_no' => $ref, 'status' => 'completed', 'placed_at' => $paid, 'paid_at' => $paid, 'gateway' => 'globalpay', 'currency' => 'GBP',
-                'parent_ref' => null, 'lines' => [$line($ref . '1', $disc)], 'delivery' => null, 'order_refund_inc' => 0, 'grand_inc' => 5000 - $disc, 'parcels' => []] + $more;
+                'parent_ref' => null, 'lines' => [$line($ref . '1', $disc)], 'delivery' => null, 'order_refund_inc' => 0, 'grand_inc' => 5000 - $disc, 'parcels' => []];
+            $b = $more + $b; // what the call names wins
             if ($list !== null) {
                 $b['discounts'] = $list;
             }

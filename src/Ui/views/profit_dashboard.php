@@ -2,7 +2,7 @@
 // Profit › Dashboard (CW-1198, 0088; docs/decisions.md OV9, OV11-OV14; PLAN 4, 5, 6 and 13; the approved design of 30 Nov 2026, Main.dc.html):
 // the options (days, From / To, shop, compare; Show page-local, "Keep this shop" the switch), the line that names what is shown, the at-a-glance
 // chips, six tiles, today so far, the day chart, where the money went, needs a look, the shops side by side, best sellers and losses, delivery,
-// payment fees, refunds, sent in part and follow-ups, discounts. Every figure opens the Profit page behind it for the same shop and days. Charts
+// payment fees, refunds, sent in part and follow-ups, discounts (CW-1204: split into points and coupons, with the coupon codes used). Every figure opens the Profit page behind it for the same shop and days. Charts
 // are server-drawn <svg> (Ui\Charts); app.js adds the tooltip, the series switches, the sort and the From / To rule. On a phone one column.
 $D = \CW\Ui\Words::DASH;
 $c = $d['cur'];
@@ -355,18 +355,58 @@ $sumRows = static function (array $rows, string $k): int {
 <?php if ($d['orders'] === null): ?>
   <p class="muted"><?= $e($ordersOver) ?></p>
 <?php else: ?>
+<?php
+// CW-1204 (0090, docs/decisions.md PC7): each day's discounts split into points and coupons as the orders' shops sent them (connector 0.4.21);
+// "Not split": the rest of the day's discounts (orders whose shop has not sent the list yet, a staff discount on an office order, pennies)
+$split = $d['orders']['split'];
+$sd = static fn (string $dk): array => $split['days'][$dk] ?? ['points_inc' => 0, 'points_orders' => 0, 'coupons_inc' => 0, 'coupon_orders' => 0];
+$discTot = ['orders' => 0, 'inc' => 0, 'points_inc' => 0, 'points_orders' => 0, 'coupons_inc' => 0, 'coupon_orders' => 0];
+foreach ($d['orders']['discounts'] as $dayKey => $x) {
+    $discTot['orders'] += $x['orders'];
+    $discTot['inc'] += $x['inc'];
+    foreach (['points_inc', 'points_orders', 'coupons_inc', 'coupon_orders'] as $k) {
+        $discTot[$k] += $sd((string) $dayKey)[$k];
+    }
+}
+?>
   <div class="table-wrap">
   <table class="stack rp-table dash-discount-table" data-sortable="1">
-    <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><th scope="col" class="num"><?= $e($D['discount_orders']) ?></th><th scope="col" class="num"><?= $e($D['discount_total']) ?></th></tr></thead>
+    <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><th scope="col" class="num"><?= $e($D['discount_orders']) ?></th><th scope="col" class="num"><?= $e($D['discount_total']) ?></th><th scope="col" class="num"><?= $e($D['disc_points']) ?></th><th scope="col" class="num"><?= $e($D['disc_points_orders']) ?></th><th scope="col" class="num"><?= $e($D['disc_coupons']) ?></th><th scope="col" class="num"><?= $e($D['disc_coupon_orders']) ?></th><th scope="col" class="num"><?= $e($D['disc_other']) ?></th></tr></thead>
     <tbody>
 <?php foreach ($d['orders']['discounts'] as $dayKey => $x): ?>
-      <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e(\CW\Ui\Html::day($dayKey)) ?></td><td class="num" data-label="<?= $e($D['discount_orders']) ?>"><?= $n($x['orders']) ?></td><td class="num" data-label="<?= $e($D['discount_total']) ?>"><?= $e($pence($x['inc'])) ?></td></tr>
+<?php $sx = $sd((string) $dayKey); ?>
+      <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e(\CW\Ui\Html::day($dayKey)) ?></td><td class="num" data-label="<?= $e($D['discount_orders']) ?>"><?= $n($x['orders']) ?></td><td class="num" data-label="<?= $e($D['discount_total']) ?>"><?= $e($pence($x['inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points']) ?>"><?= $e($pence($sx['points_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points_orders']) ?>"><?= $n($sx['points_orders']) ?></td><td class="num" data-label="<?= $e($D['disc_coupons']) ?>"><?= $e($pence($sx['coupons_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_coupon_orders']) ?>"><?= $n($sx['coupon_orders']) ?></td><td class="num" data-label="<?= $e($D['disc_other']) ?>"><?= $e($pence($x['inc'] - $sx['points_inc'] - $sx['coupons_inc'])) ?></td></tr>
 <?php endforeach; ?>
     </tbody>
-    <tfoot><tr><th scope="row"><?= $e($D['total']) ?></th><td class="num" data-label="<?= $e($D['discount_orders']) ?>"><?= $n(array_sum(array_column($d['orders']['discounts'], 'orders'))) ?></td><td class="num" data-label="<?= $e($D['discount_total']) ?>"><?= $e($pence(array_sum(array_column($d['orders']['discounts'], 'inc')))) ?></td></tr></tfoot>
+    <tfoot><tr><th scope="row"><?= $e($D['total']) ?></th><td class="num" data-label="<?= $e($D['discount_orders']) ?>"><?= $n($discTot['orders']) ?></td><td class="num" data-label="<?= $e($D['discount_total']) ?>"><?= $e($pence($discTot['inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points']) ?>"><?= $e($pence($discTot['points_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points_orders']) ?>"><?= $n($discTot['points_orders']) ?></td><td class="num" data-label="<?= $e($D['disc_coupons']) ?>"><?= $e($pence($discTot['coupons_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_coupon_orders']) ?>"><?= $n($discTot['coupon_orders']) ?></td><td class="num" data-label="<?= $e($D['disc_other']) ?>"><?= $e($pence($discTot['inc'] - $discTot['points_inc'] - $discTot['coupons_inc'])) ?></td></tr></tfoot>
   </table>
   </div>
   <p class="muted"><?= $e($D['discount_split']) ?></p>
+<?php if ($split['differs'] > 0): ?>
+  <p class="muted"><?= $say('DASH', 'disc_differs', (int) $split['differs']) ?></p>
+<?php endif; ?>
+  <h3><?= $e($D['codes_title']) ?></h3>
+<?php if ($split['codes'] === []): ?>
+  <p class="muted"><?= $e($D['code_none']) ?></p>
+<?php else: ?>
+  <div class="table-wrap">
+  <table class="stack rp-table dash-codes-table" data-sortable="1">
+    <thead><tr><th scope="col"><?= $e($D['code_col']) ?></th><th scope="col" class="num"><?= $e($D['code_orders']) ?></th><th scope="col" class="num"><?= $e($D['code_total']) ?></th></tr></thead>
+    <tbody>
+<?php foreach ($split['codes'] as $cx): ?>
+      <tr><td data-label="<?= $e($D['code_col']) ?>"><?= $e($cx['code'] ?? $D['code_nocode']) ?></td><td class="num" data-label="<?= $e($D['code_orders']) ?>"><?= $n($cx['orders']) ?></td><td class="num" data-label="<?= $e($D['code_total']) ?>"><?= $e($pence($cx['inc'])) ?></td></tr>
+<?php endforeach; ?>
+    </tbody>
+    <tfoot>
+<?php if ($split['rest']['codes'] > 0): ?>
+      <tr><th scope="row"><?= $say('DASH', 'code_rest', (int) $split['rest']['codes']) ?></th><td class="num" data-label="<?= $e($D['code_orders']) ?>"><?= $n($split['rest']['orders']) ?></td><td class="num" data-label="<?= $e($D['code_total']) ?>"><?= $e($pence($split['rest']['inc'])) ?></td></tr>
+<?php endif; ?>
+      <tr><th scope="row"><?= $e($D['total']) ?></th><td class="num" data-label="<?= $e($D['code_orders']) ?>"><?= $n($split['coupons']['orders']) ?></td><td class="num" data-label="<?= $e($D['code_total']) ?>"><?= $e($pence($split['coupons']['inc'])) ?></td></tr>
+    </tfoot>
+  </table>
+  </div>
+  <p class="muted"><?= $e($D['codes_note']) ?></p>
+<?php endif; ?>
 <?php endif; ?>
 </section>
 </div>
