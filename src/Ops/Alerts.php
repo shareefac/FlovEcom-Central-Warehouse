@@ -53,7 +53,9 @@ use CW\Settings;
  *     p2g_waiting          paid labels without a price for longer than delivery.p2g_price_wait_hours
  *   the delivery estimate, while it is on or in preview (CW-1197, docs/decisions.md DE11; DeliveryEstimates::health):
  *     est_bill_missing     an account's bills skip a week (a later bill after a gap of more than delivery.est_bill_gap_days): the week is named
- *     est_note_missing     no nightly note (bin/delivery_estimates.php --snapshot) for 26 hours
+ *     est_note_missing     no nightly note (bin/delivery_estimates.php --snapshot) for 26 hours, or the notes' table missing
+ *     est_refresh_late     the every-minute refresh (bin/delivery_estimates.php --refresh) has not run for 15 minutes, or its time is still to come
+ *     est_cache_missing    the kept rows' table or the must-match revision's row missing or not readable by the app login (pages draw no estimate)
  *     est_listed           the last note's parcels billed not on their order or with their bill replaced or undone above delivery.est_alert_listed
  *     est_unread_old       an unread account's parcels (Q3) estimated for more than 90 days
  *   "Claude reads uploads", only while it is switched on (CW-1182, docs/decisions.md AI17; DocumentReader::health):

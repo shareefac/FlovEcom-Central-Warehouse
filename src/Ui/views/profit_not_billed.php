@@ -151,7 +151,9 @@ $rateName = static function (string $key) use ($products): string {
 <?php endif; ?>
 
 <h2><?= $word('PROFIT', 'est_close') ?></h2>
-<?php if ($panel === []): ?>
+<?php if ($panel === null): ?>
+<p class="muted est-close-unavailable"><?= $word('PROFIT', 'est_close_unavailable') ?></p>
+<?php elseif ($panel === []): ?>
 <p class="muted"><?= $word('PROFIT', 'est_close_none') ?></p>
 <?php else: ?>
 <ul class="est-close">

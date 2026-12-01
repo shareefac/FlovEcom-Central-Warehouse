@@ -126,6 +126,38 @@ final class DeliveryEstimatesScreensTest extends KernelUiTestCase
     }
 
     /**
+     * The final review of 7bbd8bd1 (astra Mediums): the notes' table missing, the drill-down shows its figures with the comparison unavailable (it
+     * failed); the app login refused the kept rows' write, a cold page works the evaluation out ONCE and says "updating" (it was twice).
+     */
+    public function testTheDrillDownWithoutItsNotesAndARefusedWriteWorksOneEvaluationOut(): void
+    {
+        $fin = $this->signIn($this->uiUser('finance'));
+        $q = ['period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30'];
+        self::mode('on');
+        self::$db->exec('RENAME TABLE delivery_est_snapshot TO delivery_est_snapshot_gone');
+        try {
+            $drill = $fin->get('/ui/profit/not-billed', $q + ['store' => $this->vpg]);
+            self::assertSame(200, $drill->status, $drill->describe());
+            self::assertStringContainsString(Words::say('PROFIT', 'est_real_line', '£3.76'), $drill->text(), 'its figures as ever');
+            self::assertStringContainsString(Words::PROFIT['est_close_unavailable'] ?? 'est_close_unavailable', $drill->text(), 'the comparison unavailable');
+        } finally {
+            self::$db->exec('RENAME TABLE delivery_est_snapshot_gone TO delivery_est_snapshot');
+        }
+        $user = (string) \CW\Tests\Support\TestDb::config()->appDbUser();
+        self::$db->exec("UPDATE delivery_est_cache SET stamp = REPEAT('0', 64)"); // cold
+        self::$db->pdo()->exec('REVOKE INSERT, UPDATE ON ' . \CW\Db::ident(\CW\Tests\Support\TestDb::name()) . '.delivery_est_cache FROM ' . \CW\Schema\Grants::account($user));
+        try {
+            $n = DeliveryEstimates::$evaluations;
+            $real = $fin->get('/ui/profit/real', $q);
+            self::assertSame(200, $real->status, $real->describe());
+            self::assertStringContainsString(Words::PROFIT['est_updating'], $real->text());
+            self::assertSame(1, DeliveryEstimates::$evaluations - $n, 'the write refused: worked out once, never twice');
+        } finally {
+            \CW\Schema\Grants::apply(self::$db, \CW\Tests\Support\TestDb::name(), $user);
+        }
+    }
+
+    /**
      * The lead, after the production timing of d5c5c848 (1142 on delivery_est_revision): the app login refused the revision's table (its SELECT grant
      * taken away): every profit page that shows the estimate is drawn without it, says "updating" and logs the error; none fails.
      */

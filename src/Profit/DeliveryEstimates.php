@@ -219,7 +219,7 @@ final class DeliveryEstimates
                 $ev = array_replace(self::work($db, $serial, $today), ['as_of' => $at, 'generation' => $gen]);
                 DeliveryEstimateCache::$counts['computed']++;
                 DeliveryEstimateCache::publish($db, [[DeliveryEstimateCache::EVALUATION, $stamp, $ev, microtime(true) - $t, $at]], $gen, 'page');
-            });
+            }, false);
         } finally {
             DeliveryEstimateCache::unlock($db);
         }
@@ -253,9 +253,10 @@ final class DeliveryEstimates
     /** @return array{done: string, seconds: float, bytes: int} refresh() with the mode on or preview */
     private static function refreshOn(Db $db, float $t): array
     {
-        $current = static fn (Db $snap, Db $rows): bool => DeliveryEstimateCache::current($rows, DeliveryEstimateCache::stamp($snap, self::context(self::today())),
+        // each snapshot reads the UK day ONCE and the stamp and the evaluation use that day (Fable L1); ONE attempt each (no page replay)
+        $current = static fn (Db $snap, Db $rows, string $today): bool => DeliveryEstimateCache::current($rows, DeliveryEstimateCache::stamp($snap, self::context($today)),
             DeliveryEstimateCache::REFRESH_SECONDS);
-        if (ProfitDays::snapshot($db, static fn (Db $db): bool => $current($db, $db))) {
+        if (ProfitDays::snapshot($db, static fn (Db $db): bool => $current($db, $db, self::today()), false)) {
             DeliveryEstimateCache::noted($db);
             DeliveryEstimateCache::$counts['skipped']++;
             return ['done' => 'kept', 'seconds' => microtime(true) - $t, 'bytes' => 0];
@@ -266,11 +267,11 @@ final class DeliveryEstimates
         try {
             $bytes = ProfitDays::snapshot($db, static function (Db $db) use ($current): int {
                 $at = Clock::db(self::now()); // the snapshot's own time (DE18)
-                if ($current($db, DeliveryEstimateCache::$memory === null ? DeliveryEstimateCache::side($db) : $db)) {
+                $today = self::today();
+                if ($current($db, DeliveryEstimateCache::$memory === null ? DeliveryEstimateCache::side($db) : $db, $today)) {
                     return -1; // published while this waited for the lock
                 }
                 $serial = (int) ProfitDays::serial($db);
-                $today = self::today();
                 $stamp = DeliveryEstimateCache::stamp($db, self::context($today));
                 $t = microtime(true);
                 self::$evaluations++;
@@ -281,7 +282,7 @@ final class DeliveryEstimates
                 $s = microtime(true) - $t;
                 return DeliveryEstimateCache::publish($db, [[DeliveryEstimateCache::EVALUATION, $stamp, $ev, $s, $at], [DeliveryEstimateCache::EXITS, $stamp, $exits, $s, $at]],
                     $gen, 'refresh');
-            });
+            }, false);
         } finally {
             DeliveryEstimateCache::unlock($db);
         }
@@ -300,14 +301,19 @@ final class DeliveryEstimates
      */
     public static function unavailable(\Throwable $e): void
     {
-        $msg = 'delivery estimate unavailable: ' . $e->getMessage();
         self::$lastUnavailable = $e->getMessage();
+        self::logError('delivery estimate unavailable: ' . $e->getMessage());
+        self::$updating = true;
+    }
+
+    /** An error of the estimate logged (DeliveryEstimates::$log when set: the tests; else PHP's error log). */
+    public static function logError(string $msg): void
+    {
         if (self::$log !== null) {
             (self::$log)($msg);
         } else {
             error_log('[cw] ' . $msg);
         }
-        self::$updating = true;
     }
 
     /** The page's last run after the estimate could not be worked out in time: the pages draw Real profit without it (ProfitDays::snapshot, DE18). */
@@ -543,8 +549,14 @@ final class DeliveryEstimates
         }
         // the Royal Mail evidence from the earliest day a parcel of the read can have been manifested on (a label at most 3 days before its parcel)
         $rowsFrom = $rmStart === null ? null : self::addDays($rmStart, -DeliveryBills::WINDOW_AFTER);
-        // Parcel2Go's price shares (rules 1, 2), each share on its own parcel, from the earliest candidate less Parcel2Go's own window (H1)
-        $p2g = $candFrom === null ? ['on' => [], 'covered' => []] : self::p2gShares($db, self::addDays($candFrom, -Parcel2Go::WINDOW_AFTER), []);
+        // Parcel2Go's price shares (rules 1, 2), each share on its own parcel, from the earliest candidate less Parcel2Go's own window (H1); the
+        // earliest candidate includes an unread shop's (read back up to delivery.est_unread_max_days, before the active accounts' scope): its parcel
+        // priced by Parcel2Go long ago keeps its real charge and never regains an estimate as it ages (the final review of 7bbd8bd1, astra High 2)
+        $evFrom = $candFrom;
+        foreach ($unread as $u) {
+            $evFrom = $evFrom === null ? $u['start'] : min($evFrom, $u['start']);
+        }
+        $p2g = $evFrom === null ? ['on' => [], 'covered' => []] : self::p2gShares($db, self::addDays($evFrom, -Parcel2Go::WINDOW_AFTER), []);
         $p2gOn = $p2g['on'];
         $p2gCovered = $p2g['covered'];
         unset($p2g);
@@ -628,7 +640,8 @@ final class DeliveryEstimates
                 }
                 foreach (array_chunk($ids, 300) as $chunk) {
                     foreach (self::rows($db, "SELECT a.label_id, a.dest FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
-                        . "AND i.status = 'live' AND i.carrier = 'royal_mail' WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.label_id IN (" . self::marks($chunk) . ')', $chunk) as $r) {
+                        . "AND i.status = 'live' AND i.carrier = 'royal_mail' WHERE a.ended_at IS NULL AND a.kind = 'label' AND (a.dest <> 'order' OR EXISTS (SELECT 1 FROM sale_order so WHERE so.channel_id = a.channel_id AND so.order_ref = a.order_ref AND so.day IS NOT NULL)) AND a.label_id IN ("
+                        . self::marks($chunk) . ')', $chunk) as $r) {
                         $labelPrice[(int) $r[0]] ??= self::dest((string) $r[1]);
                     }
                 }
@@ -1183,7 +1196,14 @@ final class DeliveryEstimates
     {
         usort($parcels, static fn (array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
         $out = [];
+        $seen = [];
         foreach ($parcels as [, $k, $product, $daysOf, $ids]) {
+            // a parcel read twice (a re-opened one before the scope also found by the reach-back) takes ONE unit at most (the final review of
+            // 7bbd8bd1, astra Medium 1)
+            if (isset($seen[$k])) {
+                continue;
+            }
+            $seen[$k] = true;
             sort($daysOf, SORT_STRING);
             sort($ids);
             foreach ($daysOf as $d) {
@@ -1528,12 +1548,15 @@ final class DeliveryEstimates
         $rowOf = []; // "invoice:row" => [account id, manifest]
         foreach (array_chunk(array_keys($labels), 500) as $chunk) {
             foreach (self::rows($db, "SELECT a.label_id, a.invoice_id, a.row_no, a.dest, a.channel_id, a.party_id, a.held_reason, a.pence, r.product_code, "
-                . "a.order_ref, a.parcel_ref, a.how FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'royal_mail' "
+                . "a.order_ref, a.parcel_ref, a.how, (a.dest <> 'order' OR EXISTS (SELECT 1 FROM sale_order so WHERE so.channel_id = a.channel_id AND so.order_ref = a.order_ref AND so.day IS NOT NULL)) AS counts FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
+                . "AND i.status = 'live' AND i.carrier = 'royal_mail' "
                 . 'JOIN carrier_bill_row r ON r.invoice_id = a.invoice_id AND r.row_no = a.row_no '
                 . "WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.how IN ('band', 'average') AND a.label_id IN (" . self::marks($chunk) . ')', $chunk) as $r) {
                 $lid = (int) $r[0];
                 $l = $labels[$lid];
-                $labelPrice[$lid] ??= self::dest((string) $r[3]);
+                if ((int) $r[12] === 1) {
+                    $labelPrice[$lid] ??= self::dest((string) $r[3]); // a price on an order not paid counts nowhere yet (High 4)
+                }
                 if ($r[3] === 'order') {
                     $onParcel[(int) $r[4] . '|' . strtolower((string) $r[9]) . '|' . strtolower((string) $r[10])] = true;
                 }
@@ -1616,7 +1639,11 @@ final class DeliveryEstimates
     private static function p2gShares(Db $db, ?string $from, array $tracking): array
     {
         $out = ['on' => [], 'covered' => []];
-        $sel = 'SELECT a.invoice_id, a.row_no, a.id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.pence, c.account_id, c.order_line_id, r.net_pence FROM carrier_allocation a '
+        // (column 11: an order destination whose order is paid: only then is its share money the profit counts; an unpaid order's counts nothing
+        // yet, so it never covers another parcel: the final review of 7bbd8bd1, astra High 4)
+        $sel = 'SELECT a.invoice_id, a.row_no, a.id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.pence, c.account_id, c.order_line_id, r.net_pence, '
+            . "(a.dest <> 'order' OR EXISTS (SELECT 1 FROM sale_order so WHERE so.channel_id = a.channel_id AND so.order_ref = a.order_ref AND so.day IS NOT NULL)) AS counts "
+            . 'FROM carrier_allocation a '
             . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'parcel2go' "
             . "JOIN p2g_charge c ON c.invoice_id = a.invoice_id AND c.row_no = a.row_no AND c.kind = 'price' JOIN carrier_bill_row r ON r.invoice_id = a.invoice_id AND r.row_no = a.row_no "
             . "WHERE a.ended_at IS NULL AND a.dest IN ('order', 'shop', 'party', 'before_start', 'held') AND ";
@@ -1675,8 +1702,8 @@ final class DeliveryEstimates
                 if ($key !== null) {
                     $out['on'][$key] = true;
                 }
-                if (!in_array($a[3], ['order', 'shop'], true)) {
-                    continue;
+                if (!in_array($a[3], ['order', 'shop'], true) || (int) $a[11] !== 1) {
+                    continue; // a party's, a held, a before-start share, or one on an order not paid: no money the profit counts elsewhere
                 }
                 // the share's own parcel: by its place when the row's shares fit; else only the exact key of a share on an order (the parcel pinned
                 // to that CW parcel: Parcel2Go's DB16); a shop share that cannot be placed covers nothing (no whole-row fallback: the Codex check of
@@ -1708,12 +1735,16 @@ final class DeliveryEstimates
         $found = [];
         foreach (self::each($db, 'SELECT p.channel_id, p.order_ref, p.parcel_ref, p.service_code, p.tracking_no, p.label_at, l.id, l.account_id, l.service_code, l.manifest_day, '
             . "EXISTS (SELECT 1 FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.label_id = l.id AND a.kind = 'label' "
-            . 'AND a.ended_at IS NULL) AS priced FROM sale_parcel p FORCE INDEX (ix_sale_parcel_label) JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref '
+            . "AND a.ended_at IS NULL AND (a.dest <> 'order' OR EXISTS (SELECT 1 FROM sale_order so WHERE so.channel_id = a.channel_id AND so.order_ref = a.order_ref AND so.day IS NOT NULL))) AS priced "
+            . 'FROM sale_parcel p FORCE INDEX (ix_sale_parcel_label) JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref '
             . 'LEFT JOIN carrier_label l ON l.tracking_no = p.tracking_no AND l.account_id IN (' . self::marks($rmActive) . ') '
             . "WHERE p.label_at >= ? AND p.label_at < ? AND p.carrier = 'royal_mail' AND p.removed_at IS NULL AND o.day IS NOT NULL AND p.parcel_ref LIKE 'odl:%' "
             . 'AND p.channel_id IN (' . self::marks($chs) . ') AND NOT EXISTS (SELECT 1 FROM carrier_allocation b JOIN carrier_invoice bi ON bi.id = b.invoice_id '
             . "AND bi.status = 'live' WHERE b.channel_id = p.channel_id AND b.order_ref = p.order_ref AND b.parcel_ref = p.parcel_ref AND b.dest = 'order' AND b.ended_at IS NULL "
-            . "AND (b.kind = 'label' OR bi.carrier = 'parcel2go'))",
+            // a Parcel2Go PRICE share only (as the classification's rule 1): an Extra Payment alone is no base charge, so it never keeps the parcel
+            // from taking its unit (the final review of 7bbd8bd1, astra Medium 2)
+            . "AND (b.kind = 'label' OR (bi.carrier = 'parcel2go' AND EXISTS (SELECT 1 FROM p2g_charge bc WHERE bc.invoice_id = b.invoice_id AND bc.row_no = b.row_no "
+            . "AND bc.kind = 'price'))))",
             [...$rmActive, Clock::db(ReportRefresh::bounds($lo)[0]), Clock::db(ReportRefresh::bounds($hi)[0]), ...$chs]) as $r) {
             $k = (int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2]);
             $L = self::ukDayFast((string) $r[5]);
@@ -1781,8 +1812,10 @@ final class DeliveryEstimates
     {
         $out = ['label' => [], 'flat' => [], 'on_parcel' => [], 'waiting' => []];
         $holders = [];
-        foreach (self::each($db, 'SELECT a.invoice_id, a.row_no, a.kind, a.how, a.label_id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.party_id, a.held_reason '
-            . "FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'royal_mail' "
+        // (column 11: an order destination whose order is paid: a label priced on an order not paid counts nowhere yet, so it never covers
+        // another parcel: the final review of 7bbd8bd1, astra High 4)
+        foreach (self::each($db, 'SELECT a.invoice_id, a.row_no, a.kind, a.how, a.label_id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.party_id, a.held_reason, '
+            . "(a.dest <> 'order' OR EXISTS (SELECT 1 FROM sale_order so WHERE so.channel_id = a.channel_id AND so.order_ref = a.order_ref AND so.day IS NOT NULL)) AS counts FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'royal_mail' "
             . "WHERE a.dest IN ('order', 'shop', 'party', 'before_start', 'held') AND a.day >= ?" . ($to === null ? '' : ' AND a.day <= ?')
             . " AND a.ended_at IS NULL AND (a.kind = 'label' OR a.how = 'waiting')", [$from, ...($to === null ? [] : [$to])]) as $r) {
             $id = (int) $r[0] . ':' . (int) $r[1];
@@ -1791,7 +1824,9 @@ final class DeliveryEstimates
                 continue;
             }
             $dest = self::dest((string) $r[5]);
-            $out['label'][(int) $r[4]] ??= $dest;
+            if ((int) $r[11] === 1) {
+                $out['label'][(int) $r[4]] ??= $dest;
+            }
             if ($r[3] === 'flat') {
                 $h = self::holderKey($dest, $r[6], $r[9], $r[10]);
                 $out['flat'][$id][(int) $r[4]] ??= ($holders[$h] ??= $h);
@@ -1832,7 +1867,7 @@ final class DeliveryEstimates
     private static function reopened(Db $db, string $ageCap): array
     {
         $ended = [];
-        foreach ($db->all("SELECT id, carrier FROM carrier_invoice WHERE status IN ('superseded', 'undone') AND carrier IN ('dpd', 'royal_mail') AND period_to >= ? "
+        foreach ($db->all("SELECT id, carrier FROM carrier_invoice WHERE status IN ('superseded', 'undone') AND carrier IN ('dpd', 'royal_mail', 'parcel2go') AND period_to >= ? "
             . 'AND ended_actor <> ?', [self::addDays($ageCap, -DeliveryBills::WINDOW_AFTER), RoyalMailBills::NOT_STORED]) as $r) {
             $ended[(string) $r['carrier']][] = (int) $r['id'];
         }
@@ -1850,6 +1885,18 @@ final class DeliveryEstimates
                 . 'WHERE a.invoice_id IN (' . self::marks($chunk) . ") AND a.kind = 'label' AND a.dest = 'order' AND (a.ended_at IS NULL OR a.ended_at >= i.ended_at) "
                 . 'AND NOT EXISTS (SELECT 1 FROM carrier_allocation a2 JOIN carrier_invoice i2 ON i2.id = a2.invoice_id '
                 . "AND i2.status = 'live' WHERE a2.channel_id = a.channel_id AND a2.order_ref = a.order_ref AND a2.parcel_ref = a.parcel_ref AND a2.kind = 'label' "
+                . "AND a2.dest = 'order' AND a2.ended_at IS NULL)", $chunk) as $r) {
+                $out[(int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2])] = ['order_ref' => (string) $r[1], 'parcel_ref' => (string) $r[2]];
+            }
+        }
+        // a Parcel2Go price share on an order's parcel, live when its bill stopped counting, and no live price share on that parcel since (the final
+        // review of 7bbd8bd1, astra High 3: its undo took the parcel's real charge away; it is read again whatever its label day)
+        foreach (array_chunk($ended['parcel2go'] ?? [], 100) as $chunk) {
+            foreach (self::rows($db, 'SELECT DISTINCT a.channel_id, a.order_ref, a.parcel_ref FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id '
+                . 'JOIN p2g_charge c ON c.invoice_id = a.invoice_id AND c.row_no = a.row_no AND c.kind = \'price\' WHERE a.invoice_id IN (' . self::marks($chunk) . ') '
+                . "AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND (a.ended_at IS NULL OR a.ended_at >= i.ended_at) AND NOT EXISTS (SELECT 1 FROM carrier_allocation a2 "
+                . "JOIN carrier_invoice i2 ON i2.id = a2.invoice_id AND i2.status = 'live' AND i2.carrier = 'parcel2go' JOIN p2g_charge c2 ON c2.invoice_id = a2.invoice_id "
+                . "AND c2.row_no = a2.row_no AND c2.kind = 'price' WHERE a2.channel_id = a.channel_id AND a2.order_ref = a.order_ref AND a2.parcel_ref = a.parcel_ref "
                 . "AND a2.dest = 'order' AND a2.ended_at IS NULL)", $chunk) as $r) {
                 $out[(int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2])] = ['order_ref' => (string) $r[1], 'parcel_ref' => (string) $r[2]];
             }
@@ -1988,6 +2035,10 @@ final class DeliveryEstimates
                     . "AND l.order_ref = p.order_ref AND l.parcel_ref = p.parcel_ref AND l.match_state = 'matched' AND " . self::dpdBaseSql('l', true) . ')'
                 : "NOT EXISTS (SELECT 1 FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.channel_id = p.channel_id "
                     . "AND a.order_ref = p.order_ref AND a.parcel_ref = p.parcel_ref AND a.dest = 'order' AND a.ended_at IS NULL AND a.kind = 'label')";
+            // a parcel paid through a live Parcel2Go price share is billed too: never listed as ended (the final review of 7bbd8bd1, astra Low 1)
+            $noBase .= " AND NOT EXISTS (SELECT 1 FROM carrier_allocation g JOIN carrier_invoice gi ON gi.id = g.invoice_id AND gi.status = 'live' AND gi.carrier = 'parcel2go' "
+                . "JOIN p2g_charge gc ON gc.invoice_id = g.invoice_id AND gc.row_no = g.row_no AND gc.kind = 'price' WHERE g.channel_id = p.channel_id "
+                . "AND g.order_ref = p.order_ref AND g.parcel_ref = p.parcel_ref AND g.dest = 'order' AND g.ended_at IS NULL)";
             // newest first by the label time's index (by the shop's key it would read every parcel the shop ever had: the production-size timing)
             $found = [];
             foreach (self::rows($db, 'SELECT p.channel_id, p.order_ref, p.parcel_ref, p.tracking_no, p.label_at, o.day FROM sale_parcel p FORCE INDEX (ix_sale_parcel_label) '
@@ -2039,7 +2090,16 @@ final class DeliveryEstimates
     {
         [$ev, $real] = ProfitDays::snapshot($db, static function (Db $db): array {
             $ev = self::evaluate($db);
+            // the real figures of every paid week the note holds an estimate for (a parcel paid on the 1st and labelled on the 20th counts on the
+            // 1st, as profit_day counts it): from the Monday of the earliest such day, never only from the label scope (the final review of
+            // 7bbd8bd1, astra Medium)
             $from = $ev['scope'] === [] ? $ev['today'] : min($ev['scope']);
+            foreach ($ev['days'] as $ds) {
+                foreach (array_keys($ds) as $d) {
+                    $from = min($from, (string) $d);
+                }
+            }
+            $from = (new \DateTimeImmutable($from))->modify('monday this week')->format('Y-m-d');
             return [$ev, self::realFigures($db, $from)];
         });
         $taken = $ev['today'];
@@ -2142,14 +2202,24 @@ final class DeliveryEstimates
      * delivery cost, per shop and carrier, what the first night after the week expected in total (bills + estimate) and what the bills say now.
      *
      * @param array<string, mixed> $ev evaluate() of the page's snapshot
-     * @return list<array{shop: int, carrier: string, week: string, night: string, expected: int, billed: int}>
+     * @return ?list<array{shop: int, carrier: string, week: string, night: string, expected: int, billed: int}> null: the notes' table missing or
+     *   refused (the drill-down shows its figures and says the comparison is unavailable; health says so: the final review of 7bbd8bd1, astra Medium)
      */
-    public static function panel(Db $db, array $ev, ?int $store, int $weeks = 8): array
+    public static function panel(Db $db, array $ev, ?int $store, int $weeks = 8): ?array
     {
         $from = self::addDays($ev['today'], -7 * ($weeks + 1));
         $notes = [];
-        foreach (self::rows($db, 'SELECT taken_day, channel_id, day, carrier, real_on_orders + real_other + est_pence + part_b_pence FROM delivery_est_snapshot WHERE channel_id > 0 '
-            . 'AND day >= ?' . ($store === null ? '' : ' AND channel_id = ?') . ' ORDER BY taken_day', [$from, ...($store === null ? [] : [$store])]) as $r) {
+        try {
+            $noteRows = self::rows($db, 'SELECT taken_day, channel_id, day, carrier, real_on_orders + real_other + est_pence + part_b_pence FROM delivery_est_snapshot '
+                . 'WHERE channel_id > 0 AND day >= ?' . ($store === null ? '' : ' AND channel_id = ?') . ' ORDER BY taken_day', [$from, ...($store === null ? [] : [$store])]);
+        } catch (\PDOException $e) {
+            if (!in_array(Db::driverCode($e), [1142, 1146], true)) {
+                throw $e;
+            }
+            self::logError('delivery estimate: the nightly notes could not be read (database error ' . Db::driverCode($e) . '): the comparison panel is unavailable');
+            return null;
+        }
+        foreach ($noteRows as $r) {
             $week = (new \DateTimeImmutable((string) $r[2]))->modify('monday this week')->format('Y-m-d');
             $sunday = self::addDays($week, 6);
             if ((string) $r[0] <= $sunday) {
@@ -2203,14 +2273,18 @@ final class DeliveryEstimates
      */
     public static function health(Db $db, \DateTimeImmutable $now): array
     {
-        if ($db->value("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_est_snapshot'") === null) {
-            return [];
-        }
+        // the mode first: off, nothing to say; on or preview with the notes' table missing: said (the final review of 7bbd8bd1, astra Medium: it
+        // was silence), the other checks as ever
         $set = self::settings($db);
         if ($set['delivery.est_mode'] === 'off') {
             return [];
         }
         $out = [];
+        $hasNotes = $db->value("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_est_snapshot'") !== null;
+        if (!$hasNotes) {
+            $out[] = ['key' => 'est_note_missing', 'kind' => 'est_note_missing', 'detail' => 'Delivery not billed yet: the nightly notes\' table (delivery_est_snapshot, migration '
+                . '0087) is missing while the estimate is on: no note is written and the drill-down\'s comparison is unavailable', 'data' => ['last' => null]];
+        }
         $today = ReportRefresh::ukDay(Clock::db($now));
         foreach ($db->all("SELECT a.id, a.carrier, a.account_no FROM carrier_account a WHERE a.carrier IN ('dpd', 'royal_mail') AND a.state = 'active' ORDER BY a.id") as $a) {
             $c = self::chain(array_map('strval', $db->column("SELECT period_to FROM carrier_invoice WHERE carrier = ? AND account = ? AND status = 'live' AND period_to >= ? "
@@ -2242,8 +2316,10 @@ final class DeliveryEstimates
                     'data' => ['last' => $kept['refreshed_at']]];
             }
         }
-        $last = $db->one('SELECT MAX(taken_at) AS at, MAX(taken_day) AS d FROM delivery_est_snapshot');
-        if ($last === null || $last['at'] === null || $now->getTimestamp() - Clock::fromDb((string) $last['at'])->getTimestamp() > 26 * 3600) {
+        $last = $hasNotes ? $db->one('SELECT MAX(taken_at) AS at, MAX(taken_day) AS d FROM delivery_est_snapshot') : ['at' => 'skip', 'd' => null];
+        if ($last !== null && $last['at'] === 'skip') {
+            // said above
+        } elseif ($last === null || $last['at'] === null || $now->getTimestamp() - Clock::fromDb((string) $last['at'])->getTimestamp() > 26 * 3600) {
             $out[] = ['key' => 'est_note_missing', 'kind' => 'est_note_missing', 'detail' => 'Delivery not billed yet: no nightly note for 26 hours (bin/delivery_estimates.php --snapshot)',
                 'data' => ['last' => $last['at'] ?? null]];
         } else {

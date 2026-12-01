@@ -23065,3 +23065,15 @@ reads a kept row when it may and never writes (read only); --time always works o
 shared rows). (7) Health: "est_cache_missing" when the estimate is on and the kept rows' table or the revision's row is missing. Gates as DE17,
 plus the refresh kept at most 0.1 s; G5 times the authenticated pages (route, access, controller, rendered page) with the scheduled refresh held
 off by its job lock, and its simulated backlog in its own process.
+
+**DE18, the final reviews of 7bbd8bd1 (Codex astra 7 High, 13 Medium, 3 Low; Fable M1-M4; 1 Dec 2026).** Money: an unread account's parcels read
+back up to delivery.est_unread_max_days find their Parcel2Go price however old (the evidence window reaches the earliest candidate); an undone or
+replaced Parcel2Go price re-opens its parcel (rule 8) when no live price is left on it; a price (Parcel2Go share or Royal Mail label) on an order NOT
+paid counts nowhere yet, so it never covers another parcel; a parcel takes ONE billed unit however many reads found it; only a Parcel2Go PRICE keeps
+an older parcel from the reach-back (a surcharge never); the nightly note holds the real figures of every paid week it holds an estimate for; the
+ended list never names a parcel priced by Parcel2Go. The stamp: the revision row missing refuses every kept row (pages "updating"; a writer's bump
+then logs that it moved nothing: bills are never refused for it); no part moves with a bill's "loading" step (the promotion's revision does); kept
+per snapshot and context (a refresh straddling midnight). The cache: only the connection that holds the lock publishes; the estimate's own workers
+(fill, the refresh) make ONE attempt (a refused write never costs a page two evaluations); the drill-down shows its figures when the notes' table is
+missing (the comparison unavailable) and health says so. Guarded bill writes move the revision at the END of their transaction (after the days and
+the verify). The static guard checks each write's own transaction, Parcel2Go's parcels included, with the lag-allowed API paths listed (LAG).

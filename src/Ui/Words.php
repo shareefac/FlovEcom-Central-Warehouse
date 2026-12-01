@@ -11362,6 +11362,7 @@ final class Words
         'est_preview' => 'Preview: the estimate is worked out but no other profit page shows it yet.',
         'est_off' => 'The delivery estimate is switched off: every profit page is as before.',
         'est_as_of' => 'Delivery estimate worked out at %s. Bills and settings show within a minute; new orders, parcels and tracking within 5 minutes (15 if late).',
+        'est_close_unavailable' => 'The comparison with the nightly notes is not available just now.',
         'est_updating' => 'Delivery estimate updating: refresh the page in a moment. The figures here are without it.',
         'est_ended_pending' => 'The parcels whose estimate ended in the last 60 days come with the next update (within a minute): refresh the page in a moment.',
         'est_total' => 'Total for these days: %s (%s parcels %s, labels priced still to be charged %s).',

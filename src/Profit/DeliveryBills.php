@@ -898,6 +898,8 @@ final class DeliveryBills
                         if ($daysNow !== $days || ($versions !== null && array_intersect_key($versions, $p['versions']) != $p['versions'])) {
                             throw new CwException(self::RETRY, 'an order of these lines changed while they were saved: tried again', 409);
                         }
+                        // the estimate's revision (DE18) moved at the very END of this transaction, after the days and the verify (astra Low)
+                        return DeliveryEstimateRevision::heldUntilEnd($db, static function () use ($db, $p, $old, $new, $pairs): mixed {
                         $result = ($p['write'])($db);
                         $delta = [];
                         foreach ([[$old, -1], [$new, 1]] as [$set, $sign]) {
@@ -924,6 +926,7 @@ final class DeliveryBills
                             throw new CwException(self::RETRY, 'what these lines were planned on changed while they were saved: tried again', 409);
                         }
                         return $result;
+                        });
                     });
                 }, 0); // no retry inside: a deadlock is retried below, once every guard is let go
             } catch (\Throwable $e) {

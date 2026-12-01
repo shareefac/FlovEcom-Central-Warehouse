@@ -298,11 +298,16 @@ final class ProfitDays
      * @param \Closure(Db): T $fn
      * @return T
      */
-    public static function snapshot(Db $db, \Closure $fn): mixed
+    public static function snapshot(Db $db, \Closure $fn, bool $replay = true): mixed
     {
         $id = spl_object_id($db);
         if (isset(self::$reading[$id]) || $db->inTransaction()) {
             return $fn($db);
+        }
+        if (!$replay) {
+            // the estimate's own workers (fill, the refresh): ONE attempt; a failure is theirs to handle (the final review of 7bbd8bd1, astra
+            // Medium: a failed write never made a page work the evaluation out twice)
+            return self::once($db, $id, $fn);
         }
         // CW-1197 (docs/decisions.md DE3): each outermost snapshot gets its own serial, so what is worked out once per snapshot (the delivery
         // estimate: DeliveryEstimates::evaluate) is never taken from an older one on the same connection. No money logic here.

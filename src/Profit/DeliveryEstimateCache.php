@@ -59,8 +59,10 @@ final class DeliveryEstimateCache
     public static array $counts = ['hit' => 0, 'computed' => 0, 'stored' => 0, 'waited' => 0, 'unread' => 0, 'stale' => 0, 'future' => 0, 'refreshed' => 0, 'skipped' => 0,
         'missed' => 0];
 
-    /** @var array<string, string> "connection:serial" => the must-match stamp of that snapshot */
+    /** @var array<string, string> "connection:serial:context" => the must-match stamp of that snapshot and context */
     private static array $stamps = [];
+    /** @var array<string, string> "connection:serial" => the stamp last read in that snapshot (known()) */
+    private static array $known = [];
     /** @var array<string, Db> the second connection per database (the lock, the row as it is now, the write) */
     private static array $side = [];
     private static ?string $code = null;
@@ -76,12 +78,11 @@ final class DeliveryEstimateCache
     {
         $sum = static fn (string $cols): string => "CONCAT_WS(':', COUNT(*), BIT_XOR(CRC32(CONCAT_WS('|', {$cols}))))";
         $n = static fn (string $c): string => "IFNULL({$c}, '~')";
+        // no part moves with a bill's "loading" step (its rows and allocations, 500 a transaction, counting nowhere): the promotion's revision is
+        // what moves the stamp (the final review of 7bbd8bd1, astra Medium: a weekly Royal Mail upload made pages cold chunk after chunk)
         return ['revision' => self::$memory !== null ? 'SELECT ' . self::$memoryRevision . ' + 0 * COUNT(*) FROM channel FORCE INDEX (PRIMARY) WHERE id = 1'
             : 'SELECT rev FROM delivery_est_revision WHERE id = 1'] + [
-            'invoice_new' => 'SELECT MAX(id) FROM carrier_invoice',
             'invoice_live' => 'SELECT COUNT(live_key) FROM carrier_invoice FORCE INDEX (uq_carrier_invoice_live) WHERE live_key IS NOT NULL',
-            'allocation_new' => 'SELECT MAX(id) FROM carrier_allocation',
-            'allocation_live' => 'SELECT COUNT(live_label) FROM carrier_allocation FORCE INDEX (uq_carrier_allocation_label) WHERE live_label IS NOT NULL',
             'dpd_lines' => "SELECT GROUP_CONCAT(CONCAT(s, '=', n) ORDER BY s) FROM (SELECT match_state AS s, COUNT(*) AS n FROM carrier_invoice_line "
                 . 'FORCE INDEX (ix_carrier_invoice_line_state) GROUP BY match_state) t',
             'report_new' => 'SELECT MAX(id) FROM carrier_report_import',
@@ -103,8 +104,10 @@ final class DeliveryEstimateCache
     public static function stamp(Db $db, array $context): string
     {
         $serial = ProfitDays::serial($db) ?? throw new \LogicException('DeliveryEstimateCache::stamp() runs only inside ProfitDays::snapshot');
-        $key = spl_object_id($db) . ':' . $serial;
+        // kept per snapshot AND context (a run that straddles UK midnight never publishes day D+1's evaluation under day D's stamp: Fable L1)
+        $key = spl_object_id($db) . ':' . $serial . ':' . hash('crc32b', json_encode($context, JSON_THROW_ON_ERROR));
         if (isset(self::$stamps[$key])) {
+            self::$known[spl_object_id($db) . ':' . $serial] = self::$stamps[$key];
             return self::$stamps[$key];
         }
         $read = static function () use ($db): array {
@@ -117,8 +120,14 @@ final class DeliveryEstimateCache
         } catch (\PDOException $e) {
             throw self::unavailable('the must-match stamp', $e); // its revision's table missing or refused: never a weaker stamp
         }
+        if (self::$memory === null && ($row['revision'] ?? null) === null) {
+            // the revision's one row missing: a must-match change could not move the stamp, so no kept row may be served or published (the final
+            // review of 7bbd8bd1, astra High 6); health says est_cache_missing
+            throw new DeliveryEstimateUnavailable('the must-match revision\'s row (delivery_est_revision id 1) is missing');
+        }
         $stamp = hash('sha256', json_encode(['format' => self::FORMAT, 'code' => self::code(), 'context' => $context, 'data' => $row], JSON_THROW_ON_ERROR));
         self::$stamps = array_slice(self::$stamps, -3, null, true) + [$key => $stamp];
+        self::$known = array_slice(self::$known, -3, null, true) + [spl_object_id($db) . ':' . $serial => $stamp];
         return $stamp;
     }
 
@@ -126,7 +135,7 @@ final class DeliveryEstimateCache
     public static function known(Db $db): ?string
     {
         $serial = ProfitDays::serial($db);
-        return $serial === null ? null : (self::$stamps[spl_object_id($db) . ':' . $serial] ?? null);
+        return $serial === null ? null : (self::$known[spl_object_id($db) . ':' . $serial] ?? null);
     }
 
     /**
@@ -239,6 +248,11 @@ final class DeliveryEstimateCache
             array_push($params, $id, $stamp, $body, strlen($body), round(min($seconds, 999999.0), 3), $at, $by, $generation, $by === 'refresh' ? $now : null);
         }
         try {
+            // only through the connection that holds the estimate's lock: a lost one (MySQL let the lock go with it; side() would reconnect) never
+            // publishes an older evaluation over the one another worker made since (the final review of 7bbd8bd1, astra Medium)
+            if ((int) (self::side($db)->value('SELECT IS_USED_LOCK(?) <=> CONNECTION_ID()', [self::lockName($db)]) ?? 0) !== 1) {
+                throw new DeliveryEstimateUnavailable('the estimate\'s lock was lost with its connection: nothing published');
+            }
             self::side($db)->exec('INSERT INTO delivery_est_cache (id, stamp, body, bytes, seconds, made_at, made_by, generation, refreshed_at) VALUES '
                 . implode(', ', array_fill(0, count($vals), '(?, ?, ?, ?, ?, ?, ?, ?, ?)')) . ' AS n ON DUPLICATE KEY UPDATE stamp = n.stamp, body = n.body, bytes = n.bytes, '
                 . 'seconds = n.seconds, made_at = n.made_at, made_by = n.made_by, generation = n.generation, refreshed_at = '

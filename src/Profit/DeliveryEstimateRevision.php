@@ -18,19 +18,63 @@ use CW\Db;
  */
 final class DeliveryEstimateRevision
 {
-    /** The revision moved on, in the caller's transaction, as its last statement (the counter row is held only until the commit). */
+    /** @var list<string>|null inside a guarded bill write: the bumps asked for, made at its end (hold()) */
+    private static ?array $held = null;
+
+    /**
+     * The revision moved on, in the caller's transaction, as its last statement (the counter row is held only until the commit). Inside a guarded
+     * bill write (DeliveryBills::guarded) it is made at the very end of that transaction, after the days moved and the plan verified (the final
+     * review of 7bbd8bd1, astra Low: the shared row held as briefly as DE18 says).
+     */
     public static function bump(Db $db, string $why): void
     {
         if (!$db->inTransaction()) {
             throw new \LogicException('DeliveryEstimateRevision::bump() runs inside the write\'s own transaction (inOne() for a writer with none)');
         }
+        if (self::$held !== null) {
+            self::$held[] = $why;
+            return;
+        }
+        self::move($db, $why);
+    }
+
+    /**
+     * $fn (a guarded write's body, in its transaction) with the bumps it asks for held, then made once at its end; nothing made when $fn throws.
+     *
+     * @template T
+     * @param \Closure(): T $fn
+     * @return T
+     */
+    public static function heldUntilEnd(Db $db, \Closure $fn): mixed
+    {
+        $outer = self::$held;
+        self::$held = [];
         try {
-            $db->exec('UPDATE delivery_est_revision SET rev = rev + 1, bumped_at = UTC_TIMESTAMP(6), why = ? WHERE id = 1', [mb_substr($why, 0, 48)]);
+            $r = $fn();
+            $whys = self::$held;
+        } finally {
+            self::$held = $outer;
+        }
+        if ($whys !== []) {
+            self::bump($db, implode(',', array_unique($whys)));
+        }
+        return $r;
+    }
+
+    private static function move(Db $db, string $why): void
+    {
+        try {
+            $n = $db->exec('UPDATE delivery_est_revision SET rev = rev + 1, bumped_at = UTC_TIMESTAMP(6), why = ? WHERE id = 1', [mb_substr($why, 0, 48)]);
         } catch (\PDOException $e) {
             if (Db::driverCode($e) !== 1146) {
                 throw $e;
             }
-            // a schema before 0087: no estimate, nothing to move
+            return; // a schema before 0087: no estimate, nothing to move
+        }
+        if ($n !== 1) {
+            // the revision's one row missing (the final review of 7bbd8bd1, astra High 6): the write stands (bills are never refused for it); the
+            // stamp refuses a missing revision, so no kept estimate is served or made until the row is back, and health says est_cache_missing
+            DeliveryEstimates::logError("delivery estimate: the must-match revision's row is missing: '{$why}' moved nothing (pages draw no estimate until it is back)");
         }
     }
 

@@ -159,6 +159,17 @@ exit(Cli::main($refresh ? 'delivery_estimates_refresh' : 'delivery_estimates', [
                 $cli->log(sprintf('  %s %s: billed through %s%s', $a['carrier'], $a['no'], $a['through'] ?? 'none', $a['gap_after'] === null ? '' : " (gap after {$a['gap_after']}, next {$a['gap_next']})"));
             }
         }
+        // the unread accounts (Q3) as set, and whether each is USED (its shop and its rate account found; Fable M4: a setting silently ignored)
+        $used = [];
+        foreach ($ev['unread'] as $u) {
+            $used[$u['carrier'] . ':' . $u['shop']] = $u;
+        }
+        foreach (DeliveryEstimates::unread((string) DeliveryEstimates::settings($cli->db)['delivery.est_unread']) as $u) {
+            $x = $used[$u['carrier'] . ':' . $u['shop']] ?? null;
+            $cli->log($x === null ? sprintf('  unread %s:%s:%s from %s: NOT USED (no such shop, no active %s account %s, or its first day still to come)', $u['carrier'], $u['shop'],
+                $u['account'], $u['from'], $u['carrier'], $u['account'])
+                : sprintf('  unread %s:%s:%s from %s: used (shop %d, rate account %d, read from %s)', $u['carrier'], $u['shop'], $u['account'], $u['from'], $x['ch'], $x['rate_acct'], $x['start']));
+        }
         foreach ($ev['buckets'] as $ch => $b) {
             if ($store === null || $ch === $store) {
                 $cli->log('  shop ' . $ch . ': ' . json_encode($b, JSON_THROW_ON_ERROR));
