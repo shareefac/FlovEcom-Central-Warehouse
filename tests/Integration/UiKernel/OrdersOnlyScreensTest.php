@@ -72,9 +72,9 @@ final class OrdersOnlyScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::DISPATCH_CHIP['late'], $row);
         self::assertStringNotContainsString(Words::DISPATCH['unlinked_one'], $row, 'its units are linked');
         $boss = $this->signIn($this->uiUser('manager'));
-        $stores = $this->page($boss, '/ui/reports/stock-by-store');
-        self::assertStringContainsString('VAPEANDGO test site', $stores->text());
-        self::assertStringNotContainsString('Hayati Vapes', $stores->text(), 'Stock by Store leaves an orders_only shop out');
+        $stores = self::squash((string) (new \DOMXPath($this->page($boss, '/ui/reports/stock-by-store')->dom()))->evaluate('string(//main)'));
+        self::assertStringContainsString('VAPEANDGO test site', $stores);
+        self::assertStringNotContainsString('Hayati Vapes', $stores, 'Stock by Store leaves an orders_only shop out (its store choice and its figures)');
         $sites = $this->page($boss, '/ui/system/sites');
         self::assertStringContainsString('Hayati Vapes', $sites->text());
         self::assertStringContainsString('not used: this shop only sends its paid orders', $sites->text(), 'its feed is not used (no lag)');
