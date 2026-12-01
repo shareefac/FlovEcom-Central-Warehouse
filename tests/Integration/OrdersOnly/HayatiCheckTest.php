@@ -223,7 +223,10 @@ final class HayatiCheckTest extends StockTestCase
         $root = dirname(__DIR__, 3);
         $src = "{$root}/tools/finance_fingerprint.php";
         self::assertFileExists($src);
-        self::assertDoesNotMatchRegularExpression('/ChannelKind|OrdersOnly|orders_only|0089/', (string) file_get_contents($src), 'nothing of this release');
+        // its CODE (comments aside) names nothing of this release: no class, no table, no column of 0089
+        $code = implode('', array_map(static fn (mixed $t): string => is_array($t) ? (in_array($t[0], [T_COMMENT, T_DOC_COMMENT], true) ? '' : $t[1]) : $t,
+            token_get_all((string) file_get_contents($src))));
+        self::assertDoesNotMatchRegularExpression('/ChannelKind|OrdersOnly|orders_only|\\bkind\\b/', $code, 'nothing of this release');
         $after = self::cli('--finance', '--from=2026-10-01', '--to=2026-11-29');
         self::assertSame(0, $after['code'], $after['err']);
         $copy = $this->file((string) file_get_contents($src));
