@@ -787,7 +787,7 @@ final class OrderSnapshots
         // their re-sends' figures BEFORE this order is written: "sold at a loss" splits a re-send by whose goods were re-sent, so their facts move
         // from what they counted (these figures) to what they count after (refreshParent); another re-send of the same chain waits here
         $rsBefore = [];
-        foreach ([$old['parent_ref'] ?? null, $body['parent_ref']] as $p) {
+        foreach ([$old['parent_ref'] ?? null, $body['parent_ref'] ?? null] as $p) {
             if ($p !== null) {
                 $root = self::rootOf($db, $channelId, (string) $p);
                 $rsBefore[strtolower($root)] = $root;
