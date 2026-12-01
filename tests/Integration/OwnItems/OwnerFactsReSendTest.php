@@ -87,10 +87,10 @@ final class OwnerFactsReSendTest extends StockTestCase
         [, $own] = $this->items();
         (new ItemOwners(self::$db))->add(Caller::system('own_items_kit'), (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$own]), 'Vape Big\'s own goods',
             '2026-11-16 00:00:00');
-        $this->store('9501', [self::sl('9501-1', '41001', 1200)]);
+        $this->store('9501', [self::sl('95011', '41001', 1200)]);
         $this->assertWhole('the first order');
         self::assertSame(0, $this->loss(), '£5 of CW profit');
-        $this->store('9502', [self::sl('9502-1', '41002', 0)], ['order_no' => 'VBF2', 'parent_ref' => '9501', 'paid_at' => '2026-11-19T12:00:00Z']);
+        $this->store('9502', [self::sl('95021', '41002', 0)], ['order_no' => 'VBF2', 'parent_ref' => '9501', 'paid_at' => '2026-11-19T12:00:00Z']);
         self::assertSame(1000, (int) self::$db->value("SELECT own_cost FROM sale_order WHERE order_ref = '9502'"), 'the re-send sent the shop\'s own goods');
         $this->assertWhole('the re-send of the shop\'s own goods');
         self::assertSame(0, $this->loss(), 'only CW\'s share of the re-send is deducted: no loss, as Profit by order shows');
@@ -100,8 +100,8 @@ final class OwnerFactsReSendTest extends StockTestCase
     public function testAReSendMadeTheShopsOwnLaterMovesTheFirstOrdersLoss(): void
     {
         [, $own] = $this->items();
-        $this->store('9601', [self::sl('9601-1', '41001', 1200)]);
-        $this->store('9602', [self::sl('9602-1', '41002', 0)], ['order_no' => 'VBF3', 'parent_ref' => '9601', 'paid_at' => '2026-11-19T12:00:00Z']);
+        $this->store('9601', [self::sl('96011', '41001', 1200)]);
+        $this->store('9602', [self::sl('96021', '41002', 0)], ['order_no' => 'VBF3', 'parent_ref' => '9601', 'paid_at' => '2026-11-19T12:00:00Z']);
         $this->assertWhole('a re-send of our goods');
         self::assertSame(1, $this->loss(), 'our £10 re-send: a loss');
         // the item marked Vape Big's own from before the re-send was paid (the go-live kit's backdated mark), the re-send's split written again
