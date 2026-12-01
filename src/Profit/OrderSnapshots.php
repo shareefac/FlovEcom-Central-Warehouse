@@ -629,15 +629,25 @@ final class OrderSnapshots
     {
         return $this->guarded($channelId, $ref, null, function () use ($channelId, $ref): bool {
             return $this->db->transaction(function (Db $db) use ($channelId, $ref): bool {
-                $day = $db->value('SELECT day FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
-                // CW-1198 (D1, E4: ONE lock order for every writer: the daily facts' locks first, then the day guards): the facts' lock of its day
-                // (its "sold at a loss" is ours: it moves with the split), then the day guard, as apply() (before any row of the order); only this
-                // order's writer, holding its guards, moves its day
-                OwnerDayFacts::lock($db, $channelId, $day === null ? [] : [(string) $day]);
+                $cur = $db->one('SELECT day, parent_ref FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+                $day = $cur['day'] ?? null;
+                // CW-1198 (the tester's check of F2, M1): a RE-SEND's split moves its first order's "sold at a loss" (Profit by order deducts only
+                // CW's share of a re-send): that first order's day is locked too, its row held and its re-send figures read BEFORE the change
+                $root = ($cur['parent_ref'] ?? null) === null ? null : self::rootOf($db, $channelId, (string) $cur['parent_ref']);
+                $rootDay = $root === null ? null : $db->value('SELECT day FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $root]);
+                // CW-1198 (D1, E4: ONE lock order for every writer: the daily facts' locks first, then the day guards): the facts' locks of its day
+                // (its "sold at a loss" is ours: it moves with the split) and its first order's, then the day guard, as apply() (before any row of
+                // the order); only this order's writer, holding its guards, moves its day
+                $factLocked = OwnerDayFacts::lock($db, $channelId, [$day === null ? null : (string) $day, $rootDay === null ? null : (string) $rootDay]);
                 ProfitDays::guard($db, $channelId, $day === null ? [] : [(string) $day]);
                 $p = self::ownerPlan($db, $channelId, $ref, true);
                 if ($p === null || !$p['due']) {
                     return false;
+                }
+                $rsBefore = null;
+                if ($root !== null) {
+                    $db->value('SELECT order_ref FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $root]);
+                    $rsBefore = self::resendFigures($db, $channelId, $root);
                 }
                 $old = $p['order'];
                 $ref = (string) $old['order_ref'];
@@ -660,6 +670,10 @@ final class OrderSnapshots
                     ProfitDays::orderShare(array_merge($old, $sh), $p['new_lines'], $delivery, $fee, $gp));
                 OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, [], OwnerDayFacts::atLoss($db, $channelId, $old, $p['lines'])),
                     OwnerDayFacts::ofOrder(array_merge($old, $sh), [], OwnerDayFacts::atLoss($db, $channelId, array_merge($old, $sh), $p['new_lines'])));
+                // ... and its first order's facts from the re-send figures before to those after (M1)
+                if ($root !== null) {
+                    self::refreshParent($db, $channelId, $root, $factLocked, $rsBefore);
+                }
                 return true;
             });
         });
@@ -743,8 +757,8 @@ final class OrderSnapshots
     {
         // A batch tool's costs by line id without case (as the line's key compares).
         $override = array_change_key_case($override, CASE_LOWER);
-        // The day guards first (ProfitDays::guard: before any row of the order, the lock order a rebuild keeps too): the day the order counted
-        // on (only this order's writer, holding its guard, changes it) and the day it counts on now.
+        // The days it moves (E4: the daily facts' locks first, then the day guards, before any row of the order; the order a rebuild keeps too):
+        // the day the order counted on (only this order's writer, holding its guard, changes it) and the day it counts on now.
         $cur = $db->one('SELECT day, gateway, parent_ref FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
         $oldDay = $cur['day'] ?? null;
         $newDay = $body['paid_at'] === null ? null : ReportRefresh::ukDay((string) $body['paid_at']);

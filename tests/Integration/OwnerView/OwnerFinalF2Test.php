@@ -101,4 +101,24 @@ final class OwnerFinalF2Test extends OwnerViewTestCase
         self::assertNotSame(0, $never['code'], 'not the prior holder: refused: ' . $never['out']);
         self::assertSame([], StaffRoles::of(self::$db, $fin['id']));
     }
+
+    /**
+     * F3 (the tester's L2): --re-enrol finds the address's own account by its e-mail exactly, never another account whose user name happens to be
+     * the address (here a prior holder of the job): refused, nobody given the job.
+     */
+    public function testReEnrolNeverPicksAnotherAccountByItsUserName(): void
+    {
+        self::threeShops();
+        self::switchOwner(true);
+        $first = self::ownerCli('--add', '--email=owner.l2@test.example', '--name=Owner L2', '--apply');
+        self::assertSame(0, $first['code'], $first['out']);
+        $id = (int) self::$db->value("SELECT id FROM staff_user WHERE email = 'owner.l2@test.example'");
+        (new StaffAdmin(self::$db))->endLimitedJob(Caller::system('owner_view'), $id, 'CW-1198 F3 test');
+        // that prior holder's user name is the address asked for now, its e-mail another
+        self::$db->exec("UPDATE staff_user SET username = 'someone.new@test.example' WHERE id = ?", [$id]);
+        $re = self::ownerCli('--add', '--email=someone.new@test.example', '--name=Someone New', '--apply', '--re-enrol');
+        self::assertNotSame(0, $re['code'], 'another account (its user name the address) is never re-enrolled: ' . $re['out']);
+        self::assertSame([], StaffRoles::of(self::$db, $id), 'nobody given the job');
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM staff_role WHERE role = 'owner_view' AND revoked_at IS NULL"));
+    }
 }

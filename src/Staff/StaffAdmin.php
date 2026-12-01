@@ -591,9 +591,17 @@ final class StaffAdmin
                 }
                 return ['result' => 'already', 'id' => $id, 'roles' => $roles];
             }
-            $prior = $db->one('SELECT id FROM staff_user WHERE email = ? OR username = ? FOR UPDATE', [$email, mb_substr($email, 0, 64)]);
+            // the address's own account, by its e-mail exactly (never another account whose user name happens to match: the tester's L2)
+            $prior = $db->one('SELECT id, email FROM staff_user WHERE email = ? FOR UPDATE', [$email]);
+            $taken = $prior === null ? $db->value('SELECT id FROM staff_user WHERE username = ?', [mb_substr($email, 0, 64)]) : null;
+            if ($taken !== null) {
+                throw new CwException('staff_exists', sprintf('staff %d already has this address as its user name: not added', (int) $taken), 409, ['staff' => (int) $taken]);
+            }
             if ($prior !== null && $reEnrol) {
                 $id = (int) $prior['id'];
+                if (strtolower((string) $prior['email']) !== $email) {
+                    throw new CwException('not_prior_holder', sprintf('staff %d is not this address\'s account: not re-enrolled', $id), 409, ['staff' => $id]);
+                }
                 $held = (int) $db->value('SELECT COUNT(*) FROM staff_role WHERE staff_user_id = ? AND role = ? AND revoked_at IS NOT NULL', [$id, Permissions::LIMITED[0]]) > 0;
                 if (!$held || StaffRoles::of($db, $id) !== []) {
                     throw new CwException('not_prior_holder', sprintf('staff %d is not the prior holder of the business owner\'s job with no job now: not re-enrolled', $id), 409,

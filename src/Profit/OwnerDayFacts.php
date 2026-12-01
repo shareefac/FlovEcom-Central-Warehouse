@@ -91,8 +91,8 @@ final class OwnerDayFacts
 
     /**
      * The facts' lock of a store's days (owner_day_lock, D1): each row made when missing and locked, in day order, inside the caller's
-     * transaction. Every fact writer takes it for every day it writes (after profit_day's guard of its paid days, when it takes one): a day
-     * with no trading row is locked all the same and gets no profit_day row.
+     * transaction. Every fact writer takes it for every day it writes, FIRST (E4: before profit_day's guard of its paid days, when it takes
+     * one): a day with no trading row is locked all the same and gets no profit_day row.
      *
      * @param list<string|null> $days
      * @return list<string> the days locked, in order
@@ -294,7 +294,7 @@ final class OwnerDayFacts
         return ['day' => $f, 'ways' => $ways];
     }
 
-    /** A shop's day's rows replaced with compute()'s (inside the caller's transaction, under the day's guard: ProfitDays::rebuild). */
+    /** A shop's day's rows replaced with compute()'s (inside the caller's transaction, under the day's facts lock: ProfitDays::rebuild, the backfill). */
     public static function rebuild(Db $db, int $channelId, string $day): void
     {
         ['day' => $f, 'ways' => $ways] = self::compute($db, $channelId, $day);
