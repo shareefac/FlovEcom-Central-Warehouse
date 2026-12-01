@@ -216,10 +216,12 @@ final class Login
         $session = $this->db->transaction(function (Db $db) use ($staffUserId, $currentSessionId, $ip, $userAgent, $hash, $u): ?array {
             // Under the account's row lock (TF14): still the password that was checked, the account active, and the session the change
             // is made from still live. A reset, another change or a sign-out that came first wins; this change writes nothing.
+            // A limited job's holder: the session also within the job's own two limits and with its code proof, read under the same lock
+            // (OV4, OV6; the final review of f2b4b0c3, astra 26: a limit that ran out while the password was checked or the lock waited for).
             $now = $db->one('SELECT password_hash, is_active FROM staff_user WHERE id = ? FOR UPDATE', [$staffUserId]);
             if ($now === null || (int) $now['is_active'] !== 1 || !hash_equals((string) $u['password_hash'], (string) $now['password_hash'])
-                || $db->value('SELECT 1 FROM staff_session WHERE id = ? AND staff_user_id = ? AND ' . $this->sessions->liveSql() . ' FOR UPDATE',
-                    [$currentSessionId, $staffUserId]) === null) {
+                || $db->value('SELECT 1 FROM staff_session s WHERE s.id = ? AND s.staff_user_id = ? AND ' . $this->sessions->liveSql('s') . ' AND '
+                    . $this->sessions->limitedLiveSql('s') . ' FOR UPDATE', [$currentSessionId, $staffUserId]) === null) {
                 return null;
             }
             // A "new sign-in code" step waiting ends with the old password (TF11): it was started with it, perhaps by someone else.

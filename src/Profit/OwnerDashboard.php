@@ -83,6 +83,27 @@ final class OwnerDashboard
         return [$p, (string) $a, (string) $b, $cut];
     }
 
+    /**
+     * Day ranges merged where they touch or overlap, in order (Codex 7: the day set reads only these days).
+     *
+     * @param list<array{0: string, 1: string}> $ranges
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function spans(array $ranges): array
+    {
+        usort($ranges, static fn (array $a, array $b): int => strcmp($a[0], $b[0]));
+        $out = [];
+        foreach ($ranges as [$a, $b]) {
+            $last = count($out) - 1;
+            if ($last >= 0 && $a <= RegularCostMath::addDays($out[$last][1], 1)) {
+                $out[$last][1] = max($out[$last][1], $b);
+            } else {
+                $out[] = [$a, $b];
+            }
+        }
+        return $out;
+    }
+
     /** The days before: the same number of days ending the day before $from. @return array{0: string, 1: string} */
     public static function before(string $from, string $to): array
     {
@@ -139,16 +160,15 @@ final class OwnerDashboard
 
     /**
      * Check (2), exact (the Codex review of stage B, #4): the day set holds exactly the shops of the rows, each with exactly its counted calendar
-     * days of the span ($spanFrom..$spanTo, default the rows' days): from the later of the span's first day and the shop's first day (its row's
-     * `from`) to the span's last; none for a shop with no first day, or a first day after the span; never a shop the rows do not have. Every
+     * days of the spans ($spans, disjoint and in order, default the rows' days): in each, from the later of its first day and the shop's first
+     * day (its row's `from`) to its last; none for a shop with no first day; never a shop the rows do not have. Every
      * field of every day is a number, and for each started shop the days of the rows' days ($from..$to), summed per field, are the row.
      * @param list<array<string, mixed>> $rows realProfit()'s rows
      * @param array<int, array<string, array<string, ?int>>> $days @return list<string> what differs ([] when it agrees)
      */
-    public static function daysAgree(array $rows, array $days, string $from, string $to, ?string $spanFrom = null, ?string $spanTo = null): array
+    public static function daysAgree(array $rows, array $days, string $from, string $to, ?array $spans = null): array
     {
-        $spanFrom ??= $from;
-        $spanTo ??= $to;
+        $spans ??= [[$from, $to]];
         $out = [];
         $byId = [];
         foreach ($rows as $r) {
@@ -165,14 +185,17 @@ final class OwnerDashboard
             $start = array_key_exists('from', $r) ? $r['from'] : ($r['counted_from'] ?? null);
             $want = [];
             if ($start !== null || $started) {
-                $first = is_string($start) && $start > $spanFrom ? $start : $spanFrom;
-                for ($d = $first; $d <= $spanTo; $d = RegularCostMath::addDays($d, 1)) {
-                    $want[] = $d;
+                foreach ($spans as [$spanFrom, $spanTo]) {
+                    $first = is_string($start) && $start > $spanFrom ? $start : $spanFrom;
+                    for ($d = $first; $d <= $spanTo; $d = RegularCostMath::addDays($d, 1)) {
+                        $want[] = $d;
+                    }
                 }
             }
             $have = array_map('strval', array_keys($days[$sid] ?? []));
+            sort($have, SORT_STRING);
             if ($have !== $want) {
-                $out[] = "shop {$sid}: the days are not its counted days" . ($want === [] ? ' (none)' : " {$want[0]}..{$spanTo}");
+                $out[] = "shop {$sid}: the days are not its counted days" . ($want === [] ? ' (none)' : " {$want[0]}..{$want[count($want) - 1]}");
                 continue;
             }
             foreach ($days[$sid] ?? [] as $d => $v) {
@@ -228,9 +251,11 @@ final class OwnerDashboard
             $page = $what === 'page';
             [$cf, $ct] = self::before($from, $to);
             $t = new \DateTimeImmutable($today);
-            // the day set's span: the page's days, the days before and the chips' days (a download: its days only)
-            $spanFrom = $page ? min($from, $cf, $t->modify('-30 days')->format('Y-m-d'), $t->format('Y-m-01')) : $from;
-            $spanTo = $page ? max($to, $today) : $to;
+            // the day set's spans (Codex 7: only the dates the page needs, disjoint periods kept apart): the days (and the days before, when
+            // compared), the chips' days (today, yesterday, the last 7, this month); a download: its days only
+            $spans = self::spans([[$page && $compare ? $cf : $from, $to], ...($page ? [[min($t->modify('-6 days')->format('Y-m-d'), $t->format('Y-m-01')), $today]] : [])]);
+            $spanSql = '(' . implode(' OR ', array_fill(0, count($spans), 'day BETWEEN ? AND ?')) . ')';
+            $spanArgs = array_merge(...array_map(static fn (array $s): array => [$s[0], $s[1]], $spans));
             $shops = $xv->shops();
             $shopIds = array_map(static fn (array $s): int => (int) $s['id'], $shops);
             // the trading figures of "All shops" are every channel's, as Profit summary's (an id of 0 matches nothing: never an empty IN)
@@ -246,17 +271,18 @@ final class OwnerDashboard
             $byShop = [];
             $first = null;
             $pending = 0;
+            $shopDayOrders = [];
             $cols = ['orders', 'units', 'sale_ex', 'order_refund_ex', 'cost', 'units_no_cost', 'delivery_ex', 'own_units', 'own_sale_ex', 'own_refund_ex', 'own_cost', 'own_no_cost'];
             foreach ($this->db->all('SELECT channel_id, day, COALESCE(SUM(orders), 0) AS orders, COALESCE(SUM(units), 0) AS units, COALESCE(SUM(sale_ex), 0) AS sale_ex, '
                 . 'COALESCE(SUM(order_refund_ex), 0) AS order_refund_ex, COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(units_no_cost), 0) AS units_no_cost, '
                 . 'COALESCE(SUM(delivery_ex), 0) AS delivery_ex, COALESCE(SUM(own_units), 0) AS own_units, COALESCE(SUM(own_sale_ex), 0) AS own_sale_ex, '
                 . 'COALESCE(SUM(own_refund_ex), 0) AS own_refund_ex, COALESCE(SUM(own_cost), 0) AS own_cost, COALESCE(SUM(own_no_cost), 0) AS own_no_cost '
-                . "FROM profit_day WHERE day BETWEEN ? AND ? AND channel_id IN ({$inRead}) GROUP BY channel_id, day"
+                . "FROM profit_day WHERE {$spanSql} AND channel_id IN ({$inRead}) GROUP BY channel_id, day"
                 . ($page ? " UNION ALL SELECT -1, MIN(day), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 FROM profit_day WHERE channel_id IN ({$in})"
                     // and the units waiting for their cost per day (ProfitViews::pending()'s read, ours: the Orders tile's note; channel -2)
                     . ' UNION ALL SELECT -2, day, SUM(units), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 FROM sale_line WHERE cost_source IS NULL AND day BETWEEN ? AND ? '
                     . "AND removed_at IS NULL AND restocked = 0 AND item_owner IS NULL AND channel_id IN ({$in}) GROUP BY day" : ''),
-                [$spanFrom, $spanTo, ...$read, ...($page ? [...$ids, $from, $to, ...$ids] : [])]) as $r) {
+                [...$spanArgs, ...$read, ...($page ? [...$ids, $from, $to, ...$ids] : [])]) as $r) {
                 $ch = (int) $r['channel_id'];
                 if ($ch === -1) {
                     $first = $r['day'] === null ? null : (string) $r['day'];
@@ -268,6 +294,7 @@ final class OwnerDashboard
                     continue;
                 }
                 $d = (string) $r['day'];
+                $shopDayOrders[$ch][$d] = (int) $r['orders'];
                 foreach ($cols as $k) {
                     if (in_array($ch, $ids, true)) {
                         $byDay[$d][$k] = ($byDay[$d][$k] ?? 0) + (int) $r[$k];
@@ -301,7 +328,12 @@ final class OwnerDashboard
             // rows (All shops: the three) for the waterfall, the tiles and the checks; and the canonical day set of the page's shop
             $allRows = $xv->realProfit($from, $to, $what === 'days' ? $shop : null, $this->withExpenses, $mode);
             $rows = $shop === null ? $allRows : array_values(array_filter($allRows, static fn (array $r): bool => (int) $r['shop_id'] === $shop));
-            $days = $this->withExpenses && $what !== 'shops' ? $xv->realProfitDays($spanFrom, $spanTo, $shop, true, $mode) : [];
+            $days = [];
+            foreach ($this->withExpenses && $what !== 'shops' ? $spans : [] as [$a, $b]) {
+                foreach ($xv->realProfitDays($a, $b, $shop, true, $mode) as $sid => $list) {
+                    $days[$sid] = ($days[$sid] ?? []) + $list;
+                }
+            }
             if (self::$tamper !== null) {
                 $days = (self::$tamper)('days', $days);
             }
@@ -309,7 +341,7 @@ final class OwnerDashboard
             if ($wf !== null && $wf['started'] && !$wf['ok']) {
                 $log('dashboard: the waterfall check failed (its steps do not add up to real ' . $wf['real'] . ', or a shop\'s steps do not add up to its own)');
             }
-            $differ = $this->withExpenses && $what !== 'shops' ? self::daysAgree($rows, $days, $from, $to, $spanFrom, $spanTo) : [];
+            $differ = $this->withExpenses && $what !== 'shops' ? self::daysAgree($rows, $days, $from, $to, $spans) : [];
             if ($differ !== []) {
                 $log('dashboard: the day set check failed: ' . implode('; ', array_slice($differ, 0, 5)));
             }
@@ -336,7 +368,16 @@ final class OwnerDashboard
             // the days before's Real profit: whenever the counted shop-days of those days hold one (#11: an expense-only day counts), whatever the
             // trading comparison says
             $realPrev = $page && $compare && $this->withExpenses && $daysOk ? $realOn($cf, $ct) : null;
-            $points = $this->points($byDay, $useDays, $from, $to, $prev !== null ? [$cf, $ct] : null);
+            $points = $this->points($byDay, $useDays, $from, $to, $prev !== null);
+            // the orders of the started shops over the SAME shop-days as their Real profit's delivery (Codex 18: delivery per order)
+            $rowOrders = 0;
+            foreach ($rows as $r) {
+                if ($r['started']) {
+                    foreach ($shopDayOrders[(int) $r['shop_id']] ?? [] as $d => $n) {
+                        $rowOrders += $d >= max($from, (string) ($r['from'] ?? $from)) && $d <= $to ? $n : 0;
+                    }
+                }
+            }
             $names = array_column($shops, 'name', 'id');
             $byId = array_column($allRows, null, 'shop_id');
             $shopRows = [];
@@ -345,7 +386,7 @@ final class OwnerDashboard
             }
             $out = ['from' => $from, 'to' => $to, 'cf' => $cf, 'ct' => $ct, 'compare' => $compare, 'hasBefore' => $hasBefore, 'first' => $first,
                 'cur' => $cur, 'prev' => $prev, 'realNow' => $realNow, 'realPrev' => $realPrev, 'rows' => $rows, 'wf' => $wf, 'daysOk' => $daysOk,
-                'points' => $points, 'shops' => $shopRows, 'withExpenses' => $this->withExpenses];
+                'points' => $points, 'shops' => $shopRows, 'withExpenses' => $this->withExpenses, 'rowOrders' => $rowOrders];
             if (!$page) {
                 return $out;
             }
@@ -371,14 +412,14 @@ final class OwnerDashboard
 
     /**
      * The day chart's points: by day (up to DAYS_MAX days), by week (Monday, up to WEEKS_MAX weeks) or by month: sales, orders, profit on goods,
-     * real profit (the started shops' days; null where none counts) and the days before's sales at the same place (null when none).
+     * real profit (the started shops' days; null where none counts) and, when compared, the sales of the SAME dates moved back by the period's
+     * length (Codex 19: a bucket's own days, never another bucket's).
      *
      * @param array<string, array<string, int>> $byDay
      * @param array<int, array<string, array<string, ?int>>> $days
-     * @param array{0: string, 1: string}|null $before
      * @return array{by: string, list: list<array<string, mixed>>}
      */
-    private function points(array $byDay, array $days, string $from, string $to, ?array $before): array
+    private function points(array $byDay, array $days, string $from, string $to, bool $before): array
     {
         $n = RegularCostMath::days($from, $to);
         $by = $n <= self::DAYS_MAX ? 'day' : ($n <= self::WEEKS_MAX * 7 ? 'week' : 'month');
@@ -393,7 +434,7 @@ final class OwnerDashboard
         $out = [];
         for ($d = $from; $d <= $to; $d = RegularCostMath::addDays($d, 1)) {
             $k = $key($d);
-            $out[$k] ??= ['key' => $k, 'from' => $d, 'to' => $d, 'raw' => [], 'real' => null, 'before' => null];
+            $out[$k] ??= ['key' => $k, 'from' => $d, 'to' => $d, 'raw' => [], 'real' => null];
             $out[$k]['to'] = $d;
             foreach ($byDay[$d] ?? [] as $f => $v) {
                 $out[$k]['raw'][$f] = ($out[$k]['raw'][$f] ?? 0) + $v;
@@ -405,20 +446,12 @@ final class OwnerDashboard
             }
         }
         $list = [];
-        $i = 0;
-        $prevKeys = [];
-        if ($before !== null) {
-            for ($d = $before[0]; $d <= $before[1]; $d = RegularCostMath::addDays($d, 1)) {
-                $prevKeys[$key($d)][] = $d;
-            }
-        }
-        $prevList = array_values($prevKeys);
         foreach ($out as $p) {
             $f = ProfitViews::figures($p['raw']);
             $b = null;
-            if (isset($prevList[$i])) {
+            if ($before) {
                 $raw = [];
-                foreach ($prevList[$i] as $d) {
+                for ($d = RegularCostMath::addDays($p['from'], -$n); $d <= RegularCostMath::addDays($p['to'], -$n); $d = RegularCostMath::addDays($d, 1)) {
                     foreach ($byDay[$d] ?? [] as $k => $v) {
                         $raw[$k] = ($raw[$k] ?? 0) + $v;
                     }
@@ -427,7 +460,6 @@ final class OwnerDashboard
             }
             $list[] = ['from' => $p['from'], 'to' => $p['to'], 'sales' => $f['goods'], 'orders' => $f['orders'], 'profit' => $f['profit'], 'margin_bp' => $f['margin_bp'],
                 'real' => $p['real'], 'before' => $b];
-            $i++;
         }
         return ['by' => $by, 'list' => $list];
     }
@@ -448,7 +480,8 @@ final class OwnerDashboard
         $in = implode(', ', array_fill(0, count($ids), '?'));
         $side = ['today' => ['sales' => 0, 'orders' => 0, 'cost' => 0, 'hours' => array_fill(0, 24, 0), 'hourSales' => array_fill(0, 24, 0)],
             'last' => ['sales' => 0, 'orders' => 0, 'cost' => 0, 'hours' => array_fill(0, 24, 0), 'hourSales' => array_fill(0, 24, 0)]];
-        foreach ($this->db->all('SELECT day, paid_at, sale_ex - order_refund_ex - own_sale_ex + own_refund_ex AS goods, cost - own_cost AS cost FROM sale_order '
+        // ours as Profit by order shows it (sale_ex is already net of the order-level refund: Codex 8)
+        foreach ($this->db->all('SELECT day, paid_at, sale_ex - own_sale_ex + own_refund_ex AS goods, cost - own_cost AS cost FROM sale_order '
             . "WHERE day IN (?, ?) AND paid_at IS NOT NULL AND parent_ref IS NULL AND units > 0 AND channel_id IN ({$in})", [$today, $last, ...$ids]) as $r) {
             $at = (new \DateTimeImmutable((string) $r['paid_at'], new \DateTimeZone('UTC')))->setTimezone($uk);
             $k = (string) $r['day'] === $today ? 'today' : 'last';

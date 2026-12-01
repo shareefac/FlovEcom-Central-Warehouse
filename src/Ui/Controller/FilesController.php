@@ -90,7 +90,8 @@ final class FilesController
             if ((!$can(\CW\Expenses\ExpenseAccess::PERM_VIEW) || !$can(\CW\Expenses\ExpenseAccess::PERM_PAPERS)) && ($kind === \CW\Expenses\ExpenseFiles::KIND
                 || $db->value('SELECT 1 FROM expense WHERE file_id = ? LIMIT 1', [$id]) !== null
                 || $db->value('SELECT 1 FROM expense_file WHERE file_id = ? LIMIT 1', [$id]) !== null)) {
-                return [403, 'role_not_allowed', Words::say('ERROR', 'file_expenses', Words::whoCan(\CW\Expenses\ExpenseAccess::PERM_VIEW))];
+                // the jobs that can open it: those with the scans' own permission (Fable L5: never the business owner's job)
+                return [403, 'role_not_allowed', Words::say('ERROR', 'file_expenses', Words::whoCan(\CW\Expenses\ExpenseAccess::PERM_PAPERS))];
             }
             return null;
         });

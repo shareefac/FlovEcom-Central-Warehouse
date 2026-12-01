@@ -281,8 +281,8 @@ $sumRows = static function (array $rows, string $k): int {
 <?php endif; ?>
     <div><dt><?= $e($D['result']) ?></dt><dd class="num"><strong><?= $e($gbp($sumRows($d['rows'], 'delivery') - $sumRows($d['rows'], 'delivery_cost') - $sumRows($d['rows'], 'delivery_est'))) ?></strong></dd></div>
   </dl>
-<?php if ($c['orders'] > 0): ?>
-  <p class="muted"><?= $say('DASH', 'per_order_line', $pence(intdiv($sumRows($d['rows'], 'delivery'), max(1, $c['orders']))), $pence(intdiv($sumRows($d['rows'], 'delivery_cost') + $sumRows($d['rows'], 'delivery_est'), max(1, $c['orders'])))) ?></p>
+<?php if ($d['rowOrders'] > 0): ?>
+  <p class="muted"><?= $say('DASH', 'per_order_line', $pence(intdiv($sumRows($d['rows'], 'delivery'), max(1, $d['rowOrders']))), $pence(intdiv($sumRows($d['rows'], 'delivery_cost') + $sumRows($d['rows'], 'delivery_est'), max(1, $d['rowOrders'])))) ?></p>
 <?php endif; ?>
 <?php if ($billsText !== ''): ?>
   <p class="muted"><?= $say('DASH', 'bills_to', $billsText) ?></p>

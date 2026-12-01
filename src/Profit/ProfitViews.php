@@ -321,9 +321,10 @@ final class ProfitViews
     }
 
     /**
-     * The Dashboard's best sellers and biggest losses (CW-1198, PLAN 4.3 W6): Profit by product's own rows (breakdown(): the same read, so each
-     * row IS its row there), the 10 with the most profit and the 10 that lost the most pounds, those sold under OwnerDashboard::GIFT_PENCE a unit
-     * (gifts) apart, by product, brand or supplier, from one snapshot.
+     * The Dashboard's best sellers and biggest losses (CW-1198, PLAN 4.3 W6): Profit by product's own rows (each row IS its row there), the 10
+     * with the most profit, the 10 that lost the most pounds and the 10 of those not sold under OwnerDashboard::GIFT_PENCE a unit (gifts ranked
+     * apart before the cut), by product, brand or supplier, from one snapshot; lost / lost_count: the PRODUCTS that lost money, ALL of them,
+     * whatever the list ("Needs a look"; the final reviews, Codex 10, Fable M1, L1).
      *
      * @return array{top: list<array<string, mixed>>, losses: list<array<string, mixed>>, losses_no_gifts: list<array<string, mixed>>, lost: int, lost_count: int}
      */
@@ -331,9 +332,9 @@ final class ProfitViews
     {
         return ProfitDays::snapshot($this->db, function () use ($from, $to, $store, $by): array {
             // CW-1198 (the lead, 1 Dec 2026, after the year-size benchmark: two reads of 1.2-2.0 s each at 93 days): ONE read for both lists. The
-            // totals by item first (ids only, on the item days' key), then by brand or supplier when asked, every row numbered both ways by the
-            // database (the same order and ties as breakdown()'s two reads: the profit, then the item or the name); the names after, for the rows
-            // shown only. The lists are breakdown()'s rows by profit and by profit_low, cut as before (TopAndBottomTest).
+            // totals by item first (ids only, on the item days' key), then by brand or supplier when asked, every row numbered by the database (the
+            // same order and ties as breakdown()'s reads: the profit, then the item or the name); the names after, for the rows shown only
+            // (TopAndBottomTest).
             $where = 'p.day BETWEEN ? AND ?' . ($store === null ? '' : ' AND p.channel_id = ?');
             $params = [$from, $to, ...($store === null ? [] : [$store])];
             $lw = 'l.cost_source IS NULL AND l.removed_at IS NULL AND l.restocked = 0 AND l.item_owner IS NULL AND l.day BETWEEN ? AND ?' . ($store === null ? '' : ' AND l.channel_id = ?');
@@ -354,24 +355,36 @@ final class ProfitViews
                 default => ["SELECT t.sku_id AS id, '' AS label, NULL AS code, {$sums}, COALESCE(MAX(w.u), 0) AS pending, {$goods} - {$cost} AS profit FROM t "
                     . $waiting('COALESCE(l.sku_id, 0)', 'sale_line l', 'w.k = t.sku_id') . " GROUP BY t.sku_id{$having}", 'id'],
             };
+            // gifts (sold under OwnerDashboard::GIFT_PENCE a unit, ours) ranked apart BEFORE the cut, so the list without them is the worst of the
+            // rest however many gifts lose more (Codex 10); and the products that lost money, counted and summed over ALL of them, by product
+            // whatever the list (Codex 10, Fable M1 and L1: "Needs a look" names products)
+            $gp = OwnerDashboard::GIFT_PENCE;
+            $gift = "((x0.units - x0.own_units) > 0 AND (x0.sale_ex - x0.own_sale_ex) < {$gp} * (x0.units - x0.own_units))";
             $rows = $this->db->all('WITH t AS (SELECT p.sku_id, SUM(p.units) AS units, SUM(p.sale_ex) AS sale_ex, SUM(p.cost) AS cost, SUM(p.units_no_cost) AS units_no_cost, '
                 . 'SUM(p.own_units) AS own_units, SUM(p.own_sale_ex) AS own_sale_ex, SUM(p.own_cost) AS own_cost, SUM(p.own_no_cost) AS own_no_cost '
-                . "FROM profit_item_day p WHERE {$where} GROUP BY p.sku_id), g AS ({$g}) "
-                . "SELECT x.* FROM (SELECT g.*, ROW_NUMBER() OVER (ORDER BY g.profit DESC, g.{$key}) AS r_top, ROW_NUMBER() OVER (ORDER BY g.profit ASC, g.{$key}) AS r_low "
-                . 'FROM g) x WHERE x.r_top <= 10 OR x.r_low <= ' . self::ROW_LIMIT, [...$params, ...$params]);
+                . "FROM profit_item_day p WHERE {$where} GROUP BY p.sku_id), g AS ({$g}), "
+                . 'pp AS (SELECT (t.sale_ex - t.own_sale_ex) - (t.cost - t.own_cost) AS profit FROM t WHERE (t.units - t.own_units) <> 0 OR (t.sale_ex - t.own_sale_ex) <> 0 '
+                . 'OR (t.cost - t.own_cost) <> 0 OR (t.own_units = 0 AND t.own_sale_ex = 0 AND t.own_cost = 0)), '
+                . "x AS (SELECT x0.*, {$gift} AS gift FROM g x0) "
+                . "SELECT y.*, (SELECT COUNT(*) FROM pp WHERE pp.profit < 0) AS p_lost_count, (SELECT COALESCE(SUM(pp.profit), 0) FROM pp WHERE pp.profit < 0) AS p_lost "
+                . "FROM (SELECT x.*, ROW_NUMBER() OVER (ORDER BY x.profit DESC, x.{$key}) AS r_top, ROW_NUMBER() OVER (ORDER BY x.profit ASC, x.{$key}) AS r_low, "
+                . "ROW_NUMBER() OVER (PARTITION BY x.gift ORDER BY x.profit ASC, x.{$key}) AS r_ng FROM x) y WHERE y.r_top <= 10 OR y.r_low <= 10 OR (y.gift = 0 AND y.r_ng <= 10)",
+                [...$params, ...$params]);
             $row = static fn (array $r): array => ['id' => $r['id'] === null ? null : (int) $r['id'], 'label' => (string) $r['label'],
-                'code' => $r['code'] === null ? null : (string) $r['code'], 'f' => self::figures(array_diff_key($r, ['profit' => 1, 'r_top' => 1, 'r_low' => 1]))];
-            $byTop = $rows;
-            usort($byTop, static fn (array $a, array $b): int => (int) $a['r_top'] <=> (int) $b['r_top']);
-            $byLow = array_values(array_filter($rows, static fn (array $r): bool => (int) $r['r_low'] <= self::ROW_LIMIT));
-            usort($byLow, static fn (array $a, array $b): int => (int) $a['r_low'] <=> (int) $b['r_low']);
-            $top = array_slice(array_values(array_filter(array_map($row, array_filter($byTop, static fn (array $r): bool => (int) $r['r_top'] <= 10)),
-                static fn (array $r): bool => $r['f']['profit'] > 0)), 0, 10);
-            $low = array_values(array_filter(array_map($row, $byLow), static fn (array $r): bool => $r['f']['profit'] < 0));
-            $gift = static fn (array $r): bool => $r['f']['units'] > 0 && $r['f']['goods'] < OwnerDashboard::GIFT_PENCE * $r['f']['units'];
-            $out = ['top' => $top, 'losses' => array_slice($low, 0, 10),
-                'losses_no_gifts' => array_slice(array_values(array_filter($low, static fn (array $r): bool => !$gift($r))), 0, 10),
-                'lost' => array_sum(array_map(static fn (array $r): int => $r['f']['profit'], $low)), 'lost_count' => count($low)];
+                'code' => $r['code'] === null ? null : (string) $r['code'],
+                'f' => self::figures(array_diff_key($r, ['profit' => 1, 'r_top' => 1, 'r_low' => 1, 'r_ng' => 1, 'gift' => 1, 'p_lost' => 1, 'p_lost_count' => 1]))];
+            $order = static function (array $rows, string $by): array {
+                usort($rows, static fn (array $a, array $b): int => (int) $a[$by] <=> (int) $b[$by]);
+                return $rows;
+            };
+            $top = array_values(array_filter(array_map($row, $order(array_filter($rows, static fn (array $r): bool => (int) $r['r_top'] <= 10), 'r_top')),
+                static fn (array $r): bool => $r['f']['profit'] > 0));
+            $losses = array_values(array_filter(array_map($row, $order(array_filter($rows, static fn (array $r): bool => (int) $r['r_low'] <= 10), 'r_low')),
+                static fn (array $r): bool => $r['f']['profit'] < 0));
+            $noGifts = array_values(array_filter(array_map($row, $order(array_filter($rows, static fn (array $r): bool => (int) $r['gift'] === 0 && (int) $r['r_ng'] <= 10), 'r_ng')),
+                static fn (array $r): bool => $r['f']['profit'] < 0));
+            $out = ['top' => $top, 'losses' => $losses, 'losses_no_gifts' => $noGifts,
+                'lost' => $rows === [] ? 0 : (int) $rows[0]['p_lost'], 'lost_count' => $rows === [] ? 0 : (int) $rows[0]['p_lost_count']];
             // the items' names and codes, of the rows shown only
             if ($by !== 'brand' && $by !== 'supplier') {
                 $ids = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['id'], [...$out['top'], ...$out['losses'], ...$out['losses_no_gifts']])));
@@ -469,6 +482,53 @@ final class ProfitViews
     }
 
     /**
+     * An order's margin as Profit by order shows it (lowestMargin(); CW-1153 VB11): the parts, in SQL over sale_order $o (its own goods: any;
+     * our goods; our profit with its re-sends; our units waiting for a cost). ONE place for the list, the Dashboard's "sold at a loss"
+     * (lossSql(), soldAtLoss()) and its daily facts (CW-1198, Codex 9).
+     *
+     * @return array{any: string, goods: string, profit: string, waiting: string}
+     */
+    private static function shownParts(string $o): array
+    {
+        $ownGoods = "({$o}.own_sale_ex - {$o}.own_refund_ex)";
+        return ['any' => "({$o}.own_units <> 0 OR {$ownGoods} <> 0 OR {$o}.own_cost <> 0 OR {$o}.own_no_cost <> 0)", 'goods' => "({$o}.sale_ex - {$ownGoods})",
+            'profit' => "(({$o}.sale_ex - {$ownGoods}) - ({$o}.cost - {$o}.own_cost) - {$o}.resend_cost)",
+            'waiting' => "(SELECT COUNT(*) FROM sale_line l WHERE l.channel_id = {$o}.channel_id AND l.order_ref = {$o}.order_ref AND l.cost_source IS NULL "
+                . 'AND l.removed_at IS NULL AND l.units > 0 AND l.restocked = 0 AND l.item_owner IS NULL)'];
+    }
+
+    /** Whether order $o was sold at a loss as Profit by order shows it (units left, its shown margin below 0), in SQL: 1, else 0 or NULL. */
+    public static function lossSql(string $o): string
+    {
+        ['any' => $any, 'goods' => $goods, 'profit' => $profit, 'waiting' => $waiting] = self::shownParts($o);
+        return "({$o}.units > 0 AND CASE WHEN NOT {$any} THEN {$o}.margin_bp < 0 WHEN {$o}.units_no_cost - {$o}.own_no_cost > 0 OR {$goods} <= 0 OR {$waiting} > 0 THEN 0 "
+            . "ELSE {$profit} < 0 END)";
+    }
+
+    /**
+     * lossSql() in PHP, for one sale_order row being written (OrderSnapshots: the daily facts' "sold at a loss"), $oursWaiting: its lines of
+     * ours waiting for a cost (OwnerDayFacts::oursWaiting()).
+     *
+     * @param array<string, mixed> $o
+     */
+    public static function soldAtLoss(array $o, int $oursWaiting): bool
+    {
+        if ((int) $o['units'] <= 0) {
+            return false;
+        }
+        $ownGoods = (int) ($o['own_sale_ex'] ?? 0) - (int) ($o['own_refund_ex'] ?? 0);
+        $any = (int) ($o['own_units'] ?? 0) !== 0 || $ownGoods !== 0 || (int) ($o['own_cost'] ?? 0) !== 0 || (int) ($o['own_no_cost'] ?? 0) !== 0;
+        if (!$any) {
+            return ($o['margin_bp'] ?? null) !== null && (int) $o['margin_bp'] < 0;
+        }
+        $goods = (int) $o['sale_ex'] - $ownGoods;
+        if ((int) $o['units_no_cost'] - (int) ($o['own_no_cost'] ?? 0) > 0 || $goods <= 0 || $oursWaiting > 0) {
+            return false;
+        }
+        return $goods - ((int) $o['cost'] - (int) ($o['own_cost'] ?? 0)) - (int) $o['resend_cost'] < 0;
+    }
+
+    /**
      * "The lowest margin first" (CW-1153, the last Codex check of a46cc3d, M12): the orders listed, counted, ordered and paged by the margin each
      * row SHOWS (orderRow(): ours when the order holds any of the selling shop's own goods, else the stored one, which is the same), never by the
      * whole order's: an order with no margin of ours (nothing but the shop's own goods, a unit of ours with no price) is left out, an order whose
@@ -483,12 +543,7 @@ final class ProfitViews
      */
     private function lowestMargin(string $cols, array $where, array $params, ?array $after, \Closure $chain): array
     {
-        $ownGoods = '(o.own_sale_ex - o.own_refund_ex)';
-        $any = "(o.own_units <> 0 OR {$ownGoods} <> 0 OR o.own_cost <> 0 OR o.own_no_cost <> 0)";
-        $goods = "(o.sale_ex - {$ownGoods})";
-        $profit = "({$goods} - (o.cost - o.own_cost) - o.resend_cost)";
-        $waiting = '(SELECT COUNT(*) FROM sale_line l WHERE l.channel_id = o.channel_id AND l.order_ref = o.order_ref AND l.cost_source IS NULL AND l.removed_at IS NULL '
-            . 'AND l.units > 0 AND l.restocked = 0 AND l.item_owner IS NULL)';
+        ['any' => $any, 'goods' => $goods, 'profit' => $profit, 'waiting' => $waiting] = self::shownParts('o');
         $shown = "CASE WHEN NOT {$any} THEN o.margin_bp WHEN o.units_no_cost - o.own_no_cost > 0 OR {$goods} <= 0 OR {$waiting} > 0 THEN NULL "
             . "ELSE SIGN({$profit}) * ((ABS({$profit}) * 20000 + {$goods}) DIV (2 * {$goods})) END";
         $hint = ' USE INDEX (ix_sale_order_paid, ix_sale_order_store_paid)';
@@ -833,6 +888,12 @@ final class ProfitViews
     public static function pct(?int $bp): string
     {
         return $bp === null ? '-' : number_format($bp / 100, 1) . '%';
+    }
+
+    /** A margin for a file's number cell (CW-1198, Fable L3): the percent with 1 decimal ("-12.5"), null when there is none. */
+    public static function pctCell(?int $bp): ?string
+    {
+        return $bp === null ? null : number_format($bp / 100, 1, '.', '');
     }
 
     /** Today's UK day. */

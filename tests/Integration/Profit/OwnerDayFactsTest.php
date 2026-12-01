@@ -104,6 +104,141 @@ final class OwnerDayFactsTest extends StockTestCase
         $this->assertWhole($ch, 'after the rebuild');
     }
 
+    /** @return array{code: int, out: string} bin/rebuild_profit_days.php on the test schema (its output and error together) */
+    private static function cli(string ...$args): array
+    {
+        $root = dirname(__DIR__, 3);
+        $p = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', "{$root}/bin/rebuild_profit_days.php", '--db=' . \CW\Tests\Support\TestDb::name(), ...$args],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+        self::assertIsResource($p);
+        $out = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return ['code' => proc_close($p), 'out' => $out];
+    }
+
+    private static function ukToday(): string
+    {
+        return (new \DateTimeImmutable('now', new \DateTimeZone('Europe/London')))->format('Y-m-d');
+    }
+
+    /**
+     * The final review of f2b4b0c3, Codex 6 / Fable L6 (the lead's D1): a parcel labelled on a day the shop has no trading row locks that day
+     * for the facts (owner_day_lock) but never makes a profit_day row: Profit by day and its day check stay as they were.
+     */
+    public function testALabelDayWithNoTradingMakesNoProfitDayRow(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        $a = $this->item('legacy');
+        $this->listing($site, '9300009', $a);
+        $s = new OrderSnapshots(self::$db);
+        $s->store($ch, '9300001', self::body([self::sl('9300101', 1200)], ['parcels' => [self::parcel('odl:1', '2026-11-02T10:00:00Z'),
+            self::parcel('odl:2', '2026-11-10T10:00:00Z')]]), 'api');
+        self::assertSame(['2026-11-01'], array_map('strval', self::$db->column('SELECT day FROM profit_day WHERE channel_id = ? ORDER BY day', [$ch])),
+            'the label days (2 and 10 Nov) have no trading row of their own');
+        self::assertSame(1, self::fact($ch, '2026-11-10', 'follow_parcels'), 'the follow-up still counts on its label day');
+        $this->assertWhole($ch, 'label days without trading');
+        self::assertSame(['2026-11-01', '2026-11-02', '2026-11-10'], array_map('strval', self::$db->column('SELECT day FROM owner_day_lock WHERE channel_id = ? ORDER BY day', [$ch])),
+            'the facts lock rows of the paid and label days');
+    }
+
+    /**
+     * Codex 5 (D1): the backfill of a day takes the facts lock first; a snapshot that moves that day's facts waits for it, so it can never commit
+     * between the backfill's read and its replace (here: the day has no profit_day row, the case the old FOR UPDATE left unlocked).
+     */
+    public function testASnapshotWaitsForTheBackfillOfItsDay(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        $a = $this->item('legacy');
+        $this->listing($site, '9300009', $a);
+        $s = new OrderSnapshots(self::$db);
+        $p1 = self::parcel('odl:1', '2026-11-02T10:00:00Z');
+        $s->store($ch, '9300001', self::body([self::sl('9300101', 1200)], ['parcels' => [$p1]]), 'api');
+        $other = \CW\Tests\Support\TestDb::connect();
+        $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $relabel = self::body([self::sl('9300101', 1200)], ['version' => 1001, 'parcels' => [$p1, self::parcel('odl:2', '2026-11-10T10:00:00Z')]]);
+        $waited = null;
+        OwnerDayFacts::$afterLock = static function () use ($other, $ch, $relabel, &$waited): void {
+            try {
+                (new OrderSnapshots($other))->store($ch, '9300001', $relabel, 'api');
+                $waited = false;
+            } catch (\Throwable $e) {
+                $waited = OrderSnapshots::isBusy($e) ? true : get_class($e) . ': ' . $e->getMessage();
+                if ($other->pdo()->inTransaction()) {
+                    $other->pdo()->rollBack();
+                }
+            }
+        };
+        try {
+            OwnerDayFacts::backfillDay(self::$db, $ch, '2026-11-10');
+        } finally {
+            OwnerDayFacts::$afterLock = null;
+        }
+        self::assertSame(true, $waited, 'the follow-up labelled 10 Nov waited for the backfill of 10 Nov (no profit_day row that day)');
+        (new OrderSnapshots($other))->store($ch, '9300001', $relabel, 'api');
+        self::assertSame(1, self::fact($ch, '2026-11-10', 'follow_parcels'), 'written after the backfill: nothing lost');
+        $this->assertWhole($ch, 'after the backfill and the snapshot');
+    }
+
+    /**
+     * Codex 9: "sold at a loss" is the loss Profit by order shows (ours, the selling shop's own goods apart), in the snapshot's delta and in the
+     * rebuild alike: £5 lost on our goods and £90 made on the shop's own counts.
+     */
+    public function testSoldAtALossIsOursAsProfitByOrderShowsIt(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, gateway, vat_bp, units, sale_ex, cost, margin_bp, own_units, own_sale_ex, own_cost, "
+            . "snapshot_version, first_at, updated_at) VALUES (?, 'L9', 'L9', '2026-11-01 10:00:00', '2026-11-01', 'globalpay', 2000, 2, 10000, 1500, 8500, 1, 9500, 500, 1, "
+            . 'UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))', [$ch]);
+        $row = self::$db->one("SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = 'L9'", [$ch]);
+        self::assertSame(1, OwnerDayFacts::ofOrder($row, [])['days']['2026-11-01']['at_loss'], 'the snapshot\'s delta: ours lost £5');
+        self::assertSame(1, OwnerDayFacts::compute(self::$db, $ch, '2026-11-01')['day']['at_loss'], 'the rebuild: the same');
+    }
+
+    /**
+     * Codex 11 and 24, D3: the backfill starts at the first day the facts hold anything (a follow-up's label day before any paid day); --days is
+     * honoured (and then never marks whole); --check and --apply never together; --check fails on a day that differs; --unmark ends "whole".
+     */
+    public function testTheBackfillOptions(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        // the history as the release before wrote it: an order not paid (yet) with two parcels labelled 1 and 2 Oct (the second a follow-up on
+        // 2 Oct; no trading row those days), and the first paid order on 1 Nov with its trading row
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, vat_bp, units, snapshot_version, first_at, updated_at) "
+            . "VALUES (?, 'U1', 'U1', NULL, NULL, 2000, 1, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)), (?, 'P1', 'P1', '2026-11-01 10:00:00', '2026-11-01', 2000, 1, 1, "
+            . 'UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))', [$ch, $ch]);
+        foreach ([['odl:5', '2026-10-01 10:00:00'], ['odl:6', '2026-10-02 10:00:00']] as [$ref, $at]) {
+            self::$db->exec("INSERT INTO sale_parcel (channel_id, order_ref, parcel_ref, carrier, label_at, first_at, updated_at) VALUES (?, 'U1', ?, 'royal_mail', ?, "
+                . 'UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))', [$ch, $ref, $at]);
+        }
+        self::$db->exec("INSERT INTO profit_day (channel_id, day, orders, units) VALUES (?, '2026-11-01', 1, 1)", [$ch]);
+        $dry = self::cli('--owner-facts', '--channel=vapeandgo');
+        self::assertSame(0, $dry['code'], $dry['out']);
+        self::assertStringContainsString('from 2026-10-01 to ', $dry['out'], 'the history starts at the first label day');
+        $today = self::ukToday();
+        $three = self::cli('--owner-facts', '--days=1', '--apply');
+        self::assertSame(0, $three['code'], $three['out']);
+        self::assertStringContainsString("from {$today} to {$today}", $three['out'], '--days honoured');
+        self::assertNull(OwnerDayFacts::ready(self::$db), 'a part of the history never marks the facts whole');
+        $both = self::cli('--owner-facts', '--check', '--apply');
+        self::assertNotSame(0, $both['code'], '--check with --apply is refused: ' . $both['out']);
+        self::$db->exec("UPDATE owner_day_fact SET paid = paid + 5 WHERE channel_id = ? AND day = '2026-11-01'", [$ch]);
+        $check = self::cli('--owner-facts', '--check', '--from=2026-11-01', '--to=2026-11-01');
+        self::assertSame(1, $check['code'], 'a check that finds a day that differs fails: ' . $check['out']);
+        self::assertStringContainsString('paid', $check['out'], 'and names what differs');
+        $whole = self::cli('--owner-facts', '--apply');
+        self::assertSame(0, $whole['code'], $whole['out']);
+        self::assertNotNull(OwnerDayFacts::ready(self::$db), 'the whole history: marked whole');
+        self::assertSame(1, self::fact($ch, '2026-10-02', 'follow_parcels'), 'the follow-up before the first paid day is in it');
+        $un = self::cli('--owner-facts', '--unmark');
+        self::assertSame(0, $un['code'], $un['out']);
+        self::assertNull(OwnerDayFacts::ready(self::$db), '--unmark: no longer whole');
+    }
+
     public function testTheBackfillRebuildsTheHistoryAndMarksItWholeOnlyWhenWhole(): void
     {
         $site = $this->site('vapeandgo', 'live');

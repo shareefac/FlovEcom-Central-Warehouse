@@ -633,6 +633,8 @@ final class OrderSnapshots
                 // the day guard first, as apply() (ProfitDays::guard: before any row of the order); only this order's writer, holding its guards,
                 // moves its day
                 ProfitDays::guard($db, $channelId, $day === null ? [] : [(string) $day]);
+                // CW-1198 (D1, Codex 9): the daily facts' lock of its day (its "sold at a loss" is ours: it moves with the split)
+                OwnerDayFacts::lock($db, $channelId, $day === null ? [] : [(string) $day]);
                 $p = self::ownerPlan($db, $channelId, $ref, true);
                 if ($p === null || !$p['due']) {
                     return false;
@@ -656,6 +658,8 @@ final class OrderSnapshots
                 $gp = ($old['gateway'] ?? '') === GpFees::GATEWAY ? GpFees::orderFee($db, $channelId, $ref) : ['fee' => 0, 'est' => 0];
                 ProfitDays::change($db, $channelId, ProfitDays::orderShare($old, $p['lines'], $delivery, $fee, $gp),
                     ProfitDays::orderShare(array_merge($old, $sh), $p['new_lines'], $delivery, $fee, $gp));
+                OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, [], OwnerDayFacts::oursWaiting($p['lines'])),
+                    OwnerDayFacts::ofOrder(array_merge($old, $sh), [], OwnerDayFacts::oursWaiting($p['new_lines'])));
                 return true;
             });
         });
@@ -745,8 +749,8 @@ final class OrderSnapshots
         $oldDay = $cur['day'] ?? null;
         $newDay = $body['paid_at'] === null ? null : ReportRefresh::ukDay((string) $body['paid_at']);
         // CW-1198 (0088, docs/decisions.md OV17): the Dashboard's daily facts move on the label days of the order's parcels (before and now: its
-        // follow-ups) and on the paid day of the first order of its chain (its re-send figures): those days' guards too, in the same day order,
-        // so a rebuild of one of them never misses this write
+        // follow-ups) and on the paid day of the first order of its chain (its re-send figures): those days' facts lock too, in day order, so a
+        // rebuild or the backfill of one of them never misses this write
         $factDays = OwnerDayFacts::labelDays([...$db->all('SELECT label_at FROM sale_parcel WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]),
             ...array_map(static fn (array $p): array => ['label_at' => $p['label_at'] ?? null], $body['parcels'] ?? [])]);
         foreach ([$cur['parent_ref'] ?? null, $body['parent_ref'] ?? null] as $p) {
@@ -762,8 +766,9 @@ final class OrderSnapshots
         if (($body['gateway'] ?? null) === GpFees::GATEWAY || ($cur['gateway'] ?? null) === GpFees::GATEWAY) {
             GpFees::holdFirstDays($db);
         }
-        ProfitDays::guard($db, $channelId, array_values(array_filter([$oldDay === null ? null : (string) $oldDay, $newDay, ...$factDays],
-            static fn (?string $d): bool => $d !== null)));
+        ProfitDays::guard($db, $channelId, array_values(array_filter([$oldDay === null ? null : (string) $oldDay, $newDay], static fn (?string $d): bool => $d !== null)));
+        // ... then the facts' own lock of every day they move on (D1: a label day with no trading row gets no profit_day row)
+        $factLocked = OwnerDayFacts::lock($db, $channelId, [$oldDay === null ? null : (string) $oldDay, $newDay, ...$factDays]);
         $old = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
         if ($old !== null) {
             // The order's own ref as stored (the key compares without case): a snapshot sent as ord1 of ORD1 writes its new lines under ORD1, so
@@ -983,7 +988,7 @@ final class OrderSnapshots
         }
         ksort($parents, SORT_STRING);
         foreach ($parents as $p) {
-            self::refreshParent($db, $channelId, $p);
+            self::refreshParent($db, $channelId, $p, $factLocked);
         }
         // The day summaries: what the order counts now less what it counted before. Its delivery bill lines (0077, docs/decisions.md DL12) go
         // with it: the same amount before and now, so an order paid, or moved to another day, takes them along (they never change here; a
@@ -998,7 +1003,8 @@ final class OrderSnapshots
         ProfitDays::change($db, $channelId, ProfitDays::orderShare($old, $oldLines, $delivery, $fee, $gpOld),
             ProfitDays::orderShare($order, $newLines, $delivery, $fee, $gpNew));
         // CW-1198 (OV17): the Dashboard's daily facts the same way: what the order and its parcels count now less before
-        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $oldParcels), OwnerDayFacts::ofOrder($order, $newParcels));
+        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $oldParcels, OwnerDayFacts::oursWaiting($oldLines)),
+            OwnerDayFacts::ofOrder($order, $newParcels, OwnerDayFacts::oursWaiting($newLines)));
         // Its PayPal chargebacks (0080, docs/decisions.md PPF54, PPF59): whether each counts rests on this order's refunds and payment, so when it
         // has any the order is queued in THIS transaction (paypal_order_due: durable with the snapshot; no PayPal row written or locked, so this
         // snapshot never waits for one a PayPal read holds while it holds the order's guard and its days) and they are decided again right after
@@ -1193,11 +1199,16 @@ final class OrderSnapshots
     }
 
     /** The re-sends of $parent's chain (paid, stored) and their cost on its row, and its margin with them; a replacement holds none (PR143). */
-    public static function refreshParent(Db $db, int $channelId, string $parent): void
+    /** @param list<string> $factLocked the days whose facts' lock the caller holds (apply(): the chain's first order's day among them) */
+    public static function refreshParent(Db $db, int $channelId, string $parent, array $factLocked): void
     {
         $p = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $parent]);
         if ($p === null || $p['parent_ref'] !== null) {
             return;
+        }
+        // CW-1198 (Fable L6): its day was read before the locks; moved meanwhile, its facts would be written without their lock: retried
+        if ($p['day'] !== null && !in_array((string) $p['day'], $factLocked, true)) {
+            throw new CwException('busy', 'the first order of this re-send moved to another day meanwhile; retry shortly', 503);
         }
         $rs = self::resendFigures($db, $channelId, $parent);
         // A line waits for a cost only when it has one to wait for: units that count and not back in stock (those cost 0, known: the Codex
@@ -1211,8 +1222,10 @@ final class OrderSnapshots
             [(int) $rs['n'], (int) $rs['c'], $margin, $channelId, $parent]);
         // CW-1198 (OV17): its paid day's facts (re-sends, their cost, sold at a loss) moved with it; its parcels did not move (none counted here),
         // under its paid day's guard (apply() took it)
-        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($p, []),
-            OwnerDayFacts::ofOrder(['resends' => (int) $rs['n'], 'resend_cost' => (int) $rs['c'], 'margin_bp' => $margin] + $p, []));
+        $waiting = (int) $db->value('SELECT COUNT(*) FROM sale_line WHERE channel_id = ? AND order_ref = ? AND cost_source IS NULL AND removed_at IS NULL AND units > 0 '
+            . 'AND restocked = 0 AND item_owner IS NULL', [$channelId, $parent]);
+        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($p, [], $waiting),
+            OwnerDayFacts::ofOrder(['resends' => (int) $rs['n'], 'resend_cost' => (int) $rs['c'], 'margin_bp' => $margin] + $p, [], $waiting));
     }
 
     /**

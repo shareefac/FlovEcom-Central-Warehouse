@@ -23,7 +23,6 @@
 <?php elseif (($passwordChanged ?? false) === true && $error === null): ?>
       <p class="note password-changed" role="status"><?= $word('SIGN_IN', 'changed_sign_in') ?></p>
 <?php endif; ?>
-
 <?php if ($error !== null): ?>
       <p class="error" role="alert"<?php if (($expired ?? false) === true): ?> data-code="csrf"<?php endif; ?>><?= $e($error) ?></p>
 <?php endif; ?>

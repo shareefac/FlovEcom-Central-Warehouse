@@ -107,3 +107,13 @@ CREATE TABLE IF NOT EXISTS owner_day_way (
   PRIMARY KEY (day, channel_id, gateway)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='per store, UK day and payment way: the Profit Dashboard''s payment ways (0088, OV17)';
+
+-- The daily facts' own lock of a store's day (OV17; the lead's D1 after the final reviews): every writer of owner_day_fact / owner_day_way
+-- (an order snapshot for its paid, label and chain days; the rebuild; the backfill) takes this row first, in (store, day) order, so a label
+-- day that has no trading row is locked too and never gets a profit_day row of its own.
+CREATE TABLE IF NOT EXISTS owner_day_lock (
+  channel_id  SMALLINT UNSIGNED NOT NULL,
+  day         DATE NOT NULL,
+  PRIMARY KEY (channel_id, day)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='the lock row of a store''s day for the Profit Dashboard''s daily facts (0088, OV17)';

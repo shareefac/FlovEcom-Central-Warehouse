@@ -106,11 +106,17 @@ final class ProfitController
             'day-chart', $line !== 'orders');
         // The waterfall's steps, each a link to what is in it.
         $wfChart = null;
+        $gpEst = false;
+        foreach ($d['rows'] as $r) {
+            $gpEst = $gpEst || ($r['started'] && ((int) $r['gp_est'] > 0 || $r['gp_due']));
+        }
         if ($d['wf'] !== null && $d['wf']['started'] && $d['wf']['ok']) {
             $hrefs = ['goods' => $links['orders'], 'cost' => $links['orders'], 'delivery' => $links['by_shop'], 'delivery_cost' => $links['by_shop'], 'delivery_est' => $links['est'],
                 'fees' => $links['real'], 'gp' => $links['card_fees'], 'expenses' => $links['expenses'], 'regular' => $links['regular']];
             $steps = array_map(static fn (array $st): array => ['label' => Words::DASH['wf_' . $st['key']], 'amount' => (int) $st['amount'], 'href' => $hrefs[$st['key']] ?? null,
-                'mark' => in_array($st['key'], ['delivery_est', 'gp'], true) ? Words::DASH['estimated'] : null], $d['wf']['steps']);
+                // "estimated": the delivery not billed yet always; the card fees only when the payment card says so (part estimated, or an
+                // invoice still being spread: Codex 28)
+                'mark' => $st['key'] === 'delivery_est' || ($st['key'] === 'gp' && $gpEst) ? Words::DASH['estimated'] : null], $d['wf']['steps']);
             $wfChart = \CW\Ui\Charts::waterfall($steps, ['label' => Words::DASH['wf_real'], 'amount' => (int) $d['wf']['real'], 'href' => $links['real']]);
         }
         $hours = [];
@@ -168,13 +174,13 @@ final class ProfitController
         // stage B, #12: the delivery after cost is then reconciled in the file too)
         [$rows, $estOn] = ProfitDays::snapshot($ctx->db, static fn (): array => [$views->periods($from, $to, $store, $by), $views->estOn()]);
         $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['units', 'number'], ['goods_sold_ex_vat', 'number'], ['buying_cost', 'number'], ['profit', 'number'],
-            ['margin_pct', 'text'], ['delivery_charged_ex_vat', 'number'], ['delivery_cost', 'number'], ['charges_not_on_an_order', 'number'],
+            ['margin_pct', 'number'], ['delivery_charged_ex_vat', 'number'], ['delivery_cost', 'number'], ['charges_not_on_an_order', 'number'],
             ...($estOn ? [['delivery_not_billed_estimated', 'number']] : []), ['delivery_after_cost', 'number'], ['units_no_price', 'number']];
         $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
         foreach ($rows as $r) {
             $f = $r['f'];
             $out->add([$r['from'], $r['to'], $f['orders'], $f['units'], ProfitViews::gbp($f['goods']), ProfitViews::gbp($f['cost']), ProfitViews::gbp($f['profit']),
-                ProfitViews::pct($f['margin_bp']), ProfitViews::gbp($f['delivery']), ProfitViews::gbp($f['delivery_cost']), ProfitViews::gbp($f['delivery_other']),
+                ProfitViews::pctCell($f['margin_bp']), ProfitViews::gbp($f['delivery']), ProfitViews::gbp($f['delivery_cost']), ProfitViews::gbp($f['delivery_other']),
                 ...($estOn ? [ProfitViews::gbp($f['delivery_est'])] : []), ProfitViews::gbp($f['delivery_result']), $f['no_cost'] + $f['pending']]);
         }
         // CW-1197 DE18: the estimate "updating" on this request (its column left out, as on the page): the file says so (its last row)
@@ -202,11 +208,46 @@ final class ProfitController
         [, $from, $to] = self::period($ctx);
         $by = in_array($ctx->req->param('by'), ProfitViews::BY, true) ? (string) $ctx->req->param('by') : 'product';
         $sort = in_array($ctx->req->param('sort'), ProfitViews::SORTS, true) ? (string) $ctx->req->param('sort') : 'profit';
-        $cols = [['name', 'text'], ['code', 'text'], ['units', 'number'], ['goods_sold_ex_vat', 'number'], ['buying_cost', 'number'], ['profit', 'number'], ['margin_pct', 'text']];
+        // The page's columns for this caller (the final review of f2b4b0c3, astra 20): the margin's "not complete" mark and the units with no
+        // buying price (and those waiting); by shop its delivery, the estimate while it is on, and with expenses.view its expenses, regular
+        // costs and Real profit, all from the page's ONE moment. Money and margins are number cells (null when there is none; Fable L3).
+        $withExpenses = $by === 'shop' && $ctx->me()->can(ExpensesController::PERM_VIEW);
+        $exp = new \CW\Expenses\ExpenseViews($ctx->db, $ctx->caller());
+        [$result, $real] = ProfitDays::snapshot($ctx->db, static fn (): array => [$views->breakdown($from, $to, $store, $by, $sort),
+            $withExpenses ? $exp->realProfit($from, $to, $store) : []]);
+        $real = array_column($real, null, 'shop_id');
+        $rows = $result['rows'];
+        $estOn = $by === 'shop' && ($rows[0]['f']['est_on'] ?? false) === true;
+        $cols = [['name', 'text'], ['code', 'text'], ['units', 'number'], ['goods_sold_ex_vat', 'number'], ['buying_cost', 'number'], ['profit', 'number'], ['margin_pct', 'number'],
+            ['margin_not_complete', 'text'], ['units_no_price', 'number'], ['units_waiting_price', 'number'],
+            ...($by === 'shop' ? [['delivery_charged_ex_vat', 'number'], ['delivery_cost', 'number'], ['charges_not_on_an_order', 'number'],
+                ...($estOn ? [['delivery_not_billed_estimated', 'number']] : []), ['delivery_after_cost', 'number']] : []),
+            ...($withExpenses ? [['expenses', 'number'], ['regular_costs', 'number'], ['real_profit', 'number'], ['real_profit_note', 'text']] : [])];
         $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
-        foreach ($views->breakdown($from, $to, $store, $by, $sort)['rows'] as $r) {
+        $notStarted = static fn (?string $first): string => $first === null ? Words::PROFIT['real_not_set'] : Words::say('PROFIT', 'real_not_started', Html::day($first));
+        foreach ($rows as $r) {
             $f = $r['f'];
-            $out->add([$r['label'], $r['code'], $f['units'], ProfitViews::gbp($f['goods']), ProfitViews::gbp($f['cost']), ProfitViews::gbp($f['profit']), ProfitViews::pct($f['margin_bp'])]);
+            $line = [$r['label'], $r['code'], $f['units'], ProfitViews::gbp($f['goods']), ProfitViews::gbp($f['cost']), ProfitViews::gbp($f['profit']), ProfitViews::pctCell($f['margin_bp']),
+                $f['incomplete'] ? Words::PROFIT['incomplete'] : '', $f['no_cost'], $f['pending']];
+            if ($by === 'shop') {
+                $line = [...$line, ProfitViews::gbp($f['delivery']), ProfitViews::gbp($f['delivery_cost']), ProfitViews::gbp($f['delivery_other']),
+                    ...($estOn ? [ProfitViews::gbp($f['delivery_est'])] : []), ProfitViews::gbp($f['delivery_result'])];
+            }
+            if ($withExpenses) {
+                $rp = $real[(int) $r['id']] ?? null;
+                $line = [...$line, ...match (true) {
+                    $rp === null => [null, null, null, Words::PROFIT['real_not_a_shop']],
+                    !$rp['started'] => [null, null, null, $notStarted($rp['from'])],
+                    default => [ProfitViews::gbp((int) $rp['expenses']), ProfitViews::gbp((int) $rp['regular']), ProfitViews::gbp((int) $rp['real']),
+                        trim(($rp['counted_from'] !== null ? Words::say('PROFIT', 'real_cell_from', Html::day((string) $rp['counted_from'])) : '')
+                            . ($rp['incomplete'] ? ' ' . Words::PROFIT['real_cell_incomplete'] : ''))],
+                }];
+            }
+            $out->add($line);
+        }
+        // CW-1197 DE18: the estimate "updating" on this request (its column left out, as on the page): the file says so (its last row)
+        if ($by === 'shop' && \CW\Profit\DeliveryEstimates::updating()) {
+            $out->add([Words::PROFIT['est_updating'], ...array_fill(0, count($cols) - 1, null)]);
         }
         return self::file($out, $fmt, 'profit-by-' . $by . '-' . $from . '-' . $to);
     }
@@ -248,26 +289,31 @@ final class ProfitController
         $money = static fn (?int $p): ?string => $p === null ? null : ProfitViews::gbp($p);
         if ($table === 'shops') {
             // Real profit: only with the expenses (as the page's column), each shop's row (a shop not started: when it starts, as the page)
-            $cols = [['shop', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ...($withExpenses ? [['real_profit', 'text']] : [])];
-            $rows = array_map(static fn (array $r): array => [$r['name'], $r['f']['orders'], $money($r['f']['goods']), $money($r['f']['profit']), ProfitViews::pct($r['f']['margin_bp']),
-                ...($withExpenses ? [$r['real'] === null ? '' : (!$r['real']['started'] ? ($r['real']['from'] === null ? Words::DASH['no_start']
-                    : Words::say('DASH', 'not_started', Html::day((string) $r['real']['from']))) : ($r['real']['real'] === null ? '' : $money((int) $r['real']['real'])))] : [])], $d['shops']);
+            // money and margins as number cells, null when there is none; a shop's start in a text column of its own (astra 27, Fable L3)
+            $cols = [['shop', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'number'],
+                ...($withExpenses ? [['real_profit', 'number'], ['real_profit_note', 'text']] : [])];
+            $rows = array_map(static fn (array $r): array => [$r['name'], $r['f']['orders'], $money($r['f']['goods']), $money($r['f']['profit']), ProfitViews::pctCell($r['f']['margin_bp']),
+                ...($withExpenses ? match (true) {
+                    $r['real'] === null => [null, ''],
+                    !$r['real']['started'] => [null, $r['real']['from'] === null ? Words::DASH['no_start'] : Words::say('DASH', 'not_started', Html::day((string) $r['real']['from']))],
+                    default => [$r['real']['real'] === null ? null : $money((int) $r['real']['real']), ''],
+                } : [])], $d['shops']);
         } elseif ($table === 'products') {
             // the gift setting of the table: gifts left out unless gifts=1 (the page's tick)
-            $cols = [['list', 'text'], ['name', 'text'], ['units', 'number'], ['sales_ex_vat', 'number'], ['cost', 'number'], ['profit', 'number'], ['margin_pct', 'text']];
+            $cols = [['list', 'text'], ['name', 'text'], ['units', 'number'], ['sales_ex_vat', 'number'], ['cost', 'number'], ['profit', 'number'], ['margin_pct', 'number']];
             $rows = [];
             $lists = ['top' => 'top', 'losses' => $req->param('gifts') === '1' ? 'losses' : 'losses_no_gifts'];
             foreach ($lists as $list => $key) {
                 foreach ($d['products'][$by][$key] ?? [] as $r) {
-                    $rows[] = [$list, $r['label'], $r['f']['units'], $money($r['f']['goods']), $money($r['f']['cost']), $money($r['f']['profit']), ProfitViews::pct($r['f']['margin_bp'])];
+                    $rows[] = [$list, $r['label'], $r['f']['units'], $money($r['f']['goods']), $money($r['f']['cost']), $money($r['f']['profit']), ProfitViews::pctCell($r['f']['margin_bp'])];
                 }
             }
         } else {
             // the daily Real profit only while the day check holds (#3) and with the expenses (the page's column)
             $real = $withExpenses && $d['daysOk'];
-            $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'text'], ...($real ? [['real_profit', 'text']] : [])];
-            $rows = array_map(static fn (array $p): array => [$p['from'], $p['to'], $p['orders'], $money($p['sales']), $money($p['profit']), ProfitViews::pct($p['margin_bp']),
-                ...($real ? [$p['real'] === null ? '' : $money($p['real'])] : [])], $d['points']['list']);
+            $cols = [['from', 'text'], ['to', 'text'], ['orders', 'number'], ['sales_ex_vat', 'number'], ['profit_on_goods', 'number'], ['margin_pct', 'number'], ...($real ? [['real_profit', 'number']] : [])];
+            $rows = array_map(static fn (array $p): array => [$p['from'], $p['to'], $p['orders'], $money($p['sales']), $money($p['profit']), ProfitViews::pctCell($p['margin_bp']),
+                ...($real ? [$money($p['real'])] : [])], $d['points']['list']);
         }
         // CW-1197 DE18: the estimate "updating" on this request: the Real profit in the file is without it, and the file says so (its last row)
         if (($d['updating'] ?? false) && $withExpenses && $table !== 'products') {

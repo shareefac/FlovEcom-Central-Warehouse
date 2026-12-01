@@ -67,6 +67,19 @@ final class OwnerMenuTest extends OwnerViewTestCase
         return array_keys(self::nav($r));
     }
 
+    /** Fable L5: the refusal of an expense's scan names the jobs that can open it (the scans' permission), never the business owner's job. */
+    public function testTheScanRefusalNamesTheJobsThatCanOpenIt(): void
+    {
+        $shops = self::threeShops();
+        [, $fileId] = $this->expenses($shops);
+        self::switchOwner(true);
+        $web = $this->signIn($this->uiUser('warehouse'));
+        $r = $web->get("/ui/files/{$fileId}");
+        self::assertSame(403, $r->status, $r->describe());
+        self::assertStringContainsString(Words::ROLE_PLURAL['finance'], $r->text(), 'the jobs that can open it');
+        self::assertStringNotContainsString(Words::ROLE_PLURAL['owner_view'], $r->text(), 'never the business owner, who cannot');
+    }
+
     public function testOneSectionNoHomeAndEveryLinkOpens(): void
     {
         $shops = self::threeShops();

@@ -18,7 +18,8 @@ use CW\Reports\ReportRefresh;
  *    LABELLED that UK day (every live labelled parcel of an order not a re-send after its first live labelled parcel, by label time then key).
  *  - owner_day_way (channel, day, gateway): the orders with units left by payment way.
  *
- * Kept by: (1) OrderSnapshots::apply, under the day guards it takes (the paid days AND the label days of the order's parcels, before and now):
+ * Every writer takes the facts' own lock of each store-day it writes first (lock(), owner_day_lock; the lead's D1). Kept by:
+ * (1) OrderSnapshots::apply, under that lock (the paid days AND the label days of the order's parcels, before and now, and its chain's day):
  * the order's own facts now less before (ofOrder(): change()), as profit_day's orderShare(); refreshParent: a first order's re-send figures;
  * (2) ProfitDays::rebuild(channel, day): the day's rows worked out again from sale_order and sale_parcel and replaced (rebuild()), in the
  * same transaction as profit_day, so bin/rebuild_profit_days.php (the batches, the nightly --days=3) keeps both; --owner-facts rebuilds
@@ -41,9 +42,10 @@ final class OwnerDayFacts
      *
      * @param array<string, mixed>|null $order a sale_order row (or the row being written)
      * @param list<array<string, mixed>> $parcels its sale_parcel rows (parcel_ref, label_at, is_partial, removed_at)
+     * @param int $oursWaiting its lines of ours waiting for a cost (oursWaiting(): "sold at a loss" as Profit by order shows it, Codex 9)
      * @return array{days: array<string, array<string, int>>, ways: array<string, int>} ways keyed "day|gateway"
      */
-    public static function ofOrder(?array $order, array $parcels): array
+    public static function ofOrder(?array $order, array $parcels, int $oursWaiting = 0): array
     {
         $out = ['days' => [], 'ways' => []];
         if ($order === null || ($order['parent_ref'] ?? null) !== null) {
@@ -53,7 +55,6 @@ final class OwnerDayFacts
         if (($order['paid_at'] ?? null) !== null && ($order['day'] ?? null) !== null) {
             $d = (string) $order['day'];
             $units = (int) $order['units'];
-            $margin = $order['margin_bp'] ?? null;
             $f = array_fill_keys(self::FIELDS, 0);
             $f['paid'] = 1;
             $f['counted'] = $units > 0 ? 1 : 0;
@@ -66,7 +67,8 @@ final class OwnerDayFacts
             $f['resends'] = (int) $order['resends'];
             $f['resent_orders'] = (int) $order['resends'] > 0 ? 1 : 0;
             $f['resend_cost'] = (int) $order['resend_cost'];
-            $f['at_loss'] = $units > 0 && $margin !== null && (int) $margin < 0 ? 1 : 0;
+            // sold at a loss as Profit by order shows it (ours: the selling shop's own goods apart; CW-1198, Codex 9)
+            $f['at_loss'] = ProfitViews::soldAtLoss($order, $oursWaiting) ? 1 : 0;
             $f['with_discount'] = (int) $order['discount_inc'] > 0 ? 1 : 0;
             $f['part_orders'] = array_filter($live, static fn (array $p): bool => (int) $p['is_partial'] === 1) !== [] ? 1 : 0;
             $f['multi_orders'] = count($live) >= 2 ? 1 : 0;
@@ -81,6 +83,79 @@ final class OwnerDayFacts
             $out['days'][$ld]['follow_parcels']++;
         }
         return $out;
+    }
+
+    /** Tests only: run inside backfillDay() right after its lock is taken (proves a writer of the same day waits for it). */
+    public static ?\Closure $afterLock = null;
+
+    /**
+     * The facts' lock of a store's days (owner_day_lock, D1): each row made when missing and locked, in day order, inside the caller's
+     * transaction. Every fact writer takes it for every day it writes (after profit_day's guard of its paid days, when it takes one): a day
+     * with no trading row is locked all the same and gets no profit_day row.
+     *
+     * @param list<string|null> $days
+     * @return list<string> the days locked, in order
+     */
+    public static function lock(Db $db, int $channelId, array $days): array
+    {
+        $days = array_values(array_unique(array_map('strval', array_filter($days, static fn (?string $d): bool => $d !== null))));
+        sort($days, SORT_STRING);
+        if ($days === []) {
+            return [];
+        }
+        $marks = implode(', ', array_fill(0, count($days), '?'));
+        $params = [];
+        foreach ($days as $d) {
+            array_push($params, $channelId, $d);
+        }
+        $db->exec('INSERT INTO owner_day_lock (channel_id, day) VALUES ' . implode(', ', array_fill(0, count($days), '(?, ?)')) . ' AS n ON DUPLICATE KEY UPDATE day = n.day', $params);
+        $db->all("SELECT day FROM owner_day_lock WHERE channel_id = ? AND day IN ({$marks}) ORDER BY day FOR UPDATE", [$channelId, ...$days]);
+        return $days;
+    }
+
+    /** One store-day's facts rebuilt under its lock, in a transaction of its own (the backfill: bin/rebuild_profit_days.php --owner-facts). */
+    public static function backfillDay(Db $db, int $channelId, string $day): void
+    {
+        $db->transaction(static function (Db $db) use ($channelId, $day): void {
+            self::lock($db, $channelId, [$day]);
+            if (self::$afterLock !== null) {
+                (self::$afterLock)();
+            }
+            self::rebuild($db, $channelId, $day);
+        });
+    }
+
+    /**
+     * The facts no longer whole (D3: the undo, before its release switch; the apply, before its invariants): the page says "being prepared".
+     * The mark emptied (profit_job is never deleted from by the app login), the row kept.
+     */
+    public static function unmark(Db $db): void
+    {
+        $db->exec('UPDATE profit_job SET mark_at = NULL WHERE job = ?', [self::JOB]);
+    }
+
+    /**
+     * The first day the facts hold anything (Codex 11): the earliest paid day of an order that is not a re-send, or UK label day of a live
+     * labelled parcel of one (a follow-up counts on its label day, paid or not). The backfill starts there; null when there is nothing.
+     */
+    public static function firstDay(Db $db): ?string
+    {
+        $paid = $db->value('SELECT MIN(day) FROM sale_order WHERE paid_at IS NOT NULL AND parent_ref IS NULL');
+        $label = $db->value('SELECT MIN(p.label_at) FROM sale_parcel p JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref '
+            . 'AND o.parent_ref IS NULL WHERE p.removed_at IS NULL AND p.label_at IS NOT NULL');
+        $days = array_values(array_filter([$paid === null ? null : (string) $paid, $label === null ? null : ReportRefresh::ukDay((string) $label)]));
+        return $days === [] ? null : min($days);
+    }
+
+    /** @param iterable<array<string, mixed>> $lines @return int the lines of ours waiting for a cost (as ProfitViews' shown margin counts them) */
+    public static function oursWaiting(iterable $lines): int
+    {
+        $n = 0;
+        foreach ($lines as $l) {
+            $n += ($l['cost_source'] ?? null) === null && ($l['removed_at'] ?? null) === null && (int) ($l['units'] ?? 0) > 0 && (int) ($l['restocked'] ?? 0) === 0
+                && ($l['item_owner'] ?? null) === null ? 1 : 0;
+        }
+        return $n;
     }
 
     /** @param list<array<string, mixed>> $parcels @return list<string> the UK days the parcels were labelled on (the day guards of OrderSnapshots) */
@@ -157,8 +232,8 @@ final class OwnerDayFacts
             . 'COALESCE(SUM(line_refund_inc + order_refund_inc + delivery_refund_inc > 0), 0) AS refunded, COALESCE(SUM(line_refund_inc + order_refund_inc), 0) AS goods_refund_inc, '
             . 'COALESCE(SUM(delivery_refund_inc), 0) AS delivery_refund_inc, COALESCE(SUM(discount_inc), 0) AS discount_inc, COALESCE(SUM(goods_inc), 0) AS goods_inc, '
             . 'COALESCE(SUM(resends), 0) AS resends, COALESCE(SUM(resends > 0), 0) AS resent_orders, COALESCE(SUM(resend_cost), 0) AS resend_cost, '
-            . 'COALESCE(SUM(units > 0 AND margin_bp < 0), 0) AS at_loss, COALESCE(SUM(discount_inc > 0), 0) AS with_discount '
-            . 'FROM sale_order WHERE day = ? AND channel_id = ? AND paid_at IS NOT NULL AND parent_ref IS NULL', [$day, $channelId]) ?? [];
+            . 'COALESCE(SUM(' . ProfitViews::lossSql('o') . '), 0) AS at_loss, COALESCE(SUM(discount_inc > 0), 0) AS with_discount '
+            . 'FROM sale_order o WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL', [$day, $channelId]) ?? [];
         $f = array_fill_keys(self::FIELDS, 0);
         foreach ($r as $k => $v) {
             $f[$k] = (int) $v;

@@ -563,7 +563,14 @@ final class Permissions
         if (!in_array($perm, self::OWNER_VIEW_TASKS, true)) {
             $set = array_values(array_diff($set, self::LIMITED));
         }
-        return self::ordered([...$set, ...(self::REQUIRED[$perm] ?? [])]);
+        $out = self::ordered([...$set, ...(self::REQUIRED[$perm] ?? [])]);
+        // A stored row that leaves the task to the limited jobs alone (a restore of old rows: "profit.view = owner_view") is never read as it
+        // is: the task is held as the code's map says, so Finance keeps it and the switch turned off still leaves a holder (problems()'s
+        // no_holders rule, on the read too; the final review of f2b4b0c3, astra 15). The screen refuses to save such a row.
+        if (array_intersect($out, self::LIMITED) !== [] && array_diff($out, self::LIMITED) === []) {
+            return self::ordered([...(self::MAP[$perm] ?? []), ...(self::REQUIRED[$perm] ?? [])]);
+        }
+        return $out;
     }
 
     /**

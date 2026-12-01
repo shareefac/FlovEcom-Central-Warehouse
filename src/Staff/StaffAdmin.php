@@ -97,6 +97,12 @@ final class StaffAdmin
             throw new CwException('bad_email', 'a valid e-mail address is required', 400);
         }
         $roles = Permissions::checkRoleSet(is_string($roles) ? [$roles] : $roles);
+        // The business owner's job is never made with a password and a 2-step secret the operator sees (bin/create_staff.php prints both):
+        // only a sign-up (enrol(): bin/owner_view.php --add, the Staff and access page) makes it (the final review of f2b4b0c3, astra 13).
+        if (Permissions::hasLimited($roles)) {
+            throw new CwException('limited_by_signup', 'the business owner\'s job is given only with a sign-up sheet (bin/owner_view.php --add or the Staff and access page), '
+                . 'never with a password', 422, ['field' => 'roles']);
+        }
         $name = trim($name ?? '');
         $display = $name !== '' ? mb_substr($name, 0, 128) : mb_substr(strstr($email, '@', true) ?: $email, 0, 128);
         $username = mb_substr($email, 0, 64);
@@ -545,6 +551,37 @@ final class StaffAdmin
                     ['email' => $u['email'], 'which' => $handle ?? 'all', 'sessions_ended' => $ended]);
             }
             return $ended;
+        });
+    }
+
+    /**
+     * CW-1198 (the go-live kit's `add`, bin/owner_view.php --add; the final review of f2b4b0c3, astra 14): the business owner's account made by
+     * enrol() only while NO other account holds a limited job, checked inside the grant's own transaction with the switch's row locked FOR
+     * UPDATE first (OV5's order: the switch, then the people), so two grants in flight wait for each other and the second sees the first. A
+     * retry for the account that already holds the job writes nothing (`already`); another holder: 409 limited_holder_exists (end it first).
+     *
+     * @return array{result: string, id: int, roles: list<string>}
+     */
+    public function enrolOnlyHolder(Caller $caller, string $email, string $name, SecretBox $box, ?int $defaultShop): array
+    {
+        $email = strtolower(trim($email));
+        return $this->db->transaction(function (Db $db) use ($caller, $email, $name, $box, $defaultShop): array {
+            $db->value('SELECT setting_key FROM app_setting WHERE setting_key = ? FOR UPDATE', [\CW\Auth\RoleMap::SWITCH]);
+            $in = implode(', ', array_fill(0, count(Permissions::LIMITED), '?'));
+            $holders = $db->all('SELECT DISTINCT u.id, u.email FROM staff_user u JOIN staff_role r ON r.staff_user_id = u.id AND r.revoked_at IS NULL '
+                . "WHERE r.role IN ({$in}) ORDER BY u.id", Permissions::LIMITED);
+            foreach ($holders as $h) {
+                if (strtolower((string) $h['email']) !== $email) {
+                    throw new CwException('limited_holder_exists', sprintf('staff %d already holds the business owner\'s job: end it first (bin/owner_view.php --end-all)', (int) $h['id']),
+                        409, ['holder' => (int) $h['id']]);
+                }
+            }
+            if ($holders !== []) {
+                $id = (int) $holders[0]['id'];
+                return ['result' => 'already', 'id' => $id, 'roles' => StaffRoles::of($db, $id)];
+            }
+            $made = $this->enrol($caller, $email, [Permissions::LIMITED[0]], $box, $name, $defaultShop);
+            return ['result' => 'added', 'id' => (int) $made['id'], 'roles' => $made['roles']];
         });
     }
 

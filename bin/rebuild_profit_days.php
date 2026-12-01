@@ -12,11 +12,11 @@ declare(strict_types=1);
  *   --check  (also without --apply) compare only: every figure of a day or an item whose kept summary differs from what its orders add up
  *            to, printed with both values; nothing written (the go-live check; the final review of 6d59eda, c-LOW4 / a-M8, PR104)
  *   --apply  write: each day's summaries replaced by what its orders add up to (cron, nightly)
- *   --owner-facts  (CW-1198, 0088, docs/decisions.md OV17) the Dashboard's daily facts ALONE (Profit\OwnerDayFacts), each store-day under its
- *            day's row lock (never a row made) in a transaction of its own; without --from the history from the first profit day of any store. Without --apply a dry
- *            run: the store-days it would rebuild and how many differ now. With --apply over the whole history (from the first profit day to
- *            today, every store, none failed) it then marks the facts whole (profit_job 'owner_day_fact'): the go-live's backfill. A day's
- *            profit_day is never touched in this mode.
+ *   --owner-facts  (CW-1198, 0088, docs/decisions.md OV17) the Dashboard's daily facts ALONE (Profit\OwnerDayFacts), each store-day under the
+ *            facts' own lock (owner_day_lock) in a transaction of its own; the range from --days / --from / --to, by default from the first day
+ *            the facts hold anything (a paid day, or a follow-up's label day) to today. Without --apply a dry run; --check prints what differs
+ *            and fails when a day does. With --apply over the whole history (every store, none failed) it marks the facts whole (profit_job
+ *            'owner_day_fact'): the go-live's backfill. --unmark: no longer whole (the undo, the apply). profit_day is never touched here.
  *
  * The check takes no lock (it reads each store-day in one consistent snapshot), so it always compares; --apply takes the job's lock and, when
  * another run holds it, does nothing and says so (exit 4; the Codex check of c48683e).
@@ -35,12 +35,15 @@ use CW\Reports\ReportRefresh;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-exit(Cli::main('rebuild_profit_days', ['from:', 'to:', 'days:', 'channel:', 'check', 'apply', 'owner-facts'],
-    'usage: php bin/rebuild_profit_days.php [--from=YYYY-MM-DD] [--to=YYYY-MM-DD] [--days=N] [--channel=<store code>] [--check | --apply] [--owner-facts]',
+exit(Cli::main('rebuild_profit_days', ['from:', 'to:', 'days:', 'channel:', 'check', 'apply', 'owner-facts', 'unmark'],
+    'usage: php bin/rebuild_profit_days.php [--from=YYYY-MM-DD] [--to=YYYY-MM-DD] [--days=N] [--channel=<store code>] [--check | --apply] [--owner-facts [--unmark]]',
     static function (Cli $cli, array $opts): int {
         $today = ReportRefresh::ukDay(\CW\Clock::db(\CW\Clock::now()));
         if (array_key_exists('owner-facts', $opts)) {
             return ownerFacts($cli, $opts, $today);
+        }
+        if (array_key_exists('unmark', $opts)) {
+            throw new InvalidArgumentException('--unmark is an --owner-facts option');
         }
         $n = Cli::intOpt($opts, 'days', 3, 1, 3660);
         $from = $opts['from'] ?? (new DateTimeImmutable($today))->modify('-' . ($n - 1) . ' days')->format('Y-m-d');
@@ -109,16 +112,33 @@ exit(Cli::main('rebuild_profit_days', ['from:', 'to:', 'days:', 'channel:', 'che
     }, false, true));
 
 /**
- * --owner-facts (CW-1198, OV17): the Dashboard's daily facts rebuilt alone, store-day by store-day under the day guard; marked whole after a
- * complete run over the history.
+ * --owner-facts (CW-1198, OV17): the Dashboard's daily facts rebuilt alone, store-day by store-day under the facts' own lock (D1); marked whole
+ * after a complete run over the history. The same options as the rest (Codex 24): --days / --from / --to give the range (default: from the
+ * first day the facts hold anything, OwnerDayFacts::firstDay(), to today); --check and --apply never together; --check (or none) writes
+ * nothing and fails (exit 1) when a day differs; --unmark (the undo, the apply: D3) makes the facts no longer whole and does nothing else.
  *
  * @param array<string, mixed> $opts
  */
 function ownerFacts(Cli $cli, array $opts, string $today): int
 {
-    $first = $cli->db->value('SELECT MIN(day) FROM profit_day');
-    $first = $first === null ? $today : (string) $first;
-    $from = is_string($opts['from'] ?? null) ? $opts['from'] : $first;
+    $apply = array_key_exists('apply', $opts);
+    if ($apply && array_key_exists('check', $opts)) {
+        throw new InvalidArgumentException('--check compares only and --apply writes: give one of them');
+    }
+    if (array_key_exists('unmark', $opts)) {
+        if ($apply || array_key_exists('check', $opts) || isset($opts['from']) || isset($opts['to']) || isset($opts['days'])) {
+            throw new InvalidArgumentException('--unmark takes no other option');
+        }
+        OwnerDayFacts::unmark($cli->db);
+        $cli->log('the daily facts are no longer marked whole (the Dashboard says "being prepared" until a full --owner-facts --apply)');
+        return Cli::OK;
+    }
+    $first = OwnerDayFacts::firstDay($cli->db) ?? $today;
+    if (isset($opts['days']) && isset($opts['from'])) {
+        throw new InvalidArgumentException('--days and --from are two ways to give the first day: give one of them');
+    }
+    $from = is_string($opts['from'] ?? null) ? $opts['from']
+        : (isset($opts['days']) ? (new DateTimeImmutable($today))->modify('-' . (Cli::intOpt($opts, 'days', 3, 1, 3660) - 1) . ' days')->format('Y-m-d') : $first);
     $to = is_string($opts['to'] ?? null) ? $opts['to'] : $today;
     foreach (['from' => $from, 'to' => $to] as $k => $v) {
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $v) !== 1) {
@@ -133,7 +153,6 @@ function ownerFacts(Cli $cli, array $opts, string $today): int
     if ($channels === []) {
         throw new InvalidArgumentException('no such store');
     }
-    $apply = array_key_exists('apply', $opts);
     if ($apply && !$cli->tryLock()) {
         $cli->error('not run: another run of this job holds its lock; nothing written');
         return Cli::BUSY;
@@ -150,13 +169,17 @@ function ownerFacts(Cli $cli, array $opts, string $today): int
             $n++;
             try {
                 if ($apply) {
-                    $cli->db->transaction(static function (\CW\Db $db) use ($ch, $d): void {
-                        // the day's guard when the day has its row (never a row made here: a day without one has no paid order to write)
-                        $db->value('SELECT 1 FROM profit_day WHERE day = ? AND channel_id = ? FOR UPDATE', [$d, (int) $ch]);
-                        OwnerDayFacts::rebuild($db, (int) $ch, $d);
-                    });
-                } elseif (OwnerDayFacts::differences($cli->db, (int) $ch, $d) !== []) {
+                    OwnerDayFacts::backfillDay($cli->db, (int) $ch, $d);
+                    continue;
+                }
+                $diff = OwnerDayFacts::differences($cli->db, (int) $ch, $d);
+                if ($diff !== []) {
                     $differ++;
+                    if (array_key_exists('check', $opts)) {
+                        foreach (array_slice($diff, 0, 10) as $line) {
+                            $cli->log($line);
+                        }
+                    }
                 }
             } catch (Throwable $e) {
                 $failed++;
@@ -166,10 +189,12 @@ function ownerFacts(Cli $cli, array $opts, string $today): int
     }
     $took = microtime(true) - $t0;
     if (!$apply) {
-        $cli->log(sprintf('DRY RUN: %d store-days from %s to %s (%d stores); %d differ now; %.1f s to check. --apply rebuilds them', $n, $from, $to, count($channels), $differ, $took));
-        return $failed > 0 ? Cli::PROBLEM : Cli::OK;
+        $cli->log(sprintf('%s: %d store-days from %s to %s (%d stores); %d differ now; %d could not be read; %.1f s', array_key_exists('check', $opts) ? 'CHECK' : 'DRY RUN',
+            $n, $from, $to, count($channels), $differ, $failed, $took) . (array_key_exists('check', $opts) ? '' : '. --apply rebuilds them'));
+        // a check that finds a day that differs fails (Codex 24); the dry run fails only when a day could not be read
+        return $failed > 0 || (array_key_exists('check', $opts) && $differ > 0) ? Cli::PROBLEM : Cli::OK;
     }
-    // whole only after the complete history of every store, nothing failed
+    // whole only after the complete history of every store (from the first day the facts hold anything, to today), nothing failed
     $whole = $failed === 0 && $from <= $first && $to >= $today && !is_string($opts['channel'] ?? null);
     if ($whole) {
         OwnerDayFacts::markReady($cli->db, $from, $to, \CW\Clock::db(\CW\Clock::now()));

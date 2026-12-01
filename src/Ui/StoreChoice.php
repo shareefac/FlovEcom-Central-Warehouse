@@ -20,8 +20,12 @@ use CW\Settings;
  *                                 the shop shown first
  *
  * A drill link is not a switch, nor is an ordinary Show of a filter (the Codex review of stage A, L7): only the shop switch sends `pick`, a
- * token of the CURRENT session (HMAC with ui_secret_key over "cw_pick|session|choice"): the Dashboard's shop buttons, and the options form's own
- * "Keep this shop" button (its value the form's token, choice "*"); any other (an old tab after a new sign-in, a copied address) is ignored. The kept choice is the cookie cw_shop = "<shop id or all>.<end>.<mac>" (mac: HMAC over
+ * token of the CURRENT session drawn with its page: "<ms>.<mac>" (mac: HMAC over "cw_pick|session|choice|ms"): the options form's own "Keep
+ * this shop" button (its value the form's token, choice "*"); any other (an old tab after a new sign-in, a copied address) is ignored. A token
+ * works for PICK_SECONDS after its page was drawn and ONCE: its time is kept in the cookie cw_pick when it is used, and a token drawn at or
+ * before that time never works again (an old switch link reopened later keeps nothing; the final review of f2b4b0c3, astra 25). Every mac is
+ * made with a key DERIVED from ui_secret_key with its own label, never the key itself (Fable L4). The kept choice is the cookie cw_shop =
+ * "<shop id or all>.<end>.<mac>" (mac: HMAC over
  * "cw_shop|session|choice|end", its own label), honoured only when the mac fits the current session, the end is ahead by the server's clock
  * and the shop is in the page's list; each Profit page view moves the end on (profit.shop_choice_minutes; 0 = never kept); picking the
  * shop shown first again clears it; sign-out and every sign-in clear it. It never decides access: it only picks which shop's figures to show
@@ -36,6 +40,10 @@ final class StoreChoice
     public const SETTING = 'profit.shop_choice_minutes';
     /** The token the options form's select carries: valid for any shop of the page. */
     public const FORM = '*';
+    /** The cookie holding the time of the last switch token used in this session ("<ms>.<mac>"): no token drawn at or before it works again. */
+    public const USED = 'cw_pick';
+    /** How long a switch token works after its page was drawn. */
+    public const PICK_SECONDS = 1800;
 
     /** Tests only: the server's clock in Unix seconds (null: the real one). */
     public static ?\Closure $clock = null;
@@ -46,8 +54,10 @@ final class StoreChoice
     /** @var array{0: string, 1: int}|null the cookie's choice and end, once checked (null: none or not honoured) */
     private ?array $kept = null;
     private bool $keptRead = false;
-    /** @var list<array{0: string, 1: string|int|null}> cookies to set or clear on the page's answer (finish()) */
+    /** @var list<array{0: string, 1: string|int|null, 2?: int}> cookies to set or clear on the page's answer (finish()), with their own life when given */
     private array $cookie = [];
+    /** the key every mac here is made with: derived from ui_secret_key with its own label (Fable L4) */
+    private ?string $sub = null;
 
     public function __construct(private readonly Context $ctx, #[\SensitiveParameter] private readonly string $key)
     {
@@ -88,13 +98,16 @@ final class StoreChoice
         }
         $minutes = $this->minutes();
         $pick = $this->ctx->req->param(self::PICK);
-        if ($asked !== null && is_string($pick) && $this->validPick($pick, $asked)) {
+        $used = $asked !== null && is_string($pick) ? $this->validPick($pick, $asked) : null;
+        if ($used !== null) {
             $shop = $asked === self::ALL ? null : (int) $asked;
             if ($minutes > 0 && $shop !== $this->defaultShop()) {
                 $this->keep($asked, $this->now() + $minutes * 60);
             } else {
                 $this->cookie[] = [self::COOKIE, null];
             }
+            // the token is used up: none drawn at or before it works again in this session (astra 25)
+            $this->cookie[] = [self::USED, $used . '.' . $this->mac('cw_pick_used|' . (string) $this->ctx->who?->sessionId . '|' . $used), self::PICK_SECONDS];
             return [$shop, $this->finish(HtmlResponse::redirect(self::withoutPick($this->ctx->req)))];
         }
         $kept = $minutes > 0 ? $this->kept($ids) : null;
@@ -139,15 +152,17 @@ final class StoreChoice
         if ($who === null || !$this->hasDefault()) {
             return null;
         }
-        return substr(hash_hmac('sha256', 'cw_pick|' . $who->sessionId . '|' . $choice, $this->key), 0, 32);
+        $t = $this->nowMs();
+        return $t . '.' . substr($this->mac('cw_pick|' . $who->sessionId . '|' . $choice . '|' . $t), 0, 32);
     }
 
     /** $res with the cookie changes this request decided (a kept choice moved on, set or cleared). */
     public function finish(HtmlResponse $res): HtmlResponse
     {
-        foreach ($this->cookie as [$name, $value]) {
+        foreach ($this->cookie as $c) {
+            [$name, $value] = $c;
             $res = $value === null ? $res->withoutCookie($name, $this->ctx->req->secure)
-                : $res->withCookie($name, (string) $value, $this->ctx->req->secure, max(60, $this->minutes() * 60));
+                : $res->withCookie($name, (string) $value, $this->ctx->req->secure, $c[2] ?? max(60, $this->minutes() * 60));
         }
         $this->cookie = [];
         return $res;
@@ -159,7 +174,10 @@ final class StoreChoice
      */
     public static function clear(HtmlResponse $res, UiRequest $req): HtmlResponse
     {
-        return $req->cookie(self::COOKIE) === null ? $res : $res->withoutCookie(self::COOKIE, $req->secure);
+        foreach ([self::COOKIE, self::USED] as $name) {
+            $res = $req->cookie($name) === null ? $res : $res->withoutCookie($name, $req->secure);
+        }
+        return $res;
     }
 
     /**
@@ -207,14 +225,48 @@ final class StoreChoice
         return $id !== null && in_array($id, $ids, true) ? (string) $id : null;
     }
 
-    private function validPick(string $pick, string $choice): bool
+    /**
+     * The time (ms) of a switch token that works now, else null: drawn for THIS session and for $choice (or the form's "*"), at most
+     * PICK_SECONDS ago by the server's clock, and after the last token used in this session (cw_pick; astra 25).
+     */
+    private function validPick(string $pick, string $choice): ?int
     {
-        if (preg_match('/^[0-9a-f]{32}$/D', $pick) !== 1) {
-            return false;
+        $who = $this->ctx->who;
+        if ($who === null || !$this->hasDefault() || preg_match('/^([1-9][0-9]{0,15})\.([0-9a-f]{32})$/D', $pick, $m) !== 1) {
+            return null;
         }
-        $own = $this->pick($choice);
-        $form = $this->pick(self::FORM);
-        return ($own !== null && hash_equals($own, $pick)) || ($form !== null && hash_equals($form, $pick));
+        $t = (int) $m[1];
+        $now = $this->nowMs();
+        if ($t > $now + 5000 || $now - $t > self::PICK_SECONDS * 1000 || $t <= $this->usedAt()) {
+            return null;
+        }
+        foreach ([$choice, self::FORM] as $c) {
+            if (hash_equals(substr($this->mac('cw_pick|' . $who->sessionId . '|' . $c . '|' . $t), 0, 32), $m[2])) {
+                return $t;
+            }
+        }
+        return null;
+    }
+
+    /** The time (ms) of the last switch token used in this session (the cookie cw_pick, its mac fitting the session), 0 when none. */
+    private function usedAt(): int
+    {
+        $raw = $this->ctx->req->cookie(self::USED);
+        $who = $this->ctx->who;
+        if ($who === null || !is_string($raw) || preg_match('/^([1-9][0-9]{0,15})\.([0-9a-f]{64})$/D', $raw, $m) !== 1) {
+            return 0;
+        }
+        return hash_equals($this->mac('cw_pick_used|' . $who->sessionId . '|' . $m[1]), $m[2]) ? (int) $m[1] : 0;
+    }
+
+    /** An HMAC (hex) with the derived key: HMAC-SHA256 of the label "cw-ui-shop-v1" under the raw ui_secret_key, never the key itself (Fable L4). */
+    private function mac(string $text): string
+    {
+        if ($this->sub === null) {
+            $raw = base64_decode(trim($this->key), true);
+            $this->sub = hash_hmac('sha256', 'cw-ui-shop-v1', $raw === false || $raw === '' ? $this->key : $raw, true);
+        }
+        return hash_hmac('sha256', $text, $this->sub);
     }
 
     /**
@@ -231,7 +283,7 @@ final class StoreChoice
             $raw = $this->ctx->req->cookie(self::COOKIE);
             $who = $this->ctx->who;
             if ($who !== null && is_string($raw) && preg_match('/^(all|[1-9][0-9]{0,5})\.([1-9][0-9]{0,11})\.([0-9a-f]{64})$/D', $raw, $m) === 1) {
-                $mac = hash_hmac('sha256', 'cw_shop|' . $who->sessionId . '|' . $m[1] . '|' . $m[2], $this->key);
+                $mac = $this->mac('cw_shop|' . $who->sessionId . '|' . $m[1] . '|' . $m[2]);
                 if (hash_equals($mac, $m[3]) && (int) $m[2] > $this->now() && (int) $m[2] <= $this->now() + 240 * 60) {
                     $this->kept = [$m[1], (int) $m[2]];
                 }
@@ -250,13 +302,20 @@ final class StoreChoice
         if ($who === null) {
             return;
         }
-        $mac = hash_hmac('sha256', 'cw_shop|' . $who->sessionId . '|' . $choice . '|' . $end, $this->key);
-        $this->cookie = [[self::COOKIE, $choice . '.' . $end . '.' . $mac]];
+        $mac = $this->mac('cw_shop|' . $who->sessionId . '|' . $choice . '|' . $end);
+        // the kept shop replaces any earlier change of it; a used token's mark (cw_pick) stays on the answer
+        $this->cookie = [...array_values(array_filter($this->cookie, static fn (array $c): bool => $c[0] !== self::COOKIE)), [self::COOKIE, $choice . '.' . $end . '.' . $mac]];
     }
 
     private function now(): int
     {
         return self::$clock !== null ? (int) (self::$clock)() : time();
+    }
+
+    /** The server's clock in milliseconds (a switch token's time). */
+    private function nowMs(): int
+    {
+        return self::$clock !== null ? (int) (self::$clock)() * 1000 : (int) floor(microtime(true) * 1000);
     }
 
     /** The request's own address without `pick` (the 303 of a switch taken: the address bar, back button and bookmarks never hold it). */

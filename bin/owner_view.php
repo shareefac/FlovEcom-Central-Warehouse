@@ -16,7 +16,8 @@ declare(strict_types=1);
  *   php bin/owner_view.php --add --email=<address> --name=<name> [--shop=<code>] [--apply]
  *       the account with the job ALONE and its shop shown first (Staff\StaffAdmin::enrol, a server caller, while the switch is on). NO password
  *       anybody knows and NO secret is printed: the sign-up sheet this makes is thrown away; a People manager makes the sheet to hand over on
- *       Settings > Users > the person > "New sign-up sheet". A dry run unless --apply.
+ *       Settings > Users > the person > "New sign-up sheet". Refused while ANOTHER account holds the job (checked in the grant's transaction);
+ *       run again for the same address, it writes nothing ("already"). A dry run unless --apply.
  *   php bin/owner_view.php --end-all --reason=<why> [--apply]
  *       the undo's step: every holder ended through Staff\StaffAdmin::endLimitedJob (the grant re-read under the account's row lock and revoked,
  *       the account switched off, every session ended, audited staff.owner_view_end, one transaction each). A dry run unless --apply.
@@ -97,14 +98,22 @@ exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email
                     throw new InvalidArgumentException("no shop {$code}");
                 }
                 if (!$apply) {
+                    $other = array_values(array_filter($holders(), static fn (array $h): bool => strtolower((string) $h['email']) !== $email));
+                    if ($other !== []) {
+                        fwrite(STDERR, sprintf("owner_view: DRY RUN: staff %d already holds the job: --apply would be refused (end it first)\n", (int) $other[0]['id']));
+                        return Cli::PROBLEM;
+                    }
                     $cli->log("DRY RUN: would add the person with the job owner_view alone and the shop {$code} shown first (no password, no secret printed). "
                         . 'Run again with --apply.');
                     return Cli::OK;
                 }
                 $key = \CW\Config::load()->get('ui_secret_key') ?? throw new InvalidArgumentException('ui_secret_key is not set');
-                $made = (new StaffAdmin($cli->db))->enrol(Caller::system('owner_view'), $email, ['owner_view'], SecretBox::fromBase64($key), $name, (int) $shop);
-                $cli->log(sprintf('added: staff %d with %s (the sign-up sheet made here is NOT shown: a People manager makes the one to hand over on '
-                    . 'Settings > Users > the person > New sign-up sheet)', (int) $made['id'], implode(',', $made['roles'])));
+                // the holder checked in the grant's own transaction, competing grants serialised; a retry for the same account writes nothing (astra 14)
+                $made = (new StaffAdmin($cli->db))->enrolOnlyHolder(Caller::system('owner_view'), $email, $name, SecretBox::fromBase64($key), (int) $shop);
+                $cli->log($made['result'] === 'already'
+                    ? sprintf('already: staff %d holds %s (nothing written)', $made['id'], implode(',', $made['roles']))
+                    : sprintf('added: staff %d with %s (the sign-up sheet made here is NOT shown: a People manager makes the one to hand over on '
+                        . 'Settings > Users > the person > New sign-up sheet)', $made['id'], implode(',', $made['roles'])));
                 return Cli::OK;
             }
             if ($step === 'end-all') {

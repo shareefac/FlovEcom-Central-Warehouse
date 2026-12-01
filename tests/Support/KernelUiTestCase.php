@@ -97,7 +97,13 @@ abstract class KernelUiTestCase extends MappingTestCase
         }
         $n = ++$this->userSeq;
         $email = "k-{$label}-{$n}@test.example"; // a real person's address: `.invalid` marks a placeholder account (I35)
-        $made = (new StaffAdmin(self::$db))->create(Caller::system('kernel_test'), $email, $roles, self::$box, ucfirst($label) . " {$n}");
+        // the business owner's job is never made with a password (astra 13): the account first, then the job, as the People page gives it
+        $limited = \CW\Auth\Permissions::hasLimited($roles);
+        $made = (new StaffAdmin(self::$db))->create(Caller::system('kernel_test'), $email, $limited ? ['viewer'] : $roles, self::$box, ucfirst($label) . " {$n}");
+        if ($limited) {
+            (new StaffAdmin(self::$db))->setRoles(Caller::system('kernel_test'), $made['id'], $roles, null);
+            $made['roles'] = \CW\Auth\Permissions::checkRoleSet($roles);
+        }
         parse_str((string) parse_url($made['otpauth'], PHP_URL_QUERY), $query);
         self::assertIsString($query['secret'] ?? null);
         if (!$mustChange) {

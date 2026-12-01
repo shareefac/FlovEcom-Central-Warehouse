@@ -48,7 +48,8 @@ final class AccessController
         foreach ($map as $p => $holders) {
             usort($holders, static fn (string $a, string $b): int => array_search($a, Words::JOB_ORDER, true) <=> array_search($b, Words::JOB_ORDER, true));
             $tasks[] = ['what' => Words::of('PERMISSION', $p),
-                'who' => count($holders) === count(Permissions::ROLES) ? Words::whoCan($p)
+                // every job but the limited ones reads as before ("everyone with a job"; Fable L2: the same rule as Words::whoCan)
+                'who' => count($holders) === count(Permissions::ROLES) || ($holders !== [] && array_diff(Permissions::EVERYONE, $holders) === []) ? Words::whoCan($p)
                     : ($holders === [] ? Words::ROLES_EDIT['none'] : Words::andList(array_map(static fn (string $r): string => Words::of('ROLE', $r), $holders))),
                 'fixed' => in_array($p, Permissions::LOCKED, true),
                 'href' => Html::url('/ui/reference/access', ['perm' => $p])];

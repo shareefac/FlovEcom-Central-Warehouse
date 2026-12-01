@@ -26,9 +26,11 @@ final class TopAndBottomTest extends IntegrationTestCase
         $top = array_values(array_filter($v->breakdown($from, $to, $store, $by, 'profit')['rows'], static fn (array $r): bool => $r['f']['profit'] > 0));
         $low = array_values(array_filter($v->breakdown($from, $to, $store, $by, 'profit_low')['rows'], static fn (array $r): bool => $r['f']['profit'] < 0));
         $gift = static fn (array $r): bool => $r['f']['units'] > 0 && $r['f']['goods'] < OwnerDashboard::GIFT_PENCE * $r['f']['units'];
+        // "Needs a look": the PRODUCTS that lost money, whatever the list (the final reviews of f2b4b0c3, Codex 10, Fable M1 and L1)
+        $products = array_values(array_filter($v->breakdown($from, $to, $store, 'product', 'profit_low')['rows'], static fn (array $r): bool => $r['f']['profit'] < 0));
         return ['top' => array_slice($top, 0, 10), 'losses' => array_slice($low, 0, 10),
             'losses_no_gifts' => array_slice(array_values(array_filter($low, static fn (array $r): bool => !$gift($r))), 0, 10),
-            'lost' => array_sum(array_map(static fn (array $r): int => $r['f']['profit'], $low)), 'lost_count' => count($low)];
+            'lost' => array_sum(array_map(static fn (array $r): int => $r['f']['profit'], $products)), 'lost_count' => count($products)];
     }
 
     public function testOneReadForBothListsAndTheSameListsAsBefore(): void
@@ -76,5 +78,34 @@ final class TopAndBottomTest extends IntegrationTestCase
         $names = array_values(array_filter(RecordingStatement::$sql, static fn (string $s): bool => str_contains($s, 'FROM sku') && !str_contains($s, 'profit_item_day')));
         self::assertCount(1, $names, 'the names in one read after it');
         self::assertStringContainsString('IN (', $names[0], 'of the rows shown only');
+    }
+
+    /**
+     * The final reviews of f2b4b0c3 (Codex 10, Fable M1 and L1): more than 300 products lost money, the 305 worst of them gifts. "Needs a look"
+     * counts and sums ALL the products that lost money (by brand too: products, never brands), and the list without gifts still shows the
+     * products that are not gifts (gifts ranked apart before the cut).
+     */
+    public function testMoreThan300LosingProductsAndGiftsRankedApartBeforeTheCut(): void
+    {
+        $ch = (int) self::$db->insert("INSERT INTO channel (code, name, mode) VALUES ('tb_m', 'TB M', 'off')");
+        $lost = 0;
+        $rows = [];
+        for ($i = 0; $i < 308; $i++) {
+            $sku = self::makeSku(sprintf('TB loss %03d', $i));
+            // 305 gifts (100 units at 1p each, a loss of £90 to £93) and 3 ordinary products losing £1 to £3
+            [$units, $sale, $cost] = $i < 305 ? [100, 100, 9100 + $i] : [1, 1000, 1100 + 100 * ($i - 305)];
+            $rows[] = sprintf('(%d, \'2026-11-02\', %d, %d, %d, %d)', $ch, $sku, $units, $sale, $cost);
+            $lost += $sale - $cost;
+        }
+        self::$db->exec('INSERT INTO profit_item_day (channel_id, day, sku_id, units, sale_ex, cost) VALUES ' . implode(', ', $rows));
+        $v = new ProfitViews(self::$db);
+        foreach (['product', 'brand', 'supplier'] as $by) {
+            $now = ProfitDays::snapshot(self::$db, static fn (): array => $v->topAndBottom('2026-11-01', '2026-11-30', $ch, $by));
+            self::assertSame(308, $now['lost_count'], "{$by}: every product that lost money, beyond the 300 rows of a page");
+            self::assertSame($lost, $now['lost'], "{$by}: their losses in all");
+        }
+        $p = ProfitDays::snapshot(self::$db, static fn (): array => $v->topAndBottom('2026-11-01', '2026-11-30', $ch, 'product'));
+        self::assertSame(['TB loss 307', 'TB loss 306', 'TB loss 305'], array_column($p['losses_no_gifts'], 'label'), 'the products that are not gifts, though 305 gifts lose more');
+        self::assertCount(10, $p['losses'], 'with the gifts: the 10 worst');
     }
 }
