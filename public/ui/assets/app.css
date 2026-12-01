@@ -4291,6 +4291,7 @@ section.expense-figs .doc-step-big { font-variant-numeric: tabular-nums; }
 .dash-list { margin: 0; padding-left: 18px; }
 .dash-list li + li { margin-top: 6px; }
 .dash-list.ways { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.dash-list.ways li { margin: 0; white-space: nowrap; }
 .dash-dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0 0 8px; }
 .dash-dl > div { display: contents; }
 .dash-dl dt { color: var(--ink-muted); }
@@ -4317,20 +4318,32 @@ svg.chart.is-hidden-line [data-series="line"], svg.chart.is-hidden-faint [data-s
 svg.wf-chart .wf-up { fill: var(--st-green); }
 svg.wf-chart .wf-down { fill: var(--st-red); }
 svg.wf-chart .wf-total { fill: var(--ink); }
+/* A waterfall row's chip (Ui\Charts: under its label): the page's amber pill (.chip.needs: the tone's tint, its words in the tone's ink); a pill
+   is no bar, so no hover outline */
+svg.wf-chart .wf-chip rect { fill: var(--t-soft, var(--sf-amber)); stroke: none; }
+svg.wf-chart .wf-chip text { fill: var(--t-ink, var(--sf-amber-ink)); font-weight: 600; }
 svg.share-bar .way-0, .way-key.way-0 { fill: var(--st-green); background: var(--st-green); }
 svg.share-bar .way-1, .way-key.way-1 { fill: var(--accent); background: var(--accent); }
 svg.share-bar .way-2, .way-key.way-2 { fill: var(--st-amber); background: var(--st-amber); }
 svg.share-bar .way-3, .way-key.way-3 { fill: #3b6fd1; background: #3b6fd1; }
 svg.share-bar .way-4, .way-key.way-4, svg.share-bar .way-5, .way-key.way-5 { fill: var(--ink-muted); background: var(--ink-muted); }
 .way-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-.chart-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 6px; color: var(--ink-muted); font-size: 12px; }
-.chart-legend .key { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: default; }
-.chart-legend button.key { cursor: pointer; }
-.chart-legend button.key[aria-pressed="false"] { text-decoration: line-through; opacity: .6; }
-.chart-legend .key::before { content: ""; width: 14px; height: 10px; border-radius: 2px; }
-.chart-legend .key.bar::before { background: var(--sec-tint, #d8efe6); border: 1px solid var(--st-green); }
-.chart-legend .key.line::before { height: 2px; background: var(--accent); }
-.chart-legend .key.faint::before { height: 0; border-top: 2px dashed var(--ink-muted); }
+/* A chart's legend (the owner on live, 1 Dec 2026): one row under the plot, the items side by side with a clear gap, a new row only when the
+   row is full (a phone too); an item = its key (the drawn series' shape and colour: the bars' tint and green edge, the line with its dot, the
+   days before's 4-3 dashes) and its words, on ONE line. Its own class names: the items were the shared .key (section 13: the segments'
+   14 x 10 px swatch), which made each item 14 px wide, so the words wrapped over each other and the line keys shrank to nothing. A series
+   switch keeps the button's height (44 px on a phone) and looks switched off when its series is hidden. */
+.chart-legend { display: flex; flex-flow: row wrap; align-items: center; gap: 4px 16px; margin: 8px 0 0; color: var(--ink-muted); font: 500 13px/18px var(--font); }
+.legend-item { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 34px; white-space: nowrap; }
+.chart-legend .legend-item { margin: 0; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; }
+.chart-legend button.legend-item { cursor: pointer; }
+.chart-legend button.legend-item:hover { background: var(--page-alt); color: var(--ink); }
+.chart-legend button.legend-item[aria-pressed="false"] { opacity: .55; }
+.chart-legend button.legend-item[aria-pressed="false"] .legend-label { text-decoration: line-through; }
+.legend-key { display: inline-block; flex: none; width: 20px; height: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.legend-key.bar { width: 12px; background: var(--sec-tint, #d8efe6); border: 1px solid var(--st-green); border-radius: 2px; }
+.legend-key.line { background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.5px) center / 8px 8px no-repeat, linear-gradient(var(--accent), var(--accent)) center / 100% 2px no-repeat; }
+.legend-key.faint { background: repeating-linear-gradient(90deg, var(--ink-muted) 0 4px, transparent 4px 7px) center / 100% 2px no-repeat; }
 .chart-tip { position: fixed; z-index: 60; max-width: 260px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--ink); color: #fff;
   font: 500 12px/17px var(--font); box-shadow: 0 6px 18px rgba(0, 0, 0, .18); pointer-events: none; }
 .chart-tip strong { display: block; font-weight: 600; margin-bottom: 2px; }

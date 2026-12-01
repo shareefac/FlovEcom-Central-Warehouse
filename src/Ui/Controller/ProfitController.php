@@ -106,18 +106,22 @@ final class ProfitController
             'day-chart', $line !== 'orders');
         // The waterfall's steps, each a link to what is in it.
         $wfChart = null;
-        $gpEst = false;
-        foreach ($d['rows'] as $r) {
-            $gpEst = $gpEst || ($r['started'] && ((int) $r['gp_est'] > 0 || $r['gp_due']));
-        }
+        $marks = self::realMarks($d['rows'], $d['wf']);
+        $gpEst = $marks['gp_est'];
         if ($d['wf'] !== null && $d['wf']['started'] && $d['wf']['ok']) {
             $hrefs = ['goods' => $links['orders'], 'cost' => $links['orders'], 'delivery' => $links['by_shop'], 'delivery_cost' => $links['by_shop'], 'delivery_est' => $links['est'],
                 'fees' => $links['real'], 'gp' => $links['card_fees'], 'expenses' => $links['expenses'], 'regular' => $links['regular']];
             $steps = array_map(static fn (array $st): array => ['label' => Words::DASH['wf_' . $st['key']], 'amount' => (int) $st['amount'], 'href' => $hrefs[$st['key']] ?? null,
                 // "estimated": the delivery not billed yet always; the card fees only when the payment card says so (part estimated, or an
                 // invoice still being spread: Codex 28)
-                'mark' => $st['key'] === 'delivery_est' || ($st['key'] === 'gp' && $gpEst) ? Words::DASH['estimated'] : null], $d['wf']['steps']);
-            $wfChart = \CW\Ui\Charts::waterfall($steps, ['label' => Words::DASH['wf_real'], 'amount' => (int) $d['wf']['real'], 'href' => $links['real']]);
+                'mark' => $st['key'] === 'delivery_est' || ($st['key'] === 'gp' && $gpEst) ? Words::DASH['estimated'] : null,
+                // and the card fees' row shows it as a chip, as the Payment fees card does (the owner, 1 Dec 2026); the delivery's row says it in
+                // its own words ("Delivery not billed yet (estimated)")
+                'chips' => $st['key'] === 'gp' && $gpEst ? [Words::DASH['estimated']] : []], $d['wf']['steps']);
+            // the Real profit row: exactly the Real profit tile's chips (one list, realMarks), so the two never disagree
+            $realWords = array_column($marks['chips'], 'text');
+            $wfChart = \CW\Ui\Charts::waterfall($steps, ['label' => Words::DASH['wf_real'], 'amount' => (int) $d['wf']['real'], 'href' => $links['real'],
+                'mark' => $realWords === [] ? null : implode(', ', $realWords), 'chips' => $realWords]);
         }
         $hours = [];
         foreach ($d['today']['today']['hours'] as $h => $n) {
@@ -147,10 +151,46 @@ final class ProfitController
             'period' => $period, 'periods' => \CW\Profit\OwnerDashboard::PERIODS, 'from' => $from, 'to' => $to, 'cut' => $cut, 'max' => $max, 'compare' => $compare,
             'today' => $today, 'asAt' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/London'))->format('H:i'),
             'firstName' => (string) (explode(' ', trim($me->displayName))[0] ?? ''),
+            'gpEst' => $gpEst, 'noCost' => $marks['no_cost'], 'realChips' => $marks['chips'],
             // a download is the table as shown: its shop, days, list and gift setting (the Codex review of stage B, #12)
             'download' => static fn (string $table, string $fmt): string => $at(self::PATH . '/dashboard.' . $fmt, ['table' => $table, 'period' => 'choose', 'from' => $from, 'to' => $to,
                 'store' => $sp, 'by' => $table === 'products' ? $by : null, 'gifts' => $table === 'products' && !$gifts ? '1' : null]),
         ], 200, ['title' => Words::MENU['profit_dashboard']]);
+    }
+
+    /**
+     * The Dashboard's marks of Real profit (CW-1198 follow-up, the owner on live, 1 Dec 2026), from Real profit's rows of the page's shop(s) and
+     * the waterfall: `gp_est` the card fees estimated on a started shop (a part of them estimated, or an invoice of these days still being
+     * spread: Codex 28; the Payment fees card, Needs a look and the waterfall's card fees row), `no_cost` the units of the started shops waiting
+     * for their buying price, and `chips` THE one list of the Real profit tile AND the waterfall's Real profit row (so the two never disagree):
+     * "estimated" while the delivery not billed yet is in it (the estimate on) or the card fees are estimated, its tip saying which; "not
+     * complete" while a unit waits for its buying price. No chip while there is no Real profit to show (no waterfall, or no shop started).
+     *
+     * @param list<array<string, mixed>> $rows Real profit's rows (ExpenseViews::realProfit)
+     * @param ?array<string, mixed> $wf the waterfall (OwnerDashboard::waterfall), null without the expenses
+     * @return array{gp_est: bool, no_cost: int, chips: list<array{text: string, tip: string}>}
+     */
+    public static function realMarks(array $rows, ?array $wf): array
+    {
+        $gpEst = false;
+        $noCost = 0;
+        foreach ($rows as $r) {
+            if ($r['started']) {
+                $gpEst = $gpEst || (int) $r['gp_est'] > 0 || (bool) $r['gp_due'];
+                $noCost += (int) $r['no_cost'];
+            }
+        }
+        $chips = [];
+        if ($wf !== null && $wf['started']) {
+            $why = array_merge((bool) $wf['est_on'] ? [Words::DASH['est_tip']] : [], $gpEst ? [Words::DASH['gp_tip']] : []);
+            if ($why !== []) {
+                $chips[] = ['text' => Words::DASH['estimated'], 'tip' => implode(' ', $why)];
+            }
+            if ($noCost > 0) {
+                $chips[] = ['text' => Words::DASH['incomplete'], 'tip' => Words::say('DASH', 'incomplete_tip', number_format($noCost))];
+            }
+        }
+        return ['gp_est' => $gpEst, 'no_cost' => $noCost, 'chips' => $chips];
     }
 
     /** GET /ui/profit/periods.csv | .xlsx (CW-1198, PLAN 5.5, 7.2 b): Profit by day's rows as the page shows them, for its shop and days. */

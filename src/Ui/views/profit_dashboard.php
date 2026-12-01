@@ -50,12 +50,11 @@ $weekday = (new \DateTimeImmutable($tod['lastDay']))->format('l');
 // the order cards: from the daily facts (OwnerDayFacts, OV17) once they are whole; before that (the go-live's backfill) each says so
 $loss = $d['orders']['all'] ?? null;
 $ordersOver = \CW\Ui\Words::DASH['facts_preparing'];
-$lookNoCost = 0;
-$gpEst = false;
+// the card fees estimated ($gpEst), the units waiting for their buying price ($noCost) and the Real profit tile's chips ($realChips, the
+// waterfall's Real profit row draws the same list): ProfitController::realMarks, once, so no two places say different things (1 Dec 2026)
+$lookNoCost = $noCost;
 $notStarted = [];
 foreach ($d['rows'] as $r) {
-    $lookNoCost += $r['started'] ? (int) $r['no_cost'] : 0;
-    $gpEst = $gpEst || ($r['started'] && ((int) $r['gp_est'] > 0 || $r['gp_due']));
     if (!$r['started']) {
         $notStarted[] = \CW\Ui\Words::say('DASH', 'look_not_started', (string) $r['shop'], $r['from'] === null ? '-' : \CW\Ui\Html::day((string) $r['from']));
     }
@@ -128,7 +127,7 @@ $sumRows = static function (array $rows, string $k): int {
       <p class="kpi-sub"><?= $e($t['sub']) ?></p>
 <?php endif; ?>
 <?php if ($t['key'] === 'real' && $realNow !== null): ?>
-      <p class="kpi-sub"><?php if ($wf !== null && $wf['est_on']): ?><span class="chip needs" title="<?= $e($D['gp_tip']) ?>"><?= $e($D['estimated']) ?></span> <?php elseif ($gpEst): ?><span class="chip needs" title="<?= $e($D['gp_tip']) ?>"><?= $e($D['estimated']) ?></span> <?php endif; ?><?php if ($lookNoCost > 0): ?><span class="chip needs" title="<?= $say('DASH', 'incomplete_tip', number_format($lookNoCost)) ?>"><?= $e($D['incomplete']) ?></span><?php endif; ?></p>
+      <p class="kpi-sub"><?php foreach ($realChips as $mk): ?><span class="chip needs" title="<?= $e($mk['tip']) ?>"><?= $e($mk['text']) ?></span> <?php endforeach; ?></p>
 <?php endif; ?>
 <?php if ($t['cmp'] !== null): ?>
       <p class="kpi-sub"><span class="<?= $e($t['cmp']['up'] ? 'up' : 'down') ?>"><?= $e($t['cmp']['text']) ?></span> <?= $say('DASH', 'was', (string) $t['was']) ?></p>
@@ -161,7 +160,7 @@ $sumRows = static function (array $rows, string $k): int {
   <p class="note" role="status"><?= $e($D['days_checking']) ?></p>
 <?php endif; ?>
   <figure class="dash-fig"><?= $svg($chart) ?>
-    <figcaption class="chart-legend"><span class="key bar"><?= $e($line === 'orders' ? $D['line_orders'] : $D['bars_sales']) ?></span><?php if ($line !== 'orders' && ($d['daysOk'] || $line === 'profit')): ?> <button type="button" class="btn sm key line" data-toggle-series="line" aria-pressed="true"><?= $e($D['line_' . $line]) ?></button><?php endif; ?><?php if ($prev !== null && $line !== 'orders'): ?> <button type="button" class="btn sm key faint" data-toggle-series="faint" aria-pressed="true"><?= $e($D['faint_before']) ?></button><?php endif; ?></figcaption>
+    <figcaption class="chart-legend"><span class="legend-item"><span class="legend-key bar" aria-hidden="true"></span><span class="legend-label"><?= $e($line === 'orders' ? $D['line_orders'] : $D['bars_sales']) ?></span></span><?php if ($line !== 'orders' && ($d['daysOk'] || $line === 'profit')): ?><button type="button" class="btn sm legend-item" data-toggle-series="line" aria-pressed="true"><span class="legend-key line" aria-hidden="true"></span><span class="legend-label"><?= $e($D['line_' . $line]) ?></span></button><?php endif; ?><?php if ($prev !== null && $line !== 'orders'): ?><button type="button" class="btn sm legend-item" data-toggle-series="faint" aria-pressed="true"><span class="legend-key faint" aria-hidden="true"></span><span class="legend-label"><?= $e($D['faint_before']) ?></span></button><?php endif; ?></figcaption>
   </figure>
   <details class="fold dash-table">
     <summary><?= $e($D['show_figures']) ?></summary>

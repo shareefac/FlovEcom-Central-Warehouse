@@ -118,17 +118,25 @@ final class Charts
     }
 
     /**
-     * The waterfall (PLAN 4.3 W4): each step a row whose bar starts where the one before ended (green up, red down, the last solid), a link to
-     * its page. $steps list of ['label' => string, 'amount' => int, 'href' => ?string, 'mark' => ?string]; $total ['label', 'amount', 'href'].
+     * The waterfall (PLAN 4.3 W4): each step a row (its own group) whose bar starts where the one before ended (green up, red down, the last
+     * solid), a link to its page. $steps list of ['label' => string, 'amount' => int, 'href' => ?string, 'mark' => ?string, 'chips' => list<string>];
+     * $total ['label', 'amount', 'href', 'mark', 'chips']. A row's mark is in its tip and title; its chips (the owner, 1 Dec 2026: the card fees
+     * row said nothing of its estimate) are drawn ON the row, under its label: the page's amber pill (chip needs: the tone's tint and words,
+     * app.css), the row one line taller. A pill is as wide as its words need in the page's font, the words centred in it.
      *
      * @param list<array<string, mixed>> $steps
-     * @param array{label: string, amount: int, href: ?string} $total
+     * @param array{label: string, amount: int, href: ?string, mark?: ?string, chips?: list<string>} $total
      */
     public static function waterfall(array $steps, array $total): Svg
     {
-        $rows = count($steps) + 1;
+        $all = [...$steps, ['label' => $total['label'], 'amount' => (int) $total['amount'], 'href' => $total['href'], 'mark' => $total['mark'] ?? null,
+            'chips' => $total['chips'] ?? [], 'total' => true]];
         $rh = 30;
-        $h = $rows * $rh + 8;
+        $chipLine = 20;
+        $h = 8;
+        foreach ($all as $s) {
+            $h += $rh + (($s['chips'] ?? []) !== [] ? $chipLine : 0);
+        }
         $lab = 250;
         $w = self::W - $lab - 110;
         $run = 0;
@@ -145,21 +153,40 @@ final class Charts
         $out = '<svg class="wf-chart" viewBox="0 0 ' . self::W . ' ' . $h . '" role="img" aria-label="' . self::e($total['label']) . '">';
         $out .= '<line class="grid zero" x1="' . $x(0) . '" x2="' . $x(0) . '" y1="0" y2="' . $h . '"/>';
         $run = 0;
-        foreach ([...$steps, ['label' => $total['label'], 'amount' => (int) $total['amount'], 'href' => $total['href'], 'total' => true]] as $i => $s) {
+        $yy = 4;
+        foreach ($all as $s) {
             $a = (int) $s['amount'];
             $isTotal = ($s['total'] ?? false) === true;
             [$from, $to] = $isTotal ? [0, $a] : [$run, $run + $a];
             $run = $isTotal ? $run : $run + $a;
-            $yy = 4 + $i * $rh;
             $cls = $isTotal ? 'wf-total' : ($a >= 0 ? 'wf-up' : 'wf-down');
             $tip = $s['label'] . '|' . self::pounds($a) . (($s['mark'] ?? null) !== null ? '|' . $s['mark'] : '');
+            $chips = '';
+            $cx = 0.0;
+            foreach ($s['chips'] ?? [] as $word) {
+                $cw = self::chipWidth((string) $word);
+                $chips .= '<g class="wf-chip chip needs"><rect x="' . $cx . '" y="' . ($yy + 27) . '" width="' . $cw . '" height="18" rx="9"/>'
+                    . '<text x="' . round($cx + $cw / 2, 1) . '" y="' . ($yy + 40) . '" text-anchor="middle">' . self::e((string) $word) . '</text></g>';
+                $cx = round($cx + $cw + 6, 1);
+            }
             $mark = '<text class="wf-label" x="0" y="' . ($yy + 18) . '">' . self::e((string) $s['label']) . '</text>'
                 . '<rect class="' . $cls . '" x="' . min($x($from), $x($to)) . '" y="' . ($yy + 4) . '" width="' . max(1.0, abs($x($to) - $x($from)))
                 . '" height="' . ($rh - 10) . '" data-tip="' . self::e($tip) . '" tabindex="0"><title>' . self::e(str_replace('|', ' - ', $tip)) . '</title></rect>'
-                . '<text class="wf-amount" x="' . self::W . '" y="' . ($yy + 18) . '" text-anchor="end">' . self::e(self::pounds($a)) . '</text>';
-            $out .= ($s['href'] ?? null) !== null ? '<a href="' . self::e((string) $s['href']) . '">' . $mark . '</a>' : $mark;
+                . '<text class="wf-amount" x="' . self::W . '" y="' . ($yy + 18) . '" text-anchor="end">' . self::e(self::pounds($a)) . '</text>' . $chips;
+            $out .= '<g class="wf-row">' . (($s['href'] ?? null) !== null ? '<a href="' . self::e((string) $s['href']) . '">' . $mark . '</a>' : $mark) . '</g>';
+            $yy += $rh + ($chips !== '' ? $chipLine : 0);
         }
         return new Svg($out . '</svg>');
+    }
+
+    /**
+     * A waterfall chip's pill width: its words at 11 px semi-bold in the page's font (Poppins, ~6.4 px a letter, generous for the narrower
+     * fallbacks) and 8 px either side. The words are centred in it (text-anchor middle), so a font a little wider or narrower only moves the
+     * padding.
+     */
+    private static function chipWidth(string $word): float
+    {
+        return round(mb_strlen($word, 'UTF-8') * 6.4 + 16, 1);
     }
 
     /**

@@ -11092,6 +11092,7 @@ final class Words
         'incomplete' => 'not complete',
         'incomplete_tip' => '%s units wait for their buying price.',
         'gp_tip' => 'Card fees are estimated until the month\'s invoice is entered.',
+        'est_tip' => 'Delivery not billed yet is estimated until the carrier\'s bill for it is in.',
         'open' => 'Open',
         'today_card' => 'Today so far',
         'today_line' => '%1$s sales - %2$s orders - margin %3$s',
