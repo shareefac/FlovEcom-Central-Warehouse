@@ -148,7 +148,8 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
             self::line(strtolower($cown), 'W100.4.1')], 'unreserved', $idem);
         $d = self::data($r);
         self::assertSame('committed', $d['result']);
-        self::assertSame([
+        // (a stored answer comes back with its keys in canonical order: compared as maps)
+        self::assertEquals([
             ['unit_id' => 'W100.1.1', 'result' => 'allocated', 'sku_code' => $ca, 'units_per_item' => 1],
             ['unit_id' => 'W100.1.2', 'result' => 'allocated', 'sku_code' => $ca, 'units_per_item' => 1],
             ['unit_id' => 'W100.2.1', 'result' => 'allocated', 'sku_code' => $ck, 'units_per_item' => 1, 'alias_of' => $co],
@@ -174,6 +175,12 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
         self::assertSame($d, self::data($this->commitHy($key, 'W100.1', [self::line($ca, 'W100.1.1', 'W100.1.2'), self::line($co, 'W100.2.1'),
             self::line('CW-999999', 'W100.3.1'), self::line(strtolower($cown), 'W100.4.1')], 'unreserved', $idem)));
 
+        // the parcel of A and the merged code: both ship, the merged one on the KEPT item (where the 3 shops read it)
+        self::assertSame(['W100.1.1' => 'shipped', 'W100.2.1' => 'shipped'], self::results($this->post($key, 'W100.1', 'ship',
+            ['unit_ids' => ['W100.1.1', 'W100.2.1'], 'dispatched_at' => self::ago(120), 'note' => 'wpa:100'])));
+        $this->assertBal(9, 1, 0, $a);
+        $this->assertBal(4, 0, 0, $kept);
+
         // the shop's own mark ends: the connector's next commit (a new ref) records the unit, and the exception of that code closes
         self::$db->exec("UPDATE item_owner SET to_at = '2026-11-02 00:00:00', remove_reason = 'not own', removed_actor = 'test' WHERE sku_id = ?", [$own]);
         self::assertSame(['W100.4.2' => 'allocated'], self::results($this->commitHy($key, 'W100.2', [self::line($cown, 'W100.4.2')])));
@@ -197,7 +204,7 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
         self::envelope($this->commitHy($key, 'W300.1', [self::line(self::code($a), 'W300.1.1')], 'reserved'), 400, 'bad_origin');
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM reservation WHERE channel_id = ?', [$hy->channelId]));
         $d = self::data($this->commitHy($key, 'W300.2', [self::line(self::code($a), 'W300.2.1')]));
-        self::assertSame([['sku_code' => self::code($a), 'kind' => 'paid_import', 'shortfall' => 1, 'available_after' => -1]], $d['oversell']);
+        self::assertEquals([['sku_code' => self::code($a), 'kind' => 'paid_import', 'shortfall' => 1, 'available_after' => -1]], $d['oversell']);
         self::assertSame('paid_import', self::$db->value('SELECT kind FROM oversell_event WHERE channel_id = ?', [$hy->channelId]));
     }
 
@@ -282,6 +289,9 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
             ['unit_ids' => ['W400.1.1'], 'at' => self::ago(30), 'undo' => true])));
         $this->assertBal(7, 0, 0, $a);
         self::assertSame('cancelled', $this->unitOf($hy, 'W400.1.1'));
+        // "never left": the undo's on-hand row carries the dispatch time, so a count after it does not add the unit a second time
+        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM stock_ledger l JOIN stock_ledger s ON s.unit_id = l.unit_id AND s.movement_type = 'ship' "
+            . "AND s.bucket = 'on_hand' WHERE l.unit_id = 'W400.1.1' AND l.movement_type = 'unship' AND l.bucket = 'on_hand' AND l.effective_at = s.effective_at"));
         // counted since the dispatch: nothing moves, a count review
         $this->book('count', $a, 7, 'MAIN', self::ago(120));
         $before = $this->ledgerCount();

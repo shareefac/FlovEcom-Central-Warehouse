@@ -204,6 +204,23 @@ final class OrdersOnlyServicesTest extends StockTestCase
         self::assertEqualsWithDelta(120, $p['data']['oldest_min'], 1, 'its age in minutes');
     }
 
+    /** PLAN 6.6: units the connector flagged for a person, in its heartbeat, older than 60 minutes: an alert each run of the health check. */
+    public function testUnitsTheConnectorFlaggedForAnHourAreAnAlert(): void
+    {
+        $hy = $this->hayati('shadow');
+        $beat = static fn (int $units, int $age) => self::$db->exec("INSERT INTO channel_health (channel_id, received_at, site_mode, dead_letters, payload) "
+            . "VALUES (?, NOW(6), 'shadow', 0, JSON_OBJECT('flagged_units', ?, 'flagged_oldest_age_sec', ?))", [$hy->channelId, $units, $age]);
+        $problems = static fn (): array => array_column((new ChannelHealth(self::$db))->problems(null, 180, []), 'problem');
+        $beat(3, 3500);
+        self::assertSame([], $problems(), 'under an hour: nothing yet');
+        $beat(3, 3700);
+        self::assertSame(['hayati_flagged'], $problems());
+        $p = (new ChannelHealth(self::$db))->problems(null, 180, [])[0];
+        self::assertSame(['units' => 3, 'age' => 3700], $p['data']);
+        $beat(0, 0);
+        self::assertSame([], $problems(), 'cleared by the next heartbeat');
+    }
+
     // ---- the invariants (HY12) ------------------------------------------------------------------------------------------------------
 
     public function testTheInvariantsFindAWebsitesRowOnAnOrdersOnlyChannel(): void
