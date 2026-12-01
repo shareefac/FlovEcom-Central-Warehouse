@@ -881,6 +881,73 @@ final class ProductionDeployBehaviourTest extends TestCase
     }
 
     /**
+     * CW-1145 F3 (Codex T1-6, T2-3): PAUSED THIS also needs the release copy to be the expected release; and the kit's resume is ONE command,
+     * install_cron.sh --expect-pause=<migrations> (or none for a fresh install), which checks the pause again under its own lock before it
+     * builds, pauses or migrates anything: another release's pause, other migrations, a pause where none was expected or none where one was:
+     * refused, nothing changed.
+     */
+    public function testAResumeTakesOnlyThisReleasesOwnPauseUnderTheInstallersOwnLock(): void
+    {
+        $this->needBox();
+        $this->installedBox();
+        $this->answer('migrate_status', self::PENDING);
+        $this->answer('migrate_exit', '1');
+        [$code, $out, $err] = $this->runScript('install_cron.sh', ['--migrate', '--expect-revision=' . self::NEW, '--expect-pause=none']);
+        self::assertSame(1, $code, $out . $err);
+        self::assertStringContainsString('the migration (or the grants) FAILED; the writers stay paused', $err, 'a fresh install with none expected runs');
+        self::assertSame($this->paused(), $this->running());
+        $record = $this->root . '/etc/cw/cw-prod.paused-for';
+        $first = (string) file_get_contents($record);
+        $expect = ['--expect-revision=' . self::NEW, '--expect-pending=0047_next.sql'];
+        $verdict = fn (): string => (string) array_slice(explode("\n", trim($this->runScript('install_pause.sh', $expect)[1])), -1)[0];
+        self::assertSame('PAUSED THIS', $verdict());
+        // T1-6: the release copy replaced by another release since: never THIS
+        $staged = $this->root . '/opt/cw-prod-release/REVISION';
+        file_put_contents($staged, self::MID . "\n");
+        self::assertSame('PAUSED OTHER: the release copy is ' . self::MID . ', not ' . self::NEW, $verdict());
+        file_put_contents($staged, self::NEW . "\n");
+
+        // T2-3: each refusal under the installer's own lock changes nothing (no copy, no pause, no migration)
+        $this->answer('migrate_status', self::APPLIED);
+        $refused = function (array $args, string $why) use ($record, $first): void {
+            $this->clearCalls();
+            $tree = $this->tree();
+            [$code, $out, $err] = $this->runScript('install_cron.sh', ['--migrate', '--expect-revision=' . self::NEW, ...$args]);
+            self::assertSame(1, $code, implode(' ', $args) . ': ' . $out . $err);
+            self::assertStringContainsString($why, $err, implode(' ', $args));
+            self::assertSame($tree, $this->tree(), implode(' ', $args) . ': nothing changed');
+            self::assertDoesNotMatchRegularExpression('/rsync|systemctl|a2ensite|a2dissite|migrate\.php/', $this->calls(), implode(' ', $args));
+            self::assertSame($this->paused(), $this->running());
+            file_put_contents($record, $first);
+        };
+        $refused(['--expect-pause=none'], 'the writers are paused (--expect-pause=none): nothing was built or paused');
+        $refused(['--expect-pause=0089_orders_only_channel.sql'], 'the writers were not paused by a run of release ' . self::NEW . ' for 0089_orders_only_channel.sql');
+        file_put_contents($record, str_replace('revision=' . self::NEW, 'revision=' . self::MID, $first)); // another release's pause
+        $refused(['--expect-pause=0047_next.sql'], 'the writers were not paused by a run of release ' . self::NEW . ' for 0047_next.sql');
+        file_put_contents($record, $first . "extra=1\n");                                                // a record that is not whole
+        $refused(['--expect-pause=0047_next.sql'], 'no such whole record');
+        unlink($record);                                                                                   // an older installer's pause
+        $refused(['--expect-pause=0047_next.sql'], 'no such whole record');
+
+        // its own pause, those migrations: resumed in the one command
+        unlink($this->stub . '/answers/migrate_exit');
+        [$code, $out, $err] = $this->runScript('install_cron.sh', ['--migrate', '--expect-revision=' . self::NEW, '--expect-pause=0047_next.sql']);
+        self::assertSame(0, $code, $out . $err);
+        self::assertSame($this->resumed(), $this->running());
+        self::assertFileDoesNotExist($record);
+        // a pause expected where there is none: refused before anything is built
+        $this->clearCalls();
+        [$code, $out, $err] = $this->runScript('install_cron.sh', ['--migrate', '--expect-revision=' . self::NEW, '--expect-pause=0047_next.sql']);
+        self::assertSame(1, $code, $out . $err);
+        self::assertStringContainsString('no writer is paused, but --expect-pause=0047_next.sql expects this release\'s pause', $err);
+        self::assertDoesNotMatchRegularExpression('/rsync|systemctl|migrate\.php/', $this->calls());
+        // the value is checked
+        foreach (['--expect-pause=', '--expect-pause=all', '--expect-pause=0047_next.sql,'] as $bad) {
+            self::assertSame(2, $this->runScript('install_cron.sh', ['--migrate', $bad])[0], $bad);
+        }
+    }
+
+    /**
      * CW-1145 F2 (T2-3): a pause with no whole record of the run that made it (an installer older than this one, a person, a record cut short
      * or tampered with) is never PAUSED THIS; a record with no paused writer is no pause; the expectations go together and are whole.
      */
