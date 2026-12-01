@@ -22,8 +22,9 @@ use CW\Settings;
  * A drill link is not a switch, nor is an ordinary Show of a filter (the Codex review of stage A, L7): only the shop switch sends `pick`, a
  * token of the CURRENT session drawn with its page: "<ms>.<mac>" (mac: HMAC over "cw_pick|session|choice|ms"): the options form's own "Keep
  * this shop" button (its value the form's token, choice "*"); any other (an old tab after a new sign-in, a copied address) is ignored. A token
- * works for PICK_SECONDS after its page was drawn and ONCE: its time is kept in the cookie cw_pick when it is used, and a token drawn at or
- * before that time never works again (an old switch link reopened later keeps nothing; the final review of f2b4b0c3, astra 25). Every mac is
+ * works for PICK_SECONDS after its page was drawn and ONCE, used up ON THE SESSION's row (staff_session.pick_ms, 0088): one UPDATE takes it only
+ * while no token drawn at or after it was used, so an old switch link reopened later keeps nothing and two requests carrying the same token
+ * cannot both use it (the final review of f2b4b0c3, astra 25; the re-check of F1). Every mac is
  * made with a key DERIVED from ui_secret_key with its own label, never the key itself (Fable L4). The kept choice is the cookie cw_shop =
  * "<shop id or all>.<end>.<mac>" (mac: HMAC over
  * "cw_shop|session|choice|end", its own label), honoured only when the mac fits the current session, the end is ahead by the server's clock
@@ -40,8 +41,6 @@ final class StoreChoice
     public const SETTING = 'profit.shop_choice_minutes';
     /** The token the options form's select carries: valid for any shop of the page. */
     public const FORM = '*';
-    /** The cookie holding the time of the last switch token used in this session ("<ms>.<mac>"): no token drawn at or before it works again. */
-    public const USED = 'cw_pick';
     /** How long a switch token works after its page was drawn. */
     public const PICK_SECONDS = 1800;
 
@@ -99,6 +98,12 @@ final class StoreChoice
         $minutes = $this->minutes();
         $pick = $this->ctx->req->param(self::PICK);
         $used = $asked !== null && is_string($pick) ? $this->validPick($pick, $asked) : null;
+        // the token used up on the session's row, atomically: none drawn at or before it works again, and of two requests carrying it only one
+        // takes it (astra 25); the other opens that shop for its page only
+        if ($used !== null && $this->ctx->db->exec('UPDATE staff_session SET pick_ms = ? WHERE id = ? AND (pick_ms IS NULL OR pick_ms < ?)',
+            [$used, (string) $this->ctx->who?->sessionId, $used]) !== 1) {
+            $used = null;
+        }
         if ($used !== null) {
             $shop = $asked === self::ALL ? null : (int) $asked;
             if ($minutes > 0 && $shop !== $this->defaultShop()) {
@@ -106,8 +111,6 @@ final class StoreChoice
             } else {
                 $this->cookie[] = [self::COOKIE, null];
             }
-            // the token is used up: none drawn at or before it works again in this session (astra 25)
-            $this->cookie[] = [self::USED, $used . '.' . $this->mac('cw_pick_used|' . (string) $this->ctx->who?->sessionId . '|' . $used), self::PICK_SECONDS];
             return [$shop, $this->finish(HtmlResponse::redirect(self::withoutPick($this->ctx->req)))];
         }
         $kept = $minutes > 0 ? $this->kept($ids) : null;
@@ -174,10 +177,7 @@ final class StoreChoice
      */
     public static function clear(HtmlResponse $res, UiRequest $req): HtmlResponse
     {
-        foreach ([self::COOKIE, self::USED] as $name) {
-            $res = $req->cookie($name) === null ? $res : $res->withoutCookie($name, $req->secure);
-        }
-        return $res;
+        return $req->cookie(self::COOKIE) === null ? $res : $res->withoutCookie(self::COOKIE, $req->secure);
     }
 
     /**
@@ -226,8 +226,8 @@ final class StoreChoice
     }
 
     /**
-     * The time (ms) of a switch token that works now, else null: drawn for THIS session and for $choice (or the form's "*"), at most
-     * PICK_SECONDS ago by the server's clock, and after the last token used in this session (cw_pick; astra 25).
+     * The time (ms) of a switch token that may be used now, else null: drawn for THIS session and for $choice (or the form's "*"), at most
+     * PICK_SECONDS ago by the server's clock (whether it is still unused is decided by resolve()'s one UPDATE of the session's row).
      */
     private function validPick(string $pick, string $choice): ?int
     {
@@ -237,7 +237,7 @@ final class StoreChoice
         }
         $t = (int) $m[1];
         $now = $this->nowMs();
-        if ($t > $now + 5000 || $now - $t > self::PICK_SECONDS * 1000 || $t <= $this->usedAt()) {
+        if ($t > $now + 5000 || $now - $t > self::PICK_SECONDS * 1000) {
             return null;
         }
         foreach ([$choice, self::FORM] as $c) {
@@ -246,17 +246,6 @@ final class StoreChoice
             }
         }
         return null;
-    }
-
-    /** The time (ms) of the last switch token used in this session (the cookie cw_pick, its mac fitting the session), 0 when none. */
-    private function usedAt(): int
-    {
-        $raw = $this->ctx->req->cookie(self::USED);
-        $who = $this->ctx->who;
-        if ($who === null || !is_string($raw) || preg_match('/^([1-9][0-9]{0,15})\.([0-9a-f]{64})$/D', $raw, $m) !== 1) {
-            return 0;
-        }
-        return hash_equals($this->mac('cw_pick_used|' . $who->sessionId . '|' . $m[1]), $m[2]) ? (int) $m[1] : 0;
     }
 
     /** An HMAC (hex) with the derived key: HMAC-SHA256 of the label "cw-ui-shop-v1" under the raw ui_secret_key, never the key itself (Fable L4). */

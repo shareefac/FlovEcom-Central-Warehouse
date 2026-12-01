@@ -241,6 +241,118 @@ final class OwnerDayFactsTest extends StockTestCase
         self::assertNull(OwnerDayFacts::ready(self::$db), '--unmark: no longer whole');
     }
 
+    /**
+     * The re-check of F1, point 9: "sold at a loss" deducts only CW's share of a re-send, as Profit by order: a first order with £5 of CW profit
+     * whose paid re-send sent £10 of the selling shop's own goods is no loss (the stored whole-order margin is).
+     */
+    public function testALossCountsOnlyCwsShareOfAReSend(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, gateway, vat_bp, units, sale_ex, cost, resends, resend_cost, margin_bp, "
+            . "snapshot_version, first_at, updated_at) VALUES (?, 'R9', 'R9', '2026-11-01 10:00:00', '2026-11-01', 'paypal', 2000, 1, 1000, 500, 1, 1000, -5000, 1, "
+            . 'UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))', [$ch]);
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, gateway, vat_bp, units, sale_ex, cost, own_units, own_cost, parent_ref, "
+            . "snapshot_version, first_at, updated_at) VALUES (?, 'R9S', 'R9S', '2026-11-03 10:00:00', '2026-11-03', 'paypal', 2000, 1, 0, 1000, 1, 1000, 'R9', 1, "
+            . 'UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))', [$ch]);
+        try {
+            self::assertSame(0, OwnerDayFacts::compute(self::$db, $ch, '2026-11-01')['day']['at_loss'], 'only CW\'s share of the re-send: £5 profit, no loss');
+        } finally {
+            // (rows with own figures and no lines of their own: taken away again before the invariants after the test)
+            self::$db->exec("DELETE FROM sale_order WHERE channel_id = ? AND order_ref IN ('R9S', 'R9')", [$ch]);
+        }
+    }
+
+    /**
+     * The re-check of F1, points 12 and 24, Fable M2 (E2): --unmark changes the mark only under the backfill's own job lock (a run holding it is
+     * waited for: here past the wait, so BUSY and the mark unchanged), and refuses a --channel it cannot honour (the mark is one for every shop).
+     */
+    public function testUnmarkTakesTheJobLockAndRefusesAShop(): void
+    {
+        OwnerDayFacts::markReady(self::$db, '2026-11-01', '2026-11-30', '2026-11-30 12:00:00');
+        try {
+            $other = \CW\Tests\Support\TestDb::connect();
+            self::assertSame(1, (int) $other->value('SELECT GET_LOCK(?, 5)', ['cw_job:rebuild_profit_days:' . \CW\Tests\Support\TestDb::name()]), 'a backfill holds the job lock');
+            $busy = self::cli('--owner-facts', '--unmark', '--wait=1');
+            self::assertSame(4, $busy['code'], 'a running backfill: --unmark waits, then says busy: ' . $busy['out']);
+            self::assertNotNull(OwnerDayFacts::ready(self::$db), 'the mark unchanged while the backfill holds the job lock');
+            $other->value('SELECT RELEASE_LOCK(?)', ['cw_job:rebuild_profit_days:' . \CW\Tests\Support\TestDb::name()]);
+            $shop = self::cli('--owner-facts', '--unmark', '--channel=vapeandgo');
+            self::assertNotSame(0, $shop['code'], 'a shop cannot be unmarked alone: refused: ' . $shop['out']);
+            self::assertNotNull(OwnerDayFacts::ready(self::$db), 'the mark unchanged');
+            $ok = self::cli('--owner-facts', '--unmark', '--wait=5');
+            self::assertSame(0, $ok['code'], $ok['out']);
+            self::assertNull(OwnerDayFacts::ready(self::$db));
+        } finally {
+            self::$db->exec("DELETE FROM profit_job WHERE job = 'owner_day_fact'");
+        }
+    }
+
+    /**
+     * The re-check of F1 (new Medium, the rebuild bound): a figure the facts already hold on a day no order counts on now (an order paid before the
+     * backfill, then unpaid) is inside the backfill's range, so the backfill puts it right before it marks the facts whole.
+     */
+    public function testTheBackfillReachesADayOnlyTheFactsHold(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, vat_bp, units, snapshot_version, first_at, updated_at) "
+            . "VALUES (?, 'P1', 'P1', '2026-11-01 10:00:00', '2026-11-01', 2000, 1, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$ch]);
+        self::$db->exec("INSERT INTO owner_day_fact (channel_id, day, paid) VALUES (?, '2026-09-01', -1)", [$ch]);
+        $dry = self::cli('--owner-facts', '--channel=vapeandgo');
+        self::assertStringContainsString('from 2026-09-01 to ', $dry['out'], 'the range starts at the first day the facts hold anything');
+    }
+
+    /**
+     * The re-check of F1 (new Medium, the lock order; E4): every writer takes the daily facts' locks FIRST, then the day guards. A re-send paid
+     * today of an order paid on an old day waits for the old day's facts lock (a backfill holds it) holding NOTHING of today, so an unrelated
+     * snapshot paid today goes on at once instead of queuing behind it.
+     */
+    public function testASnapshotWaitingForAnOldDayHoldsNothingOfToday(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        $a = $this->item('legacy');
+        $this->listing($site, '9300009', $a);
+        $s = new OrderSnapshots(self::$db);
+        $s->store($ch, '9300001', self::body([self::sl('9300101', 1200)], ['gateway' => 'paypal', 'paid_at' => '2026-11-05T10:00:00Z']), 'api');
+        // a backfill of 5 Nov holds that day's facts lock
+        $hold = \CW\Tests\Support\TestDb::connect();
+        $hold->pdo()->beginTransaction();
+        $hold->all('SELECT day FROM owner_day_lock WHERE channel_id = ? AND day = ? FOR UPDATE', [$ch, '2026-11-05']);
+        // a re-send of it, paid 20 Nov, stored in another process: it waits for 5 Nov's lock
+        $w = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', __DIR__ . '/facts_snapshot_worker.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($w);
+        fwrite($pipes[0], json_encode(['channel' => $ch, 'ref' => '9300002', 'body' => self::body([self::sl('9300102', 0)], ['order_no' => 'VPG9300002',
+            'gateway' => 'paypal', 'paid_at' => '2026-11-20T09:00:00Z', 'parent_ref' => '9300001'])], JSON_THROW_ON_ERROR) . "\n");
+        fclose($pipes[0]);
+        self::assertSame("started\n", fgets($pipes[1]));
+        usleep(1_500_000);
+        // an unrelated order paid 20 Nov: never held behind the old day (a short lock wait proves it)
+        $other = \CW\Tests\Support\TestDb::connect();
+        $other->exec('SET SESSION innodb_lock_wait_timeout = 2');
+        $t = microtime(true);
+        $err = null;
+        try {
+            (new OrderSnapshots($other))->store($ch, '9300003', self::body([self::sl('9300103', 900)], ['order_no' => 'VPG9300003', 'gateway' => 'paypal',
+                'paid_at' => '2026-11-20T11:00:00Z']), 'api');
+        } catch (\Throwable $e) {
+            $err = get_class($e) . ': ' . $e->getMessage();
+        }
+        $took = microtime(true) - $t;
+        $hold->pdo()->rollBack();
+        $res = json_decode((string) fgets($pipes[1]), true);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($w);
+        self::assertNull($err, 'the unrelated snapshot of 20 Nov was held behind the old day: ' . (string) $err);
+        self::assertLessThan(2.0, $took, 'and went on at once');
+        self::assertSame('stored', $res['result'] ?? ($res['error'] ?? 'no answer'), 'the re-send was stored after the old day was let go');
+        foreach (['2026-11-05', '2026-11-20'] as $d) {
+            self::assertSame([], OwnerDayFacts::differences(self::$db, $ch, $d), $d);
+        }
+    }
+
     public function testTheBackfillRebuildsTheHistoryAndMarksItWholeOnlyWhenWhole(): void
     {
         $site = $this->site('vapeandgo', 'live');

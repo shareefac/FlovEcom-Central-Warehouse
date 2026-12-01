@@ -117,3 +117,13 @@ CREATE TABLE IF NOT EXISTS owner_day_lock (
   PRIMARY KEY (channel_id, day)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='the lock row of a store''s day for the Profit Dashboard''s daily facts (0088, OV17)';
+
+-- The shop switch's token used up ON THE SESSION (OV8; the narrow Codex re-check of F1, point 25): the time (ms) of the last switch token this
+-- session used; a token drawn at or before it never works again, and two requests carrying the same token cannot both use it (one UPDATE wins).
+SET @cw_0088_pick = (SELECT IF(COUNT(*) = 0,
+  'ALTER TABLE staff_session ADD COLUMN pick_ms BIGINT UNSIGNED NULL COMMENT ''the time (ms) of the last shop switch token this session used (0088, OV8); NULL: none'', ALGORITHM = INSTANT',
+  'DO 0')
+  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'staff_session' AND COLUMN_NAME = 'pick_ms');
+PREPARE cw_0088 FROM @cw_0088_pick;
+EXECUTE cw_0088;
+DEALLOCATE PREPARE cw_0088;

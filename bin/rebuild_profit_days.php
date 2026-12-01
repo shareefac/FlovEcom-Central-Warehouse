@@ -16,7 +16,8 @@ declare(strict_types=1);
  *            facts' own lock (owner_day_lock) in a transaction of its own; the range from --days / --from / --to, by default from the first day
  *            the facts hold anything (a paid day, or a follow-up's label day) to today. Without --apply a dry run; --check prints what differs
  *            and fails when a day does. With --apply over the whole history (every store, none failed) it marks the facts whole (profit_job
- *            'owner_day_fact'): the go-live's backfill. --unmark: no longer whole (the undo, the apply). profit_day is never touched here.
+ *            'owner_day_fact'): the go-live's backfill. --unmark [--wait=<s>]: no longer whole (the undo, the apply), under the job's own lock (a
+ *            running backfill finishes first; never with --channel: the mark is one for every shop). profit_day is never touched here.
  *
  * The check takes no lock (it reads each store-day in one consistent snapshot), so it always compares; --apply takes the job's lock and, when
  * another run holds it, does nothing and says so (exit 4; the Codex check of c48683e).
@@ -35,15 +36,15 @@ use CW\Reports\ReportRefresh;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-exit(Cli::main('rebuild_profit_days', ['from:', 'to:', 'days:', 'channel:', 'check', 'apply', 'owner-facts', 'unmark'],
-    'usage: php bin/rebuild_profit_days.php [--from=YYYY-MM-DD] [--to=YYYY-MM-DD] [--days=N] [--channel=<store code>] [--check | --apply] [--owner-facts [--unmark]]',
+exit(Cli::main('rebuild_profit_days', ['from:', 'to:', 'days:', 'channel:', 'check', 'apply', 'owner-facts', 'unmark', 'wait:'],
+    'usage: php bin/rebuild_profit_days.php [--from=YYYY-MM-DD] [--to=YYYY-MM-DD] [--days=N] [--channel=<store code>] [--check | --apply] [--owner-facts [--unmark [--wait=<seconds>]]]',
     static function (Cli $cli, array $opts): int {
         $today = ReportRefresh::ukDay(\CW\Clock::db(\CW\Clock::now()));
         if (array_key_exists('owner-facts', $opts)) {
             return ownerFacts($cli, $opts, $today);
         }
-        if (array_key_exists('unmark', $opts)) {
-            throw new InvalidArgumentException('--unmark is an --owner-facts option');
+        if (array_key_exists('unmark', $opts) || isset($opts['wait'])) {
+            throw new InvalidArgumentException('--unmark (and its --wait) is an --owner-facts option');
         }
         $n = Cli::intOpt($opts, 'days', 3, 1, 3660);
         $from = $opts['from'] ?? (new DateTimeImmutable($today))->modify('-' . ($n - 1) . ' days')->format('Y-m-d');
@@ -126,12 +127,26 @@ function ownerFacts(Cli $cli, array $opts, string $today): int
         throw new InvalidArgumentException('--check compares only and --apply writes: give one of them');
     }
     if (array_key_exists('unmark', $opts)) {
-        if ($apply || array_key_exists('check', $opts) || isset($opts['from']) || isset($opts['to']) || isset($opts['days'])) {
-            throw new InvalidArgumentException('--unmark takes no other option');
+        // the mark is ONE for every shop: a --channel cannot be honoured, so it is refused (the re-check of F1, 24)
+        if ($apply || array_key_exists('check', $opts) || isset($opts['from']) || isset($opts['to']) || isset($opts['days']) || isset($opts['channel'])) {
+            throw new InvalidArgumentException('--unmark takes no other option (the mark is one for every shop: no --channel)');
+        }
+        // changed only under the backfill's own job lock (E2): a backfill running now finishes first (waited for up to --wait seconds), so none can
+        // mark the facts whole after this
+        if (!$cli->tryLock(Cli::intOpt($opts, 'wait', 600, 0, 7200))) {
+            $cli->error('not run: a run of this job (a backfill or the nightly) holds its lock past the wait; the mark is unchanged');
+            return Cli::BUSY;
         }
         OwnerDayFacts::unmark($cli->db);
-        $cli->log('the daily facts are no longer marked whole (the Dashboard says "being prepared" until a full --owner-facts --apply)');
+        if (OwnerDayFacts::ready($cli->db) !== null) {
+            $cli->error('the mark still reads whole after it was emptied');
+            return Cli::PROBLEM;
+        }
+        $cli->log('the daily facts are no longer marked whole, read back (the Dashboard says "being prepared" until a full --owner-facts --apply)');
         return Cli::OK;
+    }
+    if (isset($opts['wait'])) {
+        throw new InvalidArgumentException('--wait is an --unmark option');
     }
     $first = OwnerDayFacts::firstDay($cli->db) ?? $today;
     if (isset($opts['days']) && isset($opts['from'])) {

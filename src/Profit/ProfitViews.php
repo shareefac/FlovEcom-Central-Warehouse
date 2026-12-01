@@ -484,7 +484,7 @@ final class ProfitViews
     /**
      * An order's margin as Profit by order shows it (lowestMargin(); CW-1153 VB11): the parts, in SQL over sale_order $o (its own goods: any;
      * our goods; our profit with its re-sends; our units waiting for a cost). ONE place for the list, the Dashboard's "sold at a loss"
-     * (lossSql(), soldAtLoss()) and its daily facts (CW-1198, Codex 9).
+     * (soldAtLoss() works the same parts out with the re-sends' split) and its daily facts (CW-1198, Codex 9).
      *
      * @return array{any: string, goods: string, profit: string, waiting: string}
      */
@@ -497,35 +497,27 @@ final class ProfitViews
                 . 'AND l.removed_at IS NULL AND l.units > 0 AND l.restocked = 0 AND l.item_owner IS NULL)'];
     }
 
-    /** Whether order $o was sold at a loss as Profit by order shows it (units left, its shown margin below 0), in SQL: 1, else 0 or NULL. */
-    public static function lossSql(string $o): string
-    {
-        ['any' => $any, 'goods' => $goods, 'profit' => $profit, 'waiting' => $waiting] = self::shownParts($o);
-        return "({$o}.units > 0 AND CASE WHEN NOT {$any} THEN {$o}.margin_bp < 0 WHEN {$o}.units_no_cost - {$o}.own_no_cost > 0 OR {$goods} <= 0 OR {$waiting} > 0 THEN 0 "
-            . "ELSE {$profit} < 0 END)";
-    }
-
     /**
-     * lossSql() in PHP, for one sale_order row being written (OrderSnapshots: the daily facts' "sold at a loss"), $oursWaiting: its lines of
-     * ours waiting for a cost (OwnerDayFacts::oursWaiting()).
+     * Whether order $o was sold at a loss as Profit by order SHOWS it (orderRow(): units left, paid, its shown margin below 0): ours when the order
+     * holds any of the selling shop's own goods, its own goods re-sent included (split(): only CW's share of a re-send is deducted), else the
+     * stored margin. ONE rule for the order list, the Dashboard's "sold at a loss" and its daily facts (CW-1198, Codex 9 and its re-check).
      *
-     * @param array<string, mixed> $o
+     * @param array<string, mixed> $o a sale_order row (or the row being written)
+     * @param int $pending its lines of ours waiting for a cost, $ownPending the shop's own (OwnerDayFacts::waiting())
+     * @param array<string, int|string>|null $rs its paid re-sends (OrderSnapshots::resendFigures(); null: none)
      */
-    public static function soldAtLoss(array $o, int $oursWaiting): bool
+    public static function soldAtLoss(array $o, int $pending, int $ownPending, ?array $rs): bool
     {
-        if ((int) $o['units'] <= 0) {
+        if ((int) $o['units'] <= 0 || ($o['paid_at'] ?? null) === null) {
             return false;
         }
-        $ownGoods = (int) ($o['own_sale_ex'] ?? 0) - (int) ($o['own_refund_ex'] ?? 0);
-        $any = (int) ($o['own_units'] ?? 0) !== 0 || $ownGoods !== 0 || (int) ($o['own_cost'] ?? 0) !== 0 || (int) ($o['own_no_cost'] ?? 0) !== 0;
-        if (!$any) {
-            return ($o['margin_bp'] ?? null) !== null && (int) $o['margin_bp'] < 0;
+        $sp = self::split($o, $rs ?? self::NO_RESENDS, $pending, $ownPending);
+        $margin = $o['margin_bp'] ?? null;
+        if ($sp['any_own']) {
+            $ours = $sp['ours'];
+            $margin = $ours['unknown'] || $ours['resend_unknown'] ? null : ProfitMath::marginBp($ours['goods'] - $ours['cost'] - $ours['resend_cost'], $ours['goods']);
         }
-        $goods = (int) $o['sale_ex'] - $ownGoods;
-        if ((int) $o['units_no_cost'] - (int) ($o['own_no_cost'] ?? 0) > 0 || $goods <= 0 || $oursWaiting > 0) {
-            return false;
-        }
-        return $goods - ((int) $o['cost'] - (int) ($o['own_cost'] ?? 0)) - (int) $o['resend_cost'] < 0;
+        return $margin !== null && (int) $margin < 0;
     }
 
     /**

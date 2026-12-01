@@ -17,7 +17,9 @@ declare(strict_types=1);
  *       the account with the job ALONE and its shop shown first (Staff\StaffAdmin::enrol, a server caller, while the switch is on). NO password
  *       anybody knows and NO secret is printed: the sign-up sheet this makes is thrown away; a People manager makes the sheet to hand over on
  *       Settings > Users > the person > "New sign-up sheet". Refused while ANOTHER account holds the job (checked in the grant's transaction);
- *       run again for the same address, it writes nothing ("already"). A dry run unless --apply.
+ *       run again for the same address, it writes nothing ("already") only while that account is switched on with the job alone and the shop
+ *       shown first (else refused). --re-enrol: the address's existing account, the VERIFIED prior holder (its grant revoked, no job now, e.g.
+ *       after an undo), gets the job again keeping its own password and code ("re-enrolled"). A dry run unless --apply.
  *   php bin/owner_view.php --end-all --reason=<why> [--apply]
  *       the undo's step: every holder ended through Staff\StaffAdmin::endLimitedJob (the grant re-read under the account's row lock and revoked,
  *       the account switched off, every session ended, audited staff.owner_view_end, one transaction each). A dry run unless --apply.
@@ -35,8 +37,8 @@ use CW\Staff\StaffRoles;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email:', 'name:', 'shop:', 'staff:', 'reason:', 'apply'],
-    'usage: php bin/owner_view.php --status | --after-status --email=<address> [--staff=<id>,<id>] | --add --email=<address> --name=<name> [--shop=<code>] [--apply] '
+exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email:', 'name:', 'shop:', 'staff:', 'reason:', 'apply', 're-enrol'],
+    'usage: php bin/owner_view.php --status | --after-status --email=<address> [--staff=<id>,<id>] | --add --email=<address> --name=<name> [--shop=<code>] [--re-enrol] [--apply] '
     . '| --end-all --reason=<why> [--apply]',
     static function (Cli $cli, array $opts): int {
         $step = '';
@@ -46,7 +48,8 @@ exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email
         $apply = array_key_exists('apply', $opts);
         $limited = Permissions::LIMITED;
         $in = implode(', ', array_fill(0, count($limited), '?'));
-        $holders = static fn (): array => $cli->db->all('SELECT u.id, u.email, u.is_active, (SELECT GROUP_CONCAT(r2.role ORDER BY r2.role) FROM staff_role r2 '
+        $holders = static fn (): array => $cli->db->all('SELECT u.id, u.email, u.is_active, (SELECT c.code FROM channel c WHERE c.id = u.default_channel_id) AS shop, '
+            . '(SELECT GROUP_CONCAT(r2.role ORDER BY r2.role) FROM staff_role r2 '
             . 'WHERE r2.staff_user_id = u.id AND r2.revoked_at IS NULL) AS roles FROM staff_user u WHERE EXISTS (SELECT 1 FROM staff_role r WHERE r.staff_user_id = u.id '
             . "AND r.revoked_at IS NULL AND r.role IN ({$in})) ORDER BY u.id", $limited);
         try {
@@ -69,7 +72,8 @@ exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email
                 foreach ($list as $h) {
                     $s = $cli->db->one('SELECT COUNT(*) AS n, COALESCE(SUM(code_at IS NULL OR for_limited = 0), 0) AS bad FROM staff_session WHERE staff_user_id = ? AND revoked = 0',
                         [(int) $h['id']]) ?? ['n' => 0, 'bad' => 0];
-                    $say(sprintf('holder %d active=%d roles=%s live_sessions=%d without_proof=%d', (int) $h['id'], (int) $h['is_active'], (string) $h['roles'], (int) $s['n'], (int) $s['bad']));
+                    $say(sprintf('holder %d active=%d roles=%s live_sessions=%d without_proof=%d shop=%s', (int) $h['id'], (int) $h['is_active'], (string) $h['roles'], (int) $s['n'],
+                        (int) $s['bad'], (string) ($h['shop'] ?? '-')));
                     $ok = $ok && (string) $h['roles'] === 'owner_view' && (int) $s['bad'] === 0;
                     // after: the one holder is the intended account and is switched on
                     $ok = $ok && (!$after || ((int) $h['is_active'] === 1 && strtolower((string) $h['email']) === $email));
@@ -109,9 +113,11 @@ exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email
                 }
                 $key = \CW\Config::load()->get('ui_secret_key') ?? throw new InvalidArgumentException('ui_secret_key is not set');
                 // the holder checked in the grant's own transaction, competing grants serialised; a retry for the same account writes nothing (astra 14)
-                $made = (new StaffAdmin($cli->db))->enrolOnlyHolder(Caller::system('owner_view'), $email, $name, SecretBox::fromBase64($key), (int) $shop);
-                $cli->log($made['result'] === 'already'
-                    ? sprintf('already: staff %d holds %s (nothing written)', $made['id'], implode(',', $made['roles']))
+                $made = (new StaffAdmin($cli->db))->enrolOnlyHolder(Caller::system('owner_view'), $email, $name, SecretBox::fromBase64($key), (int) $shop,
+                    array_key_exists('re-enrol', $opts));
+                $cli->log($made['result'] !== 'added'
+                    ? sprintf('%s: staff %d holds %s (%s)', $made['result'], $made['id'], implode(',', $made['roles']),
+                        $made['result'] === 'already' ? 'nothing written' : 'the prior holder: switched on again, the job alone, the same password and code')
                     : sprintf('added: staff %d with %s (the sign-up sheet made here is NOT shown: a People manager makes the one to hand over on '
                         . 'Settings > Users > the person > New sign-up sheet)', $made['id'], implode(',', $made['roles'])));
                 return Cli::OK;

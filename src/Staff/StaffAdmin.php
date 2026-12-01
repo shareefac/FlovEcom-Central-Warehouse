@@ -558,14 +558,18 @@ final class StaffAdmin
      * CW-1198 (the go-live kit's `add`, bin/owner_view.php --add; the final review of f2b4b0c3, astra 14): the business owner's account made by
      * enrol() only while NO other account holds a limited job, checked inside the grant's own transaction with the switch's row locked FOR
      * UPDATE first (OV5's order: the switch, then the people), so two grants in flight wait for each other and the second sees the first. A
-     * retry for the account that already holds the job writes nothing (`already`); another holder: 409 limited_holder_exists (end it first).
+     * retry for the account that already holds the job writes nothing (`already`) ONLY when that account is as the add made it: switched on,
+     * the job its sole job, the shop shown first $defaultShop (else 409 holder_not_as_expected: the re-check of F1); another holder: 409
+     * limited_holder_exists (end it first). An account of that address that exists but holds no job: 409 staff_exists, unless $reEnrol and it
+     * is the VERIFIED prior holder (it held the job once, its grant revoked, no live job now): then it is switched on again with the job alone
+     * and the shop shown first, keeping its own password and 2-step code (`re-enrolled`; audit staff.owner_view_reenrol).
      *
      * @return array{result: string, id: int, roles: list<string>}
      */
-    public function enrolOnlyHolder(Caller $caller, string $email, string $name, SecretBox $box, ?int $defaultShop): array
+    public function enrolOnlyHolder(Caller $caller, string $email, string $name, SecretBox $box, ?int $defaultShop, bool $reEnrol = false): array
     {
         $email = strtolower(trim($email));
-        return $this->db->transaction(function (Db $db) use ($caller, $email, $name, $box, $defaultShop): array {
+        return $this->db->transaction(function (Db $db) use ($caller, $email, $name, $box, $defaultShop, $reEnrol): array {
             $db->value('SELECT setting_key FROM app_setting WHERE setting_key = ? FOR UPDATE', [\CW\Auth\RoleMap::SWITCH]);
             $in = implode(', ', array_fill(0, count(Permissions::LIMITED), '?'));
             $holders = $db->all('SELECT DISTINCT u.id, u.email FROM staff_user u JOIN staff_role r ON r.staff_user_id = u.id AND r.revoked_at IS NULL '
@@ -578,7 +582,37 @@ final class StaffAdmin
             }
             if ($holders !== []) {
                 $id = (int) $holders[0]['id'];
-                return ['result' => 'already', 'id' => $id, 'roles' => StaffRoles::of($db, $id)];
+                $u = $db->one('SELECT is_active, default_channel_id FROM staff_user WHERE id = ? FOR UPDATE', [$id]);
+                $roles = StaffRoles::of($db, $id);
+                if ($u === null || (int) $u['is_active'] !== 1 || $roles !== [Permissions::LIMITED[0]]
+                    || ($u['default_channel_id'] === null ? null : (int) $u['default_channel_id']) !== $defaultShop) {
+                    throw new CwException('holder_not_as_expected', sprintf('staff %d holds the business owner\'s job but is not as the add makes it (switched on, the job alone, '
+                        . 'the shop shown first): look at the account on Settings > Users', $id), 409, ['holder' => $id]);
+                }
+                return ['result' => 'already', 'id' => $id, 'roles' => $roles];
+            }
+            $prior = $db->one('SELECT id FROM staff_user WHERE email = ? OR username = ? FOR UPDATE', [$email, mb_substr($email, 0, 64)]);
+            if ($prior !== null && $reEnrol) {
+                $id = (int) $prior['id'];
+                $held = (int) $db->value('SELECT COUNT(*) FROM staff_role WHERE staff_user_id = ? AND role = ? AND revoked_at IS NOT NULL', [$id, Permissions::LIMITED[0]]) > 0;
+                if (!$held || StaffRoles::of($db, $id) !== []) {
+                    throw new CwException('not_prior_holder', sprintf('staff %d is not the prior holder of the business owner\'s job with no job now: not re-enrolled', $id), 409,
+                        ['staff' => $id]);
+                }
+                self::limitedSwitch($db, [Permissions::LIMITED[0]]);
+                if ($defaultShop !== null && !in_array($defaultShop, self::shopIds($db), true)) {
+                    throw new CwException('bad_shop', 'the shop shown first must be one of the shops', 400, ['field' => 'default_shop']);
+                }
+                $ended = $this->sessions()->revokeAll($id);
+                $db->exec('UPDATE staff_user SET is_active = 1, default_channel_id = ? WHERE id = ?', [$defaultShop, $id]);
+                $db->exec('INSERT INTO staff_role (staff_user_id, role, granted_by) VALUES (?, ?, ?)', [$id, Permissions::LIMITED[0], $caller->staffUserId]);
+                Audit::write($db, $caller, 'staff.owner_view_reenrol', 'staff_user', (string) $id, null, ['roles' => [Permissions::LIMITED[0]], 'default_shop' => $defaultShop,
+                    'sessions_ended' => $ended, 'note' => 'the prior holder given the job again; the password and the 2-step code are the person\'s own, unchanged']);
+                return ['result' => 're-enrolled', 'id' => $id, 'roles' => StaffRoles::of($db, $id)];
+            }
+            if ($prior !== null) {
+                throw new CwException('staff_exists', sprintf('staff %d already has this address: for the prior holder of the job, add --re-enrol (keeps the password)', (int) $prior['id']),
+                    409, ['staff' => (int) $prior['id']]);
             }
             $made = $this->enrol($caller, $email, [Permissions::LIMITED[0]], $box, $name, $defaultShop);
             return ['result' => 'added', 'id' => (int) $made['id'], 'roles' => $made['roles']];

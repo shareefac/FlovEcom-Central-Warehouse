@@ -70,10 +70,11 @@ final class Migration0088Test extends IntegrationTestCase
         $after = self::state($db);
         self::assertSame("enum('" . implode("','", Permissions::ROLES) . "')", $after['enum'], 'the 19 jobs, owner_view last');
         self::assertSame($roleNumber, (int) $db->value('SELECT role + 0 FROM staff_role WHERE staff_user_id = ?', [$staff]), 'a stored grant keeps its number');
-        self::assertSame(['staff_session.code_at:datetime(6):YES', 'staff_session.for_limited:tinyint(1):NO', 'staff_user.default_channel_id:smallint unsigned:YES'],
+        self::assertSame(['staff_session.code_at:datetime(6):YES', 'staff_session.for_limited:tinyint(1):NO', 'staff_session.pick_ms:bigint unsigned:YES',
+            'staff_user.default_channel_id:smallint unsigned:YES'],
             array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => !str_starts_with($c, 'staff_role.role:')
                 && !str_starts_with($c, 'owner_day_'))),
-            'three new columns (and the ENUM\'s type changed)');
+            'four new columns (and the ENUM\'s type changed)');
         // the Dashboard's daily facts (OV17): two new tables and their lock rows' (D1), empty
         self::assertSame(['owner_day_fact', 'owner_day_lock', 'owner_day_way'], array_map('strval', $db->column("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() "
             . "AND table_name LIKE 'owner\\_day\\_%' ORDER BY 1")));
@@ -107,7 +108,7 @@ final class Migration0088Test extends IntegrationTestCase
             $db->pdo()->exec('DEALLOCATE PREPARE cw_r');
             // COPY: dropping and adding INSTANT columns again and again would reach InnoDB's row-version limit (64) on the scratch table
             $db->pdo()->exec('ALTER TABLE staff_user DROP COLUMN default_channel_id, ALGORITHM = COPY');
-            $db->pdo()->exec('ALTER TABLE staff_session DROP COLUMN code_at, DROP COLUMN for_limited, ALGORITHM = COPY');
+            $db->pdo()->exec('ALTER TABLE staff_session DROP COLUMN code_at, DROP COLUMN for_limited, DROP COLUMN pick_ms, ALGORITHM = COPY');
             // the Dashboard's daily facts (OV17): three tables of their own
             $db->pdo()->exec('DROP TABLE IF EXISTS owner_day_way, owner_day_fact, owner_day_lock');
             $db->exec("DELETE FROM config_change WHERE subject_type = 'setting' AND subject_key IN ('staff.owner_view', 'session.owner_idle_minutes', "

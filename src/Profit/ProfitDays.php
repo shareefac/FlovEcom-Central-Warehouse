@@ -163,6 +163,8 @@ final class ProfitDays
     public static function rebuild(Db $db, int $channelId, string $day): array
     {
         return $db->transaction(static function (Db $db) use ($channelId, $day): array {
+            // CW-1198 (D1, E4: ONE lock order for every writer): the daily facts' lock of the day first, then its guard
+            OwnerDayFacts::lock($db, $channelId, [$day]);
             self::guard($db, $channelId, [$day]);
             ['day' => $f, 'items' => $items, 'any' => $any] = self::compute($db, $channelId, $day);
             $db->exec('DELETE FROM profit_item_day WHERE day = ? AND channel_id = ?', [$day, $channelId]);
@@ -180,8 +182,7 @@ final class ProfitDays
                     . implode(', ', array_fill(0, count(self::DAY_FIELDS), '?')) . ')', [$channelId, $day, ...array_values($f)]);
             }
             // CW-1198 (0088, docs/decisions.md OV17): the Dashboard's daily facts of the store's day, worked out again in the same transaction, under
-            // their own lock (D1; after the day's guard, as every writer)
-            OwnerDayFacts::lock($db, $channelId, [$day]);
+            // their own lock (taken first above)
             OwnerDayFacts::rebuild($db, $channelId, $day);
             return $f;
         });

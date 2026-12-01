@@ -42,10 +42,11 @@ final class OwnerDayFacts
      *
      * @param array<string, mixed>|null $order a sale_order row (or the row being written)
      * @param list<array<string, mixed>> $parcels its sale_parcel rows (parcel_ref, label_at, is_partial, removed_at)
-     * @param int $oursWaiting its lines of ours waiting for a cost (oursWaiting(): "sold at a loss" as Profit by order shows it, Codex 9)
+     * @param bool|null $atLoss whether it was sold at a loss as Profit by order shows it (atLoss(): its waiting lines and its re-sends' split;
+     *        null: from the row alone, no line waiting and no re-send)
      * @return array{days: array<string, array<string, int>>, ways: array<string, int>} ways keyed "day|gateway"
      */
-    public static function ofOrder(?array $order, array $parcels, int $oursWaiting = 0): array
+    public static function ofOrder(?array $order, array $parcels, ?bool $atLoss = null): array
     {
         $out = ['days' => [], 'ways' => []];
         if ($order === null || ($order['parent_ref'] ?? null) !== null) {
@@ -67,8 +68,8 @@ final class OwnerDayFacts
             $f['resends'] = (int) $order['resends'];
             $f['resent_orders'] = (int) $order['resends'] > 0 ? 1 : 0;
             $f['resend_cost'] = (int) $order['resend_cost'];
-            // sold at a loss as Profit by order shows it (ours: the selling shop's own goods apart; CW-1198, Codex 9)
-            $f['at_loss'] = ProfitViews::soldAtLoss($order, $oursWaiting) ? 1 : 0;
+            // sold at a loss as Profit by order shows it (ours: the selling shop's own goods apart, CW's share of a re-send; Codex 9)
+            $f['at_loss'] = ($atLoss ?? ProfitViews::soldAtLoss($order, 0, 0, null)) ? 1 : 0;
             $f['with_discount'] = (int) $order['discount_inc'] > 0 ? 1 : 0;
             $f['part_orders'] = array_filter($live, static fn (array $p): bool => (int) $p['is_partial'] === 1) !== [] ? 1 : 0;
             $f['multi_orders'] = count($live) >= 2 ? 1 : 0;
@@ -143,19 +144,46 @@ final class OwnerDayFacts
         $paid = $db->value('SELECT MIN(day) FROM sale_order WHERE paid_at IS NOT NULL AND parent_ref IS NULL');
         $label = $db->value('SELECT MIN(p.label_at) FROM sale_parcel p JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref '
             . 'AND o.parent_ref IS NULL WHERE p.removed_at IS NULL AND p.label_at IS NOT NULL');
-        $days = array_values(array_filter([$paid === null ? null : (string) $paid, $label === null ? null : ReportRefresh::ukDay((string) $label)]));
+        // and any day the facts already hold (a snapshot before the backfill can leave a figure on a day no order counts on now: the re-check)
+        $kept = $db->value('SELECT LEAST(COALESCE((SELECT MIN(day) FROM owner_day_fact), \'9999-12-31\'), COALESCE((SELECT MIN(day) FROM owner_day_way), \'9999-12-31\'))');
+        $days = array_values(array_filter([$paid === null ? null : (string) $paid, $label === null ? null : ReportRefresh::ukDay((string) $label),
+            $kept === null || (string) $kept === '9999-12-31' ? null : (string) $kept]));
         return $days === [] ? null : min($days);
     }
 
-    /** @param iterable<array<string, mixed>> $lines @return int the lines of ours waiting for a cost (as ProfitViews' shown margin counts them) */
-    public static function oursWaiting(iterable $lines): int
+    /**
+     * @param iterable<array<string, mixed>> $lines an order's sale_line rows
+     * @return array{0: int, 1: int} its lines waiting for a cost: ours, and the selling shop's own (as Profit by order's split counts them)
+     */
+    public static function waiting(iterable $lines): array
     {
-        $n = 0;
+        $n = [0, 0];
         foreach ($lines as $l) {
-            $n += ($l['cost_source'] ?? null) === null && ($l['removed_at'] ?? null) === null && (int) ($l['units'] ?? 0) > 0 && (int) ($l['restocked'] ?? 0) === 0
-                && ($l['item_owner'] ?? null) === null ? 1 : 0;
+            if (($l['cost_source'] ?? null) === null && ($l['removed_at'] ?? null) === null && (int) ($l['units'] ?? 0) > 0 && (int) ($l['restocked'] ?? 0) === 0) {
+                $n[($l['item_owner'] ?? null) === null ? 0 : 1]++;
+            }
         }
         return $n;
+    }
+
+    /**
+     * Whether $order was sold at a loss as Profit by order SHOWS it (ProfitViews::soldAtLoss): its lines' waiting counts and, for a first order with
+     * re-sends, its re-sends' split ($rs: OrderSnapshots::resendFigures(), read here when not given).
+     *
+     * @param array<string, mixed>|null $order
+     * @param iterable<array<string, mixed>> $lines
+     * @param array<string, int|string>|null $rs
+     */
+    public static function atLoss(Db $db, int $channelId, ?array $order, iterable $lines, ?array $rs = null): ?bool
+    {
+        if ($order === null || ($order['parent_ref'] ?? null) !== null) {
+            return null;
+        }
+        if ($rs === null && (int) ($order['resends'] ?? 0) > 0) {
+            $rs = OrderSnapshots::resendFigures($db, $channelId, (string) $order['order_ref']);
+        }
+        [$ours, $own] = self::waiting($lines);
+        return ProfitViews::soldAtLoss($order, $ours, $own, $rs);
     }
 
     /** @param list<array<string, mixed>> $parcels @return list<string> the UK days the parcels were labelled on (the day guards of OrderSnapshots) */
@@ -232,11 +260,19 @@ final class OwnerDayFacts
             . 'COALESCE(SUM(line_refund_inc + order_refund_inc + delivery_refund_inc > 0), 0) AS refunded, COALESCE(SUM(line_refund_inc + order_refund_inc), 0) AS goods_refund_inc, '
             . 'COALESCE(SUM(delivery_refund_inc), 0) AS delivery_refund_inc, COALESCE(SUM(discount_inc), 0) AS discount_inc, COALESCE(SUM(goods_inc), 0) AS goods_inc, '
             . 'COALESCE(SUM(resends), 0) AS resends, COALESCE(SUM(resends > 0), 0) AS resent_orders, COALESCE(SUM(resend_cost), 0) AS resend_cost, '
-            . 'COALESCE(SUM(' . ProfitViews::lossSql('o') . '), 0) AS at_loss, COALESCE(SUM(discount_inc > 0), 0) AS with_discount '
+            . 'COALESCE(SUM(discount_inc > 0), 0) AS with_discount '
             . 'FROM sale_order o WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL', [$day, $channelId]) ?? [];
         $f = array_fill_keys(self::FIELDS, 0);
         foreach ($r as $k => $v) {
             $f[$k] = (int) $v;
+        }
+        // sold at a loss: Profit by order's own rule, order by order (its lines waiting, ours and the shop's own; a first order's re-sends split)
+        $wait = static fn (string $owner): string => '(SELECT COUNT(*) FROM sale_line l WHERE l.channel_id = o.channel_id AND l.order_ref = o.order_ref AND l.cost_source IS NULL '
+            . "AND l.removed_at IS NULL AND l.units > 0 AND l.restocked = 0 AND l.item_owner IS {$owner})";
+        foreach ($db->all('SELECT o.*, ' . $wait('NULL') . ' AS w_ours, ' . $wait('NOT NULL') . ' AS w_own FROM sale_order o '
+            . 'WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.units > 0', [$day, $channelId]) as $o) {
+            $rs = (int) $o['resends'] > 0 ? OrderSnapshots::resendFigures($db, $channelId, (string) $o['order_ref']) : null;
+            $f['at_loss'] += ProfitViews::soldAtLoss($o, (int) $o['w_ours'], (int) $o['w_own'], $rs) ? 1 : 0;
         }
         $pm = $db->one('SELECT COALESCE(SUM(n >= 2), 0) AS multi, COALESCE(SUM(part = 1), 0) AS part FROM (SELECT COUNT(*) AS n, MAX(p.is_partial) AS part '
             . 'FROM sale_order o JOIN sale_parcel p ON p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL '
