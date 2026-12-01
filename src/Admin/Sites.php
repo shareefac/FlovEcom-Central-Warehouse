@@ -99,7 +99,10 @@ final class Sites
      * details of the page only (the screens never tell staff to run a command: writing rule 12; the owner's 8 Oct instruction for
      * this page). Pure.
      *
-     * @param array{code: string, mode: string, writer: bool, relay?: list<string>} $site
+     * CW-1145 F4 (the final review's Low): an orders_only shop (`kind`) is offered no next mode (it never goes live: off and shadow only, set
+     * by the go-live kit), no stock writer and no ERPNext relay (both refused for the kind, HY7).
+     *
+     * @param array{code: string, mode: string, writer: bool, relay?: list<string>, kind?: string} $site
      * @return list<array{what: string, command: string}>
      */
     public static function commands(array $site): array
@@ -111,7 +114,7 @@ final class Sites
             'shadow' => 'live',
             default => 'shadow',
         };
-        return [
+        $all = [
             ['what' => 'mode', 'command' => "{$base} --mode={$next} --actor=\"<your name>\"   # dry run; add --apply to change it"],
             ['what' => 'writer', 'command' => "{$base} --writer=" . ($site['writer'] ? 'off' : 'on') . ' --actor="<your name>" --apply'],
             ['what' => 'ips', 'command' => "{$base} --ips=<address>[,<address>/24] --apply"],
@@ -121,5 +124,9 @@ final class Sites
             ['what' => 'relay', 'command' => "{$base} --relay=" . (($site['relay'] ?? []) === [] ? 'on' : 'off') . ' --actor="<your name>"   # dry run; add --apply to change it'],
             ['what' => 'health', 'command' => 'php bin/health_alert.php'],
         ];
+        if (($site['kind'] ?? null) === \CW\ChannelKind::ORDERS_ONLY) {
+            $all = array_values(array_filter($all, static fn (array $c): bool => !in_array($c['what'], ['mode', 'writer', 'relay'], true)));
+        }
+        return $all;
     }
 }

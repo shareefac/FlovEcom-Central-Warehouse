@@ -23388,3 +23388,12 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
   --expect-pause=none|<migrations>` checks the pause again under its own lock before anything is built, paused or migrated (another
   release's pause, other migrations, a pause where none was expected or none where one was: refused, nothing changed). A push between the
   kit's read and that command can still replace the release copy (push_code.sh is unchanged); the resume is refused then: fail safe.
+- F4 (the final line-by-line review): the Websites page offers an orders_only shop no next mode, stock writer or relay command
+  (Admin\Sites::commands; the kit sets its mode). The finance gate compares two CODES at one moment instead of a frozen baseline (#4):
+  the base release (no runner of its own) through tools/finance_fingerprint.php `--release=<base release folder> --code=<the tip's
+  FinanceFingerprint.php>` and the tip's `bin/hayati_check.php --finance`, same window and pins, print the same bytes on the same data
+  (HayatiCheckTest, with the real 04953cc7 as CW_BASE_RELEASE: after 0089 and the channel; a closed day moved moves both; a PayPal list naming
+  the orders_only shop makes them differ). No MySQL snapshot spans two processes and one process cannot load both codes, so the kit runs
+  base, tip, base: base1 = base2 proves nothing moved in between; all three equal = pass. It proves the tip reads finance as the base does;
+  that our own steps change no finance row rests on HY19 (0089 is structure only), HY11 (create's tests), OO6 and the frozen baseline kept
+  as evidence.
