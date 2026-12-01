@@ -23077,3 +23077,12 @@ per snapshot and context (a refresh straddling midnight). The cache: only the co
 (fill, the refresh) make ONE attempt (a refused write never costs a page two evaluations); the drill-down shows its figures when the notes' table is
 missing (the comparison unavailable) and health says so. Guarded bill writes move the revision at the END of their transaction (after the days and
 the verify). The static guard checks each write's own transaction, Parcel2Go's parcels included, with the lag-allowed API paths listed (LAG).
+
+**DE18 addendum, R10 (the Codex astra re-check of e9ab77bd, 1 Dec 2026).** A Parcel2Go price covers a parcel by its tracking number only within
+Parcel2Go's own matching window from that price's day (3 days before to 14 after: a number used again months later covers no new parcel); the
+re-opened list reads an undone Parcel2Go price back over the oldest age limit that applies (the unread account's 120 days) less that window, and a
+re-opened parcel ends by ITS age limit (an unread shop's: the unread account's); a re-opened parcel's own DPD charge and Parcel2Go share are read by
+its key too (a tracking number corrected after the match); the ended list leaves out a parcel covered by a shop's Parcel2Go price. The nightly
+note's real figures on the orders are read from the orders paid on its days (profit_day's rule, whatever the lines' own dates). The cache is
+published in ONE statement on the connection that took the lock, each row's id NULL unless that connection holds the lock as it is written (no
+reconnection between a check and the write). The static guard scans each explicit transaction (beginTransaction .. commit) as its own scope.

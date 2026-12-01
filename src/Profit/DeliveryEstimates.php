@@ -500,7 +500,9 @@ final class DeliveryEstimates
 
         // 3. the parcels whose bill was replaced or undone and that are on no live bill (rule 8), whatever their label day inside the age cap,
         // and their own rows (few, by key)
-        $reopened = self::reopened($db, $ageCap);
+        // (a Parcel2Go price is read back over the OLDEST age limit that applies, the unread account's when one is set, less Parcel2Go's own window:
+        // its price day may be up to 14 days before its parcel's label day; the re-check of e9ab77bd, astra H3)
+        $reopened = self::reopened($db, $ageCap, $unread === [] ? $ageCap : min($ageCap, self::addDays($today, -(int) $set['delivery.est_unread_max_days'])));
         $minStart = $scope === [] ? null : min($scope);
         $rmStart = self::minOf($scope, 'royal_mail');
         $candFrom = $minStart;
@@ -618,6 +620,26 @@ final class DeliveryEstimates
             }
             $reOrders[(int) $r[0] . '|' . $r[1]] = [(int) $r[0], (string) $r[1]];
         }
+        // ... and a DPD base charge still pinned to the parcel itself, read by its key: its tracking number may have been corrected after DPD
+        // matched it (the re-check of e9ab77bd, astra High: an estimate beside a surviving DPD charge)
+        foreach (array_chunk(array_keys($reRows), 200) as $chunk) {
+            $cond = [];
+            $params = [];
+            foreach ($chunk as $k) {
+                $r = $reRows[$k];
+                $cond[] = '(l.channel_id = ? AND l.order_ref = ? AND l.parcel_ref = ?)';
+                array_push($params, (int) $r[0], (string) $r[1], (string) $r[2]);
+            }
+            foreach (self::rows($db, $dpdSel . "l.match_state = 'matched' AND (" . implode(' OR ', $cond) . ')', $params) as $r) {
+                $dpdTake($r);
+            }
+            // (a Parcel2Go price share booked to the parcel the same way: its own base charge, whatever tracking number Parcel2Go has)
+            foreach (self::rows($db, "SELECT a.channel_id, a.order_ref, a.parcel_ref FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' "
+                . "AND i.carrier = 'parcel2go' JOIN p2g_charge c ON c.invoice_id = a.invoice_id AND c.row_no = a.row_no AND c.kind = 'price' WHERE a.dest = 'order' AND a.ended_at IS NULL AND ("
+                . str_replace('l.', 'a.', implode(' OR ', $cond)) . ')', $params) as $r) {
+                $p2gOn[(int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2])] = true;
+            }
+        }
         if ($reTrack !== []) {
             foreach (array_chunk(array_map('strval', array_keys($reTrack)), 300) as $chunk) {
                 foreach (self::rows($db, $dpdSel . 'l.consignment IN (' . self::marks($chunk) . ')', $chunk) as $r) {
@@ -711,7 +733,7 @@ final class DeliveryEstimates
                 }
                 return;
             }
-            $facts = ['real' => false, 'p2g' => $T !== '' && isset($p2gCovered[$T]) && self::p2gElsewhere($p2gCovered[$T], $k), 'dpd_other' => false, 'label' => null,
+            $facts = ['real' => false, 'p2g' => $T !== '' && isset($p2gCovered[$T]) && self::p2gElsewhere($p2gCovered[$T], $k, $L), 'dpd_other' => false, 'label' => null,
                 'reopened' => $re];
             if ($c === 'dpd' && $T !== '') {
                 foreach ($dpdOther[$T] ?? [] as $date) {
@@ -954,8 +976,9 @@ final class DeliveryEstimates
             }
             $held = $p['status'] === 'estimated_held';
             if (!$held && $p['status'] === null && isset($reopened[$k])) {
-                // never ended by the bills; the age cap still ends it (the Codex review of d10a2030, H3)
-                if ($p['label_day'] < $ageCap) {
+                // never ended by the bills; ITS age cap still ends it (the Codex review of d10a2030, H3): an unread shop's parcel by the unread
+                // account's (the re-check of e9ab77bd, astra High: a 46-day-old Vape Big parcel lost both its charge and its estimate)
+                if ($p['label_day'] < ($p['unread'] ? self::addDays($today, -(int) $set['delivery.est_unread_max_days']) : $ageCap)) {
                     $p['status'] = 'ended';
                     $p['reason'] = 'age_cap';
                     $parcels[$k] = $p;
@@ -1634,7 +1657,8 @@ final class DeliveryEstimates
      *
      * @param ?string $from the live allocations from this day; null: those of the labels of $tracking
      * @param list<string> $tracking
-     * @return array{on: array<string, true>, covered: array<string, list<?string>>}
+     * @return array{on: array<string, true>, covered: array<string, list<array{0: ?string, 1: string}>>} covered: each share's key (null: a shop's) and
+     *         its price's day (the line's paid day: what Parcel2Go matched the tracking number from)
      */
     private static function p2gShares(Db $db, ?string $from, array $tracking): array
     {
@@ -1642,7 +1666,7 @@ final class DeliveryEstimates
         // (column 11: an order destination whose order is paid: only then is its share money the profit counts; an unpaid order's counts nothing
         // yet, so it never covers another parcel: the final review of 7bbd8bd1, astra High 4)
         $sel = 'SELECT a.invoice_id, a.row_no, a.id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.pence, c.account_id, c.order_line_id, r.net_pence, '
-            . "(a.dest <> 'order' OR EXISTS (SELECT 1 FROM sale_order so WHERE so.channel_id = a.channel_id AND so.order_ref = a.order_ref AND so.day IS NOT NULL)) AS counts "
+            . "(a.dest <> 'order' OR EXISTS (SELECT 1 FROM sale_order so WHERE so.channel_id = a.channel_id AND so.order_ref = a.order_ref AND so.day IS NOT NULL)) AS counts, a.day "
             . 'FROM carrier_allocation a '
             . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'parcel2go' "
             . "JOIN p2g_charge c ON c.invoice_id = a.invoice_id AND c.row_no = a.row_no AND c.kind = 'price' JOIN carrier_bill_row r ON r.invoice_id = a.invoice_id AND r.row_no = a.row_no "
@@ -1710,7 +1734,7 @@ final class DeliveryEstimates
                 // f84bc386, H1); the replan of Parcel2Go places it again
                 $t = $fits ? ($ps[$nz[$j]] ?? null) : ($key !== null ? ($pinned[$line][$key] ?? null) : null);
                 if ($t !== null) {
-                    $out['covered'][$t][] = $key;
+                    $out['covered'][$t][] = [$key, (string) $a[12]];
                 }
             }
         }
@@ -1766,7 +1790,7 @@ final class DeliveryEstimates
         $p2g = $tracking === [] ? ['on' => [], 'covered' => []] : self::p2gShares($db, null, $tracking);
         $out = [];
         foreach ($found as $k => $f) {
-            if (isset($p2g['on'][$k]) || ($f['tracking'] !== '' && self::p2gElsewhere($p2g['covered'][$f['tracking']] ?? [], $k))) {
+            if (isset($p2g['on'][$k]) || ($f['tracking'] !== '' && self::p2gElsewhere($p2g['covered'][$f['tracking']] ?? [], $k, $f['L']))) {
                 continue;
             }
             $l = $f['label'];
@@ -1864,11 +1888,12 @@ final class DeliveryEstimates
      *
      * @return array<string, array{order_ref: string, parcel_ref: string}>
      */
-    private static function reopened(Db $db, string $ageCap): array
+    private static function reopened(Db $db, string $ageCap, string $p2gCap): array
     {
         $ended = [];
-        foreach ($db->all("SELECT id, carrier FROM carrier_invoice WHERE status IN ('superseded', 'undone') AND carrier IN ('dpd', 'royal_mail', 'parcel2go') AND period_to >= ? "
-            . 'AND ended_actor <> ?', [self::addDays($ageCap, -DeliveryBills::WINDOW_AFTER), RoyalMailBills::NOT_STORED]) as $r) {
+        foreach ($db->all("SELECT id, carrier FROM carrier_invoice WHERE status IN ('superseded', 'undone') AND ((carrier IN ('dpd', 'royal_mail') AND period_to >= ?) "
+            . "OR (carrier = 'parcel2go' AND period_to >= ?)) AND ended_actor <> ?", [self::addDays($ageCap, -DeliveryBills::WINDOW_AFTER),
+                self::addDays($p2gCap, -Parcel2Go::WINDOW_AFTER), RoyalMailBills::NOT_STORED]) as $r) {
             $ended[(string) $r['carrier']][] = (int) $r['id'];
         }
         $out = [];
@@ -2050,6 +2075,17 @@ final class DeliveryEstimates
                     $found[] = $r; // else classified by the evaluation (a re-opened parcel, a parcel of the reconciliation): its own status stands
                 }
             }
+            // a parcel whose tracking number holds a live Parcel2Go price booked to the shop (or to another paid order) within Parcel2Go's window: it is
+            // billed by Parcel2Go, as the evaluation's covered_p2g, never "ended" (the re-check of e9ab77bd, astra Low 1)
+            $tracking = array_values(array_unique(array_filter(array_map(static fn (array $r): string => strtoupper((string) ($r[3] ?? '')), $found), static fn (string $t): bool => $t !== '')));
+            if ($tracking !== []) {
+                $p2g = self::p2gShares($db, null, $tracking);
+                $found = array_values(array_filter($found, static function (array $r) use ($p2g): bool {
+                    $key = (int) $r[0] . '|' . strtolower((string) $r[1]) . '|' . strtolower((string) $r[2]);
+                    $t = strtoupper((string) ($r[3] ?? ''));
+                    return !isset($p2g['on'][$key]) && ($t === '' || !self::p2gElsewhere($p2g['covered'][$t] ?? [], $key, self::ukDayFast((string) $r[4])));
+                }));
+            }
             // their reasons' facts read at once (a label in a report; a charged DPD line on no order), as each was asked one by one
             $known = [];
             $tracking = array_values(array_unique(array_filter(array_map(static fn (array $r): string => (string) ($r[3] ?? ''), $found), static fn (string $t): bool => $t !== '')));
@@ -2175,18 +2211,21 @@ final class DeliveryEstimates
             $out[$k] ??= ['on_orders' => 0, 'other' => 0];
             $out[$k][$f] += (int) $r[2];
         };
-        foreach (self::rows($db, "SELECT o.channel_id, o.day, SUM(l.cost) FROM carrier_invoice_line l JOIN carrier_invoice i ON i.id = l.invoice_id AND i.status = 'live' "
-            . "AND i.carrier = 'dpd' JOIN sale_order o ON o.channel_id = l.channel_id AND o.order_ref = l.order_ref WHERE l.match_state IN ('matched', 'collection') "
-            . 'AND l.line_date >= ? AND o.day >= ? GROUP BY o.channel_id, o.day', [self::addDays($from, -DeliveryBills::WINDOW_AFTER), $from]) as $r) {
+        // on the orders: read FROM the orders paid on the days (by their day's index), whatever their lines' or rows' own dates (a DPD collection dated
+        // the Thursday before the first Monday, on an order paid that Monday, counts on that Monday: profit_day's own rule, DeliveryBills::dayFigures;
+        // the re-check of e9ab77bd, astra Medium 13)
+        foreach (self::rows($db, "SELECT o.channel_id, o.day, SUM(l.cost) FROM sale_order o FORCE INDEX (ix_sale_order_day) JOIN carrier_invoice_line l ON l.channel_id = o.channel_id "
+            . "AND l.order_ref = o.order_ref AND l.match_state IN ('matched', 'collection') JOIN carrier_invoice i ON i.id = l.invoice_id AND i.status = 'live' AND i.carrier = 'dpd' "
+            . 'WHERE o.day >= ? GROUP BY o.channel_id, o.day', [$from]) as $r) {
             $add($r, 'dpd', 'on_orders');
         }
         foreach (self::rows($db, "SELECT i.channel_id, l.line_date, SUM(l.cost) FROM carrier_invoice_line l JOIN carrier_invoice i ON i.id = l.invoice_id AND i.status = 'live' "
             . "AND i.carrier = 'dpd' WHERE l.match_state IN ('not_matched', 'ambiguous') AND l.line_date >= ? GROUP BY i.channel_id, l.line_date", [$from]) as $r) {
             $add($r, 'dpd', 'other');
         }
-        foreach (self::rows($db, "SELECT o.channel_id, o.day, SUM(a.pence) FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' "
-            . "AND i.carrier = 'royal_mail' JOIN sale_order o ON o.channel_id = a.channel_id AND o.order_ref = a.order_ref WHERE a.dest = 'order' AND a.day >= ? "
-            . 'AND a.ended_at IS NULL AND o.day >= ? GROUP BY o.channel_id, o.day', [$from, $from]) as $r) {
+        foreach (self::rows($db, "SELECT o.channel_id, o.day, SUM(a.pence) FROM sale_order o FORCE INDEX (ix_sale_order_day) JOIN carrier_allocation a ON a.channel_id = o.channel_id "
+            . "AND a.order_ref = o.order_ref AND a.dest = 'order' AND a.ended_at IS NULL JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' AND i.carrier = 'royal_mail' "
+            . 'WHERE o.day >= ? GROUP BY o.channel_id, o.day', [$from]) as $r) {
             $add($r, 'royal_mail', 'on_orders');
         }
         foreach (self::rows($db, "SELECT a.channel_id, a.day, SUM(a.pence) FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' "
@@ -2365,11 +2404,18 @@ final class DeliveryEstimates
         return false;
     }
 
-    /** Whether a Parcel2Go price for this tracking number is booked somewhere else than this parcel. @param list<?string> $targets */
-    private static function p2gElsewhere(array $targets, string $key): bool
+    /**
+     * Whether a Parcel2Go price for this tracking number is booked somewhere else than this parcel (labelled on $labelDay), within Parcel2Go's own
+     * matching window from that price's day (Parcel2Go::WINDOW_BEFORE / WINDOW_AFTER): a tracking number used again months later covers no new
+     * parcel (the re-check of e9ab77bd, astra High: Vape Big's 120-day read).
+     *
+     * @param list<array{0: ?string, 1: string}> $targets
+     */
+    private static function p2gElsewhere(array $targets, string $key, string $labelDay): bool
     {
-        foreach ($targets as $t) {
-            if ($t !== $key) {
+        foreach ($targets as [$t, $day]) {
+            $gap = DeliveryBills::daysBetween($day, $labelDay);
+            if ($t !== $key && $gap >= -Parcel2Go::WINDOW_BEFORE && $gap <= Parcel2Go::WINDOW_AFTER) {
                 return true;
             }
         }

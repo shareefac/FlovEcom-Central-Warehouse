@@ -138,8 +138,10 @@ final class DeliveryEstimateRevisionGuardTest extends TestCase
     }
 
     /**
-     * One file's tokens read: each string with its line, its named function, its innermost scope (a closure or the function) and whether it is in
-     * a region handed to inOne / ifChanged; which scopes call bump themselves; the calls of the class's own methods.
+     * One file's tokens read: each string with its line, its named function, its innermost scope (a closure, an explicit transaction
+     * ->beginTransaction() .. ->commit() / ->rollBack() inside it, or the function) and whether it is in a region handed to inOne / ifChanged;
+     * which scopes call bump themselves; the calls of the class's own methods. Each transaction is its own scope (the re-check of e9ab77bd, astra
+     * Medium 16: a bump in a function's first transaction never covers a write in its second).
      *
      * @return array{strings: list<array{0: string, 1: int, 2: string, 3: int, 4: bool}>, bumps: array<int, bool>, calls: list<array{0: string, 1: int, 2: string, 3: int, 4: bool}>}
      */
@@ -147,7 +149,7 @@ final class DeliveryEstimateRevisionGuardTest extends TestCase
     {
         $tokens = token_get_all($php);
         $n = count($tokens);
-        $stack = []; // each: [scope id, depth its body opened at, named function]
+        $stack = []; // each: [scope id, depth its body opened at, named function]; an explicit transaction: [scope id, -1, named function, depth it began at]
         $depth = 0;
         $paren = 0;
         $regions = []; // paren depths of open inOne / ifChanged calls
@@ -202,6 +204,9 @@ final class DeliveryEstimateRevisionGuardTest extends TestCase
                 continue;
             }
             if ($t === '}') {
+                while ($stack !== [] && count(end($stack)) === 4 && end($stack)[3] >= $depth) {
+                    array_pop($stack); // an explicit transaction still open where its block ends
+                }
                 if ($stack !== [] && end($stack)[1] === $depth) {
                     array_pop($stack);
                 }
@@ -211,6 +216,18 @@ final class DeliveryEstimateRevisionGuardTest extends TestCase
             if (is_array($t) && in_array($t[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], true)) {
                 $out['strings'][] = [$t[1], $t[2], $fn, $scope, $inRegion];
                 continue;
+            }
+            // an explicit transaction: ->beginTransaction( opens its own scope, ->commit( / ->rollBack( closes it
+            $prev = $tokens[$i - 1] ?? null;
+            if (is_array($t) && $t[0] === T_STRING && ($tokens[$i + 1] ?? null) === '(' && is_array($prev) && in_array($prev[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)) {
+                if (strcasecmp($t[1], 'beginTransaction') === 0) {
+                    $stack[] = [$nextId++, -1, $fn, $depth];
+                    continue;
+                }
+                if ((strcasecmp($t[1], 'commit') === 0 || strcasecmp($t[1], 'rollBack') === 0) && $stack !== [] && count(end($stack)) === 4) {
+                    array_pop($stack);
+                    continue;
+                }
             }
             if (is_array($t) && in_array($t[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
                 $name = ltrim($t[1], '\\');
@@ -284,6 +301,19 @@ final class DeliveryEstimateRevisionGuardTest extends TestCase
             . '$db->exec(\'UPDATE p2g_parcel SET tracking_no = ? WHERE account_id = 1\', ["X"]); }); } }';
         $w = self::writers(['src/Fixture/Staff.php' => $staff]);
         self::assertSame([false], array_column($w, 'covered'), 'a new p2g_parcel tracking writer is refused');
+        // NEGATIVE 3 (the re-check of e9ab77bd, astra Medium 16): two explicit transactions in one function, the bump in the first only
+        $twoBegin = '<?php final class W { public function a(Db $db): void { $db->pdo()->beginTransaction(); '
+            . '$db->exec("UPDATE carrier_invoice SET status = \'live\' WHERE id = 1"); DeliveryEstimateRevision::bump($db, "x"); $db->pdo()->commit(); '
+            . '$db->pdo()->beginTransaction(); $db->exec(\'UPDATE carrier_allocation SET ended_at = NOW() WHERE invoice_id = 1\'); $db->pdo()->commit(); } }';
+        $w = self::writers(['src/Fixture/TwoBegin.php' => $twoBegin]);
+        self::assertSame(['carrier_invoice' => true, 'carrier_allocation' => false], array_column($w, 'covered', 'table'),
+            'the second transaction\'s write is refused (the first one\'s bump does not cover it)');
+        // ... and the same with two Db::transaction() closures (each closure its own scope already)
+        $twoClosures = '<?php final class V { public function a(Db $db): void { $db->transaction(static function (Db $db): void { '
+            . '$db->exec("UPDATE carrier_invoice SET status = \'live\' WHERE id = 1"); DeliveryEstimateRevision::bump($db, "x"); }); '
+            . '$db->transaction(static function (Db $db): void { $db->exec(\'UPDATE carrier_allocation SET ended_at = NOW() WHERE invoice_id = 1\'); }); } }';
+        $w = self::writers(['src/Fixture/TwoClosures.php' => $twoClosures]);
+        self::assertSame(['carrier_invoice' => true, 'carrier_allocation' => false], array_column($w, 'covered', 'table'), 'the second closure\'s write is refused');
         // a helper called outside a bumping transaction is refused; inside one, accepted
         $calls = self::helperCalls(['src/Profit/Parcel2Go.php' => '<?php final class P { private static function fillTracking(Db $db): int { return 0; } '
             . 'public function staff(Db $db): void { self::fillTracking($db); } '

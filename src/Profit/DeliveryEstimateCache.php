@@ -244,20 +244,24 @@ final class DeliveryEstimateCache
             return $bytes;
         }
         $params = [];
+        $lock = self::lockName($db);
         foreach ($vals as [$id, $stamp, $body, $seconds, $at]) {
-            array_push($params, $id, $stamp, $body, strlen($body), round(min($seconds, 999999.0), 3), $at, $by, $generation, $by === 'refresh' ? $now : null);
+            array_push($params, $lock, $id, $stamp, $body, strlen($body), round(min($seconds, 999999.0), 3), $at, $by, $generation, $by === 'refresh' ? $now : null);
         }
+        // ONE statement on the connection that took the lock, as it is (never side(), which would open a new one if it had died: the re-check of
+        // e9ab77bd, astra Medium 10): each row's id is NULL unless that connection holds the estimate's lock AS THE ROW IS WRITTEN, so a lost lock
+        // writes nothing (MySQL refuses the NULL id: 1048) and a dead connection fails; never an older evaluation over the one another worker made
+        $held = self::$side[self::sideKey($db)] ?? throw new DeliveryEstimateUnavailable('the estimate\'s lock is held by no connection of this process: nothing published');
         try {
-            // only through the connection that holds the estimate's lock: a lost one (MySQL let the lock go with it; side() would reconnect) never
-            // publishes an older evaluation over the one another worker made since (the final review of 7bbd8bd1, astra Medium)
-            if ((int) (self::side($db)->value('SELECT IS_USED_LOCK(?) <=> CONNECTION_ID()', [self::lockName($db)]) ?? 0) !== 1) {
-                throw new DeliveryEstimateUnavailable('the estimate\'s lock was lost with its connection: nothing published');
-            }
-            self::side($db)->exec('INSERT INTO delivery_est_cache (id, stamp, body, bytes, seconds, made_at, made_by, generation, refreshed_at) VALUES '
-                . implode(', ', array_fill(0, count($vals), '(?, ?, ?, ?, ?, ?, ?, ?, ?)')) . ' AS n ON DUPLICATE KEY UPDATE stamp = n.stamp, body = n.body, bytes = n.bytes, '
+            $held->exec('INSERT INTO delivery_est_cache (id, stamp, body, bytes, seconds, made_at, made_by, generation, refreshed_at) VALUES '
+                . implode(', ', array_fill(0, count($vals), '(IF(IS_USED_LOCK(?) <=> CONNECTION_ID(), ?, NULL), ?, ?, ?, ?, ?, ?, ?, ?)'))
+                . ' AS n ON DUPLICATE KEY UPDATE stamp = n.stamp, body = n.body, bytes = n.bytes, '
                 . 'seconds = n.seconds, made_at = n.made_at, made_by = n.made_by, generation = n.generation, refreshed_at = '
                 . ($by === 'refresh' ? 'n.refreshed_at' : 'delivery_est_cache.refreshed_at'), $params);
         } catch (\PDOException $e) {
+            if (in_array(Db::driverCode($e), [1048, 3819], true)) { // the NULL id refused (or its CHECK, ids 1 and 2 only)
+                throw new DeliveryEstimateUnavailable('the estimate\'s lock was lost with its connection: nothing published');
+            }
             throw self::unavailable('the kept rows\' write', $e);
         }
         self::$counts['stored']++;
@@ -430,10 +434,17 @@ final class DeliveryEstimateCache
     }
 
     /** The second connection to the same database (never in a transaction: the lock, the row as it is now, the write). */
+    /** The key of a database's second connection (side()). */
+    private static function sideKey(Db $db): string
+    {
+        $s = $db->settings;
+        return $s->host . ':' . $s->port . '/' . ($s->database ?? '') . '@' . $s->user;
+    }
+
     public static function side(Db $db): Db
     {
         $s = $db->settings;
-        $key = $s->host . ':' . $s->port . '/' . ($s->database ?? '') . '@' . $s->user;
+        $key = self::sideKey($db);
         $side = self::$side[$key] ?? null;
         if ($side !== null) {
             try {
