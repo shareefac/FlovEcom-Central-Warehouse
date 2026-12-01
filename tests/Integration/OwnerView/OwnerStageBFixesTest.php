@@ -200,6 +200,18 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
         $d = (new OwnerDashboard(self::$db, Caller::system('t'), false))->build($vg, '2026-11-10', '2026-11-10', false, '2026-11-30', '2026-11-30 12:00:00', static function (string $m): void {
         });
         self::assertSame(1, $d['partial']['days']['2026-11-10']['follow'] ?? 0, 'the 10 Nov parcel is a follow-up of the order paid 1 Nov');
+        // over the whole span: the order is one of two parcels on its paid day, its first labelled parcel is never a follow-up; an order of one
+        // part parcel is sent in part on its paid day
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, vat_bp, units, snapshot_version, first_at, updated_at) "
+            . "VALUES (?, 'F10P', 'F10P', '2026-11-03 09:00:00', '2026-11-03', 2000, 1, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$vg]);
+        self::$db->exec("INSERT INTO sale_parcel (channel_id, order_ref, parcel_ref, carrier, label_at, is_partial, first_at, updated_at) VALUES (?, 'F10P', 'odl:9', 'royal_mail', "
+            . "'2026-11-03 12:00:00', 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$vg]);
+        $all = (new OwnerDashboard(self::$db, Caller::system('t'), false))->build($vg, '2026-11-01', '2026-11-10', false, '2026-11-30', '2026-11-30 12:00:00', static function (string $m): void {
+        });
+        self::assertSame(['part' => 0, 'multi' => 1], array_intersect_key($all['partial']['days']['2026-11-01'] ?? [], ['part' => 0, 'multi' => 0]), 'two parcels: one order on its paid day');
+        self::assertSame(0, $all['partial']['days']['2026-11-02']['follow'] ?? 0, 'the first labelled parcel is no follow-up');
+        self::assertSame(['part' => 1, 'multi' => 0], array_intersect_key($all['partial']['days']['2026-11-03'] ?? [], ['part' => 0, 'multi' => 0]), 'one part parcel: sent in part');
+        self::assertSame(['part' => 1, 'multi' => 1, 'follow' => 1, 'resent' => 0], $all['partial']['total']);
     }
 
     public function testF11TheDaysBeforeRealProfitFromCountedShopDays(): void
