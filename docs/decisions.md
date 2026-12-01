@@ -23188,3 +23188,13 @@ headline. (7) A download is its table: Profit by day's estimate column while the
 the shops side by side opens that shop for the page only; only "Keep this shop" keeps one. (9) `bin/owner_view.php --after-status` is the kit's
 strict final check (the switch on, exactly one active holder = the intended account, the job alone, session proof); the undo keeps --status.
 (10) OwnerDashboard::$estModeFor: the go-live gate's own process times every estimate mode without writing the setting (never set by the web).
+**OV17. The Dashboard's daily facts (the lead, 1 Dec 2026, after the year-size benchmark: the order cards read every order and parcel of the
+days, 4-16 s at 31-93 days):** owner_day_fact (store, UK day: the paid orders' figures of the cards, part / two-parcel orders by paid day,
+follow-up parcels by LABEL day) and owner_day_way (by payment way), siblings of profit_day kept the same way: OrderSnapshots writes each order's
+facts now less before under the day guards it takes (the paid days, the label days of its parcels before and now, the chain's first order's
+day: a rebuild of any of them never misses the write), refreshParent its first order's re-send figures, and ProfitDays::rebuild works a day's
+rows out again in the same transaction (so the batches and the nightly --days=3 keep both). bin/rebuild_profit_days.php --owner-facts rebuilds
+them alone over the history and marks them whole (profit_job 'owner_day_fact'): the go-live's backfill; until then the cards say "being
+prepared". The page reads one row per store and day (any range: no 93-day limit for the order cards; the products' lists keep theirs: they
+need each item's sums over the days, not a day's). The invariant compares the last 3 days of every store with a recomputation; the kit's G9
+sampled days of every store, days with follow-ups labelled later among them.
