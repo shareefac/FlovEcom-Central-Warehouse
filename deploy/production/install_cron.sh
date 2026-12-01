@@ -10,12 +10,17 @@
 # Run as root ON the production box, after push_code.sh and the database setup (bin/setup_staging.php --db=cw_prod):
 #
 #   bash /opt/cw-prod-release/deploy/production/install_cron.sh [--migrate] [--expect-revision=<commit>] [--expect-active=<commit>]
+#                                                               [--expect-pause=none|<migration>[,<migration>...]]
 #
 # --expect-revision  the release copy must be this commit (40 hex), checked under the install lock before anything is built,
 #                    paused or migrated: a push that replaced the copy after a go-live kit checked it is refused here (CW-1172
 #                    final review d2: the kit's pinned check and the install under ONE lock acquisition).
 # --expect-active    the release running now must be this commit, or already the expected one (a re-run after a stop): the
 #                    starting state the kit checked, again under the lock.
+# --expect-pause     (CW-1145 F3, T2-3) the writers' pause state the kit read (install_pause.sh), checked again under THIS run's lock
+#                    before anything is built, paused or migrated: `none` = no writer paused; `<migrations>` = paused by a run of this
+#                    same release (the pause's record names the release copy's revision) for exactly those pending migrations, so a
+#                    resume never takes over another release's pause. Anything else: refused, nothing changed.
 #
 # --migrate  run the new release's migrations (bin/migrate.php, which also converges cw_app's grants, every time). When a
 #            migration is pending the writers are paused first: the cron file moved aside and the running jobs waited for,
@@ -61,17 +66,22 @@ pause_record=$R/etc/cw/cw-prod.paused-for
 migrate=0
 expect_rev=
 expect_active=
+expect_pause=
 for a in "$@"; do
     case $a in
         --migrate) migrate=1 ;;
         --expect-revision=*) expect_rev=${a#*=} ;;
         --expect-active=*) expect_active=${a#*=} ;;
-        *) echo "usage: install_cron.sh [--migrate] [--expect-revision=<commit>] [--expect-active=<commit>]" >&2; exit 2 ;;
+        --expect-pause=*) expect_pause=${a#*=}; [[ -n $expect_pause ]] || { echo "usage: --expect-pause takes none or the pending migration files" >&2; exit 2; } ;;
+        *) echo "usage: install_cron.sh [--migrate] [--expect-revision=<commit>] [--expect-active=<commit>] [--expect-pause=none|<migrations>]" >&2; exit 2 ;;
     esac
 done
 for v in "$expect_rev" "$expect_active"; do
     [[ -z $v || $v =~ ^[0-9a-f]{40}$ ]] || { echo "usage: --expect-revision / --expect-active take a whole commit id (40 hex)" >&2; exit 2; }
 done
+mig='[0-9]{4}_[a-z0-9_]+\.sql'
+[[ -z $expect_pause || $expect_pause == none || $expect_pause =~ ^${mig}(,${mig})*$ ]] \
+    || { echo "usage: --expect-pause takes none or the pending migration files, comma separated" >&2; exit 2; }
 say() { echo "[install_cron] $*"; }
 refuse() { echo "install_cron: REFUSING: $*" >&2; exit 1; }
 
@@ -108,6 +118,17 @@ recovering=0
 [[ -e $paused_cron || -e $paused_web || -e $paused_fpm ]] && recovering=1
 if [[ $recovering -eq 1 && $migrate -ne 1 ]]; then
     refuse "the writers are paused from an earlier run that stopped: re-run with --migrate (it converges the schema and the grants, then resumes)"
+fi
+# --expect-pause (CW-1145 F3, T2-3): the same check install_pause.sh makes, here under this run's lock, before anything is built or paused.
+if [[ $expect_pause == none && $recovering -eq 1 ]]; then
+    refuse "the writers are paused (--expect-pause=none): nothing was built or paused; read deploy/production/install_pause.sh"
+elif [[ -n $expect_pause && $expect_pause != none ]]; then
+    [[ $recovering -eq 1 ]] || refuse "no writer is paused, but --expect-pause=$expect_pause expects this release's pause: nothing was built or paused"
+    rec=()
+    [[ -f $pause_record && ! -L $pause_record ]] && mapfile -t rec < "$pause_record"
+    [[ ${#rec[@]} -eq 4 && ${rec[0]} == "revision=$rev" && ${rec[1]} =~ ^running=([0-9a-f]{40}|none)$ && ${rec[2]} == "pending=$expect_pause" \
+        && ${rec[3]} =~ ^at=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+        || refuse "the writers were not paused by a run of release $rev for $expect_pause (no such whole record in $pause_record): nothing was built or paused"
 fi
 
 # 1. The new release: built in a fresh directory beside the running one, checked, then put in place (never into the running one).

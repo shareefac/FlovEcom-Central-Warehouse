@@ -23378,3 +23378,13 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
   `deploy/production/install_pause.sh [--expect-revision=<commit> --expect-pending=<migration>[,...]]` (read only, root, under the same lock;
   it needs no release file, so a kit may stream it on stdin) prints the facts line and CLEAR / PAUSED THIS / PAUSED OTHER: <why>
   (LOCKED, exit 3, while an install or a push holds the lock). A kit resumes a pause only on PAUSED THIS with its PIN_CW_TIP and 0089.
+- F3 (the narrow Codex re-check of F2): M4 - an order event for an order the manifest HAS is the shop's holds for it at the cutoff and is
+  compared as it is (a line added or shipped after the pin is in it; its parcels are checked alone; listed under after_pin with `pinned` when
+  its holds moved otherwise than by its parcels); with no event, the manifest less its parcels after the pin, and rows sent after the pin
+  beyond what the manifest held are a difference for a person (never "expect -1"). M7 - an event with no time (or no UTC time) and a row the
+  shop sends under `events.needs_look` [{woo_order_id, reason}] are never accepted: listed with `blocking: true`, a difference each, their
+  order explained by nothing (an event after the cutoff: listed, not blocking). T1-6 - PAUSED THIS also needs the release copy to be the
+  expected release. T2-3 - the kit's check and resume are ONE command: `install_cron.sh --migrate --expect-revision=<tip>
+  --expect-pause=none|<migrations>` checks the pause again under its own lock before anything is built, paused or migrated (another
+  release's pause, other migrations, a pause where none was expected or none where one was: refused, nothing changed). A push between the
+  kit's read and that command can still replace the release copy (push_code.sh is unchanged); the resume is refused then: fail safe.

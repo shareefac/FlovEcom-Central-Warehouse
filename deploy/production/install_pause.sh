@@ -14,10 +14,12 @@
 #       well formed (else -); staged: the release copy's REVISION (/opt/cw-prod-release); live: the running release's (/opt/cw-prod).
 #   CLEAR                     no writer paused (a record left without a paused writer is no pause: the run stopped before pausing)
 #   PAUSED                    paused (no expectation given)
-#   PAUSED THIS               paused, and the record says: release <--expect-revision>, pending exactly <--expect-pending> (in the order
-#                             bin/migrate.php --status lists them)
-#   PAUSED OTHER: <why>       paused by another release, for other migrations, or with no whole record (an installer older than this
-#                             one, or a person): never resumed by a kit
+#   PAUSED THIS               paused, the record says: release <--expect-revision>, pending exactly <--expect-pending> (in the order
+#                             bin/migrate.php --status lists them), AND the release copy it read is that release (F3, T1-6)
+#   PAUSED OTHER: <why>       paused by another release, for other migrations, with no whole record (an installer older than this
+#                             one, or a person), or the release copy is another release: never resumed by a kit
+# What it says can change as soon as it lets the lock go: the kit's resume is install_cron.sh --expect-pause=<the same migrations>, which
+# checks the same again under its own lock before it builds, pauses or migrates anything (F3, T2-3).
 # The lock not had within 30 s: LOCKED, exit 3 (an install or a push is running). Usage, or not root: exit 2. Writes nothing (the lock
 # file is opened to append, created empty when missing, as the installer itself does).
 set -euo pipefail
@@ -95,8 +97,9 @@ if [[ -e $pause_record || -L $pause_record ]]; then
         fi
     fi
 fi
+staged=$(rev_of "$src/REVISION")
 echo "INSTALL paused=$([[ -n $markers ]] && echo yes || echo no) markers=${markers:-none} record=$record revision=$r_rev running=$r_running pending=$r_pending at=$r_at" \
-    "staged=$(rev_of "$src/REVISION") live=$(rev_of "$live/REVISION")"
+    "staged=$staged live=$(rev_of "$live/REVISION")"
 if [[ -z $markers ]]; then
     echo CLEAR
 elif [[ -z $expect_rev ]]; then
@@ -107,6 +110,8 @@ elif [[ $r_rev != "$expect_rev" ]]; then
     echo "PAUSED OTHER: paused while installing release $r_rev, not $expect_rev"
 elif [[ $r_pending != "$expect_pending" ]]; then
     echo "PAUSED OTHER: paused for the migrations $r_pending, not $expect_pending"
+elif [[ $staged != "$expect_rev" ]]; then
+    echo "PAUSED OTHER: the release copy is $staged, not $expect_rev"
 else
     echo "PAUSED THIS"
 fi

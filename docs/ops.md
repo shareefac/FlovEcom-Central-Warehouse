@@ -2988,7 +2988,8 @@ paused); do not move the cron file back or start php-fpm by hand onto a half-mig
 the first writer is paused, `install_cron.sh --migrate` writes `/etc/cw/cw-prod.paused-for` (the release it was installing, the release
 running then, the migrations pending then, the time; kept by a later run that finds them paused, removed once every writer is back), and
 `bash deploy/production/install_pause.sh [--expect-revision=<commit> --expect-pending=<migration>[,...]]` reads it under the install lock
-(read only, as root): CLEAR, PAUSED, PAUSED THIS or PAUSED OTHER: <why> (docs/decisions.md HY23).
+(read only, as root): CLEAR, PAUSED, PAUSED THIS or PAUSED OTHER: <why> (docs/decisions.md HY23). A kit that resumes passes
+`--expect-pause=<the same migrations>` (or `none` for a fresh install) to install_cron.sh, which checks it again under its own lock.
 
 **The scripts' tests.** `tests/Unit/ProductionDeployTest.php` reads their text (staging's settings under the production names);
 `tests/Unit/ProductionDeployBehaviourTest.php` RUNS them, on the test machine, against a temporary tree that stands for the box:
