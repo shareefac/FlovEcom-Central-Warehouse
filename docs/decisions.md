@@ -23460,3 +23460,13 @@ view-only job sees exactly this card, no new page or link).
 
 **PC8. Not built (the owner's word):** multi-buy / offer split; the coupon's own settings (marketing_coupon_settings, which may hold a customer's
 e-mail) are never read; the Dashboard's downloads carry no discounts table (none did before).
+
+**PC9. Fix round R1 (the Codex review of round 1, 1 Dec 2026; the lead's decisions).** (a) A snapshot whose money content is the one CW worked
+out last and whose list differs (the discounts back-fill) changes the list ALONE (OrderSnapshots::applyOne, sameMoney): the money work never
+runs again for it, so a unit marked returned since or a moved setting never changes an order's figures because its coupons were sent; the same
+content with only a newer version keeps its old path. (b) GET /v1/snapshot-queue: the money queue's depth and age and `backfill_ok` (fewer than
+OrderSnapshots::BACKFILL_MAX_WAITING = 300 waiting and the oldest under BACKFILL_MAX_AGE_SEC = 120 s), read by the shops' back-fills before they
+queue more (one limit for the three shops; new orders keep their headroom); read only, any mode, a store's key. (c) The coupon codes table's
+total and its other-codes row count each ORDER once (the total = the days' orders with a coupon, as the day table says). (d) The lead's
+decisions: the coupon code is sent as the shop's staff made it (A-Z 0-9 - _ only, else null; no customer field is ever sent); a snapshot without
+a list keeps the stored list (PC5); the split shows for periods of 31 days or fewer (PC7).

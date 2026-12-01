@@ -28,8 +28,10 @@ final class SnapshotQueueRouteTest extends ApiKernelTestCase
         [$site, $key] = $this->apiSite('vapebig', 'off');
         $res = $this->call('GET', '/v1/snapshot-queue', $key);
         self::assertSame(200, $res->status, 'the route exists (an older CW answers 404: the back-fill stops)');
-        self::assertSame(['waiting' => 0, 'oldest_sec' => 0, 'backfill_ok' => true, 'max_waiting' => OrderSnapshots::BACKFILL_MAX_WAITING,
-            'max_age_sec' => OrderSnapshots::BACKFILL_MAX_AGE_SEC], self::data($res), 'an empty queue: room');
+        $d = self::data($res);
+        ksort($d);
+        self::assertSame(['backfill_ok' => true, 'max_age_sec' => OrderSnapshots::BACKFILL_MAX_AGE_SEC, 'max_waiting' => OrderSnapshots::BACKFILL_MAX_WAITING,
+            'oldest_sec' => 0, 'waiting' => 0], $d, 'an empty queue: room');
         $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s.u');
         self::wait((int) $site->channelId, 10, $now);
         $d = self::data($this->call('GET', '/v1/snapshot-queue', $key));

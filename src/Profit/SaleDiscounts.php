@@ -179,14 +179,15 @@ final class SaleDiscounts
 
     /**
      * One order's points and coupons for its page (two primary-key reads): null when its shop sent no list (not sent yet); else its entries in
-     * their order, their total, the order's discount, the mark and the snapshot version the list came with ($orderVersion: the order's newest;
-     * `older`: the list came with an earlier snapshot, the newest had none).
+     * their order, their total, the order's discount, the mark, and `older`: the list came with an earlier snapshot than the newest CW holds of
+     * the order (order_snapshot: the newest had none; R1: a list-only or no-list snapshot never rewrites the order's own row).
      *
      * @return array{entries: list<array{kind: string, code: ?string, points: ?int, amount_inc: int, refunded: bool}>, total: int, order_discount: int, differs: bool, older: bool}|null
      */
-    public static function ofOrder(Db $db, int $channelId, string $ref, ?int $orderVersion = null): ?array
+    public static function ofOrder(Db $db, int $channelId, string $ref): ?array
     {
-        $h = $db->one('SELECT points_inc, coupons_inc, order_discount_inc, differs, snapshot_version FROM sale_discount WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+        $h = $db->one('SELECT d.points_inc, d.coupons_inc, d.order_discount_inc, d.differs, d.snapshot_version, s.version AS newest FROM sale_discount d '
+            . 'LEFT JOIN order_snapshot s ON s.channel_id = d.channel_id AND s.order_ref = d.order_ref WHERE d.channel_id = ? AND d.order_ref = ?', [$channelId, $ref]);
         if ($h === null) {
             return null;
         }
@@ -194,7 +195,7 @@ final class SaleDiscounts
             'points' => $r['points'] === null ? null : (int) $r['points'], 'amount_inc' => (int) $r['amount_inc'], 'refunded' => (int) $r['refunded'] === 1],
             $db->all('SELECT kind, code, points, amount_inc, refunded FROM sale_discount_entry WHERE channel_id = ? AND order_ref = ? ORDER BY pos', [$channelId, $ref]));
         return ['entries' => $entries, 'total' => (int) $h['points_inc'] + (int) $h['coupons_inc'], 'order_discount' => (int) $h['order_discount_inc'],
-            'differs' => (int) $h['differs'] === 1, 'older' => $orderVersion !== null && (int) $h['snapshot_version'] < $orderVersion];
+            'differs' => (int) $h['differs'] === 1, 'older' => $h['newest'] !== null && (int) $h['snapshot_version'] < (int) $h['newest']];
     }
 
     /**
@@ -202,8 +203,8 @@ final class SaleDiscounts
      * points and coupons taken off and the orders with each (the orders' entries: only orders with points or a coupon have any); the orders of
      * the days whose points and coupons differ from their discount (the mark's own index); the coupon codes of the period, the CODES_TOP largest
      * by the money taken off (then by orders, then by code), the rest added up in one row, and the period's coupons in total. A code the shop had
-     * in another shape is one row of its own (code null). A code's orders are the orders using it; an order using two codes counts once under
-     * each (so the rest row and the total add up the codes' orders). The caller keeps the period within MAX_DAYS.
+     * in another shape is one row of its own (code null). A code's orders are the orders using it (an order with two codes is in both rows);
+     * the other codes' row and the total count each order once (R1 #15). The caller keeps the period within MAX_DAYS.
      *
      * @param list<int> $ids
      * @return array{days: array<string, array{points_inc: int, points_orders: int, coupons_inc: int, coupon_orders: int}>,
@@ -233,15 +234,23 @@ final class SaleDiscounts
                 . "WHERE channel_id IN ({$in}) AND kind = 'coupon' AND day BETWEEN ? AND ? GROUP BY code", [...$ids, $from, $to]));
         usort($codes, static fn (array $a, array $b): int => [$b['inc'], $b['orders'], (string) $a['code']] <=> [$a['inc'], $a['orders'], (string) $b['code']]);
         foreach ($codes as $i => $c) {
-            $out['coupons']['orders'] += $c['orders'];
             $out['coupons']['inc'] += $c['inc'];
             if ($i < self::CODES_TOP) {
                 $out['codes'][] = $c;
                 continue;
             }
             $out['rest']['codes']++;
-            $out['rest']['orders'] += $c['orders'];
             $out['rest']['inc'] += $c['inc'];
+        }
+        // R1 #15 (Codex round 1): the total and the other codes' row count each ORDER once (an order with two codes is in two code rows):
+        // the total = the days' orders with a coupon (an order counts on one day only), so it agrees with the day table; the other codes' row
+        // by one more read (only when there are other codes), on the same index
+        $out['coupons']['orders'] = array_sum(array_column($out['days'], 'coupon_orders'));
+        if ($out['rest']['codes'] > 0) {
+            $top = array_column($out['codes'], 'code');
+            $out['rest']['orders'] = (int) $db->value('SELECT COUNT(DISTINCT channel_id, order_ref) FROM sale_discount_entry FORCE INDEX (ix_sale_discount_entry_day) '
+                . "WHERE channel_id IN ({$in}) AND kind = 'coupon' AND day BETWEEN ? AND ? AND NOT (" . implode(' OR ', array_fill(0, count($top), 'code <=> ?')) . ')',
+                [...$ids, $from, $to, ...$top]);
         }
         return $out;
     }

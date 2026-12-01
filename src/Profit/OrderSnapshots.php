@@ -68,6 +68,29 @@ final class OrderSnapshots
     /** Global Payments' card fees (0084, GPF4): its settings read once per instance (a request, a batch run). */
     private ?GpFees $gp = null;
 
+    /**
+     * CW-1204 R1 #8: the shops' discounts back-fills queue more only while fewer snapshots than this wait for the money job (shared by the three
+     * shops: the job works about 900 a run at the measured ~50 ms each, so new orders always find it within a run) ...
+     */
+    public const BACKFILL_MAX_WAITING = 300;
+    /** ... and while the oldest of them waits less than this many seconds (the job runs every minute: older means it lags). */
+    public const BACKFILL_MAX_AGE_SEC = 120;
+
+    /**
+     * CW-1204 R1 #8: the money job's queue as GET /v1/snapshot-queue says it (one read on its (failed, queued_at) index): how many snapshots wait,
+     * how old the oldest is (seconds), and whether a back-fill may queue more now.
+     *
+     * @return array{waiting: int, oldest_sec: int, backfill_ok: bool, max_waiting: int, max_age_sec: int}
+     */
+    public static function queueState(Db $db, \DateTimeImmutable $now): array
+    {
+        $r = $db->one('SELECT COUNT(*) AS n, MIN(queued_at) AS oldest FROM order_snapshot_queue WHERE failed = 0');
+        $n = (int) ($r['n'] ?? 0);
+        $age = ($r['oldest'] ?? null) === null ? 0 : max(0, $now->getTimestamp() - (new \DateTimeImmutable((string) $r['oldest'], new \DateTimeZone('UTC')))->getTimestamp());
+        return ['waiting' => $n, 'oldest_sec' => $age, 'backfill_ok' => $n < self::BACKFILL_MAX_WAITING && $age < self::BACKFILL_MAX_AGE_SEC,
+            'max_waiting' => self::BACKFILL_MAX_WAITING, 'max_age_sec' => self::BACKFILL_MAX_AGE_SEC];
+    }
+
     /** How long a snapshot waits for another one of the same order (or of its first order) before it answers 503 busy. */
     public const LOCK_WAIT_SEC = 10;
 
@@ -246,6 +269,19 @@ final class OrderSnapshots
         }
     }
 
+    /**
+     * CW-1204 R1 #7: whether two normalised snapshots carry the same money content (every field but the version and the discounts list): then
+     * only the list differs and the money work is not run again (applyOne). Pure.
+     *
+     * @param array<string, mixed> $a
+     * @param array<string, mixed> $b
+     */
+    public static function sameMoney(array $a, array $b): bool
+    {
+        unset($a['version'], $a['discounts'], $a['ref'], $b['version'], $b['discounts'], $b['ref']);
+        return Idempotency::canonicalJson($a) === Idempotency::canonicalJson($b);
+    }
+
     /** The order's queue row made, or its snapshot replaced and its seq moved on (a newer snapshot to work out), its refusal forgotten. */
     private static function enqueue(Db $db, int $channelId, string $ref, array $body, string $hash, string $source, string $at, bool $exists): void
     {
@@ -370,7 +406,25 @@ final class OrderSnapshots
                             }
                             $body = json_decode((string) $q['body'], true, 64, JSON_THROW_ON_ERROR);
                             $now = Clock::db(($this->clock)());
-                            $this->apply($db, $channelId, $ref, $body, $now);
+                            // CW-1204 R1 #7 (Codex round 1): a snapshot whose money content is the one CW worked out last (only its points and
+                            // coupons list, or its version, differ: the discounts back-fill) changes the list ALONE: the money work is never run
+                            // again for it (a unit marked returned since, a cost or fee setting moved: no figure of the order moves because its
+                            // coupons were sent). Under the order's guards; its sale_order row held before its list rows (apply()'s own order).
+                            $prev = $db->value('SELECT CAST(body AS CHAR) FROM order_snapshot WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+                            $listOnly = false;
+                            $prevBody = $prev === null ? null : json_decode((string) $prev, true, 64, JSON_THROW_ON_ERROR);
+                            // (the same content with only a newer version keeps the path it always had: the order's row takes the version)
+                            if (is_array($prevBody) && self::sameMoney($prevBody, $body) && ($prevBody['discounts'] ?? null) !== ($body['discounts'] ?? null)) {
+                                $order = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
+                                if ($order !== null) {
+                                    SaleDiscounts::write($db, $channelId, (string) $order['order_ref'], $body['discounts'] ?? null,
+                                        ['snapshot_version' => (int) $q['version']] + $order, $now);
+                                    $listOnly = true;
+                                }
+                            }
+                            if (!$listOnly) {
+                                $this->apply($db, $channelId, $ref, $body, $now);
+                            }
                             $db->exec('INSERT INTO order_snapshot (channel_id, order_ref, version, body_hash, body, source, first_at, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) '
                                 . 'AS n ON DUPLICATE KEY UPDATE version = n.version, body_hash = n.body_hash, body = n.body, source = n.source, stored_at = n.stored_at',
                                 [$channelId, $ref, (int) $q['version'], (string) $q['body_hash'], (string) $q['body'], (string) $q['source'], (string) $q['first_at'], $now]);

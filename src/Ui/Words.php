@@ -11213,7 +11213,7 @@ final class Words
         'code_none' => 'No coupon code was used on these days.',
         'code_nocode' => '(a code the shop had in another shape: not kept)',
         'code_rest' => '%s other codes',
-        'codes_note' => 'The largest first. An order with two codes counts under each.',
+        'codes_note' => 'The largest first. An order with two codes is in each code\'s row; the other codes\' row and the total count each order once.',
         'disc_max_days' => 'Points and coupons apart and the coupon codes: choose %s days or fewer.',
         'day_col' => 'Day',
         'total' => 'Total',
