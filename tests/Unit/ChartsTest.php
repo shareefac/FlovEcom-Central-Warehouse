@@ -94,7 +94,7 @@ final class ChartsTest extends TestCase
         self::assertSame(['estimated', '<not> complete'], $chips(3), 'the Real profit row: both chips, in order');
         self::assertSame([[], []], [$chips(0), $chips(2)], 'a row without chips has none');
         self::assertSame(4, $rows->length, 'one group per row, the total last');
-        // under the label (its x, below its line) and the next row below the pill: the rows hold 30 each, 20 more with chips, 8 at the foot
+        // under the label (its x, below its line) and the next row below the pill: the rows hold 30 each, 22 more with chips, 8 at the foot
         $pill = $x->query('.//*[@class="wf-chip chip needs"]/*[local-name()="rect"]', $rows->item(1));
         self::assertSame(1, $pill->length);
         $label = $x->query('.//*[@class="wf-label"]', $rows->item(1))->item(0);
@@ -104,7 +104,7 @@ final class ChartsTest extends TestCase
         self::assertGreaterThan((float) $label->getAttribute('y'), (float) $r->getAttribute('y'), 'below the label\'s line');
         $next = $x->query('.//*[@class="wf-label"]', $rows->item(2))->item(0);
         self::assertGreaterThanOrEqual((float) $r->getAttribute('y') + (float) $r->getAttribute('height'), (float) $next->getAttribute('y') - 18, 'the next row starts below the pill');
-        self::assertSame('0 0 720 168', $doc->documentElement->getAttribute('viewBox'), '4 rows x 30, 2 with chips + 20, 8 at the foot');
+        self::assertSame('0 0 720 172', $doc->documentElement->getAttribute('viewBox'), '4 rows x 30, 2 with chips + 22, 8 at the foot');
         // two chips side by side, each pill wider than its words need
         $two = $x->query('.//*[@class="wf-chip chip needs"]/*[local-name()="rect"]', $rows->item(3));
         self::assertSame(2, $two->length);

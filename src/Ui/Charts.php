@@ -132,7 +132,7 @@ final class Charts
         $all = [...$steps, ['label' => $total['label'], 'amount' => (int) $total['amount'], 'href' => $total['href'], 'mark' => $total['mark'] ?? null,
             'chips' => $total['chips'] ?? [], 'total' => true]];
         $rh = 30;
-        $chipLine = 20;
+        $chipLine = 22;
         $h = 8;
         foreach ($all as $s) {
             $h += $rh + (($s['chips'] ?? []) !== [] ? $chipLine : 0);
@@ -165,8 +165,8 @@ final class Charts
             $cx = 0.0;
             foreach ($s['chips'] ?? [] as $word) {
                 $cw = self::chipWidth((string) $word);
-                $chips .= '<g class="wf-chip chip needs"><rect x="' . $cx . '" y="' . ($yy + 27) . '" width="' . $cw . '" height="18" rx="9"/>'
-                    . '<text x="' . round($cx + $cw / 2, 1) . '" y="' . ($yy + 40) . '" text-anchor="middle">' . self::e((string) $word) . '</text></g>';
+                $chips .= '<g class="wf-chip chip needs"><rect x="' . $cx . '" y="' . ($yy + 27) . '" width="' . $cw . '" height="20" rx="10"/>'
+                    . '<text x="' . round($cx + $cw / 2, 1) . '" y="' . ($yy + 41) . '" text-anchor="middle">' . self::e((string) $word) . '</text></g>';
                 $cx = round($cx + $cw + 6, 1);
             }
             $mark = '<text class="wf-label" x="0" y="' . ($yy + 18) . '">' . self::e((string) $s['label']) . '</text>'
@@ -180,13 +180,13 @@ final class Charts
     }
 
     /**
-     * A waterfall chip's pill width: its words at 11 px semi-bold in the page's font (Poppins, ~6.4 px a letter, generous for the narrower
+     * A waterfall chip's pill width: its words at 12 px semi-bold (the page's .chip) in its font (Poppins, ~7 px a letter, generous for the narrower
      * fallbacks) and 8 px either side. The words are centred in it (text-anchor middle), so a font a little wider or narrower only moves the
      * padding.
      */
     private static function chipWidth(string $word): float
     {
-        return round(mb_strlen($word, 'UTF-8') * 6.4 + 16, 1);
+        return round(mb_strlen($word, 'UTF-8') * 7 + 16, 1);
     }
 
     /**

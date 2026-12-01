@@ -69,6 +69,7 @@ final class DashboardLookTest extends TestCase
         $text = self::rule('svg.wf-chart .wf-chip text');
         self::assertStringContainsString('fill: var(--t-ink', $text, 'its words: the tone\'s ink');
         self::assertStringContainsString('font-weight: 600;', $text);
+        self::assertStringContainsString('font-size: 12px;', $text, 'the page\'s chip size');
         self::assertStringContainsString('stroke: none;', self::rule('svg.wf-chart .wf-chip rect'), 'a pill is no bar: no hover outline');
     }
 

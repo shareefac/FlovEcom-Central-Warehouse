@@ -4321,7 +4321,7 @@ svg.wf-chart .wf-total { fill: var(--ink); }
 /* A waterfall row's chip (Ui\Charts: under its label): the page's amber pill (.chip.needs: the tone's tint, its words in the tone's ink); a pill
    is no bar, so no hover outline */
 svg.wf-chart .wf-chip rect { fill: var(--t-soft, var(--sf-amber)); stroke: none; }
-svg.wf-chart .wf-chip text { fill: var(--t-ink, var(--sf-amber-ink)); font-weight: 600; }
+svg.wf-chart .wf-chip text { fill: var(--t-ink, var(--sf-amber-ink)); font-weight: 600; font-size: 12px; }
 svg.share-bar .way-0, .way-key.way-0 { fill: var(--st-green); background: var(--st-green); }
 svg.share-bar .way-1, .way-key.way-1 { fill: var(--accent); background: var(--accent); }
 svg.share-bar .way-2, .way-key.way-2 { fill: var(--st-amber); background: var(--st-amber); }
