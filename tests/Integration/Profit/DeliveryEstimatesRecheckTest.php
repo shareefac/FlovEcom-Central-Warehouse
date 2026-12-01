@@ -177,6 +177,45 @@ final class DeliveryEstimatesRecheckTest extends EstTestCase
         self::assertSame([376, 376], [(int) $row['real_on_orders'], (int) $row['est_pence']], 'the 29 Oct line of the order paid on Monday 2 Nov counts on 2 Nov, as profit_day counts it');
     }
 
+    /**
+     * Point 7 (the tester's check of R10): the connection ALIVE but the lock LOST before the write: (a) released on it and taken by another
+     * connection; (b) the lock's connection died and side() opened a new one, which holds nothing. Nothing is written: the guard in the write itself
+     * (each id NULL unless that connection holds the lock) is what refuses it (a publish without that guard writes the row).
+     */
+    public function test_r10_7b_an_alive_connection_that_lost_the_lock_publishes_nothing(): void
+    {
+        DeliveryEstimateCache::$enabled = true;
+        $name = DeliveryEstimateCache::lockName(self::$db);
+        $publish = static function (): bool {
+            try {
+                DeliveryEstimateCache::publish(self::$db, [[DeliveryEstimateCache::EVALUATION, str_repeat('a', 64), ['x' => 1], 0.1, Clock::db(DeliveryEstimates::now())]],
+                    str_repeat('b', 32), 'page');
+            } catch (DeliveryEstimateUnavailable) {
+                return true;
+            }
+            return false;
+        };
+        // (a) released on the lock's own connection, then taken by another
+        self::assertTrue(DeliveryEstimateCache::lock(self::$db));
+        $side = DeliveryEstimateCache::side(self::$db);
+        self::assertSame(1, (int) $side->value('SELECT RELEASE_LOCK(?)', [$name]));
+        $other = \CW\Db::connect(self::$db->settings);
+        self::assertSame(1, (int) $other->value('SELECT GET_LOCK(?, 0)', [$name]));
+        try {
+            $refused = $publish();
+        } finally {
+            $other->value('SELECT RELEASE_LOCK(?)', [$name]);
+        }
+        self::assertSame([true, 0], [$refused, (int) self::$db->value('SELECT COUNT(*) FROM delivery_est_cache')], 'the lock taken by another connection: refused, nothing written');
+        // (b) the lock's connection killed, side() reconnects (alive, holding nothing), then the write
+        self::assertTrue(DeliveryEstimateCache::lock(self::$db));
+        self::$db->pdo()->exec('KILL ' . (int) DeliveryEstimateCache::side(self::$db)->value('SELECT CONNECTION_ID()'));
+        usleep(300000);
+        $alive = DeliveryEstimateCache::side(self::$db);
+        self::assertSame(1, (int) $alive->value('SELECT 1'), 'side() reconnected: alive');
+        self::assertSame([true, 0], [$publish(), (int) self::$db->value('SELECT COUNT(*) FROM delivery_est_cache')], 'an alive connection without the lock: refused, nothing written');
+    }
+
     /** Point 7 (astra M10): the lock's connection lost AFTER the ownership check: nothing written through a new connection (a row only while its writer holds the lock). */
     public function test_r10_7_a_lock_lost_after_its_check_publishes_nothing_through_a_new_connection(): void
     {
