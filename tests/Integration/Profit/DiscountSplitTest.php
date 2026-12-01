@@ -156,6 +156,71 @@ final class DiscountSplitTest extends OwnerViewTestCase
         self::assertSame([], \CW\Profit\SaleDiscounts::invariants(self::$db, $today), 'put back: clean (the after-test invariants run too)');
     }
 
+    public function testAListOnlyChangeNeverWorksTheOrdersMoneyOutAgain(): void
+    {
+        self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');
+        $ch = (int) $this->site('vapeandgo', 'live')->channelId;
+        // R1 #7 (Codex round 1): a back-filled snapshot that only adds or changes the list never reruns the money work (a CW unit marked
+        // returned since, a cost moved, a fee setting changed: none of it may move an order's figures because its coupons were sent)
+        $t = new \DateTimeImmutable('2026-11-20 10:00:00', new \DateTimeZone('UTC'));
+        $s = new OrderSnapshots(self::$db, static function () use (&$t): \DateTimeImmutable {
+            return $t;
+        });
+        $lines = ['lines' => [['line_id' => '91000131'] + self::body(1, null)['lines'][0], ['line_id' => '91000132'] + self::body(1, null)['lines'][1]]];
+        self::assertSame('stored', $s->store($ch, '1567495', self::body(1, null, $lines), 'api')['result'], 'an older connector\'s snapshot first');
+        $before = [self::$db->all("SELECT * FROM sale_line WHERE order_ref = '1567495' ORDER BY line_id"), self::$db->one("SELECT * FROM sale_order WHERE order_ref = '1567495'"),
+            self::$db->all('SELECT * FROM profit_day WHERE channel_id = ? ORDER BY day', [$ch])];
+        $t = $t->modify('+1 hour');
+        self::assertSame('stored', $s->store($ch, '1567495', self::body(2, self::list(), $lines), 'api')['result'], 'the back-fill: the same money with its list');
+        $after = [self::$db->all("SELECT * FROM sale_line WHERE order_ref = '1567495' ORDER BY line_id"), self::$db->one("SELECT * FROM sale_order WHERE order_ref = '1567495'"),
+            self::$db->all('SELECT * FROM profit_day WHERE channel_id = ? ORDER BY day', [$ch])];
+        self::assertSame($before, $after, 'its lines, its order row and its day as they were (not even their times moved)');
+        self::assertSame([1250, 320, 2], [self::head($ch, '1567495')['points_inc'], self::head($ch, '1567495')['coupons_inc'], self::head($ch, '1567495')['snapshot_version']],
+            'the list is there, with the version it came with');
+        self::assertSame(2, (int) self::$db->value("SELECT version FROM order_snapshot WHERE order_ref = '1567495'"), 'the snapshot CW holds is the newer one');
+        // the list changes again (a coupon given back), the money not: the list alone again
+        $t = $t->modify('+1 hour');
+        $v3 = [['kind' => 'coupon', 'code' => 'ZZTEST20', 'amount_inc' => 320, 'refunded' => true], self::list()[1]];
+        $s->store($ch, '1567495', self::body(3, $v3, $lines), 'api');
+        self::assertSame($before[0], self::$db->all("SELECT * FROM sale_line WHERE order_ref = '1567495' ORDER BY line_id"), 'its lines untouched again');
+        self::assertSame(320, self::head($ch, '1567495')['refunded_inc']);
+        // the money changes (a refund): the money work runs, as always
+        $t = $t->modify('+1 hour');
+        $refund = $lines;
+        $refund['lines'][0]['refund_inc'] = 500;
+        $s->store($ch, '1567495', self::body(4, $v3, $refund), 'api');
+        self::assertSame(500, (int) self::$db->value("SELECT refund_inc FROM sale_line WHERE line_id = '91000131'"), 'a money change is worked out');
+    }
+
+    public function testTheCodesTableCountsEachOrderOnceInItsOtherCodesRowAndItsTotal(): void
+    {
+        self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');
+        $ch = (int) $this->site('vapeandgo', 'live')->channelId;
+        $s = new OrderSnapshots(self::$db);
+        $c = static fn (string $code, int $p): array => ['kind' => 'coupon', 'code' => $code, 'amount_inc' => $p, 'refunded' => false];
+        $order = static function (string $ref, array $list) use ($s, $ch): void {
+            $disc = array_sum(array_column($list, 'amount_inc'));
+            $s->store($ch, $ref, ['v' => 1, 'version' => 1, 'order_no' => $ref, 'status' => 'completed', 'placed_at' => '2026-11-12T10:00:00Z', 'paid_at' => '2026-11-12T10:00:00Z',
+                'gateway' => 'globalpay', 'currency' => 'GBP', 'parent_ref' => null, 'lines' => [['line_id' => $ref . '1', 'variant_id' => '1', 'qty' => 1, 'price_inc' => 5000,
+                'discount_inc' => $disc, 'cancelled' => false, 'refund_inc' => 0, 'free' => false]], 'delivery' => null, 'order_refund_inc' => 0, 'grand_inc' => 5000 - $disc,
+                'parcels' => [], 'discounts' => $list], 'api');
+        };
+        // R1 #15: 20 large codes, one order each; P uses two small codes; Q uses a large one and a small one
+        for ($i = 1; $i <= 20; $i++) {
+            $order((string) (4000 + $i), [$c(sprintf('ZZA%02d', $i), 100 + $i)]);
+        }
+        $order('4101', [$c('ZZB1', 5), $c('ZZB2', 6)]);
+        $order('4102', [$c('ZZA01', 100), $c('ZZB1', 5)]);
+        ProfitDays::rebuild(self::$db, $ch, '2026-11-12');
+        OwnerDayFacts::markReady(self::$db, '2026-01-01', '2026-11-30', '2026-11-30 12:00:00');
+        $page = $this->signIn($this->uiUser('finance'))->get('/ui/profit/dashboard', ['store' => (string) $ch, 'period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30']);
+        self::assertSame(200, $page->status, $page->describe());
+        self::assertSame('22', self::rows($page, 'dash-discount-table')[0][6], 'the day: 22 orders with a coupon');
+        self::assertSame(['ZZA01', '2', '£2.01'], self::rows($page, 'dash-codes-table')[0], 'a code\'s orders: each order using it once');
+        self::assertSame([[Words::say('DASH', 'code_rest', 2), '2', '£0.16'], [Words::DASH['total'], '22', '£23.26']], self::rows($page, 'dash-codes-table', 'tfoot'),
+            'the other codes\' row and the total count each ORDER once (P used two of the other codes; Q a large and a small one): as the day table says');
+    }
+
     /** @return list<list<string>> the rows of a table (by class) as text */
     private static function rows(UiResponse $r, string $class, string $part = 'tbody'): array
     {
