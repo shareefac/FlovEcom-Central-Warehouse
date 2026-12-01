@@ -81,6 +81,28 @@ final class OrdersOnlyScreensTest extends KernelUiTestCase
         self::assertStringContainsString('not used: this shop only sends its paid orders', $sites->text(), 'its feed is not used (no lag)');
     }
 
+    /**
+     * CW-1145 F4 (the final review's Low): the Websites page's technical details offer an orders_only shop no "next mode" (it never goes
+     * live: shadow -> live only changed its oversell kinds), and no stock writer or ERPNext relay command (both refused for the kind, HY7);
+     * a website keeps all three. Red before F4: "--mode=live" was offered for Hayati Vapes.
+     */
+    public function testTheWebsitesPageOffersNoModeWriterOrRelayCommandForAnOrdersOnlyShop(): void
+    {
+        $this->site('vapeandgo', 'shadow');
+        $this->hayati();
+        $boss = $this->signIn($this->uiUser('manager'));
+        $text = $this->page($boss, '/ui/system/sites')->text();
+        self::assertStringContainsString('--code=vapeandgo --mode=live', $text, 'a website in shadow: its next mode is offered');
+        self::assertStringContainsString('--code=vapeandgo --writer=', $text);
+        self::assertStringContainsString('--code=vapeandgo --relay=', $text);
+        foreach (['--code=hayativapes --mode=', '--code=hayativapes --writer=', '--code=hayativapes --relay='] as $cmd) {
+            self::assertStringNotContainsString($cmd, $text, "an orders_only shop is offered no {$cmd}");
+        }
+        self::assertStringContainsString('rotate_key.php --code=hayativapes', $text, 'its other commands stay');
+        $commands = array_column(\CW\Admin\Sites::commands(['code' => 'hayativapes', 'mode' => 'off', 'writer' => false, 'kind' => \CW\ChannelKind::ORDERS_ONLY]), 'what');
+        self::assertSame(['ips', 'warehouse', 'key', 'health'], $commands);
+    }
+
     public function testShopItemsListsWhatCwCouldNotLinkAndOnlyAMatchingLeadOrAManagerClosesOne(): void
     {
         $hy = $this->hayati();

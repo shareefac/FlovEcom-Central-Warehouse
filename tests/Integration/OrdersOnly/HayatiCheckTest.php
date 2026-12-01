@@ -588,7 +588,68 @@ final class HayatiCheckTest extends StockTestCase
         self::assertSame(2, self::cli('--totals', "--pin-cw-tip={$tip}", "--pin-cw-live={$live}")['code']);
     }
 
-    /** Codex final #18: a GBP 10 change in any figure the profit pages read (fee_other, fee_cost, gp_fee, delivery_cost, a card fee, a PayPal allocation, the Dashboard's daily facts) moves the fingerprint. */
+    /**
+     * F4 (the final review's #4, the kit compares two codes at one moment, not a frozen baseline): the BASE release (the live one before
+     * CW-1145, 04953cc7: no runner of its own) read through the kit's BEFORE runner (tools/finance_fingerprint.php + the tip's class file,
+     * loaded before the base's autoload) and the tip (bin/hayati_check.php --finance) print the SAME bytes on the same data - after 0089 and
+     * with the Hayati channel made; a closed day moved by a normal job moves both alike; a difference of code (an orders_only shop named in a
+     * PayPal list: the tip refuses it, the base does not) makes them differ, so the comparison can fail. Needs CW_BASE_RELEASE (the base
+     * release folder with its vendor/), which the F4 run gives; skipped otherwise.
+     */
+    public function testTheBaseReleaseAndTheTipPrintTheSameFingerprintOnTheSameData(): void
+    {
+        $base = getenv('CW_BASE_RELEASE');
+        if (!is_string($base) || $base === '' || !is_file("{$base}/vendor/autoload.php") || !is_file("{$base}/src/Profit/PaypalFees.php")) {
+            self::markTestSkipped('CW_BASE_RELEASE (the base release folder with its vendor/) is not given');
+        }
+        self::assertStringNotContainsString('ORDERS_ONLY', (string) file_get_contents("{$base}/src/Profit/PaypalFees.php"), 'the base code, not the tip');
+        self::assertFileDoesNotExist("{$base}/src/Ops/FinanceFingerprint.php", 'the base has no fingerprint class: the kit brings the tip\'s');
+        $vpg = $this->site('vapeandgo');
+        $this->site('electrofag');
+        $ch = $vpg->channelId;
+        $sku = $this->item('strict', 1);
+        $day = '2026-11-10';
+        self::$db->exec('INSERT INTO profit_day (channel_id, day, orders, units, sale_ex, cost) VALUES (?, ?, 1, 1, 1000, 500)', [$ch, $day]);
+        self::$db->exec('INSERT INTO profit_item_day (channel_id, day, sku_id, units, sale_ex, cost) VALUES (?, ?, ?, 1, 1000, 500)', [$ch, $day, $sku]);
+        self::$db->exec('INSERT INTO owner_day_fact (channel_id, day, paid, goods_inc) VALUES (?, ?, 1, 1200)', [$ch, $day]);
+        (new \CW\ChannelAdmin(self::$db))->create('hayativapes', 'Hayati Vapes', 'MAIN', ['127.0.0.1'], 'off', 2400, [], 'orders_only');
+        $root = dirname(__DIR__, 3);
+        $args = ['--from=2026-11-01', '--to=2026-11-29', '--pin-cw-tip=' . str_repeat('a', 40), '--pin-cw-live=' . str_repeat('b', 40)];
+        $both = function () use ($root, $base, $args): array {
+            $tip = self::cli('--finance', ...$args);
+            self::assertSame(0, $tip['code'], $tip['err']);
+            $old = self::proc([PHP_BINARY, '-d', 'memory_limit=256M', "{$root}/tools/finance_fingerprint.php", "--release={$base}", "--code={$root}/src/Ops/FinanceFingerprint.php",
+                '--admin', '--db=' . TestDb::name(), ...$args]);
+            self::assertSame(0, $old['code'], 'the base release runs the tip\'s class: ' . $old['err']);
+            self::assertStringEndsWith("\nok\n", $old['out']);
+            return [$tip['out'], $old['out']];
+        };
+        [$tip, $old] = $both();
+        self::assertSame(hash('sha256', $tip), hash('sha256', $old), 'base and tip: the same bytes on the same data');
+        self::assertArrayHasKey('vapeandgo', self::json($tip)['paypal_forms']);
+        // a normal job moves a closed day: both move alike (no frozen baseline to trip on)
+        self::$db->exec('UPDATE profit_day SET fee_other = fee_other + 1000 WHERE channel_id = ?', [$ch]);
+        [$tip2, $old2] = $both();
+        self::assertNotSame(hash('sha256', $tip), hash('sha256', $tip2));
+        self::assertSame(hash('sha256', $tip2), hash('sha256', $old2));
+        // a difference of CODE shows: a PayPal list naming the orders_only shop (create refuses this; set by hand here)
+        $shops = (string) self::$db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'profit.paypal_shops_vapeandgo'");
+        self::$db->exec("UPDATE app_setting SET value_json = ? WHERE setting_key = 'profit.paypal_shops_vapeandgo'", [(string) json_encode(json_decode($shops, true) . ',hayativapes')]);
+        self::$db->exec("INSERT INTO app_setting (setting_key, value_type, value_json, description) VALUES ('profit.paypal_form_hayativapes', 'string', ?, 'test')", [(string) json_encode('^(\\d+)$')]);
+        try {
+            [$tip3, $old3] = $both();
+            self::assertNotSame(hash('sha256', $tip3), hash('sha256', $old3), 'the two codes read it differently: the comparison fails');
+            self::assertSame('refused:paypal_bad_shops', self::json($tip3)['paypal_forms']['vapeandgo']);
+        } finally {
+            self::$db->exec("UPDATE app_setting SET value_json = ? WHERE setting_key = 'profit.paypal_shops_vapeandgo'", [$shops]);
+            self::$db->exec("DELETE FROM app_setting WHERE setting_key = 'profit.paypal_form_hayativapes'");
+            foreach (['DELETE FROM owner_day_fact', 'DELETE FROM profit_item_day', 'DELETE FROM profit_day'] as $sql) {
+                self::$db->exec($sql . ' WHERE channel_id = ?', [$ch]);
+            }
+        }
+    }
+
+    /** Codex final #18: a GBP 10 change in any figure    /** Codex final #18: a GBP 10 change in any figure the profit pages read (fee_other, fee_cost, gp_fee, delivery_cost, a card fee, a PayPal allocation, the Dashboard's daily facts) moves the fingerprint. */
     public function testATenPoundChangeInAnyProfitFigureMovesTheFingerprint(): void
     {
         $vpg = $this->site('vapeandgo');
