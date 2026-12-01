@@ -9038,7 +9038,8 @@
     tip.style.left = left + 'px';
     tip.style.top = top + 'px';
   };
-  each(document.querySelectorAll('svg [data-tip]'), function (el) {
+  // the charts' marks, and a waterfall row (its one link: name, bar and amount; CW-1198 LOOK3)
+  each(document.querySelectorAll('svg [data-tip], .wf-cells[data-tip]'), function (el) {
     el.addEventListener('mousemove', function (ev) { show(el, ev.clientX, ev.clientY); });
     el.addEventListener('mouseleave', hide);
     el.addEventListener('focus', function () {

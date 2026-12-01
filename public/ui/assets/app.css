@@ -4305,6 +4305,16 @@ svg.chart, svg.share-bar { display: block; width: 100%; height: auto; overflow: 
    it may run into the empty slots beside it). */
 .chart-box { display: grid; grid-template-columns: max-content minmax(0, 1fr); grid-template-areas: "y plot" ". x"; column-gap: 8px; row-gap: 4px; padding: 9px 0; }
 .chart-box > svg.chart { grid-area: plot; }
+/* LOOK3: the picture never shorter than its amounts need (18 px each between its end lines, 20 here): the y column and the picture share
+   that height, the picture stretched to it (preserveAspectRatio none: marks only) */
+.chart-box[data-ticks="2"] > svg.chart { min-height: 20px; }
+.chart-box[data-ticks="3"] > svg.chart { min-height: 40px; }
+.chart-box[data-ticks="4"] > svg.chart { min-height: 60px; }
+.chart-box[data-ticks="5"] > svg.chart { min-height: 80px; }
+.chart-box[data-ticks="6"] > svg.chart { min-height: 100px; }
+.chart-box[data-ticks="7"] > svg.chart { min-height: 120px; }
+.chart-box[data-ticks="8"] > svg.chart { min-height: 140px; }
+.chart-box[data-ticks="9"] > svg.chart { min-height: 160px; }
 .chart-y { grid-area: y; display: flex; flex-direction: column-reverse; justify-content: space-between; margin: -9px 0; color: var(--ink-muted); font: 400 12px/18px var(--font); font-variant-numeric: tabular-nums; text-align: right; }
 .chart-x { grid-area: x; display: flex; min-width: 0; color: var(--ink-muted); }
 .chart-x > span { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; white-space: nowrap; font: 400 12px/18px var(--font); }
@@ -4314,28 +4324,36 @@ svg.chart .grid.zero { stroke: var(--ink-muted); }
 svg.chart .bar { fill: var(--sec-tint, #d8efe6); stroke: var(--st-green); stroke-width: .5; cursor: pointer; }
 svg.chart .bar.part { fill-opacity: .45; }
 svg.chart .bar.neg { fill: #f6d7dc; stroke: var(--st-red); }
-svg.chart .bar:hover, svg.chart .bar:focus, svg.chart .bar.is-on, svg.wf-bar rect:hover, svg.wf-bar rect.is-on, svg.share-bar rect:hover,
+svg.chart .bar:hover, svg.chart .bar:focus, svg.chart .bar.is-on, a.wf-cells:hover svg.wf-bar rect, .wf-cells.is-on svg.wf-bar rect, svg.share-bar rect:hover,
 svg.share-bar rect.is-on { fill-opacity: 1; stroke: var(--ink); stroke-width: 1.5; outline: none; }
 svg.chart .line { fill: none; stroke-width: 2; }
 svg.chart .line.main { stroke: var(--accent); }
 svg.chart .line.faint { stroke: var(--ink-muted); stroke-dasharray: 4 3; stroke-width: 1.5; }
 svg.chart .dot { fill: var(--accent); }
 svg.chart.is-hidden-line [data-series="line"], svg.chart.is-hidden-faint [data-series="faint"] { display: none; }
-/* The waterfall (Ui\Charts::waterfall): HTML rows, name (with its chips, the page's .chip.needs) | bar | amount, the words at the card's own
-   text size; every row's bar column the same width, so all bars share one scale; the total row ruled off and bold. On a phone: the name and
-   the amount, the bar under them. */
-.wf-chart { display: grid; gap: 6px; }
-.wf-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 6rem; grid-template-areas: "label bar amount"; align-items: center; column-gap: 12px; row-gap: 2px; min-width: 0; }
+/* The waterfall (Ui\Charts::waterfall): HTML rows, each row's cells (ONE link when it has a page: name, bar and amount, LOOK3) name (with its
+   chips, the page's .chip.needs) | bar | amount, the words at the card's own text size; every row's bar column the same width, so all bars
+   share one scale; the total row ruled off and bold. In a narrow card (its own width: a container query, LOOK3) or on a phone (the fallback):
+   the name and the amount, the bar under them. */
+.wf-chart { display: grid; gap: 6px; container: wf / inline-size; }
+.wf-row { min-width: 0; }
+.wf-cells { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 6rem; grid-template-areas: "label bar amount"; align-items: center; column-gap: 12px; row-gap: 2px; min-width: 0; }
+a.wf-cells { color: inherit; text-decoration: none; border-radius: var(--r-8); }
+a.wf-cells:hover .wf-name { text-decoration: underline; }
 .wf-row-total { margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--line); }
-.wf-label { grid-area: label; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.wf-label { grid-area: label; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--ink); overflow-wrap: anywhere; }
 .wf-row-total .wf-name { font-weight: 600; }
-.wf-label .chip { margin-left: 4px; }
+.wf-label .chip { max-width: 100%; }
 .wf-amount { grid-area: amount; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 svg.wf-bar { grid-area: bar; display: block; width: 100%; height: 16px; overflow: visible; }
 svg.wf-bar .wf-zero { stroke: var(--ink-muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
+svg.wf-bar rect { vector-effect: non-scaling-stroke; }
 svg.wf-bar .wf-up { fill: var(--st-green); }
 svg.wf-bar .wf-down { fill: var(--st-red); }
 svg.wf-bar .wf-total { fill: var(--ink); }
+@container wf (max-width: 479.98px) {
+  .wf-cells { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label amount" "bar bar"; }
+}
 svg.share-bar .way-0, .way-key.way-0 { fill: var(--st-green); background: var(--st-green); }
 svg.share-bar .way-1, .way-key.way-1 { fill: var(--accent); background: var(--accent); }
 svg.share-bar .way-2, .way-key.way-2 { fill: var(--st-amber); background: var(--st-amber); }
@@ -4346,13 +4364,14 @@ svg.share-bar .way-4, .way-key.way-4, svg.share-bar .way-5, .way-key.way-5 { fil
    row is full (a phone too); an item = its key (the drawn series' shape and colour: the bars' tint and green edge, the line with its dot, the
    days before's 4-3 dashes) and its words, on ONE line. Its own class names: the items were the shared .key (section 13: the segments'
    14 x 10 px swatch), which made each item 14 px wide, so the words wrapped over each other and the line keys shrank to nothing. A series
-   switch keeps the button's height (44 px on a phone) and looks switched off when its series is hidden. */
+   switch keeps the button's height (44 px on a phone); when its series is hidden its words are crossed out at full contrast and only its key
+   fades (LOOK3). */
 .chart-legend { display: flex; flex-flow: row wrap; align-items: center; gap: 4px 16px; margin: 8px 0 0; color: var(--ink-muted); font: 500 13px/18px var(--font); }
 .legend-item { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 34px; white-space: nowrap; }
 .chart-legend .legend-item { margin: 0; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; }
 .chart-legend button.legend-item { cursor: pointer; }
 .chart-legend button.legend-item:hover { background: var(--page-alt); color: var(--ink); }
-.chart-legend button.legend-item[aria-pressed="false"] { opacity: .55; }
+.chart-legend button.legend-item[aria-pressed="false"] .legend-key { opacity: .35; }
 .chart-legend button.legend-item[aria-pressed="false"] .legend-label { text-decoration: line-through; }
 .legend-key { display: inline-block; flex: none; width: 20px; height: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .legend-key.bar { width: 12px; background: var(--sec-tint, #d8efe6); border: 1px solid var(--st-green); border-radius: 2px; }
@@ -4370,5 +4389,5 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
   .dash-grid, .dash-grid.three, .dash-two { grid-template-columns: minmax(0, 1fr); }
   svg.chart { aspect-ratio: 2 / 1; }
   .chart-x { display: none; }
-  .wf-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label amount" "bar bar"; }
+  .wf-cells { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label amount" "bar bar"; }
 }

@@ -55,7 +55,8 @@ final class Charts
      * (its class) and $legend the series' words [bar, line, faint]. The markup (LOOK2): <div class="chart-box {kind}-box"> holding the amounts up
      * the side (.chart-y, lowest first, one per grid line: app.css spreads them evenly over the picture's height, each centred on its line), the
      * picture (<svg class="{kind} chart">: grid lines, bars, lines; no word) and one slot under each bar (.chart-x) holding its day or hour when
-     * it is one shown (every bar up to 12, else the first, the last and every n/6th: as before).
+     * it is one shown (every bar up to 12, else the first, the last and every n/6th, but none closer to the last than that gap). The box's
+     * data-ticks (the number of amounts) lets app.css keep the picture as tall as its amounts need (LOOK3).
      *
      * @param list<array<string, mixed>> $points
      * @param array{0: string, 1: ?string, 2: ?string} $legend
@@ -83,7 +84,9 @@ final class Charts
         $fmt = static fn (int $v): string => $money ? self::pounds($v) : number_format($v);
         $out = '<svg class="' . self::e($kind) . ' chart" viewBox="0 0 ' . self::W . ' ' . self::H . '" role="img" aria-label="' . self::e($legend[0]) . '" preserveAspectRatio="none">';
         $side = '';
+        $ticks = 0;
         for ($v = $bottom; $v <= $top; $v += $step) {
+            $ticks++;
             $out .= '<line class="grid' . ($v === 0 ? ' zero' : '') . '" x1="0" x2="' . self::W . '" y1="' . $y($v) . '" y2="' . $y($v) . '"/>';
             $side .= '<span>' . self::e($fmt($v)) . '</span>';
         }
@@ -108,7 +111,9 @@ final class Charts
             if (isset($p['faint']) && $p['faint'] !== null) {
                 $faint[] = $cx . ',' . $y((int) $p['faint']);
             }
-            $shown = $n <= 12 || $i === 0 || $i === $n - 1 || $i % (int) ceil($n / 6) === 0;
+            // LOOK3 (Codex #5): the last is always shown, so a word closer to it than the usual gap is left out (31 Oct beside 1 Nov overlapped)
+            $gap = (int) ceil($n / 6);
+            $shown = $n <= 12 || $i === 0 || $i === $n - 1 || ($i % $gap === 0 && $n - 1 - $i >= $gap);
             $under .= '<span>' . ($shown ? self::e((string) ($p['label'] ?? '')) : '') . '</span>';
         }
         if ($faint !== [] && $legend[2] !== null) {
@@ -121,18 +126,18 @@ final class Charts
                 $out .= '<circle class="dot" data-series="line" cx="' . $px . '" cy="' . $py . '" r="2.5"/>';
             }
         }
-        return new Svg('<div class="chart-box ' . self::e($kind) . '-box"><div class="chart-y" aria-hidden="true">' . $side . '</div>' . $out . '</svg>'
+        return new Svg('<div class="chart-box ' . self::e($kind) . '-box" data-ticks="' . $ticks . '"><div class="chart-y" aria-hidden="true">' . $side . '</div>' . $out . '</svg>'
             . '<div class="chart-x" aria-hidden="true">' . $under . '</div></div>');
     }
 
     /**
      * The waterfall (PLAN 4.3 W4; LOOK2, the lead, 1 Dec 2026: readable on a phone and on a desktop): HTML rows (<div class="wf-chart">, a row
-     * each, the total last), each row its name (.wf-name: a link to its page when it has one) with its chips (the page's own <span class="chip
-     * needs">, its tip as the title), its bar (a small <svg class="wf-bar">, no word in it: the step starts where the one before ended, green up,
-     * red down, the total solid from 0; every row on one scale, 0..1000 over the column) and its amount (.wf-amount); app.css lays them out
-     * name | bar | amount, and on a phone the name and the amount with the bar under them. $steps list of ['label' => string, 'amount' => int,
-     * 'href' => ?string, 'mark' => ?string, 'chips' => list<array{text: string, tip: string}>]; $total the same keys. A row's mark is in its bar's
-     * tip and title.
+     * each, the total last), each row's cells (.wf-cells: ONE link to its page when it has one, LOOK3) holding its name (.wf-name) with its chips
+     * (the page's own <span class="chip needs">, its tip as the title), its bar (a small <svg class="wf-bar">, no word in it: the step starts
+     * where the one before ended, green up, red down, the total solid from 0; every row on one scale, 0..1000 over the column) and its amount
+     * (.wf-amount); app.css lays them out name | bar | amount, and in a narrow card or on a phone the name and the amount with the bar under
+     * them. $steps list of ['label' => string, 'amount' => int, 'href' => ?string, 'mark' => ?string, 'chips' => list<array{text: string, tip:
+     * string}>]; $total the same keys. A row's mark is in its tooltip (the cells' data-tip) and its bar's title.
      *
      * @param list<array<string, mixed>> $steps
      * @param array{label: string, amount: int, href: ?string, mark?: ?string, chips?: list<array{text: string, tip: string}>} $total
@@ -161,9 +166,7 @@ final class Charts
             $run = $isTotal ? $run : $run + $a;
             $cls = $isTotal ? 'wf-total' : ($a >= 0 ? 'wf-up' : 'wf-down');
             $tip = $s['label'] . '|' . self::pounds($a) . (($s['mark'] ?? null) !== null ? '|' . $s['mark'] : '');
-            $name = ($s['href'] ?? null) !== null
-                ? '<a class="wf-name" href="' . self::e((string) $s['href']) . '">' . self::e((string) $s['label']) . '</a>'
-                : '<span class="wf-name">' . self::e((string) $s['label']) . '</span>';
+            $name = '<span class="wf-name">' . self::e((string) $s['label']) . '</span>';
             $chips = '';
             foreach ($s['chips'] ?? [] as $c) {
                 $chips .= ' <span class="chip needs" title="' . self::e((string) $c['tip']) . '">' . self::e((string) $c['text']) . '</span>';
@@ -171,9 +174,13 @@ final class Charts
             $bar = '<svg class="wf-bar" viewBox="0 0 ' . self::WF_W . ' ' . self::WF_H . '" preserveAspectRatio="none" aria-hidden="true" focusable="false">'
                 . '<line class="wf-zero" x1="' . $x(0) . '" x2="' . $x(0) . '" y1="0" y2="' . self::WF_H . '"/>'
                 . '<rect class="' . $cls . '" x="' . min($x($from), $x($to)) . '" y="3" width="' . max(2.0, round(abs($x($to) - $x($from)), 1)) . '" height="' . (self::WF_H - 6)
-                . '" data-tip="' . self::e($tip) . '"><title>' . self::e(str_replace('|', ' - ', $tip)) . '</title></rect></svg>';
-            $out .= '<div class="wf-row' . ($isTotal ? ' wf-row-total' : '') . '" role="listitem"><span class="wf-label">' . $name . $chips . '</span>' . $bar
-                . '<span class="wf-amount num">' . self::e(self::pounds($a)) . '</span></div>';
+                . '"><title>' . self::e(str_replace('|', ' - ', $tip)) . '</title></rect></svg>';
+            // LOOK3 (Codex #2): a row with a page is ONE link holding its name, bar and amount (a click anywhere on it, a second tap on its bar),
+            // its tooltip on the link's focus and hover (app.js: data-tip); a row without one is no link and no tab stop
+            $cells = '<span class="wf-label">' . $name . $chips . '</span>' . $bar . '<span class="wf-amount num">' . self::e(self::pounds($a)) . '</span>';
+            $out .= '<div class="wf-row' . ($isTotal ? ' wf-row-total' : '') . '" role="listitem">' . (($s['href'] ?? null) !== null
+                ? '<a class="wf-cells" href="' . self::e((string) $s['href']) . '" data-tip="' . self::e($tip) . '">' . $cells . '</a>'
+                : '<div class="wf-cells" data-tip="' . self::e($tip) . '">' . $cells . '</div>') . '</div>';
         }
         return new Svg($out . '</div>');
     }
