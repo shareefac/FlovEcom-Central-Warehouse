@@ -59,7 +59,7 @@ final class HayatiCheckTest extends StockTestCase
     }
 
     /** @param list<string> $cmd @return array{code: int, out: string, err: string} */
-    private static function run(array $cmd): array
+    private static function proc(array $cmd): array
     {
         $p = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__, 3));
         self::assertIsResource($p);
@@ -267,7 +267,7 @@ final class HayatiCheckTest extends StockTestCase
         }
         $after = self::cli('--finance', '--from=2026-10-01', '--to=2026-11-29');
         self::assertSame(0, $after['code'], $after['err']);
-        $bin = self::run([PHP_BINARY, "{$root}/bin/finance_fingerprint.php", '--admin', '--db=' . TestDb::name(), '--from=2026-10-01', '--to=2026-11-29']);
+        $bin = self::proc([PHP_BINARY, "{$root}/bin/finance_fingerprint.php", '--admin', '--db=' . TestDb::name(), '--from=2026-10-01', '--to=2026-11-29']);
         self::assertSame(hash('sha256', $after['out']), hash('sha256', $bin['out']), 'bin/finance_fingerprint.php: the same bytes');
         // the kit's copy: the runner and the class file side by side in a folder of their own
         $dir = sys_get_temp_dir() . '/cw-hybase-' . bin2hex(random_bytes(4));

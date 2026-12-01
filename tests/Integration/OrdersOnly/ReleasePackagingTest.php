@@ -26,7 +26,7 @@ final class ReleasePackagingTest extends IntegrationTestCase
     }
 
     /** @param list<string> $cmd @return array{code: int, out: string, err: string} */
-    private static function run(array $cmd, string $cwd): array
+    private static function proc(array $cmd, string $cwd): array
     {
         $p = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
         self::assertIsResource($p);
@@ -56,7 +56,7 @@ final class ReleasePackagingTest extends IntegrationTestCase
             $cmd[] = '--exclude=' . $e;
         }
         array_push($cmd, $root . '/', $this->dir . '/');
-        $r = self::run($cmd, $root);
+        $r = self::proc($cmd, $root);
         self::assertSame(0, $r['code'], 'rsync: ' . $r['err']);
         symlink("{$root}/vendor", "{$this->dir}/vendor"); // the box's composer install
         self::assertDirectoryDoesNotExist("{$this->dir}/tools");
@@ -66,10 +66,10 @@ final class ReleasePackagingTest extends IntegrationTestCase
             self::assertFileExists("{$this->dir}/{$f}", "{$f} is in the release");
         }
         $args = ['--admin', '--db=' . TestDb::name(), '--from=2026-10-01', '--to=2026-11-29'];
-        $tree = self::run([PHP_BINARY, '-d', 'memory_limit=256M', "{$root}/bin/hayati_check.php", '--finance', ...$args], $root);
+        $tree = self::proc([PHP_BINARY, '-d', 'memory_limit=256M', "{$root}/bin/hayati_check.php", '--finance', ...$args], $root);
         self::assertSame(0, $tree['code'], $tree['err']);
         foreach ([["{$this->dir}/bin/hayati_check.php", '--finance'], ["{$this->dir}/bin/finance_fingerprint.php"]] as $c) {
-            $r = self::run([PHP_BINARY, '-d', 'memory_limit=256M', ...$c, ...$args], $this->dir);
+            $r = self::proc([PHP_BINARY, '-d', 'memory_limit=256M', ...$c, ...$args], $this->dir);
             self::assertSame(0, $r['code'], implode(' ', $c) . ' from the assembled release: ' . $r['err'] . $r['out']);
             self::assertStringEndsWith("\nok\n", $r['out']);
             self::assertSame(hash('sha256', $tree['out']), hash('sha256', $r['out']), implode(' ', $c) . ': the same bytes as the tree');
