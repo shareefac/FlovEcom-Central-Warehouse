@@ -124,7 +124,7 @@ final class ProfitController
         }
         $hourChart = \CW\Ui\Charts::bars($hours, [Words::DASH['hours'], Words::DASH['line_orders'], null], 'hour-chart', false);
         $ways = [];
-        foreach ($d['orders']['ways'] as $code => $n) {
+        foreach ($d['orders']['ways'] ?? [] as $code => $n) {
             $ways[] = ['label' => self::gateway((string) $code), 'value' => $n];
         }
         $gifts = $req->param('gifts') !== '1';

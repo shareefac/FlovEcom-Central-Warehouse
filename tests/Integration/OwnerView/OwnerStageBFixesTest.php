@@ -285,6 +285,44 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
         self::assertSame('starts 1 Dec 2026', $cells['Vape Big']);
     }
 
+    /** The lead after the trial of faf3c21 (G3): the Profit section's own link opens Profit summary for Finance, as before; the Dashboard only for the owner's job. */
+    public function testTheProfitLinkOpensWhatItOpenedBeforeAndTheDashboardOnlyForTheOwner(): void
+    {
+        self::threeShops();
+        $link = static function (\CW\Tests\Support\UiResponse $r): string {
+            return (string) (new \DOMXPath($r->dom()))->evaluate("string(//a[contains(@class, 'nav-item') and contains(@class, 'sec-profit')]/@href)");
+        };
+        $fin = $this->signIn($this->uiUser('finance'));
+        $page = $fin->get('/ui/profit/periods');
+        self::assertSame(200, $page->status);
+        self::assertSame('/ui/profit', $link($page), 'Finance: the Profit link opens Profit summary, as before');
+        self::assertStringContainsString('href="/ui/profit/dashboard"', $page->body, 'the Dashboard is an added entry of the section');
+        $owner = $this->signIn($this->ownerUser());
+        self::assertSame('/ui/profit/dashboard', $link($owner->get('/ui/profit/real')), 'the owner\'s job: the Profit link opens the Dashboard');
+    }
+
+    /** The lead (1 Dec): the order-based cards (order facts, sent in part, discounts) are read up to 93 days; over it they say so, the rest shows the whole range. */
+    public function testOverNinetyThreeDaysTheOrderCardsSaySoAndReadNoOrders(): void
+    {
+        $shops = self::shopsWithDays();
+        $over = (new OwnerDashboard(self::$db, Caller::system('t'), true))->build($shops['vapeandgo'], '2026-08-29', '2026-11-30', false, '2026-11-30', '2026-11-30 12:00:00',
+            static function (string $m): void {
+            });
+        self::assertSame(94, \CW\Expenses\RegularCostMath::days('2026-08-29', '2026-11-30'));
+        self::assertNull($over['orders'], '93 days + 1: no order read');
+        self::assertNull($over['partial']);
+        self::assertNotEmpty($over['points']['list'], 'the sales and profit of the whole range still drawn');
+        $in = (new OwnerDashboard(self::$db, Caller::system('t'), true))->build($shops['vapeandgo'], '2026-08-30', '2026-11-30', false, '2026-11-30', '2026-11-30 12:00:00',
+            static function (string $m): void {
+            });
+        self::assertNotNull($in['orders'], '93 days: the orders read');
+        self::assertNotNull($in['partial']);
+        $web = $this->signIn($this->ownerUser());
+        $page = $web->get('/ui/profit/dashboard', ['store' => (string) $shops['vapeandgo'], 'period' => 'choose', 'from' => '2026-08-29', 'to' => '2026-11-30']);
+        self::assertSame(200, $page->status, $page->describe());
+        self::assertGreaterThanOrEqual(3, substr_count($page->text(), \CW\Ui\Words::say('DASH', 'orders_over', '93')), 'the order cards say so');
+    }
+
     public function testF14HoursAndTheHeadlineShareOneUkCutOnBothClockChangeDays(): void
     {
         $shops = self::threeShops();

@@ -28,6 +28,12 @@ final class OwnerDashboard
     public const MAX_DAYS = 366;
     /** The products' lists are read up to this many days; over it the card links to Profit by product (PLAN 5.6). */
     public const PRODUCT_MAX_DAYS = 93;
+    /**
+     * The order-based cards (payment ways, refunds and discounts, sent in part and follow-ups, discounts per day, the orders sold at a loss) are
+     * read up to this many days, as the products' lists (the lead, 1 Dec 2026, after the year-size benchmark: they read every order of the days);
+     * over it they say "shown for up to 93 days"; the sales and profit figures and charts (the profit days) show the whole range.
+     */
+    public const ORDERS_MAX_DAYS = self::PRODUCT_MAX_DAYS;
     /** A product sold under this many pence a unit is a gift (the tick "leave out gifts"). */
     public const GIFT_PENCE = 5;
     /** The day chart: by day up to this many days, by week up to WEEKS_MAX weeks, else by month. */
@@ -354,10 +360,11 @@ final class OwnerDashboard
                 'last_7' => [$t->modify('-6 days')->format('Y-m-d'), $today], 'this_month' => [$t->format('Y-m-01'), $today]] as $k => [$a, $b]) {
                 $glance[] = ['key' => $k, 'from' => $a, 'to' => $b, 'sales' => $sum($a, $b)['goods'], 'real' => $this->withExpenses ? $realOn($a, $b) : null];
             }
-            $orders = $this->orderFacts($from, $to, $ids);
+            $orderDays = RegularCostMath::days($from, $to) <= self::ORDERS_MAX_DAYS;
+            $orders = $orderDays ? $this->orderFacts($from, $to, $ids) : null;
             return $out + [
                 'glance' => $glance, 'products' => RegularCostMath::days($from, $to) <= self::PRODUCT_MAX_DAYS ? [$by => $sv->topAndBottom($from, $to, $shop, $by)] : null,
-                'today' => $this->todaySoFar($today, $nowUtc, $ids), 'orders' => $orders, 'partial' => $this->partial($from, $to, $ids, $orders['resent']),
+                'today' => $this->todaySoFar($today, $nowUtc, $ids), 'orders' => $orders, 'partial' => $orders === null ? null : $this->partial($from, $to, $ids, $orders['resent']),
                 'bills' => $this->seesBills ? $this->billsTo() : [],
             ];
         });
@@ -483,7 +490,9 @@ final class OwnerDashboard
             . 'SUM(line_refund_inc + order_refund_inc + delivery_refund_inc > 0) AS refunded, SUM(line_refund_inc + order_refund_inc) AS goods_refund_inc, '
             . 'SUM(delivery_refund_inc) AS delivery_refund_inc, SUM(discount_inc) AS discount_inc, SUM(goods_inc) AS goods_inc, SUM(resends) AS resends, '
             . 'SUM(resends > 0) AS resent_orders, SUM(resend_cost) AS resend_cost, SUM(units > 0 AND margin_bp < 0) AS at_loss, SUM(discount_inc > 0) AS with_d '
-            . "FROM sale_order WHERE day BETWEEN ? AND ? AND paid_at IS NOT NULL AND parent_ref IS NULL AND channel_id IN ({$in}) GROUP BY day, gateway", [$from, $to, ...$ids]) as $r) {
+            // the days' index (ix_sale_order_day): never the channel's whole primary key (the year-size benchmark: the optimiser took it)
+            . "FROM sale_order FORCE INDEX (ix_sale_order_day) WHERE day BETWEEN ? AND ? AND paid_at IS NOT NULL AND parent_ref IS NULL AND channel_id IN ({$in}) "
+            . 'GROUP BY day, gateway', [$from, $to, ...$ids]) as $r) {
             foreach ($keys as $k) {
                 $all[$k] += (int) $r[$k];
             }
@@ -525,7 +534,7 @@ final class OwnerDashboard
         // day (the year-size benchmark of e05ecc6: ONE statement over a union of orders and parcels took 5.5 s for a month, the join of every
         // parcel of the whole table; these two each read their own index range)
         foreach ($this->db->all('SELECT day, COALESCE(SUM(n >= 2), 0) AS multi, COALESCE(SUM(part = 1), 0) AS part FROM (SELECT o.day AS day, COUNT(*) AS n, '
-            . 'MAX(p.is_partial) AS part FROM sale_order o JOIN sale_parcel p ON p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL '
+            . 'MAX(p.is_partial) AS part FROM sale_order o FORCE INDEX (ix_sale_order_day) JOIN sale_parcel p ON p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL '
             . "WHERE o.day BETWEEN ? AND ? AND o.parent_ref IS NULL AND o.channel_id IN ({$in}) GROUP BY o.channel_id, o.order_ref, o.day "
             . 'HAVING COUNT(*) >= 2 OR MAX(p.is_partial) = 1) x GROUP BY day', [$from, $to, ...$ids]) as $r) {
             $d = (string) $r['day'];
@@ -533,14 +542,16 @@ final class OwnerDashboard
         }
         // the follow-ups: the live parcels labelled around the days (by ix_sale_parcel_label) of orders that are not re-sends, each with an EARLIER
         // live labelled parcel of its order (label time, then its key: the order's first labelled parcel, over its whole history, is never one)
-        foreach ($this->db->all('SELECT p.label_at FROM sale_parcel p JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref AND o.parent_ref IS NULL '
+        // counted per UTC hour in the database (a UK day is whole UTC hours, both clock changes too), the hours put on their UK day here
+        foreach ($this->db->all("SELECT DATE_FORMAT(p.label_at, '%Y-%m-%d %H:00:00') AS h, COUNT(*) AS n FROM sale_parcel p FORCE INDEX (ix_sale_parcel_label) "
+            . 'JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref AND o.parent_ref IS NULL '
             . "WHERE p.label_at BETWEEN ? AND ? AND p.removed_at IS NULL AND p.channel_id IN ({$in}) AND EXISTS (SELECT 1 FROM sale_parcel q "
             . 'WHERE q.channel_id = p.channel_id AND q.order_ref = p.order_ref AND q.removed_at IS NULL AND q.label_at IS NOT NULL '
-            . 'AND (q.label_at < p.label_at OR (q.label_at = p.label_at AND q.parcel_ref < p.parcel_ref)))', [$lo, $hi, ...$ids]) as $r) {
-            $ld = (new \DateTimeImmutable((string) $r['label_at'], new \DateTimeZone('UTC')))->setTimezone($uk)->format('Y-m-d');
+            . 'AND (q.label_at < p.label_at OR (q.label_at = p.label_at AND q.parcel_ref < p.parcel_ref))) GROUP BY h', [$lo, $hi, ...$ids]) as $r) {
+            $ld = (new \DateTimeImmutable((string) $r['h'], new \DateTimeZone('UTC')))->setTimezone($uk)->format('Y-m-d');
             if ($ld >= $from && $ld <= $to) {
                 $days[$ld] ??= $blank;
-                $days[$ld]['follow']++;
+                $days[$ld]['follow'] += (int) $r['n'];
             }
         }
         foreach ($resent as $d => $n) {

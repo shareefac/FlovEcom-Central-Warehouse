@@ -11109,6 +11109,7 @@ final class Words
         'faint_before' => 'Sales, the days before',
         'days_checking' => 'Day figures are being checked: the real profit of each day is not shown now (line, day table, downloads). The Real profit page has the figures.',
         'glance_checking' => 'real profit being checked',
+        'orders_over' => 'Shown for up to %s days - choose a shorter period.',
         'wf' => 'Where the money went',
         'wf_checking' => 'This picture is being checked. The Real profit tile and the Real profit page have the figures.',
         'wf_goods' => 'Sales (less refunds)',

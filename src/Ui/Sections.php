@@ -223,8 +223,10 @@ final class Sections
         ]],
         // ---- Profit step 1 (0074; docs/decisions.md PR23): what each order sold for, cost to buy and the margin. Read only, the Finance job.
         'profit' => ['tabs' => [
-            // CW-1198 (0088; docs/decisions.md OV9): the Dashboard, the section's first entry (Finance, and the business owner's first page).
-            'profit_dashboard' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/dashboard', 'match' => ['/ui/profit/dashboard*']]]],
+            // CW-1198 (0088; docs/decisions.md OV9): the Dashboard, an ADDED first entry. The section's own link opens it only for a holder of a
+            // limited job (the business owner's first page); for everyone else the section opens what it opened before, Profit summary (PLAN
+            // 7.2; the lead after the trial of faf3c21, which found the link moved): 'limited_link'.
+            'profit_dashboard' => ['limited_link' => true, 'pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/dashboard', 'match' => ['/ui/profit/dashboard*']]]],
             'profit_summary' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit', 'match' => ['/ui/profit']]]],
             // CW-1150 (0079; docs/decisions.md EX15): the real profit per shop (the drawing ProfitMonth), Finance's.
             // CW-1197 (0087; DE12): Delivery not billed yet, the Real profit line's drill-down, under the same entry (no menu item of its own)
@@ -467,7 +469,10 @@ final class Sections
         $nav = [];
         foreach ($tabsOf as $s => $list) {
             $main = array_values(array_filter($list, static fn (array $t): bool => !$t['more']));
-            $first = $main[0] ?? array_values($list)[0];
+            // the section's own link: its first entry, but never an entry that is the link of a limited job only, for the others (CW-1198)
+            $linkable = \CW\Auth\Permissions::hasLimited($roles) ? $main
+                : array_values(array_filter($main, static fn (array $t): bool => (self::MAP[$s]['tabs'][$t['key']]['limited_link'] ?? false) !== true));
+            $first = $linkable[0] ?? $main[0] ?? array_values($list)[0];
             $count = (int) array_sum(array_column($list, 'count'));
             // One entry counted: its words (the inbox's, AV10); several: "waiting for you".
             $counted = array_values(array_filter($list, static fn (array $t): bool => $t['count'] > 0));

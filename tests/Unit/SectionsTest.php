@@ -65,7 +65,8 @@ final class SectionsTest extends TestCase
             foreach ($section['tabs'] as $t => $tab) {
                 $what = "{$s} / {$t}";
                 self::assertArrayHasKey($t, Words::MENU, "{$what}: its name");
-                self::assertSame([], array_diff(array_keys($tab), ['pages', 'keep', 'more']), $what);
+                // limited_link (CW-1198): the section's own link only for a holder of a limited job
+                self::assertSame([], array_diff(array_keys($tab), ['pages', 'keep', 'more', 'limited_link']), $what);
                 self::assertArrayHasKey($t, Words::MENU_HELP, "{$what}: its line under the header's More");
                 $keys = [];
                 foreach ($tab['pages'] as $page) {

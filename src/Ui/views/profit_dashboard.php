@@ -47,7 +47,9 @@ $dayReal = $d['withExpenses'] && $d['daysOk'];
 $updating = $d['withExpenses'] && ($d['updating'] ?? false);
 $tod = $d['today'];
 $weekday = (new \DateTimeImmutable($tod['lastDay']))->format('l');
-$loss = $d['orders']['all'];
+// the order-based cards: read up to OwnerDashboard::ORDERS_MAX_DAYS (null over it: each says so)
+$loss = $d['orders']['all'] ?? null;
+$ordersOver = \CW\Ui\Words::say('DASH', 'orders_over', (string) \CW\Profit\OwnerDashboard::ORDERS_MAX_DAYS);
 $lookNoCost = 0;
 $gpEst = false;
 $notStarted = [];
@@ -205,7 +207,7 @@ $sumRows = static function (array $rows, string $k): int {
 <?php if ($billsText !== '' && $links['bills'] !== null): ?>
     <li><a href="<?= $e($links['bills']) ?>"><?= $say('DASH', 'look_bills', $billsText) ?></a></li>
 <?php endif; ?>
-<?php if ((int) $loss['at_loss'] > 0): ?>
+<?php if ($loss !== null && (int) $loss['at_loss'] > 0): ?>
     <li><a href="<?= $e($links['loss']) ?>"><?= $say('DASH', 'look_loss', number_format((int) $loss['at_loss']), $c['orders'] > 0 ? number_format(100 * (int) $loss['at_loss'] / $c['orders'], 1) . '%' : '-') ?></a></li>
 <?php endif; ?>
 <?php if ($byList !== null && $byList['lost_count'] > 0): ?>
@@ -300,6 +302,8 @@ $sumRows = static function (array $rows, string $k): int {
 <?php if ($waysChart !== null): ?>
   <figure class="dash-fig"><?= $svg($waysChart) ?><figcaption class="muted"><?= $e($D['ways']) ?></figcaption></figure>
   <ul class="dash-list ways"><?php foreach ($ways as $i => $w): ?><li><span class="way-key way-<?= $e((string) min($i, 5)) ?>" aria-hidden="true"></span><?= $e($w['label']) ?>: <?= $n($w['value']) ?></li><?php endforeach; ?></ul>
+<?php elseif ($d['orders'] === null): ?>
+  <p class="muted"><?= $e($ordersOver) ?></p>
 <?php endif; ?>
 <?php if ($links['card_fees'] !== null): ?>
   <p class="muted"><a href="<?= $e($links['card_fees']) ?>"><?= $e(\CW\Ui\Words::MENU['profit_card_fees']) ?></a> <?= $e($D['all_shops_link']) ?></p>
@@ -309,6 +313,9 @@ $sumRows = static function (array $rows, string $k): int {
 
 <section class="card dash-card dash-refunds" aria-labelledby="dash-ref-h">
   <div class="board-head"><h2 id="dash-ref-h" class="board-title"><?= $e($D['refunds']) ?></h2></div>
+<?php if ($loss === null): ?>
+  <p class="muted"><?= $e($ordersOver) ?></p>
+<?php else: ?>
   <p class="muted"><?= $say('DASH', 'paid_count', number_format((int) $loss['paid']), number_format((int) $loss['nothing_left'])) ?></p>
   <dl class="dash-dl">
     <div><dt><?= $e($D['refunded']) ?></dt><dd class="num"><?= $n((int) $loss['refunded']) ?></dd></div>
@@ -319,12 +326,16 @@ $sumRows = static function (array $rows, string $k): int {
     <div><dt><?= $e($D['resend_cost']) ?></dt><dd class="num"><?= $e($pence((int) $loss['resend_cost'])) ?></dd></div>
   </dl>
   <p class="muted"><?= $e($D['paid_day']) ?> <a href="<?= $e($links['orders']) ?>"><?= $e(\CW\Ui\Words::MENU['profit_orders']) ?></a></p>
+<?php endif; ?>
 </section>
 </div>
 
 <div class="dash-grid">
 <section class="card dash-card dash-partial" aria-labelledby="dash-part-h">
   <div class="board-head"><h2 id="dash-part-h" class="board-title"><?= $e($D['partial']) ?></h2></div>
+<?php if ($d['partial'] === null): ?>
+  <p class="muted"><?= $e($ordersOver) ?></p>
+<?php else: ?>
   <div class="table-wrap">
   <table class="stack rp-table dash-partial-table" data-sortable="1">
     <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><th scope="col" class="num"><?= $e($D['part_orders']) ?></th><th scope="col" class="num"><?= $e($D['multi_orders']) ?></th><th scope="col" class="num"><?= $e($D['follow_parcels']) ?></th><th scope="col" class="num"><?= $e($D['resent_orders']) ?></th></tr></thead>
@@ -337,10 +348,14 @@ $sumRows = static function (array $rows, string $k): int {
   </table>
   </div>
   <p class="muted"><?= $e($D['partial_note']) ?></p>
+<?php endif; ?>
 </section>
 
 <section class="card dash-card dash-discounts" aria-labelledby="dash-disc-h">
   <div class="board-head"><h2 id="dash-disc-h" class="board-title"><?= $e($D['discount_card']) ?></h2></div>
+<?php if ($d['orders'] === null): ?>
+  <p class="muted"><?= $e($ordersOver) ?></p>
+<?php else: ?>
   <div class="table-wrap">
   <table class="stack rp-table dash-discount-table" data-sortable="1">
     <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><th scope="col" class="num"><?= $e($D['discount_orders']) ?></th><th scope="col" class="num"><?= $e($D['discount_total']) ?></th></tr></thead>
@@ -353,5 +368,6 @@ $sumRows = static function (array $rows, string $k): int {
   </table>
   </div>
   <p class="muted"><?= $e($D['discount_split']) ?></p>
+<?php endif; ?>
 </section>
 </div>
