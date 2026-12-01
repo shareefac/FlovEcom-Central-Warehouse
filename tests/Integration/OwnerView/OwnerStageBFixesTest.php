@@ -20,7 +20,7 @@ use CW\Ui\Words;
  *  #3  a failed day check hides the daily Real profit from EVERY presentation (line, tooltips, the day table, both day downloads);
  *  #5  the statement budget of a signed-in owner's Dashboard: one shop at most 40, All shops at most 60, CW-1197's evaluation at most once
  *      and its kept row consulted once per request (DE17);
- *  #10 a follow-up parcel of an order paid before the days counts on its label day;
+ *  #10 a follow-up parcel of an order paid before the days counts on its label day (from the daily facts, OV17);
  *  #11 the days before's Real profit is there when the counted shop-days hold only an expense;
  *  #12 a download is the screen's own table (the estimate column of Profit by day; the gift setting of the products);
  *  #13 a shop row of the shops side by side opens that shop for the page only (no pick);
@@ -48,6 +48,7 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
             OwnerDashboard::$tamper = null;
         }
         self::$db->exec("UPDATE app_setting SET value_json = CAST('\"off\"' AS JSON) WHERE setting_key = 'delivery.est_mode'");
+        self::$db->exec("DELETE FROM profit_job WHERE job = 'owner_day_fact'");
         parent::tearDown();
     }
 
@@ -65,6 +66,15 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
             }
         }
         return $shops;
+    }
+
+    /** The daily facts of these days worked out (as the snapshots and the rebuild keep them) and marked whole (the go-live's backfill, OV17). */
+    private static function facts(int $shop, array $days): void
+    {
+        foreach ($days as $d) {
+            \CW\Profit\ProfitDays::rebuild(self::$db, $shop, $d);
+        }
+        \CW\Profit\OwnerDayFacts::markReady(self::$db, '2026-01-01', '2026-11-30', '2026-11-30 12:00:00');
     }
 
     private static function q(int $shop, string $from = '2026-11-01', string $to = '2026-11-30'): array
@@ -102,6 +112,8 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
     public function testF5TheStatementBudgetOfASignedInOwnersDashboard(): void
     {
         $shops = self::shopsWithDays();
+        // the daily facts whole (the page reads them, as after the go-live's backfill)
+        \CW\Profit\OwnerDayFacts::markReady(self::$db, '2026-01-01', '2026-11-30', '2026-11-30 12:00:00');
         // card fees ON for Vape and Go's account (Vape and Go + Vape Big), as on production: their "still being spread" read is counted too
         $gpFrom = (string) self::$db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'profit.gp_from_vpg_online'");
         self::$db->exec("UPDATE app_setting SET value_json = CAST('\"2026-11-01\"' AS JSON) WHERE setting_key = 'profit.gp_from_vpg_online'");
@@ -197,6 +209,7 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
             self::$db->exec("INSERT INTO sale_parcel (channel_id, order_ref, parcel_ref, carrier, label_at, first_at, updated_at) VALUES (?, 'F10', ?, 'royal_mail', ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
                 [$vg, $ref, $at]);
         }
+        self::facts($vg, ['2026-11-01', '2026-11-02', '2026-11-10']);
         $d = (new OwnerDashboard(self::$db, Caller::system('t'), false))->build($vg, '2026-11-10', '2026-11-10', false, '2026-11-30', '2026-11-30 12:00:00', static function (string $m): void {
         });
         self::assertSame(1, $d['partial']['days']['2026-11-10']['follow'] ?? 0, 'the 10 Nov parcel is a follow-up of the order paid 1 Nov');
@@ -206,6 +219,7 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
             . "VALUES (?, 'F10P', 'F10P', '2026-11-03 09:00:00', '2026-11-03', 2000, 1, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$vg]);
         self::$db->exec("INSERT INTO sale_parcel (channel_id, order_ref, parcel_ref, carrier, label_at, is_partial, first_at, updated_at) VALUES (?, 'F10P', 'odl:9', 'royal_mail', "
             . "'2026-11-03 12:00:00', 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$vg]);
+        self::facts($vg, ['2026-11-03']);
         $all = (new OwnerDashboard(self::$db, Caller::system('t'), false))->build($vg, '2026-11-01', '2026-11-10', false, '2026-11-30', '2026-11-30 12:00:00', static function (string $m): void {
         });
         self::assertSame(['part' => 0, 'multi' => 1], array_intersect_key($all['partial']['days']['2026-11-01'] ?? [], ['part' => 0, 'multi' => 0]), 'two parcels: one order on its paid day');
@@ -301,26 +315,35 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
         self::assertSame('/ui/profit/dashboard', $link($owner->get('/ui/profit/real')), 'the owner\'s job: the Profit link opens the Dashboard');
     }
 
-    /** The lead (1 Dec): the order-based cards (order facts, sent in part, discounts) are read up to 93 days; over it they say so, the rest shows the whole range. */
-    public function testOverNinetyThreeDaysTheOrderCardsSaySoAndReadNoOrders(): void
+    /**
+     * The lead (1 Dec 2026, OV17): the order cards come from the daily facts: before the go-live's backfill marks them whole each says "being
+     * prepared" (no order read); after it they show, for a whole year too (one row per shop and day: no 93-day limit).
+     */
+    public function testTheOrderCardsWaitForTheBackfillThenShowAnyRange(): void
     {
         $shops = self::shopsWithDays();
-        $over = (new OwnerDashboard(self::$db, Caller::system('t'), true))->build($shops['vapeandgo'], '2026-08-29', '2026-11-30', false, '2026-11-30', '2026-11-30 12:00:00',
-            static function (string $m): void {
-            });
-        self::assertSame(94, \CW\Expenses\RegularCostMath::days('2026-08-29', '2026-11-30'));
-        self::assertNull($over['orders'], '93 days + 1: no order read');
-        self::assertNull($over['partial']);
-        self::assertNotEmpty($over['points']['list'], 'the sales and profit of the whole range still drawn');
-        $in = (new OwnerDashboard(self::$db, Caller::system('t'), true))->build($shops['vapeandgo'], '2026-08-30', '2026-11-30', false, '2026-11-30', '2026-11-30 12:00:00',
-            static function (string $m): void {
-            });
-        self::assertNotNull($in['orders'], '93 days: the orders read');
-        self::assertNotNull($in['partial']);
+        $vg = $shops['vapeandgo'];
+        self::$db->exec("DELETE FROM profit_job WHERE job = 'owner_day_fact'");
         $web = $this->signIn($this->ownerUser());
-        $page = $web->get('/ui/profit/dashboard', ['store' => (string) $shops['vapeandgo'], 'period' => 'choose', 'from' => '2026-08-29', 'to' => '2026-11-30']);
+        $q = ['store' => (string) $vg, 'period' => 'choose', 'from' => '2025-12-01', 'to' => '2026-11-30'];
+        $page = $web->get('/ui/profit/dashboard', $q);
         self::assertSame(200, $page->status, $page->describe());
-        self::assertGreaterThanOrEqual(3, substr_count($page->text(), \CW\Ui\Words::say('DASH', 'orders_over', '93')), 'the order cards say so');
+        self::assertGreaterThanOrEqual(3, substr_count($page->text(), \CW\Ui\Words::DASH['facts_preparing']), 'before the backfill: being prepared');
+        $none = (new OwnerDashboard(self::$db, Caller::system('t'), true))->build($vg, '2025-12-01', '2026-11-30', false, '2026-11-30', '2026-11-30 12:00:00',
+            static function (string $m): void {
+            });
+        self::assertNull($none['orders']);
+        self::assertNull($none['partial']);
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, gateway, vat_bp, units, discount_inc, snapshot_version, first_at, updated_at) "
+            . "VALUES (?, 'YR1', 'YR1', '2026-01-15 10:00:00', '2026-01-15', 'paypal', 2000, 1, 150, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$vg]);
+        self::facts($vg, ['2026-01-15']);
+        $year = (new OwnerDashboard(self::$db, Caller::system('t'), true))->build($vg, '2025-12-01', '2026-11-30', false, '2026-11-30', '2026-11-30 12:00:00',
+            static function (string $m): void {
+            });
+        self::assertSame(['paypal' => 1], $year['orders']['ways'], 'a whole year: the cards from the facts');
+        self::assertSame(['inc' => 150, 'orders' => 1], $year['orders']['discounts']['2026-01-15']);
+        self::assertStringNotContainsString(\CW\Ui\Words::DASH['facts_preparing'], $web->get('/ui/profit/dashboard', $q)->text(), 'after the backfill: the cards');
+        self::$db->exec("DELETE FROM profit_job WHERE job = 'owner_day_fact'");
     }
 
     public function testF14HoursAndTheHeadlineShareOneUkCutOnBothClockChangeDays(): void

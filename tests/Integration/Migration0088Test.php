@@ -102,6 +102,8 @@ final class Migration0088Test extends IntegrationTestCase
             // COPY: dropping and adding INSTANT columns again and again would reach InnoDB's row-version limit (64) on the scratch table
             $db->pdo()->exec('ALTER TABLE staff_user DROP COLUMN default_channel_id, ALGORITHM = COPY');
             $db->pdo()->exec('ALTER TABLE staff_session DROP COLUMN code_at, DROP COLUMN for_limited, ALGORITHM = COPY');
+            // the Dashboard's daily facts (OV17): two tables of their own
+            $db->pdo()->exec('DROP TABLE IF EXISTS owner_day_way, owner_day_fact');
             $db->exec("DELETE FROM config_change WHERE subject_type = 'setting' AND subject_key IN ('staff.owner_view', 'session.owner_idle_minutes', "
                 . "'session.owner_absolute_hours', 'profit.shop_choice_minutes')");
             $db->exec("DELETE FROM app_setting WHERE setting_key IN ('staff.owner_view', 'session.owner_idle_minutes', 'session.owner_absolute_hours', 'profit.shop_choice_minutes')");
