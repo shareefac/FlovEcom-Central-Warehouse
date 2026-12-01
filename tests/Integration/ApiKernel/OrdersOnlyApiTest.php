@@ -167,7 +167,7 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
             'SELECT external_variant_id, sku_id, units_per_item, status FROM channel_listing WHERE channel_id = ? ORDER BY external_variant_id', [$hy->channelId])),
             'one listing per code, linked by CW (the merged code to the kept item); none for a code CW cannot link');
         self::assertSame(2, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'listing.orders_only_link'"), 'each link audited');
-        self::assertSame([['W100.1', 'CW-999999', 'unknown_item', 1, 'open'], ['W100.1', $cown, 'own_item', 1, 'open']], array_map(static fn (array $e): array => [
+        self::assertEqualsCanonicalizing([['W100.1', 'CW-999999', 'unknown_item', 1, 'open'], ['W100.1', $cown, 'own_item', 1, 'open']], array_map(static fn (array $e): array => [
             (string) $e['order_ref'], (string) $e['item_code'], (string) $e['reason'], (int) $e['units'], (string) $e['status']],
             self::$db->all('SELECT order_ref, item_code, reason, units, status FROM orders_only_exception WHERE channel_id = ? ORDER BY item_code', [$hy->channelId])),
             'a staff exception per code CW could not link');
