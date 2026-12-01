@@ -775,15 +775,15 @@ final class OrderSnapshots
                 }
             }
         }
-        // CW-1198 (D1, E4: ONE lock order for every writer): the facts' own lock of every day they move on FIRST, in day order (a label day with
-        // no trading row gets no profit_day row), before anything else this snapshot holds: waiting for an old label day a backfill holds, it
-        // holds no guard of today, so the other snapshots of today go on
-        $factLocked = OwnerDayFacts::lock($db, $channelId, [$oldDay === null ? null : (string) $oldDay, $newDay, ...$factDays]);
-        // A card order (before or now): Global Payments' first days held before its day guards (0084; the check of 513fa3d, M4), so a snapshot that
-        // waits for one being saved holds no guard of its day meanwhile (the other orders of the day go on); the card fee reads them under it.
+        // A card order (before or now): Global Payments' first days held before ANY lock of its days (0084; the check of 513fa3d, M4), so a snapshot
+        // that waits for one being saved holds no lock of its day meanwhile (the other orders of the day go on); the card fee reads them under it.
         if (($body['gateway'] ?? null) === GpFees::GATEWAY || ($cur['gateway'] ?? null) === GpFees::GATEWAY) {
             GpFees::holdFirstDays($db);
         }
+        // CW-1198 (D1, E4: ONE lock order for every writer: the card fees' first days, then the daily facts' locks, then the day guards): the facts'
+        // own lock of every day they move on, in day order (a label day with no trading row gets no profit_day row), before any day guard: waiting
+        // for an old label day a backfill holds, it holds no guard of today, so the other snapshots of today go on
+        $factLocked = OwnerDayFacts::lock($db, $channelId, [$oldDay === null ? null : (string) $oldDay, $newDay, ...$factDays]);
         ProfitDays::guard($db, $channelId, array_values(array_filter([$oldDay === null ? null : (string) $oldDay, $newDay], static fn (?string $d): bool => $d !== null)));
         $old = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
         if ($old !== null) {
