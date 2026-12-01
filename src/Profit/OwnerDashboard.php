@@ -521,33 +521,26 @@ final class OwnerDashboard
         $uk = new \DateTimeZone('Europe/London');
         $lo = (new \DateTimeImmutable($from . ' 00:00:00', $uk))->modify('-1 day')->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         $hi = (new \DateTimeImmutable($to . ' 23:59:59', $uk))->modify('+1 day')->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-        $orders = [];
-        // the orders paid on the days, and the orders with a parcel labelled around them (any paid day); then EVERY live parcel of those orders
-        // that is a part parcel or one of two or more
-        foreach ($this->db->all('SELECT p.channel_id, p.order_ref, p.parcel_ref, p.label_at, p.is_partial, o.day FROM ('
-            . "SELECT channel_id, order_ref FROM sale_order WHERE day BETWEEN ? AND ? AND parent_ref IS NULL AND channel_id IN ({$in}) "
-            . "UNION SELECT channel_id, order_ref FROM sale_parcel WHERE label_at BETWEEN ? AND ? AND removed_at IS NULL AND channel_id IN ({$in})) k "
-            . 'JOIN sale_order o ON o.channel_id = k.channel_id AND o.order_ref = k.order_ref AND o.parent_ref IS NULL '
-            . 'JOIN sale_parcel p ON p.channel_id = k.channel_id AND p.order_ref = k.order_ref AND p.removed_at IS NULL '
-            . 'WHERE p.is_partial = 1 OR EXISTS (SELECT 1 FROM sale_parcel q WHERE q.channel_id = p.channel_id AND q.order_ref = p.order_ref AND q.parcel_ref <> p.parcel_ref '
-            . 'AND q.removed_at IS NULL) ORDER BY p.channel_id, p.order_ref, p.label_at IS NULL, p.label_at, p.parcel_ref', [$from, $to, ...$ids, $lo, $hi, ...$ids]) as $r) {
-            $orders[$r['channel_id'] . '|' . $r['order_ref']][] = $r;
+        // the orders paid on the days (by ix_sale_order_day) with their live parcels: those with a part parcel, those with two or more; per paid
+        // day (the year-size benchmark of e05ecc6: ONE statement over a union of orders and parcels took 5.5 s for a month, the join of every
+        // parcel of the whole table; these two each read their own index range)
+        foreach ($this->db->all('SELECT day, COALESCE(SUM(n >= 2), 0) AS multi, COALESCE(SUM(part = 1), 0) AS part FROM (SELECT o.day AS day, COUNT(*) AS n, '
+            . 'MAX(p.is_partial) AS part FROM sale_order o JOIN sale_parcel p ON p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL '
+            . "WHERE o.day BETWEEN ? AND ? AND o.parent_ref IS NULL AND o.channel_id IN ({$in}) GROUP BY o.channel_id, o.order_ref, o.day "
+            . 'HAVING COUNT(*) >= 2 OR MAX(p.is_partial) = 1) x GROUP BY day', [$from, $to, ...$ids]) as $r) {
+            $d = (string) $r['day'];
+            $days[$d] = ['part' => (int) $r['part'], 'multi' => (int) $r['multi']] + $blank;
         }
-        foreach ($orders as $ps) {
-            $day = (string) $ps[0]['day'];
-            if ($day >= $from && $day <= $to) {
-                $days[$day] ??= $blank;
-                $days[$day]['part'] += array_filter($ps, static fn (array $p): bool => (int) $p['is_partial'] === 1) !== [] ? 1 : 0;
-                $days[$day]['multi'] += count($ps) >= 2 ? 1 : 0;
-            }
-            // the labelled parcels in label order (the query's): the first is never a follow-up, wherever its day
-            $labelled = array_values(array_filter($ps, static fn (array $p): bool => $p['label_at'] !== null));
-            foreach (array_slice($labelled, 1) as $p) {
-                $ld = (new \DateTimeImmutable((string) $p['label_at'], new \DateTimeZone('UTC')))->setTimezone($uk)->format('Y-m-d');
-                if ($ld >= $from && $ld <= $to) {
-                    $days[$ld] ??= $blank;
-                    $days[$ld]['follow']++;
-                }
+        // the follow-ups: the live parcels labelled around the days (by ix_sale_parcel_label) of orders that are not re-sends, each with an EARLIER
+        // live labelled parcel of its order (label time, then its key: the order's first labelled parcel, over its whole history, is never one)
+        foreach ($this->db->all('SELECT p.label_at FROM sale_parcel p JOIN sale_order o ON o.channel_id = p.channel_id AND o.order_ref = p.order_ref AND o.parent_ref IS NULL '
+            . "WHERE p.label_at BETWEEN ? AND ? AND p.removed_at IS NULL AND p.channel_id IN ({$in}) AND EXISTS (SELECT 1 FROM sale_parcel q "
+            . 'WHERE q.channel_id = p.channel_id AND q.order_ref = p.order_ref AND q.removed_at IS NULL AND q.label_at IS NOT NULL '
+            . 'AND (q.label_at < p.label_at OR (q.label_at = p.label_at AND q.parcel_ref < p.parcel_ref)))', [$lo, $hi, ...$ids]) as $r) {
+            $ld = (new \DateTimeImmutable((string) $r['label_at'], new \DateTimeZone('UTC')))->setTimezone($uk)->format('Y-m-d');
+            if ($ld >= $from && $ld <= $to) {
+                $days[$ld] ??= $blank;
+                $days[$ld]['follow']++;
             }
         }
         foreach ($resent as $d => $n) {
