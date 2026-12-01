@@ -330,12 +330,66 @@ final class ProfitViews
     public function topAndBottom(string $from, string $to, ?int $store, string $by): array
     {
         return ProfitDays::snapshot($this->db, function () use ($from, $to, $store, $by): array {
-            $top = array_values(array_filter($this->breakdownNow($from, $to, $store, $by, 'profit')['rows'], static fn (array $r): bool => $r['f']['profit'] > 0));
-            $low = array_values(array_filter($this->breakdownNow($from, $to, $store, $by, 'profit_low')['rows'], static fn (array $r): bool => $r['f']['profit'] < 0));
+            // CW-1198 (the lead, 1 Dec 2026, after the year-size benchmark: two reads of 1.2-2.0 s each at 93 days): ONE read for both lists. The
+            // totals by item first (ids only, on the item days' key), then by brand or supplier when asked, every row numbered both ways by the
+            // database (the same order and ties as breakdown()'s two reads: the profit, then the item or the name); the names after, for the rows
+            // shown only. The lists are breakdown()'s rows by profit and by profit_low, cut as before (TopAndBottomTest).
+            $where = 'p.day BETWEEN ? AND ?' . ($store === null ? '' : ' AND p.channel_id = ?');
+            $params = [$from, $to, ...($store === null ? [] : [$store])];
+            $lw = 'l.cost_source IS NULL AND l.removed_at IS NULL AND l.restocked = 0 AND l.item_owner IS NULL AND l.day BETWEEN ? AND ?' . ($store === null ? '' : ' AND l.channel_id = ?');
+            $sums = str_replace('p.', 't.', self::ITEM_SUMS);
+            $goods = '(SUM(t.sale_ex) - SUM(t.own_sale_ex))';
+            $cost = '(SUM(t.cost) - SUM(t.own_cost))';
+            $having = " HAVING (SUM(t.units) - SUM(t.own_units)) <> 0 OR {$goods} <> 0 OR {$cost} <> 0 OR (SUM(t.own_units) = 0 AND SUM(t.own_sale_ex) = 0 AND SUM(t.own_cost) = 0)";
+            $waiting = static fn (string $key, string $from, string $on): string => "LEFT JOIN (SELECT {$key} AS k, SUM(l.units) AS u FROM {$from} WHERE {$lw} GROUP BY k) w ON {$on}";
+            [$g, $key] = match ($by) {
+                'brand' => ["SELECT COALESCE(NULLIF(s.brand, ''), '') AS label, NULL AS id, NULL AS code, {$sums}, COALESCE(MAX(w.u), 0) AS pending, {$goods} - {$cost} AS profit "
+                    . 'FROM t LEFT JOIN sku s ON s.id = t.sku_id '
+                    . $waiting("COALESCE(NULLIF(s.brand, ''), '')", 'sale_line l LEFT JOIN sku s ON s.id = l.sku_id', "w.k = COALESCE(NULLIF(s.brand, ''), '')")
+                    . " GROUP BY label{$having}", 'label'],
+                'supplier' => ["SELECT si.supplier_id AS id, COALESCE(sp.name, '') AS label, NULL AS code, {$sums}, COALESCE(MAX(w.u), 0) AS pending, {$goods} - {$cost} AS profit "
+                    . 'FROM t LEFT JOIN supplier_item si ON si.preferred_sku_id = t.sku_id LEFT JOIN supplier sp ON sp.id = si.supplier_id '
+                    . $waiting('si.supplier_id', 'sale_line l LEFT JOIN supplier_item si ON si.preferred_sku_id = l.sku_id', 'w.k <=> si.supplier_id')
+                    . " GROUP BY si.supplier_id, sp.name{$having}", 'label'],
+                default => ["SELECT t.sku_id AS id, '' AS label, NULL AS code, {$sums}, COALESCE(MAX(w.u), 0) AS pending, {$goods} - {$cost} AS profit FROM t "
+                    . $waiting('COALESCE(l.sku_id, 0)', 'sale_line l', 'w.k = t.sku_id') . " GROUP BY t.sku_id{$having}", 'id'],
+            };
+            $rows = $this->db->all('WITH t AS (SELECT p.sku_id, SUM(p.units) AS units, SUM(p.sale_ex) AS sale_ex, SUM(p.cost) AS cost, SUM(p.units_no_cost) AS units_no_cost, '
+                . 'SUM(p.own_units) AS own_units, SUM(p.own_sale_ex) AS own_sale_ex, SUM(p.own_cost) AS own_cost, SUM(p.own_no_cost) AS own_no_cost '
+                . "FROM profit_item_day p WHERE {$where} GROUP BY p.sku_id), g AS ({$g}) "
+                . "SELECT x.* FROM (SELECT g.*, ROW_NUMBER() OVER (ORDER BY g.profit DESC, g.{$key}) AS r_top, ROW_NUMBER() OVER (ORDER BY g.profit ASC, g.{$key}) AS r_low "
+                . 'FROM g) x WHERE x.r_top <= 10 OR x.r_low <= ' . self::ROW_LIMIT, [...$params, ...$params]);
+            $row = static fn (array $r): array => ['id' => $r['id'] === null ? null : (int) $r['id'], 'label' => (string) $r['label'],
+                'code' => $r['code'] === null ? null : (string) $r['code'], 'f' => self::figures(array_diff_key($r, ['profit' => 1, 'r_top' => 1, 'r_low' => 1]))];
+            $byTop = $rows;
+            usort($byTop, static fn (array $a, array $b): int => (int) $a['r_top'] <=> (int) $b['r_top']);
+            $byLow = array_values(array_filter($rows, static fn (array $r): bool => (int) $r['r_low'] <= self::ROW_LIMIT));
+            usort($byLow, static fn (array $a, array $b): int => (int) $a['r_low'] <=> (int) $b['r_low']);
+            $top = array_slice(array_values(array_filter(array_map($row, array_filter($byTop, static fn (array $r): bool => (int) $r['r_top'] <= 10)),
+                static fn (array $r): bool => $r['f']['profit'] > 0)), 0, 10);
+            $low = array_values(array_filter(array_map($row, $byLow), static fn (array $r): bool => $r['f']['profit'] < 0));
             $gift = static fn (array $r): bool => $r['f']['units'] > 0 && $r['f']['goods'] < OwnerDashboard::GIFT_PENCE * $r['f']['units'];
-            return ['top' => array_slice($top, 0, 10), 'losses' => array_slice($low, 0, 10),
+            $out = ['top' => $top, 'losses' => array_slice($low, 0, 10),
                 'losses_no_gifts' => array_slice(array_values(array_filter($low, static fn (array $r): bool => !$gift($r))), 0, 10),
                 'lost' => array_sum(array_map(static fn (array $r): int => $r['f']['profit'], $low)), 'lost_count' => count($low)];
+            // the items' names and codes, of the rows shown only
+            if ($by !== 'brand' && $by !== 'supplier') {
+                $ids = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['id'], [...$out['top'], ...$out['losses'], ...$out['losses_no_gifts']])));
+                $names = [];
+                if ($ids !== []) {
+                    foreach ($this->db->all('SELECT id, COALESCE(name, \'\') AS name, code FROM sku WHERE id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')', $ids) as $n) {
+                        $names[(int) $n['id']] = $n;
+                    }
+                }
+                foreach (['top', 'losses', 'losses_no_gifts'] as $list) {
+                    foreach ($out[$list] as $i => $r) {
+                        $n = $names[(int) $r['id']] ?? null;
+                        $out[$list][$i]['label'] = $n === null ? '' : (string) $n['name'];
+                        $out[$list][$i]['code'] = $n === null || $n['code'] === null ? null : (string) $n['code'];
+                    }
+                }
+            }
+            return $out;
         });
     }
 
