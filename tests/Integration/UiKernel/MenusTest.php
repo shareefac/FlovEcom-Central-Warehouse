@@ -246,7 +246,8 @@ final class MenusTest extends KernelUiTestCase
         self::assertSame([['By item', '/ui/review/products'], ['Check a match', null]],
             array_map(static fn (array $t): array => [$t['label'], $t['href']], self::sectionTabs($queue)), 'a queue is Check a match (its address: no link, CV13)');
         self::assertSame([['Store products', '/ui/review/store'], ['Spot check', '/ui/review/samples'],
-            ['Second approval', '/ui/review?queue=pending'], ['New variants', '/ui/review/new-variants'], ['Duplicates', '/ui/review/duplicates']],
+            ['Second approval', '/ui/review?queue=pending'], ['New variants', '/ui/review/new-variants'], ['Duplicates', '/ui/review/duplicates'],
+            ['Shop items not linked', '/ui/review/shop-items']], // CW-1145 (HY5)
             array_map(static fn (array $t): array => [$t['label'], $t['href']], self::moreTabs($mapper->get('/ui/review/products'))),
             'the specialist matching pages under the header\'s More (RD6)');
         self::assertSame([], self::segments($queue), 'one page: no Show');

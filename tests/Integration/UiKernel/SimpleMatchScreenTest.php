@@ -247,7 +247,7 @@ final class SimpleMatchScreenTest extends KernelUiTestCase
         self::assertSame(200, $page->status, $page->describe() . implode("\n", self::$log));
         self::assertSame('By item', self::currentTab($page), 'a tab of Product matching, By item\'s page (RD-S1)');
         self::assertSame(['By item', 'Check a match'], self::tabLabels($page));
-        self::assertSame(['Store products', 'Spot check', 'Second approval', 'New variants', 'Duplicates'], array_column(self::moreTabs($page), 'label'),
+        self::assertSame(['Store products', 'Spot check', 'Second approval', 'New variants', 'Duplicates', 'Shop items not linked'], array_column(self::moreTabs($page), 'label'),
             'the other matching pages under the header\'s More');
         self::assertSame('Store listings', self::currentSection($page));
         $xp = self::xp($page);

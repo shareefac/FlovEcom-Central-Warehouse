@@ -63,17 +63,28 @@ final class Migration0089Test extends IntegrationTestCase
             array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => str_starts_with($c, 'channel.'))));
         self::assertSame(['orders_only_exception'], array_values(array_diff($after['tables'], $before['tables'])));
         self::assertEqualsCanonicalizing(['orders_only_exception.ck_orders_only_exception_closed:CHECK', 'orders_only_exception.ck_orders_only_exception_units:CHECK',
-            'orders_only_exception.fk_orders_only_exception_channel:FOREIGN KEY', 'orders_only_exception.PRIMARY:PRIMARY KEY',
-            'orders_only_exception.uq_orders_only_exception:UNIQUE'], array_values(array_diff($after['keys'], $before['keys'])));
+            'orders_only_exception.fk_orders_only_exception_channel:FOREIGN KEY', 'orders_only_exception.fk_orders_only_exception_by:FOREIGN KEY',
+            'orders_only_exception.PRIMARY:PRIMARY KEY', 'orders_only_exception.uq_orders_only_exception_open:UNIQUE'], array_values(array_diff($after['keys'], $before['keys'])));
         self::assertSame(['site'], array_column($after['channels'], 'kind'), 'an existing channel is a site');
         self::assertSame($before['settings'], $after['settings'], 'no setting');
         self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM orders_only_exception'));
         // the checks hold: units above 0; open = no closed time
         $ch = (int) $db->value('SELECT id FROM channel');
         foreach (["INSERT INTO orders_only_exception (channel_id, order_ref, item_code, reason, units) VALUES ({$ch}, 'W1', 'CW-000001', 'unknown_item', 0)",
-            "INSERT INTO orders_only_exception (channel_id, order_ref, item_code, reason, units, status) VALUES ({$ch}, 'W1', 'CW-000001', 'unknown_item', 1, 'closed')"] as $bad) {
+            "INSERT INTO orders_only_exception (channel_id, order_ref, item_code, reason, units, status) VALUES ({$ch}, 'W1', 'CW-000001', 'unknown_item', 1, 'closed')",
+            "INSERT INTO orders_only_exception (channel_id, order_ref, item_code, reason, units, status, closed_at, closed_how) VALUES ({$ch}, 'W1', 'CW-000001', "
+                . "'unknown_item', 1, 'closed', NOW(6), 'person')"] as $bad) {
             self::assertSame(3819, self::mysqlError(static fn () => $db->exec($bad)), $bad);
         }
+        // one OPEN row per (channel, code, ref); closed ones never collide (a new problem opens a new row)
+        $open = "INSERT INTO orders_only_exception (channel_id, order_ref, item_code, reason, units) VALUES ({$ch}, 'W1', 'CW-000001', 'unknown_item', 1)";
+        $db->exec($open);
+        self::assertSame(1062, self::mysqlError(static fn () => $db->exec($open)), 'a second open row of the same code and ref');
+        $db->exec("UPDATE orders_only_exception SET status = 'closed', closed_at = NOW(6), closed_how = 'linked', closed_note = 'linked by W2'");
+        $db->exec($open);
+        self::assertSame([['closed', null], ['open', 'W1']], array_map(static fn (array $r): array => [$r['status'], $r['open_order_ref']],
+            $db->all('SELECT status, open_order_ref FROM orders_only_exception ORDER BY id')));
+        $db->exec('DELETE FROM orders_only_exception');
 
         // Run twice = once.
         $statements = SqlSplitter::split($sql);

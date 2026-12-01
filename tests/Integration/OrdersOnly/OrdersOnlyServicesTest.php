@@ -248,6 +248,50 @@ final class OrdersOnlyServicesTest extends StockTestCase
         self::$db->exec('UPDATE channel_listing SET sku_id = ?, status = \'mapped\' WHERE id = ?', [$sku, $l]);
     }
 
+    /** A2 (the lead): OO1, OO2, OO4, OO5 each found on a planted website row, none on clean data. */
+    public function testTheInvariantsFindASaleSnapshotDeliveryBillCardFeeAndPaypalRowOnAnOrdersOnlyChannel(): void
+    {
+        $hy = $this->hayati();
+        $ch = $hy->channelId;
+        $oo = static fn (string $no): array => array_values(array_filter(Invariants::check(self::$db), static fn (string $v): bool => str_starts_with($v, $no . ':')));
+        foreach (['OO1', 'OO2', 'OO4', 'OO5'] as $no) {
+            self::assertSame([], $oo($no), "{$no}: clean data");
+        }
+        $hash = str_repeat('a', 64);
+        // OO1 a sale order
+        self::$db->exec("INSERT INTO sale_order (channel_id, order_ref, order_no, paid_at, day, vat_bp, snapshot_version, first_at, updated_at) "
+            . "VALUES (?, 'W1', '1', UTC_TIMESTAMP(6), CURDATE(), 2000, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$ch]);
+        self::assertSame(['OO1: orders_only channel hayativapes has a sale order W1'], $oo('OO1'));
+        // OO2 an order snapshot, stored and queued
+        self::$db->exec("INSERT INTO order_snapshot (channel_id, order_ref, version, body_hash, body, source, first_at, stored_at) "
+            . "VALUES (?, 'W2', 1, ?, JSON_OBJECT(), 'api', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$ch, $hash]);
+        self::$db->exec("INSERT INTO order_snapshot_queue (channel_id, order_ref, version, body_hash, body, source, first_at, queued_at) "
+            . "VALUES (?, 'W3', 1, ?, JSON_OBJECT(), 'api', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$ch, $hash]);
+        self::assertSame(['OO2: orders_only channel hayativapes has an order snapshot W2', 'OO2: orders_only channel hayativapes has a queued order snapshot W3'], $oo('OO2'));
+        // OO4 a delivery bill
+        $bill = (int) self::$db->insert("INSERT INTO carrier_invoice (carrier, account, invoice_no, period_from, period_to, channel_id, net_pence, vat_pence, gross_pence, "
+            . "line_count, file_sha256, status, uploaded_actor, uploaded_at) VALUES ('dpd', 'HY1', 'INV1', CURDATE(), CURDATE(), ?, 0, 0, 0, 0, ?, 'live', 'test', UTC_TIMESTAMP(6))",
+            [$ch, $hash]);
+        self::assertSame(["OO4: orders_only channel hayativapes is billed by delivery bill {$bill}"], $oo('OO4'));
+        // OO5 a card fee of an order and a PayPal row
+        self::$db->exec("INSERT INTO gp_fee_order (channel_id, order_ref, account, day, base_pence, state, fee_pence, updated_at) "
+            . "VALUES (?, 'W1', 'vpg_online', CURDATE(), 100, 'off', 0, UTC_TIMESTAMP(6))", [$ch]);
+        $run = (int) self::$db->insert("INSERT INTO paypal_run (account, channel_id, kind, from_day, to_day, actor, started_at) VALUES ('vapeandgo', ?, 'nightly', CURDATE(), CURDATE(), "
+            . "'test', UTC_TIMESTAMP(6))", [$ch]);
+        $txn = (int) self::$db->insert("INSERT INTO paypal_txn (account, channel_id, txn_id, event_code, status, initiated_at, day, currency, amount_pence, invoice_state, "
+            . "custom_state, kind, count_state, first_run, last_run, read_at, changed_at) VALUES ('vapeandgo', ?, 'TXHY1', 'T0006', 'S', UTC_TIMESTAMP(6), CURDATE(), 'GBP', 100, "
+            . "'none', 'none', 'ignore', 'not_counted', ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))", [$ch, $run, $run]);
+        self::assertSame(['OO5: orders_only channel hayativapes has a card fee of order W1', "OO5: orders_only channel hayativapes has PayPal row {$txn}"], $oo('OO5'));
+        // put right (the invariants run after the test)
+        foreach (['DELETE FROM paypal_txn', 'DELETE FROM paypal_run', 'DELETE FROM gp_fee_order', 'DELETE FROM carrier_invoice', 'DELETE FROM order_snapshot_queue',
+            'DELETE FROM order_snapshot', 'DELETE FROM sale_order'] as $sql) {
+            self::$db->exec($sql . ' WHERE channel_id = ?', [$ch]);
+        }
+        foreach (['OO1', 'OO2', 'OO4', 'OO5'] as $no) {
+            self::assertSame([], $oo($no), "{$no}: clean again");
+        }
+    }
+
     // ---- the owner's Q3: Hayati's paid orders on the EXISTING Dispatch list ----------------------------------------------------------
 
     public function testHayatisPaidOrdersShowOnTheDispatchListAndAreLateAfterTheSettingsHours(): void
