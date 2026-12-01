@@ -23198,3 +23198,100 @@ them alone over the history and marks them whole (profit_job 'owner_day_fact'): 
 prepared". The page reads one row per store and day (any range: no 93-day limit for the order cards; the products' lists keep theirs: they
 need each item's sums over the days, not a day's). The invariant compares the last 3 days of every store with a recomputation; the kit's G9
 sampled days of every store, days with follow-ups labelled later among them.
+
+## Hayati Vapes' orders hold and take stock in CW (CW-1145, branch `hayati-stock`, 1 Dec 2026; HY1-HY20; migration 0089)
+
+Design: `cw_work/cw1145_hayati/PLAN.md` v3 (two Codex rounds of the plan; the owner, 1 Dec 2026 ~10:17 UK: "yes" to the build; his answers
+`OWNER_ANSWERS.md`: Q1 "No count", Q2 "Earlier if ready", Q3 "same as others": holds stay until packed or cancelled and old ones show on the
+existing Dispatch "paid, not sent" list). This is the CW release (PLAN section 4); the connector 0.4.19 (VPG's App, its own cron, tables and
+config) is a separate build against the API below. No money, no profit, no returns, no writing to the Hayati shop.
+
+**HY1. A channel KIND.** `channel.kind` ENUM('site','orders_only') NOT NULL DEFAULT 'site' (0089, INSTANT): every channel before is a site.
+`orders_only` = a shop whose PAID orders only hold, take off and give back stock (Hayati Vapes, code `hayativapes`, name "Hayati Vapes",
+warehouse 1, mode shadow). `CW\ChannelKind` reads it (a schema before 0089 reads every channel as a site, so a release a moment before its
+migration never fails a website's call). `bin/create_channel.php --kind=orders_only` makes one (no relay grants); no seed: the go-live kit
+makes the channel and reads its id back. The code is `hayativapes`, never `hayati` (HY11).
+**HY2. The kind is enforced on the SERVER: the route allow-list.** An orders_only channel may call only GET /v1/health, POST /v1/heartbeat,
+POST /v1/reservations/{ref}/commit|ship|unship|cancel and GET /v1/reservations/{ref}/units (`Api\Kernel::ORDERS_ONLY_ROUTES`); every other
+route answers 403 `not_for_this_channel`, after authentication (the mode header is on it) and before the off gate, the Idempotency-Key and any
+controller (nothing stored). A website is refused the units read the same way. `Reservations` refuses reserve, release, return, uncancel and
+opening orders of the kind too (the kernel answers first).
+**HY3. The commit of an orders_only shop.** Lines name CW ITEM CODES (`variant_id` = sku.code), one unit each; origin must be `unreserved`
+(400 `bad_origin` otherwise: there is no hold). Every recorded unit is allocated without a hold (`no_hold`). The answer is a commit's plus
+`units`: [{unit_id, result: allocated | not_linked, sku_code, units_per_item, alias_of?, reason?}] in unit-id order. A ref already committed
+answers `already_committed` as before. No unit linked: nothing written but the exceptions, `result` `not_linked`, `status` `none`.
+**HY4. Linked by CW, per unit, in the commit's transaction** (`DecisionService::linkOrdersOnly`, the only writer of channel_listing as
+ever): listing external_variant_id = the code as sent, units_per_item 1, status mapped, map_version 1 (new) or + 1 (changed), audited
+`listing.orders_only_link`. The code's rule is `CW\OrdersOnlyCodes` (the check tool uses the same): `CW-` + 6 or more digits, upper case; a
+MERGED item is followed to the kept item (the listing links it, the unit says `alias_of`); no such item, another form, a broken chain:
+`unknown_item`; the kept item a shop's own item now (CW-1153): `own_item`. There is no "retired" item state in CW (PLAN 4.2 named one: the code
+wins; item_card.discontinued is a card flag, the item still links). A unit CW cannot link is NOT recorded (no listing, no unit, no bucket):
+an unlinked unit can never exist on this channel (invariant OO8). Lock order as a link decision (M4): idempotency claim -> reservation ->
+the channel's listing rows of these codes (X) -> the items (S) -> exception rows -> balances -> items (S) -> value clocks -> feed clock. No
+feed row for the link (no website reads this channel's listings; the commit's own flush writes the item's stock change). A person's decision
+on such a listing (link, unlink, ignore, landing, a suggestion ...) is refused 409 `orders_only_listing`; a merge or split moves it with the
+item's other listings.
+**HY5. The staff exception.** Each code a commit could not link opens or refreshes an `orders_only_exception` row (channel, order ref, code,
+reason, units, first / last seen; 0089). A later commit that links the code on that channel closes every open exception of the code
+("linked by <ref>"). The health check lists the open ones per channel, with the units, the oldest's age and the codes (`ChannelHealth`
+problem `hayati_item`, any mode), so the alerts carry them to a person (`AlertDispatch`: "item numbers on paid orders are not linked").
+**HY6. The read route** GET /v1/reservations/{ref}/units (orders_only only, any mode, read only, no locks): per unit its state, sku_code,
+units_per_item, dispatched_at, its ship / unship rows (`ledger`: type, key, at, pre_count, undo, note) and the item's counts at its warehouse
+since the unit's first dispatch (`counts`: [{counted_at}], at most 100 per item). 404 `unknown_order` for a ref CW does not have.
+**HY7. The services refuse the kind** (422 `orders_only_channel`, each with a negative test): a delivery bill account's shop
+(`DeliveryBills::accountShop`; the bills page's shop picker leaves it out); the selling-mode switch (`*` = websites only; by name refused) and
+a receipt's mode sites; the card fees (`GpFees::readConfig` never resolves it as an account's shop or first shop); a PayPal shop list
+(`PaypalFees::accountShops`: `paypal_bad_shops`, nothing read); the site writer and the ERPNext relay (`ChannelAdmin::configure`); the
+settings that name shops (receipt mode sites, PayPal and card shops, the own-items shop: `Settings::checkRule`); order snapshots
+(`OrderSnapshots::accept` / `recompute`: the API, the day files, the ERP sales import, the re-cost) and their two file imports by code; the
+sales-history import; the own-items shop (`ItemOwners::shop`: such a setting names no shop). No code links a delivery party to a channel
+(only migrations seed them): the party `hayativapes` stays channel NULL, held by invariant OO6 and the finance gate (HY11).
+**HY8. The pages.** The Websites page says the feed is "not used" for the kind (no lag); the health check never says `feed_lag` for it (it
+keeps `stale`, its heartbeat); Stock by Store, Low Stock's "matched on a store", the Profit pages' shop list, the Royal Mail check's shop names
+and the returns sweep leave it out. Item history, balances, the oversell list and Dispatch name it by its channel name ("Hayati Vapes").
+**HY9. `paid_import`.** A short strict/stopped item on a commit of the kind is oversell kind `paid_import` ("a paid Hayati order took more
+than was free"), never `outage_order`. oversell_event.kind is a VARCHAR(32) with no list in the schema: no migration change (PLAN 4.1: "ENUM
+or CHECK, as the column is defined": neither).
+**HY10. Dispatches of the kind.** Ship takes `note` (1-64 printable characters: what the connector ties the dispatch to, the parcel): kept on
+the ship's ledger rows as `doc_ref` (the ledger's `note` carries `pre_count`, which RollbackExport matches exactly: the code wins over the
+plan's "in a note field"); a website's ship with a note is refused 400. A `shipped_pre_count` result also opens count review
+`orders_only_late`. Unship takes `at`, `earliest` (missing: the unit's own dispatch time) and `undo`, and is decided per unit UNDER THE ITEM'S
+BALANCE LOCK (the lock a count posts under): (1) CW asked for a count of this dispatch before (`orders_only_return`, one per unit and
+dispatch, its detail holds the balance's last ledger id then) and a count was booked since: only the hold returns (allocated +u, noted
+pre_count) -> `unshipped_pre_count`, the review resolved `counted`; (2) `at` missing / unreadable / outside the window / not after the
+dispatch, `earliest` after `at`, or the item's LAST count between `earliest` and `at`: nothing changes, review `orders_only_return` ->
+`needs_count`; (3) otherwise unship()'s rule at `at` (with its near-count review) -> `unshipped` / `unshipped_pre_count`. `undo` (the owner's
+unwind of a wrongly taken-off parcel): any count of the item since the dispatch (a count row booked after the ship row, or the last count
+time at or after the dispatch) or a `shipped_pre_count` dispatch -> nothing changes, review, `counted_since`; else an unship row (on hand +u,
+allocated +u) and a cancel row (allocated -u) of the same key, noted `undo`, the unit `cancelled` -> `cancelled`. A website's unship with
+`earliest` or `undo` is refused 400. The two review sources are on the Count differences list, accept only (`CountReviews::NEAR_SOURCES`).
+**HY11. PayPal and profit are provably unchanged.** `ChannelAdmin::create` refuses (409 `paypal_shop_code`) a code a
+`profit.paypal_shops_*` list names while no channel has it: a channel `hayati` would give the outside shop an id and change the account's
+formsSig (shown by a test), `hayativapes` does not. `bin/hayati_check.php --finance [--from --to]` prints the fingerprint the kit compares
+byte for byte before / after the release and after the channel is made: every account's formsSig, paypal_txn per (alloc_channel, alloc_dest,
+count_state, status) of the window's days, profit_day per channel over the window (default: the 60 UK days ending yesterday, closed days),
+every delivery_party row, the live Royal Mail allocations per (party, dest, shop).
+**HY12. Invariants** (`Invariants::ordersOnly`, OO1-OO8, each one bounded read per orders_only channel): no sale_order (OO1), no order
+snapshot stored or queued (OO2), no selling-mode row / site writer / relay grant (OO3), no delivery bill (OO4), no card-fee or PayPal row of it
+(OO5), no delivery party linked (OO6), every listing mapped with 1 unit per item (OO7), every unit linked and none held, no held reservation
+(OO8).
+**HY13. `bin/hayati_check.php`** (read only; `CW\Ops\OrdersOnlyCheck`; prints one JSON object then `ok` ONLY on success, lesson 29):
+`--codes-file` (the codes a commit could not link and why; merged codes and their kept item), `--manifest` (PLAN 7.3: per manifest order CW's
+allocated units per (line, item) = the manifest's holds plus its undecided parcels' rows; per sent parcel CW's still-shipped units whose ship
+row carries the parcel's note = its rows per (line, item), each normal or pre_count, the pre_count ones listed; nothing more on either side;
+`ok` and exit 0 only when every entry matches, else the differences and exit 1), `--totals` (per item: allocated, shipped, pre_count ship rows),
+`--finance` (HY11). The manifest's JSON shape is written in the class docblock (the connector's dry run writes it).
+**HY14. Dispatch, the owner's Q3.** Hayati's paid orders are on the EXISTING Dispatch "paid, not sent" list like the other shops' (the list
+reads every channel's allocated units; nothing was needed but linked units): late after `sales.late_hours`, never released by CW (holds stay
+until packed or cancelled). No separate 7-day list.
+**HY15. What CW never does for the kind:** hold at checkout, take a return, write a website, take money, take part in profit, import ERP or
+snapshot data, give it a selling mode. Its channel is never set `off` as a stop (CW would refuse unship and cancel; PLAN 6.10).
+**HY16. Count reviews, not guesses.** Every case where CW cannot tell which side of a count a parcel lies opens a review and changes nothing
+(HY10); "after the count, only the hold returns" is the only automatic follow-up, and only after a count booked since CW asked.
+**HY17. Idempotency as every unit operation:** every answer above is stored under the Idempotency-Key (a retry replays); the connector sends a
+new key for a new try (PLAN 6.4). Not stored: 401/403/404 route answers, 409 channel_off / not_committed, 400 refusals.
+**HY18. The reorder list does not see Hayati sales** (`own_stores`, src/Reorder/SalesFold.php): unchanged here (PLAN 15, tracker P2).
+**HY19. Migration 0089 is structure only** (no channel, no setting, no row written; INSTANT column; CREATE TABLE IF NOT EXISTS; runs again from
+any stop). It goes on top of CW-1198's 0088 (`salman-dash`), which goes live first.
+**HY20. Contract with the connector 0.4.19:** the routes, request fields and per-unit answers above; unit ids `W<woo id>.<line id>.<n>` and refs
+`W<woo id>.<seq>` (PLAN 6.4; the check tool reads them); the ship `note` = the manifest parcel's `note`.

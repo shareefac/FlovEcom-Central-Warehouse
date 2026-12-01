@@ -34,8 +34,8 @@ final class SystemController
                     : ((int) $s['outbox']['depth'] === 0 ? Words::SITES['nothing']
                         : Words::say('SITES', 'queue_line', (int) $s['outbox']['depth'], self::duration((int) ($s['outbox']['oldest'] ?? 0)))),
                 'dead_text' => $s['outbox'] === null || $s['outbox']['dead'] === null ? Words::SITES['not_reported'] : number_format((int) $s['outbox']['dead']),
-                'feed_text' => $s['feed']['behind'] === null ? Words::SITES['not_reported']
-                    : Words::say('SITES', 'feed_line', (int) $s['feed']['behind'], $s['feed']['applied_at'] === null ? Words::SITES['never'] : Html::when($s['feed']['applied_at'])),
+                'feed_text' => $s['kind'] === \CW\ChannelKind::ORDERS_ONLY ? Words::SITES['feed_not_used'] : ($s['feed']['behind'] === null ? Words::SITES['not_reported']
+                    : Words::say('SITES', 'feed_line', (int) $s['feed']['behind'], $s['feed']['applied_at'] === null ? Words::SITES['never'] : Html::when($s['feed']['applied_at']))),
                 'sells_text' => implode(', ', array_map(static fn (array $w): string => $w['name'], $s['warehouses']['selling'])),
                 'writer_text' => Words::SITES[$s['writer_live'] ? 'writer_on' : ($s['writer'] ? 'writer_waiting' : 'writer_off')],
                 // Pack F (PF4): what the store's ERPNext relay may send.

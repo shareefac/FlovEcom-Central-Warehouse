@@ -253,6 +253,8 @@ final class Grants
         'goods_in_suspense', 'count_review', 'policy_review', 'oversell_event',
         // 0050 (docs/decisions.md LP8): an order a website took for a landing page, settled by a person like an oversold order, never removed.
         'landing_order',
+        // 0089 (CW-1145, docs/decisions.md HY5): an item code an orders_only shop's paid order named that CW could not link: closed, never removed.
+        'orders_only_exception',
         // 0066 (docs/decisions.md DS1): an item whose stock figure is in doubt, answered once (cleared by a count, or not needed), never removed.
         'stock_doubt',
         // 0068 (T-556 option A): a website product's own selling mode as its website last sent it (replaced by the next push, never removed).

@@ -593,6 +593,14 @@ final class Settings
             // a setting that is never "not set" (CW-1180, NR1: one of its choices, always)
             throw new CwException('bad_value', "{$key}: must be set", 400, ['key' => $key]);
         }
+        // CW-1145 (HY7): a setting that names websites by code (the receipt's selling-mode sites, a PayPal account's or a card account's shops,
+        // the shop of own items) never names an orders_only shop (Hayati Vapes): refused before it is saved
+        if (is_string($value) && $value !== '' && ($key === 'site_writer.receipt_mode_sites' || $key === \CW\Items\ItemOwners::SETTING
+            || str_starts_with($key, 'profit.paypal_shops_') || str_starts_with($key, 'profit.gp_shops_'))) {
+            foreach (explode(',', $value) as $code) {
+                ChannelKind::refuseCode($this->db, trim($code), "named in {$key}");
+            }
+        }
         if ($rule === [] || $value === null || $value === '') {
             return;
         }

@@ -30,6 +30,8 @@ use CW\Db;
  *   2. connect as the app login (cw_app; the web process reads app.env only, never db.env), then
  *      authenticate: the key's hash AND the channel's IP allowlist (Auth)     401 / 403
  *   3. route                                                                    404 / 405
+ *   3b. CW-1145 (HY2): a route this channel's KIND may not call                 403 not_for_this_channel
+ *       (an orders_only channel: only ORDERS_ONLY_ROUTES; a website: never the orders_only read route)
  *   4. a stock-writing route while the channel is `off`                        409 channel_off
  *   5. every POST needs an Idempotency-Key                                      400
  *   6. the controller; domain outcomes come back as stored OpResults (replays included)
@@ -48,6 +50,23 @@ final class Kernel
 {
     /** The channel's mode, on every answer after authentication (A13). */
     public const MODE_HEADER = 'X-CW-Channel-Mode';
+    /**
+     * CW-1145 (0089, docs/decisions.md HY2): the ONLY routes an orders_only channel (Hayati Vapes) may call, as "METHOD pattern". Every
+     * other route answers it 403 not_for_this_channel, before the off gate and before any controller: no hold at checkout (reserve,
+     * release, uncancel), no return, no listings, store choices, snapshots, order snapshots, movements, relay, feed, availability,
+     * purchasing or item suggestions. The kind is the server's, never a picker hidden on a page (PLAN 4.2, Codex #13).
+     */
+    public const ORDERS_ONLY_ROUTES = [
+        'GET /v1/health',
+        'POST /v1/heartbeat',
+        'POST /v1/reservations/{ref}/commit',
+        'POST /v1/reservations/{ref}/ship',
+        'POST /v1/reservations/{ref}/unship',
+        'POST /v1/reservations/{ref}/cancel',
+        self::UNITS_ROUTE,
+    ];
+    /** HY6: the read route of an orders_only channel's units (its connector's repair and the go-live kit); a website is refused it. */
+    public const UNITS_ROUTE = 'GET /v1/reservations/{ref}/units';
 
     /** MySQL errors that mean "try again shortly": deadlock after retries, lock wait timeout. */
     private const BUSY_CODES = [1205, 1213];
@@ -111,6 +130,12 @@ final class Kernel
         }
         $channel = (new Auth($db, $this->log))->authenticate($req);
         [$route, $params] = $this->router()->match($req->method, $req->path);
+        $sig = $route->method . ' ' . $route->pattern;
+        if ($channel->ordersOnly() ? !in_array($sig, self::ORDERS_ONLY_ROUTES, true) : $sig === self::UNITS_ROUTE) {
+            throw new CwException('not_for_this_channel', $channel->ordersOnly()
+                ? 'this shop\'s orders only hold and take stock in CW (orders_only): this call is not for it'
+                : 'this call is for a shop whose orders only hold and take stock in CW (orders_only)', 403);
+        }
         if ($route->stockWrite && $channel->mode === 'off') {
             throw new CwException('channel_off', 'this site is switched off in CW; stock calls start in shadow mode', 409);
         }
@@ -136,6 +161,8 @@ final class Kernel
         $r->add('POST', '/v1/reservations/{ref}/ship', $res->ship(...), true);
         $r->add('POST', '/v1/reservations/{ref}/unship', $res->unship(...), true);
         $r->add('POST', '/v1/reservations/{ref}/return', $res->returnUnits(...), true);
+        // CW-1145 (HY6): an orders_only shop's units of one ref with their ship / unship rows and the item's counts since: read only, in any mode.
+        $r->add('GET', '/v1/reservations/{ref}/units', $res->units(...));
         $r->add('POST', '/v1/opening_orders', (new OpeningOrdersController())->create(...), true);
         $r->add('POST', '/v1/movements', (new MovementsController())->create(...), true);
         // Pack F (docs/decisions.md PF2, PF3): ERPNext's corrections and selling-mode changes, relayed by a store, to CW's queues.

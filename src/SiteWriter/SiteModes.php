@@ -100,7 +100,10 @@ final class SiteModes
             return [];
         }
         $out = [];
-        foreach ($this->db->all('SELECT id, code FROM channel WHERE code IN (' . implode(', ', array_fill(0, count($codes), '?')) . ') ORDER BY id', $codes) as $r) {
+        foreach ($this->db->all('SELECT * FROM channel WHERE code IN (' . implode(', ', array_fill(0, count($codes), '?')) . ') ORDER BY id', $codes) as $r) {
+            if (\CW\ChannelKind::fromRow($r) !== \CW\ChannelKind::SITE) {
+                continue; // CW-1145 (HY7): no website to write on (the setting refuses such a code too)
+            }
             $out[(int) $r['id']] = (string) $r['code'];
         }
         return $out;
@@ -164,7 +167,14 @@ final class SiteModes
                     . $sku['sell_policy'] . '). Change the policy instead (plan §7.4).', 409, ['policy' => (string) $sku['sell_policy']]);
             }
             $all = [];
-            foreach ($db->all('SELECT id, code FROM channel ORDER BY id') as $c) {
+            foreach ($db->all('SELECT * FROM channel ORDER BY id') as $c) {
+                if (\CW\ChannelKind::fromRow($c) === \CW\ChannelKind::ORDERS_ONLY) {
+                    // CW-1145 (HY7): an orders_only shop has no website to write a selling mode on: never in "every website", refused by name
+                    if (in_array((string) $c['code'], $sites, true)) {
+                        \CW\ChannelKind::refuseCode($db, (string) $c['code'], 'given a selling mode');
+                    }
+                    continue;
+                }
                 $all[(string) $c['code']] = (int) $c['id'];
             }
             if (in_array('*', $sites, true)) {

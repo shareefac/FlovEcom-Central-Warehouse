@@ -231,7 +231,11 @@ final class PaypalFees
             if ($form === null || preg_match('/^\^[^()]*\([^()]+\)[^()]*\$$/D', $form) !== 1 || @preg_match('/' . str_replace('/', '\/', $form) . '/D', '') === false) {
                 throw new CwException('paypal_bad_form', "the order-number pattern of {$code} (profit.paypal_form_{$code}) is missing or not a pattern with one (part): nothing read", 422);
             }
-            $c = $db->one('SELECT id, code, name FROM channel WHERE code = ?', [$code]);
+            $c = $db->one('SELECT * FROM channel WHERE code = ?', [$code]);
+            if ($c !== null && \CW\ChannelKind::fromRow($c) === \CW\ChannelKind::ORDERS_ONLY) {
+                // CW-1145 (HY7, PLAN 17): an orders_only shop has no orders in CW's profit: a list naming one is refused, nothing read or moved
+                throw new CwException('paypal_bad_shops', "profit.paypal_shops_{$account} names {$code}, a shop whose orders only hold and take stock in CW: nothing read", 422);
+            }
             $out[] = ['id' => $c === null ? null : (int) $c['id'], 'code' => $code, 'name' => $c === null ? $code : (string) $c['name'],
                 'form' => '/' . str_replace('/', '\/', $form) . '/D'];
         }

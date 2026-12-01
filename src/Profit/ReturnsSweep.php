@@ -45,7 +45,8 @@ final class ReturnsSweep
     {
         $snapshots = new OrderSnapshots($this->db, $this->clock);
         $out = ['orders' => 0, 'failed' => 0, 'errors' => []];
-        foreach (array_map('intval', $this->db->column('SELECT id FROM channel ORDER BY id')) as $ch) {
+        // CW-1145 (HY8): an orders_only shop has no returns and no snapshots (its return route is refused): left out
+        foreach (array_map('intval', $this->db->column('SELECT id FROM channel WHERE ' . \CW\ChannelKind::siteSql($this->db) . ' ORDER BY id')) as $ch) {
             $orders = [];
             $after = [0, ''];
             do {

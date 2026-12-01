@@ -342,7 +342,7 @@ final class DeliveryBillsController
     private function listPage(Context $ctx, int $status, ?CwException $error, array $typed, ?string $said = null, ?array $retry = null): HtmlResponse
     {
         $bills = array_map(static fn (array $b): array => $b + ['href' => self::PATH . '/' . (int) $b['id']], (new DeliveryViews($ctx->db))->bills());
-        $stores = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'name' => (string) $r['name']], $ctx->db->all('SELECT id, name FROM channel ORDER BY id'));
+        $stores = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'name' => (string) $r['name']], $ctx->db->all('SELECT id, name FROM channel WHERE ' . \CW\ChannelKind::siteSql($ctx->db) . ' ORDER BY id')); // HY7: no orders_only shop
         $accounts = (new RoyalMailViews($ctx->db))->accounts();
         return $ctx->page('profit_delivery', [
             // CW-1198 (OV8): a person with a shop shown first is told these are all shops' bills (no shop filter here)

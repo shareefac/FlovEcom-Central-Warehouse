@@ -65,7 +65,7 @@ final class ProfitViews
     public function stores(): array
     {
         return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name']],
-            $this->db->all('SELECT id, code, name FROM channel ORDER BY id'));
+            $this->db->all('SELECT id, code, name FROM channel WHERE ' . \CW\ChannelKind::siteSql($this->db) . ' ORDER BY id')); // HY8: no orders_only shop
     }
 
     /**

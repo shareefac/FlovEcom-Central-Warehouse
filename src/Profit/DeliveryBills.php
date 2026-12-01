@@ -697,6 +697,8 @@ final class DeliveryBills
         if ($choice !== null && $db->value('SELECT id FROM channel WHERE id = ?', [$choice]) === null) {
             throw new CwException('bad_shop', 'there is no such shop', 422, ['field' => 'shop']);
         }
+        // CW-1145 (HY7): an orders_only shop (Hayati Vapes) has no orders in CW's profit: no carrier account bills it
+        \CW\ChannelKind::refuse($db, $choice, 'the shop a delivery bill\'s account bills');
         $name = static fn (int $id): string => (string) ($db->value('SELECT name FROM channel WHERE id = ?', [$id]) ?? $id);
         $confirmed = isset(self::ACCOUNTS[$carrier][$account]) ? $db->value('SELECT id FROM channel WHERE code = ?', [self::ACCOUNTS[$carrier][$account]]) : null;
         $known = $confirmed ?? $db->value("SELECT channel_id FROM carrier_invoice WHERE carrier = ? AND account = ? AND status <> 'undone' ORDER BY id DESC LIMIT 1",

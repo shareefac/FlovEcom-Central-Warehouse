@@ -975,6 +975,9 @@ final class CountsController
                 Words::COUNTS[$normal ? 'near_taken_off' : 'near_not_taken_off']),
             'unship_near_count' => Words::say('COUNTS', 'why_unship_near', (string) ($r['order'] ?? ''), $when($d['reset_at'] ?? null), $when($d['counted_at'] ?? null),
                 Words::COUNTS[$normal ? 'near_added' : 'near_not_added']),
+            // CW-1145 (HY10): an orders_only shop's (Hayati Vapes') parcels
+            'orders_only_return' => Words::say('COUNTS', 'why_oo_return', (string) ($r['order'] ?? ''), $when($d['at'] ?? null), $when($d['counted_at'] ?? null)),
+            'orders_only_late' => Words::say('COUNTS', 'why_oo_late', (string) ($r['order'] ?? ''), $when($d['dispatched_at'] ?? null), $when($d['counted_at'] ?? null)),
             default => Words::say('COUNTS', 'why_near', count((array) ($d['units'] ?? []))),
         };
     }

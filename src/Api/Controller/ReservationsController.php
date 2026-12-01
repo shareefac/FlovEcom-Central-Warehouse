@@ -81,7 +81,7 @@ final class ReservationsController
         ));
     }
 
-    /** {unit_ids, dispatched_at} */
+    /** {unit_ids, dispatched_at} (+ `note`, an orders_only shop's only: what its dispatch is tied to, the parcel; HY10) */
     public function ship(Context $c): Response
     {
         $b = $c->json();
@@ -91,6 +91,7 @@ final class ReservationsController
             Input::list($b['unit_ids'] ?? null, 'unit_ids', 'bad_unit_ids'),
             $b['dispatched_at'] ?? null,
             $c->idemKey(),
+            Input::optString($b['note'] ?? null, 'note'),
         ));
     }
 
@@ -106,6 +107,22 @@ final class ReservationsController
             throw new CwException('bad_request', 'unship takes `at`, the time of the dispatch reset; dispatched_at belongs to ship', 400,
                 ['field' => 'dispatched_at']);
         }
+        if ($c->channel->ordersOnly()) {
+            // CW-1145 (HY10): {unit_ids, at, earliest?, undo?}: a missing or impossible `at` is CW's to judge per unit (needs_count), not a 400
+            return Response::fromOpResult($this->res($c)->unship(
+                $c->caller(),
+                $c->param('ref'),
+                Input::list($b['unit_ids'] ?? null, 'unit_ids', 'bad_unit_ids'),
+                $b['at'] ?? null,
+                $c->idemKey(),
+                $b['earliest'] ?? null,
+                array_key_exists('undo', $b) ? Input::bool($b['undo'], 'undo') : false,
+            ));
+        }
+        if (array_key_exists('earliest', $b) || array_key_exists('undo', $b)) {
+            throw new CwException('bad_request', 'earliest and undo are for a shop whose orders only hold and take stock in CW (orders_only)', 400,
+                ['field' => array_key_exists('undo', $b) ? 'undo' : 'earliest']);
+        }
         if (($b['at'] ?? null) === null) {
             throw new CwException('at_required', 'unship needs `at`, the time the dispatch was reset', 400, ['field' => 'at']);
         }
@@ -116,6 +133,12 @@ final class ReservationsController
             $b['at'],
             $c->idemKey(),
         ));
+    }
+
+    /** CW-1145 (HY6): GET /v1/reservations/{ref}/units, an orders_only shop's units with their dispatch rows and the item's counts since. */
+    public function units(Context $c): Response
+    {
+        return Response::ok($this->res($c)->units($c->caller(), $c->param('ref')));
     }
 
     /** {unit_ids} */

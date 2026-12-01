@@ -30,12 +30,18 @@ final class ChannelAdmin
      * Creates a channel selling from one sellable warehouse. Defaults fail closed: mode `off`;
      * an empty allowlist refuses every call until addresses are added.
      *
+     * CW-1145 (0089, docs/decisions.md HY1, HY11): $kind `site` (a website, as every channel before) or `orders_only` (a shop whose paid
+     * orders only hold and take stock: Hayati Vapes, `hayativapes`); an orders_only channel is given no ERP relay. A code that a PayPal
+     * account's shop list names (profit.paypal_shops_<account>) is refused while no channel has it (409 paypal_shop_code): PayPal decides
+     * its rows by those codes and their channels (PaypalFees::accountShops, formsSig), so a channel made with such a code (`hayati`, the
+     * outside shop of the shared account) would change how every row of the account is read.
+     *
      * @param list<string> $allowedIps addresses or CIDR blocks (IpAllowlist)
      * @param list<string> $movementTypes ERP-relay movement types the site may send (R17); default none
      * @return array{id: int, key: string}
      */
     public function create(string $code, string $name, string $warehouseCode = 'MAIN', array $allowedIps = [], string $mode = 'off',
-        int $ttlSec = 2400, array $movementTypes = []): array
+        int $ttlSec = 2400, array $movementTypes = [], string $kind = ChannelKind::SITE): array
     {
         if (preg_match('/^[a-z][a-z0-9_]{0,31}$/', $code) !== 1) {
             throw new CwException('bad_code', 'code must be lower-case letters, digits and _ (max 32), starting with a letter', 400);
@@ -50,12 +56,23 @@ final class ChannelAdmin
         if ($ttlSec < 60 || $ttlSec > 86400) {
             throw new CwException('bad_ttl', 'the hold TTL must be 60..86400 seconds', 400);
         }
+        if (!in_array($kind, ChannelKind::KINDS, true)) {
+            throw new CwException('bad_kind', 'kind must be one of ' . implode(', ', ChannelKind::KINDS), 400);
+        }
         $ips = self::ips($allowedIps);
         $types = self::movementTypes($movementTypes);
+        if ($kind === ChannelKind::ORDERS_ONLY && $types !== []) {
+            throw new CwException(ChannelKind::REFUSED, 'an orders_only channel relays nothing from ERPNext: give it no movement types', 422);
+        }
         $key = ApiKey::generate();
-        $id = $this->db->transaction(function (Db $db) use ($code, $name, $warehouseCode, $ips, $mode, $ttlSec, $key, $types): int {
+        $id = $this->db->transaction(function (Db $db) use ($code, $name, $warehouseCode, $ips, $mode, $ttlSec, $key, $types, $kind): int {
             if ($db->value('SELECT id FROM channel WHERE code = ?', [$code]) !== null) {
                 throw new CwException('channel_exists', "channel {$code} already exists (use bin/rotate_key.php for a new key)", 409);
+            }
+            $account = self::paypalListNaming($db, $code);
+            if ($account !== null) {
+                throw new CwException('paypal_shop_code', "{$code} is a shop PayPal's account {$account} names (profit.paypal_shops_{$account}) with no channel in CW: "
+                    . 'a channel with this code would change how that account\'s payments are read. Choose another code (HY11).', 409, ['account' => $account]);
             }
             $wh = $db->one('SELECT id, is_sellable FROM warehouse WHERE code = ?', [$warehouseCode]);
             if ($wh === null) {
@@ -64,16 +81,38 @@ final class ChannelAdmin
             if ((int) $wh['is_sellable'] !== 1) {
                 throw new CwException('not_sellable', "warehouse {$warehouseCode} is not sellable", 422);
             }
-            $id = $db->insert(
-                'INSERT INTO channel (code, name, mode, api_key_hash, allowed_ips, reserve_ttl_sec, movement_types) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [$code, $name, $mode, ApiKey::hash($key), json_encode($ips, JSON_THROW_ON_ERROR), $ttlSec, json_encode($types, JSON_THROW_ON_ERROR)],
-            );
+            $id = $kind === ChannelKind::SITE
+                // a website exactly as before 0089 (the column's default), so a schema without the column still takes it
+                ? $db->insert(
+                    'INSERT INTO channel (code, name, mode, api_key_hash, allowed_ips, reserve_ttl_sec, movement_types) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [$code, $name, $mode, ApiKey::hash($key), json_encode($ips, JSON_THROW_ON_ERROR), $ttlSec, json_encode($types, JSON_THROW_ON_ERROR)],
+                )
+                : $db->insert(
+                    'INSERT INTO channel (code, name, mode, api_key_hash, allowed_ips, reserve_ttl_sec, movement_types, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    [$code, $name, $mode, ApiKey::hash($key), json_encode($ips, JSON_THROW_ON_ERROR), $ttlSec, json_encode($types, JSON_THROW_ON_ERROR), $kind],
+                );
             $db->exec('INSERT INTO channel_warehouse (channel_id, warehouse_id, is_sellable) VALUES (?, ?, 1)', [$id, (int) $wh['id']]);
             Audit::write($db, Caller::system('channel_admin'), 'channel.create', 'channel', $code, null,
-                ['mode' => $mode, 'warehouse' => $warehouseCode, 'allowed_ips' => $ips, 'reserve_ttl_sec' => $ttlSec, 'movement_types' => $types]);
+                ['mode' => $mode, 'warehouse' => $warehouseCode, 'allowed_ips' => $ips, 'reserve_ttl_sec' => $ttlSec, 'movement_types' => $types]
+                + ($kind === ChannelKind::SITE ? [] : ['kind' => $kind]));
             return $id;
         });
         return ['id' => $id, 'key' => $key];
+    }
+
+    /**
+     * HY11: the PayPal account whose shop list (profit.paypal_shops_<account>, codes separated by commas) names $code, or null. Read in the
+     * creating transaction; a list that is not a string names nothing.
+     */
+    public static function paypalListNaming(Db $db, string $code): ?string
+    {
+        foreach ($db->all("SELECT setting_key, CAST(value_json AS CHAR) AS v FROM app_setting WHERE setting_key LIKE 'profit.paypal\\_shops\\_%' ORDER BY setting_key") as $r) {
+            $list = json_decode((string) $r['v'], true);
+            if (is_string($list) && in_array($code, array_map('trim', explode(',', $list)), true)) {
+                return substr((string) $r['setting_key'], strlen('profit.paypal_shops_'));
+            }
+        }
+        return null;
     }
 
     /** Replaces a channel's key; the old key stops working at once. Returns the new key (once). */
@@ -124,7 +163,7 @@ final class ChannelAdmin
             throw new CwException('bad_actor', 'the actor must be 1-64 printable characters', 400);
         }
         $plan = function (Db $db, bool $lock) use ($code, $mode, $ips, $writer, $relay): array {
-            $row = $db->one('SELECT c.id, c.mode, c.allowed_ips, c.site_writer, c.movement_types, o.opening_orders_at FROM channel c '
+            $row = $db->one('SELECT c.*, o.opening_orders_at FROM channel c '
                 . 'LEFT JOIN channel_opening o ON o.channel_id = c.id WHERE c.code = ?' . ($lock ? ' FOR UPDATE OF c' : ''), [$code]);
             if ($row === null) {
                 throw new CwException('unknown_channel', "no channel {$code}", 404);
@@ -138,6 +177,11 @@ final class ChannelAdmin
                 'site_writer' => (int) $row['site_writer'] === 1, 'relay' => $granted];
             $after = ['mode' => $mode ?? $before['mode'], 'allowed_ips' => $before['allowed_ips'], 'site_writer' => $writer ?? $before['site_writer'],
                 'relay' => $relay ?? $before['relay']];
+            // CW-1145 (HY7): an orders_only channel has no site writer and no ERPNext relay: switching either on is refused (a dry run too)
+            if (ChannelKind::fromRow($row) === ChannelKind::ORDERS_ONLY && (($writer === true && !$before['site_writer']) || ($relay !== null && $relay !== []))) {
+                throw new CwException(ChannelKind::REFUSED, "{$code} is a shop whose orders only hold and take stock in CW (orders_only): it has no site writer and "
+                    . 'no ERPNext relay', 422, ['channel' => $code]);
+            }
             $changed = [];
             if ($after['mode'] !== $before['mode']) {
                 $changed[] = 'mode';

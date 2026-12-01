@@ -37,6 +37,7 @@ final class SnapshotImport
      */
     public function file(string $channelCode, string $path, bool $dryRun, \Closure $log, ?string $notBefore = null): array
     {
+        \CW\ChannelKind::refuseCode($this->db, $channelCode, 'given order snapshots'); // CW-1145 (HY7): before any file is read
         $channel = $this->db->value('SELECT id FROM channel WHERE code = ?', [$channelCode]);
         if ($channel === null) {
             throw new \InvalidArgumentException("no store {$channelCode}");

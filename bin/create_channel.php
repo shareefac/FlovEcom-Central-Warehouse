@@ -9,6 +9,10 @@ declare(strict_types=1);
  *   php bin/create_channel.php --code=vpg --name="Vape and Go" [--warehouse=MAIN]
  *       [--ips=203.0.113.7,198.51.100.0/24] [--mode=off|shadow|live] [--ttl=2400] [--db=<schema>]
  *       [--movement-types=goods_in,supplier_return,erp_sale]   (the ERP-relaying site only; default none)
+ *       [--kind=site|orders_only]   (CW-1145, HY1: orders_only = a shop whose paid orders only hold and take stock, e.g. hayativapes;
+ *                                    default site)
+ *
+ * A code that a PayPal account's shop list names (profit.paypal_shops_<account>) while no channel has it is refused (HY11: `hayati`).
  *
  * STDOUT gets the key and nothing else (KEY=$(php bin/create_channel.php ...)); messages go to
  * STDERR. The key is not stored anywhere (only its sha256): put it in the site's config and the
@@ -23,9 +27,9 @@ use CW\Db;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-$opts = getopt('', ['code:', 'name:', 'warehouse:', 'ips:', 'mode:', 'ttl:', 'db:', 'movement-types:', 'help']);
+$opts = getopt('', ['code:', 'name:', 'warehouse:', 'ips:', 'mode:', 'ttl:', 'db:', 'movement-types:', 'kind:', 'help']);
 if (isset($opts['help']) || !is_string($opts['code'] ?? null) || !is_string($opts['name'] ?? null)) {
-    fwrite(STDERR, "usage: php bin/create_channel.php --code=<code> --name=<name> [--warehouse=MAIN] [--ips=a,b/24] [--mode=off] [--ttl=2400] [--db=<schema>] [--movement-types=goods_in,supplier_return,erp_sale]\n");
+    fwrite(STDERR, "usage: php bin/create_channel.php --code=<code> --name=<name> [--warehouse=MAIN] [--ips=a,b/24] [--mode=off] [--ttl=2400] [--db=<schema>] [--movement-types=goods_in,supplier_return,erp_sale] [--kind=site|orders_only]\n");
     exit(isset($opts['help']) ? 0 : 2);
 }
 $ttl = $opts['ttl'] ?? '2400';
@@ -49,9 +53,11 @@ try {
         is_string($opts['mode'] ?? null) ? $opts['mode'] : 'off',
         (int) $ttl,
         is_string($opts['movement-types'] ?? null) ? explode(',', $opts['movement-types']) : [],
+        is_string($opts['kind'] ?? null) ? $opts['kind'] : \CW\ChannelKind::SITE,
     );
     $ipCount = count(ChannelAdmin::ips($ips));
-    fwrite(STDERR, "channel {$opts['code']} created (id {$made['id']}); its API key follows on stdout and is shown ONLY now.\n");
+    fwrite(STDERR, "channel {$opts['code']} created (id {$made['id']}" . (is_string($opts['kind'] ?? null) ? ", kind {$opts['kind']}" : '')
+        . "); its API key follows on stdout and is shown ONLY now.\n");
     if ($ipCount === 0) {
         fwrite(STDERR, "warning: no --ips given: every call is refused until the site's address is on the allowlist.\n");
     }

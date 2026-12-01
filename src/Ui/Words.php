@@ -1605,6 +1605,9 @@ final class Words
         'count_near_ship' => 'A parcel left close to the count',
         'ship_near_count' => 'A parcel left close to a count time',
         'unship_near_count' => 'A parcel came back close to a count time',
+        // CW-1145 (HY10): Hayati Vapes' parcels (an orders_only shop)
+        'orders_only_return' => 'A cancelled Hayati parcel: count the item',
+        'orders_only_late' => 'A Hayati parcel reported after a count',
     ];
 
     /** One line under each group's title: what it means and what the answers do. */
@@ -1619,6 +1622,10 @@ final class Words
             . 'off once too often or too seldom. Look at the shelf. Accept it with a note if the figure is right; if not, count the item again.',
         'unship_near_count' => 'A parcel with this item was reported back on the shelf within ten minutes of the item\'s count time, so the shelf figure '
             . 'may have it twice. Look at the shelf. Accept it with a note if the figure is right; if not, count the item again.',
+        'orders_only_return' => 'A Hayati label was cancelled, and the warehouse system cannot tell whether the goods were back on the shelf before or after '
+            . 'the item\'s last count, so it changed nothing. Count the item: the parcel then goes back on hold by itself. Accept it with a note once counted.',
+        'orders_only_late' => 'A Hayati parcel was reported sent with a time before the item\'s last count, so the count already had it off the shelf and '
+            . 'only the hold was taken off. Look at the shelf. Accept it with a note if the figure is right; if not, count the item again.',
     ];
 
     /** The line filter of an open sheet. */
@@ -1901,6 +1908,9 @@ final class Words
         'counted_again' => 'Counted again since: accept it. The newer count already set the shelf figure, so this one cannot be put back.',
         'why_ship_near' => 'Order %s: a parcel left %s, close to the item\'s count time %s. %s',
         'why_unship_near' => 'Order %s: a parcel came back %s, close to the item\'s count time %s. %s',
+        // CW-1145 (HY10)
+        'why_oo_return' => 'Order %s: its label was cancelled %s; the item was last counted %s. Count the item, then the parcel goes back on hold.',
+        'why_oo_late' => 'Order %s: a parcel reported sent %s, before the item\'s count time %s: only its hold was taken off.',
         'near_taken_off' => 'It was taken off the shelf figure.',
         'near_not_taken_off' => 'It was not taken off: the count had already left it out.',
         'near_added' => 'It was added to the shelf figure.',
@@ -10654,6 +10664,8 @@ final class Words
         'nothing' => 'nothing',
         'not_reported' => 'not reported yet',
         'feed_line' => '%s (CW stock reached it up to %s)',
+        // CW-1145 (HY8): a shop whose orders only hold and take stock (Hayati Vapes) reads no stock feed
+        'feed_not_used' => 'not used: this shop only sends its paid orders',
         'writer_on' => 'On',
         'writer_waiting' => 'Switched on: starts when the website is live',
         'writer_off' => 'Off',
@@ -14027,6 +14039,7 @@ final class Words
         'commit_short' => 'paid when there was too little stock',
         'commit_after_expiry' => 'paid after its hold ran out',
         'outage_order' => 'ordered while the warehouse system could not be reached',
+        'paid_import' => 'a paid Hayati order took more than was free', // CW-1145 (HY9)
         'opening_short' => 'an order from before the store was connected',
         'stopped_sale' => 'sold while the item was stopped',
         'quarantined_sale' => 'sold from a variant that was set aside',
@@ -14343,6 +14356,9 @@ final class Words
         'dead_letters' => '%s has %s messages that failed for good (the limit is %s).',
         'feed_lag' => '%s is %s behind the warehouse system\'s stock changes (the limit is %s seconds).',
         'mode_mismatch' => '%s runs as %s, but the warehouse system has it as %s. The lower one applies.',
+        // CW-1145 (HY5): the store, how many codes, the units, how long the oldest has waited, the codes
+        'hayati_item' => '%s: %s item numbers on paid orders are not linked in the warehouse system, so %s units are not held (the oldest for %s): %s. '
+            . 'Check those items (a shop\'s own item, or a number that is not ours).',
         'answer_slow' => 'The warehouse system took %s milliseconds to answer (the middle of %s tries; the limit is %s).',
         'answer_failed' => 'The warehouse system could not reach its database for the answer-time check.',
         'invariants_failed' => 'The last nightly safety check found %s problems.',

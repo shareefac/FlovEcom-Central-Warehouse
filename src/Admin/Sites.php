@@ -41,6 +41,7 @@ final class Sites
         $out = [];
         foreach ($this->db->all(
             'SELECT c.id, c.code, c.name, CAST(c.mode AS CHAR) AS mode, c.site_writer, c.api_key_hash IS NOT NULL AS has_key, JSON_LENGTH(c.allowed_ips) AS ips, '
+            . (\CW\ChannelKind::hasColumn($this->db) ? 'CAST(c.kind AS CHAR) AS kind, ' : '')
             . 'CAST(c.movement_types AS CHAR) AS relay, '
             . 'h.received_at, CAST(h.site_mode AS CHAR) AS site_mode, h.outbox_depth, h.outbox_oldest_age_sec, h.dead_letters, h.last_seq, h.connector_version, '
             . 'TIMESTAMPDIFF(SECOND, h.received_at, ?) AS age, sc.created_at AS applied_at '
@@ -54,6 +55,8 @@ final class Sites
             $lastSeq = $r['last_seq'] === null ? null : (int) $r['last_seq'];
             $out[] = [
                 'id' => $id, 'code' => (string) $r['code'], 'name' => (string) $r['name'], 'mode' => $mode,
+                // CW-1145 (HY8): an orders_only shop reads no feed (its row says "not used", never a lag)
+                'kind' => \CW\ChannelKind::fromRow($r),
                 'site_mode' => $r['site_mode'] === null ? null : (string) $r['site_mode'],
                 'mismatch' => $r['site_mode'] !== null && (string) $r['site_mode'] !== $mode,
                 'heartbeat' => $r['received_at'] === null ? null : (string) $r['received_at'], 'age' => $age,

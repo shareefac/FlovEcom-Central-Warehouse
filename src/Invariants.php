@@ -71,6 +71,10 @@ namespace CW;
  *     one shop per account, a replaced bill replaced once (CW\Profit\DeliveryInvariants DB1-DB6, DL20).
  *   - the expenses and regular costs (0079): each row with its whole history, the row what its latest version says, a new amount's line
  *     continuing one of its own shop (CW\Expenses\ExpenseInvariants EX-I1-EX-I3, EX18).
+ *   - CW-1145 (0089, docs/decisions.md HY12): an orders_only channel (Hayati Vapes) has none of a website's rows: no sale_order, no order
+ *     snapshot (stored or queued), no selling-mode row, no site writer, no ERPNext relay, no delivery bill, no card-fee or PayPal row, no
+ *     delivery party linked to it, no held unit or held reservation; every listing of it mapped with 1 unit per item, every unit linked
+ *     (ordersOnly(), OO1-OO8).
  *
  * Returns human-readable violations; an empty list means consistent. Read-only.
  *
@@ -229,8 +233,72 @@ final class Invariants
         array_push($v, ...Profit\GpInvariants::check($db));
         // CW-1198 (0088, docs/decisions.md OV3, OV8): the business owner's job is held alone, and a person's shop shown first is a shop.
         array_push($v, ...self::ownerView($db));
+        // CW-1145 (0089, docs/decisions.md HY12): an orders_only channel has none of a website's rows (OO1-OO8).
+        array_push($v, ...self::ordersOnly($db));
         // CW-1198 (0088, docs/decisions.md OV17): once whole, the Dashboard's daily facts of every shop's last days are what its orders and parcels say.
         array_push($v, ...Profit\OwnerDayFacts::invariants($db, Reports\ReportRefresh::ukDay(Clock::db(Clock::now()))));
+        return $v;
+    }
+
+    /**
+     * HY12 (0089): per orders_only channel, each check one indexed or bounded read that returns at most MAX_PER_CHECK rows (production memory:
+     * lesson 26). A schema before 0089 (no channel.kind) has no such channel; a table missing on an older schema is skipped.
+     *   OO1 no sale_order; OO2 no order_snapshot / order_snapshot_queue; OO3 no item_channel_mode, site_writer off, no relay grants;
+     *   OO4 no carrier_invoice; OO5 no gp_fee_order, no paypal_txn of it (main shop or where a cost counts); OO6 no delivery_party linked;
+     *   OO7 every listing mapped, 1 unit per item, linked; OO8 every unit linked (sku_id set), none held, no held reservation.
+     *
+     * @return list<string>
+     */
+    private static function ordersOnly(Db $db): array
+    {
+        if (!ChannelKind::hasColumn($db)) {
+            return [];
+        }
+        $channels = $db->all("SELECT id, code, site_writer, CAST(movement_types AS CHAR) AS relay FROM channel WHERE kind = 'orders_only' ORDER BY id");
+        if ($channels === []) {
+            return [];
+        }
+        $tables = array_flip(array_map('strval', $db->column('SELECT table_name FROM information_schema.TABLES WHERE table_schema = DATABASE() AND table_name IN '
+            . "('sale_order', 'order_snapshot', 'order_snapshot_queue', 'item_channel_mode', 'carrier_invoice', 'gp_fee_order', 'paypal_txn', 'delivery_party')")));
+        $checks = [
+            'sale_order' => ['OO1', 'SELECT order_ref AS k FROM sale_order WHERE channel_id = ?', 'has a sale order'],
+            'order_snapshot' => ['OO2', 'SELECT order_ref AS k FROM order_snapshot WHERE channel_id = ?', 'has an order snapshot'],
+            'order_snapshot_queue' => ['OO2', 'SELECT order_ref AS k FROM order_snapshot_queue WHERE channel_id = ?', 'has a queued order snapshot'],
+            'item_channel_mode' => ['OO3', 'SELECT sku_id AS k FROM item_channel_mode WHERE channel_id = ?', 'has a selling-mode row of item'],
+            'carrier_invoice' => ['OO4', 'SELECT id AS k FROM carrier_invoice WHERE channel_id = ?', 'is billed by delivery bill'],
+            'gp_fee_order' => ['OO5', 'SELECT order_ref AS k FROM gp_fee_order WHERE channel_id = ?', 'has a card fee of order'],
+            'paypal_txn' => ['OO5', 'SELECT id AS k FROM paypal_txn WHERE channel_id = ? OR alloc_channel = ?', 'has PayPal row'],
+            'delivery_party' => ['OO6', 'SELECT code AS k FROM delivery_party WHERE channel_id = ?', 'is the shop of delivery party'],
+        ];
+        $v = [];
+        foreach ($channels as $c) {
+            $id = (int) $c['id'];
+            $code = (string) $c['code'];
+            foreach ($checks as $table => [$no, $sql, $says]) {
+                if (!isset($tables[$table])) {
+                    continue;
+                }
+                $params = substr_count($sql, '?') === 2 ? [$id, $id] : [$id];
+                foreach ($db->column($sql . ' LIMIT ' . self::MAX_PER_CHECK, $params) as $k) {
+                    $v[] = "{$no}: orders_only channel {$code} {$says} {$k}";
+                }
+            }
+            $relay = json_decode((string) $c['relay'], true);
+            if ((int) $c['site_writer'] === 1 || (is_array($relay) && $relay !== [])) {
+                $v[] = "OO3: orders_only channel {$code} has the site writer on or an ERPNext relay grant";
+            }
+            foreach ($db->all("SELECT external_variant_id, sku_id, units_per_item, CAST(status AS CHAR) AS status FROM channel_listing WHERE channel_id = ? "
+                . "AND (status <> 'mapped' OR units_per_item <> 1 OR sku_id IS NULL) ORDER BY id LIMIT " . self::MAX_PER_CHECK, [$id]) as $r) {
+                $v[] = "OO7: orders_only channel {$code}: listing {$r['external_variant_id']} is {$r['status']}, {$r['units_per_item']} per item, item " . ($r['sku_id'] ?? 'none');
+            }
+            foreach ($db->all("SELECT unit_id, CAST(state AS CHAR) AS state FROM reservation_unit WHERE channel_id = ? AND (sku_id IS NULL OR state = 'held') "
+                . 'ORDER BY unit_id LIMIT ' . self::MAX_PER_CHECK, [$id]) as $r) {
+                $v[] = "OO8: orders_only channel {$code}: unit {$r['unit_id']} is {$r['state']}" . ($r['state'] === 'held' ? '' : ' with no item');
+            }
+            foreach ($db->column("SELECT order_ref FROM reservation WHERE channel_id = ? AND status = 'held' LIMIT " . self::MAX_PER_CHECK, [$id]) as $ref) {
+                $v[] = "OO8: orders_only channel {$code}: reservation {$ref} is held";
+            }
+        }
         return $v;
     }
 

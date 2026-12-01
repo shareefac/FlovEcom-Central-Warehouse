@@ -45,7 +45,9 @@ final class ReportViews
         return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name'],
             'warehouse_id' => $r['warehouse_id'] === null ? null : (int) $r['warehouse_id'], 'warehouse' => $r['wname'] === null ? null : (string) $r['wname']],
             $this->db->all('SELECT c.id, c.code, c.name, cw.warehouse_id, w.name AS wname FROM channel c '
-                . 'LEFT JOIN channel_warehouse cw ON cw.channel_id = c.id AND cw.is_sellable = 1 LEFT JOIN warehouse w ON w.id = cw.warehouse_id ORDER BY c.id'));
+                . 'LEFT JOIN channel_warehouse cw ON cw.channel_id = c.id AND cw.is_sellable = 1 LEFT JOIN warehouse w ON w.id = cw.warehouse_id '
+                // CW-1145 (HY8): an orders_only shop's listings are CW's own codes, not an assortment: not a store here
+                . 'WHERE ' . \CW\ChannelKind::siteSql($this->db, 'c') . ' ORDER BY c.id'));
     }
 
     /**
@@ -106,7 +108,9 @@ final class ReportViews
             . 'COALESCE(o.min_stock, ?) AS low_at FROM sku s '
             . 'LEFT JOIN stock_balance b ON b.sku_id = s.id AND b.warehouse_id IN (' . ($sellable === [] ? '0' : implode(', ', $sellable)) . ') '
             . 'LEFT JOIN item_reorder o ON o.sku_id = s.id LEFT JOIN item_card c ON c.sku_id = s.id '
-            . "WHERE s.merged_into_sku_id IS NULL AND COALESCE(c.discontinued, 0) = 0 AND EXISTS (SELECT 1 FROM channel_listing cl WHERE cl.sku_id = s.id AND cl.status = 'mapped')"
+            . "WHERE s.merged_into_sku_id IS NULL AND COALESCE(c.discontinued, 0) = 0 AND EXISTS (SELECT 1 FROM channel_listing cl "
+            // CW-1145 (HY8): matched on a WEBSITE (an orders_only shop's listings are CW's own codes, not something a store sells)
+            . 'JOIN channel ch ON ch.id = cl.channel_id AND ' . \CW\ChannelKind::siteSql($this->db, 'ch') . " WHERE cl.sku_id = s.id AND cl.status = 'mapped')"
             . $this->notOwn('s.id') // CW-1153 (VB14): a shop's own items are not ours to restock
             . ($where === [] ? '' : ' AND ' . implode(' AND ', $where))
             . ' GROUP BY s.id, s.code, s.name, s.brand, o.min_stock HAVING available <= low_at';

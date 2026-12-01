@@ -45,6 +45,7 @@ final class ErpSalesImport
      */
     public function run(string $dir, string $channelCode, ?string $from, ?string $to, bool $apply, \Closure $log, ?string $series = null, bool $showSeries = false): array
     {
+        \CW\ChannelKind::refuseCode($this->db, $channelCode, 'given ERP sales'); // CW-1145 (HY7): before any file is read
         $channel = $this->db->value('SELECT id FROM channel WHERE code = ?', [$channelCode]);
         if ($channel === null) {
             throw new \InvalidArgumentException("no store {$channelCode}");

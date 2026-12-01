@@ -162,6 +162,8 @@ final class OrderSnapshots
         if (!in_array($source, self::SOURCES, true)) {
             throw new \InvalidArgumentException("unknown snapshot source {$source}");
         }
+        // CW-1145 (HY7): an orders_only shop (Hayati Vapes) sends no money: no snapshot of its orders is taken (the API, the day files)
+        \CW\ChannelKind::refuse($this->db, $channelId, 'given an order snapshot');
         $ref = SnapshotBody::orderRef($ref, 'ref');
         $now = ($this->clock)();
         $body = SnapshotBody::parse($raw, $now);
@@ -545,6 +547,7 @@ final class OrderSnapshots
      */
     public function recompute(int $channelId, string $ref, array|\Closure $override = [], bool $keepOthers = false): bool
     {
+        \CW\ChannelKind::refuse($this->db, $channelId, 'given an order snapshot'); // CW-1145 (HY7): the ERP sales import, the re-cost
         $this->deferred = false;
         $intake = null;
         $this->paypalOrders = [];

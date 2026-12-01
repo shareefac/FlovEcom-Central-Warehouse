@@ -54,8 +54,12 @@ final class CountReviews
 {
     /** The sources of count_review about a count of a sheet line: the two the count engine opens (Movements::count). */
     public const ENGINE_SOURCES = ['count_after_movements', 'count_near_ship'];
-    /** The sources about the time of a count: a dispatch or a reset near an item's count time (Reservations::ship/unship). Accept only. */
-    public const NEAR_SOURCES = ['ship_near_count', 'unship_near_count'];
+    /**
+     * The sources about the time of a count: a dispatch or a reset near an item's count time (Reservations::ship/unship), and (CW-1145, HY10)
+     * an orders_only shop's cancelled label CW could not place against a count (`orders_only_return`: count the item) and its dispatch
+     * reported after a count (`orders_only_late`). Accept only.
+     */
+    public const NEAR_SOURCES = ['ship_near_count', 'unship_near_count', 'orders_only_return', 'orders_only_late'];
     /** Every source this list shows, in its order. */
     public const LISTED_SOURCES = [...self::ENGINE_SOURCES, ...self::NEAR_SOURCES];
     public const NOTE_MIN = 3;

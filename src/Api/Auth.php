@@ -48,7 +48,8 @@ final class Auth
         $presented = ApiKey::hash(self::bearer($req, $this->log));
 
         $match = null;
-        foreach ($this->db->all('SELECT id, code, mode, api_key_hash, allowed_ips FROM channel WHERE api_key_hash IS NOT NULL') as $row) {
+        // SELECT *: the kind (0089) when the schema has it; a schema before 0089 reads every channel as a site (ChannelKind::fromRow)
+        foreach ($this->db->all('SELECT * FROM channel WHERE api_key_hash IS NOT NULL') as $row) {
             if (hash_equals((string) $row['api_key_hash'], $presented) && $match === null) {
                 $match = $row;
             }
@@ -63,7 +64,7 @@ final class Auth
             $this->log('auth: channel ' . $match['code'] . ' called from an address not on its allowlist', $req);
             throw new CwException('forbidden', 'this client address is not allowed for the key', 403);
         }
-        return new ApiChannel((int) $match['id'], (string) $match['code'], (string) $match['mode']);
+        return new ApiChannel((int) $match['id'], (string) $match['code'], (string) $match['mode'], \CW\ChannelKind::fromRow($match));
     }
 
     private static function unauthorized(): CwException

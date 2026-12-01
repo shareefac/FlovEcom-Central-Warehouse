@@ -57,8 +57,11 @@ final class ItemOwners
         if ($code === '') {
             return null;
         }
-        $r = $db->one('SELECT id, code, name FROM channel WHERE code = ?', [$code]);
-        return $r === null ? null : ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name']];
+        $r = $db->one('SELECT * FROM channel WHERE code = ?', [$code]);
+        // CW-1145 (HY7): an orders_only shop has no items of its own (its listings are CW's codes): such a setting names no shop, so marking
+        // an item refuses (no_own_items_shop); the setting itself refuses the code (Settings::checkRule)
+        return $r === null || \CW\ChannelKind::fromRow($r) !== \CW\ChannelKind::SITE ? null
+            : ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name']];
     }
 
     /**

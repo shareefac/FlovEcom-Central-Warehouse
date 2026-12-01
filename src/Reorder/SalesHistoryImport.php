@@ -60,6 +60,7 @@ final class SalesHistoryImport
     public function import(Caller $caller, string $channelCode, string $manifestPath, bool $dryRun = false, bool $allowGap = false): array
     {
         $t0 = hrtime(true);
+        \CW\ChannelKind::refuseCode($this->db, $channelCode, 'given a sales history'); // CW-1145 (HY7): before the manifest is read
         $channel = $this->db->one('SELECT id, code FROM channel WHERE code = ?', [$channelCode])
             ?? throw new CwException('unknown_channel', 'there is no channel ' . mb_substr($channelCode, 0, 32), 400);
         $channelId = (int) $channel['id'];

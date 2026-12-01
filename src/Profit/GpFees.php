@@ -114,7 +114,10 @@ final class GpFees
             $v[(string) $r['setting_key']] = json_decode((string) $r['v'], true);
         }
         $ids = [];
-        foreach ($db->all('SELECT id, code FROM channel') as $c) {
+        foreach ($db->all('SELECT * FROM channel') as $c) {
+            if (\CW\ChannelKind::fromRow($c) !== \CW\ChannelKind::SITE) {
+                continue; // CW-1145 (HY7): an orders_only shop is never a card account's shop, nor its first (main) shop
+            }
             $ids[(string) $c['code']] = (int) $c['id'];
         }
         $out = [];

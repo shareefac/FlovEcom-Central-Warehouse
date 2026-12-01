@@ -498,6 +498,74 @@ final class DecisionService
     }
 
     /**
+     * CW-1145 (0089; docs/decisions.md HY4): the links of an orders_only shop's commit, in ITS transaction (the caller holds the reservation
+     * row). An orders_only listing is CW's own: external_variant_id = the CW item code the order line names, units_per_item 1, status
+     * mapped. Under the M4 order: the channel's listing rows of these codes are locked (FOR UPDATE, id order) FIRST, then $resolve reads
+     * the items (FOR SHARE: each code, and the item a merged one was folded into), then each code that resolves is linked to its item:
+     * a new listing row (map_version 1), or the existing row changed (map_version + 1) when it links another item, another size or is
+     * not mapped. Each change is audited (`listing.orders_only_link`: the code, before, after, alias_of). A code that does not resolve is
+     * left alone (no row is made for it: an unknown code never becomes a listing on the matching lists). No feed row: no website reads an
+     * orders_only channel's listings (the commit's own flush writes the item's stock change for the 3 shops). No units to adopt: an
+     * orders_only channel never records an unlinked unit.
+     *
+     * @param list<string> $variants the codes as the lines name them
+     * @param \Closure(list<string>): array<string, array{sku_id: ?int, sku_code: ?string, alias_of: ?string, reason: ?string}> $resolve
+     * @return array<string, array{variant: string, code: string, listing_id: ?int, sku_id: ?int, sku_code: ?string, alias_of: ?string, reason: ?string}>
+     *         keyed by the lower-cased code (the column compares _ai_ci)
+     */
+    public static function linkOrdersOnly(Db $db, Caller $caller, int $channelId, array $variants, \Closure $resolve, ?string $idemKey = null): array
+    {
+        if (!$db->inTransaction()) {
+            throw new \LogicException('linkOrdersOnly runs inside the commit\'s transaction');
+        }
+        if (!\CW\ChannelKind::isOrdersOnly($db, $channelId)) {
+            throw new \LogicException("channel {$channelId} is not an orders_only channel");
+        }
+        $rows = [];
+        foreach (array_chunk(array_values(array_unique($variants)), 1000) as $chunk) {
+            foreach ($db->all('SELECT id, external_variant_id, sku_id, units_per_item, status, map_version FROM channel_listing WHERE channel_id = ? '
+                . 'AND external_variant_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') ORDER BY id FOR UPDATE', [$channelId, ...$chunk]) as $r) {
+                $rows[mb_strtolower((string) $r['external_variant_id'])] = $r;
+            }
+        }
+        $resolved = $resolve(array_values(array_unique($variants)));
+        $out = [];
+        foreach ($variants as $v) {
+            $k = mb_strtolower($v);
+            if (isset($out[$k])) {
+                continue;
+            }
+            $r = $resolved[$v] ?? ['sku_id' => null, 'sku_code' => null, 'alias_of' => null, 'reason' => 'unknown_item'];
+            $row = $rows[$k] ?? null;
+            $listingId = $row === null ? null : (int) $row['id'];
+            if ($r['sku_id'] !== null) {
+                $sku = (int) $r['sku_id'];
+                if ($row === null) {
+                    try {
+                        $listingId = $db->insert("INSERT INTO channel_listing (channel_id, external_variant_id, sku_id, units_per_item, status, map_version) VALUES (?, ?, ?, 1, 'mapped', 1)",
+                            [$channelId, $v, $sku]);
+                    } catch (\PDOException $e) {
+                        if (Db::driverCode($e) === 1062) {
+                            throw new \CW\RetryOperation('listing ' . $v . ' created concurrently', 0, $e);
+                        }
+                        throw $e;
+                    }
+                    Audit::write($db, $caller, 'listing.orders_only_link', 'listing', (string) $listingId, $idemKey,
+                        ['channel_id' => $channelId, 'code' => $v, 'from' => null, 'to' => ['sku_id' => $sku, 'units_per_item' => 1], 'alias_of' => $r['alias_of']]);
+                } elseif ($row['sku_id'] === null || (int) $row['sku_id'] !== $sku || (int) $row['units_per_item'] !== 1 || (string) $row['status'] !== 'mapped') {
+                    $db->exec("UPDATE channel_listing SET sku_id = ?, units_per_item = 1, status = 'mapped', map_version = map_version + 1 WHERE id = ?", [$sku, $listingId]);
+                    Audit::write($db, $caller, 'listing.orders_only_link', 'listing', (string) $listingId, $idemKey,
+                        ['channel_id' => $channelId, 'code' => $v, 'from' => ['sku_id' => $row['sku_id'] === null ? null : (int) $row['sku_id'],
+                            'units_per_item' => (int) $row['units_per_item'], 'status' => (string) $row['status']],
+                            'to' => ['sku_id' => $sku, 'units_per_item' => 1], 'alias_of' => $r['alias_of']]);
+                }
+            }
+            $out[$k] = ['variant' => $v, 'code' => strtoupper($v), 'listing_id' => $r['sku_id'] === null ? null : $listingId] + $r;
+        }
+        return $out;
+    }
+
+    /**
      * The identity the people deciding on these listings saw has changed (listing_profile.identity_hash:
      * titles, brand, attributes or barcodes), so every screen drawn and every decision taken before is
      * stale (design I7): their map_version moves on, which the existing checks turn into 409s (decide()
@@ -659,6 +727,12 @@ final class DecisionService
             $this->lockUnlinkedUnitReservations($r['listing_id']);
         }
         $l = $this->lockListing($r['listing_id']);
+        if (!in_array($action, ['merge_skus', 'split'], true) && \CW\ChannelKind::isOrdersOnly($this->db, $l['channel_id'])) {
+            // CW-1145 (HY4): an orders_only shop's listings are CW's own (one per item code, linked by CW at the commit): no person links,
+            // unlinks, ignores or marks one. A merge or a split moves them with every other listing of the item.
+            throw new CwException('orders_only_listing', 'this listing belongs to a shop whose orders only hold and take stock in CW: CW links it itself '
+                . '(by its item code)', 409, ['listing_id' => $l['id']]);
+        }
         if ($staff !== null && $action !== 'suggest') {
             // A spot check's match is its owner's while the spot check is open (M28, docs/decisions.md DG1), whoever calls: first,
             // because no other answer applies to anyone else.
