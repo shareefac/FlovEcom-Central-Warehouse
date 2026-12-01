@@ -85,6 +85,9 @@ final class Reservations
      * way. `result` stays one the shops' connectors know (cancelled; uncancelled; uncancelled_after_verify: "a person should look"), so they
      * never log an anomaly or raise a false alert; `outcome` says what CW did. The way before (VERIFY) answers as it always did: no outcome.
      */
+    public const OUTCOME_WRITTEN_OFF = 'written_off';
+    public const OUTCOME_TAKEN_BACK = 'write_off_taken_back';
+    public const OUTCOME_AFTER_WRITE_OFF = 'after_write_off';
     /** CW-1145 (HY9): the oversell kind of a short commit of an orders_only shop (oversell_event.kind is a VARCHAR: no schema change). */
     public const PAID_IMPORT = 'paid_import';
     /** HY4: why an orders_only commit could not record a unit (the per-unit `reason` of `not_linked`; the staff exception's reason). */
@@ -94,9 +97,6 @@ final class Reservations
     public const REVIEW_LATE = 'orders_only_late';
     /** HY4: the most count rows the read route lists per item (newest last). */
     public const UNITS_COUNTS_MAX = 100;
-    public const OUTCOME_WRITTEN_OFF = 'written_off';
-    public const OUTCOME_TAKEN_BACK = 'write_off_taken_back';
-    public const OUTCOME_AFTER_WRITE_OFF = 'after_write_off';
 
     private readonly Stock $stock;
     private readonly Idempotency $idem;
@@ -1048,8 +1048,9 @@ final class Reservations
      *   - `undo` (the owner's word, the go-live kit's unwind of a parcel taken off by mistake): ANY count of the item since the unit's
      *     dispatch (a count row booked after its ship row, or its last count time at or after the dispatch), or the dispatch was
      *     `shipped_pre_count` (it never took on hand off): NOTHING changes, a count review `orders_only_return` (reason counted_since)
-     *     -> `counted_since`; else on hand +u and the unit goes straight to `cancelled`: an unship row (on hand +u, allocated +u) and a
-     *     cancel row (allocated -u) of the same key, noted `undo`, in this transaction -> `cancelled`.
+     *     -> `counted_since`; else on hand +u and the unit goes straight to `cancelled`: an unship row (on hand +u, allocated +u) AT THE
+     *     DISPATCH TIME (as if it never left: a later count does not add it again) and a cancel row (allocated -u) of the same key, noted
+     *     `undo`, in this transaction -> `cancelled`.
      * A unit that is not shipped answers as unship() does (unknown_unit, not_shipped, ...). Stored under the Idempotency-Key like
      * every unit operation: a retry with the same key replays; the connector sends a new key for a new try (PLAN 6.4).
      *
@@ -1132,8 +1133,10 @@ final class Reservations
                             $out[] = ['unit_id' => $id, 'result' => 'counted_since'];
                             continue;
                         }
-                        // the goods never left: on hand back and the unit cancelled in one step (the allocation the reversal recreates released)
-                        $m = $this->move('unship', $caller, $orderRef, $id, $idemKey, 'undo') + ['effective_at' => $nowDb];
+                        // the goods never left: on hand back and the unit cancelled in one step (the allocation the reversal recreates released). The
+                        // on-hand row carries the DISPATCH time, so the pair nets to nothing for every count, before or after it (§8.2: a later
+                        // count's ships_after would otherwise add the unit back a second time)
+                        $m = $this->move('unship', $caller, $orderRef, $id, $idemKey, 'undo') + ['effective_at' => $u['dispatched_at'] ?? $nowDb];
                         $this->stock->apply($wh, $sku, 'on_hand', $u['u'], $m);
                         $this->stock->apply($wh, $sku, 'allocated', $u['u'], $m);
                         $this->stock->apply($wh, $sku, 'allocated', -$u['u'], $this->move('cancel', $caller, $orderRef, $id, $idemKey, 'undo'));

@@ -14359,6 +14359,7 @@ final class Words
         // CW-1145 (HY5): the store, how many codes, the units, how long the oldest has waited, the codes
         'hayati_item' => '%s: %s item numbers on paid orders are not linked in the warehouse system, so %s units are not held (the oldest for %s): %s. '
             . 'Check those items (a shop\'s own item, or a number that is not ours).',
+        'hayati_flagged' => '%s: %s units of paid orders wait for a person on the shop\'s side (the oldest for %s). See its status page.',
         'answer_slow' => 'The warehouse system took %s milliseconds to answer (the middle of %s tries; the limit is %s).',
         'answer_failed' => 'The warehouse system could not reach its database for the answer-time check.',
         'invariants_failed' => 'The last nightly safety check found %s problems.',

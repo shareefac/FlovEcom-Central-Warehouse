@@ -27,10 +27,14 @@ use DateTimeImmutable;
  * (its own heartbeat) and adds, in any mode:
  *   hayati_item    item codes its paid orders named that CW could not link (orders_only_exception, open): how many, the units, the
  *                  oldest's age and the codes (a person links or fixes the item; the connector's next commit closes it)
+ *   hayati_flagged its newest heartbeat says units the connector flagged for a person (PLAN 6.6: `flagged_units`, `flagged_oldest_age_sec`,
+ *                  plain counts in the heartbeat body) and the oldest is older than FLAGGED_ALERT_SEC (60 minutes): an alert each run
  */
 final class ChannelHealth
 {
     public const STALE_AFTER_SEC = 180;
+    /** CW-1145 (PLAN 6.6): units an orders_only connector flagged for a person alert once the oldest is older than this. */
+    public const FLAGGED_ALERT_SEC = 3600;
 
     public function __construct(private readonly Db $db)
     {
@@ -46,7 +50,8 @@ final class ChannelHealth
         $hasKind = \CW\ChannelKind::hasColumn($this->db);
         $rows = $this->db->all(
             'SELECT c.id, c.code, c.name, c.mode, h.received_at, h.site_mode, h.dead_letters, h.outbox_depth, h.outbox_oldest_age_sec, h.last_seq, '
-            . ($hasKind ? 'CAST(c.kind AS CHAR) AS kind, ' : '')
+            . ($hasKind ? "CAST(c.kind AS CHAR) AS kind, JSON_EXTRACT(h.payload, '$.flagged_units') AS flagged_units, "
+                . "JSON_EXTRACT(h.payload, '$.flagged_oldest_age_sec') AS flagged_age, " : '')
             . '(SELECT sc.created_at FROM stock_change sc WHERE sc.seq > h.last_seq ORDER BY sc.seq LIMIT 1) AS first_unapplied_at '
             . 'FROM channel c LEFT JOIN channel_health h ON h.id = (SELECT MAX(h2.id) FROM channel_health h2 WHERE h2.channel_id = c.id) '
             . "WHERE c.mode <> 'off' ORDER BY c.code",
@@ -82,6 +87,11 @@ final class ChannelHealth
                 $out[] = $base + ['problem' => 'outbox_old',
                     'detail' => sprintf('the oldest outbox message is %d s old (limit %d s)', (int) $r['outbox_oldest_age_sec'], $limits['outbox_age']),
                     'data' => ['age' => (int) $r['outbox_oldest_age_sec'], 'limit' => $limits['outbox_age']]];
+            }
+            if ($ordersOnly && is_numeric($r['flagged_units'] ?? null) && (int) $r['flagged_units'] > 0 && is_numeric($r['flagged_age'] ?? null)
+                && (int) $r['flagged_age'] > self::FLAGGED_ALERT_SEC) {
+                $out[] = $base + ['problem' => 'hayati_flagged', 'detail' => sprintf('%d units flagged for a person by its connector, the oldest %d min ago (at its last heartbeat)',
+                    (int) $r['flagged_units'], intdiv((int) $r['flagged_age'], 60)), 'data' => ['units' => (int) $r['flagged_units'], 'age' => (int) $r['flagged_age']]];
             }
             if (!$ordersOnly && isset($limits['feed_lag']) && $r['first_unapplied_at'] !== null && (string) $r['first_unapplied_at'] <= (string) $r['received_at']) {
                 $lag = (int) floor(Clock::diff(Clock::fromDb((string) $r['first_unapplied_at']), Clock::fromDb((string) $r['received_at'])));

@@ -23263,7 +23263,9 @@ dispatch, `earliest` after `at`, or the item's LAST count between `earliest` and
 `needs_count`; (3) otherwise unship()'s rule at `at` (with its near-count review) -> `unshipped` / `unshipped_pre_count`. `undo` (the owner's
 unwind of a wrongly taken-off parcel): any count of the item since the dispatch (a count row booked after the ship row, or the last count
 time at or after the dispatch) or a `shipped_pre_count` dispatch -> nothing changes, review, `counted_since`; else an unship row (on hand +u,
-allocated +u) and a cancel row (allocated -u) of the same key, noted `undo`, the unit `cancelled` -> `cancelled`. A website's unship with
+allocated +u) AT THE DISPATCH TIME (never left: a later count's ships_after must not add it again; found by the green run) and a cancel row
+(allocated -u) of the same key, noted `undo`, the unit `cancelled` -> `cancelled`. CW asks the connector for flagged units in its heartbeat
+(`flagged_units`, `flagged_oldest_age_sec`, PLAN 6.6): older than 60 minutes = health problem `hayati_flagged`, an alert each run. A website's unship with
 `earliest` or `undo` is refused 400. The two review sources are on the Count differences list, accept only (`CountReviews::NEAR_SOURCES`).
 **HY11. PayPal and profit are provably unchanged.** `ChannelAdmin::create` refuses (409 `paypal_shop_code`) a code a
 `profit.paypal_shops_*` list names while no channel has it: a channel `hayati` would give the outside shop an id and change the account's

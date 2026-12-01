@@ -165,6 +165,7 @@ final class AlertDispatch
             'mode_mismatch' => Words::say('ALERT', 'mode_mismatch', $store, Words::of('MODE', (string) ($d['site_mode'] ?? '')), Words::of('MODE', (string) ($p['mode'] ?? ''))),
             // CW-1145 (HY5): item codes on an orders_only shop's paid orders that CW could not link (no stock held for them)
             'hayati_item' => Words::say('ALERT', 'hayati_item', $store, $n('open'), $n('units'), self::duration($n('oldest_min') * 60), (string) ($d['codes'] ?? '')),
+            'hayati_flagged' => Words::say('ALERT', 'hayati_flagged', $store, $n('units'), self::duration($n('age'))), // PLAN 6.6
             'answer_slow' => Words::say('ALERT', 'answer_slow', $n('ms'), $n('probes'), $n('limit')),
             'answer_failed' => Words::ALERT['answer_failed'],
             'invariants_failed' => Words::say('ALERT', 'invariants_failed', $n('problems')),
