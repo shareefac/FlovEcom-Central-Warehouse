@@ -3,7 +3,8 @@
 -- and coupon codes. those breakdown"; docs/decisions.md PC1-PC8). Connector 0.4.21 sends them in the order snapshot's optional `discounts`
 -- list (the shop's orders_additional_charges rows of type Coupon / points). Two new tables, nothing else read or changed. Kept ONLY by
 -- Profit\OrderSnapshots::apply (Profit\SaleDiscounts::write), under the order's guards, in the snapshot's own transaction: replaced whole with
--- each newer snapshot of the order; a snapshot without the list (an older connector) leaves none (the order page: "not sent by this shop yet").
+-- each newer snapshot of the order that carries a list; a snapshot without one (an older connector) keeps what was sent (its day and mark follow
+-- the order). An order whose shop never sent a list has no row (the order page: "not sent by this shop yet").
 --
 -- HOW IT IS APPLIED: CREATE TABLE IF NOT EXISTS only: every statement can run again and changes nothing the second time; a run stopped between
 -- them runs again to the same end. Both tables start empty; the connector's back-fill fills them (0.4.21's bin/snapshot_sweep.php --discounts).
@@ -24,7 +25,8 @@ CREATE TABLE IF NOT EXISTS sale_discount (
   snapshot_version    BIGINT UNSIGNED NOT NULL COMMENT 'the snapshot this list came with',
   updated_at          DATETIME(6) NOT NULL,
   PRIMARY KEY (channel_id, order_ref),
-  KEY ix_sale_discount_day (channel_id, day),
+  KEY ix_sale_discount_day (channel_id, day) COMMENT 'the invariant: the last days of each shop',
+  KEY ix_sale_discount_differs (channel_id, differs, day) COMMENT 'the Dashboard: the marked orders of the days, from this index alone',
   CONSTRAINT fk_sale_discount_order FOREIGN KEY (channel_id, order_ref) REFERENCES sale_order (channel_id, order_ref),
   CONSTRAINT ck_sale_discount_figures CHECK (points >= 0 AND points_inc >= 0 AND coupons_inc >= 0 AND refunded_inc >= 0 AND points_n >= 0 AND coupons_n >= 0
     AND differs IN (0, 1))
@@ -42,7 +44,9 @@ CREATE TABLE IF NOT EXISTS sale_discount_entry (
   refunded     TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: the shop marks it given back on a refund',
   day          DATE NULL COMMENT 'its order''s day (sale_discount.day): the Dashboard''s coupon codes read by shop and day',
   PRIMARY KEY (channel_id, order_ref, pos),
-  KEY ix_sale_discount_entry_day (channel_id, day, kind),
+  -- the Dashboard's points and coupons per day and its coupon codes are answered from this index alone (with the primary key's order_ref it
+  -- holds; the coupon codes read only the coupons' part of it; measured on a November-size month: tests/perf/discount_split_bench.php)
+  KEY ix_sale_discount_entry_day (channel_id, kind, day, code, amount_inc),
   CONSTRAINT fk_sale_discount_entry_order FOREIGN KEY (channel_id, order_ref) REFERENCES sale_discount (channel_id, order_ref),
   CONSTRAINT ck_sale_discount_entry_shape CHECK (amount_inc >= 0 AND refunded IN (0, 1)
     AND ((kind = 'coupon' AND points IS NULL) OR (kind = 'points' AND points IS NOT NULL AND code IS NULL)))

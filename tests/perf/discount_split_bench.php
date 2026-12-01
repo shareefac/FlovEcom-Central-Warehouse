@@ -7,7 +7,7 @@ declare(strict_types=1);
  * the real size). A dev tool for the CW TEST box only: it runs in a slot copy as the admin login against the slot's own test schema ONLY
  * (cw_test_<CW_SLOT>, refused otherwise), which it drops, re-creates and migrates first (as a PHPUnit run does), then:
  *
- *  1. the Dashboard's two reads (SaleDiscounts::read) on a month of synthetic rows the size of Vape and Go's November 2026: --orders headers
+ *  1. the Dashboard's three reads (SaleDiscounts::read) on a month of synthetic rows the size of Vape and Go's November 2026: --orders headers
  *     (default 43,000: every order back-filled), --with orders with points or coupons (18,000; ~14,300 with points, ~4,800 with a coupon of
  *     --codes distinct made-up codes), over 30 days, plus two other shops at a tenth of it: the reads for one shop and for all shops, each
  *     --reps times (median and the slowest), with EXPLAIN;
@@ -26,12 +26,12 @@ use CW\Tests\Support\TestDb;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
-$opt = ['orders' => 43000, 'with' => 18000, 'codes' => 1566, 'reps' => 7, 'apply' => 1000];
+$opt = ['orders' => 43000, 'with' => 18000, 'codes' => 1566, 'reps' => 7, 'apply' => 1000, 'days' => 30];
 foreach (array_slice($argv, 1) as $a) {
-    if (preg_match('/^--(orders|with|codes|reps|apply)=([0-9]{1,7})$/', $a, $m) === 1) {
+    if (preg_match('/^--(orders|with|codes|reps|apply|days)=([0-9]{1,7})$/', $a, $m) === 1) {
         $opt[$m[1]] = (int) $m[2];
     } else {
-        fwrite(STDERR, "usage: php tests/perf/discount_split_bench.php [--orders=N] [--with=N] [--codes=N] [--reps=N] [--apply=N]\n");
+        fwrite(STDERR, "usage: php tests/perf/discount_split_bench.php [--orders=N] [--with=N] [--codes=N] [--reps=N] [--apply=N] [--days=N (30 a month's orders, scaled)]\n");
         exit(2);
     }
 }
@@ -42,7 +42,12 @@ if (!str_starts_with(TestDb::name(), 'cw_test_')) {
 $t0 = microtime(true);
 TestDb::reset();
 $db = TestDb::db();
-$out = ['schema_reset_s' => round(microtime(true) - $t0, 1), 'opts' => $opt];
+// --days: the orders of that many days ending 30 Nov, a month's size per 30 days (--days=93: the longest period the card reads)
+$span = max(1, $opt['days']);
+$first = (new \DateTimeImmutable('2026-11-30'))->modify('-' . ($span - 1) . ' days')->format('Y-m-d');
+$opt['orders'] = intdiv($opt['orders'] * $span, 30);
+$opt['with'] = intdiv($opt['with'] * $span, 30);
+$out = ['schema_reset_s' => round(microtime(true) - $t0, 1), 'opts' => $opt, 'from' => $first];
 
 // ---- 1. a November-size month of rows ------------------------------------------------------------------------------------------
 $shops = [];
@@ -51,7 +56,7 @@ foreach (['vapeandgo' => 'Vape and Go', 'electrofag' => 'Electrofag', 'vapebig' 
 }
 $db->pdo()->exec('SET FOREIGN_KEY_CHECKS = 0'); // the headers' orders are not made (the reads never join them)
 $t1 = microtime(true);
-$fill = static function (Db $db, int $ch, int $orders, int $with, int $codes, int $seed): array {
+$fill = static function (Db $db, int $ch, int $orders, int $with, int $codes, int $seed) use ($span, $first): array {
     mt_srand($seed);
     $heads = [];
     $entries = [];
@@ -70,14 +75,14 @@ $fill = static function (Db $db, int $ch, int $orders, int $with, int $codes, in
     $n = ['entries' => 0];
     for ($i = 1; $i <= $orders; $i++) {
         $ref = (string) (1500000 + $i);
-        $day = sprintf('2026-11-%02d', 1 + intdiv(($i - 1) * 30, $orders));
+        $day = (new \DateTimeImmutable($first))->modify('+' . intdiv(($i - 1) * $span, $orders) . ' days')->format('Y-m-d');
         $points = 0;
         $pInc = 0;
         $pN = 0;
         $cInc = 0;
         $cN = 0;
         $pos = 0;
-        if ($i <= $with) {
+        if (intdiv($i * $with, $orders) !== intdiv(($i - 1) * $with, $orders)) { // the orders with points / coupons spread over every day
             if (mt_rand(1, 100) <= 79) { // ~14,300 of 18,000 with points
                 $points = 100 * mt_rand(1, 40);
                 $pInc = $points;
@@ -121,17 +126,44 @@ $time = static function (callable $f, int $reps): array {
 };
 $one = [$shops['vapeandgo']];
 $all = array_values($shops);
-$r = SaleDiscounts::read($db, '2026-11-01', '2026-11-30', $one);
-$out['read_one_shop'] = $time(static fn () => SaleDiscounts::read($db, '2026-11-01', '2026-11-30', $one), $opt['reps'])
+$r = SaleDiscounts::read($db, $first, '2026-11-30', $one);
+$out['read_one_shop'] = $time(static fn () => SaleDiscounts::read($db, $first, '2026-11-30', $one), $opt['reps'])
     + ['days' => count($r['days']), 'codes_shown' => count($r['codes']), 'codes_rest' => $r['rest']['codes']];
-$out['read_all_shops'] = $time(static fn () => SaleDiscounts::read($db, '2026-11-01', '2026-11-30', $all), $opt['reps']);
+$out['read_all_shops'] = $time(static fn () => SaleDiscounts::read($db, $first, '2026-11-30', $all), $opt['reps']);
 $out['read_one_shop_7_days'] = $time(static fn () => SaleDiscounts::read($db, '2026-11-24', '2026-11-30', $one), $opt['reps']);
+$out['read_one_shop_30_days'] = $time(static fn () => SaleDiscounts::read($db, '2026-11-01', '2026-11-30', $one), $opt['reps']); // with --days=93: a month among three
+$out['read_all_shops_30_days'] = $time(static fn () => SaleDiscounts::read($db, '2026-11-01', '2026-11-30', $all), $opt['reps']);
 $explain = static fn (string $sql, array $p): array => array_map(static fn (array $x): string => (string) ($x['EXPLAIN'] ?? json_encode($x)),
     $db->all('EXPLAIN FORMAT=TREE ' . $sql, $p));
-$out['explain_days'] = $explain('SELECT day, SUM(points_inc), SUM(points_n > 0), SUM(coupons_inc), SUM(coupons_n > 0), COUNT(*), SUM(differs) FROM sale_discount '
-    . 'WHERE channel_id IN (?, ?, ?) AND day BETWEEN ? AND ? GROUP BY day ORDER BY day', [...$all, '2026-11-01', '2026-11-30']);
+$out['explain_differs'] = $explain('SELECT COUNT(*) FROM sale_discount WHERE channel_id IN (?, ?, ?) AND differs = 1 AND day BETWEEN ? AND ?', [...$all, $first, '2026-11-30']);
 $out['explain_codes'] = $explain("SELECT code, COUNT(DISTINCT channel_id, order_ref), SUM(amount_inc) FROM sale_discount_entry WHERE channel_id IN (?, ?, ?) AND day BETWEEN ? AND ? "
-    . "AND kind = 'coupon' GROUP BY code", [...$all, '2026-11-01', '2026-11-30']);
+    . "AND kind = 'coupon' GROUP BY code", [...$all, $first, '2026-11-30']);
+
+// each statement alone (where the time goes): a round trip, the day read and the codes read as SaleDiscounts runs them, and forced on their index
+$in3 = '?, ?, ?';
+$q = static fn (string $sql, array $p): callable => static fn () => $db->all($sql, $p);
+$daySql = 'SELECT day, kind, SUM(amount_inc) AS inc, COUNT(DISTINCT channel_id, order_ref) AS orders FROM sale_discount_entry %s '
+    . "WHERE channel_id IN (%s) AND kind IN ('coupon', 'points') AND day BETWEEN ? AND ? GROUP BY day, kind ORDER BY day";
+$difSql = 'SELECT COUNT(*) FROM sale_discount %s WHERE channel_id IN (%s) AND differs = 1 AND day BETWEEN ? AND ?';
+$codeSql = 'SELECT code, COUNT(DISTINCT channel_id, order_ref) AS orders, SUM(amount_inc) AS inc FROM sale_discount_entry %s WHERE channel_id IN (%s) '
+    . "AND day BETWEEN ? AND ? AND kind = 'coupon' GROUP BY code";
+$out['each_statement'] = [
+    'select_1' => $time($q('SELECT 1', []), $opt['reps']),
+    'days_one' => $time($q(sprintf($daySql, '', '?'), [$shops['vapeandgo'], $first, '2026-11-30']), $opt['reps']),
+    'days_one_forced' => $time($q(sprintf($daySql, 'FORCE INDEX (ix_sale_discount_entry_day)', '?'), [$shops['vapeandgo'], $first, '2026-11-30']), $opt['reps']),
+    'differs_one' => $time($q(sprintf($difSql, '', '?'), [$shops['vapeandgo'], $first, '2026-11-30']), $opt['reps']),
+    'codes_one' => $time($q(sprintf($codeSql, '', '?'), [$shops['vapeandgo'], $first, '2026-11-30']), $opt['reps']),
+    'codes_one_forced' => $time($q(sprintf($codeSql, 'FORCE INDEX (ix_sale_discount_entry_day)', '?'), [$shops['vapeandgo'], $first, '2026-11-30']), $opt['reps']),
+    'days_all_forced' => $time($q(sprintf($daySql, 'FORCE INDEX (ix_sale_discount_entry_day)', $in3), [...$all, $first, '2026-11-30']), $opt['reps']),
+    'codes_all_forced' => $time($q(sprintf($codeSql, 'FORCE INDEX (ix_sale_discount_entry_day)', $in3), [...$all, $first, '2026-11-30']), $opt['reps']),
+];
+$out['explain_days_one'] = $explain(sprintf($daySql, 'FORCE INDEX (ix_sale_discount_entry_day)', '?'), [$shops['vapeandgo'], $first, '2026-11-30']);
+$out['explain_codes_one'] = $explain(sprintf($codeSql, 'FORCE INDEX (ix_sale_discount_entry_day)', '?'), [$shops['vapeandgo'], $first, '2026-11-30']);
+if ($opt['apply'] === 0) {
+    $out['seconds'] = round(microtime(true) - $t0, 1);
+    echo json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    exit(0);
+}
 
 // ---- 2. the money work of a snapshot with and without a list ------------------------------------------------------------------
 $db->exec('DELETE FROM sale_discount_entry');

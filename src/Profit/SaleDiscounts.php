@@ -11,15 +11,18 @@ use CW\Db;
  * points and coupon codes. those breakdown"), as its newest snapshot's `discounts` list says (connector 0.4.21; SnapshotBody PC2):
  *
  *  - write(): OrderSnapshots::apply, inside the snapshot's transaction, holding the order's guards, after its sale_order row is written: the
- *    order's rows replaced whole (sale_discount: the entries added up, its day, the mark; sale_discount_entry: each entry as sent). A snapshot
- *    without the list leaves none. Only this order's writer touches them (its guards), so no other lock order is involved; the two foreign keys
- *    read the order's own rows, already held.
+ *    order's rows replaced whole by a snapshot WITH a list (sale_discount: the entries added up, its day, the mark, the snapshot version the
+ *    list came with; sale_discount_entry: each entry as sent). A snapshot WITHOUT one (an older connector, e.g. after its undo; a 0.4.21 that
+ *    could not send the order's list whole) says nothing about points and coupons: what was sent is kept as it was (never wiped, never read as
+ *    "none"), only its day and its mark follow the order as written now; the page says it came with an earlier snapshot. Only this order's
+ *    writer touches these rows (its guards), so no other lock order is involved; the two foreign keys read the order's own rows, already held.
  *  - the mark (PC4): points + coupons differ from the order's discount on its lines (sale_order.discount_inc) by more than DIFF_PENCE: both
  *    kept as sent, `differs` = 1; the order's page and the Dashboard say so. Nothing is refused for it.
  *  - the day (PC5): the order's paid day when it is paid and not a re-send (owner_day_fact's definition of the discounts card), else NULL; it
  *    moves only with the order's own snapshot (only apply() changes sale_order.day / parent_ref), so it always matches the order.
- *  - ofOrder(): the order's page; read(): the Dashboard's discounts card (per day: points and coupons, their orders; the coupon codes of the
- *    period: the CODES_TOP largest by the money taken off, the rest added up in one row). Pure reads, inside the caller's snapshot.
+ *  - ofOrder(): the order's page; read(): the Dashboard's discounts card (per day: points and coupons, their orders; the marked orders; the
+ *    coupon codes of the period: the CODES_TOP largest by the money taken off, the rest added up in one row; up to MAX_DAYS). Pure reads,
+ *    inside the caller's snapshot.
  *
  * Money: pence inc VAT, as the shop stores it; nothing here changes any profit, cost or day summary.
  */
@@ -29,6 +32,13 @@ final class SaleDiscounts
     public const DIFF_PENCE = 5;
     /** The Dashboard's coupon codes: this many shown by the money taken off, the rest added up in one row (the brief: top 20). */
     public const CODES_TOP = 20;
+    /**
+     * The longest period the Dashboard reads points and coupons for: they are read from the orders' entries, not from a summary per day
+     * (measured on the CW test box, tests/perf/discount_split_bench.php, Vape and Go's November size: ~115 ms one shop / ~155 ms all shops for
+     * 30 days, ~330 / ~500 ms for 93 days): a month and a day ("this month", "last month", "last 30 days" and every shorter choice). Longer
+     * periods keep the card's totals and say to choose fewer days (a summary per day would lift it: not built).
+     */
+    public const MAX_DAYS = 31;
 
     /**
      * The order's list replaced whole (inside apply()'s transaction, under the order's guards; $order = its sale_order row as just written).
@@ -39,14 +49,21 @@ final class SaleDiscounts
      */
     public static function write(Db $db, int $channelId, string $ref, ?array $list, array $order, string $now): void
     {
-        $db->exec('DELETE FROM sale_discount_entry WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+        $day = ($order['paid_at'] ?? null) !== null && ($order['parent_ref'] ?? null) === null && ($order['day'] ?? null) !== null ? (string) $order['day'] : null;
+        $orderDiscount = (int) ($order['discount_inc'] ?? 0);
         if ($list === null) {
-            $db->exec('DELETE FROM sale_discount WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+            // no list: what was sent stays; its day and its mark follow the order as written now (the invariant's terms)
+            $h = $db->one('SELECT points_inc, coupons_inc FROM sale_discount WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
+            if ($h !== null) {
+                $differs = abs((int) $h['points_inc'] + (int) $h['coupons_inc'] - $orderDiscount) > self::DIFF_PENCE ? 1 : 0;
+                $db->exec('UPDATE sale_discount SET day = ?, order_discount_inc = ?, differs = ?, updated_at = ? WHERE channel_id = ? AND order_ref = ?',
+                    [$day, $orderDiscount, $differs, $now, $channelId, $ref]);
+                $db->exec('UPDATE sale_discount_entry SET day = ? WHERE channel_id = ? AND order_ref = ?', [$day, $channelId, $ref]);
+            }
             return;
         }
-        $day = ($order['paid_at'] ?? null) !== null && ($order['parent_ref'] ?? null) === null && ($order['day'] ?? null) !== null ? (string) $order['day'] : null;
+        $db->exec('DELETE FROM sale_discount_entry WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
         $sum = self::sum($list);
-        $orderDiscount = (int) ($order['discount_inc'] ?? 0);
         $differs = abs($sum['points_inc'] + $sum['coupons_inc'] - $orderDiscount) > self::DIFF_PENCE ? 1 : 0;
         $db->exec('INSERT INTO sale_discount (channel_id, order_ref, day, points, points_inc, points_n, coupons_inc, coupons_n, refunded_inc, order_discount_inc, differs, '
             . 'snapshot_version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS n ON DUPLICATE KEY UPDATE day = n.day, points = n.points, '
@@ -162,13 +179,14 @@ final class SaleDiscounts
 
     /**
      * One order's points and coupons for its page (two primary-key reads): null when its shop sent no list (not sent yet); else its entries in
-     * their order, their total, the order's discount when stored and the mark.
+     * their order, their total, the order's discount, the mark and the snapshot version the list came with ($orderVersion: the order's newest;
+     * `older`: the list came with an earlier snapshot, the newest had none).
      *
-     * @return array{entries: list<array{kind: string, code: ?string, points: ?int, amount_inc: int, refunded: bool}>, total: int, order_discount: int, differs: bool}|null
+     * @return array{entries: list<array{kind: string, code: ?string, points: ?int, amount_inc: int, refunded: bool}>, total: int, order_discount: int, differs: bool, older: bool}|null
      */
-    public static function ofOrder(Db $db, int $channelId, string $ref): ?array
+    public static function ofOrder(Db $db, int $channelId, string $ref, ?int $orderVersion = null): ?array
     {
-        $h = $db->one('SELECT points_inc, coupons_inc, order_discount_inc, differs FROM sale_discount WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+        $h = $db->one('SELECT points_inc, coupons_inc, order_discount_inc, differs, snapshot_version FROM sale_discount WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
         if ($h === null) {
             return null;
         }
@@ -176,17 +194,19 @@ final class SaleDiscounts
             'points' => $r['points'] === null ? null : (int) $r['points'], 'amount_inc' => (int) $r['amount_inc'], 'refunded' => (int) $r['refunded'] === 1],
             $db->all('SELECT kind, code, points, amount_inc, refunded FROM sale_discount_entry WHERE channel_id = ? AND order_ref = ? ORDER BY pos', [$channelId, $ref]));
         return ['entries' => $entries, 'total' => (int) $h['points_inc'] + (int) $h['coupons_inc'], 'order_discount' => (int) $h['order_discount_inc'],
-            'differs' => (int) $h['differs'] === 1];
+            'differs' => (int) $h['differs'] === 1, 'older' => $orderVersion !== null && (int) $h['snapshot_version'] < $orderVersion];
     }
 
     /**
-     * The Dashboard's discounts card of the days $from..$to of the shops $ids (two reads, each on its (channel, day) index): per day the points
-     * and coupons taken off and the orders with each, the orders whose list was sent and the marked ones; the coupon codes of the period, the
-     * CODES_TOP largest by the money taken off (then by uses, then by code), the rest added up in one row; the period's coupons in total. A code
-     * the shop had in another shape is one row of its own (code null). An order using two codes counts once under each.
+     * The Dashboard's discounts card of the days $from..$to of the shops $ids (three reads, each answered from one index alone): per day the
+     * points and coupons taken off and the orders with each (the orders' entries: only orders with points or a coupon have any); the orders of
+     * the days whose points and coupons differ from their discount (the mark's own index); the coupon codes of the period, the CODES_TOP largest
+     * by the money taken off (then by orders, then by code), the rest added up in one row, and the period's coupons in total. A code the shop had
+     * in another shape is one row of its own (code null). A code's orders are the orders using it; an order using two codes counts once under
+     * each (so the rest row and the total add up the codes' orders). The caller keeps the period within MAX_DAYS.
      *
      * @param list<int> $ids
-     * @return array{days: array<string, array{points_inc: int, points_orders: int, coupons_inc: int, coupon_orders: int, sent: int, differs: int}>,
+     * @return array{days: array<string, array{points_inc: int, points_orders: int, coupons_inc: int, coupon_orders: int}>,
      *   codes: list<array{code: ?string, orders: int, inc: int}>, rest: array{codes: int, orders: int, inc: int}, coupons: array{orders: int, inc: int}, differs: int}
      */
     public static function read(Db $db, string $from, string $to, array $ids): array
@@ -196,16 +216,21 @@ final class SaleDiscounts
             return $out;
         }
         $in = implode(', ', array_fill(0, count($ids), '?'));
-        foreach ($db->all('SELECT day, SUM(points_inc) AS points_inc, SUM(points_n > 0) AS points_orders, SUM(coupons_inc) AS coupons_inc, SUM(coupons_n > 0) AS coupon_orders, '
-            . "COUNT(*) AS sent, SUM(differs) AS differs FROM sale_discount WHERE channel_id IN ({$in}) AND day BETWEEN ? AND ? GROUP BY day ORDER BY day",
-            [...$ids, $from, $to]) as $r) {
-            $out['days'][(string) $r['day']] = ['points_inc' => (int) $r['points_inc'], 'points_orders' => (int) $r['points_orders'], 'coupons_inc' => (int) $r['coupons_inc'],
-                'coupon_orders' => (int) $r['coupon_orders'], 'sent' => (int) $r['sent'], 'differs' => (int) $r['differs']];
-            $out['differs'] += (int) $r['differs'];
+        // the entry index named (FORCE INDEX): it bounds both reads by the days asked for, however long the shop's history grows (with one month
+        // of rows the optimizer picks the primary key, which reads every entry of the shop)
+        foreach ($db->all('SELECT day, kind, SUM(amount_inc) AS inc, COUNT(DISTINCT channel_id, order_ref) AS orders FROM sale_discount_entry FORCE INDEX (ix_sale_discount_entry_day) '
+            . "WHERE channel_id IN ({$in}) AND kind IN ('coupon', 'points') AND day BETWEEN ? AND ? GROUP BY kind, day", [...$ids, $from, $to]) as $r) {
+            $d = (string) $r['day'];
+            $out['days'][$d] ??= ['points_inc' => 0, 'points_orders' => 0, 'coupons_inc' => 0, 'coupon_orders' => 0];
+            $k = (string) $r['kind'] === 'points' ? 'points' : 'coupons';
+            $out['days'][$d][$k . '_inc'] = (int) $r['inc'];
+            $out['days'][$d][$k === 'points' ? 'points_orders' : 'coupon_orders'] = (int) $r['orders'];
         }
+        $out['differs'] = (int) $db->value("SELECT COUNT(*) FROM sale_discount FORCE INDEX (ix_sale_discount_differs) WHERE channel_id IN ({$in}) AND differs = 1 "
+            . 'AND day BETWEEN ? AND ?', [...$ids, $from, $to]);
         $codes = array_map(static fn (array $r): array => ['code' => $r['code'] === null ? null : (string) $r['code'], 'orders' => (int) $r['orders'], 'inc' => (int) $r['inc']],
-            $db->all("SELECT code, COUNT(DISTINCT channel_id, order_ref) AS orders, SUM(amount_inc) AS inc FROM sale_discount_entry WHERE channel_id IN ({$in}) AND day BETWEEN ? AND ? AND kind = 'coupon' "
-                . 'GROUP BY code', [...$ids, $from, $to]));
+            $db->all('SELECT code, COUNT(DISTINCT channel_id, order_ref) AS orders, SUM(amount_inc) AS inc FROM sale_discount_entry FORCE INDEX (ix_sale_discount_entry_day) '
+                . "WHERE channel_id IN ({$in}) AND kind = 'coupon' AND day BETWEEN ? AND ? GROUP BY code", [...$ids, $from, $to]));
         usort($codes, static fn (array $a, array $b): int => [$b['inc'], $b['orders'], (string) $a['code']] <=> [$a['inc'], $a['orders'], (string) $b['code']]);
         foreach ($codes as $i => $c) {
             $out['coupons']['orders'] += $c['orders'];

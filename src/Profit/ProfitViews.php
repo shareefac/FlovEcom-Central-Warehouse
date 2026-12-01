@@ -727,7 +727,7 @@ final class ProfitViews
             // its Global Payments card fee (0084, docs/decisions.md GPF11): estimated (base x rate) or its share of a month's invoice; null: none
             'gp' => self::gpLine($this->db, $store, (string) $o['order_ref']),
             // CW-1204 (0090, docs/decisions.md PC6): its points spent and coupon codes as its shop sent them; null: not sent by its shop yet
-            'discounts' => SaleDiscounts::ofOrder($this->db, $store, (string) $o['order_ref']),
+            'discounts' => SaleDiscounts::ofOrder($this->db, $store, (string) $o['order_ref'], (int) $o['snapshot_version']),
             'clone_goods_inc' => $cloneGoods,
             'lines' => self::grouped($lines),
             'parcels' => $delivery['parcels'],

@@ -358,8 +358,11 @@ $sumRows = static function (array $rows, string $k): int {
 <?php
 // CW-1204 (0090, docs/decisions.md PC7): each day's discounts split into points and coupons as the orders' shops sent them (connector 0.4.21);
 // "Not split": the rest of the day's discounts (orders whose shop has not sent the list yet, a staff discount on an office order, pennies)
+// (over SaleDiscounts::MAX_DAYS days the split is not read: its cells say "-" and a note says to choose fewer days)
 $split = $d['orders']['split'];
 $sd = static fn (string $dk): array => $split['days'][$dk] ?? ['points_inc' => 0, 'points_orders' => 0, 'coupons_inc' => 0, 'coupon_orders' => 0];
+$pc = static fn (?int $p): string => $split === null || $p === null ? '-' : \CW\Expenses\ExpenseMoney::gbp($p);
+$nc = static fn (?int $v): string => $split === null || $v === null ? '-' : number_format($v);
 $discTot = ['orders' => 0, 'inc' => 0, 'points_inc' => 0, 'points_orders' => 0, 'coupons_inc' => 0, 'coupon_orders' => 0];
 foreach ($d['orders']['discounts'] as $dayKey => $x) {
     $discTot['orders'] += $x['orders'];
@@ -375,13 +378,16 @@ foreach ($d['orders']['discounts'] as $dayKey => $x) {
     <tbody>
 <?php foreach ($d['orders']['discounts'] as $dayKey => $x): ?>
 <?php $sx = $sd((string) $dayKey); ?>
-      <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e(\CW\Ui\Html::day($dayKey)) ?></td><td class="num" data-label="<?= $e($D['discount_orders']) ?>"><?= $n($x['orders']) ?></td><td class="num" data-label="<?= $e($D['discount_total']) ?>"><?= $e($pence($x['inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points']) ?>"><?= $e($pence($sx['points_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points_orders']) ?>"><?= $n($sx['points_orders']) ?></td><td class="num" data-label="<?= $e($D['disc_coupons']) ?>"><?= $e($pence($sx['coupons_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_coupon_orders']) ?>"><?= $n($sx['coupon_orders']) ?></td><td class="num" data-label="<?= $e($D['disc_other']) ?>"><?= $e($pence($x['inc'] - $sx['points_inc'] - $sx['coupons_inc'])) ?></td></tr>
+      <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e(\CW\Ui\Html::day($dayKey)) ?></td><td class="num" data-label="<?= $e($D['discount_orders']) ?>"><?= $n($x['orders']) ?></td><td class="num" data-label="<?= $e($D['discount_total']) ?>"><?= $e($pence($x['inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points']) ?>"><?= $e($pc($sx['points_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points_orders']) ?>"><?= $e($nc($sx['points_orders'])) ?></td><td class="num" data-label="<?= $e($D['disc_coupons']) ?>"><?= $e($pc($sx['coupons_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_coupon_orders']) ?>"><?= $e($nc($sx['coupon_orders'])) ?></td><td class="num" data-label="<?= $e($D['disc_other']) ?>"><?= $e($pc($x['inc'] - $sx['points_inc'] - $sx['coupons_inc'])) ?></td></tr>
 <?php endforeach; ?>
     </tbody>
-    <tfoot><tr><th scope="row"><?= $e($D['total']) ?></th><td class="num" data-label="<?= $e($D['discount_orders']) ?>"><?= $n($discTot['orders']) ?></td><td class="num" data-label="<?= $e($D['discount_total']) ?>"><?= $e($pence($discTot['inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points']) ?>"><?= $e($pence($discTot['points_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points_orders']) ?>"><?= $n($discTot['points_orders']) ?></td><td class="num" data-label="<?= $e($D['disc_coupons']) ?>"><?= $e($pence($discTot['coupons_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_coupon_orders']) ?>"><?= $n($discTot['coupon_orders']) ?></td><td class="num" data-label="<?= $e($D['disc_other']) ?>"><?= $e($pence($discTot['inc'] - $discTot['points_inc'] - $discTot['coupons_inc'])) ?></td></tr></tfoot>
+    <tfoot><tr><th scope="row"><?= $e($D['total']) ?></th><td class="num" data-label="<?= $e($D['discount_orders']) ?>"><?= $n($discTot['orders']) ?></td><td class="num" data-label="<?= $e($D['discount_total']) ?>"><?= $e($pence($discTot['inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points']) ?>"><?= $e($pc($discTot['points_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_points_orders']) ?>"><?= $e($nc($discTot['points_orders'])) ?></td><td class="num" data-label="<?= $e($D['disc_coupons']) ?>"><?= $e($pc($discTot['coupons_inc'])) ?></td><td class="num" data-label="<?= $e($D['disc_coupon_orders']) ?>"><?= $e($nc($discTot['coupon_orders'])) ?></td><td class="num" data-label="<?= $e($D['disc_other']) ?>"><?= $e($pc($discTot['inc'] - $discTot['points_inc'] - $discTot['coupons_inc'])) ?></td></tr></tfoot>
   </table>
   </div>
   <p class="muted"><?= $e($D['discount_split']) ?></p>
+<?php if ($split === null): ?>
+  <p class="note"><?= $say('DASH', 'disc_max_days', \CW\Profit\SaleDiscounts::MAX_DAYS) ?></p>
+<?php else: ?>
 <?php if ($split['differs'] > 0): ?>
   <p class="muted"><?= $say('DASH', 'disc_differs', (int) $split['differs']) ?></p>
 <?php endif; ?>
@@ -406,6 +412,7 @@ foreach ($d['orders']['discounts'] as $dayKey => $x) {
   </table>
   </div>
   <p class="muted"><?= $e($D['codes_note']) ?></p>
+<?php endif; ?>
 <?php endif; ?>
 <?php endif; ?>
 </section>

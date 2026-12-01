@@ -14,7 +14,8 @@
 // calculation as Profit by order's rows); the selling shop's own goods on the order (and its own goods re-sent) are in a table of their own.
 // CW-1204 (0090, docs/decisions.md PC6): its points and coupons as its shop sent them (connector 0.4.21): one row per entry (points spent
 // with their value, each coupon by its code; one given back on a refund says so), their total; when they differ from the discount on the order's
-// lines by more than a few pence, a note says both; none: "none used"; no list from its shop: "not sent by this shop yet".
+// lines by more than a few pence, a note says both; a list kept from an earlier snapshot (the newest had none) says so; none: "none used"; no
+// list from its shop: "not sent by this shop yet".
 $o = $order;
 $ours = $split['ours'];
 $shopOwn = $split['own'];
@@ -131,6 +132,9 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
   </tbody>
 </table>
 </div>
+<?php endif; ?>
+<?php if ($discounts !== null && $discounts['older']): ?>
+<p class="muted"><?= $word('PROFIT', 'disc_older') ?></p>
 <?php endif; ?>
 <?php if ($discounts !== null && $discounts['differs']): ?>
 <p class="note disc-differs" role="status"><?= $say('PROFIT', 'disc_differs', \CW\Ui\Html::money($discounts['order_discount'] / 100), \CW\Ui\Html::money($discounts['total'] / 100)) ?></p>

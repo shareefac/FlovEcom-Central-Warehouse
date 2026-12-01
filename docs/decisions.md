@@ -23435,7 +23435,10 @@ says both figures and the Dashboard counts such orders. Nothing is refused for i
 
 **PC5. Storage (0090).** `sale_discount` (per order: the entries added up, its day, the mark, the snapshot version) and `sale_discount_entry`
 (each entry as sent, in its order), written only by OrderSnapshots::apply (SaleDiscounts::write) inside the snapshot's transaction, holding the
-order's guards, after its sale_order row: replaced whole with each newer snapshot; a snapshot without the list leaves none. The day is the
+order's guards, after its sale_order row: replaced whole with each newer snapshot that carries a list. A snapshot WITHOUT one (an older
+connector, e.g. after the connector's undo, which would otherwise wipe every re-sent order's list; or a 0.4.21 that could not send an order's list
+whole) says nothing about points and coupons: what was sent is kept with the version it came with, only its day and mark follow the order, and
+the order's page says it came with an earlier version (decided by the builder, 1 Dec 2026: "absent = not sent", never "none"). The day is the
 order's paid UK day when it is paid and not a re-send (owner_day_fact's definition of the discounts card), else NULL; only apply() changes an
 order's day or parent, and it rewrites these rows each time, so the day always matches the order. The list changes no money figure (no profit,
 cost, day summary or fee moves). The app login has full rights on both (rows are replaced); the undo drops them (entries first).
@@ -23449,8 +23452,10 @@ yet."; the mark: "The discount on this order's lines is X; its points and coupon
 same shops, days and order definition: each day's row keeps its orders with a discount and its discounts (owner_day_fact) and adds Points (GBP,
 orders with points), Coupons (GBP, orders with a coupon) and Not split (the rest: orders whose shop has not sent the list, a staff discount,
 pennies); then "Coupon codes used" for the days and shop: code, orders, GBP taken off, the 20 largest by money (then orders, then code), the rest
-added up in one row, the coupons' total; both tables sortable. Two indexed reads (sale_discount by (channel, day); sale_discount_entry by
-(channel, day, kind)). The card full width (eight columns). The same permission as the card always had (profit.view; the business owner's
+added up in one row, the coupons' total; both tables sortable. Three reads, each answered from one index alone (the entries per day and kind, the marked
+orders: sale_discount (channel, differs, day), the codes: sale_discount_entry (channel, kind, day, code, amount) + its primary key's order_ref), read up to 31 days (SaleDiscounts::MAX_DAYS; measured at Vape and Go's
+November size on the CW test box: ~115 ms one shop, ~155 ms all shops for 30 days; ~330 / ~500 ms for 93 days, so not further): a longer
+period keeps the card's totals with "-" for the split and says to choose fewer days. The card full width (eight columns). The same permission as the card always had (profit.view; the business owner's
 view-only job sees exactly this card, no new page or link).
 
 **PC8. Not built (the owner's word):** multi-buy / offer split; the coupon's own settings (marketing_coupon_settings, which may hold a customer's

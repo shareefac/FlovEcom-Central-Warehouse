@@ -84,10 +84,12 @@ final class DiscountSplitTest extends OwnerViewTestCase
         $h = self::head($ch, '1567469');
         self::assertSame([0, 0, 320, 320, 1, 3], [$h['points'], $h['points_inc'], $h['coupons_inc'], $h['refunded_inc'], $h['differs'], $h['snapshot_version']],
             'points gone, the coupon given back counted as given back; £12.50 of the order\'s discount no longer explained: marked');
-        // an older connector's snapshot (no list): nothing kept, the page says "not sent by this shop yet"
-        self::assertSame('stored', $s->store($ch, '1567469', self::body(4, null), 'api')['result']);
-        self::assertNull(self::head($ch, '1567469'));
-        self::assertSame([], self::entries($ch, '1567469'));
+        // an older connector's snapshot (no list: e.g. after an undo of the connector) says nothing about points and coupons: what was sent
+        // is kept with the version it came with (never wiped, never read as "none"); its day and its mark follow the order (paid a day later)
+        self::assertSame('stored', $s->store($ch, '1567469', self::body(4, null, ['paid_at' => '2026-11-19T10:00:00Z']), 'api')['result']);
+        self::assertSame([[0, 'coupon', 'ZZTEST20', null, 320, 1, '2026-11-19']], self::entries($ch, '1567469'));
+        $h = self::head($ch, '1567469');
+        self::assertSame(['2026-11-19', 320, 1570, 1, 3], [$h['day'], $h['coupons_inc'], $h['order_discount_inc'], $h['differs'], $h['snapshot_version']]);
         // an older version never overwrites the list of a newer one
         self::assertSame('stored', $s->store($ch, '1567469', self::body(6, self::list()), 'api')['result']);
         self::assertSame('older_ignored', $s->store($ch, '1567469', self::body(5, $v3), 'api')['result']);
@@ -182,6 +184,11 @@ final class DiscountSplitTest extends OwnerViewTestCase
         $s->store($ch, '1567482', self::body(1, null, ['lines' => [['line_id' => '91000091'] + self::body(1, null)['lines'][0]]]), 'api');
         $s->store($ch, '1567483', self::body(1, [['kind' => 'coupon', 'code' => 'ZZTEST5', 'amount_inc' => 500, 'refunded' => false]],
             ['lines' => [['line_id' => '91000101'] + self::body(1, null)['lines'][0]]]), 'api');
+        // a list sent with an earlier snapshot, the newest without one (an older connector): kept, and said to be from an earlier snapshot
+        $s->store($ch, '1567484', self::body(1, self::list(), ['lines' => [['line_id' => '91000121'] + self::body(1, null)['lines'][0],
+            ['line_id' => '91000122'] + self::body(1, null)['lines'][1]]]), 'api');
+        $s->store($ch, '1567484', self::body(2, null, ['lines' => [['line_id' => '91000121'] + self::body(1, null)['lines'][0],
+            ['line_id' => '91000122'] + self::body(1, null)['lines'][1]]]), 'api');
         $web = $this->signIn($this->uiUser('finance'));
         $page = static fn (string $ref): UiResponse => $web->get('/ui/profit/orders/view', ['store' => (string) $ch, 'ref' => $ref]);
         $p = $page('1567480');
@@ -201,6 +208,10 @@ final class DiscountSplitTest extends OwnerViewTestCase
         $differs = $page('1567483');
         self::assertStringContainsString(Words::say('PROFIT', 'disc_differs', '£10.00', '£5.00'), $differs->text(), 'the mark: the order\'s discount and what the list adds up to');
         self::assertStringContainsString('disc-differs', $differs->body);
+        $older = $page('1567484');
+        self::assertSame(3, count(self::rows($older, 'profit-order-discounts')), 'the kept list: two entries and the total');
+        self::assertStringContainsString(Words::PROFIT['disc_older'], $older->text());
+        self::assertStringNotContainsString(Words::PROFIT['disc_older'], $p->text(), 'a list of the newest snapshot: no such note');
         // the page's look: CW's blocks, no inline style
         self::assertStringNotContainsString('style=', (string) preg_replace('/.*<main|<\/main>.*/s', '', $p->body));
     }
@@ -266,6 +277,19 @@ final class DiscountSplitTest extends OwnerViewTestCase
             self::assertStringContainsString('data-sortable="1"', (string) preg_replace('/^.*(<table[^>]*dash-codes-table[^>]*>).*$/s', '$1', $page->body), 'sortable');
             self::assertStringNotContainsString('Coupons and points used apart: coming', $page->text(), 'the "coming" note is gone');
         }
+    }
+
+    public function testOverThirtyOneDaysTheCardKeepsItsTotalsAndSaysToChooseFewerDays(): void
+    {
+        self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');
+        $ch = $this->november();
+        $page = $this->signIn($this->uiUser('finance'))->get('/ui/profit/dashboard', ['store' => (string) $ch, 'period' => 'choose', 'from' => '2026-08-01',
+            'to' => '2026-11-30']);
+        self::assertSame(200, $page->status, $page->describe());
+        self::assertSame([[\CW\Ui\Html::day('2026-11-03'), '2', '£22.00', '-', '-', '-', '-', '-']], array_slice(self::rows($page, 'dash-discount-table'), 0, 1),
+            'the day\'s totals as always; points and coupons not read over 31 days');
+        self::assertSame([], self::rows($page, 'dash-codes-table'));
+        self::assertStringContainsString(Words::say('DASH', 'disc_max_days', \CW\Profit\SaleDiscounts::MAX_DAYS), $page->text());
     }
 
     public function testBeforeTheDailyFactsAreWholeTheCardSaysBeingPreparedAndReadsNoSplit(): void
