@@ -28,7 +28,7 @@ final class OrdersOnlyScreensTest extends KernelUiTestCase
         return $c;
     }
 
-    private static function code(int $sku): string
+    private static function skuCode(int $sku): string
     {
         return (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$sku]);
     }
@@ -64,7 +64,7 @@ final class OrdersOnlyScreensTest extends KernelUiTestCase
         $a = $this->item('strict', 10, 'Alpha liquid 10ml');
         $this->listing($vpg, 'A1', $a);
         // paid at the stock tests' clock (26 Sep 2026): far longer ago than sales.late_hours
-        $this->ok($this->commit($hy, 'W800.1', [self::line(self::code($a), 'W800.1.1', 'W800.1.2')], 'unreserved'));
+        $this->ok($this->commit($hy, 'W800.1', [self::line(self::skuCode($a), 'W800.1.1', 'W800.1.2')], 'unreserved'));
         $web = $this->signIn($this->uiUser('warehouse'));
         $dispatch = $this->page($web, '/ui/stock/sales/dispatch');
         $row = self::row($dispatch, 'dispatch-waiting', 'W800.1');
