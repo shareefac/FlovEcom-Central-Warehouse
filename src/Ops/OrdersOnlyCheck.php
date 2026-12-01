@@ -288,30 +288,14 @@ final class OrdersOnlyCheck
      */
     public function finance(string $from, string $to): array
     {
-        $has = array_flip(array_map('strval', $this->db->column('SELECT table_name FROM information_schema.TABLES WHERE table_schema = DATABASE() AND table_name IN '
-            . "('paypal_txn', 'profit_day', 'delivery_party', 'carrier_allocation')")));
-        $paypal = [];
-        foreach (\CW\Profit\PaypalFees::accounts($this->db) as $account) {
-            try {
-                $paypal[$account] = \CW\Profit\PaypalFees::formsSig(\CW\Profit\PaypalFees::accountShops($this->db, $account));
-            } catch (CwException $e) {
-                $paypal[$account] = 'refused:' . $e->errorCode;
-            }
-        }
-        $num = static fn (array $rows): array => array_map(static fn (array $r): array => array_map(static fn (mixed $v): mixed => $v === null ? null : (string) $v, $r), $rows);
-        return [
-            'from' => $from, 'to' => $to,
-            'paypal_forms' => $paypal,
-            'paypal_txn' => isset($has['paypal_txn']) ? $num($this->db->all('SELECT alloc_channel, alloc_dest, count_state, status, COUNT(*) AS n, SUM(amount_pence) AS amount, '
-                . 'SUM(fee_pence) AS fee, SUM(cost_pence) AS cost FROM paypal_txn WHERE day BETWEEN ? AND ? GROUP BY alloc_channel, alloc_dest, count_state, status '
-                . 'ORDER BY alloc_channel, alloc_dest, count_state, status', [$from, $to])) : null,
-            'profit_day' => isset($has['profit_day']) ? $num($this->db->all('SELECT channel_id, COUNT(*) AS days, SUM(orders) AS orders, SUM(resends) AS resends, '
-                . 'SUM(units) AS units, SUM(sale_ex) AS sale_ex, SUM(order_refund_ex) AS order_refund_ex, SUM(cost) AS cost, SUM(units_no_cost) AS units_no_cost, '
-                . 'SUM(delivery_ex) AS delivery_ex FROM profit_day WHERE day BETWEEN ? AND ? GROUP BY channel_id ORDER BY channel_id', [$from, $to])) : null,
-            'delivery_party' => isset($has['delivery_party']) ? $num($this->db->all('SELECT id, code, name, channel_id, channel_from, first_order_no FROM delivery_party ORDER BY id')) : null,
-            'rm_allocation' => isset($has['carrier_allocation']) ? $num($this->db->all('SELECT party_id, CAST(dest AS CHAR) AS dest, channel_id, COUNT(*) AS n, SUM(pence) AS pence '
-                . 'FROM carrier_allocation WHERE ended_at IS NULL GROUP BY party_id, dest, channel_id ORDER BY party_id, dest, channel_id')) : null,
-        ];
+        self::financeTool();
+        return cw_finance_fingerprint($this->db, $from, $to);
+    }
+
+    /** R1 (Codex #12): ONE source: tools/finance_fingerprint.php holds the fingerprint, standalone, for the baseline on the live release. */
+    public static function financeTool(): void
+    {
+        require_once dirname(__DIR__, 2) . '/tools/finance_fingerprint.php';
     }
 
     /**

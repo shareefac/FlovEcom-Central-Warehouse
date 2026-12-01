@@ -103,6 +103,8 @@ final class StoreChoices
         if (!$caller->isChannel()) {
             throw new CwException('channel_required', 'choices are sent by a store', 403);
         }
+        // CW-1145 R1 (Codex #7): an orders_only shop has no Add product page (its route is refused too: Api\Kernel::ORDERS_ONLY_ROUTES)
+        \CW\ChannelKind::refuse($this->db, (int) $caller->channelId, 'sending store choices');
         if (!is_array($choices) || $choices === [] || !array_is_list($choices)) {
             throw new CwException('bad_request', 'choices must be a non-empty list', 400, ['field' => 'choices']);
         }

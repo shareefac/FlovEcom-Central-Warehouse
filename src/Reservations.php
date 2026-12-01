@@ -1071,9 +1071,11 @@ final class Reservations
      * per unit UNDER THE ITEM'S BALANCE LOCK, the lock a count posts under, so no count can slip in between the check and the write.
      * The body: `at` (when the label was cancelled), `earliest` (from when the goods may have been back on the shelf: the parcel's
      * "cancel started" time, else its send time; missing = the unit's own dispatch time) and optionally `undo`. Per shipped unit:
-     *   - CW asked for a count of this dispatch before (an `orders_only_return` review) and the item WAS counted since (a count booked after
-     *     the ask): the goods were back before that count, so only the hold returns (allocated +u, on hand untouched, the ledger noted
-     *     pre_count) -> `unshipped_pre_count`; the review is resolved (`counted`) if a person has not answered it;
+     *   - CW asked for a count of this dispatch before (an `orders_only_return` review) and the item WAS counted since: a count booked after
+     *     the ask AND taken after the review's event (R1, Codex #2: its counted_at later than the label's cancel time, else than the ask; a
+     *     count taken before the goods came back but posted later does not have them and clears nothing): the goods were back before that
+     *     count, so only the hold returns (allocated +u, on hand untouched, the ledger noted pre_count) -> `unshipped_pre_count`; the review
+     *     is resolved (`counted`) if a person has not answered it;
      *   - `at` missing, unreadable, outside the accepted window, not after the unit's dispatch, or `earliest` after it; or the item's last
      *     count lies between `earliest` and `at` (earliest <= counted_at <= at): NOTHING changes, a count review `orders_only_return` opens
      *     (one per unit and dispatch) -> `needs_count` (staff count the item; the next try is then the case above);
@@ -1146,15 +1148,18 @@ final class Reservations
                     $countedAt = $this->stock->row($wh, $sku)['counted_at'];
                     $ship = $ships[strtolower($id)] ?? ['id' => 0, 'pre_count' => false];
                     $reviewKey = self::REVIEW_RETURN . ":{$u['channel_id']}:{$id}:{$ship['id']}";
-                    $review = $this->db->one('SELECT id, status, CAST(detail AS CHAR) AS detail FROM count_review WHERE dedupe_key = ? FOR UPDATE',
+                    $review = $this->db->one('SELECT id, status, CAST(detail AS CHAR) AS detail, created_at FROM count_review WHERE dedupe_key = ? FOR UPDATE',
                         [mb_strcut($reviewKey, 0, 191, 'UTF-8')]);
-                    $ask = function (string $why) use ($u, $wh, $sku, $orderRef, $id, $atDb, $earlyT, $countedAt, $ship, $reviewKey, $review): void {
+                    // R1 (Codex #2): the review's EVENT: when the goods may last have come back - the label's cancel time `at` when it is a real
+                    // time after the dispatch, else the moment CW asks (the cancel has happened by then). Only a count TAKEN after it clears the review.
+                    $eventAt = $atOk && ($u['dispatched_at'] === null || $atDb > $u['dispatched_at']) ? $atDb : $nowDb;
+                    $ask = function (string $why) use ($u, $wh, $sku, $orderRef, $id, $atDb, $earlyT, $countedAt, $ship, $reviewKey, $review, $eventAt): void {
                         if ($review !== null) {
                             return; // one review per unit and dispatch: asked already
                         }
                         $this->stock->openCountReview($wh, $sku, self::REVIEW_RETURN, null, "{$u['channel_id']}:{$orderRef}:{$id}",
                             ['unit_id' => $id, 'reason' => $why, 'at' => $atDb, 'earliest' => $earlyT instanceof DateTimeImmutable ? Clock::db($earlyT) : $u['dispatched_at'],
-                                'dispatched_at' => $u['dispatched_at'], 'counted_at' => $countedAt, 'ship_ledger_id' => $ship['id'],
+                                'dispatched_at' => $u['dispatched_at'], 'counted_at' => $countedAt, 'ship_ledger_id' => $ship['id'], 'event_at' => $eventAt,
                                 'ledger_id' => (int) ($this->db->value('SELECT MAX(id) FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ?', [$wh, $sku]) ?? 0)],
                             $reviewKey);
                     };
@@ -1179,10 +1184,14 @@ final class Reservations
                         continue;
                     }
                     $asked = $review === null ? null : json_decode((string) $review['detail'], true);
+                    // R1 (Codex #2): cleared ONLY by a count booked after CW asked (ledger id, under the balance lock) AND taken after the review's event
+                    // (its counted_at, the count row's effective_at, later than event_at): a count taken before the goods came back but posted later
+                    // does not have them, so it leaves the review open and the next try is judged on the item's last count as before
+                    $event = is_array($asked) ? (string) ($asked['event_at'] ?? $asked['at'] ?? $review['created_at']) : null;
                     $countedAfterAsk = is_array($asked) && $this->db->value("SELECT id FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ? AND id > ? AND bucket = 'on_hand' "
-                        . "AND movement_type = 'count' LIMIT 1", [$wh, $sku, (int) ($asked['ledger_id'] ?? PHP_INT_MAX)]) !== null;
+                        . "AND movement_type = 'count' AND effective_at > ? LIMIT 1", [$wh, $sku, (int) ($asked['ledger_id'] ?? PHP_INT_MAX), $event]) !== null;
                     if ($countedAfterAsk) {
-                        // counted after CW asked: the goods were back before that count, which has them: only the hold returns
+                        // counted after CW asked and after the event: the goods were back before that count, which has them: only the hold returns
                         $this->stock->apply($wh, $sku, 'allocated', $u['u'], $this->move('unship', $caller, $orderRef, $id, $idemKey, 'pre_count') + ['effective_at' => $nowDb]);
                         if ($review['status'] === 'open') {
                             $this->db->exec("UPDATE count_review SET status = 'resolved', resolution = 'counted', resolved_at = ?, note = ? WHERE id = ?",

@@ -23265,7 +23265,9 @@ the ship's ledger rows as `doc_ref` (the ledger's `note` carries `pre_count`, wh
 plan's "in a note field"); a website's ship with a note is refused 400. A `shipped_pre_count` result also opens count review
 `orders_only_late`. Unship takes `at`, `earliest` (missing: the unit's own dispatch time) and `undo`, and is decided per unit UNDER THE ITEM'S
 BALANCE LOCK (the lock a count posts under): (1) CW asked for a count of this dispatch before (`orders_only_return`, one per unit and
-dispatch, its detail holds the balance's last ledger id then) and a count was booked since: only the hold returns (allocated +u, noted
+dispatch, its detail holds the balance's last ledger id then and the review's EVENT time: the label's cancel time `at` when it is a real time
+after the dispatch, else the moment CW asked) and a count was booked since AND taken after that event (its counted_at, R1 / Codex #2: a count
+taken at 10:08 and posted at 10:20 does not clear a review of a 10:10 return; it stays open): only the hold returns (allocated +u, noted
 pre_count) -> `unshipped_pre_count`, the review resolved `counted`; (2) `at` missing / unreadable / outside the window / not after the
 dispatch, `earliest` after `at`, or the item's LAST count between `earliest` and `at`: nothing changes, review `orders_only_return` ->
 `needs_count`; (3) otherwise unship()'s rule at `at` (with its near-count review) -> `unshipped` / `unshipped_pre_count`. `undo` (the owner's
@@ -23319,3 +23321,28 @@ any stop). It goes on top of CW-1198's 0088 (`salman-dash`), which goes live fir
 src/Reservations.php ship()). After a connector stop longer than 90 days such units therefore stay ALLOCATED in CW (held from the 3 shops)
 and the connector's needs-a-look list shows them; a person decides (count the item, then take them off another way). No code change: CW
 never books a dispatch it cannot place in time.
+**HY22. The CW way back: THE rollback release = the live release + 0089 byte for byte** (R1, Codex #13; the approach of CW-1197's round-10
+kit and CW-1198's F2 kit: `kits/salman_cw1198/tools/build_rollback.sh`, `tools/rb_manifest.sh`, `box/rollback_switch.sh`; builder B writes
+CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE production switches; lesson 28: switched under the install lock.
+- Why not the plain live release: once 0089 is applied, every bin/ job of a release without 0089 refuses the schema ("has migrations this
+  code does not have", Ops\Cli::requireCurrentSchema) and the cron stops. 0089 is additive (a column with a default, a new table): the old
+  code ignores both, so the old code + the 0089 FILE is a release that runs on the new schema.
+- BUILT: a commit on its own branch (e.g. `hykit-rollback`, never pushed) = the commit LIVE at go-live (PIN_B: CW-1198's tip as deployed,
+  REVISION of /opt/cw-prod) + `migrations/0089_orders_only_channel.sql` copied from the reviewed tip, nothing else
+  (`git worktree add --detach <tmp> PIN_B`, copy the file, commit).
+- VERIFIED (`--verify`, every gate able to fail): its parent is PIN_B; `git diff --name-status PIN_B PIN_RB` is exactly `A migrations/0089_...`;
+  that file's bytes = the tip's (cmp). Its release folder on the box: `git archive PIN_RB` + the base's vendor/, REVISION written LAST; checked
+  FILE BY FILE against `rb_manifest.sh`'s list (`git archive PIN_RB` in a temporary folder -> one `sha256  ./path` line per file; on the box
+  `sha256sum --quiet -c`, and no file there but vendor/, data/, REVISION and config/local.php that the list lacks); its 0089 sha256 = the tip's;
+  its cron file = the base's bytes; `php -l` of a source file; vendor/autoload.php readable.
+- SWITCHED (box/rollback_switch.sh, the same script on production and in the trial): under the CW install lock, the live release read back
+  (the tip, the base or the rollback: a run again), no migration pending for the rollback release, the link renamed to its FULL path, its
+  cron (the base's), the installer's pause markers resolved, php-fpm and the vhost by their real state, then the site answering (/v1/health 401,
+  /ui/login 200 locally) AND a scheduled job of the rollback release run on the schema (bin/invariants.php, read only); "SWITCHED <rb>" last.
+- CW-1145 specifics: BEFORE switching back, the Hayati channel is set `off` (bin/channel_set.php) once the unwind (PLAN 12) is done: the old
+  code knows no kind, so an orders_only channel left `shadow` would be treated as a website by it (its pages, `*` of the selling modes, the card
+  fees' and PayPal's shop lists if anyone named it). Its rows stay (orders_only_exception, channel.kind, its reservations): the old code reads
+  neither the column nor the table, lists its reservations on Dispatch like a site's, and books nothing for it while it is `off` (the off gate);
+  a later go-live starts from the rollback release (the kit's `check` recognises it: the live REVISION is PIN_RB, 0089 recorded).
+- THE BASELINE: the finance fingerprint BEFORE S1 runs on the live release with tools/finance_fingerprint.php (HY11; copied to /tmp, --release
+  = the live folder): the same function and bytes as the new release's hayati_check.php --finance.

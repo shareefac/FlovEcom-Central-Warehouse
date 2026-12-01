@@ -39,16 +39,14 @@ exit(Cli::main('hayati_check', ['channel:', 'codes-file:', 'manifest:', 'pinned-
     }
     $check = new OrdersOnlyCheck($cli->db);
     if ($modes[0] === 'finance') {
-        $yesterday = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/London')))->modify('-1 day')->format('Y-m-d');
-        $day = static fn (mixed $d): bool => is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $d) === 1
-            && checkdate((int) substr($d, 5, 2), (int) substr($d, 8, 2), (int) substr($d, 0, 4));
-        $to = $opts['to'] ?? $yesterday;
-        $from = $opts['from'] ?? ($day($to) ? (new \DateTimeImmutable((string) $to))->modify('-59 days')->format('Y-m-d') : null);
-        if (!$day($from) || !$day($to) || $from > $to) {
+        // R1 (Codex #12): the same function and the same bytes as tools/finance_fingerprint.php, the baseline taken on the live release
+        OrdersOnlyCheck::financeTool();
+        $window = cw_finance_window($opts['from'] ?? null, $opts['to'] ?? null);
+        if ($window === null || (isset($opts['from']) && !is_string($opts['from'])) || (isset($opts['to']) && !is_string($opts['to']))) {
             fwrite(STDERR, "hayati_check: --from and --to are UK days YYYY-MM-DD, from <= to\n");
             return Cli::USAGE;
         }
-        fwrite(STDOUT, json_encode(['check' => 'finance'] + $check->finance($from, $to), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n");
+        fwrite(STDOUT, cw_finance_print($check->finance($window[0], $window[1])));
         fwrite(STDOUT, "ok\n");
         return Cli::OK;
     }

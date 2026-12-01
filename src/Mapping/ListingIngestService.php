@@ -103,6 +103,9 @@ final class ListingIngestService
      */
     public function ingest(Caller $caller, int $channelId, mixed $listings, ?\DateTimeImmutable $stateAt = null): array
     {
+        // CW-1145 R1 (Codex #7): an orders_only shop has no website listings (its listings are CW's codes, linked at its commits): refused in
+        // the service itself, for the API (push), bin/import_listings.php and any other caller
+        \CW\ChannelKind::refuse($this->db, $channelId, 'given website listings');
         if (!is_array($listings) || $listings === [] || !array_is_list($listings)) {
             throw new CwException('bad_listings', 'listings must be a non-empty list', 400);
         }
@@ -255,6 +258,7 @@ final class ListingIngestService
      */
     public function stateOnly(Caller $caller, int $channelId, mixed $listings, \DateTimeImmutable $stateAt, bool $apply): array
     {
+        \CW\ChannelKind::refuse($this->db, $channelId, 'given a website state'); // CW-1145 R1 (Codex #7), a dry run too
         if (!is_array($listings) || $listings === [] || !array_is_list($listings)) {
             throw new CwException('bad_listings', 'listings must be a non-empty list', 400);
         }
@@ -382,6 +386,7 @@ final class ListingIngestService
      */
     public static function recordFirstLoad(Db $db, int $channelId): ?string
     {
+        \CW\ChannelKind::refuse($db, $channelId, 'given a first website load'); // CW-1145 R1 (Codex #7)
         $n = $db->run('UPDATE channel SET first_load_at = (SELECT MAX(cl.created_at) FROM channel_listing cl WHERE cl.channel_id = ?) '
             . 'WHERE id = ? AND first_load_at IS NULL', [$channelId, $channelId])->rowCount();
         $at = $n === 0 ? null : $db->value('SELECT first_load_at FROM channel WHERE id = ?', [$channelId]);
