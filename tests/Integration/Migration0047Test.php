@@ -36,9 +36,11 @@ final class Migration0047Test extends IntegrationTestCase
             self::assertArrayHasKey($key, Words::SETTING_HELP);
             self::assertSame('Staff', Words::settingTopic($key));
         }
-        self::assertSame(['idle' => Sessions::IDLE_SECONDS, 'absolute' => Sessions::ABSOLUTE_SECONDS], (new Sessions(self::$db))->limits());
+        // its own keys (CW-1198's 0088 adds the owner's two limits beside them)
+        self::assertSame(['idle' => Sessions::IDLE_SECONDS, 'absolute' => Sessions::ABSOLUTE_SECONDS],
+            array_intersect_key((new Sessions(self::$db))->limits(), ['idle' => 0, 'absolute' => 0]));
         self::assertSame(2, (int) self::$db->value("SELECT COUNT(*) FROM config_change WHERE subject_type = 'setting' AND action = 'baseline' AND version = 1 "
-            . "AND actor = 'system:migrate' AND subject_key LIKE 'session.%'"));
+            . "AND actor = 'system:migrate' AND subject_key IN ('session.absolute_hours', 'session.idle_minutes')"));
         self::assertSame([], ConfigInvariants::check(self::$db), 'K1-K4: the new rows have their history');
     }
 
