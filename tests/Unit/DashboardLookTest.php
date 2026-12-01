@@ -63,14 +63,62 @@ final class DashboardLookTest extends TestCase
         self::assertStringContainsString('<figcaption class="chart-legend">', $view);
     }
 
-    public function testTheWaterfallsChipsTakeThePagesAmberTone(): void
+    /** The declarations of $selector's rule inside the Dashboard's phone block (@media (max-width: 719.98px)). */
+    private static function phoneRule(string $selector): string
     {
-        self::assertStringContainsString('fill: var(--t-soft', self::rule('svg.wf-chart .wf-chip rect'), 'the pill: the tone\'s tint (.needs)');
-        $text = self::rule('svg.wf-chart .wf-chip text');
-        self::assertStringContainsString('fill: var(--t-ink', $text, 'its words: the tone\'s ink');
-        self::assertStringContainsString('font-weight: 600;', $text);
-        self::assertStringContainsString('font-size: 12px;', $text, 'the page\'s chip size');
-        self::assertStringContainsString('stroke: none;', self::rule('svg.wf-chart .wf-chip rect'), 'a pill is no bar: no hover outline');
+        $css = (string) file_get_contents(self::CSS);
+        $found = null;
+        foreach (preg_split('/^@media \(max-width: 719\.98px\) \{$/m', $css) ?: [] as $i => $part) {
+            if ($i > 0 && preg_match('/^  ' . preg_quote($selector, '/') . ' \{([^}]*)\}/m', (string) strstr($part . "\n}\n", "\n}\n", true) . "\n", $m) === 1) {
+                $found = $m[1];
+            }
+        }
+        self::assertNotNull($found, "app.css' phone block (max-width 719.98px) has the rule {$selector}");
+        return (string) $found;
+    }
+
+    /**
+     * LOOK2 (the lead, 1 Dec 2026): the waterfall's rows are a grid, name | bar | amount on one line, stacked on a phone (name and amount, the
+     * bar under them), the words at the card's own text size (no size set: the page's 14 px); the bar charts' words are HTML beside and under the
+     * picture (a grid: the amounts up the side, evenly from the foot to the top, the days or hours centred under their bars) at 12 px, the days
+     * hidden on a phone as before; no rule for words inside a picture is left. Seen failing on 3b565853 on its assertion.
+     */
+    public function testTheWaterfallAndTheChartsWordsAreHtmlInAGrid(): void
+    {
+        $row = self::rule('.wf-row');
+        foreach (['display: grid;', 'grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 6rem;', 'grid-template-areas: "label bar amount";', 'align-items: center;'] as $want) {
+            self::assertStringContainsString($want, $row, 'a waterfall row: name | bar | amount on one line');
+        }
+        $phone = self::phoneRule('.wf-row');
+        self::assertStringContainsString('grid-template-columns: minmax(0, 1fr) auto;', $phone);
+        self::assertStringContainsString('grid-template-areas: "label amount" "bar bar";', $phone, 'on a phone: the name and the amount, the bar under them');
+        foreach (['.wf-chart', '.wf-label', '.wf-amount'] as $sel) {
+            self::assertDoesNotMatchRegularExpression('/font-size:|font: /', self::rule($sel), "{$sel}: the card's own text size");
+        }
+        self::assertStringContainsString('white-space: nowrap;', self::rule('.wf-amount'));
+        self::assertStringContainsString('font-weight: 600;', self::rule('.wf-amount'));
+        self::assertStringContainsString('overflow-wrap: anywhere;', self::rule('.wf-label'), 'a long name wraps inside its column, never past the page');
+        $bar = self::rule('svg.wf-bar');
+        self::assertStringContainsString('grid-area: bar;', $bar);
+        self::assertStringContainsString('width: 100%;', $bar);
+        self::assertStringContainsString('vector-effect: non-scaling-stroke;', self::rule('svg.wf-bar .wf-zero'), 'the zero line stays a hairline when the bar stretches');
+        $box = self::rule('.chart-box');
+        foreach (['display: grid;', 'grid-template-columns: max-content minmax(0, 1fr);', 'grid-template-areas: "y plot" ". x";'] as $want) {
+            self::assertStringContainsString($want, $box, 'a bar chart: its amounts beside the picture, its days under it');
+        }
+        $y = self::rule('.chart-y');
+        foreach (['flex-direction: column-reverse;', 'justify-content: space-between;', 'margin: -9px 0;', 'font: 400 12px/18px var(--font);'] as $want) {
+            self::assertStringContainsString($want, $y, 'the amounts: lowest at the foot, each centred on its grid line, 12 px');
+        }
+        $x = self::rule('.chart-x > span');
+        foreach (['flex: 1 1 0;', 'display: flex;', 'justify-content: center;', 'white-space: nowrap;', 'font: 400 12px/18px var(--font);'] as $want) {
+            self::assertStringContainsString($want, $x, 'a day: centred under its bar, 12 px');
+        }
+        self::assertStringContainsString('display: none;', self::phoneRule('.chart-x'), 'the days hidden on a phone, as before');
+        $css = (string) file_get_contents(self::CSS);
+        foreach (['svg.wf-chart', 'svg.chart .tick', 'svg.chart .xlab'] as $gone) {
+            self::assertStringNotContainsString($gone, $css, "no rule for words inside a picture ({$gone})");
+        }
     }
 
     public function testTheRealProfitChipsAreOneListForTheTileAndTheWaterfall(): void

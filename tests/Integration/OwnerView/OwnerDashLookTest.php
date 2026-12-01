@@ -100,7 +100,12 @@ final class OwnerDashLookTest extends OwnerViewTestCase
     private static function rowChips(UiResponse $page, string $label): ?array
     {
         $x = new \DOMXPath($page->dom());
-        foreach ($x->query("//*[contains(@class, 'wf-chart')]//*[contains(concat(' ', normalize-space(@class), ' '), ' wf-label ')]") ?: [] as $l) {
+        // LOOK2: the row's name is its own element (.wf-name, beside its chips); before it, the picture's .wf-label text
+        $names = $x->query("//*[contains(@class, 'wf-chart')]//*[contains(concat(' ', normalize-space(@class), ' '), ' wf-name ')]");
+        if ($names === false || $names->length === 0) {
+            $names = $x->query("//*[contains(@class, 'wf-chart')]//*[contains(concat(' ', normalize-space(@class), ' '), ' wf-label ')]");
+        }
+        foreach ($names ?: [] as $l) {
             if (trim((string) $l->textContent) !== $label) {
                 continue;
             }
@@ -184,6 +189,48 @@ final class OwnerDashLookTest extends OwnerViewTestCase
             $tile = self::tileChips($page);
             self::assertSame($want, $tile, "card fees {$gpEst} estimated, {$noCost} units without a price: the tile");
             self::assertSame($tile, self::rowChips($page, Words::DASH['wf_real']), "card fees {$gpEst} estimated, {$noCost} units without a price: the waterfall's Real profit row = the tile");
+        }
+    }
+
+    /**
+     * LOOK2 (the lead, 1 Dec 2026: "the waterfall must stay readable on a phone and on desktop"): on the page the waterfall's names and amounts
+     * are HTML text (the card's size), its rows in Real profit's order with Real profit's figures, each bar a picture with no word in it; the day
+     * chart's and the hour chart's words (amounts up the side, days or hours under the bars) are HTML around their pictures. Seen failing on
+     * 3b565853 on its assertion.
+     */
+    public function testTheChartsWordsAreHtmlText(): void
+    {
+        $vg = self::vapeAndGo(12000, 2);
+        $web = $this->signIn($this->uiUser('finance'));
+        $x = new \DOMXPath($this->november($web, $vg)->dom());
+        $cls = static fn (string $c): string => "contains(concat(' ', normalize-space(@class), ' '), ' {$c} ')";
+        $wf = $x->query("//section[contains(@class, 'dash-wf')]//*[{$cls('wf-chart')}]")->item(0);
+        self::assertInstanceOf(\DOMElement::class, $wf, 'the waterfall');
+        self::assertSame('div', $wf->nodeName, 'the waterfall is HTML rows, not one scaled picture');
+        self::assertSame(0, $x->query(".//*[local-name()='text']", $wf)->length, 'no word of the waterfall drawn inside a picture');
+        $texts = static fn (string $q, ?\DOMNode $in = null): array => array_map(static fn (\DOMNode $n): string => trim((string) $n->textContent), iterator_to_array($x->query($q, $in) ?: []));
+        $D = Words::DASH;
+        self::assertSame([$D['wf_goods'], $D['wf_cost'], $D['wf_delivery'], $D['wf_delivery_cost'], $D['wf_fees'], $D['wf_gp'], $D['wf_expenses'], $D['wf_regular'], $D['wf_real']],
+            $texts(".//*[{$cls('wf-row')}]/*[{$cls('wf-label')}]/*[{$cls('wf-name')}]", $wf), 'the names, Real profit\'s order, the total last');
+        // three days of £90 sales, £60 cost, £6 delivery charged, £5 billed, 40p PayPal, £120 card fees
+        $p = static fn (int $pence): string => \CW\Ui\Charts::pounds($pence);
+        self::assertSame([$p(27000), $p(-18000), $p(1800), $p(-1500), $p(-120), $p(-36000), $p(0), $p(0), $p(27000 - 18000 + 1800 - 1500 - 120 - 36000)],
+            $texts(".//*[{$cls('wf-row')}]/*[{$cls('wf-amount')}]", $wf), 'the amounts as HTML text, the signs as before');
+        foreach ($x->query(".//*[{$cls('wf-row')}]", $wf) ?: [] as $i => $row) {
+            $kids = array_values(array_filter(iterator_to_array($row->childNodes), static fn (\DOMNode $c): bool => $c instanceof \DOMElement));
+            self::assertSame(['span', 'svg', 'span'], array_map(static fn (\DOMElement $k): string => $k->nodeName, $kids), "row {$i}: name | bar | amount");
+            self::assertSame(1, $x->query(".//*[local-name()='rect']", $kids[1])->length, "row {$i}: one bar");
+        }
+        foreach (['dash-days' => '/^-?£[\d,]+$/', 'dash-today' => '/^\d[\d,]*$/'] as $card => $number) {
+            $box = $x->query("//section[contains(@class, '{$card}')]//*[{$cls('chart-box')}]")->item(0);
+            self::assertInstanceOf(\DOMElement::class, $box, "{$card}: the chart with its words around it");
+            self::assertSame(0, $x->query(".//*[local-name()='text']", $box)->length, "{$card}: no word drawn inside the picture");
+            $side = $texts("./*[{$cls('chart-y')}]/span", $box);
+            self::assertGreaterThanOrEqual(2, count($side), "{$card}: the amounts up the side");
+            foreach ($side as $s) {
+                self::assertMatchesRegularExpression($number, $s, "{$card}: an amount up the side");
+            }
+            self::assertSame($x->query(".//*[local-name()='rect']", $box)->length, $x->query("./*[{$cls('chart-x')}]/span", $box)->length, "{$card}: a slot under each bar");
         }
     }
 }
