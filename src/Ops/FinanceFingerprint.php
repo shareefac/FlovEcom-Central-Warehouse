@@ -26,11 +26,20 @@ use CW\Profit\PaypalFees;
  *   - gp_fee_order per (channel, account, state): count, base and fee;
  *   - every delivery_party row and the live Royal Mail allocations per (party, dest, shop) (no window: they are few).
  * A table missing on an older schema prints null. Read only, no lock, no customer data (counts and sums by shop).
+ *
+ * F2 (Codex T2-10): the printed object says what it is, so the kit refuses a stale baseline (finance_before.json) BEFORE switching anything:
+ *   format  FORMAT, moved whenever what is printed changes;
+ *   code    the sha256 of THIS class file (the code that printed it; the BEFORE runner loads the tip's copy, so both sides carry the same);
+ *   pins    the release pins it was made for, as the kit passed them (--pin-cw-tip, --pin-cw-live: 40 hex each, both or neither), else null;
+ *   from, to the window of UK days.
+ * The same class, pins and window on the same data print the same bytes before and after.
  */
 final class FinanceFingerprint
 {
     /** The tables summed per channel over the window (every numeric column but the keys), each with its day column. */
     public const DAY_TABLES = ['profit_day' => 'day', 'profit_item_day' => 'day', 'owner_day_fact' => 'day'];
+    /** F2 (T2-10): the printed shape's version (1: CW-1145 F1, with no format, code or pins). */
+    public const FORMAT = 2;
 
     /**
      * The window [from, to] of UK days (YYYY-MM-DD, real dates, from <= to); defaults: to = yesterday (UK), from = to - 59 days (closed days:
@@ -47,8 +56,37 @@ final class FinanceFingerprint
         return $day($from) && $day($to) && $from <= $to ? [(string) $from, (string) $to] : null;
     }
 
-    /** @return array<string, mixed> (class docblock) */
-    public static function of(Db $db, string $from, string $to): array
+    /**
+     * F2 (T2-10): the release pins the kit made the fingerprint for: both null (none given) -> null; both a whole commit id (40 lowercase
+     * hex) -> {cw_tip, cw_live}; anything else is a usage error.
+     *
+     * @return array{cw_tip: string, cw_live: string}|null
+     * @throws \InvalidArgumentException
+     */
+    public static function pins(mixed $tip, mixed $live): ?array
+    {
+        if ($tip === null && $live === null) {
+            return null;
+        }
+        foreach (['--pin-cw-tip' => $tip, '--pin-cw-live' => $live] as $opt => $v) {
+            if (!is_string($v) || preg_match('/^[0-9a-f]{40}$/D', $v) !== 1) {
+                throw new \InvalidArgumentException('--pin-cw-tip and --pin-cw-live are given together, each a whole commit id (40 lowercase hex): ' . $opt);
+            }
+        }
+        return ['cw_tip' => $tip, 'cw_live' => $live];
+    }
+
+    /** F2 (T2-10): the sha256 of this class file, the code that prints the fingerprint. */
+    public static function codeHash(): string
+    {
+        return (string) hash_file('sha256', __FILE__);
+    }
+
+    /**
+     * @param array{cw_tip: string, cw_live: string}|null $pins (pins())
+     * @return array<string, mixed> (class docblock)
+     */
+    public static function of(Db $db, string $from, string $to, ?array $pins = null): array
     {
         $tables = array_flip(array_map('strval', $db->column('SELECT table_name FROM information_schema.TABLES WHERE table_schema = DATABASE() AND table_name IN '
             . "('paypal_txn', 'profit_day', 'profit_item_day', 'owner_day_fact', 'gp_fee_order', 'delivery_party', 'carrier_allocation')")));
@@ -60,7 +98,7 @@ final class FinanceFingerprint
                 $paypal[$account] = 'refused:' . $e->errorCode;
             }
         }
-        $out = ['from' => $from, 'to' => $to, 'paypal_forms' => $paypal];
+        $out = ['format' => self::FORMAT, 'code' => self::codeHash(), 'pins' => $pins, 'from' => $from, 'to' => $to, 'paypal_forms' => $paypal];
         $out['paypal_txn'] = isset($tables['paypal_txn']) ? self::strings($db->all('SELECT alloc_channel, alloc_dest, count_state, status, COUNT(*) AS n, '
             . 'SUM(amount_pence) AS amount, SUM(fee_pence) AS fee, SUM(cost_pence) AS cost, SUM(alloc_pence) AS alloc, SUM(refund_offset_pence) AS refund_offset '
             . 'FROM paypal_txn WHERE day BETWEEN ? AND ? GROUP BY alloc_channel, alloc_dest, count_state, status ORDER BY alloc_channel, alloc_dest, count_state, status',

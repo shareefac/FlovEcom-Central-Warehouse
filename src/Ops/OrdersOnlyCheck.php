@@ -13,37 +13,50 @@ use CW\OrdersOnlyCodes;
 /**
  * CW-1145 (0089; docs/decisions.md HY13; PLAN 4.2, 7.3, 8): the READ-ONLY check of an orders_only shop's stock in CW, for the go-live kit
  * and the daily status line (bin/hayati_check.php). Nothing is written, nothing is locked; plain reads of the channel's reservations,
- * units and ledger rows.
+ * units and ledger rows (the manifest check reads CW's units in ONE consistent snapshot, Snapshot::read).
  *
  *   codes()     which CW item codes could NOT be linked by a commit and why (the commit's own rule, OrdersOnlyCodes): unknown_item,
  *               own_item; and which are merged codes (linked to the kept item).
- *   manifest()  the go-live manifest (PLAN 7.3) against CW, independently of the connector:
- *                 - per manifest order (woo_order_id), CW's ALLOCATED units of its refs (`W<woo id>.<seq>`, PLAN 6.4) per (line, item)
- *                   equal the manifest's units to hold (its `lines`, plus the rows of its undecided parcels); the line is the unit id's
- *                   (`W<woo id>.<line id>.<n>`), the item the manifest code resolved as a commit would (a merged code: the kept item);
- *                 - per manifest parcel, the units whose ship row carries the parcel's note (stock_ledger.doc_ref, the ship's `note`) and
- *                   that are still shipped equal its rows per (line, item), one per row, of that parcel's order; each with its on-hand
- *                   move: normal, or pre_count (listed: the count review);
- *                 - nothing more: an allocated unit of an order the manifest does not hold, a ship row of a note no manifest parcel has.
- *               ok only when every entry matches on both sides.
- *               With a PIN (the dry run's time: --pinned-at, else the manifest's `pinned_at`) and the shop's own EVENTS after it (Codex final
- *               #3: CW's own times - when a commit or a ship reached CW - prove nothing, the backfill makes them all), what such an event
- *               EXPLAINS is no difference but listed under `after_pin`: an order the manifest does not hold whose Woo payment (`woo_paid_at`)
- *               is after the pin explains at most the units its event lines name (per line and item); a ship note no manifest parcel names
- *               whose label (`label_at`) is after the pin explains at most its event rows (per line and item, of its order). A manifest order
- *               is compared as it stood at the pin: its allocated units plus its units an explained post-pin parcel took off. Anything an
- *               event does not explain - an order or a parcel with no event, an event at or before the pin, units beyond what it names -
- *               stays a difference.
- *               The events (from the connector's dry run: the manifest's `events`, or --events=<file> with the same shape):
- *                 {"orders":  [{"woo_order_id": 702, "woo_paid_at": "<UTC ISO>", "lines": [{"line_id": 1, "item": "CW-000123", "units": 1}]}],
+ *   manifest()  the go-live manifest (PLAN 7.3) and the shop's own events after it, against CW, independently of the connector. F2 (Codex
+ *               T2-5, T1-3): BOTH directions at ONE cutoff, every unit counted per order and (line, item) and per parcel and (line, item):
+ *               what the shop says CW must hold and have taken off at the cutoff (the manifest at the pin, moved by the shop's events after
+ *               it up to the cutoff) against what CW holds and has taken off. CW holding or shipping fewer is a difference exactly as CW
+ *               holding or shipping more; an order or a parcel the shop names that CW has nothing of is a difference; a (line, item) never
+ *               hides another of the same item.
+ *                 - the line is the unit id's (`W<woo id>.<line id>.<n>`, PLAN 6.4), the item the code resolved as a commit would (a merged
+ *                   code: the kept item); a parcel's units are CW's still-shipped units whose newest ship row carries its note
+ *                   (stock_ledger.doc_ref), each a unit of the parcel's order; a pre_count one is listed (the count review);
+ *                 - an order the manifest has (held, undecided or sent at the pin): CW holds its manifest units less the rows of its parcels
+ *                   labelled after the pin;
+ *                 - an order the manifest does not have: CW holds what the shop's event says the shop holds for it at the cutoff, when the
+ *                   order was PAID AFTER THE PIN - N2 (the lead's choice a): the manifest's `seen` (every order the dry run saw at the pin,
+ *                   with its status) does not have it, or has it unpaid; with no `seen` (an older manifest) only when its event's
+ *                   woo_paid_at is after the pin. An order paid at the pin that the manifest does not hold: every unit of it is a difference
+ *                   (Codex final #3);
+ *                 - a parcel labelled after the pin (label_at; a note the manifest does not have) of an order the manifest has or one paid
+ *                   after the pin: CW has taken off exactly its rows; one labelled at or before the pin that the manifest misses, or of an
+ *                   order neither held at the pin nor paid after it, is a difference, and CW's units with its note too;
+ *                 - a note CW has that no such parcel names: a difference.
+ *               CW's own times (when a commit or a ship reached CW) explain nothing: the backfill makes them all. ok only when nothing
+ *               differs. What the explained events name is listed under `after_pin` (its `items` per kept item code).
+ *               Without a pin, no event counts: CW must equal the manifest.
+ *               The events (the connector's --events-out: the manifest's `events`, or --events=<file> with the same shape):
+ *                 {"cutoff": "<UTC ISO: the shop's reading the last reconcile sent to CW>"?,
+ *                  "orders":  [{"woo_order_id": 702, "woo_paid_at": "<UTC ISO>", "lines": [{"line_id": 1, "item": "CW-000123", "units": 1}]}],
  *                  "parcels": [{"note": "wp:11", "woo_order_id": 700, "label_at": "<UTC ISO>", "rows": [{"line_id": 1, "item": "CW-000123"}]}]}
+ *               an order event's lines = what the shop HOLDS for the order at the cutoff (its free units and its undecided parcels' rows),
+ *               its sent parcels are parcel events. L4: an event whose time is missing, no UTC time or after the cutoff is set aside ALONE
+ *               into `needs_look` (never the whole file): it explains nothing - except an order event with a missing or bad time when the
+ *               manifest has `seen` (the time decides nothing then): it is compared all the same and named there. A cutoff before the pin,
+ *               or a field of the wrong type, refuses the file.
  *   totals()    per item: CW's allocated units, shipped units and pre_count ship rows of the channel (PLAN 8's daily line).
  *
  * The manifest (JSON, ids and item codes only; written by the connector's dry run):
  *   {"channel": "hayativapes"?, "pinned_at": "<UTC ISO time of the dry run>"?,
  *    "orders":    [{"woo_order_id": 123, "lines": [{"line_id": 5, "item": "CW-000123", "units": 3}]}],
  *    "parcels":   [{"parcel_id": 7, "woo_order_id": 123, "note": "<the ship note>"?, "rows": [{"row_id": 70, "line_id": 5, "item": "CW-000123"}]}],
- *    "undecided": [{"parcel_id": 8, "woo_order_id": 123, "rows": [{"row_id": 80, "line_id": 5, "item": "CW-000123"}]}]}
+ *    "undecided": [{"parcel_id": 8, "woo_order_id": 123, "rows": [{"row_id": 80, "line_id": 5, "item": "CW-000123"}]}],
+ *    "seen":      [{"woo_order_id": 124, "status": "pending", "paid": false}]?}
  * A parcel's note defaults to its parcel id as a string. Anything else in the file is ignored; a field of the wrong type refuses the file.
  */
 final class OrdersOnlyCheck
@@ -93,32 +106,39 @@ final class OrdersOnlyCheck
      * @param array<string, mixed> $manifest
      * @param ?string $pinnedAt the pin given on the command line (wins over the manifest's `pinned_at`)
      * @param ?array<string, mixed> $events the shop's events given on the command line (win over the manifest's `events`)
-     * @return array{ok: bool, pinned_at: ?string, orders: int, parcels: int, undecided: int, units_held: int, units_shipped: int, differences: list<string>,
-     *     pre_count: list<array{parcel: string, unit_id: string, item: string}>, after_pin: array{orders: list<array<string, mixed>>, parcels: list<array<string, mixed>>, units: int}}
+     * @return array{ok: bool, pinned_at: ?string, cutoff: ?string, orders: int, parcels: int, undecided: int, seen: ?int, units_held: int, units_shipped: int,
+     *     differences: list<string>, pre_count: list<array{parcel: string, unit_id: string, item: string}>,
+     *     after_pin: array{orders: list<array<string, mixed>>, parcels: list<array<string, mixed>>, units: int}, needs_look: list<array<string, mixed>>}
      */
     public function manifest(array $ch, array $manifest, ?string $pinnedAt = null, ?array $events = null): array
     {
         if (isset($manifest['channel']) && $manifest['channel'] !== $ch['code']) {
             throw new CwException('bad_manifest', 'the manifest is for channel ' . mb_substr((string) json_encode($manifest['channel']), 0, 40), 422);
         }
-        $pinRaw = $pinnedAt ?? ($manifest['pinned_at'] ?? null);
-        $pin = null;
-        if ($pinRaw !== null) {
+        $utc = static function (mixed $v, string $k): string {
             try {
-                $pin = Clock::db(Clock::parse($pinRaw, 'pinned_at'));
+                return Clock::db(Clock::parse($v, $k));
             } catch (CwException) {
-                throw new CwException('bad_manifest', 'pinned_at must be a UTC time like 2026-12-04T18:30:00Z', 422);
+                throw new CwException('bad_manifest', "{$k} must be a UTC time like 2026-12-04T18:30:00Z", 422);
             }
-        }
+        };
+        $pinRaw = $pinnedAt ?? ($manifest['pinned_at'] ?? null);
+        $pin = $pinRaw === null ? null : $utc($pinRaw, 'pinned_at');
         $orders = self::list($manifest, 'orders');
         $parcels = self::list($manifest, 'parcels');
         $undecided = self::list($manifest, 'undecided');
+        $seenGiven = array_key_exists('seen', $manifest);
+        $seen = self::list($manifest, 'seen');
         $events ??= $manifest['events'] ?? [];
         if (!is_array($events) || ($events !== [] && array_is_list($events))) {
-            throw new CwException('bad_manifest', 'events must be an object {orders, parcels}', 422);
+            throw new CwException('bad_manifest', 'events must be an object {cutoff, orders, parcels}', 422);
         }
         $evOrders = self::list($events, 'orders');
         $evParcels = self::list($events, 'parcels');
+        $cutoff = ($events['cutoff'] ?? null) === null ? null : $utc($events['cutoff'], 'events.cutoff');
+        if ($cutoff !== null && $pin !== null && $cutoff < $pin) {
+            throw new CwException('bad_manifest', 'events.cutoff is before the pin', 422);
+        }
         $codes = [];
         foreach ([...$orders, ...$parcels, ...$undecided, ...$evOrders, ...$evParcels] as $o) {
             foreach (array_merge(self::list($o, 'lines'), self::list($o, 'rows')) as $l) {
@@ -127,30 +147,188 @@ final class OrdersOnlyCheck
         }
         $resolved = OrdersOnlyCodes::resolve($this->db, array_map('strval', array_keys($codes)), false);
         $item = static fn (string $code): string => $resolved[$code]['sku_code'] ?? ('?' . $code);
+        $lineKey = static fn (array $l): string => self::int($l, 'line_id') . '|' . $item(self::str($l, 'item'));
         $diff = [];
-        // expected holds per order: "line|item" => units
+        $needs = [];
+
+        // ---- the shop at the pin (the manifest): holds per order and (line, item), sent parcels by note, every order it saw and whether paid
         $hold = [];
+        $atPin = []; // the orders the manifest has (held, undecided or sent): what the shop did to them after the pin moves them from this
         foreach ($orders as $o) {
             $woo = self::int($o, 'woo_order_id');
+            $atPin[$woo] = true;
             $hold[$woo] ??= [];
             foreach (self::list($o, 'lines') as $l) {
-                $k = self::int($l, 'line_id') . '|' . $item(self::str($l, 'item'));
+                $k = $lineKey($l);
                 $hold[$woo][$k] = ($hold[$woo][$k] ?? 0) + self::int($l, 'units');
             }
         }
         foreach ($undecided as $p) {
             $woo = self::int($p, 'woo_order_id');
+            $atPin[$woo] = true;
             $hold[$woo] ??= [];
             foreach (self::list($p, 'rows') as $r) {
-                $k = self::int($r, 'line_id') . '|' . $item(self::str($r, 'item'));
+                $k = $lineKey($r);
                 $hold[$woo][$k] = ($hold[$woo][$k] ?? 0) + 1;
             }
         }
-        // CW's allocated units of the channel, per order and (line, item)
+        $sent = []; // note => {pid, woo, units, after}
+        foreach ($parcels as $p) {
+            $pid = self::int($p, 'parcel_id');
+            $woo = self::int($p, 'woo_order_id');
+            $note = array_key_exists('note', $p) ? self::str($p, 'note') : (string) $pid;
+            if (isset($sent[$note])) {
+                throw new CwException('bad_manifest', "two parcels have the note {$note}", 422);
+            }
+            $atPin[$woo] = true;
+            $units = [];
+            foreach (self::list($p, 'rows') as $r) {
+                $k = $lineKey($r);
+                $units[$k] = ($units[$k] ?? 0) + 1;
+            }
+            $sent[$note] = ['pid' => (string) $pid, 'woo' => $woo, 'units' => $units, 'after' => false];
+        }
+        $seenPaid = []; // N2 (lead's choice a): every order the dry run SAW at the pin, paid or not
+        foreach ($seen as $s) {
+            $woo = self::int($s, 'woo_order_id');
+            if (isset($seenPaid[$woo])) {
+                throw new CwException('bad_manifest', "seen lists order {$woo} twice", 422);
+            }
+            self::str($s, 'status');
+            if (!is_bool($s['paid'] ?? null)) {
+                throw new CwException('bad_manifest', 'seen[].paid must be true or false', 422);
+            }
+            $seenPaid[$woo] = $s['paid'];
+        }
+
+        // ---- the shop's events after the pin, up to the cutoff (never CW's own times: the backfill makes them all). An event whose time is
+        // missing, no time or after the cutoff is set aside ALONE into needs_look (L4: never the whole file)
+        $when = static function (array $e, string $k) use ($cutoff): array {
+            $v = $e[$k] ?? null;
+            if ($v === null) {
+                return [null, 'no time'];
+            }
+            try {
+                $at = Clock::db(Clock::parse($v, $k));
+            } catch (CwException) {
+                return [null, 'not a UTC time'];
+            }
+            return $cutoff !== null && $at > $cutoff ? [$at, 'after the cutoff'] : [$at, null];
+        };
+        $look = static function (string $kind, int $woo, ?string $note, string $reason, bool $compared) use (&$needs): void {
+            $needs[] = ['kind' => $kind, 'woo_order_id' => $woo] + ($note === null ? [] : ['note' => $note]) + ['reason' => $reason, 'compared' => $compared];
+        };
+        $newOrders = []; // woo => {at, units}: the shop's holds of an order the manifest does not have, at the cutoff
+        $seenEv = [];
+        foreach ($evOrders as $e) {
+            $woo = self::int($e, 'woo_order_id');
+            if (isset($seenEv[$woo])) {
+                throw new CwException('bad_manifest', "the events list order {$woo} twice", 422);
+            }
+            $seenEv[$woo] = true;
+            $units = [];
+            foreach (self::list($e, 'lines') as $l) {
+                $k = $lineKey($l);
+                $units[$k] = ($units[$k] ?? 0) + self::int($l, 'units');
+            }
+            [$at, $why] = $when($e, 'woo_paid_at');
+            if ($why === 'after the cutoff' || ($why !== null && !$seenGiven)) {
+                // after the cutoff CW is not compared with it; without the manifest's `seen` the payment time is the only proof
+                $look('order', $woo, null, $why . ($why === 'after the cutoff' ? '' : ': nothing proves its payment is after the pin'), false);
+                continue;
+            }
+            if ($why !== null) {
+                $look('order', $woo, null, $why . ' (compared all the same: with `seen` the manifest decides whether it was paid after the pin)', true);
+            }
+            if ($pin !== null) {
+                $newOrders[$woo] = ['at' => $at, 'units' => $units];
+            }
+        }
+        // N2 (a): an order the manifest does not hold is paid after the pin when the dry run did not see it, or saw it unpaid; without `seen`
+        // (an older manifest) only when its own event says so. Never with no pin.
+        $paidAfter = static function (int $woo) use ($pin, $atPin, $seenGiven, $seenPaid, &$newOrders): bool {
+            if ($pin === null || isset($atPin[$woo])) {
+                return false;
+            }
+            if ($seenGiven) {
+                return !($seenPaid[$woo] ?? false);
+            }
+            return isset($newOrders[$woo]) && $newOrders[$woo]['at'] !== null && $newOrders[$woo]['at'] > $pin;
+        };
+        $because = static fn (int $woo): string => $seenGiven ? 'the order was paid at the pin' : 'no payment after the pin explains';
+        $taken = []; // woo => (line, item) => units a label after the pin took off an order the manifest has
+        $afterParcels = [];
+        $seenNote = [];
+        foreach ($evParcels as $e) {
+            $note = self::str($e, 'note');
+            $woo = self::int($e, 'woo_order_id');
+            if (isset($seenNote[$note])) {
+                throw new CwException('bad_manifest', "the events list the parcel {$note} twice", 422);
+            }
+            $seenNote[$note] = true;
+            $units = [];
+            foreach (self::list($e, 'rows') as $r) {
+                $k = $lineKey($r);
+                $units[$k] = ($units[$k] ?? 0) + 1;
+            }
+            [$at, $bad] = $when($e, 'label_at');
+            if ($bad !== null) {
+                $look('parcel', $woo, $note, $bad . ($bad === 'after the cutoff' ? '' : ': its label time is the only proof the parcel went after the pin'), false);
+                continue;
+            }
+            if ($pin === null) {
+                continue;
+            }
+            if (isset($sent[$note])) {
+                if ($at > $pin) {
+                    $diff[] = "parcel {$note}: the manifest has it as sent at the pin and the shop's events again with a label after it";
+                }
+                continue;
+            }
+            if ($at <= $pin) {
+                $diff[] = "the shop's parcel {$note} (order {$woo}) has its label at " . Clock::iso($at) . ', at or before the pin, but the manifest does not have it as sent';
+                continue;
+            }
+            if (!isset($atPin[$woo]) && !$paidAfter($woo)) {
+                $diff[] = "parcel {$note} (label after the pin) is for order {$woo}, which the manifest does not hold and " . $because($woo);
+                continue;
+            }
+            if (isset($atPin[$woo])) {
+                foreach ($units as $k => $n) {
+                    $taken[$woo][$k] = ($taken[$woo][$k] ?? 0) + $n;
+                }
+            }
+            $sent[$note] = ['pid' => $note, 'woo' => $woo, 'units' => $units, 'after' => true];
+            $afterParcels[] = ['note' => $note, 'label_at' => Clock::iso($at), 'units' => array_sum($units), 'items' => self::items($units)];
+        }
+        $afterOrders = [];
+        foreach ($newOrders as $woo => $e) {
+            if (isset($atPin[$woo])) {
+                $diff[] = "order {$woo}: the shop's events have it as a new order after the pin, but the manifest has it";
+                unset($newOrders[$woo]);
+            } elseif (!$paidAfter($woo)) {
+                if (array_sum($e['units']) > 0) {
+                    $diff[] = "order {$woo}: the shop holds " . array_sum($e['units']) . ' units for it, '
+                        . ($seenGiven ? 'it was paid at the pin' : 'paid at ' . Clock::iso($e['at']) . ', at or before the pin,') . ' and the manifest does not hold it';
+                }
+                unset($newOrders[$woo]);
+            } else {
+                $afterOrders[] = ['woo_order_id' => (int) $woo, 'woo_paid_at' => Clock::iso($e['at']), 'units' => array_sum($e['units']), 'items' => self::items($e['units'])];
+            }
+        }
+
+        usort($afterOrders, static fn (array $a, array $b): int => $a['woo_order_id'] <=> $b['woo_order_id']);
+        usort($afterParcels, static fn (array $a, array $b): int => strcmp($a['note'], $b['note']));
+
+        // ---- CW, read at ONE instant (a consistent snapshot): its allocated units per order and (line, item); its still-shipped units by note
+        [$cwUnits, $shippedAll] = Snapshot::read($this->db, fn (Db $db): array => [
+            $db->all("SELECT u.unit_id, s.code FROM reservation_unit u LEFT JOIN sku s ON s.id = u.sku_id WHERE u.channel_id = ? AND u.state = 'allocated' ORDER BY u.unit_id",
+                [$ch['id']]),
+            $this->shippedUnits($ch['id']),
+        ]);
         $have = [];
         $held = 0;
-        foreach ($this->db->all("SELECT u.unit_id, s.code FROM reservation_unit u LEFT JOIN sku s ON s.id = u.sku_id WHERE u.channel_id = ? AND u.state = 'allocated' "
-            . 'ORDER BY u.unit_id', [$ch['id']]) as $u) {
+        foreach ($cwUnits as $u) {
             $held++;
             if (preg_match(self::UNIT_FORM, (string) $u['unit_id'], $m) !== 1) {
                 $diff[] = "unit {$u['unit_id']} is allocated but is not in the form W<order>.<line>.<n>";
@@ -159,158 +337,91 @@ final class OrdersOnlyCheck
             $k = $m[2] . '|' . (string) ($u['code'] ?? '?');
             $have[(int) $m[1]][$k] = ($have[(int) $m[1]][$k] ?? 0) + 1;
         }
-        // Codex final #3: the shop's own events after the pin (never CW's times): per order its paid time and lines, per ship note its label
-        // time and rows; an event at or before the pin explains nothing
-        $time = static function (array $e, string $k): string {
-            try {
-                return Clock::db(Clock::parse($e[$k] ?? null, $k));
-            } catch (CwException) {
-                throw new CwException('bad_manifest', "{$k} must be a UTC time like 2026-12-04T18:30:00Z", 422);
-            }
-        };
-        $paidAfter = [];
-        foreach ($evOrders as $e) {
-            $woo = self::int($e, 'woo_order_id');
-            $at = $time($e, 'woo_paid_at');
-            if ($pin === null || $at <= $pin) {
-                continue;
-            }
-            $paidAfter[$woo] ??= ['at' => $at, 'units' => []];
-            foreach (self::list($e, 'lines') as $l) {
-                $k = self::int($l, 'line_id') . '|' . $item(self::str($l, 'item'));
-                $paidAfter[$woo]['units'][$k] = ($paidAfter[$woo]['units'][$k] ?? 0) + self::int($l, 'units');
-            }
-        }
-        $labelAfter = [];
-        foreach ($evParcels as $e) {
-            $note = self::str($e, 'note');
-            $woo = self::int($e, 'woo_order_id');
-            $at = $time($e, 'label_at');
-            if ($pin === null || $at <= $pin) {
-                continue;
-            }
-            $labelAfter[$note] ??= ['at' => $at, 'woo' => $woo, 'units' => []];
-            foreach (self::list($e, 'rows') as $r) {
-                $k = self::int($r, 'line_id') . '|' . $item(self::str($r, 'item'));
-                $labelAfter[$note]['units'][$k] = ($labelAfter[$note]['units'][$k] ?? 0) + 1;
+
+        // ---- both directions, per order and (line, item), every unit counted: what the shop says CW must hold at the cutoff against what it holds
+        $all = array_fill_keys(array_keys($atPin), true) + array_fill_keys(array_keys($newOrders), true) + array_fill_keys(array_keys($have), true);
+        ksort($all);
+        foreach (array_keys($all) as $woo) {
+            $got = $have[$woo] ?? [];
+            $want = isset($atPin[$woo]) ? ($hold[$woo] ?? []) : ($newOrders[$woo]['units'] ?? []);
+            $keys = array_keys($want + $got + ($taken[$woo] ?? []));
+            sort($keys, SORT_STRING);
+            foreach ($keys as $k) {
+                [$line, $code] = explode('|', (string) $k, 2);
+                $g = $got[$k] ?? 0;
+                if (isset($atPin[$woo])) {
+                    $h = $hold[$woo][$k] ?? 0;
+                    $t = $taken[$woo][$k] ?? 0;
+                    if ($g !== $h - $t) {
+                        $diff[] = "order {$woo} line {$line} item {$code}: CW holds {$g}, the manifest {$h}" . ($t === 0 ? '' : " less {$t} sent after the pin (= " . ($h - $t) . ')');
+                    }
+                } elseif ($paidAfter($woo)) {
+                    if ($g !== ($want[$k] ?? 0)) {
+                        $diff[] = "order {$woo} line {$line} item {$code}: CW holds {$g}, the shop holds " . ($want[$k] ?? 0) . ' after the pin';
+                    }
+                } elseif ($g > 0) {
+                    $diff[] = "order {$woo} line {$line} item {$code}: CW holds {$g} units the manifest does not hold and " . $because((int) $woo);
+                }
             }
         }
-        // the still-shipped units by note; a note no manifest parcel names is explained only by its post-pin label event, unit by unit (of its
-        // order, per line and item, at most the rows the event names); what it explains was still held at the pin: added back to its order
-        $shippedAll = $this->shippedUnits($ch['id']);
+        // every sent parcel (at the pin, or labelled after it and explained): CW's still-shipped units whose newest ship row carries its note,
+        // each a unit of the parcel's order, per (line, item) equal to its rows; a note CW has that no such parcel names is a difference
         $byNote = [];
         foreach ($shippedAll as $su) {
-            $byNote[$su['note'] ?? ''][] = $su;
+            $byNote[(string) ($su['note'] ?? '')][] = $su;
         }
-        ksort($byNote, SORT_STRING);
-        $manifestNotes = [];
-        foreach ($parcels as $p) {
-            $manifestNotes[array_key_exists('note', $p) ? self::str($p, 'note') : (string) self::int($p, 'parcel_id')] = true;
-        }
-        $addBack = [];
-        $afterParcels = [];
-        foreach ($byNote as $n => $units) {
-            if ($n !== '' && isset($manifestNotes[$n])) {
-                continue;
-            }
-            $ev = $n === '' ? null : ($labelAfter[$n] ?? null);
-            $left = $ev['units'] ?? [];
-            $explained = [];
-            $unexplained = 0;
-            foreach ($units as $u) {
-                $ok = $ev !== null && preg_match(self::UNIT_FORM, $u['unit_id'], $m) === 1 && (int) $m[1] === $ev['woo'];
-                $k = $ok ? $m[2] . '|' . $u['code'] : null;
-                if ($ok && ($left[$k] ?? 0) > 0) {
-                    $left[$k]--;
-                    $explained[] = $u['code'];
-                    $addBack[(int) $m[1]][$k] = ($addBack[(int) $m[1]][$k] ?? 0) + 1;
-                } else {
-                    $unexplained++;
-                }
-            }
-            if ($explained !== []) {
-                $items = array_count_values($explained);
-                ksort($items, SORT_STRING);
-                $afterParcels[] = ['note' => (string) $n, 'label_at' => Clock::iso($ev['at']), 'units' => count($explained), 'items' => $items];
-            }
-            if ($unexplained > 0) {
-                $diff[] = "CW has {$unexplained} units taken off with the note " . ($n === '' ? '(no note)' : $n) . ', which no manifest parcel or label after the pin explains';
-            }
-        }
-        $afterOrders = [];
-        foreach ($hold + array_fill_keys(array_keys($have), []) as $woo => $want) {
-            $got = $have[$woo] ?? [];
-            if (!isset($hold[$woo])) {
-                // not in the manifest: only what its post-pin payment event names is explained; the rest is a difference
-                $ev = $paidAfter[$woo] ?? null;
-                $items = [];
-                foreach ($got as $k => $n) {
-                    $ok = min($n, $ev['units'][$k] ?? 0);
-                    [$line, $code] = explode('|', (string) $k, 2);
-                    if ($ok > 0) {
-                        $items[$code] = ($items[$code] ?? 0) + $ok;
-                    }
-                    if ($n > $ok) {
-                        $diff[] = "order {$woo} line {$line} item {$code}: CW holds " . ($n - $ok) . ' units the manifest does not hold and no payment after the pin explains';
-                    }
-                }
-                if ($items !== []) {
-                    ksort($items, SORT_STRING);
-                    $afterOrders[] = ['woo_order_id' => (int) $woo, 'woo_paid_at' => Clock::iso($ev['at']), 'units' => array_sum($items), 'items' => $items];
-                }
-                continue;
-            }
-            foreach ($addBack[$woo] ?? [] as $k => $n) {
-                $got[$k] = ($got[$k] ?? 0) + $n; // held at the pin, taken off by an explained parcel after it
-            }
-            foreach ($want + $got as $k => $_) {
-                if (($want[$k] ?? 0) !== ($got[$k] ?? 0)) {
-                    [$line, $code] = explode('|', (string) $k, 2);
-                    $diff[] = "order {$woo} line {$line} item {$code}: CW holds " . ($got[$k] ?? 0) . ', the manifest ' . ($want[$k] ?? 0);
-                }
-            }
-        }
-        // sent parcels: CW's still-shipped units whose ship row carries the parcel's note
-        $notes = [];
         $pre = [];
         $shipped = 0;
-        foreach ($parcels as $p) {
-            $pid = self::int($p, 'parcel_id');
-            $woo = self::int($p, 'woo_order_id');
-            $note = array_key_exists('note', $p) ? self::str($p, 'note') : (string) $pid;
-            if (isset($notes[$note])) {
-                throw new CwException('bad_manifest', "two parcels have the note {$note}", 422);
-            }
-            $notes[$note] = true;
-            $want = [];
-            foreach (self::list($p, 'rows') as $r) {
-                $k = self::int($r, 'line_id') . '|' . $item(self::str($r, 'item'));
-                $want[$k] = ($want[$k] ?? 0) + 1;
-            }
+        foreach ($sent as $note => $p) {
+            $note = (string) $note;
+            $name = $p['after'] ? "parcel {$note} (order {$p['woo']}, label after the pin)" : "parcel {$p['pid']} (order {$p['woo']})";
             $got = [];
-            foreach ($this->shipRows($ch['id'], $note) as $s) {
-                if (preg_match(self::UNIT_FORM, $s['unit_id'], $m) !== 1 || (int) $m[1] !== $woo) {
-                    $diff[] = "parcel {$pid}: unit {$s['unit_id']} is not a unit of order {$woo}";
+            foreach ($byNote[$note] ?? [] as $s) {
+                if (preg_match(self::UNIT_FORM, $s['unit_id'], $m) !== 1 || (int) $m[1] !== $p['woo']) {
+                    $diff[] = ($p['after'] ? "parcel {$note}" : "parcel {$p['pid']}") . ": unit {$s['unit_id']} is not a unit of order {$p['woo']}";
                     continue;
                 }
                 $shipped++;
                 $k = $m[2] . '|' . $s['code'];
                 $got[$k] = ($got[$k] ?? 0) + 1;
                 if ($s['pre_count']) {
-                    $pre[] = ['parcel' => (string) $pid, 'unit_id' => $s['unit_id'], 'item' => $s['code']];
+                    $pre[] = ['parcel' => $p['pid'], 'unit_id' => $s['unit_id'], 'item' => $s['code']];
                 }
             }
-            foreach ($want + $got as $k => $_) {
-                if (($want[$k] ?? 0) !== ($got[$k] ?? 0)) {
+            $keys = array_keys($p['units'] + $got);
+            sort($keys, SORT_STRING);
+            foreach ($keys as $k) {
+                if (($p['units'][$k] ?? 0) !== ($got[$k] ?? 0)) {
                     [$line, $code] = explode('|', (string) $k, 2);
-                    $diff[] = "parcel {$pid} (order {$woo}) line {$line} item {$code}: CW has " . ($got[$k] ?? 0) . ' units taken off, the manifest ' . ($want[$k] ?? 0) . ' rows';
+                    $diff[] = "{$name} line {$line} item {$code}: CW has " . ($got[$k] ?? 0) . ' units taken off, the ' . ($p['after'] ? "shop's label " : 'manifest ')
+                        . ($p['units'][$k] ?? 0) . ' rows';
                 }
             }
         }
-        return ['ok' => $diff === [], 'pinned_at' => $pin === null ? null : Clock::iso($pin), 'orders' => count($orders), 'parcels' => count($parcels),
-            'undecided' => count($undecided), 'units_held' => $held, 'units_shipped' => $shipped, 'differences' => array_slice($diff, 0, self::MAX_DIFFERENCES),
-            'pre_count' => $pre, 'after_pin' => ['orders' => $afterOrders, 'parcels' => $afterParcels,
-                'units' => array_sum(array_column($afterOrders, 'units')) + array_sum(array_column($afterParcels, 'units'))]];
+        ksort($byNote, SORT_STRING);
+        foreach ($byNote as $n => $units) {
+            if (!isset($sent[$n]) || $n === '') {
+                $diff[] = 'CW has ' . count($units) . ' units taken off with the note ' . ($n === '' ? '(no note)' : $n) . ', which no manifest parcel or label after the pin explains';
+            }
+        }
+        return ['ok' => $diff === [], 'pinned_at' => $pin === null ? null : Clock::iso($pin), 'cutoff' => $cutoff === null ? null : Clock::iso($cutoff),
+            'orders' => count($orders), 'parcels' => count($parcels), 'undecided' => count($undecided), 'seen' => $seenGiven ? count($seen) : null,
+            'units_held' => $held, 'units_shipped' => $shipped, 'differences' => array_slice($diff, 0, self::MAX_DIFFERENCES), 'pre_count' => $pre,
+            'after_pin' => ['orders' => $afterOrders, 'parcels' => $afterParcels,
+                'units' => array_sum(array_column($afterOrders, 'units')) + array_sum(array_column($afterParcels, 'units'))],
+            'needs_look' => $needs];
+    }
+
+    /** @param array<string, int> $units "line|item" => n @return array<string, int> item => n (sorted) */
+    private static function items(array $units): array
+    {
+        $items = [];
+        foreach ($units as $k => $n) {
+            $code = explode('|', (string) $k, 2)[1];
+            $items[$code] = ($items[$code] ?? 0) + $n;
+        }
+        ksort($items, SORT_STRING);
+        return array_filter($items, static fn (int $n): bool => $n > 0);
     }
 
     /** @return array{items: list<array{item: string, allocated: int, shipped: int, pre_count_rows: int}>, allocated: int, shipped: int, pre_count_rows: int} */
@@ -342,9 +453,9 @@ final class OrdersOnlyCheck
      *
      * @return array<string, mixed>
      */
-    public function finance(string $from, string $to): array
+    public function finance(string $from, string $to, ?array $pins = null): array
     {
-        return FinanceFingerprint::of($this->db, $from, $to); // Codex final #1: the class the release ships (src/), one source
+        return FinanceFingerprint::of($this->db, $from, $to, $pins); // Codex final #1: the class the release ships (src/), one source; F2: the pins
     }
 
     /**
@@ -363,20 +474,6 @@ final class OrdersOnlyCheck
             . "WHERE u.channel_id = ? AND u.state IN ('shipped', 'returned') ORDER BY u.unit_id", [$channelId]) as $r) {
             $out[] = ['unit_id' => (string) $r['unit_id'], 'code' => (string) $r['code'], 'at' => $r['effective_at'] === null ? null : (string) $r['effective_at'],
                 'note' => $r['doc_ref'] === null ? null : (string) $r['doc_ref'], 'pre_count' => $r['note'] === 'pre_count'];
-        }
-        return $out;
-    }
-
-    /** @return list<array{unit_id: string, code: string, pre_count: bool}> the still-shipped units whose newest ship row carries $note */
-    private function shipRows(int $channelId, string $note): array
-    {
-        $out = [];
-        foreach ($this->db->all("SELECT l.unit_id, l.note, COALESCE(s.code, '?') AS code FROM stock_ledger l "
-            . 'JOIN reservation_unit u ON u.channel_id = l.channel_id AND u.unit_id = l.unit_id LEFT JOIN sku s ON s.id = l.sku_id '
-            . "WHERE l.doc_ref = ? AND l.channel_id = ? AND l.movement_type = 'ship' AND l.bucket = 'allocated' AND u.state IN ('shipped', 'returned') "
-            . 'AND l.id = (SELECT MAX(l2.id) FROM stock_ledger l2 WHERE l2.channel_id = l.channel_id AND l2.order_ref = l.order_ref AND l2.unit_id = l.unit_id '
-            . "AND l2.movement_type = 'ship' AND l2.bucket = 'allocated') ORDER BY l.unit_id", [$note, $channelId]) as $r) {
-            $out[] = ['unit_id' => (string) $r['unit_id'], 'code' => (string) $r['code'], 'pre_count' => $r['note'] === 'pre_count'];
         }
         return $out;
     }

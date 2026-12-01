@@ -385,14 +385,16 @@ final class HayatiCheckTest extends StockTestCase
         // L4: a parcel with no label time and an order paid after the cutoff are set aside alone; the rest of the file is checked
         $more = $manifest;
         $more['events']['parcels'][] = ['note' => 'wp:99', 'woo_order_id' => 712, 'label_at' => null, 'rows' => [['line_id' => 1, 'item' => $ca]]];
+        $more['events']['parcels'][] = ['note' => 'wp:98', 'woo_order_id' => 714, 'label_at' => '2026-09-26T16:30:00Z', 'rows' => [['line_id' => 1, 'item' => $ca]]];
         $more['events']['orders'][] = ['woo_order_id' => 713, 'woo_paid_at' => '2026-09-26T16:00:00Z', 'lines' => [['line_id' => 1, 'item' => $cb, 'units' => 1]]];
         $r = self::cli('--manifest=' . $this->file((string) json_encode($more)));
         self::assertSame(0, $r['code'], $r['out'] . $r['err']);
         $d = self::json($r['out']);
-        self::assertSame([711, 713, 712], array_column($d['needs_look'], 'woo_order_id'));
+        self::assertSame([711, 713, 712, 714], array_column($d['needs_look'], 'woo_order_id'));
         self::assertSame(['no time (compared all the same: with `seen` the manifest decides whether it was paid after the pin)', 'after the cutoff',
-            'no time: its label time is the only proof the parcel went after the pin'], array_column($d['needs_look'], 'reason'));
-        self::assertSame([true, false, false], array_column($d['needs_look'], 'compared'));
+            'no time: its label time is the only proof the parcel went after the pin', 'after the cutoff'], array_column($d['needs_look'], 'reason'));
+        self::assertSame([null, null, 'wp:99', 'wp:98'], array_map(static fn (array $n): ?string => $n['note'] ?? null, $d['needs_look']));
+        self::assertSame([true, false, false, false], array_column($d['needs_look'], 'compared'));
         self::assertSame([710, 711], array_column($d['after_pin']['orders'], 'woo_order_id'));
         // `seen` is read strictly
         $bad = $manifest;

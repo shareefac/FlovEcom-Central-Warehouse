@@ -23299,7 +23299,7 @@ run's time (`--pinned-at=<UTC>`, else the manifest's `pinned_at`) and the connec
 `woo_order_id`, `label_at` and `rows` [{line_id, item}]. What a post-pin event EXPLAINS - at most the units it names, per line and item, of its
 order - is listed under `after_pin`, not a difference; a manifest order is compared as it stood at the pin (allocated now + its units an
 explained post-pin parcel took off). Everything else stays a difference: an order or parcel the manifest misses with no event, an event at or
-before the pin, units beyond what an event names. `--totals` still counts every unit.
+before the pin, units beyond what an event names. `--totals` still counts every unit. F2: both directions, `seen`, the cutoff and `needs_look`: HY23.
 **HY14. Dispatch, the owner's Q3.** Hayati's paid orders are on the EXISTING Dispatch "paid, not sent" list like the other shops' (the list
 reads every channel's allocated units; nothing was needed but linked units): late after `sales.late_hours`, never released by CW (holds stay
 until packed or cancelled). No separate 7-day list.
@@ -23355,3 +23355,26 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
   column (fee_other, fee_cost, gp_fee, gp_other, delivery_cost ... ), gp_fee_order per shop / account / state, paypal_txn's money columns
   including alloc_pence per allocation, the PayPal forms, the delivery parties and the Royal Mail allocations; a GBP 10 change in any of them
   moves it (HayatiCheckTest).
+**HY23. F2 (the Codex re-check of F1 and the tester's F1 check, 1 Dec 2026):**
+- `--manifest` compares BOTH directions at ONE cutoff, every unit (T2-5, T1-3): what the shop says CW must hold and have taken off at the cutoff
+  (the manifest at the pin, moved by the shop's events after it) against CW's units read in one consistent snapshot. CW holding or shipping
+  FEWER than the shop names is a difference as much as more; an order or a parcel of the shop CW has nothing of is a difference; each (line,
+  item) and each parcel's (line, item) is counted alone, so one explained unit never hides the rest of the item. An order event's `lines` are
+  what the shop HOLDS for the order at the cutoff (free units + undecided parcels' rows); a manifest order holds its manifest units less the
+  rows of its parcels labelled after the pin. The events carry `cutoff` (the shop's reading the last reconcile sent to CW); an event after it
+  is set aside, a cutoff before the pin refuses the file. A parcel labelled after the pin must belong to an order the manifest has or one
+  paid after the pin.
+- N2 (the lead's choice a): the manifest lists in `seen` every order the dry run saw at the pin, `{woo_order_id, status, paid}`. An order the
+  manifest does not hold is PAID AFTER THE PIN when `seen` lacks it or has it unpaid: its units are explained by the shop's event whatever its
+  Woo time (woo_paid_at = the create time) says; one seen paid that the manifest does not hold stays a difference (final #3). Without `seen`
+  (an older manifest) the event's woo_paid_at after the pin decides, as before.
+- L4: an event whose time is missing, no UTC time or after the cutoff is set aside ALONE into `needs_look` (kind, woo_order_id, note, reason,
+  compared), never the whole file; with `seen` an order event with no time is still compared (its time decides nothing) and named there.
+- The finance fingerprint (T2-10) prints `format` (FinanceFingerprint::FORMAT = 2), `code` (the sha256 of the class file that printed it),
+  `pins` (`--pin-cw-tip` / `--pin-cw-live`, 40 lowercase hex, both or neither, as the kit passes them to all three runners) and the window, so
+  the kit refuses a stale finance_before.json BEFORE switching anything. Same class, pins, window and data: the same bytes before and after.
+- The installer's pause (T2-3): `install_cron.sh --migrate` writes `/etc/cw/cw-prod.paused-for` (revision, running, pending, at) under its lock
+  BEFORE the first writer is paused, keeps it on a run that finds the writers paused, removes it once every writer is back.
+  `deploy/production/install_pause.sh [--expect-revision=<commit> --expect-pending=<migration>[,...]]` (read only, root, under the same lock;
+  it needs no release file, so a kit may stream it on stdin) prints the facts line and CLEAR / PAUSED THIS / PAUSED OTHER: <why>
+  (LOCKED, exit 3, while an install or a push holds the lock). A kit resumes a pause only on PAUSED THIS with its PIN_CW_TIP and 0089.

@@ -54,6 +54,10 @@ paused_cron=$R/etc/cw/cw-prod.cron.paused
 # Set while this installer holds the web off, so a later run brings it back even after a failed one.
 paused_web=$R/etc/cw/cw-https.paused
 paused_fpm=$R/etc/cw/cw-fpm.stopped
+# CW-1145 F2 (Codex T2-3): which run paused the writers - the release it was installing, the release running then, the migrations pending
+# then and when - written under the lock BEFORE the first writer is paused and removed only once every writer is back
+# (install_pause.sh prints it under the same lock: a go-live kit resumes only a pause its own release recorded).
+pause_record=$R/etc/cw/cw-prod.paused-for
 migrate=0
 expect_rev=
 expect_active=
@@ -137,6 +141,18 @@ if [[ $pending -eq 1 && $migrate -ne 1 ]]; then
     echo "install_cron: $schema has pending migrations for the new code; re-run with --migrate (nothing running was changed)" >&2
     exit 3
 fi
+# The pause's record first (CW-1145 F2, T2-3), whole (a temporary file renamed): a stop between it and the first pause leaves a record and no
+# paused writer, which install_pause.sh reads as no pause. A run that finds the writers paused (recovering) keeps the record of the run
+# that paused them; none there (an installer older than this one paused them): none is made up.
+if [[ $migrate -eq 1 && $recovering -eq 0 ]]; then
+    running_rev=$(head -n 1 "$live/REVISION" 2>/dev/null | tr -cd '0-9a-f' || true)
+    pending_list=$(awk '$2 == "PENDING" { printf "%s%s", (n++ ? "," : ""), $1 }' <<<"$status")
+    printf 'revision=%s\nrunning=%s\npending=%s\nat=%s\n' "$rev" "${running_rev:-none}" "${pending_list:-none}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        > "$pause_record.tmp"
+    chmod 0644 "$pause_record.tmp"
+    mv -f "$pause_record.tmp" "$pause_record"
+    say "pause recorded: release ${rev:0:12}, pending ${pending_list:-none} ($pause_record)"
+fi
 if [[ $migrate -eq 1 ]]; then
     # Pause every writer, for every --migrate run (grants change too, the third review): the jobs (cron file aside, then the running ones waited for), and the web (vhost off, php-fpm stopped
     # gracefully: the requests it is answering finish first).
@@ -204,6 +220,11 @@ if [[ -f $paused_web ]]; then
     say "public vhost back on"
 fi
 say "installed $cron_file, $R/etc/logrotate.d/cw-prod, $R/var/log/cw"
+# Every writer back: the pause's record goes (CW-1145 F2, T2-3); a marker still there keeps it.
+if [[ ! -e $paused_cron && ! -e $paused_web && ! -e $paused_fpm && -e $pause_record ]]; then
+    rm -f "$pause_record"
+    say "the pause's record removed (every writer is back)"
+fi
 
 # 5. Smoke: each job once, exactly as cron runs it (the forms that write nothing, as on staging).
 fail=0

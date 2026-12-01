@@ -8,13 +8,17 @@ declare(strict_types=1);
  *
  *   php bin/hayati_check.php [--channel=hayativapes] --codes-file=<path>   which CW item codes (one per line) a commit could NOT link, and why
  *   php bin/hayati_check.php [--channel=hayativapes] --manifest=<path> [--pinned-at=<UTC>] [--events=<path>]   the go-live manifest (JSON)
- *                                                                         against CW's units and ledger; what the shop's events after the pin
- *                                                                         explain (woo_paid_at per order, label_at per parcel: the manifest's
- *                                                                         `events` or --events) is listed under after_pin
+ *                                                                         and the shop's events after the pin up to their cutoff (the
+ *                                                                         manifest's `events` or --events) against CW's units and ledger, both
+ *                                                                         directions, every unit (OrdersOnlyCheck::manifest); what the
+ *                                                                         explained events name is listed under after_pin, an event set aside
+ *                                                                         alone under needs_look
  *   php bin/hayati_check.php [--channel=hayativapes] --totals              per item: allocated, shipped, pre_count ship rows
- *   php bin/hayati_check.php --finance [--from=YYYY-MM-DD --to=YYYY-MM-DD] PLAN 4.4's fingerprint (PayPal forms, PayPal rows, profit days,
- *                                                                         delivery parties, Royal Mail allocations): the kit compares the
- *                                                                         sha256 of this output before / after; needs no channel
+ *   php bin/hayati_check.php --finance [--from=YYYY-MM-DD --to=YYYY-MM-DD] [--pin-cw-tip=<40 hex> --pin-cw-live=<40 hex>]
+ *                                                                         PLAN 4.4's fingerprint (PayPal forms, PayPal rows, profit days,
+ *                                                                         delivery parties, Royal Mail allocations; F2: its format, class sha256,
+ *                                                                         pins and window): the kit compares the sha256 of this output before /
+ *                                                                         after; needs no channel
  *       [--db=<schema>] [--admin]
  *
  * Prints ONE JSON object on stdout, then the line `ok`, which is printed ONLY on success (lesson 29: a kit that reads the output first
@@ -29,14 +33,22 @@ use CW\Ops\OrdersOnlyCheck;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-$usage = 'usage: php bin/hayati_check.php [--channel=hayativapes] (--codes-file=<path> | --manifest=<path> [--pinned-at=<UTC>] [--events=<path>] | --totals | --finance [--from=D --to=D])';
-exit(Cli::main('hayati_check', ['channel:', 'codes-file:', 'manifest:', 'pinned-at:', 'events:', 'totals', 'finance', 'from:', 'to:'], $usage, static function (Cli $cli, array $opts) use ($usage): int {
+$usage = 'usage: php bin/hayati_check.php [--channel=hayativapes] (--codes-file=<path> | --manifest=<path> [--pinned-at=<UTC>] [--events=<path>] | --totals '
+    . '| --finance [--from=D --to=D] [--pin-cw-tip=<40 hex> --pin-cw-live=<40 hex>])';
+exit(Cli::main('hayati_check', ['channel:', 'codes-file:', 'manifest:', 'pinned-at:', 'events:', 'totals', 'finance', 'from:', 'to:', 'pin-cw-tip:', 'pin-cw-live:'], $usage, static function (Cli $cli, array $opts) use ($usage): int {
     $modes = array_values(array_filter(['codes-file', 'manifest', 'totals', 'finance'], static fn (string $k): bool => array_key_exists($k, $opts)));
     $channel = $opts['channel'] ?? 'hayativapes';
     if (count($modes) !== 1 || !is_string($channel) || (isset($opts['codes-file']) && !is_string($opts['codes-file']))
         || (isset($opts['manifest']) && !is_string($opts['manifest']))) {
         fwrite(STDERR, "hayati_check: give exactly one of --codes-file, --manifest, --totals, --finance (once each)\n{$usage}\n");
         return Cli::USAGE;
+    }
+    $only = ['pinned-at' => 'manifest', 'events' => 'manifest', 'from' => 'finance', 'to' => 'finance', 'pin-cw-tip' => 'finance', 'pin-cw-live' => 'finance'];
+    foreach ($only as $opt => $mode) {
+        if (array_key_exists($opt, $opts) && $modes[0] !== $mode) {
+            fwrite(STDERR, "hayati_check: --{$opt} goes with --{$mode} only\n{$usage}\n");
+            return Cli::USAGE;
+        }
     }
     $check = new OrdersOnlyCheck($cli->db);
     if ($modes[0] === 'finance') {
@@ -46,7 +58,8 @@ exit(Cli::main('hayati_check', ['channel:', 'codes-file:', 'manifest:', 'pinned-
             fwrite(STDERR, "hayati_check: --from and --to are UK days YYYY-MM-DD, from <= to\n");
             return Cli::USAGE;
         }
-        fwrite(STDOUT, \CW\Ops\FinanceFingerprint::print($check->finance($window[0], $window[1])));
+        $pins = \CW\Ops\FinanceFingerprint::pins($opts['pin-cw-tip'] ?? null, $opts['pin-cw-live'] ?? null); // a bad pin: usage (Cli::main)
+        fwrite(STDOUT, \CW\Ops\FinanceFingerprint::print($check->finance($window[0], $window[1], $pins)));
         fwrite(STDOUT, "ok\n");
         return Cli::OK;
     }

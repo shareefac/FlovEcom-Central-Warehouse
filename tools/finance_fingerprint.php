@@ -8,23 +8,28 @@ declare(strict_types=1);
  * tip's src/Ops/FinanceFingerprint.php - THE code the release ships and that bin/finance_fingerprint.php and bin/hayati_check.php --finance run
  * AFTER - and runs:
  *
- *   php finance_fingerprint.php --release=<the live release folder> [--code=<FinanceFingerprint.php>] [--from=D --to=D] [--db=<schema>] [--admin]
+ *   php finance_fingerprint.php --release=<the live release folder> [--code=<FinanceFingerprint.php>] [--from=D --to=D]
+ *       [--pin-cw-tip=<40 hex> --pin-cw-live=<40 hex>] [--db=<schema>] [--admin]
  *
  * --code: the class file to run (default: FinanceFingerprint.php next to this runner, else ../src/Ops/FinanceFingerprint.php); it is loaded
  * BEFORE the release's autoload, so the class that prints is exactly that file; its sha256 goes to STDERR ("code <sha256>": the kit compares it
  * with the tip's). Everything else comes from the live release (its vendor/autoload.php: PaypalFees, Ops\Cli::connect, Db, CwException) and its
  * login (/etc/cw/app.env; --admin: db.env). No schema-version check. Prints the same bytes as `bin/finance_fingerprint.php` of the new release on
  * the same data, then `ok` only on success; exit 0; 2 usage; 3 cannot run. Writes nothing.
+ * F2 (T2-10): the printed object carries the format, the class file's sha256 (`code`), the pins given (the kit's PIN_CW_TIP and PIN_CW_LIVE,
+ * both or neither; the AFTER runs are given the same) and the window, so a baseline made by another class, for other pins or another
+ * window is told apart before anything is switched.
  */
 
-$usage = 'usage: php finance_fingerprint.php --release=<CW release folder> [--code=<FinanceFingerprint.php>] [--from=YYYY-MM-DD --to=YYYY-MM-DD] [--db=<schema>] [--admin]';
-$opts = getopt('', ['release:', 'code:', 'from:', 'to:', 'db:', 'admin', 'help']);
+$usage = 'usage: php finance_fingerprint.php --release=<CW release folder> [--code=<FinanceFingerprint.php>] [--from=YYYY-MM-DD --to=YYYY-MM-DD] '
+    . '[--pin-cw-tip=<40 hex> --pin-cw-live=<40 hex>] [--db=<schema>] [--admin]';
+$opts = getopt('', ['release:', 'code:', 'from:', 'to:', 'pin-cw-tip:', 'pin-cw-live:', 'db:', 'admin', 'help']);
 $opts = is_array($opts) ? $opts : [];
 if (isset($opts['help'])) {
     fwrite(STDOUT, $usage . "\n");
     exit(0);
 }
-foreach (['release', 'code', 'from', 'to', 'db'] as $k) {
+foreach (['release', 'code', 'from', 'to', 'pin-cw-tip', 'pin-cw-live', 'db'] as $k) {
     if (isset($opts[$k]) && !is_string($opts[$k])) {
         fwrite(STDERR, "finance_fingerprint: --{$k} once\n{$usage}\n");
         exit(2);
@@ -49,8 +54,14 @@ if ($window === null) {
     exit(2);
 }
 try {
+    $pins = \CW\Ops\FinanceFingerprint::pins($opts['pin-cw-tip'] ?? null, $opts['pin-cw-live'] ?? null);
+} catch (\InvalidArgumentException $e) {
+    fwrite(STDERR, 'finance_fingerprint: ' . $e->getMessage() . "\n");
+    exit(2);
+}
+try {
     $cli = \CW\Ops\Cli::connect('finance_fingerprint', $opts);
-    $out = \CW\Ops\FinanceFingerprint::print(\CW\Ops\FinanceFingerprint::of($cli->db, $window[0], $window[1]));
+    $out = \CW\Ops\FinanceFingerprint::print(\CW\Ops\FinanceFingerprint::of($cli->db, $window[0], $window[1], $pins));
 } catch (\InvalidArgumentException $e) {
     fwrite(STDERR, 'finance_fingerprint: ' . $e->getMessage() . "\n");
     exit(2);
