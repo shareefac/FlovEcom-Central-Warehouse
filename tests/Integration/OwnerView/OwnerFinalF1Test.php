@@ -168,8 +168,9 @@ final class OwnerFinalF1Test extends OwnerViewTestCase
         self::assertMatchesRegularExpression('/^-?\d+\.\d$/', $vg['margin_pct'], 'the margin a number');
         self::assertMatchesRegularExpression('/^-\d+\.\d\d$/', $vg['real_profit'], 'a loss as a number, no apostrophe');
         self::assertArrayHasKey('real_profit_note', $vg);
-        $days = self::csvRows($web->get('/ui/profit/dashboard.csv', $q + ['table' => 'days']));
-        self::assertMatchesRegularExpression('/^-?\d+\.\d$/', $days[0]['margin_pct']);
+        $days = array_column(self::csvRows($web->get('/ui/profit/dashboard.csv', $q + ['table' => 'days'])), null, 'from');
+        self::assertMatchesRegularExpression('/^-?\d+\.\d$/', $days['2026-11-03']['margin_pct'] ?? '', 'a day with sales: its margin a number');
+        self::assertSame('', $days['2026-11-01']['margin_pct'] ?? 'missing', 'a day without sales: no margin (an empty cell, never "-")');
     }
 
     /** Codex 28: the card fees' waterfall step says "estimated" only when the payment card says so (no fees here: not estimated). */

@@ -196,6 +196,8 @@ final class OwnerDayFactsTest extends StockTestCase
         $row = self::$db->one("SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = 'L9'", [$ch]);
         self::assertSame(1, OwnerDayFacts::ofOrder($row, [])['days']['2026-11-01']['at_loss'], 'the snapshot\'s delta: ours lost £5');
         self::assertSame(1, OwnerDayFacts::compute(self::$db, $ch, '2026-11-01')['day']['at_loss'], 'the rebuild: the same');
+        // (a row with no lines of its own: taken away again, so the invariants after the test read the orders as they are)
+        self::$db->exec("DELETE FROM sale_order WHERE channel_id = ? AND order_ref = 'L9'", [$ch]);
     }
 
     /**
