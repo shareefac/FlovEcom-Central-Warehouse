@@ -85,6 +85,8 @@ final class Words
         'QUEUE_NOTICE', 'QUEUE_ERROR', 'INBOX', 'ALERT',
         // 0050: landing pages (docs/decisions.md LP1-LP12)
         'LANDING', 'WEBSITE_BUG', 'LANDING_RESOLUTION',
+        // CW-1145 (HY5): Store listings > Shop items not linked
+        'SHOP_ITEMS', 'SHOP_ITEM_WHY',
         // 0058: a store's choice at Add product that waits for a person (docs/decisions.md SC9)
         'NEW_PRODUCTS', 'NEW_PRODUCT_WHY', 'NEW_PRODUCT_DONE',
         'ROLES_EDIT', 'ROLES_ERROR', 'REPORTS', // Pack E
@@ -267,6 +269,7 @@ final class Words
         'pending' => 'Second approval',
         'samples' => 'Spot check',
         'duplicates' => 'Duplicates',
+        'shop_items' => 'Shop items not linked', // CW-1145 (HY5)
         'barcodes' => 'Barcodes',
         // Stock
         'stock' => 'Stock on hand',
@@ -463,6 +466,7 @@ final class Words
         'by_product' => 'Every warehouse item, and the variant it is matched to on each store.',
         'new_variants' => 'The variants each store added lately, and creating them as new items.',
         'duplicates' => 'Vape and Go pages that may be the same product.',
+        'shop_items' => 'Hayati Vapes items on paid orders that the warehouse system could not link, so no stock is held for them.',
         'barcodes' => 'Barcodes the computer could not place.',
         'stock' => 'What is in each warehouse now.',
         'movements' => 'Every change to the stock, newest first.',
@@ -14032,6 +14036,35 @@ final class Words
         'note_legend' => 'Add a note',
         'add_note' => 'Add the note',
         'none_open_text' => 'An order arrives here when a store sells a protected item the warehouse does not have.',
+    ];
+
+    /** CW-1145 (HY5): Store listings > Shop items not linked (CW\Ui\Controller\ShopItemsController). */
+    public const SHOP_ITEMS = [
+        'show_open' => 'Open',
+        'show_closed' => 'Closed',
+        'none_open' => 'Nothing to look at.',
+        'none_closed' => 'None closed yet.',
+        'none_text' => 'An item arrives here when a paid Hayati Vapes order names a warehouse item number that cannot be used: no stock is held for it.',
+        'code' => 'Item number',
+        'shop' => 'Shop',
+        'order' => 'Order',
+        'units' => 'Units',
+        'why' => 'Why',
+        'since' => 'Since',
+        'reason' => 'Why it is closed',
+        'close' => 'Close',
+        'who_closes' => 'a matching lead or a manager',
+        'notice_closed' => 'Closed. It will not open again by itself; a new problem shows as a new row.',
+        // closed: when, by whom, the note
+        'closed_linked' => 'Closed %1$s: the item linked (%3$s)',
+        'closed_cancelled' => 'Closed %1$s: the order was cancelled (%3$s)',
+        'closed_person' => 'Closed %1$s by %2$s: %3$s',
+    ];
+
+    /** CW-1145 (HY4): why a shop item could not be linked (orders_only_exception.reason). */
+    public const SHOP_ITEM_WHY = [
+        'unknown_item' => 'not a warehouse item number',
+        'own_item' => 'another shop\'s own item',
     ];
 
     /** How an oversold order happened (oversell_event.kind; Reservations, Stock::flagShortfalls). */

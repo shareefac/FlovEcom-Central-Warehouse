@@ -564,6 +564,11 @@ final class Kernel
         $r->add('GET', '/ui/review/duplicates/{id}', 'linking.view', $duplicates->show(...));
         $r->add('POST', '/ui/review/duplicates/{id}/decide', Route::LEAD, $duplicates->decide(...));
         $r->add('POST', '/ui/review/duplicates/{id}/split', Route::LEAD, $duplicates->split(...));
+        // CW-1145 (HY5): the shop items an orders_only shop's paid orders named that CW could not link; everyone with linking.view looks, a
+        // matching lead or a manager closes one with a reason (checked again by CW\Queues\OrdersOnlyExceptions).
+        $shopItems = new \CW\Ui\Controller\ShopItemsController();
+        $r->add('GET', \CW\Ui\Controller\ShopItemsController::PATH, 'linking.view', $shopItems->index(...));
+        $r->add('POST', \CW\Ui\Controller\ShopItemsController::PATH . '/{id}/close', 'linking.view', $shopItems->close(...));
         // The Key spot-check (M28): read-only; the owner decides each member on the listing page above.
         $samples = new SamplesController();
         $r->add('GET', '/ui/review/samples', 'linking.view', $samples->index(...));

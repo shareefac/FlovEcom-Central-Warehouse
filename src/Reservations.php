@@ -380,8 +380,8 @@ final class Reservations
      * in unit id order. No unit linked: nothing is written but the exceptions (no reservation): result `not_linked`, status `none`.
      *
      * Lock order (as a link decision, M4): the idempotency claim -> the reservation row -> the channel's listing rows of these codes (X,
-     * DecisionService) -> the items (FOR SHARE, the codes and their merge chains) -> the exception rows -> balances -> items (FOR SHARE,
-     * lockSkus) -> item value clocks -> feed clock.
+     * DecisionService) -> the items (FOR SHARE, the codes and their merge chains) -> balances -> items (FOR SHARE, lockSkus) -> the
+     * exception rows (as a cancel takes them, after its balances) -> item value clocks -> feed clock.
      *
      * @param array{id: int, code: string, mode: string, ttl: int, warehouse_id: int, kind: string} $ch
      * @param list<array{variant_id: string, qty: int, unit_ids: list<string>}> $lines
@@ -421,8 +421,8 @@ final class Reservations
                     }
                 }
                 ksort($units, SORT_STRING);
-                $this->recordOrdersOnlyExceptions($ch['id'], $orderRef, $refused, $links, $now);
                 if ($linked === []) {
+                    $this->recordOrdersOnlyExceptions($ch['id'], $orderRef, $refused, $links, $now);
                     return OpResult::of(200, ['order_ref' => $orderRef, 'result' => 'not_linked', 'status' => $res['status'] ?? 'none',
                         'origin' => $origin, 'oversell' => [], 'units' => array_values($units)]);
                 }
@@ -432,7 +432,10 @@ final class Reservations
                 }
                 $this->stock->lock($plan['pairs']);
                 $skus = $this->lockSkus(array_column($plan['pairs'], 1));
-                $r = $this->applyCommit($caller, $ch, $orderRef, $res, $linked, $origin, $plan, $skus, $idemKey);
+                $r = $this->applyCommit($caller, $ch, $orderRef, $res, $linked, $origin, $plan, $skus, $idemKey, false);
+                // the exception rows after the balances, as a cancel writes them (unitOperation): one lock order; then the clocks and the feed
+                $this->recordOrdersOnlyExceptions($ch['id'], $orderRef, $refused, $links, $now);
+                $this->stock->flush();
                 return OpResult::of($r->status, $r->body + ['units' => array_values($units)]);
             },
         );
@@ -451,8 +454,9 @@ final class Reservations
     }
 
     /**
-     * HY5: opens or refreshes a staff exception per code this commit could not record (units, reason, last seen), and closes every open
-     * exception of the codes it linked (the item links now: the connector's later commit recorded it). In the commit's transaction.
+     * HY5: opens a staff exception per code this commit could not record (or refreshes the OPEN one of the same ref and code: units, reason,
+     * last seen; a closed exception never reopens, a new problem opens a new row: the unique key holds open rows only), and closes every open
+     * exception of the codes it linked (`linked`: the item links now, the connector's later commit recorded it). In the commit's transaction.
      *
      * @param array<string, array{reason: string, units: int}> $refused code => why, units
      * @param array<string, array{code: string, sku_id: ?int}> $links
@@ -463,7 +467,7 @@ final class Reservations
         foreach ($refused as $code => $r) {
             $this->db->exec(
                 'INSERT INTO orders_only_exception (channel_id, order_ref, item_code, reason, units, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?) AS n '
-                . "ON DUPLICATE KEY UPDATE reason = n.reason, units = n.units, last_seen_at = n.last_seen_at, status = 'open', closed_at = NULL, closed_note = NULL",
+                . 'ON DUPLICATE KEY UPDATE reason = n.reason, units = n.units, last_seen_at = n.last_seen_at',
                 [$channelId, $orderRef, mb_substr((string) $code, 0, 64), $r['reason'], $r['units'], $now, $now],
             );
         }
@@ -474,9 +478,31 @@ final class Reservations
             }
         }
         foreach (array_keys($done) as $code) {
-            $this->db->exec("UPDATE orders_only_exception SET status = 'closed', closed_at = ?, closed_note = ? WHERE channel_id = ? AND item_code = ? AND status = 'open'",
-                [$now, mb_substr('linked by ' . $orderRef, 0, 191), $channelId, (string) $code]);
+            $this->db->exec("UPDATE orders_only_exception SET status = 'closed', closed_at = ?, closed_how = 'linked', closed_note = ? "
+                . "WHERE channel_id = ? AND item_code = ? AND status = 'open'", [$now, mb_substr('linked by ' . $orderRef, 0, 191), $channelId, (string) $code]);
         }
+    }
+
+    /**
+     * HY5: after a cancel (or an undo) on an orders_only shop, when NO unit of the ref's ORDER is held, allocated, shipped or returned any
+     * more (every one cancelled), the order's open exceptions close by themselves (`cancelled`): their units no longer need a link. The order
+     * of a ref is the ref up to its last dot (W<woo id>.<seq> -> W<woo id>, PLAN 6.4); a ref without a dot is its own order. An order whose
+     * only lines were codes CW could not link sends no cancel (CW holds nothing of it): its exceptions close when the code links or by hand.
+     * In the operation's transaction, after its balances and before the feed (one lock order with the commit).
+     */
+    private function closeCancelledOrderExceptions(int $channelId, string $orderRef, string $idemKey): void
+    {
+        $dot = strrpos($orderRef, '.');
+        $order = $dot === false ? $orderRef : substr($orderRef, 0, $dot);
+        $like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $order) . '.%';
+        $live = (int) $this->db->value("SELECT COUNT(*) FROM reservation_unit u JOIN reservation r ON r.id = u.reservation_id WHERE r.channel_id = ? "
+            . "AND (r.order_ref = ? OR r.order_ref LIKE ?) AND u.state IN ('held', 'allocated', 'shipped', 'returned')", [$channelId, $order, $like]);
+        if ($live > 0) {
+            return;
+        }
+        $this->db->exec("UPDATE orders_only_exception SET status = 'closed', closed_at = ?, closed_how = 'cancelled', closed_note = ? "
+            . "WHERE channel_id = ? AND status = 'open' AND (order_ref = ? OR order_ref LIKE ?)",
+            [Clock::db($this->now()), mb_substr("order cancelled ({$orderRef})", 0, 191), $channelId, $order, $like]);
     }
 
     /**
@@ -1622,6 +1648,9 @@ final class Reservations
                 }
                 $units = $this->unitsOf($res['id'], $wanted);
                 $out = $fn($orderRef, $units, $wanted, $idemKey, ['channel' => $ch, 'reservation' => $res]);
+                if ($ch['kind'] === ChannelKind::ORDERS_ONLY && in_array($op, ['cancel', 'unship'], true)) {
+                    $this->closeCancelledOrderExceptions($ch['id'], $orderRef, $idemKey); // HY5: every unit of the order cancelled
+                }
                 $more = [];
                 if (!array_is_list($out)) {
                     $more = $out;

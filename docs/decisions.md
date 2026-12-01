@@ -23231,10 +23231,16 @@ the channel's listing rows of these codes (X) -> the items (S) -> exception rows
 feed row for the link (no website reads this channel's listings; the commit's own flush writes the item's stock change). A person's decision
 on such a listing (link, unlink, ignore, landing, a suggestion ...) is refused 409 `orders_only_listing`; a merge or split moves it with the
 item's other listings.
-**HY5. The staff exception.** Each code a commit could not link opens or refreshes an `orders_only_exception` row (channel, order ref, code,
-reason, units, first / last seen; 0089). A later commit that links the code on that channel closes every open exception of the code
-("linked by <ref>"). The health check lists the open ones per channel, with the units, the oldest's age and the codes (`ChannelHealth`
-problem `hayati_item`, any mode), so the alerts carry them to a person (`AlertDispatch`: "item numbers on paid orders are not linked").
+**HY5. The staff exception.** Each code a commit could not link opens an `orders_only_exception` row (channel, order ref, code, reason,
+units, first / last seen; 0089), at most ONE OPEN row per (channel, code, ref) (a generated `open_order_ref` under the unique key). It closes
+by itself when its units no longer need it: the code links on a later commit of that channel (`linked`, "linked by <ref>"), or every unit
+of its ORDER (the ref up to its last dot: W<woo id>) is cancelled after a cancel or an undo (`cancelled`, "order cancelled (<ref>)"); and by
+hand on Store listings > More > Shop items not linked (linking.view looks) with a typed reason of 10 to 191 characters, by a holder of
+mapping_lead or manager only (re-read in the transaction; a mixed limited set holds nothing), audited `orders_only_exception.close`
+(`person`, who). A closed exception NEVER reopens by itself: the same problem again opens a new row (the lead, 1 Dec 2026). An order whose
+only lines were codes CW could not link holds nothing in CW and sends no cancel: its exceptions close when the code links or by hand. The
+exception rows are written after the balances in both the commit and the cancel (one lock order). The health check lists the open ones per
+channel with the units, the oldest's age and the codes (`ChannelHealth` problem `hayati_item`, any mode; `AlertDispatch`).
 **HY6. The read route** GET /v1/reservations/{ref}/units (orders_only only, any mode, read only, no locks): per unit its state, sku_code,
 units_per_item, dispatched_at, its ship / unship rows (`ledger`: type, key, at, pre_count, undo, note) and the item's counts at its warehouse
 since the unit's first dispatch (`counts`: [{counted_at}], at most 100 per item). 404 `unknown_order` for a ref CW does not have.
@@ -23289,7 +23295,10 @@ until packed or cancelled). No separate 7-day list.
 **HY15. What CW never does for the kind:** hold at checkout, take a return, write a website, take money, take part in profit, import ERP or
 snapshot data, give it a selling mode. Its channel is never set `off` as a stop (CW would refuse unship and cancel; PLAN 6.10).
 **HY16. Count reviews, not guesses.** Every case where CW cannot tell which side of a count a parcel lies opens a review and changes nothing
-(HY10); "after the count, only the hold returns" is the only automatic follow-up, and only after a count booked since CW asked.
+(HY10); "after the count, only the hold returns" is the only automatic follow-up, and only after a count booked since CW asked. An undo
+racing a count needs no concurrent test (the lead, 1 Dec 2026: "sequential is accepted"): the unship takes the item's balance row FOR UPDATE
+before it reads the count history, and a count posts under the same lock (Movements::count via Stock::lock), so one of them waits for the
+other; whichever runs second sees the first (the sequential test covers both orders' outcomes).
 **HY17. Idempotency as every unit operation:** every answer above is stored under the Idempotency-Key (a retry replays); the connector sends a
 new key for a new try (PLAN 6.4). Not stored: 401/403/404 route answers, 409 channel_off / not_committed, 400 refusals.
 **HY18. The reorder list does not see Hayati sales** (`own_stores`, src/Reorder/SalesFold.php): unchanged here (PLAN 15, tracker P2).
