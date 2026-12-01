@@ -427,12 +427,12 @@ final class SectionsTest extends TestCase
             'Simple matching is a tab (RD-S1); CW-1145 (HY5) Shop items not linked last');
         $simple = Sections::frame(['mapping_lead'], ['linking_pending' => 3, 'linking_duplicates' => 2], '/ui/match');
         self::assertSame($more($lead), $more($simple), 'Simple matching, another list of By item\'s page: the same More (RD-S1 `lists`)');
-        self::assertSame(6, $simple['pagebar']['moreCount']);
+        self::assertSame(5, $simple['pagebar']['moreCount']);
         self::assertSame([], Sections::frame(['mapping_lead'], ['linking_pending' => 3], '/ui/match/options')['pagebar']['more'], 'its fragment is no list');
-        self::assertSame(['/ui/review/store', '/ui/review/samples', '/ui/review', '/ui/review/new-variants', '/ui/review/duplicates'],
+        self::assertSame(['/ui/review/store', '/ui/review/samples', '/ui/review', '/ui/review/new-variants', '/ui/review/duplicates', '/ui/review/shop-items'],
             array_column($lead['pagebar']['more'], 'href'));
         self::assertSame(Words::MENU_HELP['new_variants'], $lead['pagebar']['more'][3]['help']);
-        self::assertSame(['Store products', 'Spot check', 'New variants', 'Duplicates (2)'],
+        self::assertSame(['Store products', 'Spot check', 'New variants', 'Duplicates (2)', 'Shop items not linked'],
             $more(Sections::frame(['mapping_lead'], ['linking_pending' => 3, 'linking_duplicates' => 2], '/ui/review', ['queue' => 'pending'])), 'never the page shown');
         self::assertSame([], Sections::frame(['mapping_lead'], [], '/ui/review/listing/12')['pagebar']['more'], 'a record: its own actions only');
         self::assertSame([], Sections::frame(['buyer'], [], '/ui/stock/in')['pagebar']['more'], 'no other section has specialist pages');
