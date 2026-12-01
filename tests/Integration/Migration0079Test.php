@@ -105,7 +105,9 @@ final class Migration0079Test extends IntegrationTestCase
         $want = [...$perms, ['permission' => 'expenses.edit', 'roles' => 'expenses', 'updated_actor' => 'system:migrate'],
             ['permission' => 'expenses.view', 'roles' => 'finance,expenses', 'updated_actor' => 'system:migrate']];
         self::assertSame($want, $db->all("SELECT permission, roles, updated_actor FROM role_permission ORDER BY permission LIKE 'expenses.%', permission"));
-        self::assertSame(Permissions::MAP['expenses.view'], explode(',', (string) $db->value("SELECT roles FROM role_permission WHERE permission = 'expenses.view'")));
+        // CW-1198 (0088, PLAN 7: the job capped on the grant AND on the read): owner_view is added to this permission on the read by design,
+        // never to the stored row; the row is the map without the limited job
+        self::assertSame(array_values(array_diff(Permissions::MAP['expenses.view'], Permissions::LIMITED)), explode(',', (string) $db->value("SELECT roles FROM role_permission WHERE permission = 'expenses.view'")));
         self::assertSame(Permissions::MAP['expenses.edit'], explode(',', (string) $db->value("SELECT roles FROM role_permission WHERE permission = 'expenses.edit'")));
         self::assertSame(2, (int) $db->value("SELECT COUNT(*) FROM config_change WHERE subject_type = 'permission' AND subject_key LIKE 'expenses.%' AND version = 1 "
             . "AND action = 'baseline'"));

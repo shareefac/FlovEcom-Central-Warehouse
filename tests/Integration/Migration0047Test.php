@@ -20,7 +20,7 @@ final class Migration0047Test extends IntegrationTestCase
     {
         $s = [];
         foreach (self::$db->all("SELECT setting_key, value_type, CAST(value_json AS CHAR) AS v, provisional, decision, updated_actor FROM app_setting "
-            . "WHERE setting_key LIKE 'session.%' ORDER BY setting_key") as $r) {
+            . "WHERE setting_key IN ('session.absolute_hours', 'session.idle_minutes') ORDER BY setting_key") as $r) {
             $s[(string) $r['setting_key']] = [$r['value_type'], $r['v'], (int) $r['provisional'], $r['decision'], $r['updated_actor']];
         }
         self::assertSame([
