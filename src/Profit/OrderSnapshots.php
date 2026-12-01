@@ -748,7 +748,7 @@ final class OrderSnapshots
         // follow-ups) and on the paid day of the first order of its chain (its re-send figures): those days' guards too, in the same day order,
         // so a rebuild of one of them never misses this write
         $factDays = OwnerDayFacts::labelDays([...$db->all('SELECT label_at FROM sale_parcel WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]),
-            ...array_map(static fn (array $p): array => ['label_at' => $p['label_at'] ?? null], $body['parcels'])]);
+            ...array_map(static fn (array $p): array => ['label_at' => $p['label_at'] ?? null], $body['parcels'] ?? [])]);
         foreach ([$cur['parent_ref'] ?? null, $body['parent_ref']] as $p) {
             if ($p !== null) {
                 $rootDay = $db->value('SELECT day FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, self::rootOf($db, $channelId, (string) $p)]);

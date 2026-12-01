@@ -71,8 +71,13 @@ final class Migration0088Test extends IntegrationTestCase
         self::assertSame("enum('" . implode("','", Permissions::ROLES) . "')", $after['enum'], 'the 19 jobs, owner_view last');
         self::assertSame($roleNumber, (int) $db->value('SELECT role + 0 FROM staff_role WHERE staff_user_id = ?', [$staff]), 'a stored grant keeps its number');
         self::assertSame(['staff_session.code_at:datetime(6):YES', 'staff_session.for_limited:tinyint(1):NO', 'staff_user.default_channel_id:smallint unsigned:YES'],
-            array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => !str_starts_with($c, 'staff_role.role:'))),
+            array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => !str_starts_with($c, 'staff_role.role:')
+                && !str_starts_with($c, 'owner_day_'))),
             'three new columns (and the ENUM\'s type changed)');
+        // the Dashboard's daily facts (OV17): two new tables, empty
+        self::assertSame(['owner_day_fact', 'owner_day_way'], array_map('strval', $db->column("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() "
+            . "AND table_name LIKE 'owner\\_day\\_%' ORDER BY 1")));
+        self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM owner_day_fact') + (int) $db->value('SELECT COUNT(*) FROM owner_day_way'));
         self::assertSame(0, (int) $db->value('SELECT for_limited FROM staff_session WHERE staff_user_id = ?', [$staff]), 'an existing session was not issued for a limited job');
         self::assertContains('staff_user.fk_staff_user_default_channel', $after['fks']);
         self::assertNull($db->value('SELECT code_at FROM staff_session WHERE staff_user_id = ?', [$staff]), 'an existing session has no proof of a code');
