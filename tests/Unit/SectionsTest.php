@@ -423,10 +423,11 @@ final class SectionsTest extends TestCase
         // Store listings: its specialist pages under the header's More of its lists (never in the sidebar), with their counts and lines.
         $more = static fn (array $f): array => array_map(static fn (array $t): string => $t['label'] . ($t['count'] > 0 ? " ({$t['count']})" : ''), $f['pagebar']['more']);
         $lead = Sections::frame(['mapping_lead'], ['linking_pending' => 3, 'linking_duplicates' => 2], '/ui/review/products');
-        self::assertSame(['Store products', 'Spot check', 'Second approval (3)', 'New variants', 'Duplicates (2)'], $more($lead), 'Simple matching is a tab (RD-S1)');
+        self::assertSame(['Store products', 'Spot check', 'Second approval (3)', 'New variants', 'Duplicates (2)', 'Shop items not linked'], $more($lead),
+            'Simple matching is a tab (RD-S1); CW-1145 (HY5) Shop items not linked last');
         $simple = Sections::frame(['mapping_lead'], ['linking_pending' => 3, 'linking_duplicates' => 2], '/ui/match');
         self::assertSame($more($lead), $more($simple), 'Simple matching, another list of By item\'s page: the same More (RD-S1 `lists`)');
-        self::assertSame(5, $simple['pagebar']['moreCount']);
+        self::assertSame(6, $simple['pagebar']['moreCount']);
         self::assertSame([], Sections::frame(['mapping_lead'], ['linking_pending' => 3], '/ui/match/options')['pagebar']['more'], 'its fragment is no list');
         self::assertSame(['/ui/review/store', '/ui/review/samples', '/ui/review', '/ui/review/new-variants', '/ui/review/duplicates'],
             array_column($lead['pagebar']['more'], 'href'));

@@ -127,9 +127,9 @@ final class OrdersOnlyExceptionsTest extends ApiKernelTestCase
     {
         [, $key] = $this->hayati();
         self::data($this->commitHy($key, 'W620.1', [self::line('CW-999999', 'W620.1.1'), self::line('CW-999998', 'W620.2.1')]));
-        $ids = array_map('intval', self::$db->column('SELECT id FROM orders_only_exception ORDER BY id'));
+        $ids = array_map('intval', self::$db->column('SELECT id FROM orders_only_exception ORDER BY item_code DESC'));
         self::assertCount(2, $ids, 'an exception per code CW could not link');
-        [$first, $second] = $ids;
+        [$first, $second] = $ids; // CW-999999, CW-999998
         foreach (['mapper', 'warehouse', 'admin', 'purchasing_manager'] as $role) {
             self::assertSame('not_allowed', self::closeBy(self::person($role), $first, 'checked in Click and Drop, a wrong number'), $role);
         }

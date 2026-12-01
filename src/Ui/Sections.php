@@ -213,7 +213,7 @@ final class Sections
             'duplicates' => ['more' => true, 'pages' => [['perm' => 'linking.view', 'path' => '/ui/review/duplicates', 'match' => ['/ui/review/duplicates*'],
                 'badge' => 'linking_duplicates']]],
             // CW-1145 (HY5): item codes Hayati Vapes' paid orders named that CW could not link (a matching lead or a manager closes one)
-            'shop_items' => ['more' => true, 'pages' => [['perm' => 'linking.view', 'path' => '/ui/review/shop-items', 'match' => ['/ui/review/shop-items*']]]],
+            'shop_items' => ['more' => true, 'pages' => [['perm' => 'linking.view', 'path' => '/ui/review/shop-items', 'match' => ['/ui/review/shop-items*', '/ui/shop-items/*']]]],
         ]],
         // ---- Pack E (docs/decisions.md PE1): the reports, read only, each with its CSV; the valuation is money (values.view).
         'reports' => ['gap' => true, 'tabs' => [

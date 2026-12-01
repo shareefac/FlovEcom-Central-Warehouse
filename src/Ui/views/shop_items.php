@@ -36,7 +36,7 @@
       <td data-label="<?= $word('SHOP_ITEMS', 'why') ?>"><?= $e($r['why']) ?></td>
       <td data-label="<?= $word('SHOP_ITEMS', 'since') ?>"><?= $e($r['since']) ?><?php if ($r['closed'] !== null): ?><br><span class="hint"><?= $e($r['closed']) ?></span><?php endif; ?>
 <?php if ($canClose && $r['status'] === 'open'): ?>
-        <form class="record shop-item-close" method="post" action="<?= $u($action . '/' . $r['id'] . '/close') ?>">
+        <form class="record shop-item-close" method="post" action="<?= $u($closeAction . '/' . $r['id'] . '/close') ?>">
           <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
           <label><?= $word('SHOP_ITEMS', 'reason') ?> <input type="text" name="reason" minlength="<?= $e($reasonMin) ?>" maxlength="<?= $e($reasonMax) ?>" required></label>
           <button class="btn" type="submit"><?= $word('SHOP_ITEMS', 'close') ?></button>

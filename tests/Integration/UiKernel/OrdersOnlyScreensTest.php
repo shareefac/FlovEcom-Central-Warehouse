@@ -20,6 +20,7 @@ use CW\Ui\Words;
 final class OrdersOnlyScreensTest extends KernelUiTestCase
 {
     private const ITEMS = '/ui/review/shop-items';
+    private const CLOSE = '/ui/shop-items';
 
     private function hayati(): Caller
     {
@@ -97,8 +98,8 @@ final class OrdersOnlyScreensTest extends KernelUiTestCase
         }
         self::assertSame('2', self::squash((string) (new \DOMXPath($look->dom()))->evaluate('string(//table[contains(@class, "shop-items")]/tbody/tr[th="CW-999998"]/td[contains(@class, "num")])')),
             'its units');
-        self::assertSame([], $look->form(self::ITEMS . '/' . $ids[0] . '/close'), 'no Close form for a matcher');
-        $refused = $mapper->post(self::ITEMS . '/' . $ids[0] . '/close', ['csrf' => $this->token($mapper), 'reason' => 'I think it is fine to close']);
+        self::assertSame([], $look->form(self::CLOSE . '/' . $ids[0] . '/close'), 'no Close form for a matcher');
+        $refused = $mapper->post(self::CLOSE . '/' . $ids[0] . '/close', ['csrf' => $this->token($mapper), 'reason' => 'I think it is fine to close']);
         self::assertSame(403, $refused->status, $refused->describe());
         self::assertSame('open', self::$db->value('SELECT status FROM orders_only_exception WHERE id = ?', [$ids[0]]));
 
@@ -106,12 +107,12 @@ final class OrdersOnlyScreensTest extends KernelUiTestCase
         $leadUser = $this->uiUser('mapping_lead');
         $lead = $this->signIn($leadUser);
         $page = $this->page($lead, self::ITEMS);
-        $form = $page->form(self::ITEMS . '/' . $ids[0] . '/close');
+        $form = $page->form(self::CLOSE . '/' . $ids[0] . '/close');
         self::assertNotSame([], $form, 'a Close form for a matching lead');
-        $short = $lead->post(self::ITEMS . '/' . $ids[0] . '/close', ['csrf' => $form['csrf'], 'reason' => 'short']);
+        $short = $lead->post(self::CLOSE . '/' . $ids[0] . '/close', ['csrf' => $form['csrf'], 'reason' => 'short']);
         self::assertSame(400, $short->status);
         self::assertSame('bad_reason', (string) (new \DOMXPath($short->dom()))->evaluate('string(//p[@role="alert"]/@data-code)'));
-        $done = $lead->post(self::ITEMS . '/' . $ids[0] . '/close', ['csrf' => $form['csrf'], 'reason' => 'the shop fixed the number on the order']);
+        $done = $lead->post(self::CLOSE . '/' . $ids[0] . '/close', ['csrf' => $form['csrf'], 'reason' => 'the shop fixed the number on the order']);
         self::assertSame(303, $done->status, $done->describe());
         self::assertSame(self::ITEMS . '?notice=closed', $done->location());
         self::assertSame('', self::row($this->page($lead, self::ITEMS), 'shop-items', 'CW-999999'), 'no longer open');
@@ -122,6 +123,6 @@ final class OrdersOnlyScreensTest extends KernelUiTestCase
 
         // a manager may close too (the form is there)
         $boss = $this->signIn($this->uiUser('manager'));
-        self::assertNotSame([], $this->page($boss, self::ITEMS)->form(self::ITEMS . '/' . $ids[1] . '/close'));
+        self::assertNotSame([], $this->page($boss, self::ITEMS)->form(self::CLOSE . '/' . $ids[1] . '/close'));
     }
 }

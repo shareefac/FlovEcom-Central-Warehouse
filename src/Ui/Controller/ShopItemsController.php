@@ -22,6 +22,8 @@ use CW\Ui\Words;
 final class ShopItemsController
 {
     public const PATH = '/ui/review/shop-items';
+    /** The Close form's address (outside /ui/review/, whose POSTs are matching decisions for a deciding role: a manager closes too). */
+    public const CLOSE = '/ui/shop-items';
 
     public function index(Context $ctx, int $status = 200, ?CwException $error = null): HtmlResponse
     {
@@ -37,14 +39,14 @@ final class ShopItemsController
             ];
         }
         $notice = $ctx->req->param('notice') === 'closed' ? Words::SHOP_ITEMS['notice_closed'] : null;
-        return $ctx->page('shop_items', ['rows' => $rows, 'show' => $show, 'canClose' => $may, 'action' => self::PATH,
+        return $ctx->page('shop_items', ['rows' => $rows, 'show' => $show, 'canClose' => $may, 'action' => self::PATH, 'closeAction' => self::CLOSE,
             'error' => $error === null ? null : Words::error($error->errorCode, $error->getMessage()), 'errorCode' => $error?->errorCode,
             'reasonMin' => OrdersOnlyExceptions::REASON_MIN, 'reasonMax' => OrdersOnlyExceptions::REASON_MAX,
             'lookOnly' => $may ? null : Words::SHOP_ITEMS['who_closes'], 'now' => Clock::db(Clock::now())], $status,
             ['title' => Words::title('shop_items'), 'active' => 'shop_items', 'notice' => $notice]);
     }
 
-    /** POST /ui/review/shop-items/{id}/close: `reason` (10 characters or more). */
+    /** POST /ui/shop-items/{id}/close: `reason` (10 characters or more). */
     public function close(Context $ctx): HtmlResponse
     {
         try {

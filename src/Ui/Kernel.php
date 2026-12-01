@@ -568,7 +568,8 @@ final class Kernel
         // matching lead or a manager closes one with a reason (checked again by CW\Queues\OrdersOnlyExceptions).
         $shopItems = new \CW\Ui\Controller\ShopItemsController();
         $r->add('GET', \CW\Ui\Controller\ShopItemsController::PATH, 'linking.view', $shopItems->index(...));
-        $r->add('POST', \CW\Ui\Controller\ShopItemsController::PATH . '/{id}/close', 'linking.view', $shopItems->close(...));
+        // (the Close is not a matching decision, so it is not under /ui/review/: those need a deciding role, and a manager closes too)
+        $r->add('POST', \CW\Ui\Controller\ShopItemsController::CLOSE . '/{id}/close', 'linking.view', $shopItems->close(...));
         // The Key spot-check (M28): read-only; the owner decides each member on the listing page above.
         $samples = new SamplesController();
         $r->add('GET', '/ui/review/samples', 'linking.view', $samples->index(...));
