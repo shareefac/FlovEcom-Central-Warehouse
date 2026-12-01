@@ -23313,7 +23313,8 @@ other; whichever runs second sees the first (the sequential test covers both ord
 new key for a new try (PLAN 6.4). Not stored: 401/403/404 route answers, 409 channel_off / not_committed, 400 refusals.
 **HY18. The reorder list does not see Hayati sales** (`own_stores`, src/Reorder/SalesFold.php): unchanged here (PLAN 15, tracker P2).
 **HY19. Migration 0089 is structure only** (no channel, no setting, no row written; INSTANT column; CREATE TABLE IF NOT EXISTS; runs again from
-any stop). It goes on top of CW-1198's 0088 (`salman-dash`), which goes live first.
+any stop). It goes on top of CW-1198's 0088 (`salman-dash`), live since 1 Dec 2026; `hayati-stock` is rebased on GitHub main 04953cc7 (CW-1198
+plus its Dashboard look fix, the live release that day).
 **HY20. Contract with the connector 0.4.19:** the routes, request fields and per-unit answers above; unit ids `W<woo id>.<line id>.<n>` and refs
 `W<woo id>.<seq>` (PLAN 6.4; the check tool reads them); the ship `note` = the manifest parcel's `note`.
 **HY21. A dispatch older than 90 days is refused, also for an orders_only shop** (the lead, 1 Dec 2026: keep CW's rule): ship's
@@ -23327,8 +23328,8 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
 - Why not the plain live release: once 0089 is applied, every bin/ job of a release without 0089 refuses the schema ("has migrations this
   code does not have", Ops\Cli::requireCurrentSchema) and the cron stops. 0089 is additive (a column with a default, a new table): the old
   code ignores both, so the old code + the 0089 FILE is a release that runs on the new schema.
-- BUILT: a commit on its own branch (e.g. `hykit-rollback`, never pushed) = the commit LIVE at go-live (PIN_B: CW-1198's tip as deployed,
-  REVISION of /opt/cw-prod) + `migrations/0089_orders_only_channel.sql` copied from the reviewed tip, nothing else
+- BUILT: a commit on its own branch (e.g. `hykit-rollback`, never pushed) = the commit LIVE at go-live (PIN_B: the live release folder's
+  REVISION, /opt/cw-prod; on 1 Dec 2026 GitHub main 04953cc7) + `migrations/0089_orders_only_channel.sql` copied from the reviewed tip, nothing else
   (`git worktree add --detach <tmp> PIN_B`, copy the file, commit).
 - VERIFIED (`--verify`, every gate able to fail): its parent is PIN_B; `git diff --name-status PIN_B PIN_RB` is exactly `A migrations/0089_...`;
   that file's bytes = the tip's (cmp). Its release folder on the box: `git archive PIN_RB` + the base's vendor/, REVISION written LAST; checked
@@ -23345,4 +23346,4 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
   neither the column nor the table, lists its reservations on Dispatch like a site's, and books nothing for it while it is `off` (the off gate);
   a later go-live starts from the rollback release (the kit's `check` recognises it: the live REVISION is PIN_RB, 0089 recorded).
 - THE BASELINE: the finance fingerprint BEFORE S1 runs on the live release with tools/finance_fingerprint.php (HY11; copied to /tmp, --release
-  = the live folder): the same function and bytes as the new release's hayati_check.php --finance.
+  = the live release folder, today 04953cc7): the same function and bytes as the new release's hayati_check.php --finance.

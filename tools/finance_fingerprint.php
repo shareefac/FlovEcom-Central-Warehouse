@@ -9,7 +9,8 @@ declare(strict_types=1);
  *
  *   php finance_fingerprint.php --release=<a CW release folder> [--from=YYYY-MM-DD --to=YYYY-MM-DD] [--db=<schema>] [--admin]
  *
- * The kit copies this ONE file anywhere (e.g. /tmp) and runs it with --release = the LIVE release folder: the classes come from THAT
+ * The kit copies this ONE file anywhere (e.g. /tmp) and runs it with --release = the live release folder (/opt/cw-prod's target; on 1 Dec 2026
+ * that is GitHub main 04953cc7: CW-1198 and its Dashboard look fix; read its REVISION at the go-live, never assume it): the classes come from THAT
  * release's vendor/autoload.php (PaypalFees::accounts / accountShops / formsSig and Ops\Cli::connect, unchanged since 0080 / the CLI's
  * first pack), the login from its config (/etc/cw/app.env; --admin: db.env), exactly as its own jobs connect. No schema-version check (a
  * read of tables every release since 0080 has; it never needs channel.kind). Prints ONE JSON object, then `ok` only on success; exit 0;
