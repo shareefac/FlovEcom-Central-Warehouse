@@ -10,10 +10,9 @@ use CW\Tests\Support\IntegrationTestCase;
 use CW\Tests\Support\MigrationFixture;
 
 /**
- * 0090 (CW-1204, each shop order's points spent and coupon codes; docs/decisions.md PC1-PC11), applied to a scratch schema at 0089 that holds
- * a channel and a waiting snapshot: the two tables sale_discount and sale_discount_entry are made (empty, their keys and checks) and (F1, the
- * final review) order_snapshot_queue gets its two columns history and discounts_from (INSTANT; the waiting row: 0 and NULL), nothing else
- * changes (no other column, no row written or changed); run twice = once; stopped after each statement in turn then run again from the start,
+ * 0090 (CW-1204, each shop order's points spent and coupon codes; docs/decisions.md PC1-PC10), applied to a scratch schema at 0089 that holds
+ * a channel: the two tables sale_discount and sale_discount_entry are made (empty, their keys and checks), nothing else changes (no column of
+ * another table, no row of any table written or changed); run twice = once; stopped after each statement in turn then run again from the start,
  * the same end state. The newest-migration check (moved here from Migration0089Test).
  */
 final class Migration0090Test extends IntegrationTestCase
@@ -47,13 +46,8 @@ final class Migration0090Test extends IntegrationTestCase
     public function testTheTwoTablesAndNothingElseAndItRunsAgainCleanlyFromAnyStop(): void
     {
         $sql = (string) file_get_contents(dirname(__DIR__, 2) . '/migrations/' . self::FILE);
-        self::assertDoesNotMatchRegularExpression('/\bDELETE\s+FROM\b|\bUPDATE\s+\w+\s+SET\b|\bINSERT\s+INTO\b|\bDROP\s+(TABLE|COLUMN|INDEX)\b/i', $sql,
-            'nothing is written, changed or dropped');
-        // the only ALTERs: the two queue columns, INSTANT
-        preg_match_all('/\bALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)\b[^\n]*ALGORITHM\s*=\s*INSTANT/i', $sql, $alters, PREG_SET_ORDER);
-        self::assertSame([['order_snapshot_queue', 'history'], ['order_snapshot_queue', 'discounts_from']],
-            array_map(static fn (array $a): array => [$a[1], $a[2]], $alters), 'F1: two INSTANT columns on the money job\'s queue');
-        self::assertSame(2, preg_match_all('/\bALTER\s+TABLE\b/i', $sql), 'no other ALTER');
+        self::assertDoesNotMatchRegularExpression('/\bDELETE\s+FROM\b|\bUPDATE\s+\w+\s+SET\b|\bINSERT\s+INTO\b|\bDROP\s+(TABLE|COLUMN|INDEX)\b|\bALTER\s+TABLE\b/i', $sql,
+            'nothing is written, changed, altered or dropped: two new tables only');
         $files = array_map('basename', glob(dirname(__DIR__, 2) . '/migrations/*.sql') ?: []);
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
@@ -63,21 +57,14 @@ final class Migration0090Test extends IntegrationTestCase
         /** @var Db $db */
         [$db, $this->dir] = MigrationFixture::upTo('m90', $files[$at - 1]);
         $db->exec("INSERT INTO channel (code, name, mode) VALUES ('vapeandgo', 'Vape and Go', 'live')");
-        $ch0 = (int) $db->value('SELECT id FROM channel');
-        $db->exec("INSERT INTO order_snapshot_queue (channel_id, order_ref, version, body_hash, body, source, first_at, queued_at) VALUES (?, 'Q1', 1, ?, '{}', 'api', NOW(6), NOW(6))",
-            [$ch0, str_repeat('a', 64)]);
         $before = self::state($db);
 
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $after = self::state($db);
         self::assertSame(['sale_discount', 'sale_discount_entry'], array_values(array_diff($after['tables'], $before['tables'])));
         $own = static fn (string $c): bool => str_starts_with($c, 'sale_discount.') || str_starts_with($c, 'sale_discount_entry.');
-        self::assertSame(['order_snapshot_queue.discounts_from:bigint unsigned:YES:NULL', 'order_snapshot_queue.history:tinyint(1):NO:0'],
-            array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => !$own($c))),
-            'F1: the queue\'s two columns, no other column of another table');
-        $q1 = $db->one("SELECT history, discounts_from FROM order_snapshot_queue WHERE order_ref = 'Q1'") ?? [];
-        self::assertSame([0, true, null], [(int) ($q1['history'] ?? -1), array_key_exists('discounts_from', $q1), $q1['discounts_from'] ?? null],
-            'F1: the snapshot waiting before: live (0), its own list (NULL)');
+        self::assertSame([], array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => !$own($c))),
+            'no column of another table');
         self::assertSame([], array_values(array_diff($before['cols'], $after['cols'])), 'no column changed or gone');
         self::assertEqualsCanonicalizing(['sale_discount.PRIMARY:PRIMARY KEY', 'sale_discount.fk_sale_discount_order:FOREIGN KEY', 'sale_discount.ck_sale_discount_figures:CHECK',
             'sale_discount_entry.PRIMARY:PRIMARY KEY', 'sale_discount_entry.fk_sale_discount_entry_order:FOREIGN KEY', 'sale_discount_entry.ck_sale_discount_entry_shape:CHECK'],
@@ -88,8 +75,6 @@ final class Migration0090Test extends IntegrationTestCase
             'the indexes the Dashboard and the invariant read (measured: tests/perf/discount_split_bench.php)');
         self::assertSame([], array_values(array_diff($before['indexes'], $after['indexes'])), 'no index of another table changed or gone');
         self::assertSame($before['channels'], $after['channels'], 'the channel untouched');
-        $db->exec("DELETE FROM order_snapshot_queue WHERE order_ref = 'Q1'");
-        $after = self::state($db);
         self::assertSame($before['settings'], $after['settings'], 'no setting');
         self::assertSame([0, 0], [(int) $db->value('SELECT COUNT(*) FROM sale_discount'), (int) $db->value('SELECT COUNT(*) FROM sale_discount_entry')], 'both empty');
         // the checks hold (the scratch session without foreign key checks: no sale_order is made here)
@@ -114,7 +99,7 @@ final class Migration0090Test extends IntegrationTestCase
 
         // Run twice = once.
         $statements = SqlSplitter::split($sql);
-        self::assertCount(10, $statements, 'two CREATE TABLE, then twice SET / PREPARE / EXECUTE / DEALLOCATE');
+        self::assertCount(2, $statements);
         foreach ($statements as $st) {
             $db->pdo()->exec($st);
         }
@@ -124,14 +109,7 @@ final class Migration0090Test extends IntegrationTestCase
         for ($stop = 0; $stop < count($statements); $stop++) {
             $db->pdo()->exec('DROP TABLE IF EXISTS sale_discount_entry');
             $db->pdo()->exec('DROP TABLE IF EXISTS sale_discount');
-            foreach (['history', 'discounts_from'] as $col) {
-                if ((int) $db->value('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
-                    ['order_snapshot_queue', $col]) === 1) {
-                    // COPY: dropping and adding INSTANT columns again and again would reach InnoDB's row-version limit on the scratch table
-                    $db->pdo()->exec("ALTER TABLE order_snapshot_queue DROP COLUMN {$col}, ALGORITHM = COPY");
-                }
-            }
-            self::assertSame([$before['tables'], $before['cols']], [self::state($db)['tables'], self::state($db)['cols']], 'back to 0089\'s shape');
+            self::assertSame($before['tables'], self::state($db)['tables'], 'back to 0089\'s tables');
             for ($i = 0; $i <= $stop; $i++) {
                 $db->pdo()->exec($statements[$i]);
             }

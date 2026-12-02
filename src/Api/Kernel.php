@@ -14,7 +14,6 @@ use CW\Api\Controller\MovementsController;
 use CW\Api\Controller\OpeningOrdersController;
 use CW\Api\Controller\OrderSnapshotController;
 use CW\Api\Controller\PurchasingController;
-use CW\Api\Controller\SnapshotQueueController;
 use CW\Api\Controller\RelayController;
 use CW\Api\Controller\ReservationsController;
 use CW\Api\Controller\SnapshotController;
@@ -183,8 +182,6 @@ final class Kernel
         $r->add('GET', '/v1/item-suggestions', (new ItemSuggestionsController())->index(...));
         // Profit step 1 (docs/decisions.md PR1-PR3): a store's money-and-parcels snapshot of one order. Moves no stock: accepted in any mode.
         $r->add('PUT', '/v1/orders/{ref}/snapshot', (new OrderSnapshotController())->put(...));
-        // CW-1204 R1 #8: the money queue the shops' discounts back-fills read before they queue more (read only, any mode)
-        $r->add('GET', '/v1/snapshot-queue', (new SnapshotQueueController())->show(...));
         $r->add('POST', '/v1/heartbeat', (new HeartbeatController())->create(...));
         $r->add('GET', '/v1/purchasing', (new PurchasingController())->index(...));
         $r->add('GET', '/v1/health', (new HealthController())->show(...));

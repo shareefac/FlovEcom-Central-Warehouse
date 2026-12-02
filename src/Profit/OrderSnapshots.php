@@ -69,27 +69,10 @@ final class OrderSnapshots
     private ?GpFees $gp = null;
 
     /**
-     * CW-1204 R1 #8: the shops' discounts back-fills queue more only while fewer snapshots than this wait for the money job (shared by the three
-     * shops: the job works about 900 a run at the measured ~50 ms each, so new orders always find it within a run) ...
+     * CW-1204 F1 #3 (kept in F2): the key a WAITING body holds when a newer snapshot without a discounts list replaced one with a list: the
+     * version that list came with (CW's own key, never read from a shop: SnapshotBody::parse takes only the contract's fields).
      */
-    public const BACKFILL_MAX_WAITING = 300;
-    /** ... and while the oldest of them waits less than this many seconds (the job runs every minute: older means it lags). */
-    public const BACKFILL_MAX_AGE_SEC = 120;
-
-    /**
-     * CW-1204 R1 #8: the money job's queue as GET /v1/snapshot-queue says it (one read on its (failed, queued_at) index): how many snapshots wait,
-     * how old the oldest is (seconds), and whether a back-fill may queue more now.
-     *
-     * @return array{waiting: int, oldest_sec: int, backfill_ok: bool, max_waiting: int, max_age_sec: int}
-     */
-    public static function queueState(Db $db, \DateTimeImmutable $now): array
-    {
-        $r = $db->one('SELECT COUNT(*) AS n, MIN(queued_at) AS oldest FROM order_snapshot_queue WHERE failed = 0');
-        $n = (int) ($r['n'] ?? 0);
-        $age = ($r['oldest'] ?? null) === null ? 0 : max(0, $now->getTimestamp() - (new \DateTimeImmutable((string) $r['oldest'], new \DateTimeZone('UTC')))->getTimestamp());
-        return ['waiting' => $n, 'oldest_sec' => $age, 'backfill_ok' => $n < self::BACKFILL_MAX_WAITING && $age < self::BACKFILL_MAX_AGE_SEC,
-            'max_waiting' => self::BACKFILL_MAX_WAITING, 'max_age_sec' => self::BACKFILL_MAX_AGE_SEC];
-    }
+    public const LIST_FROM = '_discounts_from';
 
     /** How long a snapshot waits for another one of the same order (or of its first order) before it answers 503 busy. */
     public const LOCK_WAIT_SEC = 10;
@@ -178,16 +161,10 @@ final class OrderSnapshots
      * answered OUT_OF_RANGE: nothing stored, nothing queued, nothing locked (PR154). A backfill keeps the same boundary by refusing such a
      * day file whole before anything is stored (SnapshotImport, PR148; --allow-unreserved: the only way in).
      *
-     * CW-1204 F1 (the final review, Codex #2 #3 #4; 0090's two queue columns): $history = a shop's discounts back-fill snapshot (PUT
-     * ...?history=1): its queue row is marked (history = 1; a row once live stays live), so the money job works the live ones first and a
-     * marked snapshot with the money CW worked out last changes its list alone; the API takes one only while queueState() says a back-fill may
-     * queue more (OrderSnapshotController: 429 history_later). A snapshot WITHOUT a list replacing a waiting one WITH a list keeps that list
-     * (and the version it came with: discounts_from), so a list CW acknowledged is never lost before the job works it out (#3).
-     *
      * @param array<string, mixed> $raw the decoded JSON object
      * @return array{result: string, version: int, queued?: bool}
      */
-    public function accept(int $channelId, string $ref, array $raw, string $source, bool $inRangeOnly = false, bool $history = false): array
+    public function accept(int $channelId, string $ref, array $raw, string $source, bool $inRangeOnly = false): array
     {
         if (!in_array($source, self::SOURCES, true)) {
             throw new \InvalidArgumentException("unknown snapshot source {$source}");
@@ -225,11 +202,11 @@ final class OrderSnapshots
                 $wait = (int) $got['wait'];
                 $this->db->exec('SET SESSION innodb_lock_wait_timeout = ' . self::API_ROW_WAIT_SEC);
             }
-            return $this->db->transaction(function (Db $db) use ($channelId, $ref, $body, $hash, $source, $at, $history): array {
+            return $this->db->transaction(function (Db $db) use ($channelId, $ref, $body, $hash, $source, $at): array {
                 // The newest CW holds: the one waiting (its row locked: the job takes it away only at the very end of its transaction), else
                 // the one worked out (read as committed; only the job writes it, from a queue row this read would have found).
-                $q = $db->one("SELECT version, body_hash, discounts_from, JSON_EXTRACT(body, '$.discounts') AS discounts FROM order_snapshot_queue "
-                    . 'WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
+                $q = $db->one("SELECT version, body_hash, JSON_EXTRACT(body, '$.discounts') AS discounts, JSON_EXTRACT(body, '$." . self::LIST_FROM . "') AS list_from "
+                    . 'FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
                 $cur = $q ?? $db->one('SELECT version, body_hash FROM order_snapshot WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
                 if ($cur !== null) {
                     $stored = (int) $cur['version'];
@@ -244,24 +221,24 @@ final class OrderSnapshots
                         // its refusal is forgotten, as for any newer snapshot: a job working the older version out meanwhile never takes the
                         // row away with this version on it (the Codex check of 2b718e7: 1012 acknowledged, then lost, then a late 1011 taken).
                         if ($q !== null) {
-                            $db->exec("UPDATE order_snapshot_queue SET seq = seq + 1, version = ?, body = JSON_SET(body, '$.version', ?), failed = 0, error = NULL, "
-                                . 'history = LEAST(history, ?) WHERE channel_id = ? AND order_ref = ?', [$body['version'], $body['version'], $history ? 1 : 0, $channelId, $ref]);
+                            $db->exec("UPDATE order_snapshot_queue SET seq = seq + 1, version = ?, body = JSON_SET(body, '$.version', ?), failed = 0, error = NULL "
+                                . 'WHERE channel_id = ? AND order_ref = ?', [$body['version'], $body['version'], $channelId, $ref]);
                         } else {
-                            self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, false, $history);
+                            self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, false);
                         }
                         return ['result' => 'same', 'version' => $body['version'], 'queued' => true];
                     }
                 }
-                // F1 #3 (Codex final): a snapshot without a list replacing a waiting one with a list keeps that list, with the version it came with
-                $from = null;
+                // F1 #3 (Codex final; kept in F2): a snapshot WITHOUT a list replacing a waiting one WITH a list keeps that list, with the version it
+                // came with (LIST_FROM), so a list CW acknowledged is never lost before the money job works it out
                 if ($q !== null && !array_key_exists('discounts', $body) && $q['discounts'] !== null && strtolower((string) $q['discounts']) !== 'null') {
                     $kept = json_decode((string) $q['discounts'], true, 16, JSON_THROW_ON_ERROR);
                     if (is_array($kept)) {
                         $body['discounts'] = $kept;
-                        $from = (int) ($q['discounts_from'] ?? $q['version']);
+                        $body[self::LIST_FROM] = (int) ($q['list_from'] ?? $q['version']);
                     }
                 }
-                self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, $q !== null, $history, $from);
+                self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, $q !== null);
                 return ['result' => 'stored', 'version' => $body['version'], 'queued' => true];
             });
         } catch (\PDOException $e) {
@@ -294,26 +271,21 @@ final class OrderSnapshots
      */
     public static function sameMoney(array $a, array $b): bool
     {
-        unset($a['version'], $a['discounts'], $a['ref'], $b['version'], $b['discounts'], $b['ref']);
+        unset($a['version'], $a['discounts'], $a['ref'], $a[self::LIST_FROM], $b['version'], $b['discounts'], $b['ref'], $b[self::LIST_FROM]);
         return Idempotency::canonicalJson($a) === Idempotency::canonicalJson($b);
     }
 
-    /**
-     * The order's queue row made, or its snapshot replaced and its seq moved on (a newer snapshot to work out), its refusal forgotten. F1: $history
-     * marks a back-fill snapshot (a row once live stays live); $discountsFrom = the version of a list kept from the snapshot it replaces (#3).
-     */
-    private static function enqueue(Db $db, int $channelId, string $ref, array $body, string $hash, string $source, string $at, bool $exists, bool $history = false,
-        ?int $discountsFrom = null): void
+    /** The order's queue row made, or its snapshot replaced and its seq moved on (a newer snapshot to work out), its refusal forgotten. */
+    private static function enqueue(Db $db, int $channelId, string $ref, array $body, string $hash, string $source, string $at, bool $exists): void
     {
         $json = Idempotency::canonicalJson($body);
         if ($exists) {
-            $db->exec('UPDATE order_snapshot_queue SET seq = seq + 1, version = ?, body_hash = ?, body = ?, source = ?, queued_at = ?, failed = 0, error = NULL, '
-                . 'history = LEAST(history, ?), discounts_from = ? WHERE channel_id = ? AND order_ref = ?',
-                [$body['version'], $hash, $json, $source, $at, $history ? 1 : 0, $discountsFrom, $channelId, $ref]);
+            $db->exec('UPDATE order_snapshot_queue SET seq = seq + 1, version = ?, body_hash = ?, body = ?, source = ?, queued_at = ?, failed = 0, error = NULL '
+                . 'WHERE channel_id = ? AND order_ref = ?', [$body['version'], $hash, $json, $source, $at, $channelId, $ref]);
             return;
         }
-        $db->exec('INSERT INTO order_snapshot_queue (channel_id, order_ref, seq, version, body_hash, body, source, first_at, queued_at, history, discounts_from) '
-            . 'VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)', [$channelId, $ref, $body['version'], $hash, $json, $source, $at, $at, $history ? 1 : 0, $discountsFrom]);
+        $db->exec('INSERT INTO order_snapshot_queue (channel_id, order_ref, seq, version, body_hash, body, source, first_at, queued_at) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)',
+            [$channelId, $ref, $body['version'], $hash, $json, $source, $at, $at]);
     }
 
     /**
@@ -374,8 +346,7 @@ final class OrderSnapshots
     {
         $started = microtime(true);
         $out = ['applied' => 0, 'refused' => 0, 'busy' => 0, 'left' => 0];
-        // F1 #4 (Codex final): the live snapshots first, the shops' back-fill ones (history) after them (the queue is short: queueState's limit)
-        $rows = $this->db->all('SELECT channel_id, order_ref FROM order_snapshot_queue WHERE failed = 0 ORDER BY history, queued_at, channel_id, order_ref LIMIT ' . max(1, $maxOrders));
+        $rows = $this->db->all('SELECT channel_id, order_ref FROM order_snapshot_queue WHERE failed = 0 ORDER BY queued_at, channel_id, order_ref LIMIT ' . max(1, $maxOrders));
         foreach ($rows as $q) {
             if (microtime(true) - $started > $maxSeconds) {
                 break;
@@ -418,7 +389,7 @@ final class OrderSnapshots
                 $r = $this->guarded($channelId, $ref, $parent, function () use ($channelId, $ref, $seq, &$marked): string {
                     try {
                         return $this->db->transaction(function (Db $db) use ($channelId, $ref, $seq): string {
-                            $q = $db->one('SELECT seq, version, body_hash, source, first_at, history, discounts_from, CAST(body AS CHAR) AS body FROM order_snapshot_queue '
+                            $q = $db->one('SELECT seq, version, body_hash, source, first_at, CAST(body AS CHAR) AS body FROM order_snapshot_queue '
                                 . 'WHERE channel_id = ? AND order_ref = ? AND failed = 0', [$channelId, $ref]);
                             if ($q === null) {
                                 return 'none';
@@ -435,21 +406,17 @@ final class OrderSnapshots
                             $prev = $db->value('SELECT CAST(body AS CHAR) FROM order_snapshot WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
                             $listOnly = false;
                             $prevBody = $prev === null ? null : json_decode((string) $prev, true, 64, JSON_THROW_ON_ERROR);
-                            // F1 #2 (Codex final): a shop's back-fill snapshot (history) with the money CW worked out last changes its list (and the
-                            // version) ALONE, the same list included (a forced replay); a live one with the same content and only a newer version keeps
-                            // the path it always had (the order's row takes the version)
-                            $listVersion = (int) ($q['discounts_from'] ?? $q['version']); // F1 #3: a kept list keeps the version it came with
-                            if (is_array($prevBody) && self::sameMoney($prevBody, $body)
-                                && ((int) $q['history'] === 1 || ($prevBody['discounts'] ?? null) !== ($body['discounts'] ?? null))) {
+                            // (the same content with only a newer version keeps the path it always had: the order's row takes the version)
+                            if (is_array($prevBody) && self::sameMoney($prevBody, $body) && ($prevBody['discounts'] ?? null) !== ($body['discounts'] ?? null)) {
                                 $order = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
                                 if ($order !== null) {
                                     SaleDiscounts::write($db, $channelId, (string) $order['order_ref'], $body['discounts'] ?? null,
-                                        ['snapshot_version' => $listVersion] + $order, $now);
+                                        ['snapshot_version' => (int) ($body[self::LIST_FROM] ?? $q['version'])] + $order, $now);
                                     $listOnly = true;
                                 }
                             }
                             if (!$listOnly) {
-                                $this->apply($db, $channelId, $ref, $body, $now, [], false, $q['discounts_from'] === null ? null : $listVersion);
+                                $this->apply($db, $channelId, $ref, $body, $now);
                             }
                             $db->exec('INSERT INTO order_snapshot (channel_id, order_ref, version, body_hash, body, source, first_at, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) '
                                 . 'AS n ON DUPLICATE KEY UPDATE version = n.version, body_hash = n.body_hash, body = n.body, source = n.source, stored_at = n.stored_at',
@@ -655,9 +622,7 @@ final class OrderSnapshots
                     // A batch tool works its costs out here, under the order's locks, from what is stored now (the Codex review of 92efa82, a11/b11).
                     $o = $override instanceof \Closure ? $override($db, $body) : $override;
                     if ($o !== null) {
-                        // CW-1204 F1 #3: the stored body's list is the one already written: it keeps the version it was recorded with
-                        $lv = $db->value('SELECT snapshot_version FROM sale_discount WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
-                        $this->apply($db, $channelId, $ref, $body, Clock::db(($this->clock)()), $o, $keepOthers, $lv === null ? null : (int) $lv);
+                        $this->apply($db, $channelId, $ref, $body, Clock::db(($this->clock)()), $o, $keepOthers);
                     }
                     // The commit boundary of a batch tool's costs (the Codex check of 2b718e7): the order's intake lock taken without a wait
                     // (the API storing a snapshot of it right now: left for later) and the queue read again under it, so a correction the API
@@ -839,7 +804,7 @@ final class OrderSnapshots
      * @param bool $keepOthers a stored line not in $override keeps its stored row as it is (recompute(); H4): the order's totals and day
      *        summaries then follow from the lines as they end up
      */
-    public function apply(Db $db, int $channelId, string $ref, array $body, string $now, array $override = [], bool $keepOthers = false, ?int $listVersion = null): void
+    public function apply(Db $db, int $channelId, string $ref, array $body, string $now, array $override = [], bool $keepOthers = false): void
     {
         // A batch tool's costs by line id without case (as the line's key compares).
         $override = array_change_key_case($override, CASE_LOWER);
@@ -1096,8 +1061,8 @@ final class OrderSnapshots
         $newParcels = $db->all($parcelCols, [$channelId, $ref]);
         // CW-1204 (0090, docs/decisions.md PC4-PC5): the order's points and coupon codes as this snapshot's list says, replaced whole (none kept
         // when it has no list: an older connector); its own rows only, under its guards, after its sale_order row (their foreign key)
-        // (F1 #3: a list kept from an earlier snapshot is recorded with the version it came with)
-        SaleDiscounts::write($db, $channelId, $ref, $body['discounts'] ?? null, $listVersion === null ? $order : ['snapshot_version' => $listVersion] + $order, $now);
+        // (F1 #3: a list kept from an earlier snapshot is recorded with the version it came with; F2: SaleDiscounts keeps a NEWER list it holds)
+        SaleDiscounts::write($db, $channelId, $ref, $body['discounts'] ?? null, ['snapshot_version' => (int) ($body[self::LIST_FROM] ?? $body['version'])] + $order, $now);
         // The re-send figures of the first order(s) of the chain(s) this one is (or was) in: its parent followed up to the order that is none's
         // re-send (PR143).
         $parents = [];

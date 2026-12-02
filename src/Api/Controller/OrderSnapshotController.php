@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace CW\Api\Controller;
 
 use CW\Api\Context;
-use CW\Clock;
 use CW\Api\Response;
 use CW\Profit\OrderSnapshots;
 use CW\Profit\SnapshotBody;
@@ -30,14 +29,7 @@ final class OrderSnapshotController
         SnapshotBody::checkJsonShapes($raw);
         // An order placed before the store's first reservation in CW: 200 out_of_range, nothing stored (the backfill's boundary on the live
         // feed: the third final review, c-HIGH1 / a-M1, PR154).
-        // CW-1204 F1 #4 (the final review): a shop's discounts back-fill marks its snapshots (?history=1). CW takes one only while its money
-        // queue has room for a back-fill (OrderSnapshots::queueState: one limit for the three shops, the same as GET /v1/snapshot-queue): else
-        // 429 history_later, nothing stored (the connector holds its back-fill rows 30 s; its live ones go on), so new orders always come first
-        $history = ($c->query()['history'] ?? null) === '1';
-        if ($history && !OrderSnapshots::queueState($c->db, Clock::now())['backfill_ok']) {
-            return Response::error(429, 'history_later', 'CW\'s money queue is busy: send the back-fill\'s snapshots later')->withHeader('Retry-After', '30');
-        }
-        $r = (new OrderSnapshots($c->db))->accept($c->channel->id, $ref, $json, 'api', true, $history);
+        $r = (new OrderSnapshots($c->db))->accept($c->channel->id, $ref, $json, 'api', true);
         unset($r['queued']);
         return Response::ok($r);
     }
