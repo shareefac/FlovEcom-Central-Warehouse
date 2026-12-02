@@ -169,7 +169,7 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
 
         $code = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$a]);
         $this->ok($this->commit($this->hy, 'W900.1', [self::line($code, 'W900.1.1')], 'unreserved'));
-        self::hayatiMoney();
+        $this->hayatiMoney();
     }
 
     /** Hayati's order W900.1 with a full refund on its unit's line, as the snapshot service never writes one (HY7). */
@@ -281,7 +281,13 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
             self::assertMatchesRegularExpression('/table\.board \.o-sub\.refund-mark \{[^}]*color: var\(--needs-ink\)/', $css, 'in a CW token');
             // Read only: still no form that posts.
             self::assertSame(0, $xp->query('//main//form[translate(@method, "POST", "post") = "post"]')->length);
+            // The gate can fail: the same Hayati rows on a website would be marked; only the shop's kind keeps them out.
+            self::$db->exec("UPDATE channel SET kind = 'site' WHERE id = ?", [$this->hy->channelId]);
+            self::assertSame(['Refunded £9.99 (1 item). ' . self::CANCEL_ONE], self::marks($this->page($web))['W900.1'] ?? null);
+            self::$db->exec("UPDATE channel SET kind = 'orders_only' WHERE id = ?", [$this->hy->channelId]);
+            self::assertSame([], self::marks($this->page($web))['W900.1'] ?? null);
         } finally {
+            self::$db->exec("UPDATE channel SET kind = 'orders_only' WHERE id = ?", [$this->hy->channelId]);
             $this->noHayatiMoney();
         }
     }

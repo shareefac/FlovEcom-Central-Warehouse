@@ -30,8 +30,9 @@ use DateTimeZone;
  *   - Dispatch: the waiting units of a store, reservation_unit (channel_id, state, reservation_id), oldest order first; the units
  *     sent in a period, reservation_unit (channel_id, state, dispatched_at, reservation_id), read from the index alone; sending undone,
  *     stock_ledger (channel_id, movement_type, id), the week turned into ledger ids through stock_ledger (created_at); refunded but
- *     still held (CW-1208, refundsHeld): the same waiting range, each unit's order (reservation, then sale_order) and its own line
- *     (sale_line) by their primary keys;
+ *     still held (CW-1208, refundsHeld): the same waiting range grouped by order, each order's reservation and money record (sale_order)
+ *     by their primary keys, then only a refunded order's waiting units (reservation_unit (reservation_id)) and each one's own line
+ *     (sale_line) by its primary key;
  *   - Returns: reservation_unit (channel_id, state, reservation_id) per (store, kind), newest order first; where each unit's stock is
  *     now from its own ledger rows and its recount (count_review's unique dedupe key).
  * EXPLAIN of every statement on a filled schema: docs/decisions.md PD12.
