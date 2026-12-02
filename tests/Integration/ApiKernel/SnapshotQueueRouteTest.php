@@ -50,4 +50,14 @@ final class SnapshotQueueRouteTest extends ApiKernelTestCase
         self::assertSame(401, $this->call('GET', '/v1/snapshot-queue', null)->status, 'no key, no answer');
         self::$db->exec('DELETE FROM order_snapshot_queue');
     }
+
+    public function testAnOrdersOnlyShopIsRefusedTheRoute(): void
+    {
+        // R2 (CW-1145 live, 0089): an orders_only channel (Hayati Vapes) has no snapshots and no back-fill: the kernel's allow-list refuses it
+        [$hy, $key] = $this->apiSite('hayativapes', 'shadow');
+        self::$db->exec("UPDATE channel SET kind = 'orders_only', name = 'Hayati Vapes' WHERE id = ?", [$hy->channelId]);
+        $res = $this->call('GET', '/v1/snapshot-queue', $key);
+        self::assertSame(403, $res->status, $res->json());
+        self::assertStringContainsString('not_for_this_channel', $res->json());
+    }
 }

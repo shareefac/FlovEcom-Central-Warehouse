@@ -357,6 +357,34 @@ final class DiscountSplitTest extends OwnerViewTestCase
         self::assertStringContainsString(Words::say('DASH', 'disc_max_days', \CW\Profit\SaleDiscounts::MAX_DAYS), $page->text());
     }
 
+    public function testAnOrdersOnlyChannelIsLeftOutOfTheCardAndTheInvariant(): void
+    {
+        // R2 (CW-1145 live, 0089): an orders_only channel (Hayati Vapes) has no sale_order and no snapshot: the Dashboard's shops, its split and
+        // the invariant's channel list leave it out (the All shops card is the three websites' only)
+        self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');
+        $ch = $this->november();
+        $hy = (int) $this->site('hayativapes', 'shadow')->channelId;
+        self::$db->exec("UPDATE channel SET kind = 'orders_only', name = 'Hayati Vapes' WHERE id = ?", [$hy]);
+        $page = $this->signIn($this->uiUser('finance'))->get('/ui/profit/dashboard', ['store' => 'all', 'period' => 'choose', 'from' => '2026-11-01', 'to' => '2026-11-30']);
+        self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+        self::assertSame([Words::DASH['total'], '28', '£38.00', '£19.00', '2', '£15.00', '26', '£4.00'], self::rows($page, 'dash-discount-table', 'tfoot')[0],
+            'All shops: the websites\' figures, the orders_only shop adds nothing');
+        self::assertStringNotContainsString('Hayati Vapes', (string) preg_replace('/<nav.*?<\/nav>/s', '', (string) preg_replace('/^.*?<main/s', '', $page->body)),
+            'no orders_only shop on the card');
+        self::assertTrue(property_exists(\CW\Profit\SaleDiscounts::class, 'listed'), 'the invariant says which channels it reads (tests only)');
+        $sql = '';
+        \CW\Profit\SaleDiscounts::$listed = static function (string $q) use (&$sql): void {
+            $sql = $q;
+        };
+        try {
+            self::assertSame([], \CW\Profit\SaleDiscounts::invariants(self::$db, '2026-11-12'));
+        } finally {
+            \CW\Profit\SaleDiscounts::$listed = null;
+        }
+        self::assertStringContainsString("kind <> 'orders_only'", $sql, 'the invariant lists the websites only');
+        self::assertGreaterThan(0, $ch);
+    }
+
     public function testBeforeTheDailyFactsAreWholeTheCardSaysBeingPreparedAndReadsNoSplit(): void
     {
         self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');

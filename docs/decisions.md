@@ -23470,3 +23470,7 @@ queue more (one limit for the three shops; new orders keep their headroom); read
 total and its other-codes row count each ORDER once (the total = the days' orders with a coupon, as the day table says). (d) The lead's
 decisions: the coupon code is sent as the shop's staff made it (A-Z 0-9 - _ only, else null; no customer field is ever sent); a snapshot without
 a list keeps the stored list (PC5); the split shows for periods of 31 days or fewer (PC7).
+
+**PC10. Rebased on CW-1145 (R2, 2 Dec 2026: Hayati Vapes live, 0089).** An orders_only channel has no sale_order and no snapshot: the Dashboard's
+shops are the three websites (ExpenseViews::SHOP_CODES), the invariant lists the websites only (kind <> 'orders_only'), and GET /v1/snapshot-queue
+is not in Api\Kernel::ORDERS_ONLY_ROUTES (an orders_only key: 403 not_for_this_channel). 0090 stays after CW-1145's 0089.

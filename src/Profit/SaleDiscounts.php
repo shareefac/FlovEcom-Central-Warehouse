@@ -84,6 +84,9 @@ final class SaleDiscounts
         $db->exec('INSERT INTO sale_discount_entry (channel_id, order_ref, pos, kind, code, points, amount_inc, refunded, day) VALUES ' . implode(', ', $vals), $params);
     }
 
+    /** Tests only: told the invariant's read of the orders' points and coupons (R2: it lists the websites, never an orders_only shop). */
+    public static ?\Closure $listed = null;
+
     /** The invariant checks this many last UK days of every shop (as the daily facts' own: OwnerDayFacts::CHECK_DAYS). */
     public const CHECK_DAYS = 3;
 
@@ -101,9 +104,14 @@ final class SaleDiscounts
         }
         $since = (new \DateTimeImmutable($today))->modify('-' . (self::CHECK_DAYS - 1) . ' days')->format('Y-m-d');
         $v = [];
-        $heads = $db->all('SELECT d.*, o.day AS o_day, o.paid_at AS o_paid, o.parent_ref AS o_parent, o.discount_inc AS o_discount FROM sale_discount d '
-            . 'JOIN sale_order o ON o.channel_id = d.channel_id AND o.order_ref = d.order_ref WHERE d.channel_id IN (SELECT id FROM channel) AND d.day >= ? '
-            . 'ORDER BY d.channel_id, d.order_ref LIMIT 50000', [$since]);
+        // the websites only (R2: CW-1145's orders_only shop, 0089, has no sale_order and no snapshot; 0090 comes after 0089, so channel.kind is there)
+        $sql = 'SELECT d.*, o.day AS o_day, o.paid_at AS o_paid, o.parent_ref AS o_parent, o.discount_inc AS o_discount FROM sale_discount d '
+            . "JOIN sale_order o ON o.channel_id = d.channel_id AND o.order_ref = d.order_ref WHERE d.channel_id IN (SELECT id FROM channel WHERE kind <> 'orders_only') "
+            . 'AND d.day >= ? ORDER BY d.channel_id, d.order_ref LIMIT 50000';
+        if (self::$listed !== null) {
+            (self::$listed)($sql);
+        }
+        $heads = $db->all($sql, [$since]);
         $entries = [];
         foreach (array_chunk($heads, 500) as $chunk) {
             $keys = [];
