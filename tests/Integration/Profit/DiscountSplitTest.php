@@ -6,6 +6,7 @@ namespace CW\Tests\Integration\Profit;
 
 use CW\CwException;
 use CW\Profit\OrderSnapshots;
+use CW\Profit\SaleDiscounts;
 use CW\Profit\OwnerDayFacts;
 use CW\Profit\ProfitDays;
 use CW\Tests\Support\OwnerViewTestCase;
@@ -190,6 +191,93 @@ final class DiscountSplitTest extends OwnerViewTestCase
         $refund['lines'][0]['refund_inc'] = 500;
         $s->store($ch, '1567495', self::body(4, $v3, $refund), 'api');
         self::assertSame(500, (int) self::$db->value("SELECT refund_inc FROM sale_line WHERE line_id = '91000131'"), 'a money change is worked out');
+    }
+
+    /** @return array{0: list<array<string, mixed>>, 1: array<string, mixed>|null, 2: list<array<string, mixed>>} an order's lines, its row and the shop's days */
+    private static function money(int $ch, string $ref): array
+    {
+        return [self::$db->all('SELECT * FROM sale_line WHERE order_ref = ? ORDER BY line_id', [$ref]), self::$db->one('SELECT * FROM sale_order WHERE order_ref = ?', [$ref]),
+            self::$db->all('SELECT * FROM profit_day WHERE channel_id = ? ORDER BY day', [$ch])];
+    }
+
+    /** @return list<array<string, mixed>> two lines of the test body with these line ids */
+    private static function linesOf(string $a, string $b): array
+    {
+        return ['lines' => [['line_id' => $a] + self::body(1, null)['lines'][0], ['line_id' => $b] + self::body(1, null)['lines'][1]]];
+    }
+
+    public function testABackFillReplayWithTheSameMoneyChangesItsListAloneEvenTheSameList(): void
+    {
+        self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');
+        $ch = (int) $this->site('vapeandgo', 'live')->channelId;
+        // F1 #2 (the final review): a shop's back-fill replay (marked ?history=1; a forced one sends the same list again) with the money CW worked
+        // out last changes its list and version alone: the money work never runs for it (a unit marked returned since, a cost moved: no figure
+        // of the order may move because its coupons were sent again); here seen by the rows' own times, the clock an hour on
+        $t = new \DateTimeImmutable('2026-11-20 10:00:00', new \DateTimeZone('UTC'));
+        $s = new OrderSnapshots(self::$db, static function () use (&$t): \DateTimeImmutable {
+            return $t;
+        });
+        $lines = self::linesOf('91000141', '91000142');
+        self::assertSame('stored', $s->store($ch, '1567511', self::body(1, self::list(), $lines), 'api')['result'], 'worked out with its list (live)');
+        $before = self::money($ch, '1567511');
+        $t = $t->modify('+1 hour');
+        $r = $s->accept($ch, '1567511', self::body(2, self::list(), $lines), 'api', false, true);
+        self::assertSame('same', $r['result'], 'the same content, a newer version');
+        self::assertSame(1, (int) self::$db->value("SELECT history FROM order_snapshot_queue WHERE order_ref = '1567511'"), 'its queue row marked a back-fill one');
+        $s->applyQueued();
+        self::assertSame($before, self::money($ch, '1567511'), 'its lines, its order row and the days as they were (not even their times moved): no money work');
+        self::assertSame([2, 2], [self::head($ch, '1567511')['snapshot_version'], (int) self::$db->value("SELECT version FROM order_snapshot WHERE order_ref = '1567511'")],
+            'its list and the snapshot CW holds take the newer version');
+        // a LIVE snapshot with the same content and a newer version keeps the path it always had (the money work runs: the order row's time moves)
+        $t = $t->modify('+1 hour');
+        $s->store($ch, '1567511', self::body(3, self::list(), $lines), 'api');
+        self::assertNotSame($before[1]['updated_at'] ?? null, self::$db->value("SELECT updated_at FROM sale_order WHERE order_ref = '1567511'"), 'a live one is worked out again');
+    }
+
+    public function testAListCwTookIsKeptWhenNewerSnapshotsWithoutOneReplaceItBeforeTheJob(): void
+    {
+        self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');
+        $ch = (int) $this->site('vapeandgo', 'live')->channelId;
+        // F1 #3 (the final review): v1 with a list waits for the money job; v2 (no list: a connector that could not send it whole, or an older
+        // one) replaces it before the job, then v3 (no list, a refund): the list CW acknowledged with v1 is kept, with the version it came with
+        $s = new OrderSnapshots(self::$db);
+        $lines = self::linesOf('91000171', '91000172');
+        self::assertSame('stored', $s->accept($ch, '1567531', self::body(1, self::list(), $lines), 'api')['result']);
+        self::assertSame('stored', $s->accept($ch, '1567531', self::body(2, null, $lines), 'api')['result']);
+        self::assertSame(1, (int) self::$db->value("SELECT discounts_from FROM order_snapshot_queue WHERE order_ref = '1567531'"), 'the waiting row keeps v1\'s list');
+        $refund = $lines;
+        $refund['lines'][0]['refund_inc'] = 500;
+        self::assertSame('stored', $s->accept($ch, '1567531', self::body(3, null, $refund), 'api')['result']);
+        $s->applyQueued();
+        self::assertSame([1250, 320, 1], [self::head($ch, '1567531')['points_inc'] ?? null, self::head($ch, '1567531')['coupons_inc'] ?? null,
+            self::head($ch, '1567531')['snapshot_version'] ?? null], 'v1\'s list, recorded with v1');
+        self::assertSame(500, (int) self::$db->value("SELECT refund_inc FROM sale_line WHERE line_id = '91000171'"), 'v3\'s money worked out');
+        self::assertSame(3, (int) self::$db->value("SELECT version FROM order_snapshot WHERE order_ref = '1567531'"));
+        self::assertTrue(SaleDiscounts::ofOrder(self::$db, $ch, '1567531')['older'] ?? false, 'the order page says the list came with an earlier version');
+    }
+
+    public function testTheMoneyJobWorksTheLiveSnapshotsBeforeTheBackFillOnes(): void
+    {
+        self::assertTrue(self::tableExists('sale_discount'), 'migration 0090');
+        $ch = (int) $this->site('vapeandgo', 'live')->channelId;
+        // F1 #4 (the final review): a back-fill snapshot waiting first, a live one after it: the money job takes the live one first
+        $t = new \DateTimeImmutable('2026-11-20 10:00:00', new \DateTimeZone('UTC'));
+        $s = new OrderSnapshots(self::$db, static function () use (&$t): \DateTimeImmutable {
+            return $t;
+        });
+        $s->accept($ch, '1567521', self::body(1, self::list(), self::linesOf('91000151', '91000152')), 'api', false, true);
+        $t = $t->modify('+1 minute');
+        $s->accept($ch, '1567522', self::body(1, self::list(), self::linesOf('91000161', '91000162')), 'api');
+        $r = $s->applyQueued(1);
+        self::assertSame([1, ['1567521']], [$r['applied'], self::$db->column('SELECT order_ref FROM order_snapshot_queue WHERE failed = 0')],
+            'the live one worked out first; the back-fill one still waits');
+        // a back-fill snapshot replacing a live one that waits keeps it live
+        $t = $t->modify('+1 minute');
+        $s->accept($ch, '1567522', self::body(2, self::list(), ['grand_inc' => 1900] + self::linesOf('91000161', '91000162')), 'api');
+        $s->accept($ch, '1567522', self::body(3, self::list(), ['grand_inc' => 1910] + self::linesOf('91000161', '91000162')), 'api', false, true);
+        self::assertSame(0, (int) self::$db->value("SELECT history FROM order_snapshot_queue WHERE order_ref = '1567522'"), 'once live, live');
+        $s->applyQueued();
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM order_snapshot_queue WHERE failed = 0'));
     }
 
     public function testTheCodesTableCountsEachOrderOnceInItsOtherCodesRowAndItsTotal(): void

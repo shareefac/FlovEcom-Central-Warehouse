@@ -51,6 +51,34 @@ final class SnapshotQueueRouteTest extends ApiKernelTestCase
         self::$db->exec('DELETE FROM order_snapshot_queue');
     }
 
+    public function testABackFillSnapshotIsTakenOnlyWhileTheMoneyQueueHasRoom(): void
+    {
+        // CW-1204 F1 #4 (the final review): a shop's back-fill marks its snapshots (?history=1); CW takes one only while its money queue has room
+        // for a back-fill (the same limit as GET /v1/snapshot-queue, shared by the shops): else 429 history_later, nothing stored; a live
+        // snapshot is taken whatever the queue
+        [$site, $key] = $this->apiSite('vapebig', 'live');
+        $ch = (int) $site->channelId;
+        self::$db->exec("INSERT INTO reservation (channel_id, order_ref, status, committed_at, created_at) VALUES (?, '1500000', 'committed', ?, ?)",
+            [$ch, '2026-10-28 10:28:00.000000', '2026-10-28 10:28:00.000000']);
+        $body = static fn (int $v, string $no): array => ['v' => 1, 'version' => $v, 'order_no' => $no, 'status' => 'completed', 'placed_at' => '2026-11-19T21:04:05Z',
+            'paid_at' => '2026-11-19T21:05:00Z', 'gateway' => 'globalpay', 'currency' => 'GBP', 'parent_ref' => null,
+            'lines' => [['line_id' => '88' . $no, 'variant_id' => '40123', 'qty' => 1, 'price_inc' => 1299, 'discount_inc' => 200, 'cancelled' => false,
+                'refund_inc' => 0, 'free' => false]], 'delivery' => null, 'order_refund_inc' => 0, 'grand_inc' => 1099, 'parcels' => [],
+            'discounts' => [['kind' => 'coupon', 'code' => 'ZZTEST', 'amount_inc' => 200, 'refunded' => false]]];
+        $res = $this->call('PUT', '/v1/orders/1567501/snapshot?history=1', $key, $body(1, '1567501'));
+        self::assertSame(['result' => 'stored', 'version' => 1], self::data($res), 'room: a back-fill snapshot is taken');
+        self::assertSame(1, (int) self::$db->value("SELECT history FROM order_snapshot_queue WHERE order_ref = '1567501'"), 'and marked a back-fill one');
+        $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s.u');
+        self::wait($ch, OrderSnapshots::BACKFILL_MAX_WAITING, $now);
+        $busy = $this->call('PUT', '/v1/orders/1567502/snapshot?history=1', $key, $body(1, '1567502'));
+        self::envelope($busy, 429, 'history_later');
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM order_snapshot_queue WHERE order_ref = '1567502'"), 'nothing stored');
+        self::assertSame(['result' => 'stored', 'version' => 1], self::data($this->call('PUT', '/v1/orders/1567503/snapshot', $key, $body(1, '1567503'))),
+            'a live snapshot is taken whatever the queue');
+        self::assertSame(0, (int) self::$db->value("SELECT history FROM order_snapshot_queue WHERE order_ref = '1567503'"), 'and is a live one');
+        self::$db->exec('DELETE FROM order_snapshot_queue');
+    }
+
     public function testAnOrdersOnlyShopIsRefusedTheRoute(): void
     {
         // R2 (CW-1145 live, 0089): an orders_only channel (Hayati Vapes) has no snapshots and no back-fill: the kernel's allow-list refuses it
