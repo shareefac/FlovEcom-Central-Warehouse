@@ -6,6 +6,8 @@
 // small pill, the order's number opening it (the old sixth and seventh columns under a cell: how long it waits under Paid, the order's note
 // under its number, what its units are now under the status, who undid a sending under when; a late one says after how many hours it is
 // late). No figures strip on a list (RD-B8): each list's count is in its Show choice. No form here posts anything.
+// CW-1208: above the list, "Refunded but still held: N orders, M items" with the link to those orders only (or back to every order while
+// they are shown); under a waiting order's number, its refund marks (whole refunded lines; "please check" for the rest).
 ?>
 <?= $head(\CW\Ui\Words::MENU['sales_dispatch'], intro: 'sales_dispatch', aside: $explain('sales_dispatch', \CW\Ui\Words::MENU['sales_dispatch'])) ?>
 <form class="toolbar" method="get" aria-label="<?= $word('UI', 'filter') ?>">
@@ -22,10 +24,21 @@
       <option value="<?= $e($it['query']['channel'] ?? '') ?>"<?php if ($it['current']): ?> selected<?php endif; ?>><?= $e($it['label']) ?> (<?= $n($it['count']) ?>)</option>
 <?php endforeach; ?>
     </select>
+<?php if ($refundOnly): ?>
+    <input type="hidden" name="refunded" value="1">
+<?php endif; ?>
     <button type="submit" class="btn sm"><?= $word('DOC_LIST', 'show') ?></button>
   </div>
 </form>
 
+<?php if ($refundHeld !== null || $refundOnly): ?>
+<div class="note refund-held" role="status">
+<?php if ($refundHeld !== null): ?>
+  <p><?= $e($refundHeld) ?></p>
+<?php endif; ?>
+  <p><?php if ($refundOnly): ?><?= $word('DISPATCH', 'refund_shown') ?> <?php endif; ?><a href="<?= $e($refundLink['href']) ?>"><?= $e($refundLink['word']) ?></a></p>
+</div>
+<?php endif; ?>
 <?php if ($lateCapped !== null): ?>
 <p class="note"><?= $e($lateCapped) ?></p>
 <?php endif; ?>
@@ -54,7 +67,7 @@
     <tbody>
 <?php foreach ($grp['rows'] as $r): ?>
       <tr>
-        <th scope="row" class="c-head c-item"><a class="o-name row-link" href="<?= $u($r['href']) ?>"><?= $e($r['ref']) ?></a><?php if ($r['note'] !== ''): ?><span class="o-sub"><?= $e($r['note']) ?></span><?php endif; ?></th>
+        <th scope="row" class="c-head c-item"><a class="o-name row-link" href="<?= $u($r['href']) ?>"><?= $e($r['ref']) ?></a><?php if ($r['note'] !== ''): ?><span class="o-sub"><?= $e($r['note']) ?></span><?php endif; ?><?php foreach ($r['refund'] as $m): ?><span class="o-sub refund-mark refund-<?= $e($m['kind']) ?>"><?= $e($m['text']) ?></span><?php endforeach; ?></th>
         <td data-label="<?= $word('DISPATCH', 'store') ?>"><?= $e($r['store']) ?></td>
         <td class="c-status doc-st <?= $e($r['tone']) ?>"><span class="chip"><?= $e($r['chipWord']) ?></span><?php if ($r['group'] === 'late'): ?><span class="o-sub"><?= $say('DISPATCH', 'tile_late_sub', $lateHours) ?></span><?php endif; ?></td>
         <td data-label="<?= $word('DISPATCH', 'paid') ?>"><?= $when($r['paid']) ?><?php if ($r['waited'] !== ''): ?><span class="o-sub"><?= $word('DISPATCH', 'waiting') ?>: <?= $e($r['waited']) ?></span><?php endif; ?></td>
