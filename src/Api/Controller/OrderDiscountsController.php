@@ -31,7 +31,10 @@ final class OrderDiscountsController
         $raw = $c->request->body(self::MAX_BYTES);
         $json = $c->json();
         $orders = $json['orders'] ?? null;
-        if (!is_array($orders) || !array_is_list($orders) || $orders === [] || count($orders) > SaleDiscounts::BACKFILL_MAX_ORDERS) {
+        // F4 N3 (the tester): `orders` must be a JSON ARRAY in the raw body (an object with "0", "1" keys decodes like a list: refused whole)
+        $o = json_decode($raw, false, 64);
+        if (!$o instanceof \stdClass || !is_array($o->orders ?? null)
+            || !is_array($orders) || !array_is_list($orders) || $orders === [] || count($orders) > SaleDiscounts::BACKFILL_MAX_ORDERS) {
             throw new CwException('bad_request', 'orders must be a list of 1 to ' . SaleDiscounts::BACKFILL_MAX_ORDERS . ' orders', 400, ['field' => 'orders']);
         }
         $lock = 'cw_order_discounts:' . sha1(($c->db->settings->database ?? '') . ':' . (string) $c->channel->id);

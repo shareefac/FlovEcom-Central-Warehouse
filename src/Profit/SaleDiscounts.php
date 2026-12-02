@@ -297,13 +297,16 @@ final class SaleDiscounts
     /**
      * One order's points and coupons for its page (two primary-key reads): null when its shop sent no list (not sent yet); else its entries in
      * their order, their total, the order's discount, the mark, and `older`: the list came with an earlier snapshot than the newest CW holds of
-     * the order (order_snapshot: the newest had none; R1: a list-only or no-list snapshot never rewrites the order's own row).
+     * the order (order_snapshot: the newest had none; R1: a list-only or no-list snapshot never rewrites the order's own row). F4 N2 (the tester):
+     * compared with the newest snapshot's OWN list read time (its discounts_as_of), else its version: a live list read a moment before its
+     * snapshot's version was given shows no such note; a list kept from an earlier snapshot (F1 #3: the newest came without one) still does.
      *
      * @return array{entries: list<array{kind: string, code: ?string, points: ?int, amount_inc: int, refunded: bool}>, total: int, order_discount: int, differs: bool, older: bool}|null
      */
     public static function ofOrder(Db $db, int $channelId, string $ref): ?array
     {
-        $h = $db->one('SELECT d.points_inc, d.coupons_inc, d.order_discount_inc, d.differs, d.snapshot_version, s.version AS newest FROM sale_discount d '
+        $h = $db->one('SELECT d.points_inc, d.coupons_inc, d.order_discount_inc, d.differs, d.snapshot_version, '
+            . "COALESCE(CAST(JSON_EXTRACT(s.body, '$.discounts_as_of') AS UNSIGNED), s.version) AS newest FROM sale_discount d "
             . 'LEFT JOIN order_snapshot s ON s.channel_id = d.channel_id AND s.order_ref = d.order_ref WHERE d.channel_id = ? AND d.order_ref = ?', [$channelId, $ref]);
         if ($h === null) {
             return null;

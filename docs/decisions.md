@@ -23499,3 +23499,6 @@ list read later is the same snapshot). The tie rule, both sources: an EQUAL vers
 same list again is a no-op, nothing written, not even updated_at). POST /v1/order-discounts keeps the JSON types (the raw body read again: an
 item must be an object, order_ref a string, discounts a JSON array of objects, as_of a string: else `bad` before anything is read or written),
 and an as_of before SaleDiscounts::AS_OF_FIRST (2026-01-01) or more than 10 minutes ahead of CW is `bad`.
+F4 (the tester's check of F3): the order page's "earlier version" note compares the list with the newest snapshot's OWN list read time
+(discounts_as_of), else its version (a live list read a moment before its version: no note; a list kept from an earlier snapshot: the note);
+POST /v1/order-discounts refuses (400) a body whose raw `orders` is not a JSON array.
