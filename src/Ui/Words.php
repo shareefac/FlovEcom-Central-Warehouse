@@ -1507,6 +1507,24 @@ final class Words
         'undone_unlinked' => 'Units that are not linked to a warehouse item move no stock, so an undone sending of one is not listed here.',
         'late_capped' => 'The late figure looked at the oldest %s waiting orders only.',
         'csv_more' => 'only the oldest %s waiting orders: choose one store for the rest',
+        // CW-1208 (the owner, 2 Dec 2026): a paid order the shop refunded while CW still keeps its items to send.
+        'refund_full_one' => 'Refunded %s (1 item). This item will not be sent. Cancel it in the shop\'s admin to free the stock.',
+        'refund_full_many' => 'Refunded %s (%s items). These items will not be sent. Cancel them in the shop\'s admin to free the stock.',
+        'refund_check' => 'Part refunded %s - please check.',
+        'refund_lost' => 'Cancelled on the shop but still held here - tell the office.',
+        // R1 (the lead, 2 Dec 2026): each kind counted apart, only when it is not zero.
+        'refund_cancel_count' => 'Refunded, to cancel: %s, %s.',
+        'refund_check_count' => 'Part refunded, to check: %s.',
+        'refund_lost_count' => 'Cancelled on the shop, still held: %s, %s.',
+        'refund_orders_one' => '1 order',
+        'refund_orders_many' => '%s orders',
+        'refund_items_one' => '1 item',
+        'refund_items_many' => '%s items',
+        'refund_only' => 'Show only these orders',
+        'refund_all' => 'Show every order waiting to ship',
+        'refund_shown' => 'Only the orders with a mark are shown.',
+        'none_refunded' => 'Nothing to cancel or check.',
+        'none_refunded_text' => 'No paid order of this choice that waits to ship was refunded or cancelled on the shop.',
     ];
 
     /** A waiting order's status label on Dispatch: paid longer ago than the setting's hours, or not. */
@@ -3209,7 +3227,11 @@ final class Words
             . 'An order that was already open when the store joined CW shows the day it joined.',
         'sales_dispatch' => '**Waiting to ship** is every paid unit the store has not sent yet. **Late** is the number of orders paid longer ago than the hours '
             . 'set on the Settings page. **Sent today** and **Sent this week** (from Monday) are the orders with a unit sent then, also when the customer '
-            . 'sent it back later. **Sending undone** is a dispatch the store reset: the unit is back with the orders waiting to ship.',
+            . 'sent it back later. **Sending undone** is a dispatch the store reset: the unit is back with the orders waiting to ship. '
+            . '**Refunded, to cancel** is a paid order the shop refunded in full for items that still wait here: CW frees their stock only when '
+            . 'staff cancel the items in the shop\'s admin ("Restock and cancel items"). **Part refunded, to check** is a part refund, or a refund '
+            . 'CW cannot match to the items still waiting. **Cancelled on the shop, still held** is an item the shop cancelled whose cancel never '
+            . 'reached CW: tell the office.',
         'join_undo' => 'Vape and Go sometimes sells one product on two pages. **Join** them when they are the same product: both pages then use one warehouse product, '
             . 'so stock and sales are kept together on one product. Nothing changes on the website. If you joined two that are different, **Undo the join**: the page gets its own product '
             . 'back (with its stock, less what sold since), or becomes a new product. Once the website sells warehouse stock, joining or undoing needs a second matching lead.',

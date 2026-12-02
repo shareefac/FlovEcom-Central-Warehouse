@@ -23,7 +23,16 @@ use CW\Ui\Words;
  *                              undone this week) and one of four lists (`show`): waiting to ship, oldest order first (each with its
  *                              payment time, how long it has waited, Late / On time, and whether its sending was undone before);
  *                              sent today; sent this week (newest sending first); sending undone (newest first, one row per unit).
- * The stores send orders and undo a sending; nothing here changes either.
+ *                              CW-1208 (the owner, 2 Dec 2026): a waiting order of a website whose unsent items the shop refunded is
+ *                              marked (SalesViews::refundsHeld): "Refunded £X ... Cancel them in the shop's admin" for whole lines,
+ *                              "Part refunded £X - please check." for what CW cannot tie to a whole unsent line; R1: "Cancelled on
+ *                              the shop but still held here - tell the office." for a line the shop cancelled whose unit CW still
+ *                              holds (a lost cancel); above the list, for the store chosen, each kind apart and only when not zero
+ *                              ("Refunded, to cancel: N orders, M items", "Part refunded, to check: K orders", "Cancelled on the
+ *                              shop, still held: N orders, M items"), linking to the waiting list of the marked orders only
+ *                              (`refunded=1`); nothing when there are none.
+ * The stores send orders and undo a sending; nothing here changes either (a refund mark changes and frees nothing: the shop's
+ * "Restock and cancel items" does, through its hook).
  */
 final class DispatchController
 {
@@ -43,6 +52,10 @@ final class DispatchController
         $since = SalesViews::since($now);
         $cutoff = Clock::db($now->modify('-' . $set['late_hours'] . ' hours'));
 
+        // CW-1208: the waiting orders of the chosen websites that the shop refunded (one read for the count, the marks and the filter).
+        $refunds = $views->refundsHeld($views->siteStores($chosen));
+        $refundOnly = $show === 'waiting' && $req->param('refunded') === '1';
+
         $counts = $views->waitingCounts($storeIds);
         $mine = array_intersect_key($counts, array_flip($chosen));
         $late = $views->late($mine, $cutoff, $set['scan_max']);
@@ -59,10 +72,10 @@ final class DispatchController
         ];
 
         $code = $store === null ? null : (string) $store['code'];
-        $base = ['channel' => $code, 'show' => $show === 'waiting' ? null : $show];
+        $base = ['channel' => $code, 'show' => $show === 'waiting' ? null : $show, 'refunded' => $refundOnly ? '1' : null];
         $names = array_column($stores, 'name', 'id');
         $list = match ($show) {
-            'waiting' => $this->waitingList($ctx, $views, $chosen, $names, $set, $base),
+            'waiting' => $this->waitingList($ctx, $views, $chosen, $names, $set, $base, $refunds, $refundOnly),
             'today', 'week' => $this->sentList($ctx, $views, $chosen, $names, $since[$show], $set, $base),
             default => $this->undoneList($ctx, $views, $chosen, $names, $set, $base),
         };
@@ -81,7 +94,65 @@ final class DispatchController
             'lateCapped' => $figures['late_capped'] ? Words::say('DISPATCH', 'late_capped', $set['scan_max']) : null,
             'shows' => $shows,
             'show' => $show,
+            'refundHeld' => self::refundHeld($refunds),
+            'refundOnly' => $refundOnly,
+            'refundLink' => ['href' => Html::url(self::PATH, ['channel' => $code, 'refunded' => $refundOnly ? null : '1']),
+                'word' => Words::DISPATCH[$refundOnly ? 'refund_all' : 'refund_only']],
         ] + $list, 200, ['title' => Words::MENU['sales_dispatch']]);
+    }
+
+    /**
+     * CW-1208 R1 (the lead, 2 Dec 2026: never "3 orders, 0 items"): the lines above the list, each kind apart and only when it is not zero:
+     * "Refunded, to cancel: N orders, M items" (the orders with lines refunded in full and still held, and those items), "Part refunded,
+     * to check: K orders", "Cancelled on the shop, still held: N orders, M items" (the lost cancels); [] when there are none.
+     *
+     * @param array<int, array{channel_id: int, full_pence: int, full_items: int, check_pence: int, lost_items: int}> $refunds
+     * @return list<string>
+     */
+    public static function refundHeld(array $refunds): array
+    {
+        $orders = static fn (int $n): string => $n === 1 ? Words::DISPATCH['refund_orders_one'] : Words::say('DISPATCH', 'refund_orders_many', $n);
+        $items = static fn (int $n): string => $n === 1 ? Words::DISPATCH['refund_items_one'] : Words::say('DISPATCH', 'refund_items_many', $n);
+        $of = static fn (string $k): array => array_filter($refunds, static fn (array $r): bool => $r[$k] > 0);
+        $out = [];
+        if (($cancel = $of('full_items')) !== []) {
+            $out[] = Words::say('DISPATCH', 'refund_cancel_count', $orders(count($cancel)), $items(array_sum(array_column($cancel, 'full_items'))));
+        }
+        if (($check = $of('check_pence')) !== []) {
+            $out[] = Words::say('DISPATCH', 'refund_check_count', $orders(count($check)));
+        }
+        if (($lost = $of('lost_items')) !== []) {
+            $out[] = Words::say('DISPATCH', 'refund_lost_count', $orders(count($lost)), $items(array_sum(array_column($lost, 'lost_items'))));
+        }
+        return $out;
+    }
+
+    /**
+     * CW-1208: the marks of one waiting order (none when the shop refunded or cancelled nothing of what it still waits for): its whole
+     * refunded lines, then what CW cannot tie to a whole unsent line, then (R1) its lines the shop cancelled while CW holds their units.
+     * Money as the screens show it (£64.52).
+     *
+     * @param array{channel_id: int, full_pence: int, full_items: int, check_pence: int, lost_items: int}|null $r
+     * @return list<array{kind: string, text: string}>
+     */
+    public static function refundMarks(?array $r): array
+    {
+        if ($r === null) {
+            return [];
+        }
+        $out = [];
+        if ($r['full_items'] > 0) {
+            $money = Html::money(\CW\Profit\ProfitViews::gbp($r['full_pence']));
+            $out[] = ['kind' => 'full', 'text' => $r['full_items'] === 1 ? Words::say('DISPATCH', 'refund_full_one', $money)
+                : Words::say('DISPATCH', 'refund_full_many', $money, $r['full_items'])];
+        }
+        if ($r['check_pence'] > 0) {
+            $out[] = ['kind' => 'check', 'text' => Words::say('DISPATCH', 'refund_check', Html::money(\CW\Profit\ProfitViews::gbp($r['check_pence'])))];
+        }
+        if ($r['lost_items'] > 0) {
+            $out[] = ['kind' => 'lost', 'text' => Words::DISPATCH['refund_lost']];
+        }
+        return $out;
     }
 
     /** How long ago a payment was, in words: "under an hour", "1 hour", "26 hours", "3 days" (two days or more). */
@@ -110,12 +181,19 @@ final class DispatchController
      * @param array<int, string> $names
      * @param array{page: int, late_hours: int} $set
      * @param array<string, ?string> $base
+     * @param array<int, array{channel_id: int, full_pence: int, full_items: int, check_pence: int, lost_items: int}> $refunds by order id, oldest first
      * @return array<string, mixed>
      */
-    private function waitingList(Context $ctx, SalesViews $views, array $stores, array $names, array $set, array $base): array
+    private function waitingList(Context $ctx, SalesViews $views, array $stores, array $names, array $set, array $base, array $refunds, bool $refundOnly): array
     {
         $after = UiRequest::id($ctx->req->param('after'));
-        $page = $views->waiting($stores, $after, $set['page']);
+        if ($refundOnly) {
+            // CW-1208: the marked orders only, oldest first, by the same key (they were read whole: a few at most).
+            $ids = array_values(array_filter(array_keys($refunds), static fn (int $id): bool => $after === null || $id > $after));
+            $page = ['ids' => array_slice($ids, 0, $set['page']), 'next' => count($ids) > $set['page'] ? $ids[$set['page'] - 1] : null];
+        } else {
+            $page = $views->waiting($stores, $after, $set['page']);
+        }
         $orders = $views->rows($page['ids']);
         $refs = [];
         foreach ($orders as $r) {
@@ -138,7 +216,8 @@ final class DispatchController
             }
             $rows[] = ['href' => SalesController::PATH . '/' . (int) $r['id'], 'ref' => (string) $r['ref'], 'store' => (string) ($names[$r['channel_id']] ?? ''),
                 'paid' => $paid, 'waited' => $paid === null ? '' : self::age($paid), 'group' => $isLate ? 'late' : 'on_time', 'tone' => Words::tone('DISPATCH_CHIP', $isLate ? 'late' : 'on_time'),
-                'chipWord' => Words::DISPATCH_CHIP[$isLate ? 'late' : 'on_time'], 'units' => (int) $r['by_state']['allocated'], 'note' => implode(' · ', $notes)];
+                'chipWord' => Words::DISPATCH_CHIP[$isLate ? 'late' : 'on_time'], 'units' => (int) $r['by_state']['allocated'], 'note' => implode(' · ', $notes),
+                'refund' => self::refundMarks($refunds[(int) $r['id']] ?? null)];
         }
         // The board's groups (docs/decisions.md W10): the late ones, then the ones on time, oldest first in each.
         $groups = [];
@@ -151,7 +230,8 @@ final class DispatchController
         return ['groups' => $groups,
             'next_link' => $page['next'] === null ? null : Html::url(self::PATH, $base + ['after' => $page['next']]),
             'next_word' => Words::DISPATCH['later'], 'start_link' => $after === null ? null : Html::url(self::PATH, $base),
-            'none' => [Words::DISPATCH['none_waiting'], Words::DISPATCH['none_waiting_text']], 'extra' => null];
+            'none' => $refundOnly ? [Words::DISPATCH['none_refunded'], Words::DISPATCH['none_refunded_text']] : [Words::DISPATCH['none_waiting'], Words::DISPATCH['none_waiting_text']],
+            'extra' => null];
     }
 
     /**

@@ -29,7 +29,10 @@ use DateTimeZone;
  *     stock_ledger (channel_id, unit_id);
  *   - Dispatch: the waiting units of a store, reservation_unit (channel_id, state, reservation_id), oldest order first; the units
  *     sent in a period, reservation_unit (channel_id, state, dispatched_at, reservation_id), read from the index alone; sending undone,
- *     stock_ledger (channel_id, movement_type, id), the week turned into ledger ids through stock_ledger (created_at);
+ *     stock_ledger (channel_id, movement_type, id), the week turned into ledger ids through stock_ledger (created_at); refunded but
+ *     still held (CW-1208, refundsHeld): the same waiting range grouped by order, each order's reservation and money record (sale_order)
+ *     by their primary keys, then only a refunded order's waiting units (reservation_unit (reservation_id)) and each one's own line
+ *     (sale_line) by its primary key; and (R1) each waiting unit's own line by its primary key, kept when the shop cancelled it;
  *   - Returns: reservation_unit (channel_id, state, reservation_id) per (store, kind), newest order first; where each unit's stock is
  *     now from its own ledger rows and its recount (count_review's unique dedupe key).
  * EXPLAIN of every statement on a filled schema: docs/decisions.md PD12.
@@ -745,6 +748,149 @@ final class SalesViews
             . self::marks($refs) . ") AND l.movement_type = 'unship'", [$channelId, ...$refs]) as $ref) {
             $out[(string) $ref] = true;
         }
+        return $out;
+    }
+
+    /**
+     * CW-1208: the websites among these stores (channel.kind `site`, ChannelKind::fromRow: a schema before 0089 has only websites). An
+     * orders_only shop (Hayati Vapes) has no money in CW, so it is never looked at for refunds.
+     *
+     * @param list<int> $stores
+     * @return list<int>
+     */
+    public function siteStores(array $stores): array
+    {
+        if ($stores === []) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->all('SELECT * FROM channel WHERE id IN (' . self::marks($stores) . ') ORDER BY id', $stores) as $c) {
+            if (\CW\ChannelKind::fromRow($c) === \CW\ChannelKind::SITE) {
+                $out[] = (int) $c['id'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * CW-1208 (the owner, 2 Dec 2026): the paid orders of these websites that CW still holds units of to send (reservation_unit
+     * `allocated`, the Dispatch list's own "waiting") while the shop's money record of the same order (sale_order / sale_line, worked out
+     * from its snapshot) shows a refund. READ ONLY: nothing is changed or freed here; the shop's "Restock and cancel items" frees the stock.
+     *
+     * A waiting unit is tied to its sale line by the store and the shop's line id: reservation_unit (channel_id, unit_id) = sale_line
+     * (channel_id, line_id), one shop line being ONE unit (SnapshotBody::LINE_QTY; D30), of the same order (sale_line.order_ref = the
+     * reservation's order_ref), not gone from a newer snapshot (removed_at NULL). Per order:
+     *   - full: a tied line not cancelled, not free, refunded at least what it cost the customer after its discount (refund_inc >=
+     *     price_inc - discount_inc, and above 0): its refund and its item ("these items will not be sent");
+     *   - check: what CW cannot tie to a whole unsent line, never guessed: a tied line refunded in part (or a free line with a refund), the
+     *     order-level refund (order_refund_inc; the delivery refund is never counted), and, when a waiting unit has no line of its own,
+     *     the refunds of the order's lines that are no unit CW knows (they may be that unit's);
+     *   - lost (R1, the lead, 2 Dec 2026): a tied line the SHOP cancelled (sale_line.cancelled) while CW still holds its unit to send: the
+     *     shop's cancel never reached CW (its hook H14a); its items. Never a refund figure (a cancelled line's refund is not counted above);
+     *   - nothing for a refund on a line that is sent, cancelled, released or returned in CW (its unit is not waiting: a line cancelled on
+     *     the shop AND in CW is no lost cancel), or on an order with no money record yet.
+     * There is no refund date: the snapshot carries none (order_snapshot.stored_at is when CW stored it, not when the shop refunded).
+     *
+     * One statement for every store (a branch each, in this order): the store's waiting orders from the waiting range of
+     * ix_reservation_unit_store_state alone (grouped, as late() reads them), each order's reservation and money record by their primary
+     * keys, kept only when it holds a refund (sale_order.order_refund_inc or line_refund_inc: the sum of its live lines' refunds, so no
+     * refunded line is missed); then only those orders' waiting units (ix_reservation_unit_reservation) and each one's line by its primary
+     * key, returning only the units that matter. In the same statement (R1), per store, the lost cancels: the waiting range again (the index
+     * alone), each unit's line by its primary key, kept only when the shop cancelled it, then its reservation's order_ref by its primary key
+     * (the same order); no index holds a line's cancel, so this branch reads one line per waiting unit. A second statement only for orders
+     * with a waiting unit no line names and line refunds.
+     *
+     * @param list<int> $stores websites only (siteStores)
+     * @return array<int, array{channel_id: int, full_pence: int, full_items: int, check_pence: int, lost_items: int}> by order id (reservation.id),
+     *   oldest first
+     */
+    public function refundsHeld(array $stores): array
+    {
+        if ($stores === []) {
+            return [];
+        }
+        $branches = [];
+        foreach ($stores as $store) {
+            $branches[] = "SELECT /*+ JOIN_FIXED_ORDER() INDEX(u ix_reservation_unit_reservation) */ 'refund' AS kind, o.reservation_id AS id, r.channel_id, r.order_ref, sl.line_id, "
+                . 'sl.price_inc, sl.discount_inc, sl.refund_inc, sl.cancelled, sl.is_free, so.order_refund_inc, so.line_refund_inc '
+                . 'FROM (SELECT ' . self::HINT_STATE . "ru.reservation_id FROM reservation_unit ru WHERE ru.channel_id = ? AND ru.state = 'allocated' GROUP BY ru.reservation_id) o "
+                . 'JOIN reservation r ON r.id = o.reservation_id '
+                . 'JOIN sale_order so ON so.channel_id = r.channel_id AND so.order_ref = r.order_ref AND (so.order_refund_inc > 0 OR so.line_refund_inc > 0) '
+                . "JOIN reservation_unit u ON u.reservation_id = r.id AND u.state = 'allocated' "
+                . 'LEFT JOIN sale_line sl ON sl.channel_id = u.channel_id AND sl.line_id = u.unit_id AND sl.order_ref = so.order_ref AND sl.removed_at IS NULL '
+                . 'WHERE so.order_refund_inc > 0 OR (sl.line_id IS NOT NULL AND sl.refund_inc > 0 AND sl.cancelled = 0) OR (sl.line_id IS NULL AND so.line_refund_inc > 0)';
+            // R1: the lost cancels (a line the shop cancelled, its unit still waiting in CW).
+            $branches[] = "SELECT /*+ JOIN_FIXED_ORDER() INDEX(ru ix_reservation_unit_store_state) */ 'lost' AS kind, ru.reservation_id AS id, r.channel_id, r.order_ref, "
+                . 'sl.line_id, 0 AS price_inc, 0 AS discount_inc, 0 AS refund_inc, 1 AS cancelled, 0 AS is_free, 0 AS order_refund_inc, 0 AS line_refund_inc '
+                . 'FROM reservation_unit ru JOIN sale_line sl ON sl.channel_id = ru.channel_id AND sl.line_id = ru.unit_id AND sl.cancelled = 1 AND sl.removed_at IS NULL '
+                . "JOIN reservation r ON r.id = ru.reservation_id AND r.order_ref = sl.order_ref WHERE ru.channel_id = ? AND ru.state = 'allocated'";
+        }
+        $orders = [];
+        $untie = [];
+        $orderLevel = [];
+        $params = [];
+        foreach ($stores as $store) {
+            array_push($params, $store, $store);
+        }
+        foreach ($this->db->all('SELECT x.* FROM ' . self::union($branches) . ' x', $params) as $u) {
+            $id = (int) $u['id'];
+            $o = $orders[$id] ?? ['channel_id' => (int) $u['channel_id'], 'full_pence' => 0, 'full_items' => 0, 'check_pence' => 0, 'lost_items' => 0];
+            if ($u['kind'] === 'lost') {
+                $o['lost_items']++;
+                $orders[$id] = $o;
+                continue;
+            }
+            if (!isset($orderLevel[$id])) {
+                // The order-level refund once per order (every waiting unit of it carries the same figure).
+                $orderLevel[$id] = true;
+                $o['check_pence'] += max(0, (int) $u['order_refund_inc']);
+            }
+            if ($u['line_id'] === null) {
+                if ((int) $u['line_refund_inc'] > 0) {
+                    $untie[(int) $u['channel_id']][strtolower((string) $u['order_ref'])] = [$id, (string) $u['order_ref']];
+                }
+            } elseif ((int) $u['cancelled'] === 0 && (int) $u['refund_inc'] > 0) {
+                $refund = (int) $u['refund_inc'];
+                if ((int) $u['is_free'] === 0 && $refund >= (int) $u['price_inc'] - (int) $u['discount_inc']) {
+                    $o['full_pence'] += $refund;
+                    $o['full_items']++;
+                } else {
+                    $o['check_pence'] += $refund;
+                }
+            }
+            $orders[$id] = $o;
+        }
+        // A waiting unit with no line of its own, on an order with line refunds: the refunds of its lines that are no unit CW knows
+        // (a line whose unit is sent, cancelled or returned is that unit's), never guessed onto a line. One statement for every store
+        // (500 orders at a time): ix_sale_line_order, then the unit's primary key; none while every waiting unit has its line.
+        $want = [];
+        foreach ($untie as $store => $refs) {
+            foreach ($refs as [, $ref]) {
+                $want[] = [$store, $ref];
+            }
+        }
+        foreach (array_chunk($want, 500) as $chunk) {
+            $by = [];
+            foreach ($chunk as [$store, $ref]) {
+                $by[$store][] = $ref;
+            }
+            $where = [];
+            $params = [];
+            foreach ($by as $store => $refs) {
+                $where[] = '(sl.channel_id = ? AND sl.order_ref IN (' . self::marks($refs) . '))';
+                array_push($params, $store, ...$refs);
+            }
+            foreach ($this->db->all('SELECT sl.channel_id, sl.order_ref, SUM(sl.refund_inc) AS untied FROM sale_line sl LEFT JOIN reservation_unit ru '
+                . 'ON ru.channel_id = sl.channel_id AND ru.unit_id = sl.line_id WHERE (' . implode(' OR ', $where) . ') AND sl.removed_at IS NULL AND sl.cancelled = 0 '
+                . 'AND sl.refund_inc > 0 AND ru.unit_id IS NULL GROUP BY sl.channel_id, sl.order_ref', $params) as $r) {
+                $hit = $untie[(int) $r['channel_id']][strtolower((string) $r['order_ref'])] ?? null;
+                if ($hit !== null) {
+                    $orders[$hit[0]]['check_pence'] += (int) $r['untied'];
+                }
+            }
+        }
+        $out = array_filter($orders, static fn (array $o): bool => $o['full_items'] > 0 || $o['check_pence'] > 0 || $o['lost_items'] > 0);
+        ksort($out);
         return $out;
     }
 
