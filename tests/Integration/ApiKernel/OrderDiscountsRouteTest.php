@@ -180,6 +180,26 @@ final class OrderDiscountsRouteTest extends ApiKernelTestCase
             'recorded with its read time');
     }
 
+    public function testOrdersSentAsAnObjectAreRefusedAndTheOrderPageNoteFollowsTheListsOwnVersion(): void
+    {
+        [$site, $key] = $this->apiSite('vapebig', 'live');
+        $ch = (int) $site->channelId;
+        $s = new OrderSnapshots(self::$db);
+        // F4 N2 (the tester): a live snapshot whose list was read a moment before the snapshot's version was given (as the connector sends it):
+        // the order page must NOT say the list came with an earlier version
+        $s->store($ch, '1567607', self::snap(self::ms('2026-12-01T12:00:00Z') + 40, '8816071', self::coupon('ZZLIVE')) + ['discounts_as_of' => '2026-12-01T12:00:00.000Z'], 'api');
+        self::assertFalse(\CW\Profit\SaleDiscounts::ofOrder(self::$db, $ch, '1567607')['older'] ?? true, 'a live list read just before its snapshot: no "earlier version" note');
+        // a newer snapshot WITHOUT a list (an older connector): the list CW keeps came with an earlier one: the note
+        $refund = self::snap(self::ms('2026-12-01T13:00:00Z'), '8816071', null);
+        $refund['lines'][0]['refund_inc'] = 100;
+        $s->store($ch, '1567607', $refund, 'api');
+        self::assertTrue(\CW\Profit\SaleDiscounts::ofOrder(self::$db, $ch, '1567607')['older'] ?? false, 'the newest snapshot without a list: the note');
+        // F4 N3 (the tester): `orders` as a JSON OBJECT (its "0" key decodes like a list) is refused whole, the stored list untouched
+        $raw = '{"orders":{"0":{"order_ref":"1567607","discounts":{},"as_of":"2026-12-01T14:00:00Z"}}}';
+        self::envelope($this->call('POST', '/v1/order-discounts', $key, null, 'odb-test-0017', ['Content-Type' => 'application/json'], $raw), 400, 'bad_request');
+        self::assertSame(['ZZLIVE'], self::codes('1567607'), 'nothing erased');
+    }
+
     public function testAnOrdersOnlyShopIsRefused(): void
     {
         [$hy, $key] = $this->apiSite('hayativapes', 'shadow');
