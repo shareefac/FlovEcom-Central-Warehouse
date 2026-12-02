@@ -42,7 +42,8 @@ final class SaleDiscounts
 
     /**
      * The order's list replaced whole (inside apply()'s transaction, under the order's guards; $order = its sale_order row as just written).
-     * $list null (a snapshot without one): the order's rows removed.
+     * $list null (a snapshot without one: an older connector, or a 0.4.21 that could not send the list whole): the order's rows are KEPT as they
+     * were sent (PC5), only their day, the order's discount and the mark follow the order as written now.
      *
      * @param list<array<string, mixed>>|null $list SnapshotBody's normalised entries
      * @param array<string, mixed> $order
