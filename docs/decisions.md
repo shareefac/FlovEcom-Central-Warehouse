@@ -23412,7 +23412,7 @@ already holds the reservation's row lock first (`lockReservation`, FOR UPDATE), 
 `attempt` could not serve: it moves only on a new attempt, never on an extension.
 **RV2. Every reserve and release answer says it** (`revision`, the value AFTER the call): reserve `held` (201), `extended`, `already_paid`,
 `lines_changed` (422), the tombstone `released` (409); release `released`, `already_released`, `stale_attempt`, `tombstoned` (1),
-`use_cancel` (409). A refused reserve (`refused`, 409: nothing held, nothing changed) and a unit conflict (422 `unit_conflict`) have none.
+`use_cancel` (409); a refused reserve (`refused`, 409: nothing held, nothing changed) and a reserve's unit conflict (422 `unit_conflict`) say the order's reservation's revision when it has one (a released or expired one), explicit null when it has none (the final review's #15).
 **RV3. `POST /v1/reservations/{ref}/release` takes `expected_revision`** (optional, an integer >= 1; anything else 400 bad_request): when
 the reservation is no longer at that revision - or there is none - CW changes NOTHING (no unit, no balance, no ledger row, no tombstone)
 and answers 409 `reservation_changed`, data {order_ref, status (held | committed | released | expired | none), attempt (null for none),

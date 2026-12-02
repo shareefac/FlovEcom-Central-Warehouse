@@ -164,7 +164,8 @@ final class Reservations
         $existing = $res === null ? [] : $this->unitsOf($res['id']);
         $conflict = $this->unitConflicts($ch['id'], $res['id'] ?? null, $lines);
         if ($conflict !== null) {
-            return OpResult::of($conflict->status, $conflict->body + ['expires_at' => null]); // R2: a reserve answer says the hold's expiry
+            // R2 + final review #15: a reserve answer says the order's reservation's revision and the hold's expiry (explicit null: none)
+            return OpResult::of($conflict->status, $conflict->body + ['revision' => $res['revision'] ?? null, 'expires_at' => $res === null ? null : self::holdExpiry($res)]);
         }
         $snap = $this->listings($ch['id'], array_column($lines, 'variant_id'));
         $wh = $ch['warehouse_id'];
@@ -216,7 +217,7 @@ final class Reservations
         }
         if ($reasons !== []) {
             return OpResult::of(409, $base + ['error' => 'refused', 'reasons' => array_keys($reasons),
-                'status' => $res['status'] ?? 'none', 'expires_at' => null, 'lines' => $views]);
+                'status' => $res['status'] ?? 'none', 'revision' => $res['revision'] ?? null, 'expires_at' => $res === null ? null : self::holdExpiry($res), 'lines' => $views]);
         }
 
         $expires = $this->expiry($ch);
