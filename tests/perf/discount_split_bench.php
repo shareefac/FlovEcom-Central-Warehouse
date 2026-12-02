@@ -198,6 +198,6 @@ $resendWith = $run(7000000, $list); // the back-fill: CW held the order without 
 $out['apply_ms_per_order'] = ['without_list' => round($without, 2), 'with_list' => round($with, 2), 'resend_adding_list' => round($resendWith, 2),
     'list_adds' => round($with - $without, 2)];
 $out['backfill_cw_estimate'] = ['orders' => $opt['orders'], 'money_work_min' => round($opt['orders'] * $resendWith / 60000, 1),
-    'note' => 'the back-fill sends at most 10 a second (72 minutes for 43,000); CW works each one out in the minute job (2,000 an run, 45 s)'];
+    'note' => 'what re-sending every snapshot would cost; the back-fill does not: it posts lists only (POST /v1/order-discounts, 1-200 orders a call, one call at a time per shop) and CW writes no money work (PC12)'];
 $out['seconds'] = round(microtime(true) - $t0, 1);
 echo json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CW\Ui\Controller;
 
 use CW\Clock;
+use CW\Ops\Snapshot;
 use CW\Ui\Context;
 use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
@@ -33,12 +34,24 @@ use CW\Ui\Words;
  *                              (`refunded=1`); nothing when there are none.
  * The stores send orders and undo a sending; nothing here changes either (a refund mark changes and frees nothing: the shop's
  * "Restock and cancel items" does, through its hook).
+ * combined-0421 (the final review, Codex 9): every read of the page - the marks, the filtered ids, the rows and their units, the figures - in
+ * ONE consistent snapshot (Snapshot::read: REPEATABLE READ, read only, no lock), so a unit shipped meanwhile never shows "cancel" for an item
+ * already sent; the page is rendered after it.
  */
 final class DispatchController
 {
     public const PATH = '/ui/stock/sales/dispatch';
+    /** Tests only: run right after the refund marks are read, inside the page's reads (proves they are one snapshot). */
+    public static ?\Closure $afterRefunds = null;
 
     public function index(Context $ctx): HtmlResponse
+    {
+        $data = Snapshot::read($ctx->db, fn (): array => $this->read($ctx));
+        return $ctx->page('sales_dispatch', $data, 200, ['title' => Words::MENU['sales_dispatch']]);
+    }
+
+    /** @return array<string, mixed> the page's data, read in the caller's snapshot */
+    private function read(Context $ctx): array
     {
         $req = $ctx->req;
         $views = new SalesViews($ctx->db);
@@ -53,7 +66,10 @@ final class DispatchController
         $cutoff = Clock::db($now->modify('-' . $set['late_hours'] . ' hours'));
 
         // CW-1208: the waiting orders of the chosen websites that the shop refunded (one read for the count, the marks and the filter).
-        $refunds = $views->refundsHeld($views->siteStores($chosen));
+        $refunds = $views->refundsHeld($views->siteStores($chosen), $now);
+        if (self::$afterRefunds !== null) {
+            (self::$afterRefunds)();
+        }
         $refundOnly = $show === 'waiting' && $req->param('refunded') === '1';
 
         $counts = $views->waitingCounts($storeIds);
@@ -85,7 +101,7 @@ final class DispatchController
             // Each list's count beside its name (RD-B8: a list shows no figures strip; the strip's waiting, today, week and undone).
             $shows[] = ['value' => $s, 'label' => Words::DISPATCH['show_' . $s], 'count' => (int) ($figures[$s] ?? 0), 'current' => $show === $s];
         }
-        return $ctx->page('sales_dispatch', [
+        return [
             'channel' => $code,
             'storeItems' => ReviewController::storeItems($stores, self::PATH, ['show' => $base['show']], $code,
                 array_map(static fn (array $c): int => $c['orders'], $counts), true),
@@ -98,7 +114,7 @@ final class DispatchController
             'refundOnly' => $refundOnly,
             'refundLink' => ['href' => Html::url(self::PATH, ['channel' => $code, 'refunded' => $refundOnly ? null : '1']),
                 'word' => Words::DISPATCH[$refundOnly ? 'refund_all' : 'refund_only']],
-        ] + $list, 200, ['title' => Words::MENU['sales_dispatch']]);
+        ] + $list;
     }
 
     /**

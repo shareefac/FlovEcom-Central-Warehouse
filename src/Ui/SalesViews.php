@@ -66,6 +66,12 @@ final class SalesViews
 
     private const HINT_PLACED = '/*+ INDEX(r ix_reservation_store_placed) */ ';
     private const HINT_STATE = '/*+ INDEX(ru ix_reservation_unit_store_state) */ ';
+    /**
+     * combined-0421 (the final review, top model Low 1): a lost cancel is shown only when the shop's line AND CW's unit were both last changed
+     * more than this many minutes ago (sale_line.updated_at, reservation_unit.updated_at): an item staff just un-cancelled, or a cancel still in
+     * the shop's outbox, is not marked while it settles.
+     */
+    public const LOST_GRACE_MIN = 15;
     private const HINT_SENT = '/*+ INDEX(ru ix_reservation_unit_store_sent) */ ';
     private const HINT_TYPE = '/*+ INDEX(l ix_stock_ledger_store_type) */ ';
     private const SENT = "('shipped', 'returned')";
@@ -786,7 +792,8 @@ final class SalesViews
      *     order-level refund (order_refund_inc; the delivery refund is never counted), and, when a waiting unit has no line of its own,
      *     the refunds of the order's lines that are no unit CW knows (they may be that unit's);
      *   - lost (R1, the lead, 2 Dec 2026): a tied line the SHOP cancelled (sale_line.cancelled) while CW still holds its unit to send: the
-     *     shop's cancel never reached CW (its hook H14a); its items. Never a refund figure (a cancelled line's refund is not counted above);
+     *     shop's cancel never reached CW (its hook H14a); its items. Never a refund figure (a cancelled line's refund is not counted above).
+     *     combined-0421: only when the line and the unit were both last changed more than LOST_GRACE_MIN minutes before $now;
      *   - nothing for a refund on a line that is sent, cancelled, released or returned in CW (its unit is not waiting: a line cancelled on
      *     the shop AND in CW is no lost cancel), or on an order with no money record yet.
      * There is no refund date: the snapshot carries none (order_snapshot.stored_at is when CW stored it, not when the shop refunded).
@@ -801,14 +808,16 @@ final class SalesViews
      * with a waiting unit no line names and line refunds.
      *
      * @param list<int> $stores websites only (siteStores)
+     * @param ?\DateTimeImmutable $now the page's clock (the lost cancels' grace); null: now
      * @return array<int, array{channel_id: int, full_pence: int, full_items: int, check_pence: int, lost_items: int}> by order id (reservation.id),
      *   oldest first
      */
-    public function refundsHeld(array $stores): array
+    public function refundsHeld(array $stores, ?\DateTimeImmutable $now = null): array
     {
         if ($stores === []) {
             return [];
         }
+        $quiet = Clock::db(($now ?? Clock::now())->modify('-' . self::LOST_GRACE_MIN . ' minutes'));
         $branches = [];
         foreach ($stores as $store) {
             $branches[] = "SELECT /*+ JOIN_FIXED_ORDER() INDEX(u ix_reservation_unit_reservation) */ 'refund' AS kind, o.reservation_id AS id, r.channel_id, r.order_ref, sl.line_id, "
@@ -819,18 +828,21 @@ final class SalesViews
                 . "JOIN reservation_unit u ON u.reservation_id = r.id AND u.state = 'allocated' "
                 . 'LEFT JOIN sale_line sl ON sl.channel_id = u.channel_id AND sl.line_id = u.unit_id AND sl.order_ref = so.order_ref AND sl.removed_at IS NULL '
                 . 'WHERE so.order_refund_inc > 0 OR (sl.line_id IS NOT NULL AND sl.refund_inc > 0 AND sl.cancelled = 0) OR (sl.line_id IS NULL AND so.line_refund_inc > 0)';
-            // R1: the lost cancels (a line the shop cancelled, its unit still waiting in CW).
+            // R1: the lost cancels (a line the shop cancelled, its unit still waiting in CW). combined-0421: both quiet for LOST_GRACE_MIN minutes,
+            // the unit's change time read for the matched rows only (ru2, by its primary key, after the cancelled line was found)
             $branches[] = "SELECT /*+ JOIN_FIXED_ORDER() INDEX(ru ix_reservation_unit_store_state) */ 'lost' AS kind, ru.reservation_id AS id, r.channel_id, r.order_ref, "
                 . 'sl.line_id, 0 AS price_inc, 0 AS discount_inc, 0 AS refund_inc, 1 AS cancelled, 0 AS is_free, 0 AS order_refund_inc, 0 AS line_refund_inc '
                 . 'FROM reservation_unit ru JOIN sale_line sl ON sl.channel_id = ru.channel_id AND sl.line_id = ru.unit_id AND sl.cancelled = 1 AND sl.removed_at IS NULL '
-                . "JOIN reservation r ON r.id = ru.reservation_id AND r.order_ref = sl.order_ref WHERE ru.channel_id = ? AND ru.state = 'allocated'";
+                . "JOIN reservation r ON r.id = ru.reservation_id AND r.order_ref = sl.order_ref "
+                . 'JOIN reservation_unit ru2 ON ru2.channel_id = ru.channel_id AND ru2.unit_id = ru.unit_id '
+                . "WHERE ru.channel_id = ? AND ru.state = 'allocated' AND sl.updated_at <= ? AND ru2.updated_at <= ?";
         }
         $orders = [];
         $untie = [];
         $orderLevel = [];
         $params = [];
         foreach ($stores as $store) {
-            array_push($params, $store, $store);
+            array_push($params, $store, $store, $quiet, $quiet);
         }
         foreach ($this->db->all('SELECT x.* FROM ' . self::union($branches) . ' x', $params) as $u) {
             $id = (int) $u['id'];

@@ -187,6 +187,16 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
         $code = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$a]);
         $this->ok($this->commit($this->hy, 'W900.1', [self::line($code, 'W900.1.1')], 'unreserved'));
         $this->hayatiMoney();
+        $this->changedAgo('-1 hour');
+    }
+
+    /** combined-0421 (the lost cancels' grace): every unit and shop line (or only $ids) last changed at real time + $ago. @param list<string> $ids */
+    private function changedAgo(string $ago, array $ids = []): void
+    {
+        $t = Clock::db($this->real->modify($ago));
+        $in = $ids === [] ? '' : ' WHERE unit_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')';
+        self::$db->exec('UPDATE reservation_unit SET updated_at = ?' . $in, [$t, ...$ids]);
+        self::$db->exec('UPDATE sale_line SET updated_at = ?' . str_replace('unit_id', 'line_id', $in), [$t, ...$ids]);
     }
 
     /** Hayati's order W900.1 with a full refund on its unit's line, as the snapshot service never writes one (HY7). */
@@ -326,6 +336,77 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
         }
     }
 
+    /**
+     * combined-0421 (the final review, top model Low 1): "Cancelled on the shop, still held" only when the shop's line AND CW's unit were both
+     * last changed more than 15 minutes ago (an item staff just un-cancelled, a cancel still in the shop's outbox), in the mark and the count.
+     */
+    public function testALostCancelIsShownOnlyWhenTheLineAndTheUnitWereQuietForFifteenMinutes(): void
+    {
+        $this->orders();
+        try {
+            $web = $this->signIn($this->uiUser('warehouse'));
+            self::assertSame([self::LOST], self::marks($this->page($web))['1376924'] ?? null, 'both quiet for an hour: marked');
+            $count = static fn (UiResponse $p): string => (string) (self::heldNote($p)[0] ?? '');
+            foreach ([['line', ['7402'], 'sale_line'], ['unit', ['7402'], 'reservation_unit']] as [$what, $ids, $table]) {
+                foreach (['-14 minutes' => false, '-16 minutes' => true] as $ago => $shown) {
+                    $this->changedAgo('-1 hour');
+                    $col = $table === 'sale_line' ? 'line_id' : 'unit_id';
+                    self::$db->exec("UPDATE {$table} SET updated_at = ? WHERE {$col} = ?", [Clock::db($this->real->modify($ago)), $ids[0]]);
+                    $page = $this->page($web);
+                    self::assertSame($shown ? [self::LOST] : [], self::marks($page)['1376924'] ?? null, "the {$what} last changed {$ago}");
+                    self::assertStringContainsString($shown ? 'Cancelled on the shop, still held: 2 orders, 2 items.' : 'Cancelled on the shop, still held: 1 order, 1 item.',
+                        $count($page), "the count, the {$what} last changed {$ago}");
+                }
+            }
+            // a lost cancel that just happened on both sides: not marked, not counted, until it has been quiet
+            $this->changedAgo('-1 hour');
+            $this->changedAgo('-1 minute', ['7402', '7993']);
+            $page = $this->page($web);
+            self::assertSame([[], ['Refunded £6.00 (1 item). ' . self::CANCEL_ONE, 'Part refunded £1.00 - please check.']],
+                [self::marks($page)['1376924'] ?? null, self::marks($page)['1376932'] ?? null]);
+            self::assertStringNotContainsString('Cancelled on the shop', $count($page));
+        } finally {
+            $this->noHayatiMoney();
+        }
+    }
+
+    /**
+     * combined-0421 (the final review, Codex 9): the page's marks, its rows and their units are read at ONE moment: a unit shipped right after the
+     * marks were read (another connection) shows on the next page, never as "cancel" beside an item already sent on this one.
+     */
+    public function testTheMarksAndTheUnitsAreReadAtOneMoment(): void
+    {
+        $vpg = $this->site('vapeandgo', 'live');
+        $this->listing($vpg, '40123', $this->item('strict', 50, 'Delta liquid'));
+        $this->paid($vpg, '1500001', [self::line('40123', '8101', '8102')]);
+        $this->snap($vpg, '1500001', [self::sl('8101', 699, 699), self::sl('8102', 699)]);
+        $web = $this->signIn($this->uiUser('warehouse'));
+        $units = static function (UiResponse $p, string $ref): string {
+            $xp = new \DOMXPath($p->dom());
+            foreach ($xp->query('//table[contains(@class, "dispatch-waiting")]/tbody/tr') as $tr) {
+                if (self::squash((string) $xp->evaluate('string(th/a[contains(@class, "row-link")])', $tr)) === $ref) {
+                    return (string) preg_replace('/^.* (\d+)$/', '$1', self::squash((string) $tr->textContent));
+                }
+            }
+            return 'no row';
+        };
+        $cancel = ['Refunded £6.99 (1 item). ' . self::CANCEL_ONE];
+        $sent = $this->sentAt();
+        \CW\Ui\Controller\DispatchController::$afterRefunds = function () use ($vpg, $sent): void {
+            \CW\Ui\Controller\DispatchController::$afterRefunds = null;
+            $this->ok($this->ship($vpg, '1500001', ['8101'], $sent)); // the engine's own connection: committed at once
+        };
+        try {
+            $page = $this->page($web);
+            self::assertSame([$cancel, '2'], [self::marks($page)['1500001'] ?? null, $units($page, '1500001')],
+                'one moment: the refunded unit still waiting there, so its mark and both units (never the mark beside 1 unit when that one was sent)');
+        } finally {
+            \CW\Ui\Controller\DispatchController::$afterRefunds = null;
+        }
+        $after = $this->page($web);
+        self::assertSame([[], '1'], [self::marks($after)['1500001'] ?? null, $units($after, '1500001')], 'the next page: sent, nothing to cancel');
+    }
+
     public function testTheCountFollowsTheStoreChosenAndShowsThoseOrdersOnly(): void
     {
         $this->orders();
@@ -431,6 +512,8 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
         $now = $this->real;
         $at = static fn (int $i): string => "'" . Clock::db($now->modify('-' . (int) (($total - $i) * 2592000 / $total) . ' seconds')) . "'";
         $isWaiting = static fn (int $i): bool => $i >= $shipped;
+        // combined-0421 (the lost cancels' 15-minute grace): every seeded unit and line was last changed at its order's time, or an hour ago
+        $changed = static fn (int $i): string => 'LEAST(' . $at($i) . ", '" . Clock::db($now->modify('-1 hour')) . "')";
         $per = static fn (int $i): int => $isWaiting($i) ? $perWaiting : $perShipped;
         self::bulk('INSERT INTO reservation (id, channel_id, order_ref, status, attempt, origin, committed_at, created_at)', $total,
             static fn (int $i): string => ($firstId + $i) . ", {$ch}, '" . ($firstRef + $i) . "', 'committed', 1, 'reserved', " . $at($i) . ', ' . $at($i));
@@ -442,12 +525,12 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
             }
         }
         $uid = static fn (int $i, int $k): string => (string) ($firstRef * 100 + $i * 20 + $k);
-        self::bulk('INSERT INTO reservation_unit (channel_id, unit_id, reservation_id, listing_id, sku_id, units_per_item, warehouse_id, state, dispatched_at, created_at)',
-            count($units), static function (int $n) use ($units, $ch, $uid, $firstId, $listing, $sku, $wh, $isWaiting, $at, $shipped): string {
+        self::bulk('INSERT INTO reservation_unit (channel_id, unit_id, reservation_id, listing_id, sku_id, units_per_item, warehouse_id, state, dispatched_at, created_at, updated_at)',
+            count($units), static function (int $n) use ($units, $ch, $uid, $firstId, $listing, $sku, $wh, $isWaiting, $at, $shipped, $changed): string {
                 [$i, $k] = $units[$n];
                 $w = $isWaiting($i);
                 $state = !$w ? 'shipped' : (($i - $shipped) % 40 === 27 && $k === 1 ? 'cancelled' : 'allocated');
-                return "{$ch}, '" . $uid($i, $k) . "', " . ($firstId + $i) . ", {$listing}, {$sku}, 1, {$wh}, '{$state}', " . ($w ? 'NULL' : $at($i)) . ', ' . $at($i);
+                return "{$ch}, '" . $uid($i, $k) . "', " . ($firstId + $i) . ", {$listing}, {$sku}, 1, {$wh}, '{$state}', " . ($w ? 'NULL' : $at($i)) . ', ' . $at($i) . ', ' . $changed($i);
             });
         if (!$money) {
             return ['orders' => 0, 'cancel_orders' => 0, 'cancel_items' => 0, 'check_orders' => 0, 'lost_orders' => 0, 'lost_items' => 0];
@@ -477,12 +560,12 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
             $lines[] = [$i, $k];
         }
         self::bulk('INSERT INTO sale_line (channel_id, line_id, order_ref, variant_id, listing_id, sku_id, qty, units, price_inc, refund_inc, cancelled, day, updated_at)',
-            count($lines), static function (int $n) use ($lines, $ch, $uid, $firstRef, $listing, $sku, $at, $full, $part, $untied, $three, $cancelled): string {
+            count($lines), static function (int $n) use ($lines, $ch, $uid, $firstRef, $listing, $sku, $at, $full, $part, $untied, $three, $cancelled, $changed): string {
                 [$i, $k] = $lines[$n];
                 $refund = ($full($i) && $k < 2) ? 299 : (($part($i) && $k === 0) ? 100 : (($untied($i) && $k === 19) ? 250 : (($three($i) && $k === 2) ? 100 : 0)));
                 $c = $cancelled($i, $k);
                 return "{$ch}, '" . $uid($i, $k) . "', '" . ($firstRef + $i) . "', '40123', {$listing}, {$sku}, 1, " . ($c ? 0 : 1) . ", 299, {$refund}, " . ($c ? 1 : 0)
-                    . ', DATE(' . $at($i) . '), ' . $at($i);
+                    . ', DATE(' . $at($i) . '), ' . $changed($i);
             });
         $out = ['orders' => 0, 'cancel_orders' => 0, 'cancel_items' => 0, 'check_orders' => 0, 'lost_orders' => 0, 'lost_items' => 0];
         for ($i = $shipped; $i < $total; $i++) {
@@ -596,7 +679,8 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
             (new SalesViews($db))->refundsHeld($sites);
             $main = array_values(array_filter(RecordingStatement::$sql, static fn (string $q): bool => str_contains($q, 'JOIN_FIXED_ORDER')));
             self::assertCount(1, $main, 'one statement for every store');
-            $plan = self::$db->all('EXPLAIN ' . $main[0], array_merge(...array_map(static fn (int $id): array => [$id, $id], $sites))); // each store: its refunds, its lost cancels (R1)
+            $quiet = Clock::db(Clock::now()->modify('-' . SalesViews::LOST_GRACE_MIN . ' minutes'));
+            $plan = self::$db->all('EXPLAIN ' . $main[0], array_merge(...array_map(static fn (int $id): array => [$id, $id, $quiet, $quiet], $sites))); // each store: its refunds, its lost cancels (R1, combined-0421: quiet for 15 minutes)
             $seen = [];
             foreach ($plan as $p) {
                 $t = (string) $p['table'];
