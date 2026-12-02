@@ -28,7 +28,7 @@ final class OrderDiscountsController
 
     public function post(Context $c): Response
     {
-        $c->request->body(self::MAX_BYTES);
+        $raw = $c->request->body(self::MAX_BYTES);
         $json = $c->json();
         $orders = $json['orders'] ?? null;
         if (!is_array($orders) || !array_is_list($orders) || $orders === [] || count($orders) > SaleDiscounts::BACKFILL_MAX_ORDERS) {
@@ -39,7 +39,7 @@ final class OrderDiscountsController
             return Response::error(429, 'busy', 'another back-fill call of this shop is being worked: send the next one after it')->withHeader('Retry-After', '2');
         }
         try {
-            $results = SaleDiscounts::backfill($c->db, $c->channel->id, $orders, Clock::now());
+            $results = SaleDiscounts::backfill($c->db, $c->channel->id, $orders, Clock::now(), self::shapes($raw));
         } finally {
             try {
                 $c->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
@@ -50,5 +50,42 @@ final class OrderDiscountsController
         $n = array_count_values(array_column($results, 'result'));
         return Response::ok(['results' => $results, 'written' => $n['written'] ?? 0, 'skipped_newer' => $n['skipped_newer'] ?? 0,
             'unknown_order' => $n['unknown_order'] ?? 0, 'bad' => $n['bad'] ?? 0]);
+    }
+
+    /**
+     * F3 #5 (Codex final2): the JSON types the decoded arrays lose ({} and [] both decode to an array), read from the raw body: per item index
+     * the first field that is not in the contract's shape (the item an object; order_ref a string; discounts a JSON ARRAY of objects; as_of a
+     * string). Pure.
+     *
+     * @return array<int, string>
+     */
+    public static function shapes(string $raw): array
+    {
+        try {
+            $o = json_decode($raw, false, 64, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return []; // the kernel's own decode refused it already
+        }
+        $out = [];
+        foreach (($o instanceof \stdClass && is_array($o->orders ?? null)) ? $o->orders : [] as $i => $it) {
+            $f = "orders[{$i}]";
+            if (!$it instanceof \stdClass) {
+                $out[$i] = $f;
+            } elseif (!is_string($it->order_ref ?? null)) {
+                $out[$i] = "{$f}.order_ref";
+            } elseif (!is_array($it->discounts ?? null)) {
+                $out[$i] = "{$f}.discounts";
+            } elseif (!is_string($it->as_of ?? null)) {
+                $out[$i] = "{$f}.as_of";
+            } else {
+                foreach ($it->discounts as $j => $e) {
+                    if (!$e instanceof \stdClass) {
+                        $out[$i] = "{$f}.discounts[{$j}]";
+                        break;
+                    }
+                }
+            }
+        }
+        return $out;
     }
 }

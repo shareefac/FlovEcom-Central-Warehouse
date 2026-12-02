@@ -265,6 +265,17 @@ final class SnapshotBody
         // CW-1204: the list only when sent (its absence keeps the body, and its hash, as it always was)
         if (array_key_exists('discounts', $raw)) {
             $out['discounts'] = self::discounts($raw['discounts']);
+            // F3 #4 (Codex final2): when the shop READ that list (connector 0.4.21: the batch's read time, UTC with milliseconds): the list's version
+            // in CW (SaleDiscounts: the newest list wins), never the later time the snapshot was queued; without it, the snapshot's version
+            if (array_key_exists('discounts_as_of', $raw)) {
+                try {
+                    $out['discounts_as_of'] = SaleDiscounts::asOfMs($raw['discounts_as_of'], $now, 'discounts_as_of');
+                } catch (CwException $e) {
+                    throw self::bad('discounts_as_of', $e->getMessage());
+                }
+            }
+        } elseif (array_key_exists('discounts_as_of', $raw)) {
+            throw self::bad('discounts_as_of', 'discounts_as_of goes only with a discounts list');
         }
         return $out;
     }
@@ -331,7 +342,8 @@ final class SnapshotBody
     /** sha256 of the normalised content without its version (and without any `ref` of a bulk line). */
     public static function hash(array $body): string
     {
-        unset($body['version'], $body['ref']);
+        // (F3 #4: discounts_as_of is when the shop read the list, not its content: an identical resend read later is the same snapshot)
+        unset($body['version'], $body['ref'], $body['discounts_as_of']);
         return hash('sha256', Idempotency::canonicalJson($body));
     }
 

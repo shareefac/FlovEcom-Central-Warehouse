@@ -44,13 +44,17 @@ final class SaleDiscounts
     public const BACKFILL_MAX_ORDERS = 200;
     /** F2: how far ahead of CW's clock a back-fill's as_of may be (a shop clock a little fast): beyond it the order is `bad`. */
     public const BACKFILL_AHEAD_SEC = 600;
+    /** F3 #8 (Codex final2): the earliest as_of taken (no list was read before CW-1204's year): anything before it is `bad`, never a negative version. */
+    public const AS_OF_FIRST = '2026-01-01T00:00:00Z';
 
     /**
      * The order's list replaced whole (inside apply()'s transaction, under the order's guards; $order = its sale_order row as just written,
      * with `snapshot_version` = the version the list comes with). $list null (a snapshot without one: an older connector, or a 0.4.21 that
      * could not send the list whole): the order's rows are KEPT as they were sent (PC5), only their day, the order's discount and the mark follow
      * the order as written now. F2 (PC12): the NEWEST list wins: a list whose version is below the one CW holds (a shop's back-fill read the
-     * order later than this snapshot was built) is kept out the same way. Returns written | kept (a list not taken) | none (no list).
+     * order later than this snapshot was built) is kept out the same way. F3 #7 (Codex final2), the tie rule for both sources: an EQUAL version
+     * never replaces what CW holds (the first one written stays; the same list again is a no-op). Returns written | same (an equal version,
+     * the same list: nothing changed) | kept (a list not taken) | none (no list).
      *
      * @param list<array<string, mixed>>|null $list SnapshotBody's normalised entries
      * @param array<string, mixed> $order
@@ -60,20 +64,24 @@ final class SaleDiscounts
         $day = ($order['paid_at'] ?? null) !== null && ($order['parent_ref'] ?? null) === null && ($order['day'] ?? null) !== null ? (string) $order['day'] : null;
         $orderDiscount = (int) ($order['discount_inc'] ?? 0);
         $kept = false;
+        $same = false;
         if ($list !== null) {
             $held = $db->value('SELECT snapshot_version FROM sale_discount WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
-            $kept = $held !== null && (int) $held > (int) ($order['snapshot_version'] ?? 0);
+            $kept = $held !== null && (int) $held >= (int) ($order['snapshot_version'] ?? 0);
+            $same = $kept && (int) $held === (int) ($order['snapshot_version'] ?? 0) && self::entriesOf($db, $channelId, $ref) === self::entryRows($list);
         }
         if ($list === null || $kept) {
             // no list: what was sent stays; its day and its mark follow the order as written now (the invariant's terms)
-            $h = $db->one('SELECT points_inc, coupons_inc FROM sale_discount WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
-            if ($h !== null) {
-                $differs = abs((int) $h['points_inc'] + (int) $h['coupons_inc'] - $orderDiscount) > self::DIFF_PENCE ? 1 : 0;
+            $h = $db->one('SELECT points_inc, coupons_inc, day, order_discount_inc, differs FROM sale_discount WHERE channel_id = ? AND order_ref = ? FOR UPDATE',
+                [$channelId, $ref]);
+            $differs = $h === null ? 0 : (abs((int) $h['points_inc'] + (int) $h['coupons_inc'] - $orderDiscount) > self::DIFF_PENCE ? 1 : 0);
+            // (F3 #7: written only when the day, the order's discount or the mark moved: the same list again changes nothing at all)
+            if ($h !== null && ($h['day'] !== $day || (int) $h['order_discount_inc'] !== $orderDiscount || (int) $h['differs'] !== $differs)) {
                 $db->exec('UPDATE sale_discount SET day = ?, order_discount_inc = ?, differs = ?, updated_at = ? WHERE channel_id = ? AND order_ref = ?',
                     [$day, $orderDiscount, $differs, $now, $channelId, $ref]);
                 $db->exec('UPDATE sale_discount_entry SET day = ? WHERE channel_id = ? AND order_ref = ?', [$day, $channelId, $ref]);
             }
-            return $kept ? 'kept' : 'none';
+            return $same ? 'same' : ($kept ? 'kept' : 'none');
         }
         $db->exec('DELETE FROM sale_discount_entry WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
         $sum = self::sum($list);
@@ -107,18 +115,26 @@ final class SaleDiscounts
      * out, and a live snapshot older than the back-fill's read keeps the back-fill's list. Per item: written | skipped_newer | unknown_order (no
      * such order of this shop in CW) | bad (with the field). Idempotent: the same list again is written again, the same rows.
      *
+     * F3 #5 (Codex final2): $shapes = the JSON shape fault of item i as the raw body has it (OrderDiscountsController::shapes: an item not an
+     * object, order_ref not a string, discounts not a JSON array or an entry not an object, as_of not a string): `bad` before anything is read
+     * or written for it.
+     *
      * @param list<mixed> $items
+     * @param array<int, string> $shapes
      * @return list<array{order_ref: string|null, result: string, field?: string}>
      */
-    public static function backfill(Db $db, int $channelId, array $items, \DateTimeImmutable $now): array
+    public static function backfill(Db $db, int $channelId, array $items, \DateTimeImmutable $now, array $shapes = []): array
     {
         $out = [];
         $at = \CW\Clock::db($now);
         foreach ($items as $i => $it) {
             $ref = is_array($it) && is_string($it['order_ref'] ?? null) ? $it['order_ref'] : null;
             try {
-                if (!is_array($it)) {
-                    throw new \CW\CwException('bad_request', 'each order is an object', 400, ['field' => "orders[{$i}]"]);
+                if (isset($shapes[$i])) {
+                    throw new \CW\CwException('bad_request', 'this order is not in the contract\'s JSON shape', 400, ['field' => $shapes[$i]]);
+                }
+                if (!is_array($it) || !is_string($it['order_ref'] ?? null)) {
+                    throw new \CW\CwException('bad_request', 'each order is an object with a string order_ref', 400, ['field' => "orders[{$i}]"]);
                 }
                 $ref = SnapshotBody::orderRef((string) ($it['order_ref'] ?? ''), "orders[{$i}].order_ref");
                 $list = SnapshotBody::discountsList($it['discounts'] ?? null, "orders[{$i}].");
@@ -132,7 +148,8 @@ final class SaleDiscounts
                 if ($order === null) {
                     return 'unknown_order';
                 }
-                return self::write($db, $channelId, $ref, $list, ['snapshot_version' => $version] + $order, $at) === 'written' ? 'written' : 'skipped_newer';
+                // (F3 #7: the same list at the same version again is a no-op, said `written`; another list at an equal or older version: skipped)
+                return in_array(self::write($db, $channelId, $ref, $list, ['snapshot_version' => $version] + $order, $at), ['written', 'same'], true) ? 'written' : 'skipped_newer';
             });
             $out[] = ['order_ref' => $ref, 'result' => $r];
         }
@@ -152,7 +169,28 @@ final class SaleDiscounts
         if ($t->getTimestamp() > $now->getTimestamp() + self::BACKFILL_AHEAD_SEC) {
             throw new \CW\CwException('bad_request', 'as_of is ahead of CW\'s clock', 400, ['field' => $field]);
         }
+        if ($t->getTimestamp() < (new \DateTimeImmutable(self::AS_OF_FIRST))->getTimestamp()) {
+            throw new \CW\CwException('bad_request', 'as_of is before ' . self::AS_OF_FIRST, 400, ['field' => $field]);
+        }
         return $t->getTimestamp() * 1000 + (int) substr(str_pad($m[2] ?? '', 3, '0'), 0, 3);
+    }
+
+    /** @return list<array{0: string, 1: ?string, 2: ?int, 3: int, 4: int}> the order's entries CW holds (kind, code, points, amount, refunded), in order */
+    private static function entriesOf(Db $db, int $channelId, string $ref): array
+    {
+        return array_map(static fn (array $r): array => [(string) $r['kind'], $r['code'] === null ? null : (string) $r['code'], $r['points'] === null ? null : (int) $r['points'],
+            (int) $r['amount_inc'], (int) $r['refunded']], $db->all('SELECT kind, code, points, amount_inc, refunded FROM sale_discount_entry WHERE channel_id = ? AND order_ref = ? '
+            . 'ORDER BY pos', [$channelId, $ref]));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $list
+     * @return list<array{0: string, 1: ?string, 2: ?int, 3: int, 4: int}> a list as entriesOf() reads it back
+     */
+    private static function entryRows(array $list): array
+    {
+        return array_map(static fn (array $e): array => [(string) $e['kind'], $e['kind'] === 'coupon' ? $e['code'] : null, $e['kind'] === 'points' ? (int) $e['points'] : null,
+            (int) $e['amount_inc'], $e['refunded'] ? 1 : 0], array_values($list));
     }
 
     /** Tests only: told the invariant's read of the orders' points and coupons (R2: it lists the websites, never an orders_only shop). */

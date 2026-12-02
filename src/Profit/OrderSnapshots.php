@@ -205,8 +205,8 @@ final class OrderSnapshots
             return $this->db->transaction(function (Db $db) use ($channelId, $ref, $body, $hash, $source, $at): array {
                 // The newest CW holds: the one waiting (its row locked: the job takes it away only at the very end of its transaction), else
                 // the one worked out (read as committed; only the job writes it, from a queue row this read would have found).
-                $q = $db->one("SELECT version, body_hash, JSON_EXTRACT(body, '$.discounts') AS discounts, JSON_EXTRACT(body, '$." . self::LIST_FROM . "') AS list_from "
-                    . 'FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
+                $q = $db->one("SELECT version, body_hash, JSON_EXTRACT(body, '$.discounts') AS discounts, JSON_EXTRACT(body, '$." . self::LIST_FROM . "') AS list_from, "
+                    . "JSON_EXTRACT(body, '$.discounts_as_of') AS list_as_of FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ? FOR UPDATE", [$channelId, $ref]);
                 $cur = $q ?? $db->one('SELECT version, body_hash FROM order_snapshot WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
                 if ($cur !== null) {
                     $stored = (int) $cur['version'];
@@ -235,7 +235,7 @@ final class OrderSnapshots
                     $kept = json_decode((string) $q['discounts'], true, 16, JSON_THROW_ON_ERROR);
                     if (is_array($kept)) {
                         $body['discounts'] = $kept;
-                        $body[self::LIST_FROM] = (int) ($q['list_from'] ?? $q['version']);
+                        $body[self::LIST_FROM] = (int) ($q['list_as_of'] ?? $q['list_from'] ?? $q['version']); // F3 #4: the kept list's own read time
                     }
                 }
                 self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, $q !== null);
@@ -271,8 +271,20 @@ final class OrderSnapshots
      */
     public static function sameMoney(array $a, array $b): bool
     {
-        unset($a['version'], $a['discounts'], $a['ref'], $a[self::LIST_FROM], $b['version'], $b['discounts'], $b['ref'], $b[self::LIST_FROM]);
+        unset($a['version'], $a['discounts'], $a['ref'], $a[self::LIST_FROM], $a['discounts_as_of'], $b['version'], $b['discounts'], $b['ref'], $b[self::LIST_FROM],
+            $b['discounts_as_of']);
         return Idempotency::canonicalJson($a) === Idempotency::canonicalJson($b);
+    }
+
+    /**
+     * F3 #4 (Codex final2): the version of a body's discounts list: when the shop READ it (discounts_as_of), else the version of a list kept
+     * from an earlier snapshot (LIST_FROM), else the snapshot's own version. Pure.
+     *
+     * @param array<string, mixed> $body
+     */
+    public static function listVersion(array $body, int $version): int
+    {
+        return (int) ($body['discounts_as_of'] ?? $body[self::LIST_FROM] ?? $version);
     }
 
     /** The order's queue row made, or its snapshot replaced and its seq moved on (a newer snapshot to work out), its refusal forgotten. */
@@ -411,7 +423,7 @@ final class OrderSnapshots
                                 $order = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
                                 if ($order !== null) {
                                     SaleDiscounts::write($db, $channelId, (string) $order['order_ref'], $body['discounts'] ?? null,
-                                        ['snapshot_version' => (int) ($body[self::LIST_FROM] ?? $q['version'])] + $order, $now);
+                                        ['snapshot_version' => self::listVersion($body, (int) $q['version'])] + $order, $now);
                                     $listOnly = true;
                                 }
                             }
@@ -1062,7 +1074,7 @@ final class OrderSnapshots
         // CW-1204 (0090, docs/decisions.md PC4-PC5): the order's points and coupon codes as this snapshot's list says, replaced whole (none kept
         // when it has no list: an older connector); its own rows only, under its guards, after its sale_order row (their foreign key)
         // (F1 #3: a list kept from an earlier snapshot is recorded with the version it came with; F2: SaleDiscounts keeps a NEWER list it holds)
-        SaleDiscounts::write($db, $channelId, $ref, $body['discounts'] ?? null, ['snapshot_version' => (int) ($body[self::LIST_FROM] ?? $body['version'])] + $order, $now);
+        SaleDiscounts::write($db, $channelId, $ref, $body['discounts'] ?? null, ['snapshot_version' => self::listVersion($body, (int) $body['version'])] + $order, $now);
         // The re-send figures of the first order(s) of the chain(s) this one is (or was) in: its parent followed up to the order that is none's
         // re-send (PR143).
         $parents = [];

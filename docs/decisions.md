@@ -23491,3 +23491,11 @@ live snapshot older than the back-fill's read has its money worked out but leave
 while one runs). Removed with it: GET /v1/snapshot-queue (R1 #8) and OrderSnapshots::queueState / BACKFILL_MAX_*, the `history` mark (PUT
 ?history=1, 429 history_later, the queue's live-first order, history list-only replays) and 0090's two queue columns: 0090 is its two CREATE
 TABLE again. A live snapshot whose money is unchanged and whose list alone changed still writes the list alone (R1 #7, PC9).
+
+**PC13. The final reviews after the redesign (F3, 2 Dec 2026: Codex final2 #4 #5 #7 #8).** A list's version is when the shop READ it: a
+snapshot may carry `discounts_as_of` (UTC with milliseconds, only with a list; connector 0.4.21: the batch's read time), else the version of a
+list kept from an earlier snapshot, else the snapshot's version (OrderSnapshots::listVersion); the hash and sameMoney leave it out (an identical
+list read later is the same snapshot). The tie rule, both sources: an EQUAL version never replaces what CW holds (the first written stays; the
+same list again is a no-op, nothing written, not even updated_at). POST /v1/order-discounts keeps the JSON types (the raw body read again: an
+item must be an object, order_ref a string, discounts a JSON array of objects, as_of a string: else `bad` before anything is read or written),
+and an as_of before SaleDiscounts::AS_OF_FIRST (2026-01-01) or more than 10 minutes ahead of CW is `bad`.
