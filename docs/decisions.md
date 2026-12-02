@@ -23419,6 +23419,11 @@ and answers 409 `reservation_changed`, data {order_ref, status (held | committed
 revision (null for none), expected_revision}. Equal: the release as before (and its answer says the new revision). Absent: exactly as
 before (older connectors; R9's attempt rule unchanged). The idempotency request of a release carries `expected_revision` only when given,
 so a key an older connector stored replays as it did; the same key with another expected_revision is 422 idempotency_key_reused.
+**RV3a. R2 (Codex R2 #8, #9):** a PRESENT `expected_revision` that is not an integer >= 1 - null, 0, a string, a float, a list - is 400
+bad_request {field: expected_revision} and releases nothing (only an ABSENT field is a release as before). Every reserve and release answer,
+the 409s and 422s included, also says `expires_at`: the hold's real expiry (UTC ISO, microseconds, e.g. 2026-09-26T18:50:00.000000Z) while
+it is held, null when nothing is held (released, expired, committed, a tombstone, refused, none) - so the connector counts stock by CW's
+actual expiry (a cancelled unit moves the revision but not the expiry).
 **RV4. The connector's side** (0.4.20, builder B; relayed by the lead): it stores the revision of the latest reserve / extend answer per
 order and attempt and sends it with every failed / cancelled order's release; a 409 `reservation_changed` means the hold is newer than the
 decision: no retry of that release; the order is looked at again on the next pass (a still-failed order is released then, with the

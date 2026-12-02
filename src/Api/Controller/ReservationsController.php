@@ -54,8 +54,26 @@ final class ReservationsController
             $c->param('ref'),
             Input::optInt($b['attempt'] ?? null, 'attempt', 1, Reservations::MAX_ATTEMPT),
             $c->idemKey(),
-            Input::optInt($b['expected_revision'] ?? null, 'expected_revision', 1),
+            self::expectedRevision($b),
         ));
+    }
+
+    /**
+     * CW-1193 R2 (Codex R2 #9): absent = null (a release as before); PRESENT, it must be an integer >= 1 - null, 0, a string, a float ...
+     * are a 400, never a release as before.
+     *
+     * @param array<string, mixed> $b
+     */
+    private static function expectedRevision(array $b): ?int
+    {
+        if (!array_key_exists('expected_revision', $b)) {
+            return null;
+        }
+        $v = $b['expected_revision'];
+        if (!is_int($v) || $v < 1) {
+            throw new CwException('bad_request', 'expected_revision must be an integer >= 1', 400, ['field' => 'expected_revision']);
+        }
+        return $v;
     }
 
     /** {unit_ids, restockable} — restockable is required: the site sends its tick as it is. */
