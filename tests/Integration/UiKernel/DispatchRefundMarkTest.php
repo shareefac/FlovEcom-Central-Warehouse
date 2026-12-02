@@ -20,9 +20,11 @@ use CW\Ui\SalesViews;
  * CW-1208 (the owner, 2 Dec 2026: "Yes, build it"): Sales > Shipments (Dispatch) marks a paid order the shop refunded while CW still holds
  * its items to send, through the real /ui kernel as cw_app. A waiting unit is tied to its sale line by the shop's line id (one line = one
  * unit); a whole refunded line says the items will not be sent and to cancel them in the shop's admin; a part refund, the order-level refund
- * and a refund CW cannot tie say "please check"; a refund on a sent, cancelled or returned unit, a line the shop cancelled, a delivery refund,
- * a free line and an order with no refund say nothing; Hayati Vapes (orders_only) is never marked or counted. Above the list, for the store
- * chosen, "Refunded but still held: N orders, M items" with a link to those orders only; nothing when there are none. The page's statements
+ * and a refund CW cannot tie say "please check"; a line the shop cancelled while CW still holds its unit (a lost cancel, R1) says so; a
+ * refund on a sent, cancelled or returned unit, a delivery refund, a free line and an order with no refund say nothing; Hayati Vapes
+ * (orders_only) is never marked or counted. Above the list, for the store chosen, each kind apart and only when not zero ("Refunded, to
+ * cancel: N orders, M items", "Part refunded, to check: K orders", "Cancelled on the shop, still held: N orders, M items", R1) with a link
+ * to those orders only; nothing when there are none. The page's statements
  * and time at November's size. Every order is made by the engine (reserve, commit, ship, cancel, return) and every money record by the
  * snapshot service, never by an INSERT (but Hayati's, which the service refuses, and the size test's). The wording added by the release is
  * written here as literals (the file runs on the base and fails there on its assertions).
@@ -32,6 +34,7 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
     private const DISPATCH = '/ui/stock/sales/dispatch';
     private const CANCEL_MANY = 'These items will not be sent. Cancel them in the shop\'s admin to free the stock.';
     private const CANCEL_ONE = 'This item will not be sent. Cancel it in the shop\'s admin to free the stock.';
+    private const LOST = 'Cancelled on the shop but still held here - tell the office.';
 
     private Caller $vpg;
     private Caller $vb;
@@ -94,7 +97,7 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
      *   VPG 1376922  1 unit sent and refunded in full, 1 waiting not refunded              -> nothing
      *   VPG 1376923  1 unit waiting, no refund (a normal order)                            -> nothing
      *   VPG 1376924  1 unit cancelled in CW, 1 the shop cancelled (still waiting in CW),
-     *                both refunded; 1 waiting not refunded                                 -> nothing
+     *                both refunded; 1 waiting not refunded                                 -> Cancelled on the shop but still held (R1)
      *   VPG 1376925  2 units waiting, £3 refunded on the order, not on a line              -> Part refunded £3.00
      *   VPG 1376926  1 unit waiting, the delivery refunded                                 -> nothing
      *   VPG 1376927  a free line and a paid line waiting, no refund                        -> nothing
@@ -103,7 +106,11 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
      *   VPG 1376929  2 units waiting: one line refunded in full (£6), one in part (£1)     -> Refunded £6.00 (1 item) + Part refunded £1.00
      *   VPG 1376930  1 unit sent, returned and refunded in full, 1 waiting not refunded    -> nothing
      *   VPG 1376931  1 unit waiting, no money record yet                                   -> nothing
+     *   VPG 1376932  4 units waiting: one line refunded in full (£6), one in part (£1), one
+     *                the shop cancelled, one plain: the three marks on one row (R1)        -> all three
+     *   VPG 1376933  1 unit cancelled in CW and on the shop, 1 waiting, no refund          -> nothing (R1: not a lost cancel)
      *   EF  5550001  1 unit waiting, no refund                                             -> nothing
+     *   EF  5550002  1 unit waiting, its £6.99 line refunded £2                           -> Part refunded £2.00
      *   HY  W900.1   1 unit waiting, a money record with a full refund (the service refuses one: written here as it could never be)
      *                                                                                      -> nothing, never counted
      */
@@ -164,8 +171,18 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
 
         $this->paid($this->vpg, '1376931', [self::line('40123', '7981')]);
 
+        $this->paid($this->vpg, '1376932', [self::line('40123', '7991', '7992', '7993', '7994')]);
+        $this->snap($this->vpg, '1376932', [self::sl('7991', 600, 600), self::sl('7992', 800, 100), self::sl('7993', 450, 0, ['cancelled' => true]), self::sl('7994', 450)]);
+
+        $this->paid($this->vpg, '1376933', [self::line('40123', '7995', '7996')]);
+        $this->ok($this->res->cancel($this->vpg, '1376933', ['7995'], true, $this->key('cancel')));
+        $this->snap($this->vpg, '1376933', [self::sl('7995', 450, 0, ['cancelled' => true]), self::sl('7996', 450)]);
+
         $this->paid($this->ef, '5550001', [self::line('40123', '9001')]);
         $this->snap($this->ef, '5550001', [self::sl('9001', 699)]);
+
+        $this->paid($this->ef, '5550002', [self::line('40123', '9002')]);
+        $this->snap($this->ef, '5550002', [self::sl('9002', 699, 200)]);
 
         $code = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$a]);
         $this->ok($this->commit($this->hy, 'W900.1', [self::line($code, 'W900.1.1')], 'unreserved'));
@@ -247,7 +264,7 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
                 '1376921' => ['Part refunded £5.00 - please check.'],
                 '1376922' => [],
                 '1376923' => [],
-                '1376924' => [],
+                '1376924' => [self::LOST],
                 '1376925' => ['Part refunded £3.00 - please check.'],
                 '1376926' => [],
                 '1376927' => [],
@@ -255,10 +272,14 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
                 '1376929' => ['Refunded £6.00 (1 item). ' . self::CANCEL_ONE, 'Part refunded £1.00 - please check.'],
                 '1376930' => [],
                 '1376931' => [],
+                '1376932' => ['Refunded £6.00 (1 item). ' . self::CANCEL_ONE, 'Part refunded £1.00 - please check.', self::LOST],
+                '1376933' => [],
                 '5550001' => [],
+                '5550002' => ['Part refunded £2.00 - please check.'],
                 'W900.1' => [],
-            ], self::marks($page), 'whole refunded unsent lines: the cancel words with the amount and items; the rest "please check"; nothing for a refund on a '
-                . 'sent, cancelled or returned unit, a line the shop cancelled, a delivery refund, a free line, no refund or no money record; Hayati never');
+            ], self::marks($page), 'whole refunded unsent lines: the cancel words with the amount and items; the rest "please check"; a line the shop '
+                . 'cancelled while CW holds its unit: the lost cancel (R1), not when CW cancelled the unit too; nothing for a refund on a sent, cancelled or '
+                . 'returned unit, a delivery refund, a free line, no refund or no money record; Hayati never');
             // The row keeps its own cells: the units still waiting (all 20 of Vape Big's), its store, on time.
             $xp = new \DOMXPath($page->dom());
             $row = static function (string $ref) use ($xp): string {
@@ -273,12 +294,25 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
             self::assertStringEndsWith(' 1', $row('1376922'), 'the unit sent is not waiting');
             self::assertStringContainsString('Hayati Vapes', $row('W900.1'), 'Hayati\'s order is on the list as before, unmarked');
             // The mark is a line under the order's number (its own class; the page's warning ink in app.css), never a pill or a style.
-            self::assertSame(3, $xp->query('//table[contains(@class, "dispatch-waiting")]//th/span[contains(@class, "o-sub") and contains(@class, "refund-mark") and contains(@class, "refund-full")]')->length);
-            self::assertSame(4, $xp->query('//table[contains(@class, "dispatch-waiting")]//th/span[contains(@class, "o-sub") and contains(@class, "refund-mark") and contains(@class, "refund-check")]')->length);
+            foreach (['refund-full' => 4, 'refund-check' => 6, 'refund-lost' => 2] as $class => $n) {
+                self::assertSame($n, $xp->query('//table[contains(@class, "dispatch-waiting")]//th/span[contains(@class, "o-sub") and contains(@class, "refund-mark") and contains(@class, "'
+                    . $class . '")]')->length, $class);
+            }
+            // R1, the phone width with the three marks on one row: each a block line (o-sub) of the order's cell, in the row's order, the cell the
+            // card's first column (table.stack .c-head, beside the status pill's own column); every mark rule wraps and none says nowrap.
+            $three = $xp->query('//table[contains(@class, "dispatch-waiting")]/tbody/tr[th/a[normalize-space(.) = "1376932"]]/th/*');
+            self::assertSame(['a', 'span', 'span', 'span'], array_map(static fn (\DOMElement $el): string => $el->tagName, iterator_to_array($three)));
+            self::assertSame(['refund-full', 'refund-check', 'refund-lost'], array_map(static fn (\DOMElement $el): string => (string) preg_replace('/^.*\b(refund-(?:full|check|lost))\b.*$/',
+                '$1', $el->getAttribute('class')), array_slice(iterator_to_array($three), 1)));
             self::assertSame(0, $xp->query('//main//*[@style]')->length, 'no inline style');
             $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
             self::assertMatchesRegularExpression('/table\.board \.o-sub\.refund-mark \{[^}]*white-space: normal;[^}]*\}/', $css, 'the mark wraps inside its cell (a phone too)');
             self::assertMatchesRegularExpression('/table\.board \.o-sub\.refund-mark \{[^}]*color: var\(--needs-ink\)/', $css, 'in a CW token');
+            self::assertMatchesRegularExpression('/table\.board \.o-sub\.refund-lost \{[^}]*color: var\(--[a-z-]+\)/', $css, 'the lost cancel in a CW token of its own');
+            self::assertSame(1, preg_match('/^\s*table\.stack \.c-head, table\.rtable \.c-head \{ grid-column: 1;/m', $css), 'a phone card: the order\'s cell is the first column');
+            preg_match_all('/^table\.board \.o-sub\.refund-[a-z]+[^{]*\{[^}]*\}/m', $css, $rules);
+            self::assertCount(5, $rules[0], 'the mark rules');
+            self::assertSame([], array_values(array_filter($rules[0], static fn (string $r): bool => str_contains($r, 'nowrap'))), 'no mark rule keeps a line from wrapping');
             // Read only: still no form that posts.
             self::assertSame(0, $xp->query('//main//form[translate(@method, "POST", "post") = "post"]')->length);
             // The gate can fail: the same Hayati rows on a website would be marked; only the shop's kind keeps them out.
@@ -298,21 +332,27 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
         try {
             $web = $this->signIn($this->uiUser('manager'));
             $all = $this->page($web);
-            self::assertSame(['Refunded but still held: 6 orders, 23 items. Show only these orders', [['Show only these orders', self::DISPATCH . '?refunded=1']]],
-                self::heldNote($all), 'every website (Hayati never counted); the items are the ones refunded in full (2 + 20 + 1)');
-            self::assertSame(['Refunded but still held: 5 orders, 3 items. Show only these orders', [['Show only these orders', self::DISPATCH . '?channel=vapeandgo&refunded=1']]],
-                self::heldNote($this->page($web, ['channel' => 'vapeandgo'])));
-            self::assertSame(['Refunded but still held: 1 order, 20 items. Show only these orders', [['Show only these orders', self::DISPATCH . '?channel=vapebig&refunded=1']]],
-                self::heldNote($this->page($web, ['channel' => 'vapebig'])), 'one order: the words in the singular');
-            self::assertNull(self::heldNote($this->page($web, ['channel' => 'electrofag'])), 'none: nothing shown');
+            $every = 'Refunded, to cancel: 4 orders, 24 items. Part refunded, to check: 6 orders. Cancelled on the shop, still held: 2 orders, 2 items.';
+            self::assertSame([$every . ' Show only these orders', [['Show only these orders', self::DISPATCH . '?refunded=1']]],
+                self::heldNote($all), 'every website (Hayati never counted), each kind apart (R1): the items refunded in full (2 + 20 + 1 + 1), the orders to '
+                . 'check, the lost cancels (7402, 7993; not 7995, cancelled in CW too)');
+            self::assertSame(['Refunded, to cancel: 3 orders, 4 items. Part refunded, to check: 5 orders. Cancelled on the shop, still held: 2 orders, 2 items. '
+                . 'Show only these orders', [['Show only these orders', self::DISPATCH . '?channel=vapeandgo&refunded=1']]], self::heldNote($this->page($web, ['channel' => 'vapeandgo'])));
+            self::assertSame(['Refunded, to cancel: 1 order, 20 items. Show only these orders', [['Show only these orders', self::DISPATCH . '?channel=vapebig&refunded=1']]],
+                self::heldNote($this->page($web, ['channel' => 'vapebig'])), 'one order: the singular; a kind at 0 is not shown (never "0 orders")');
+            self::assertSame(['Part refunded, to check: 1 order. Show only these orders', [['Show only these orders', self::DISPATCH . '?channel=electrofag&refunded=1']]],
+                self::heldNote($this->page($web, ['channel' => 'electrofag'])), 'only orders to check: never "N orders, 0 items" (R1)');
             self::assertNull(self::heldNote($this->page($web, ['channel' => 'hayativapes'])), 'Hayati Vapes: nothing shown, its refund never counted');
-            self::assertSame(['Refunded but still held: 6 orders, 23 items. Show only these orders', [['Show only these orders', self::DISPATCH . '?refunded=1']]],
+            self::assertSame([$every . ' Show only these orders', [['Show only these orders', self::DISPATCH . '?refunded=1']]],
                 self::heldNote($this->page($web, ['show' => 'today'])), 'at the top of every list of the page');
+            foreach ([$all, $this->page($web, ['channel' => 'vapebig']), $this->page($web, ['channel' => 'electrofag'])] as $p) {
+                self::assertDoesNotMatchRegularExpression('/\b0 (orders|items)\b/', (string) (self::heldNote($p)[0] ?? ''), 'no figure of 0');
+            }
 
             // Those orders only, oldest first, with their marks; the store chosen kept; the way back to every order.
             $only = $this->page($web, ['refunded' => '1']);
-            self::assertSame(['1376920', '42045', '1376921', '1376925', '1376928', '1376929'], self::refs($only));
-            self::assertSame(['Refunded but still held: 6 orders, 23 items. Only the orders refunded but still held are shown. Show every order waiting to ship',
+            self::assertSame(['1376920', '42045', '1376921', '1376924', '1376925', '1376928', '1376929', '1376932', '5550002'], self::refs($only), 'every order with a mark');
+            self::assertSame([$every . ' Only the orders with a mark are shown. Show every order waiting to ship',
                 [['Show every order waiting to ship', self::DISPATCH]]], self::heldNote($only));
             self::assertSame('1', (new \DOMXPath($only->dom()))->evaluate('string(//main//form[contains(@class, "toolbar")]//input[@type="hidden"][@name="refunded"]/@value)'),
                 'the filter kept when another store is chosen');
@@ -320,13 +360,13 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
             self::assertSame(['42045' => ['Refunded £64.52 (20 items). ' . self::CANCEL_MANY]], self::marks($vb));
             self::assertSame([['Show every order waiting to ship', self::DISPATCH . '?channel=vapebig']], self::heldNote($vb)[1] ?? null);
             // None for the store chosen: the empty list says so, and the way back is there.
-            $none = $this->page($web, ['refunded' => '1', 'channel' => 'electrofag']);
+            $none = $this->page($web, ['refunded' => '1', 'channel' => 'hayativapes']);
             self::assertSame([], self::marks($none));
-            self::assertStringContainsString('No order is refunded and still held.', $none->text());
-            self::assertSame(['Only the orders refunded but still held are shown. Show every order waiting to ship', [['Show every order waiting to ship',
-                self::DISPATCH . '?channel=electrofag']]], self::heldNote($none));
+            self::assertStringContainsString('Nothing to cancel or check.', $none->text());
+            self::assertSame(['Only the orders with a mark are shown. Show every order waiting to ship', [['Show every order waiting to ship',
+                self::DISPATCH . '?channel=hayativapes']]], self::heldNote($none));
             // The filter is the waiting list's only: another list ignores it.
-            self::assertCount(12, self::marks($this->page($web, ['channel' => 'vapeandgo'])), 'without it: every Vape and Go order waiting');
+            self::assertCount(14, self::marks($this->page($web, ['channel' => 'vapeandgo'])), 'without it: every Vape and Go order waiting');
             $today = $this->page($web, ['refunded' => '1', 'show' => 'today']);
             self::assertSame(['1376930', '1376922'], array_map(static fn (\DOMNode $a): string => self::squash((string) $a->textContent),
                 iterator_to_array((new \DOMXPath($today->dom()))->query('//table[contains(@class, "dispatch-sent")]/tbody/tr/th/a'))), 'sent today: the list as before');
@@ -376,11 +416,12 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
 
     /**
      * One store's orders at size, written straight (synthetic numbers, no person): $shipped orders of $perShipped units sent over the last 30
-     * days and $waiting orders of $perWaiting units paid and not sent, each with its money record when $money; among the waiting ones every
-     * 10th refunded in full on 2 lines, every 10th (+3) in part on 1 line, every 20th (+5) on the order, every 40th (+7) a unit with no line
-     * and a line no unit CW knows refunded.
+     * days and $waiting orders of $perWaiting units paid and not sent, each with its money record when $money; among the waiting ones (w = the
+     * waiting order's number) every 10th refunded in full on 2 lines, every 10th (+3) in part on 1 line, every 20th (+5) on the order, every
+     * 40th (+7) a unit with no line and a line no unit CW knows refunded, every 40th (+13) a line the shop cancelled while CW holds its unit
+     * (R1), every 40th (+20) all three kinds on one order (R1), every 40th (+27) a line cancelled on the shop AND in CW (R1: no mark).
      *
-     * @return array{orders: int, items: int} the refunded orders and the items of whole refunded lines
+     * @return array{orders: int, cancel_orders: int, cancel_items: int, check_orders: int, lost_orders: int, lost_items: int} what the page must count
      */
     private function sized(Caller $site, int $listing, int $sku, int $firstId, int $firstRef, int $shipped, int $perShipped, int $waiting, int $perWaiting, bool $money): array
     {
@@ -402,22 +443,27 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
         }
         $uid = static fn (int $i, int $k): string => (string) ($firstRef * 100 + $i * 20 + $k);
         self::bulk('INSERT INTO reservation_unit (channel_id, unit_id, reservation_id, listing_id, sku_id, units_per_item, warehouse_id, state, dispatched_at, created_at)',
-            count($units), static function (int $n) use ($units, $ch, $uid, $firstId, $listing, $sku, $wh, $isWaiting, $at): string {
+            count($units), static function (int $n) use ($units, $ch, $uid, $firstId, $listing, $sku, $wh, $isWaiting, $at, $shipped): string {
                 [$i, $k] = $units[$n];
                 $w = $isWaiting($i);
-                return "{$ch}, '" . $uid($i, $k) . "', " . ($firstId + $i) . ", {$listing}, {$sku}, 1, {$wh}, '" . ($w ? 'allocated' : 'shipped') . "', " . ($w ? 'NULL' : $at($i)) . ', ' . $at($i);
+                $state = !$w ? 'shipped' : (($i - $shipped) % 40 === 27 && $k === 1 ? 'cancelled' : 'allocated');
+                return "{$ch}, '" . $uid($i, $k) . "', " . ($firstId + $i) . ", {$listing}, {$sku}, 1, {$wh}, '{$state}', " . ($w ? 'NULL' : $at($i)) . ', ' . $at($i);
             });
         if (!$money) {
-            return ['orders' => 0, 'items' => 0];
+            return ['orders' => 0, 'cancel_orders' => 0, 'cancel_items' => 0, 'check_orders' => 0, 'lost_orders' => 0, 'lost_items' => 0];
         }
         $w = static fn (int $i): int => $i - $shipped; // the waiting order's number
         $full = static fn (int $i): bool => $isWaiting($i) && $w($i) % 10 === 0;
         $part = static fn (int $i): bool => $isWaiting($i) && $w($i) % 10 === 3;
         $order = static fn (int $i): bool => $isWaiting($i) && $w($i) % 20 === 5;
         $untied = static fn (int $i): bool => $isWaiting($i) && $w($i) % 40 === 7;
+        $lost = static fn (int $i): bool => $isWaiting($i) && $w($i) % 40 === 13;
+        $three = static fn (int $i): bool => $isWaiting($i) && $w($i) % 40 === 20;
+        $gone = static fn (int $i): bool => $isWaiting($i) && $w($i) % 40 === 27;
+        $cancelled = static fn (int $i, int $k): bool => (($lost($i) || $gone($i)) && $k === 1) || ($three($i) && $k === 3);
         self::bulk('INSERT INTO sale_order (channel_id, order_ref, order_no, status, placed_at, paid_at, day, vat_bp, line_count, units, goods_inc, line_refund_inc, '
-            . 'order_refund_inc, snapshot_version, first_at, updated_at)', $total, static function (int $i) use ($ch, $firstRef, $per, $at, $full, $part, $order, $untied): string {
-                $lineRefund = ($full($i) ? 598 : 0) + ($part($i) ? 100 : 0) + ($untied($i) ? 250 : 0);
+            . 'order_refund_inc, snapshot_version, first_at, updated_at)', $total, static function (int $i) use ($ch, $firstRef, $per, $at, $full, $part, $order, $untied, $three): string {
+                $lineRefund = ($full($i) ? 598 : 0) + ($part($i) ? 100 : 0) + ($untied($i) ? 250 : 0) + ($three($i) ? 100 : 0);
                 return "{$ch}, '" . ($firstRef + $i) . "', '" . ($firstRef + $i) . "', 'processing', " . $at($i) . ', ' . $at($i) . ', DATE(' . $at($i) . '), 2000, '
                     . $per($i) . ', ' . $per($i) . ', ' . (299 * $per($i)) . ", {$lineRefund}, " . ($order($i) ? 300 : 0) . ', 1, ' . $at($i) . ', ' . $at($i);
             });
@@ -430,19 +476,24 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
             }
             $lines[] = [$i, $k];
         }
-        self::bulk('INSERT INTO sale_line (channel_id, line_id, order_ref, variant_id, listing_id, sku_id, qty, units, price_inc, refund_inc, day, updated_at)', count($lines),
-            static function (int $n) use ($lines, $ch, $uid, $firstRef, $listing, $sku, $at, $full, $part, $untied): string {
+        self::bulk('INSERT INTO sale_line (channel_id, line_id, order_ref, variant_id, listing_id, sku_id, qty, units, price_inc, refund_inc, cancelled, day, updated_at)',
+            count($lines), static function (int $n) use ($lines, $ch, $uid, $firstRef, $listing, $sku, $at, $full, $part, $untied, $three, $cancelled): string {
                 [$i, $k] = $lines[$n];
-                $refund = ($full($i) && $k < 2) ? 299 : (($part($i) && $k === 0) ? 100 : (($untied($i) && $k === 19) ? 250 : 0));
-                return "{$ch}, '" . $uid($i, $k) . "', '" . ($firstRef + $i) . "', '40123', {$listing}, {$sku}, 1, 1, 299, {$refund}, DATE(" . $at($i) . '), ' . $at($i);
+                $refund = ($full($i) && $k < 2) ? 299 : (($part($i) && $k === 0) ? 100 : (($untied($i) && $k === 19) ? 250 : (($three($i) && $k === 2) ? 100 : 0)));
+                $c = $cancelled($i, $k);
+                return "{$ch}, '" . $uid($i, $k) . "', '" . ($firstRef + $i) . "', '40123', {$listing}, {$sku}, 1, " . ($c ? 0 : 1) . ", 299, {$refund}, " . ($c ? 1 : 0)
+                    . ', DATE(' . $at($i) . '), ' . $at($i);
             });
-        $orders = 0;
-        $items = 0;
+        $out = ['orders' => 0, 'cancel_orders' => 0, 'cancel_items' => 0, 'check_orders' => 0, 'lost_orders' => 0, 'lost_items' => 0];
         for ($i = $shipped; $i < $total; $i++) {
-            $orders += ($full($i) || $part($i) || $order($i) || $untied($i)) ? 1 : 0;
-            $items += $full($i) ? 2 : 0;
+            $out['orders'] += ($full($i) || $part($i) || $order($i) || $untied($i) || $lost($i) || $three($i)) ? 1 : 0;
+            $out['cancel_orders'] += $full($i) ? 1 : 0;
+            $out['cancel_items'] += $full($i) ? 2 : 0;
+            $out['check_orders'] += ($part($i) || $order($i) || $untied($i) || $three($i)) ? 1 : 0;
+            $out['lost_orders'] += ($lost($i) || $three($i)) ? 1 : 0;
+            $out['lost_items'] += ($lost($i) || $three($i)) ? 1 : 0;
         }
-        return ['orders' => $orders, 'items' => $items];
+        return $out;
     }
 
     /**
@@ -461,14 +512,15 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
         $sku = $this->item('legacy', 0, 'Sized liquid');
         $t0 = microtime(true);
         try {
-            $want = ['orders' => 0, 'items' => 0];
+            $want = ['orders' => 0, 'cancel_orders' => 0, 'cancel_items' => 0, 'check_orders' => 0, 'lost_orders' => 0, 'lost_items' => 0];
             $id = 1;
             foreach ([[$this->vpg, 1000000, 43000, 3, 400, 12, true], [$this->vb, 3000000, 4000, 3, 60, 5, true], [$this->ef, 4000000, 4000, 3, 60, 5, true],
                 [$this->hy, 6000000, 500, 2, 50, 2, false]] as [$site, $ref, $shipped, $perS, $waiting, $perW, $money]) {
                 $listing = $this->listing($site, '40123', $sku);
                 $r = $this->sized($site, $listing, $sku, $id, $ref, $shipped, $perS, $waiting, $perW, $money);
-                $want['orders'] += $r['orders'];
-                $want['items'] += $r['items'];
+                foreach ($r as $k => $v) {
+                    $want[$k] += $v;
+                }
                 $id += $shipped + $waiting;
             }
             self::$db->exec('ANALYZE TABLE reservation, reservation_unit, sale_order, sale_line');
@@ -510,7 +562,9 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
                     fwrite(STDERR, sprintf("CW-1208 size: %s / %s: %d statements, median %.0f ms\n", $role, $label, max($stmts), $times[1]));
                 }
             }
-            $text = sprintf('Refunded but still held: %s orders, %s items. Show only these orders', number_format($want['orders']), number_format($want['items']));
+            $text = sprintf('Refunded, to cancel: %s orders, %s items. Part refunded, to check: %s orders. Cancelled on the shop, still held: %s orders, %s items. '
+                . 'Show only these orders', ...array_map('number_format', [$want['cancel_orders'], $want['cancel_items'], $want['check_orders'], $want['lost_orders'],
+                $want['lost_items']]));
             self::assertSame($text, $results['warehouse']['all stores']['note'][0] ?? null, 'the count at size: every website, Hayati never');
             self::assertNull($results['warehouse']['Hayati']['note'], 'Hayati Vapes chosen: nothing');
             self::assertSame([50, 50], [$results['manager']['refunded only']['rows'], $results['manager']['refunded only']['marked']], 'a page of them, each marked');
@@ -542,7 +596,7 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
             (new SalesViews($db))->refundsHeld($sites);
             $main = array_values(array_filter(RecordingStatement::$sql, static fn (string $q): bool => str_contains($q, 'JOIN_FIXED_ORDER')));
             self::assertCount(1, $main, 'one statement for every store');
-            $plan = self::$db->all('EXPLAIN ' . $main[0], $sites);
+            $plan = self::$db->all('EXPLAIN ' . $main[0], array_merge(...array_map(static fn (int $id): array => [$id, $id], $sites))); // each store: its refunds, its lost cancels (R1)
             $seen = [];
             foreach ($plan as $p) {
                 $t = (string) $p['table'];

@@ -25,9 +25,12 @@ use CW\Ui\Words;
  *                              sent today; sent this week (newest sending first); sending undone (newest first, one row per unit).
  *                              CW-1208 (the owner, 2 Dec 2026): a waiting order of a website whose unsent items the shop refunded is
  *                              marked (SalesViews::refundsHeld): "Refunded £X ... Cancel them in the shop's admin" for whole lines,
- *                              "Part refunded £X - please check." for what CW cannot tie to a whole unsent line; above the list, for
- *                              the store chosen, "Refunded but still held: N orders, M items" (M: the items of whole refunded lines),
- *                              linking to the waiting list of those orders only (`refunded=1`); nothing when there are none.
+ *                              "Part refunded £X - please check." for what CW cannot tie to a whole unsent line; R1: "Cancelled on
+ *                              the shop but still held here - tell the office." for a line the shop cancelled whose unit CW still
+ *                              holds (a lost cancel); above the list, for the store chosen, each kind apart and only when not zero
+ *                              ("Refunded, to cancel: N orders, M items", "Part refunded, to check: K orders", "Cancelled on the
+ *                              shop, still held: N orders, M items"), linking to the waiting list of the marked orders only
+ *                              (`refunded=1`); nothing when there are none.
  * The stores send orders and undo a sending; nothing here changes either (a refund mark changes and frees nothing: the shop's
  * "Restock and cancel items" does, through its hook).
  */
@@ -99,27 +102,37 @@ final class DispatchController
     }
 
     /**
-     * CW-1208: the line above the list, "Refunded but still held: N orders, M items" (N: the orders marked; M: the unsent items of their
-     * whole refunded lines, the items the marks say will not be sent); null when there are none (nothing is shown).
+     * CW-1208 R1 (the lead, 2 Dec 2026: never "3 orders, 0 items"): the lines above the list, each kind apart and only when it is not zero:
+     * "Refunded, to cancel: N orders, M items" (the orders with lines refunded in full and still held, and those items), "Part refunded,
+     * to check: K orders", "Cancelled on the shop, still held: N orders, M items" (the lost cancels); [] when there are none.
      *
-     * @param array<int, array{channel_id: int, full_pence: int, full_items: int, check_pence: int}> $refunds
+     * @param array<int, array{channel_id: int, full_pence: int, full_items: int, check_pence: int, lost_items: int}> $refunds
+     * @return list<string>
      */
-    public static function refundHeld(array $refunds): ?string
+    public static function refundHeld(array $refunds): array
     {
-        if ($refunds === []) {
-            return null;
+        $orders = static fn (int $n): string => $n === 1 ? Words::DISPATCH['refund_orders_one'] : Words::say('DISPATCH', 'refund_orders_many', $n);
+        $items = static fn (int $n): string => $n === 1 ? Words::DISPATCH['refund_items_one'] : Words::say('DISPATCH', 'refund_items_many', $n);
+        $of = static fn (string $k): array => array_filter($refunds, static fn (array $r): bool => $r[$k] > 0);
+        $out = [];
+        if (($cancel = $of('full_items')) !== []) {
+            $out[] = Words::say('DISPATCH', 'refund_cancel_count', $orders(count($cancel)), $items(array_sum(array_column($cancel, 'full_items'))));
         }
-        $orders = count($refunds);
-        $items = array_sum(array_column($refunds, 'full_items'));
-        return Words::say('DISPATCH', 'refund_held', $orders === 1 ? Words::DISPATCH['refund_orders_one'] : Words::say('DISPATCH', 'refund_orders_many', $orders),
-            $items === 1 ? Words::DISPATCH['refund_items_one'] : Words::say('DISPATCH', 'refund_items_many', $items));
+        if (($check = $of('check_pence')) !== []) {
+            $out[] = Words::say('DISPATCH', 'refund_check_count', $orders(count($check)));
+        }
+        if (($lost = $of('lost_items')) !== []) {
+            $out[] = Words::say('DISPATCH', 'refund_lost_count', $orders(count($lost)), $items(array_sum(array_column($lost, 'lost_items'))));
+        }
+        return $out;
     }
 
     /**
-     * CW-1208: the marks of one waiting order (none when the shop refunded nothing of what it still waits for): its whole refunded lines,
-     * then what CW cannot tie to a whole unsent line. Money as the screens show it (£64.52).
+     * CW-1208: the marks of one waiting order (none when the shop refunded or cancelled nothing of what it still waits for): its whole
+     * refunded lines, then what CW cannot tie to a whole unsent line, then (R1) its lines the shop cancelled while CW holds their units.
+     * Money as the screens show it (£64.52).
      *
-     * @param array{channel_id: int, full_pence: int, full_items: int, check_pence: int}|null $r
+     * @param array{channel_id: int, full_pence: int, full_items: int, check_pence: int, lost_items: int}|null $r
      * @return list<array{kind: string, text: string}>
      */
     public static function refundMarks(?array $r): array
@@ -135,6 +148,9 @@ final class DispatchController
         }
         if ($r['check_pence'] > 0) {
             $out[] = ['kind' => 'check', 'text' => Words::say('DISPATCH', 'refund_check', Html::money(\CW\Profit\ProfitViews::gbp($r['check_pence'])))];
+        }
+        if ($r['lost_items'] > 0) {
+            $out[] = ['kind' => 'lost', 'text' => Words::DISPATCH['refund_lost']];
         }
         return $out;
     }
@@ -165,14 +181,14 @@ final class DispatchController
      * @param array<int, string> $names
      * @param array{page: int, late_hours: int} $set
      * @param array<string, ?string> $base
-     * @param array<int, array{channel_id: int, full_pence: int, full_items: int, check_pence: int}> $refunds by order id, oldest first
+     * @param array<int, array{channel_id: int, full_pence: int, full_items: int, check_pence: int, lost_items: int}> $refunds by order id, oldest first
      * @return array<string, mixed>
      */
     private function waitingList(Context $ctx, SalesViews $views, array $stores, array $names, array $set, array $base, array $refunds, bool $refundOnly): array
     {
         $after = UiRequest::id($ctx->req->param('after'));
         if ($refundOnly) {
-            // CW-1208: the refunded orders only, oldest first, by the same key (they were read whole: a few at most).
+            // CW-1208: the marked orders only, oldest first, by the same key (they were read whole: a few at most).
             $ids = array_values(array_filter(array_keys($refunds), static fn (int $id): bool => $after === null || $id > $after));
             $page = ['ids' => array_slice($ids, 0, $set['page']), 'next' => count($ids) > $set['page'] ? $ids[$set['page'] - 1] : null];
         } else {

@@ -6,8 +6,9 @@
 // small pill, the order's number opening it (the old sixth and seventh columns under a cell: how long it waits under Paid, the order's note
 // under its number, what its units are now under the status, who undid a sending under when; a late one says after how many hours it is
 // late). No figures strip on a list (RD-B8): each list's count is in its Show choice. No form here posts anything.
-// CW-1208: above the list, "Refunded but still held: N orders, M items" with the link to those orders only (or back to every order while
-// they are shown); under a waiting order's number, its refund marks (whole refunded lines; "please check" for the rest).
+// CW-1208: above the list, each kind of mark counted apart (only when not zero) with the link to those orders only (or back to every
+// order while they are shown); under a waiting order's number, its marks (whole refunded lines; "please check"; R1: cancelled on the shop
+// but still held).
 ?>
 <?= $head(\CW\Ui\Words::MENU['sales_dispatch'], intro: 'sales_dispatch', aside: $explain('sales_dispatch', \CW\Ui\Words::MENU['sales_dispatch'])) ?>
 <form class="toolbar" method="get" aria-label="<?= $word('UI', 'filter') ?>">
@@ -31,11 +32,11 @@
   </div>
 </form>
 
-<?php if ($refundHeld !== null || $refundOnly): ?>
+<?php if ($refundHeld !== [] || $refundOnly): ?>
 <div class="note refund-held" role="status">
-<?php if ($refundHeld !== null): ?>
-  <p><?= $e($refundHeld) ?></p>
-<?php endif; ?>
+<?php foreach ($refundHeld as $line): ?>
+  <p><?= $e($line) ?></p>
+<?php endforeach; ?>
   <p><?php if ($refundOnly): ?><?= $word('DISPATCH', 'refund_shown') ?> <?php endif; ?><a href="<?= $e($refundLink['href']) ?>"><?= $e($refundLink['word']) ?></a></p>
 </div>
 <?php endif; ?>
