@@ -21,12 +21,17 @@ final class ConditionalReleaseRouteTest extends ApiKernelTestCase
         $order = ['order_ref' => '9', 'lines' => [self::line('V1', 'a')]];
         self::assertSame(1, self::data($this->call('POST', '/v1/reservations', $key, $order), 201)['revision']);
         self::assertSame(2, self::data($this->call('POST', '/v1/reservations', $key, $order), 200)['revision'], 'the extension');
-        foreach (['2', 0, -1, 1.5, true] as $bad) {
+        // R2 (Codex R2 #9): a PRESENT field that is no positive integer - null included - is a 400, never a release as before
+        foreach (['2', 0, -1, 1.5, true, null, [], ''] as $bad) {
             $env = self::envelope($this->call('POST', '/v1/reservations/9/release', $key, ['attempt' => 1, 'expected_revision' => $bad]), 400, 'bad_request');
-            self::assertSame('expected_revision must be an integer >= 1', $env['error']['message'], (string) json_encode($bad));
+            self::assertSame(['ok' => false, 'data' => ['field' => 'expected_revision'],
+                'error' => ['code' => 'bad_request', 'message' => 'expected_revision must be an integer >= 1']], $env, (string) json_encode($bad));
         }
+        $this->assertBal(5, 0, 1, $sku);
         $env = self::envelope($this->call('POST', '/v1/reservations/9/release', $key, ['attempt' => 1, 'expected_revision' => 1]), 409, 'reservation_changed');
-        self::assertSame(['attempt' => 1, 'expected_revision' => 1, 'order_ref' => '9', 'revision' => 2, 'status' => 'held'], $env['data']);
+        self::assertSame(['attempt' => 1, 'expected_revision' => 1, 'expires_at' => $env['data']['expires_at'] ?? 'missing', 'order_ref' => '9', 'revision' => 2,
+            'status' => 'held'], $env['data']);
+        self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/D', (string) $env['data']['expires_at'], 'R2: the hold\'s real expiry, UTC');
         self::assertSame('the reservation changed after that revision (an extension, a new attempt, a commit or an expiry): nothing was released',
             $env['error']['message']);
         $this->assertBal(5, 0, 1, $sku);

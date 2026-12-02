@@ -65,7 +65,8 @@ final class ReleaseRevisionTest extends StockTestCase
 
         $r = $this->res->release($site, '7101', 1, $this->key('rel'), 1);
         self::assertSame(409, $r->status);
-        self::assertSame(['order_ref' => '7101', 'error' => 'reservation_changed', 'status' => 'held', 'attempt' => 1, 'revision' => 2, 'expected_revision' => 1,
+        self::assertSame(['order_ref' => '7101', 'error' => 'reservation_changed', 'status' => 'held', 'attempt' => 1, 'revision' => 2,
+            'expires_at' => '2026-09-26T18:40:00.000000Z', 'expected_revision' => 1,
             'message' => 'the reservation changed after that revision (an extension, a new attempt, a commit or an expiry): nothing was released'], $r->body);
         $this->assertBal(10, 0, 2, $sku);
         self::assertSame($ledger, $this->ledgerCount(), 'nothing booked');
@@ -93,9 +94,46 @@ final class ReleaseRevisionTest extends StockTestCase
         $this->assertBal(10, 0, 0, $sku);
         // an unknown order without the field: tombstoned as today; with it: refused, no tombstone (the shop believed a hold existed)
         $r = $this->res->release($site, '7202', 1, $this->key('rel'), 4);
-        self::assertSame(['order_ref' => '7202', 'error' => 'reservation_changed', 'status' => 'none', 'attempt' => null, 'revision' => null, 'expected_revision' => 4,
+        self::assertSame(['order_ref' => '7202', 'error' => 'reservation_changed', 'status' => 'none', 'attempt' => null, 'revision' => null, 'expires_at' => null,
+            'expected_revision' => 4,
             'message' => 'the reservation changed after that revision (an extension, a new attempt, a commit or an expiry): nothing was released'], $r->body);
         self::assertNull($this->reservation($site, '7202'), 'no tombstone');
+    }
+
+    /**
+     * CW-1193 R2 (Codex R2 #8, for the connector's stock counts): every reserve and release answer, the 409s included, says the hold's REAL
+     * expiry (`expires_at`, UTC; null when nothing is held): extended, refused, cancelled or none.
+     */
+    public function testEveryReserveAndReleaseAnswerSaysTheHoldsRealExpiry(): void
+    {
+        $site = $this->site();
+        $sku = $this->item('strict', 3);
+        $this->listing($site, 'V1', $sku);
+        $this->listing($site, 'V2', $sku);
+        $exp = static fn (?\CW\OpResult $r): mixed => $r === null ? 'none' : (array_key_exists('expires_at', $r->body) ? $r->body['expires_at'] : 'missing');
+        $r = $this->reserve($site, '7401', [self::line('V1', '1')]);
+        self::assertSame('2026-09-26T18:40:00.000000Z', $exp($r));
+        $this->now = $this->now->modify('+10 minutes');
+        self::assertSame('2026-09-26T18:50:00.000000Z', $exp($this->reserve($site, '7401', [self::line('V1', '1')])), 'extended: the new expiry');
+        self::assertSame('2026-09-26T18:50:00.000000Z', $exp($this->reserve($site, '7401', [self::line('V1', '1'), self::line('V2', '2')])), 'lines_changed: the hold as it is');
+        self::assertSame('2026-09-26T18:50:00.000000Z', $exp($this->res->release($site, '7401', 1, $this->key('rel'), 1)), 'reservation_changed: the hold as it is');
+        // a unit of the hold cancelled: the revision moves, the expiry does not (the hold was not extended)
+        $this->ok($this->res->cancel($site, '7401', ['1'], true, $this->key('cancel')));
+        self::assertSame(['2026-09-26 18:50:00.000000', 3], [$this->reservation($site, '7401')['expires_at'], (int) $this->reservation($site, '7401')['revision']]);
+        self::assertNull($exp($this->res->release($site, '7401', 1, $this->key('rel'), 3)), 'released: nothing held');
+        self::assertNull($exp($this->release($site, '7401', 1)), 'already_released');
+        // a new attempt; the first attempt's late release: stale, the new hold's expiry
+        self::assertSame('2026-09-26T18:50:00.000000Z', $exp($this->reserve($site, '7401', [self::line('V1', '1')])));
+        self::assertSame('2026-09-26T18:50:00.000000Z', $exp($this->release($site, '7401', 1)), 'stale_attempt: the hold that stays');
+        $this->commit($site, '7401', [self::line('V1', '1')]);
+        self::assertNull($exp($this->reserve($site, '7401', [self::line('V1', '1')])), 'already_paid');
+        self::assertNull($exp($this->release($site, '7401', 2)), 'use_cancel');
+        self::assertNull($exp($this->res->release($site, '7401', 2, $this->key('rel'), 1)), 'reservation_changed of a paid order');
+        self::assertNull($exp($this->release($site, '7402', 1)), 'tombstoned');
+        self::assertNull($exp($this->reserve($site, '7402', [self::line('V1', '5')])), 'the tombstone\'s 409');
+        self::assertNull($exp($this->res->release($site, '7403', 1, $this->key('rel'), 1)), 'reservation_changed of none');
+        $r = $this->reserve($site, '7404', [self::line('V1', 'x1', 'x2', 'x3', 'x4')]);
+        self::assertSame([409, 'refused', null], [$r->status, $r->body['error'], $exp($r)], 'refused: nothing held');
     }
 
     public function testAnExpiryMovesTheRevisionAndTheKeyReplaysOnlyTheSameRequest(): void
