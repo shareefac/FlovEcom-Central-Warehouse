@@ -40,19 +40,31 @@ final class SaleDiscounts
      */
     public const MAX_DAYS = 31;
 
+    /** F2 (PC12): the most orders one POST /v1/order-discounts call carries. */
+    public const BACKFILL_MAX_ORDERS = 200;
+    /** F2: how far ahead of CW's clock a back-fill's as_of may be (a shop clock a little fast): beyond it the order is `bad`. */
+    public const BACKFILL_AHEAD_SEC = 600;
+
     /**
-     * The order's list replaced whole (inside apply()'s transaction, under the order's guards; $order = its sale_order row as just written).
-     * $list null (a snapshot without one: an older connector, or a 0.4.21 that could not send the list whole): the order's rows are KEPT as they
-     * were sent (PC5), only their day, the order's discount and the mark follow the order as written now.
+     * The order's list replaced whole (inside apply()'s transaction, under the order's guards; $order = its sale_order row as just written,
+     * with `snapshot_version` = the version the list comes with). $list null (a snapshot without one: an older connector, or a 0.4.21 that
+     * could not send the list whole): the order's rows are KEPT as they were sent (PC5), only their day, the order's discount and the mark follow
+     * the order as written now. F2 (PC12): the NEWEST list wins: a list whose version is below the one CW holds (a shop's back-fill read the
+     * order later than this snapshot was built) is kept out the same way. Returns written | kept (a list not taken) | none (no list).
      *
      * @param list<array<string, mixed>>|null $list SnapshotBody's normalised entries
      * @param array<string, mixed> $order
      */
-    public static function write(Db $db, int $channelId, string $ref, ?array $list, array $order, string $now): void
+    public static function write(Db $db, int $channelId, string $ref, ?array $list, array $order, string $now): string
     {
         $day = ($order['paid_at'] ?? null) !== null && ($order['parent_ref'] ?? null) === null && ($order['day'] ?? null) !== null ? (string) $order['day'] : null;
         $orderDiscount = (int) ($order['discount_inc'] ?? 0);
-        if ($list === null) {
+        $kept = false;
+        if ($list !== null) {
+            $held = $db->value('SELECT snapshot_version FROM sale_discount WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
+            $kept = $held !== null && (int) $held > (int) ($order['snapshot_version'] ?? 0);
+        }
+        if ($list === null || $kept) {
             // no list: what was sent stays; its day and its mark follow the order as written now (the invariant's terms)
             $h = $db->one('SELECT points_inc, coupons_inc FROM sale_discount WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
             if ($h !== null) {
@@ -61,7 +73,7 @@ final class SaleDiscounts
                     [$day, $orderDiscount, $differs, $now, $channelId, $ref]);
                 $db->exec('UPDATE sale_discount_entry SET day = ? WHERE channel_id = ? AND order_ref = ?', [$day, $channelId, $ref]);
             }
-            return;
+            return $kept ? 'kept' : 'none';
         }
         $db->exec('DELETE FROM sale_discount_entry WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
         $sum = self::sum($list);
@@ -73,7 +85,7 @@ final class SaleDiscounts
             [$channelId, $ref, $day, $sum['points'], $sum['points_inc'], $sum['points_n'], $sum['coupons_inc'], $sum['coupons_n'], $sum['refunded_inc'], $orderDiscount,
                 $differs, (int) ($order['snapshot_version'] ?? 0), $now]);
         if ($list === []) {
-            return;
+            return 'written';
         }
         $vals = [];
         $params = [];
@@ -83,6 +95,64 @@ final class SaleDiscounts
                 $e['kind'] === 'points' ? (int) $e['points'] : null, (int) $e['amount_inc'], $e['refunded'] ? 1 : 0, $day);
         }
         $db->exec('INSERT INTO sale_discount_entry (channel_id, order_ref, pos, kind, code, points, amount_inc, refunded, day) VALUES ' . implode(', ', $vals), $params);
+        return 'written';
+    }
+
+    /**
+     * CW-1204 F2 (docs/decisions.md PC12): POST /v1/order-discounts, a shop's back-fill of its orders' points and coupon codes. Each item
+     * {order_ref, discounts, as_of} is checked as a snapshot's list is (SnapshotBody), then, in a short transaction of its own: the order's
+     * sale_order row read with a SHARED lock (never written: no money table, no order snapshot and no money job's queue row is touched), its
+     * list written by write() with the version = as_of in milliseconds (the connector's snapshot versions are its clock's milliseconds too), so
+     * the NEWEST list wins both ways: a list older than the one CW holds (from a live snapshot built after the back-fill read the shop) is kept
+     * out, and a live snapshot older than the back-fill's read keeps the back-fill's list. Per item: written | skipped_newer | unknown_order (no
+     * such order of this shop in CW) | bad (with the field). Idempotent: the same list again is written again, the same rows.
+     *
+     * @param list<mixed> $items
+     * @return list<array{order_ref: string|null, result: string, field?: string}>
+     */
+    public static function backfill(Db $db, int $channelId, array $items, \DateTimeImmutable $now): array
+    {
+        $out = [];
+        $at = \CW\Clock::db($now);
+        foreach ($items as $i => $it) {
+            $ref = is_array($it) && is_string($it['order_ref'] ?? null) ? $it['order_ref'] : null;
+            try {
+                if (!is_array($it)) {
+                    throw new \CW\CwException('bad_request', 'each order is an object', 400, ['field' => "orders[{$i}]"]);
+                }
+                $ref = SnapshotBody::orderRef((string) ($it['order_ref'] ?? ''), "orders[{$i}].order_ref");
+                $list = SnapshotBody::discountsList($it['discounts'] ?? null, "orders[{$i}].");
+                $version = self::asOfMs($it['as_of'] ?? null, $now, "orders[{$i}].as_of");
+            } catch (\CW\CwException $e) {
+                $out[] = ['order_ref' => $ref, 'result' => 'bad', 'field' => (string) ($e->detail['field'] ?? "orders[{$i}]")];
+                continue;
+            }
+            $r = $db->transaction(static function (Db $db) use ($channelId, $ref, $list, $version, $at): string {
+                $order = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR SHARE', [$channelId, $ref]);
+                if ($order === null) {
+                    return 'unknown_order';
+                }
+                return self::write($db, $channelId, $ref, $list, ['snapshot_version' => $version] + $order, $at) === 'written' ? 'written' : 'skipped_newer';
+            });
+            $out[] = ['order_ref' => $ref, 'result' => $r];
+        }
+        return $out;
+    }
+
+    /** F2: a back-fill item's as_of (UTC, YYYY-MM-DDTHH:MM:SS[.fff]Z) in milliseconds; refused when not that shape or too far ahead of CW. */
+    public static function asOfMs(mixed $v, \DateTimeImmutable $now, string $field): int
+    {
+        if (!is_string($v) || preg_match('/^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,6}))?Z$/D', $v, $m) !== 1) {
+            throw new \CW\CwException('bad_request', 'as_of is a UTC time: YYYY-MM-DDTHH:MM:SS[.fff]Z', 400, ['field' => $field]);
+        }
+        $t = \DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i:s', $m[1], new \DateTimeZone('UTC'));
+        if ($t === false || $t->format('Y-m-d\\TH:i:s') !== $m[1]) {
+            throw new \CW\CwException('bad_request', 'as_of is not a real time', 400, ['field' => $field]);
+        }
+        if ($t->getTimestamp() > $now->getTimestamp() + self::BACKFILL_AHEAD_SEC) {
+            throw new \CW\CwException('bad_request', 'as_of is ahead of CW\'s clock', 400, ['field' => $field]);
+        }
+        return $t->getTimestamp() * 1000 + (int) substr(str_pad($m[2] ?? '', 3, '0'), 0, 3);
     }
 
     /** Tests only: told the invariant's read of the orders' points and coupons (R2: it lists the websites, never an orders_only shop). */

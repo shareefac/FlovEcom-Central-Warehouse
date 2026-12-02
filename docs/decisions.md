@@ -23475,13 +23475,19 @@ a list keeps the stored list (PC5); the split shows for periods of 31 days or fe
 shops are the three websites (ExpenseViews::SHOP_CODES), the invariant lists the websites only (kind <> 'orders_only'), and GET /v1/snapshot-queue
 is not in Api\Kernel::ORDERS_ONLY_ROUTES (an orders_only key: 403 not_for_this_channel). 0090 stays after CW-1145's 0089.
 
-**PC11. The final review's fix round (F1, 2 Dec 2026: Codex final #2 #3 #4).** 0090 also adds two INSTANT columns to order_snapshot_queue
-(added only while missing, the 0089 way). `history` = 1: a shop's discounts back-fill snapshot (PUT /v1/orders/{ref}/snapshot?history=1, connector
-0.4.21 F1): the API takes one only while `OrderSnapshots::queueState` says a back-fill may queue more (the same limit as GET /v1/snapshot-queue,
-shared by the three shops), else 429 `history_later` and nothing is stored; the money job works the live snapshots first (ORDER BY history,
-queued_at); a row once live stays live (a back-fill snapshot replacing a live one keeps it live). A back-fill snapshot whose money is the one CW
-worked out last changes its list and version ALONE, the same list included (a forced replay): nothing moved on CW's side since (a unit marked
-returned, a cost, the VAT rate) changes an order's figures because its coupons were sent again; a LIVE snapshot with the same content and only a
-newer version keeps the path it always had. `discounts_from`: a snapshot WITHOUT a list replacing a waiting one WITH a list keeps that list in
-the waiting body, with the version it came with, so a list CW acknowledged is never lost before the job; it is recorded with that version (the
-order page: "from an earlier version"), and a recompute keeps the version recorded.
+**PC11. A list kept before the money job (F1 #3, 2 Dec 2026; kept in F2).** A snapshot WITHOUT a list replacing a waiting one WITH a list keeps
+that list in the waiting body, with the version it came with under CW's own key `_discounts_from` (OrderSnapshots::LIST_FROM; never read from
+a shop: SnapshotBody::parse takes only the contract's fields; sameMoney ignores it), so a list CW acknowledged is never lost before the job
+works it out; it is recorded with that version (the order page: "from an earlier version").
+
+**PC12. The back-fill writes lists only (F2, 2 Dec 2026: the lead's redesign after the Codex re-check of F1).** The owner only wants to SEE
+points and coupon codes, so a shop's back-fill no longer re-sends order snapshots through the money queue: `POST /v1/order-discounts` (a
+website's key; any mode) takes {"orders": [{order_ref, discounts, as_of}]}, 1 to 200 orders, each list checked as a snapshot's
+(SnapshotBody::discountsList), and writes ONLY sale_discount / sale_discount_entry (SaleDiscounts::backfill: the order's sale_order row read
+with a shared lock, never written; no order snapshot, no money job row). Per order: written | skipped_newer | unknown_order | bad (with its
+field). The list's version is `as_of` in milliseconds (the connector's snapshot versions are its clock's milliseconds), and SaleDiscounts::write
+keeps the NEWEST list both ways: a back-fill list older than the one CW holds is skipped (an older list never beats a newer live one), and a
+live snapshot older than the back-fill's read has its money worked out but leaves the back-fill's list. One call at a time per shop (429 busy
+while one runs). Removed with it: GET /v1/snapshot-queue (R1 #8) and OrderSnapshots::queueState / BACKFILL_MAX_*, the `history` mark (PUT
+?history=1, 429 history_later, the queue's live-first order, history list-only replays) and 0090's two queue columns: 0090 is its two CREATE
+TABLE again. A live snapshot whose money is unchanged and whose list alone changed still writes the list alone (R1 #7, PC9).

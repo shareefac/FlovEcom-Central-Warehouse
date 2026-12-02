@@ -276,6 +276,21 @@ final class SnapshotBody
      *
      * @return list<array<string, mixed>>
      */
+    /**
+     * CW-1204 F2 (PC12): a list checked exactly as a snapshot's `discounts` (POST /v1/order-discounts), its bad field named after $prefix
+     * (orders[3].discounts[0].code).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function discountsList(mixed $list, string $prefix = ''): array
+    {
+        try {
+            return self::discounts($list);
+        } catch (CwException $e) {
+            throw new CwException($e->errorCode, $e->getMessage(), $e->httpStatus, ['field' => $prefix . (string) ($e->detail['field'] ?? 'discounts')]);
+        }
+    }
+
     private static function discounts(mixed $list): array
     {
         if (!is_array($list) || !array_is_list($list)) {
