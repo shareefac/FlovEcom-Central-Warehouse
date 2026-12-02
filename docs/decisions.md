@@ -23397,3 +23397,39 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
   base, tip, base: base1 = base2 proves nothing moved in between; all three equal = pass. It proves the tip reads finance as the base does;
   that our own steps change no finance row rests on HY19 (0089 is structure only), HY11 (create's tests), OO6 and the frozen baseline kept
   as evidence.
+
+## A conditional release (CW-1193, branch `release-cas`, 2 Dec 2026; RV1-RV6; migration 0091)
+
+The lead's design decision on the Codex review R1 of connector 0.4.20 (#1, #3, #5): the connector alone cannot close the Stripe / card retry
+race - whatever it checks, a shopper's retry (an extension, or a new attempt) can reach CW between that check and its release call. So CW
+refuses a release decided on an older state of the hold.
+
+**RV1. `reservation.revision`** (0091; BIGINT UNSIGNED, 1 for a new reservation and for every existing one): moved by one on EVERY change
+of the hold - a new attempt, an extension (same lines, new expiry: A17's `extended`), a commit, a release, an expiry (Reservations:
+doReserve, commit, releaseHeld), a unit of the order changing (state, item, pack size, dispatch time: the per-unit operations, compared
+before / after under the reservation's lock) and CW adopting an unlinked unit of the order (adoptUnlinkedUnits). Every one of those
+already holds the reservation's row lock first (`lockReservation`, FOR UPDATE), so the revision needs no new lock and no new lock order.
+`attempt` could not serve: it moves only on a new attempt, never on an extension.
+**RV2. Every reserve and release answer says it** (`revision`, the value AFTER the call): reserve `held` (201), `extended`, `already_paid`,
+`lines_changed` (422), the tombstone `released` (409); release `released`, `already_released`, `stale_attempt`, `tombstoned` (1),
+`use_cancel` (409); a refused reserve (`refused`, 409: nothing held, nothing changed) and a reserve's unit conflict (422 `unit_conflict`) say the order's reservation's revision when it has one (a released or expired one), explicit null when it has none (the final review's #15).
+**RV3. `POST /v1/reservations/{ref}/release` takes `expected_revision`** (optional, an integer >= 1; anything else 400 bad_request): when
+the reservation is no longer at that revision - or there is none - CW changes NOTHING (no unit, no balance, no ledger row, no tombstone)
+and answers 409 `reservation_changed`, data {order_ref, status (held | committed | released | expired | none), attempt (null for none),
+revision (null for none), expected_revision}. Equal: the release as before (and its answer says the new revision). Absent: exactly as
+before (older connectors; R9's attempt rule unchanged). The idempotency request of a release carries `expected_revision` only when given,
+so a key an older connector stored replays as it did; the same key with another expected_revision is 422 idempotency_key_reused.
+**RV3a. R2 (Codex R2 #8, #9):** a PRESENT `expected_revision` that is not an integer >= 1 - null, 0, a string, a float, a list - is 400
+bad_request {field: expected_revision} and releases nothing (only an ABSENT field is a release as before). Every reserve and release answer,
+the 409s and 422s included, also says `expires_at`: the hold's real expiry (UTC ISO, microseconds, e.g. 2026-09-26T18:50:00.000000Z) while
+it is held, null when nothing is held (released, expired, committed, a tombstone, refused, none) - so the connector counts stock by CW's
+actual expiry (a cancelled unit moves the revision but not the expiry).
+**RV4. The connector's side** (0.4.20, builder B; relayed by the lead): it stores the revision of the latest reserve / extend answer per
+order and attempt and sends it with every failed / cancelled order's release; a 409 `reservation_changed` means the hold is newer than the
+decision: no retry of that release; the order is looked at again on the next pass (a still-failed order is released then, with the
+revision from the 409's data or a newer answer).
+**RV5. What it does not change:** expiry (CW's own, by time), commit, cancel and the other per-unit routes take no expected revision; the
+orders_only kind (CW-1145) is refused every release (HY2), so Hayati never uses it; the invariants are unchanged (the column is no balance).
+**RV6. The way back:** the release before is CW-1145's (GitHub main 85b90ab3, migrations up to 0089); the rollback release is its code with
+0091 added (RollbackReleaseTest's ROLLBACK_FILES), the column ignored by that code. 0090 is CW-1204's (its own branch): whichever of the two
+goes live second renumbers.

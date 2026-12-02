@@ -141,21 +141,22 @@ final class Reservations
         $base = ['order_ref' => $orderRef];
         if ($res !== null) {
             if ($res['status'] === 'committed') {
-                return OpResult::of(200, $base + ['result' => 'already_paid', 'status' => 'committed', 'attempt' => $res['attempt']]);
+                return OpResult::of(200, $base + ['result' => 'already_paid', 'status' => 'committed', 'attempt' => $res['attempt'], 'revision' => $res['revision'], 'expires_at' => null]);
             }
             if ($res['status'] === 'held') {
                 if ($res['lines_hash'] !== null && hash_equals($res['lines_hash'], $hash)) {
                     $expires = $this->expiry($ch);
-                    $this->db->exec('UPDATE reservation SET expires_at = ? WHERE id = ?', [Clock::db($expires), $res['id']]);
-                    return OpResult::of(200, $base + ['result' => 'extended', 'status' => 'held', 'attempt' => $res['attempt'],
+                    // CW-1193 (RV1): an extension is a change of the hold: its revision moves (a release decided before it is refused, RV3)
+                    $this->db->exec('UPDATE reservation SET expires_at = ?, revision = revision + 1 WHERE id = ?', [Clock::db($expires), $res['id']]);
+                    return OpResult::of(200, $base + ['result' => 'extended', 'status' => 'held', 'attempt' => $res['attempt'], 'revision' => $res['revision'] + 1,
                         'expires_at' => Clock::iso(Clock::db($expires)), 'lines' => $this->heldViews($res['id'], $lines)]);
                 }
-                return OpResult::of(422, $base + ['error' => 'lines_changed', 'status' => 'held', 'attempt' => $res['attempt'],
-                    'message' => 'the order is held with other lines; release it first']);
+                return OpResult::of(422, $base + ['error' => 'lines_changed', 'status' => 'held', 'attempt' => $res['attempt'], 'revision' => $res['revision'],
+                    'expires_at' => self::holdExpiry($res), 'message' => 'the order is held with other lines; release it first']);
             }
             if ($res['is_tombstone']) {
                 // A release arrived before this reserve (the site rolled the order back): no hold.
-                return OpResult::of(409, $base + ['error' => 'released', 'result' => 'tombstone', 'status' => $res['status']]);
+                return OpResult::of(409, $base + ['error' => 'released', 'result' => 'tombstone', 'status' => $res['status'], 'revision' => $res['revision'], 'expires_at' => null]);
             }
         }
 
@@ -163,7 +164,8 @@ final class Reservations
         $existing = $res === null ? [] : $this->unitsOf($res['id']);
         $conflict = $this->unitConflicts($ch['id'], $res['id'] ?? null, $lines);
         if ($conflict !== null) {
-            return $conflict;
+            // R2 + final review #15: a reserve answer says the order's reservation's revision and the hold's expiry (explicit null: none)
+            return OpResult::of($conflict->status, $conflict->body + ['revision' => $res['revision'] ?? null, 'expires_at' => $res === null ? null : self::holdExpiry($res)]);
         }
         $snap = $this->listings($ch['id'], array_column($lines, 'variant_id'));
         $wh = $ch['warehouse_id'];
@@ -215,18 +217,20 @@ final class Reservations
         }
         if ($reasons !== []) {
             return OpResult::of(409, $base + ['error' => 'refused', 'reasons' => array_keys($reasons),
-                'status' => $res['status'] ?? 'none', 'lines' => $views]);
+                'status' => $res['status'] ?? 'none', 'revision' => $res['revision'] ?? null, 'expires_at' => $res === null ? null : self::holdExpiry($res), 'lines' => $views]);
         }
 
         $expires = $this->expiry($ch);
         if ($res === null) {
             $attempt = 1;
+            $revision = 1;
             $resId = $this->insertReservation($ch['id'], $orderRef, 'held', 1, $hash, 'reserved', Clock::db($expires), null);
         } else {
             $attempt = $res['attempt'] + 1;
+            $revision = $res['revision'] + 1;
             $resId = $res['id'];
             $this->db->exec(
-                "UPDATE reservation SET status = 'held', attempt = ?, lines_hash = ?, expires_at = ? WHERE id = ?",
+                "UPDATE reservation SET status = 'held', attempt = ?, lines_hash = ?, expires_at = ?, revision = revision + 1 WHERE id = ?",
                 [$attempt, $hash, Clock::db($expires), $resId],
             );
         }
@@ -249,7 +253,7 @@ final class Reservations
                 $views[$i]['result'] = 'held';
             }
         }
-        return OpResult::of(201, $base + ['result' => 'held', 'status' => 'held', 'attempt' => $attempt,
+        return OpResult::of(201, $base + ['result' => 'held', 'status' => 'held', 'attempt' => $attempt, 'revision' => $revision,
             'expires_at' => Clock::iso(Clock::db($expires)), 'lines' => $views]);
     }
 
@@ -600,7 +604,7 @@ final class Reservations
             $attempt = $res['attempt'];
             $resId = $res['id'];
             $this->db->exec(
-                "UPDATE reservation SET status = 'committed', origin = ?, lines_hash = ?, committed_at = ?, expires_at = NULL WHERE id = ?",
+                "UPDATE reservation SET status = 'committed', origin = ?, lines_hash = ?, committed_at = ?, expires_at = NULL, revision = revision + 1 WHERE id = ?",
                 [$origin, $hash, $now, $resId],
             );
         }
@@ -697,8 +701,13 @@ final class Reservations
     /**
      * $attempt null means attempt 1 (R9), the only attempt a site can fail to know: a release
      * without it can never drop the hold of a later attempt (that customer may be paying).
+     *
+     * CW-1193 (RV3): $expectedRevision, when given, is the reservation's revision the shop decided on (the latest reserve answer it saw):
+     * if the reservation is no longer at it - an extension, a new attempt, a commit or an expiry came after, or there is none - NOTHING
+     * changes (no tombstone either) and the answer is 409 reservation_changed with the current status, attempt and revision. Null: the
+     * release as it always was (older connectors). Every answer says the revision.
      */
-    public function release(Caller $caller, string $orderRef, ?int $attempt, string $idemKey): OpResult
+    public function release(Caller $caller, string $orderRef, ?int $attempt, string $idemKey, ?int $expectedRevision = null): OpResult
     {
         $ch = $this->channel($caller);
         self::refuseOrdersOnly($ch, 'release');
@@ -706,31 +715,41 @@ final class Reservations
         if ($attempt !== null && ($attempt < 1 || $attempt > self::MAX_ATTEMPT)) {
             throw new CwException('bad_attempt', 'attempt must be between 1 and ' . self::MAX_ATTEMPT, 400);
         }
+        if ($expectedRevision !== null && $expectedRevision < 1) {
+            throw new CwException('bad_request', 'expected_revision must be an integer >= 1', 400, ['field' => 'expected_revision']);
+        }
         $attempt ??= 1;
+        // the request a key stands for: with the field only when given, so a key stored by an older connector replays as before
+        $request = ['order_ref' => $orderRef, 'attempt' => $attempt] + ($expectedRevision === null ? [] : ['expected_revision' => $expectedRevision]);
         return $this->idem->run(
             $caller, $idemKey, 'reservation.release', '/v1/reservations/' . $orderRef . '/release',
-            ['order_ref' => $orderRef, 'attempt' => $attempt], 'reservation', $orderRef,
-            function (Db $db) use ($caller, $ch, $orderRef, $attempt, $idemKey): OpResult {
+            $request, 'reservation', $orderRef,
+            function (Db $db) use ($caller, $ch, $orderRef, $attempt, $idemKey, $expectedRevision): OpResult {
                 $base = ['order_ref' => $orderRef];
                 $res = $this->lockReservation($ch['id'], $orderRef);
+                if ($expectedRevision !== null && ($res === null || $res['revision'] !== $expectedRevision)) {
+                    return OpResult::of(409, $base + ['error' => 'reservation_changed', 'status' => $res['status'] ?? 'none', 'attempt' => $res['attempt'] ?? null,
+                        'revision' => $res['revision'] ?? null, 'expires_at' => $res === null ? null : self::holdExpiry($res), 'expected_revision' => $expectedRevision,
+                        'message' => 'the reservation changed after that revision (an extension, a new attempt, a commit or an expiry): nothing was released']);
+                }
                 if ($res === null) {
                     // Unknown ref: remember it, so a reserve that arrives late creates no hold.
                     $this->insertReservation($ch['id'], $orderRef, 'released', $attempt, null, 'reserved', null, null,
                         Clock::db($this->now()), true);
-                    return OpResult::of(200, $base + ['result' => 'tombstoned', 'status' => 'released', 'attempt' => $attempt]);
+                    return OpResult::of(200, $base + ['result' => 'tombstoned', 'status' => 'released', 'attempt' => $attempt, 'revision' => 1, 'expires_at' => null]);
                 }
                 if ($res['status'] === 'committed') {
-                    return OpResult::of(409, $base + ['error' => 'use_cancel', 'status' => 'committed',
+                    return OpResult::of(409, $base + ['error' => 'use_cancel', 'status' => 'committed', 'revision' => $res['revision'], 'expires_at' => null,
                         'message' => 'the order is paid; cancel its units instead']);
                 }
                 if ($res['status'] !== 'held') {
-                    return OpResult::of(200, $base + ['result' => 'already_released', 'status' => $res['status'], 'attempt' => $res['attempt']]);
+                    return OpResult::of(200, $base + ['result' => 'already_released', 'status' => $res['status'], 'attempt' => $res['attempt'], 'revision' => $res['revision'], 'expires_at' => null]);
                 }
                 if ($attempt < $res['attempt']) {
-                    return OpResult::of(200, $base + ['result' => 'stale_attempt', 'status' => 'held', 'attempt' => $res['attempt']]);
+                    return OpResult::of(200, $base + ['result' => 'stale_attempt', 'status' => 'held', 'attempt' => $res['attempt'], 'revision' => $res['revision'], 'expires_at' => self::holdExpiry($res)]);
                 }
                 $this->releaseHeld($caller, $res['id'], $orderRef, 'release', 'released', $idemKey);
-                return OpResult::of(200, $base + ['result' => 'released', 'status' => 'released', 'attempt' => $res['attempt']]);
+                return OpResult::of(200, $base + ['result' => 'released', 'status' => 'released', 'attempt' => $res['attempt'], 'revision' => $res['revision'] + 1, 'expires_at' => null]);
             },
         );
     }
@@ -795,7 +814,7 @@ final class Reservations
                         'unit_id' => $u['unit_id'], 'idem_key' => $idemKey]);
             }
         }
-        $this->db->exec('UPDATE reservation SET status = ?, released_at = ? WHERE id = ?', [$status, Clock::db($this->now()), $resId]);
+        $this->db->exec('UPDATE reservation SET status = ?, released_at = ?, revision = revision + 1 WHERE id = ?', [$status, Clock::db($this->now()), $resId]);
         $this->stock->flush();
     }
 
@@ -1665,6 +1684,11 @@ final class Reservations
                 }
                 $units = $this->unitsOf($res['id'], $wanted);
                 $out = $fn($orderRef, $units, $wanted, $idemKey, ['channel' => $ch, 'reservation' => $res]);
+                // CW-1193 (RV1): a unit of the order changed (its state, its item or its pack size): the hold's revision moves
+                $shape = static fn (array $us): array => array_map(static fn (array $u): array => [$u['state'], $u['sku_id'], $u['u'], $u['dispatched_at']], $us);
+                if ($shape($units) !== $shape($this->unitsOf($res['id'], $wanted))) {
+                    $this->db->exec('UPDATE reservation SET revision = revision + 1 WHERE id = ?', [$res['id']]);
+                }
                 if ($ch['kind'] === ChannelKind::ORDERS_ONLY && in_array($op, ['cancel', 'unship'], true)) {
                     $this->closeCancelledOrderExceptions($ch['id'], $orderRef, $idemKey); // HY5: every unit of the order cancelled
                 }
@@ -1984,6 +2008,10 @@ final class Reservations
             [$listingId],
         );
         $this->stock->lock(array_map(static fn (array $r): array => [(int) $r['warehouse_id'], $sku], $units));
+        // CW-1193 (RV1): each order whose units are adopted is a changed hold: its revision moves (its row is locked above)
+        foreach (array_values(array_unique(array_map(static fn (array $r): string => (string) $r['order_ref'], $units))) as $ref) {
+            $this->db->exec('UPDATE reservation SET revision = revision + 1 WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+        }
         $count = ['held' => 0, 'allocated' => 0];
         foreach ($units as $r) {
             $state = (string) $r['state'];
@@ -2071,17 +2099,27 @@ final class Reservations
     }
 
     /** @return array{id: int, status: string, attempt: int, lines_hash: ?string, origin: string, is_tombstone: bool, expires_at: ?string}|null */
+    /**
+     * CW-1193 R2 (RV2): the hold's real expiry for an answer, UTC ISO: the reservation's expires_at while it is held, null otherwise.
+     *
+     * @param array{status: string, expires_at: ?string} $res
+     */
+    private static function holdExpiry(array $res): ?string
+    {
+        return $res['status'] === 'held' && $res['expires_at'] !== null ? Clock::iso($res['expires_at']) : null;
+    }
+
     private function lockReservation(int $channelId, string $orderRef): ?array
     {
         $r = $this->db->one(
-            'SELECT id, status, attempt, lines_hash, origin, is_tombstone, expires_at FROM reservation '
+            'SELECT id, status, attempt, revision, lines_hash, origin, is_tombstone, expires_at FROM reservation '
             . 'WHERE channel_id = ? AND order_ref = ? FOR UPDATE',
             [$channelId, $orderRef],
         );
         if ($r === null) {
             return null;
         }
-        return ['id' => (int) $r['id'], 'status' => (string) $r['status'], 'attempt' => (int) $r['attempt'],
+        return ['id' => (int) $r['id'], 'status' => (string) $r['status'], 'attempt' => (int) $r['attempt'], 'revision' => (int) $r['revision'],
             'lines_hash' => $r['lines_hash'] === null ? null : (string) $r['lines_hash'], 'origin' => (string) $r['origin'],
             'is_tombstone' => (int) $r['is_tombstone'] === 1, 'expires_at' => $r['expires_at'] === null ? null : (string) $r['expires_at']];
     }

@@ -41,7 +41,11 @@ final class ReservationsController
         ));
     }
 
-    /** {attempt?} (an empty body means attempt 1, R9: it can never drop a later attempt's hold) */
+    /**
+     * {attempt?, expected_revision?} (an empty body means attempt 1, R9: it can never drop a later attempt's hold). CW-1193 (RV3):
+     * expected_revision, the reservation's revision of the latest reserve answer the shop saw, makes the release conditional: moved past it,
+     * 409 reservation_changed and nothing released.
+     */
     public function release(Context $c): Response
     {
         $b = $c->json(true);
@@ -50,7 +54,26 @@ final class ReservationsController
             $c->param('ref'),
             Input::optInt($b['attempt'] ?? null, 'attempt', 1, Reservations::MAX_ATTEMPT),
             $c->idemKey(),
+            self::expectedRevision($b),
         ));
+    }
+
+    /**
+     * CW-1193 R2 (Codex R2 #9): absent = null (a release as before); PRESENT, it must be an integer >= 1 - null, 0, a string, a float ...
+     * are a 400, never a release as before.
+     *
+     * @param array<string, mixed> $b
+     */
+    private static function expectedRevision(array $b): ?int
+    {
+        if (!array_key_exists('expected_revision', $b)) {
+            return null;
+        }
+        $v = $b['expected_revision'];
+        if (!is_int($v) || $v < 1) {
+            throw new CwException('bad_request', 'expected_revision must be an integer >= 1', 400, ['field' => 'expected_revision']);
+        }
+        return $v;
     }
 
     /** {unit_ids, restockable} — restockable is required: the site sends its tick as it is. */

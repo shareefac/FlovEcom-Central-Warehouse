@@ -50,7 +50,7 @@ final class Migration0089Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
-        self::assertSame(self::FILE, end($files), 'the newest migration');
+        // (0091, CW-1193, comes after it: the newest-migration check moved to Migration0091Test)
         self::assertSame('0088_owner_view.sql', $files[$at - 1], 'on top of CW-1198\'s 0088');
         /** @var Db $db */
         [$db, $this->dir] = MigrationFixture::upTo('m89', $files[$at - 1]);
