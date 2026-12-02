@@ -136,6 +136,31 @@ final class ReleaseRevisionTest extends StockTestCase
         self::assertSame([409, 'refused', null], [$r->status, $r->body['error'], $exp($r)], 'refused: nothing held');
     }
 
+    /**
+     * CW-1193 final review #15: a refused reserve (stock) and a unit conflict also say the reservation's `revision` and `expires_at` when the
+     * order has a reservation (a released or expired one: its revision, no hold), explicit null when it has none.
+     */
+    public function testARefusedReserveAndAUnitConflictSayTheRevisionOfTheOrdersReservation(): void
+    {
+        $site = $this->site();
+        $sku = $this->item('strict', 2);
+        $this->listing($site, 'V1', $sku);
+        $fields = static fn (\CW\OpResult $r): array => [$r->status, $r->body['error'] ?? null,
+            array_key_exists('revision', $r->body) ? $r->body['revision'] : 'missing', array_key_exists('expires_at', $r->body) ? $r->body['expires_at'] : 'missing'];
+        // a new order refused: explicit nulls
+        self::assertSame([409, 'refused', null, null], $fields($this->reserve($site, '7501', [self::line('V1', 'a1', 'a2', 'a3')])));
+        // an expired reservation (revision 2), its fresh attempt refused: the row's revision, no hold
+        $this->reserve($site, '7502', [self::line('V1', 'b1')]);
+        $this->now = $this->now->modify('+2 days');
+        self::assertSame(1, $this->res->expireDue());
+        self::assertSame([409, 'refused', 2, null], $fields($this->reserve($site, '7502', [self::line('V1', 'b1', 'b2', 'b3')])));
+        // a unit id of another order: on a new order explicit nulls, on the expired one its revision
+        $this->reserve($site, '7503', [self::line('V1', 'c1')]);
+        self::assertSame([422, 'unit_conflict', null, null], $fields($this->reserve($site, '7504', [self::line('V1', 'c1')])));
+        self::assertSame([422, 'unit_conflict', 2, null], $fields($this->reserve($site, '7502', [self::line('V1', 'c1')])));
+        self::assertSame(['expired', 2], [$this->reservation($site, '7502')['status'], (int) $this->reservation($site, '7502')['revision']], 'nothing changed');
+    }
+
     public function testAnExpiryMovesTheRevisionAndTheKeyReplaysOnlyTheSameRequest(): void
     {
         $site = $this->site();
