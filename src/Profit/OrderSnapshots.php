@@ -28,7 +28,8 @@ use CW\Reports\ReportRefresh;
  *               holds the latest snapshot WORKED OUT, the one the order's rows say) and its queue row taken away only while that snapshot
  *               is still the newest (a newer one stays queued). A refused snapshot never reaches order_snapshot.
  *  store()      accept() and the order's apply at once (the bulk files, tests): the same result as the API, worked out now.
- *  apply()      the order (sale_order), its lines (sale_line) and parcels (sale_parcel), the re-send figures of the order it is a re-send
+ *  apply()      the order (sale_order), its lines (sale_line) and parcels (sale_parcel), its points and coupon codes (sale_discount and
+ *               sale_discount_entry, CW-1204), the re-send figures of the order it is a re-send
  *               of, and the day summaries (profit_day, profit_item_day: by the difference between what the order counted before and
  *               now, in key order; its delivery bill lines' cost goes with its day: docs/decisions.md DL12).
  *  recompute()  apply() again with the stored snapshot (the returns sweep; the ERPNext import and the re-cost with their costs).
@@ -39,7 +40,7 @@ use CW\Reports\ReportRefresh;
  * the listing's link when the line is first stored.
  *
  * Lock order (the money work): the order's guards (named locks), the profit_day rows of its days, its sale_order and sale_line rows, its
- * sale_parcel rows, the sale_order row of the order it is a re-send of, profit_item_day and profit_day rows in key order, and
+ * sale_parcel rows, its sale_discount / sale_discount_entry rows (CW-1204: its own, nobody else's), the sale_order row of the order it is a re-send of, profit_item_day and profit_day rows in key order, and
  * last its order_snapshot row, then its order_snapshot_queue row (both at the very end). The API locks only the queue row.
  */
 final class OrderSnapshots
@@ -66,6 +67,12 @@ final class OrderSnapshots
     private array $paypalOrders = [];
     /** Global Payments' card fees (0084, GPF4): its settings read once per instance (a request, a batch run). */
     private ?GpFees $gp = null;
+
+    /**
+     * CW-1204 F1 #3 (kept in F2): the key a WAITING body holds when a newer snapshot without a discounts list replaced one with a list: the
+     * version that list came with (CW's own key, never read from a shop: SnapshotBody::parse takes only the contract's fields).
+     */
+    public const LIST_FROM = '_discounts_from';
 
     /** How long a snapshot waits for another one of the same order (or of its first order) before it answers 503 busy. */
     public const LOCK_WAIT_SEC = 10;
@@ -198,7 +205,8 @@ final class OrderSnapshots
             return $this->db->transaction(function (Db $db) use ($channelId, $ref, $body, $hash, $source, $at): array {
                 // The newest CW holds: the one waiting (its row locked: the job takes it away only at the very end of its transaction), else
                 // the one worked out (read as committed; only the job writes it, from a queue row this read would have found).
-                $q = $db->one('SELECT version, body_hash FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
+                $q = $db->one("SELECT version, body_hash, JSON_EXTRACT(body, '$.discounts') AS discounts, JSON_EXTRACT(body, '$." . self::LIST_FROM . "') AS list_from, "
+                    . "JSON_EXTRACT(body, '$.discounts_as_of') AS list_as_of FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ? FOR UPDATE", [$channelId, $ref]);
                 $cur = $q ?? $db->one('SELECT version, body_hash FROM order_snapshot WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
                 if ($cur !== null) {
                     $stored = (int) $cur['version'];
@@ -219,6 +227,15 @@ final class OrderSnapshots
                             self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, false);
                         }
                         return ['result' => 'same', 'version' => $body['version'], 'queued' => true];
+                    }
+                }
+                // F1 #3 (Codex final; kept in F2): a snapshot WITHOUT a list replacing a waiting one WITH a list keeps that list, with the version it
+                // came with (LIST_FROM), so a list CW acknowledged is never lost before the money job works it out
+                if ($q !== null && !array_key_exists('discounts', $body) && $q['discounts'] !== null && strtolower((string) $q['discounts']) !== 'null') {
+                    $kept = json_decode((string) $q['discounts'], true, 16, JSON_THROW_ON_ERROR);
+                    if (is_array($kept)) {
+                        $body['discounts'] = $kept;
+                        $body[self::LIST_FROM] = (int) ($q['list_as_of'] ?? $q['list_from'] ?? $q['version']); // F3 #4: the kept list's own read time
                     }
                 }
                 self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, $q !== null);
@@ -243,6 +260,31 @@ final class OrderSnapshots
                 // the connection is gone: MySQL released it with the session
             }
         }
+    }
+
+    /**
+     * CW-1204 R1 #7: whether two normalised snapshots carry the same money content (every field but the version and the discounts list): then
+     * only the list differs and the money work is not run again (applyOne). Pure.
+     *
+     * @param array<string, mixed> $a
+     * @param array<string, mixed> $b
+     */
+    public static function sameMoney(array $a, array $b): bool
+    {
+        unset($a['version'], $a['discounts'], $a['ref'], $a[self::LIST_FROM], $a['discounts_as_of'], $b['version'], $b['discounts'], $b['ref'], $b[self::LIST_FROM],
+            $b['discounts_as_of']);
+        return Idempotency::canonicalJson($a) === Idempotency::canonicalJson($b);
+    }
+
+    /**
+     * F3 #4 (Codex final2): the version of a body's discounts list: when the shop READ it (discounts_as_of), else the version of a list kept
+     * from an earlier snapshot (LIST_FROM), else the snapshot's own version. Pure.
+     *
+     * @param array<string, mixed> $body
+     */
+    public static function listVersion(array $body, int $version): int
+    {
+        return (int) ($body['discounts_as_of'] ?? $body[self::LIST_FROM] ?? $version);
     }
 
     /** The order's queue row made, or its snapshot replaced and its seq moved on (a newer snapshot to work out), its refusal forgotten. */
@@ -369,7 +411,25 @@ final class OrderSnapshots
                             }
                             $body = json_decode((string) $q['body'], true, 64, JSON_THROW_ON_ERROR);
                             $now = Clock::db(($this->clock)());
-                            $this->apply($db, $channelId, $ref, $body, $now);
+                            // CW-1204 R1 #7 (Codex round 1): a snapshot whose money content is the one CW worked out last (only its points and
+                            // coupons list, or its version, differ: the discounts back-fill) changes the list ALONE: the money work is never run
+                            // again for it (a unit marked returned since, a cost or fee setting moved: no figure of the order moves because its
+                            // coupons were sent). Under the order's guards; its sale_order row held before its list rows (apply()'s own order).
+                            $prev = $db->value('SELECT CAST(body AS CHAR) FROM order_snapshot WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+                            $listOnly = false;
+                            $prevBody = $prev === null ? null : json_decode((string) $prev, true, 64, JSON_THROW_ON_ERROR);
+                            // (the same content with only a newer version keeps the path it always had: the order's row takes the version)
+                            if (is_array($prevBody) && self::sameMoney($prevBody, $body) && ($prevBody['discounts'] ?? null) !== ($body['discounts'] ?? null)) {
+                                $order = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $ref]);
+                                if ($order !== null) {
+                                    SaleDiscounts::write($db, $channelId, (string) $order['order_ref'], $body['discounts'] ?? null,
+                                        ['snapshot_version' => self::listVersion($body, (int) $q['version'])] + $order, $now);
+                                    $listOnly = true;
+                                }
+                            }
+                            if (!$listOnly) {
+                                $this->apply($db, $channelId, $ref, $body, $now);
+                            }
                             $db->exec('INSERT INTO order_snapshot (channel_id, order_ref, version, body_hash, body, source, first_at, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) '
                                 . 'AS n ON DUPLICATE KEY UPDATE version = n.version, body_hash = n.body_hash, body = n.body, source = n.source, stored_at = n.stored_at',
                                 [$channelId, $ref, (int) $q['version'], (string) $q['body_hash'], (string) $q['body'], (string) $q['source'], (string) $q['first_at'], $now]);
@@ -1011,6 +1071,10 @@ final class OrderSnapshots
         $oldParcels = $db->all($parcelCols, [$channelId, $ref]);
         $this->parcels($db, $channelId, $ref, $body['parcels'], $now);
         $newParcels = $db->all($parcelCols, [$channelId, $ref]);
+        // CW-1204 (0090, docs/decisions.md PC4-PC5): the order's points and coupon codes as this snapshot's list says, replaced whole (none kept
+        // when it has no list: an older connector); its own rows only, under its guards, after its sale_order row (their foreign key)
+        // (F1 #3: a list kept from an earlier snapshot is recorded with the version it came with; F2: SaleDiscounts keeps a NEWER list it holds)
+        SaleDiscounts::write($db, $channelId, $ref, $body['discounts'] ?? null, ['snapshot_version' => self::listVersion($body, (int) $body['version'])] + $order, $now);
         // The re-send figures of the first order(s) of the chain(s) this one is (or was) in: its parent followed up to the order that is none's
         // re-send (PR143).
         $parents = [];

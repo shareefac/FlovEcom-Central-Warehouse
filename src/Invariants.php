@@ -237,6 +237,8 @@ final class Invariants
         array_push($v, ...self::ordersOnly($db));
         // CW-1198 (0088, docs/decisions.md OV17): once whole, the Dashboard's daily facts of every shop's last days are what its orders and parcels say.
         array_push($v, ...Profit\OwnerDayFacts::invariants($db, Reports\ReportRefresh::ukDay(Clock::db(Clock::now()))));
+        // CW-1204 (0090, docs/decisions.md PC5): the last days' orders' points and coupons are what their entries and their orders say.
+        array_push($v, ...Profit\SaleDiscounts::invariants($db, Reports\ReportRefresh::ukDay(Clock::db(Clock::now()))));
         return $v;
     }
 

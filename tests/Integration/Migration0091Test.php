@@ -10,7 +10,8 @@ use CW\Tests\Support\IntegrationTestCase;
 use CW\Tests\Support\MigrationFixture;
 
 /**
- * 0091 (CW-1193, the conditional release; docs/decisions.md RV1-RV6), applied to a scratch schema at 0089 that holds a channel and two
+ * 0091 (CW-1193, the conditional release; docs/decisions.md RV1-RV6), applied to a scratch schema at 0090 (combined-0421: after CW-1204's 0090,
+ * as production applies them) that holds a channel and two
  * reservations: reservation.revision is added, every existing reservation reads 1 (its default), nothing else changes (no row written or
  * changed, no other column, table or key); run twice = once; stopped after its statements in turn then run again, the same end state.
  */
@@ -49,7 +50,7 @@ final class Migration0091Test extends IntegrationTestCase
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
         self::assertSame(self::FILE, end($files), 'the newest migration');
-        self::assertSame('0089_orders_only_channel.sql', $files[$at - 1], 'on top of CW-1145\'s 0089 (0090 is CW-1204\'s, on its own branch)');
+        self::assertSame('0090_discount_split.sql', $files[$at - 1], 'on top of CW-1204\'s 0090 (one release, combined-0421: 0089, then 0090, then 0091)');
         /** @var Db $db */
         [$db, $this->dir] = MigrationFixture::upTo('m91', $files[$at - 1]);
         $db->exec("INSERT INTO channel (code, name, mode) VALUES ('vapeandgo', 'Vape and Go', 'live')");

@@ -18,6 +18,12 @@ use CW\Reservations;
  *
  * hash() is the content's fingerprint WITHOUT the version: the same content sent again with a newer version is "same".
  *
+ * CW-1204 (connector 0.4.21, docs/decisions.md PC1-PC3): the optional `discounts` list, the order's points spent and coupon codes. Absent: no
+ * key in the normalised body (exactly the body CW stored before, so its hash is unchanged: "not sent by this shop yet"); [] = none on the
+ * order. Each entry {kind: coupon, code (A-Z 0-9 - _, 1-64, or null), amount_inc, refunded} or {kind: points, points, amount_inc, refunded},
+ * at most MAX_DISCOUNTS, every field checked (a bad one = 400 bad_snapshot naming it, discounts[2].code); an entry keeps only its own
+ * fields. No name or e-mail can be kept: a code is only that shape.
+ *
  * No free text is ever kept (the final review of 6d59eda, b-HIGH2; docs/decisions.md PR96): every text field takes only the shapes the
  * connector really sends. The four ids are the connector's own shapes (connector 0.4.17; the Codex check of the fix round, F12 PARTLY,
  * PR153), refused otherwise (they are keys): the order ref and a line_id the shop's number with a proto copy's store prefix at most, a
@@ -90,6 +96,14 @@ final class SnapshotBody
      * the shop leaves spread remainders of -2p / -3p and a coupon's remainder of -99p on a 49p line).
      */
     public const MAX_NEGATIVE_PRICE = 100;
+    /** CW-1204: the most entries a discounts list may hold (the connector sends none rather than more). */
+    public const MAX_DISCOUNTS = 20;
+    /** CW-1204: the kinds of a discounts entry (the owner: points and coupon codes only, no multi-buy). */
+    public const DISCOUNT_KINDS = ['coupon', 'points'];
+    /** CW-1204: a coupon code as the connector sends it (trimmed and upper case by the shop's side), else it sends null. */
+    public const COUPON_CODE = '/^[A-Z0-9_-]{1,64}$/D';
+    /** CW-1204: the most points one entry may hold (INT; the shops' biggest is a few thousand). */
+    public const MAX_POINTS = 2_147_483_647;
     /** A paid or label time may be at most this far after CW's clock (the shops' clocks drift a little). */
     public const MAX_AHEAD_SEC = Clock::MAX_AHEAD_SEC;
 
@@ -231,7 +245,7 @@ final class SnapshotBody
                 'partial' => self::flag($p['partial'] ?? false, "{$f}.partial"),
             ];
         }
-        return [
+        $out = [
             'v' => 1,
             'version' => $version,
             'order_no' => self::orderNo(self::optText($raw['order_no'] ?? null, 'order_no', 64, true)),
@@ -248,12 +262,88 @@ final class SnapshotBody
             'grand_inc' => self::pence($raw['grand_inc'] ?? 0, 'grand_inc'),
             'parcels' => $outParcels,
         ];
+        // CW-1204: the list only when sent (its absence keeps the body, and its hash, as it always was)
+        if (array_key_exists('discounts', $raw)) {
+            $out['discounts'] = self::discounts($raw['discounts']);
+            // F3 #4 (Codex final2): when the shop READ that list (connector 0.4.21: the batch's read time, UTC with milliseconds): the list's version
+            // in CW (SaleDiscounts: the newest list wins), never the later time the snapshot was queued; without it, the snapshot's version
+            if (array_key_exists('discounts_as_of', $raw)) {
+                try {
+                    $out['discounts_as_of'] = SaleDiscounts::asOfMs($raw['discounts_as_of'], $now, 'discounts_as_of');
+                } catch (CwException $e) {
+                    throw self::bad('discounts_as_of', $e->getMessage());
+                }
+            }
+        } elseif (array_key_exists('discounts_as_of', $raw)) {
+            throw self::bad('discounts_as_of', 'discounts_as_of goes only with a discounts list');
+        }
+        return $out;
+    }
+
+    /**
+     * CW-1204 (PC2): the discounts list checked and normalised: a list of at most MAX_DISCOUNTS objects; kind coupon or points (exact); a
+     * coupon's code key present, null or COUPON_CODE; a points entry's points whole from 0 to MAX_POINTS; amount_inc whole pence from 0;
+     * refunded true / false. Each entry keeps only its own fields, in a fixed order.
+     *
+     * @return list<array<string, mixed>>
+     */
+    /**
+     * CW-1204 F2 (PC12): a list checked exactly as a snapshot's `discounts` (POST /v1/order-discounts), its bad field named after $prefix
+     * (orders[3].discounts[0].code).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function discountsList(mixed $list, string $prefix = ''): array
+    {
+        try {
+            return self::discounts($list);
+        } catch (CwException $e) {
+            throw new CwException($e->errorCode, $e->getMessage(), $e->httpStatus, ['field' => $prefix . (string) ($e->detail['field'] ?? 'discounts')]);
+        }
+    }
+
+    private static function discounts(mixed $list): array
+    {
+        if (!is_array($list) || !array_is_list($list)) {
+            throw self::bad('discounts', 'discounts must be a list');
+        }
+        if (count($list) > self::MAX_DISCOUNTS) {
+            throw self::bad('discounts', 'an order may have at most ' . self::MAX_DISCOUNTS . ' discounts');
+        }
+        $out = [];
+        foreach ($list as $i => $e) {
+            $f = "discounts[{$i}]";
+            if (!is_array($e) || (array_is_list($e) && $e !== [])) {
+                throw self::bad($f, "{$f} must be an object");
+            }
+            $kind = $e['kind'] ?? null;
+            if (!is_string($kind) || !in_array($kind, self::DISCOUNT_KINDS, true)) {
+                throw self::bad("{$f}.kind", "{$f}.kind must be coupon or points");
+            }
+            if ($kind === 'coupon') {
+                if (!array_key_exists('code', $e) || ($e['code'] !== null && (!is_string($e['code']) || preg_match(self::COUPON_CODE, $e['code']) !== 1))) {
+                    throw self::bad("{$f}.code", "{$f}.code must be a code of capital letters, digits, - and _ (at most 64), or null");
+                }
+                $entry = ['kind' => 'coupon', 'code' => $e['code']];
+            } else {
+                $points = $e['points'] ?? null;
+                if (!is_int($points) || $points < 0 || $points > self::MAX_POINTS) {
+                    throw self::bad("{$f}.points", "{$f}.points must be a whole number from 0 to " . self::MAX_POINTS);
+                }
+                $entry = ['kind' => 'points', 'points' => $points];
+            }
+            $entry['amount_inc'] = self::pence($e['amount_inc'] ?? null, "{$f}.amount_inc");
+            $entry['refunded'] = self::flag($e['refunded'] ?? null, "{$f}.refunded");
+            $out[] = $entry;
+        }
+        return $out;
     }
 
     /** sha256 of the normalised content without its version (and without any `ref` of a bulk line). */
     public static function hash(array $body): string
     {
-        unset($body['version'], $body['ref']);
+        // (F3 #4: discounts_as_of is when the shop read the list, not its content: an identical resend read later is the same snapshot)
+        unset($body['version'], $body['ref'], $body['discounts_as_of']);
         return hash('sha256', Idempotency::canonicalJson($body));
     }
 
@@ -329,7 +419,7 @@ final class SnapshotBody
         if (!$o instanceof \stdClass) {
             return;
         }
-        foreach (['lines', 'parcels'] as $k) {
+        foreach (['lines', 'parcels', 'discounts'] as $k) { // CW-1204: discounts too ({} would read as an empty list)
             if (property_exists($o, $k) && !is_array($o->{$k})) {
                 throw self::bad($k, "{$k} must be a list");
             }

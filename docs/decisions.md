@@ -23432,4 +23432,122 @@ revision from the 409's data or a newer answer).
 orders_only kind (CW-1145) is refused every release (HY2), so Hayati never uses it; the invariants are unchanged (the column is no balance).
 **RV6. The way back:** the release before is CW-1145's (GitHub main 85b90ab3, migrations up to 0089); the rollback release is its code with
 0091 added (RollbackReleaseTest's ROLLBACK_FILES), the column ignored by that code. 0090 is CW-1204's (its own branch): whichever of the two
-goes live second renumbers.
+goes live second renumbers. (Combined-0421: both go live as ONE release, see "One release" below: no renumbering.)
+
+## Points and coupon codes per order (CW-1204, branch `discount-split`, 1 Dec 2026; PC1-PC8; migration 0090; connector 0.4.21)
+
+The owner, 1 Dec 2026 ~18:50 UK, on order 1360050's Profit page: "doesnt this page shows how much was in terms of points and coupons used and
+which coupon was used. a break?"; then: "i dont think i need mulitbuy. i just need points and coupon codes. those breakdown. multibuuy will be an
+overkill." So: points and coupon codes only; no multi-buy or offer split.
+
+**PC1. Where the figures come from.** The shops keep both in `orders_additional_charges`: `oac_type` Coupon (oac_code = the code typed,
+oac_final_amount = the GBP taken off inc VAT) and points (oac_amount = the points spent, oac_final_amount = their GBP value inc VAT). Together they
+are the shop's order discount spread over the lines (`ordi_discount_amount`, CW's sale_line.discount_inc). orders_master.ord_coupon_code /
+ord_coupon_id are never filled and are not read. Other types (shipment, the admin's manual charges) are no discount and are not sent. Connector
+0.4.21 sends them in the order snapshot as an optional `discounts` list (one indexed, batched query per read batch; only where the table has an
+index on oac_ord_id). From code only, a likely reason the November totals differ by GBP 3 (order discount GBP 57,175.54, coupons + points GBP
+57,172.54): the admin's Create order screen saves `ord_total_discount` straight from its form (app_config/modules/order.php, the allow-lists of
+update_order) with no orders_additional_charges row, so a staff discount on an office order is in the order discount and in neither list
+(the mark, PC4, finds such orders).
+
+**PC2. The contract (SnapshotBody).** `discounts` absent: no key in the normalised body (exactly what CW stored before: its hash unchanged, an
+older connector's snapshot stays "same"; the order shows "not sent by this shop yet"). `[]`: none on the order. Otherwise a list of at most 20
+objects: {kind: coupon, code, amount_inc, refunded} or {kind: points, points, amount_inc, refunded}; kind exactly coupon / points; a coupon's code
+key present, null or 1-64 of A-Z 0-9 - _ (the connector trims and upper-cases, and sends null for any other shape: never a name or an e-mail);
+points a whole number 0..2,147,483,647; amount_inc whole pence 0..MAX_PENCE; refunded true / false. A bad list or entry is 400 bad_snapshot
+naming the field (discounts[1].code), never its content; `"discounts": {}` in the JSON is refused (it would decode as an empty list). An entry
+keeps only its own fields (a points entry never keeps a code, unknown keys are never kept). The list is the body's last key.
+
+**PC3. No flood after the upgrade (connector side).** A body that grows changes its hash, so every order with a discount would look changed to
+the connector's sweeps and nightly pass. The connector therefore treats a stored hash equal to the new body's hash WITHOUT the list
+(cw_snapshot_hash_legacy) as unchanged: an order CW holds from an older connector is sent with its list only when it changes for real, or on
+purpose by the back-fill (`bin/snapshot_sweep.php --discounts --from=YYYY-MM-DD [--to=] [--only-with-discounts] [--per-second=N] [--go]`: a dry
+run unless --go; at most 10 orders a second by default, only while fewer than 250 snapshot rows wait in the outbox, so the live feed keeps room;
+its place saved per page, so a stopped run continues).
+
+**PC4. The mark.** When points + coupons differ from the order's discount on its lines (sale_order.discount_inc) by more than 5 pence
+(SaleDiscounts::DIFF_PENCE: the shop's spread leaves pennies), both are kept as sent and the order is marked (`sale_discount.differs`); its page
+says both figures and the Dashboard counts such orders. Nothing is refused for it.
+
+**PC5. Storage (0090).** `sale_discount` (per order: the entries added up, its day, the mark, the snapshot version) and `sale_discount_entry`
+(each entry as sent, in its order), written only by OrderSnapshots::apply (SaleDiscounts::write) inside the snapshot's transaction, holding the
+order's guards, after its sale_order row: replaced whole with each newer snapshot that carries a list. A snapshot WITHOUT one (an older
+connector, e.g. after the connector's undo, which would otherwise wipe every re-sent order's list; or a 0.4.21 that could not send an order's list
+whole) says nothing about points and coupons: what was sent is kept with the version it came with, only its day and mark follow the order, and
+the order's page says it came with an earlier version (decided by the builder, 1 Dec 2026: "absent = not sent", never "none"). The day is the
+order's paid UK day when it is paid and not a re-send (owner_day_fact's definition of the discounts card), else NULL; only apply() changes an
+order's day or parent, and it rewrites these rows each time, so the day always matches the order. The list changes no money figure (no profit,
+cost, day summary or fee moves). The app login has full rights on both (rows are replaced); the undo drops them (entries first).
+
+**PC6. The order's page.** A "Points and coupons" block after the money: one row per entry ("Points spent: 1,250 points" with their value;
+"Coupon ZZTEST20" by its code; a code in another shape "Coupon (its code was in another shape: not kept)"; an entry given back on a refund says
+so), then "Discount total". An empty list: "No points or coupon were used on this order."; no list: "Points and coupons: not sent by this shop
+yet."; the mark: "The discount on this order's lines is X; its points and coupons add up to Y."
+
+**PC7. The Dashboard's discounts card.** Read only with the order cards (once the daily facts are whole), in the page's one snapshot, by the
+same shops, days and order definition: each day's row keeps its orders with a discount and its discounts (owner_day_fact) and adds Points (GBP,
+orders with points), Coupons (GBP, orders with a coupon) and Not split (the rest: orders whose shop has not sent the list, a staff discount,
+pennies); then "Coupon codes used" for the days and shop: code, orders, GBP taken off, the 20 largest by money (then orders, then code), the rest
+added up in one row, the coupons' total; both tables sortable. Three reads, each answered from one index alone (the entries per day and kind, the marked
+orders: sale_discount (channel, differs, day), the codes: sale_discount_entry (channel, kind, day, code, amount) + its primary key's order_ref), read up to 31 days (SaleDiscounts::MAX_DAYS; measured at Vape and Go's
+November size on the CW test box: ~115 ms one shop, ~155 ms all shops for 30 days; ~330 / ~500 ms for 93 days, so not further): a longer
+period keeps the card's totals with "-" for the split and says to choose fewer days. The card full width (eight columns). The same permission as the card always had (profit.view; the business owner's
+view-only job sees exactly this card, no new page or link).
+
+**PC8. Not built (the owner's word):** multi-buy / offer split; the coupon's own settings (marketing_coupon_settings, which may hold a customer's
+e-mail) are never read; the Dashboard's downloads carry no discounts table (none did before).
+
+**PC9. Fix round R1 (the Codex review of round 1, 1 Dec 2026; the lead's decisions).** (a) A snapshot whose money content is the one CW worked
+out last and whose list differs (the discounts back-fill) changes the list ALONE (OrderSnapshots::applyOne, sameMoney): the money work never
+runs again for it, so a unit marked returned since or a moved setting never changes an order's figures because its coupons were sent; the same
+content with only a newer version keeps its old path. (b) GET /v1/snapshot-queue: the money queue's depth and age and `backfill_ok` (fewer than
+OrderSnapshots::BACKFILL_MAX_WAITING = 300 waiting and the oldest under BACKFILL_MAX_AGE_SEC = 120 s), read by the shops' back-fills before they
+queue more (one limit for the three shops; new orders keep their headroom); read only, any mode, a store's key. (c) The coupon codes table's
+total and its other-codes row count each ORDER once (the total = the days' orders with a coupon, as the day table says). (d) The lead's
+decisions: the coupon code is sent as the shop's staff made it (A-Z 0-9 - _ only, else null; no customer field is ever sent); a snapshot without
+a list keeps the stored list (PC5); the split shows for periods of 31 days or fewer (PC7).
+
+**PC10. Rebased on CW-1145 (R2, 2 Dec 2026: Hayati Vapes live, 0089).** An orders_only channel has no sale_order and no snapshot: the Dashboard's
+shops are the three websites (ExpenseViews::SHOP_CODES), the invariant lists the websites only (kind <> 'orders_only'), and GET /v1/snapshot-queue
+is not in Api\Kernel::ORDERS_ONLY_ROUTES (an orders_only key: 403 not_for_this_channel). 0090 stays after CW-1145's 0089.
+
+**PC11. A list kept before the money job (F1 #3, 2 Dec 2026; kept in F2).** A snapshot WITHOUT a list replacing a waiting one WITH a list keeps
+that list in the waiting body, with the version it came with under CW's own key `_discounts_from` (OrderSnapshots::LIST_FROM; never read from
+a shop: SnapshotBody::parse takes only the contract's fields; sameMoney ignores it), so a list CW acknowledged is never lost before the job
+works it out; it is recorded with that version (the order page: "from an earlier version").
+
+**PC12. The back-fill writes lists only (F2, 2 Dec 2026: the lead's redesign after the Codex re-check of F1).** The owner only wants to SEE
+points and coupon codes, so a shop's back-fill no longer re-sends order snapshots through the money queue: `POST /v1/order-discounts` (a
+website's key; any mode) takes {"orders": [{order_ref, discounts, as_of}]}, 1 to 200 orders, each list checked as a snapshot's
+(SnapshotBody::discountsList), and writes ONLY sale_discount / sale_discount_entry (SaleDiscounts::backfill: the order's sale_order row read
+with a shared lock, never written; no order snapshot, no money job row). Per order: written | skipped_newer | unknown_order | bad (with its
+field). The list's version is `as_of` in milliseconds (the connector's snapshot versions are its clock's milliseconds), and SaleDiscounts::write
+keeps the NEWEST list both ways: a back-fill list older than the one CW holds is skipped (an older list never beats a newer live one), and a
+live snapshot older than the back-fill's read has its money worked out but leaves the back-fill's list. One call at a time per shop (429 busy
+while one runs). Removed with it: GET /v1/snapshot-queue (R1 #8) and OrderSnapshots::queueState / BACKFILL_MAX_*, the `history` mark (PUT
+?history=1, 429 history_later, the queue's live-first order, history list-only replays) and 0090's two queue columns: 0090 is its two CREATE
+TABLE again. A live snapshot whose money is unchanged and whose list alone changed still writes the list alone (R1 #7, PC9).
+
+**PC13. The final reviews after the redesign (F3, 2 Dec 2026: Codex final2 #4 #5 #7 #8).** A list's version is when the shop READ it: a
+snapshot may carry `discounts_as_of` (UTC with milliseconds, only with a list; connector 0.4.21: the batch's read time), else the version of a
+list kept from an earlier snapshot, else the snapshot's version (OrderSnapshots::listVersion); the hash and sameMoney leave it out (an identical
+list read later is the same snapshot). The tie rule, both sources: an EQUAL version never replaces what CW holds (the first written stays; the
+same list again is a no-op, nothing written, not even updated_at). POST /v1/order-discounts keeps the JSON types (the raw body read again: an
+item must be an object, order_ref a string, discounts a JSON array of objects, as_of a string: else `bad` before anything is read or written),
+and an as_of before SaleDiscounts::AS_OF_FIRST (2026-01-01) or more than 10 minutes ahead of CW is `bad`.
+F4 (the tester's check of F3): the order page's "earlier version" note compares the list with the newest snapshot's OWN list read time
+(discounts_as_of), else its version (a live list read a moment before its version: no note; a list kept from an earlier snapshot: the note);
+POST /v1/order-discounts refuses (400) a body whose raw `orders` is not a JSON array.
+
+## One release: CW-1204 + CW-1193 + CW-1208 (combined-0421, 2 Dec 2026; the owner: "One update")
+
+Three changes built and reviewed apart, all on CW main 85b90ab3, go live as ONE CW release (branch `combined-0421`): CW-1193's conditional
+release (RV1-RV6, migration 0091), CW-1204's points and coupon codes (PC1-, migration 0090, POST /v1/order-discounts) and CW-1208's
+Dispatch "refunded" mark (no migration). Merged in that order, behaviour unchanged; where two touched the same file both sides are kept.
+- Migrations: 0090 then 0091, both pending on the live schema at 0089; the migrator applies them in name order, so production sees 0090
+  first (RollbackReleaseTest migrates the release before to 0089 and then applies exactly these two, in that order; Migration0091Test runs
+  0091 on a schema at 0090). Neither touches a table of the other (0090: two new tables; 0091: a column of reservation).
+- The way back: the rollback release is 85b90ab3's code with 0090 and 0091 added, byte for byte (RollbackReleaseTest's ROLLBACK_FILES).
+- Every change stays additive: older connectors (0.4.18 / 0.4.19) send no expected_revision and no discounts list and work as before;
+  the orders_only kind (Hayati) is refused every release and the discounts route (POST /v1/order-discounts is not in
+  Api\Kernel::ORDERS_ONLY_ROUTES: 403 not_for_this_channel).

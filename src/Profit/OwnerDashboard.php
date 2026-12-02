@@ -400,7 +400,11 @@ final class OwnerDashboard
             return $out + [
                 'glance' => $glance, 'products' => RegularCostMath::days($from, $to) <= self::PRODUCT_MAX_DAYS ? [$by => $sv->topAndBottom($from, $to, $shop, $by)] : null,
                 'today' => $this->todaySoFar($today, $nowUtc, $ids),
-                'orders' => $facts === null ? null : ['ways' => $facts['ways'], 'all' => $facts['all'], 'discounts' => $facts['discounts'], 'resent' => $facts['resent']],
+                'orders' => $facts === null ? null : ['ways' => $facts['ways'], 'all' => $facts['all'], 'discounts' => $facts['discounts'], 'resent' => $facts['resent'],
+                    // CW-1204 (0090, docs/decisions.md PC7): the discounts card's points and coupons per day and the coupon codes of the days, the same
+                    // shops, days and order definition (paid, not a re-send), in this same snapshot; read only with the cards (three index-only reads)
+                    // and up to SaleDiscounts::MAX_DAYS (null over it: the card keeps its totals and says to choose fewer days)
+                    'split' => RegularCostMath::days($from, $to) <= SaleDiscounts::MAX_DAYS ? SaleDiscounts::read($this->db, $from, $to, $ids) : null],
                 'partial' => $facts['partial'] ?? null,
                 'bills' => $this->seesBills ? $this->billsTo() : [],
             ];
