@@ -128,6 +128,58 @@ final class OrderDiscountsRouteTest extends ApiKernelTestCase
         self::assertSame(['ZZFINE'], self::codes('1567603'), 'nothing written by a refused call');
     }
 
+    public function testJsonTypesTiesAndTheLowerBound(): void
+    {
+        [$site, $key] = $this->apiSite('vapebig', 'live');
+        $ch = (int) $site->channelId;
+        (new OrderSnapshots(self::$db))->store($ch, '1567605', self::snap(self::ms('2026-11-19T21:06:00Z'), '8816051', self::coupon('ZZKEEP')), 'api');
+        // F3 #5 (Codex final2): the JSON types: {} is not a list, true is not a ref, [] is not an entry: bad before anything is written
+        $raw = '{"orders":[{"order_ref":"1567605","discounts":{},"as_of":"2026-12-01T10:00:00Z"},'
+            . '{"order_ref":true,"discounts":[],"as_of":"2026-12-01T10:00:00Z"},'
+            . '{"order_ref":"1567605","discounts":[[]],"as_of":"2026-12-01T10:00:00Z"}]}';
+        $d = self::data($this->call('POST', '/v1/order-discounts', $key, null, 'odb-test-0011', ['Content-Type' => 'application/json'], $raw));
+        self::assertSame([['bad', 'orders[0].discounts'], ['bad', 'orders[1].order_ref'], ['bad', 'orders[2].discounts[0]']],
+            array_map(static fn (array $r): array => [$r['result'], $r['field'] ?? null], $d['results']));
+        self::assertSame(['ZZKEEP'], self::codes('1567605'), 'the stored list untouched (an empty-object list never erases it)');
+        // F3 #8: an as_of before 2026 is bad (never a negative or pre-release version)
+        $d = self::data($this->post($key, [['order_ref' => '1567605', 'discounts' => [], 'as_of' => '1969-12-31T23:59:59Z'],
+            ['order_ref' => '1567605', 'discounts' => [], 'as_of' => '2025-12-31T23:59:59Z']], 'odb-test-0012'));
+        self::assertSame([['bad', 'orders[0].as_of'], ['bad', 'orders[1].as_of']], array_map(static fn (array $r): array => [$r['result'], $r['field'] ?? null], $d['results']));
+        self::assertSame(['ZZKEEP'], self::codes('1567605'));
+        // F3 #7: one tie rule: an EQUAL version never replaces what CW holds; the same list again is a no-op
+        $at = '2026-12-01T12:00:00.500Z';
+        self::assertSame('written', self::data($this->post($key, [['order_ref' => '1567605', 'discounts' => self::coupon('ZZTIEA'), 'as_of' => $at]], 'odb-test-0013'))['results'][0]['result']);
+        self::assertSame('skipped_newer', self::data($this->post($key, [['order_ref' => '1567605', 'discounts' => self::coupon('ZZTIEB'), 'as_of' => $at]], 'odb-test-0014'))['results'][0]['result']);
+        self::assertSame(['ZZTIEA'], self::codes('1567605'), 'the first list at that version stays');
+        $before = self::$db->one("SELECT updated_at FROM sale_discount WHERE order_ref = '1567605'");
+        self::assertSame('written', self::data($this->post($key, [['order_ref' => '1567605', 'discounts' => self::coupon('ZZTIEA'), 'as_of' => $at]], 'odb-test-0015'))['results'][0]['result']);
+        self::assertSame([['ZZTIEA'], $before], [self::codes('1567605'), self::$db->one("SELECT updated_at FROM sale_discount WHERE order_ref = '1567605'")],
+            'the same list at the same version again: nothing written');
+    }
+
+    public function testALiveListIsVersionedWhenTheShopReadItNotWhenItWasQueued(): void
+    {
+        [$site, $key] = $this->apiSite('vapebig', 'live');
+        $ch = (int) $site->channelId;
+        $s = new OrderSnapshots(self::$db);
+        $s->store($ch, '1567606', self::snap(self::ms('2026-12-01T09:00:00Z'), '8816061', self::coupon('ZZFIRST')), 'api');
+        // F3 #4 (Codex final2): the live sender read coupon A at 12:00; the shop changed it to B; the back-fill read B at 13:00; the live sender
+        // queued A at 14:00 (with a refund): its money is worked out, its list (read at 12:00) never beats B
+        self::assertSame('written', self::data($this->post($key, [['order_ref' => '1567606', 'discounts' => self::coupon('ZZB'), 'as_of' => '2026-12-01T13:00:00Z']],
+            'odb-test-0016'))['results'][0]['result']);
+        $a = self::snap(self::ms('2026-12-01T14:00:00Z'), '8816061', self::coupon('ZZA')) + ['discounts_as_of' => '2026-12-01T12:00:00.000Z'];
+        $a['lines'][0]['refund_inc'] = 100;
+        self::assertSame('stored', $s->store($ch, '1567606', $a, 'api')['result']);
+        self::assertSame(100, (int) self::$db->value("SELECT refund_inc FROM sale_line WHERE line_id = '8816061'"), 'its money worked out');
+        self::assertSame(['ZZB'], self::codes('1567606'), 'the list the shop read later (the back-fill\'s B) stays');
+        // a live list read after the back-fill's wins
+        $c = self::snap(self::ms('2026-12-01T15:00:00Z'), '8816061', self::coupon('ZZC')) + ['discounts_as_of' => '2026-12-01T15:00:00.000Z'];
+        $s->store($ch, '1567606', $c, 'api');
+        self::assertSame(['ZZC'], self::codes('1567606'));
+        self::assertSame(self::ms('2026-12-01T15:00:00Z'), (int) self::$db->value("SELECT snapshot_version FROM sale_discount WHERE order_ref = '1567606'"),
+            'recorded with its read time');
+    }
+
     public function testAnOrdersOnlyShopIsRefused(): void
     {
         [$hy, $key] = $this->apiSite('hayativapes', 'shadow');
