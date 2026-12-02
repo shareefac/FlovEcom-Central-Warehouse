@@ -41,7 +41,11 @@ final class ReservationsController
         ));
     }
 
-    /** {attempt?} (an empty body means attempt 1, R9: it can never drop a later attempt's hold) */
+    /**
+     * {attempt?, expected_revision?} (an empty body means attempt 1, R9: it can never drop a later attempt's hold). CW-1193 (RV3):
+     * expected_revision, the reservation's revision of the latest reserve answer the shop saw, makes the release conditional: moved past it,
+     * 409 reservation_changed and nothing released.
+     */
     public function release(Context $c): Response
     {
         $b = $c->json(true);
@@ -50,6 +54,7 @@ final class ReservationsController
             $c->param('ref'),
             Input::optInt($b['attempt'] ?? null, 'attempt', 1, Reservations::MAX_ATTEMPT),
             $c->idemKey(),
+            Input::optInt($b['expected_revision'] ?? null, 'expected_revision', 1),
         ));
     }
 
