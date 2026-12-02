@@ -23474,3 +23474,14 @@ a list keeps the stored list (PC5); the split shows for periods of 31 days or fe
 **PC10. Rebased on CW-1145 (R2, 2 Dec 2026: Hayati Vapes live, 0089).** An orders_only channel has no sale_order and no snapshot: the Dashboard's
 shops are the three websites (ExpenseViews::SHOP_CODES), the invariant lists the websites only (kind <> 'orders_only'), and GET /v1/snapshot-queue
 is not in Api\Kernel::ORDERS_ONLY_ROUTES (an orders_only key: 403 not_for_this_channel). 0090 stays after CW-1145's 0089.
+
+**PC11. The final review's fix round (F1, 2 Dec 2026: Codex final #2 #3 #4).** 0090 also adds two INSTANT columns to order_snapshot_queue
+(added only while missing, the 0089 way). `history` = 1: a shop's discounts back-fill snapshot (PUT /v1/orders/{ref}/snapshot?history=1, connector
+0.4.21 F1): the API takes one only while `OrderSnapshots::queueState` says a back-fill may queue more (the same limit as GET /v1/snapshot-queue,
+shared by the three shops), else 429 `history_later` and nothing is stored; the money job works the live snapshots first (ORDER BY history,
+queued_at); a row once live stays live (a back-fill snapshot replacing a live one keeps it live). A back-fill snapshot whose money is the one CW
+worked out last changes its list and version ALONE, the same list included (a forced replay): nothing moved on CW's side since (a unit marked
+returned, a cost, the VAT rate) changes an order's figures because its coupons were sent again; a LIVE snapshot with the same content and only a
+newer version keeps the path it always had. `discounts_from`: a snapshot WITHOUT a list replacing a waiting one WITH a list keeps that list in
+the waiting body, with the version it came with, so a list CW acknowledged is never lost before the job; it is recorded with that version (the
+order page: "from an earlier version"), and a recompute keeps the version recorded.

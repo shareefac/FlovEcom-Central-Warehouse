@@ -6,9 +6,15 @@
 -- each newer snapshot of the order that carries a list; a snapshot without one (an older connector) keeps what was sent (its day and mark follow
 -- the order). An order whose shop never sent a list has no row (the order page: "not sent by this shop yet").
 --
--- HOW IT IS APPLIED: CREATE TABLE IF NOT EXISTS only: every statement can run again and changes nothing the second time; a run stopped between
--- them runs again to the same end. Both tables start empty; the connector's back-fill fills them (0.4.21's bin/snapshot_sweep.php --discounts).
--- The undo drops sale_discount_entry first, then sale_discount (the foreign keys), and revokes the app login's rights on them.
+-- F1 (the final review, Codex #2 #3 #4): two columns on order_snapshot_queue (the money job's queue): `history` (1: a shop's discounts back-fill
+-- snapshot, PUT ...?history=1: worked out after the live ones; with the money CW worked out last it changes its list alone) and
+-- `discounts_from` (the version a kept list came with, when a newer snapshot without a list replaced the waiting one: that list is never lost).
+-- ALGORITHM = INSTANT (no table copy, a metadata change); defaults = every waiting row as before; an older release ignores both.
+--
+-- HOW IT IS APPLIED: CREATE TABLE IF NOT EXISTS, and each ADD COLUMN only while its column is missing (the 0089 way): every statement can run
+-- again and changes nothing the second time; a run stopped between them runs again to the same end. Both tables start empty; the connector's
+-- back-fill fills them (0.4.21's bin/snapshot_sweep.php --discounts). The undo drops sale_discount_entry first, then sale_discount (the foreign
+-- keys), revokes the app login's rights on them, then the two queue columns (the kit's way back keeps all of it: the release before + 0090).
 
 CREATE TABLE IF NOT EXISTS sale_discount (
   channel_id          SMALLINT UNSIGNED NOT NULL,
@@ -52,3 +58,19 @@ CREATE TABLE IF NOT EXISTS sale_discount_entry (
     AND ((kind = 'coupon' AND points IS NULL) OR (kind = 'points' AND points IS NOT NULL AND code IS NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='per shop order: each points / coupon entry of its newest snapshot''s discounts list (0090, CW-1204)';
+
+SET @cw_0090_history = (SELECT IF(COUNT(*) = 0,
+  'ALTER TABLE order_snapshot_queue ADD COLUMN history TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: a shop back-fill snapshot (PUT with history=1): worked out after the live ones; the same money: its list alone (0090, CW-1204 F1)'', ALGORITHM = INSTANT',
+  'DO 0')
+  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'order_snapshot_queue' AND COLUMN_NAME = 'history');
+PREPARE cw_0090 FROM @cw_0090_history;
+EXECUTE cw_0090;
+DEALLOCATE PREPARE cw_0090;
+
+SET @cw_0090_from = (SELECT IF(COUNT(*) = 0,
+  'ALTER TABLE order_snapshot_queue ADD COLUMN discounts_from BIGINT UNSIGNED NULL COMMENT ''the version the waiting list came with when a newer snapshot without a list replaced it (kept); NULL: its own (0090, CW-1204 F1)'', ALGORITHM = INSTANT',
+  'DO 0')
+  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'order_snapshot_queue' AND COLUMN_NAME = 'discounts_from');
+PREPARE cw_0090 FROM @cw_0090_from;
+EXECUTE cw_0090;
+DEALLOCATE PREPARE cw_0090;
