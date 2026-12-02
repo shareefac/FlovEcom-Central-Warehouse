@@ -30,7 +30,7 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * (CW-1182, docs/decisions.md AI14) went live on top of 86c21af (CW-1180), whose last is 0081. PayPal's fees (CW-1172) go live on top of
      * 19980e0 (CW-1182, live 25 Nov 22:13), whose migrations stop at 0079 and add 0081 and 0082 (BEFORE_ALSO): its own 0080 sorts before them.
      */
-    public const BEFORE_LAST = '0088_owner_view.sql'; // CW-1145 (docs/decisions.md HY22): the release before is CW-1198's, live as GitHub main 04953cc7, its files up to 0088
+    public const BEFORE_LAST = '0089_orders_only_channel.sql'; // CW-1193 (docs/decisions.md RV6): the release before is CW-1145's, live as GitHub main 85b90ab3, its files up to 0089
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -53,8 +53,9 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * CW-1198 (the business owner's view-only job, docs/decisions.md OV1-; PLAN 7.4) goes live on top of CW-1197's live commit, whose migrations
      * stop at 0087; its rollback source is that commit's code with 0088 added, byte for byte. CW-1145 (Hayati Vapes' orders hold and take stock,
      * docs/decisions.md HY22) goes live on top of CW-1198's live commit (GitHub main 04953cc7: CW-1198 and its Dashboard look fix), whose
-     * migrations stop at 0088; its rollback source is that commit's code with 0089 added, byte for byte. */
-    public const ROLLBACK_FILES = ['0089_orders_only_channel.sql'];
+     * migrations stop at 0088; its rollback source is that commit's code with 0089 added, byte for byte. CW-1193 (the conditional release,
+     * RV6): the release before is CW-1145's 85b90ab3, its migrations stop at 0089; its rollback source is that commit's code with 0091 added. */
+    public const ROLLBACK_FILES = ['0091_reservation_revision.sql'];
     /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for CW-1145. */
     public const BEFORE_ALSO = [];
 

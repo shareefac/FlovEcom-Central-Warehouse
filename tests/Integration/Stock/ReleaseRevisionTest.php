@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Tests\Integration\Stock;
+
+use CW\Tests\Support\StockTestCase;
+
+/**
+ * CW-1193 (0091; docs/decisions.md RV1-RV6; the lead's design decision on Codex R1 #1, #3, #5): a CONDITIONAL release. Every reservation
+ * carries a `revision` that moves on every change of the hold (a new hold or attempt, an extension, a commit, a release, an expiry); every
+ * reserve answer and every release answer says it. A release that names `expected_revision` changes NOTHING when the reservation is no
+ * longer at that revision (an extension reached CW after the shop decided to release): 409 `reservation_changed` with the current
+ * revision, status and attempt. Without the field a release is what it always was (older connectors). The §14 invariants after every test.
+ */
+final class ReleaseRevisionTest extends StockTestCase
+{
+    public function testEveryReserveAndReleaseAnswerSaysTheRevisionAndItMovesOnEveryChangeOfTheHold(): void
+    {
+        $site = $this->site();
+        $sku = $this->item('strict', 10);
+        $this->listing($site, 'V1', $sku);
+        $this->listing($site, 'V2', $sku);
+        $rev = fn (): int => (int) $this->reservation($site, '7001')['revision'];
+
+        $r = $this->reserve($site, '7001', [self::line('V1', '1')]);
+        self::assertSame([201, 'held', 1], [$r->status, $r->body['result'], $r->body['revision']]);
+        $r = $this->reserve($site, '7001', [self::line('V1', '1')]);
+        self::assertSame([200, 'extended', 2], [$r->status, $r->body['result'], $r->body['revision']], 'an extension moves it');
+        $r = $this->reserve($site, '7001', [self::line('V1', '1')]);
+        self::assertSame([200, 'extended', 3], [$r->status, $r->body['result'], $r->body['revision']]);
+        $r = $this->reserve($site, '7001', [self::line('V1', '1'), self::line('V2', '2')]);
+        self::assertSame([422, 'lines_changed', 3], [$r->status, $r->body['error'], $r->body['revision']], 'a refused reserve changes nothing');
+        $r = $this->release($site, '7001', 1);
+        self::assertSame(['released', 4], [$r->body['result'], $r->body['revision']]);
+        $r = $this->release($site, '7001', 1);
+        self::assertSame(['already_released', 4], [$r->body['result'], $r->body['revision']]);
+        $r = $this->reserve($site, '7001', [self::line('V1', '1')]);
+        self::assertSame([201, 2, 5], [$r->status, $r->body['attempt'], $r->body['revision']], 'a new attempt moves it');
+        $r = $this->release($site, '7001', 1);
+        self::assertSame(['stale_attempt', 5], [$r->body['result'], $r->body['revision']]);
+        $this->commit($site, '7001', [self::line('V1', '1')]);
+        self::assertSame(6, $rev(), 'a commit moves it');
+        $r = $this->reserve($site, '7001', [self::line('V1', '1')]);
+        self::assertSame(['already_paid', 6], [$r->body['result'], $r->body['revision']]);
+        $r = $this->release($site, '7001', 2);
+        self::assertSame([409, 'use_cancel', 6], [$r->status, $r->body['error'], $r->body['revision']]);
+        // a release of an unknown order (a tombstone, R9) and the reserve that finds it
+        $r = $this->release($site, '7002', 1);
+        self::assertSame(['tombstoned', 1], [$r->body['result'], $r->body['revision']]);
+        $r = $this->reserve($site, '7002', [self::line('V1', '3')]);
+        self::assertSame([409, 'released', 1], [$r->status, $r->body['error'], $r->body['revision']]);
+    }
+
+    /** THE race (Codex R1 #1): the shop decided to release revision 1; the shopper's retry extended it (revision 2) and reached CW first. */
+    public function testAReleaseWithAnOldRevisionAfterAnExtensionReleasesNothing(): void
+    {
+        $site = $this->site();
+        $sku = $this->item('strict', 10);
+        $this->listing($site, 'V1', $sku);
+        $this->reserve($site, '7101', [self::line('V1', '1', '2')]);
+        $this->reserve($site, '7101', [self::line('V1', '1', '2')]); // the retry's extension: revision 2
+        $ledger = $this->ledgerCount();
+        $before = $this->reservation($site, '7101');
+
+        $r = $this->res->release($site, '7101', 1, $this->key('rel'), 1);
+        self::assertSame(409, $r->status);
+        self::assertSame(['order_ref' => '7101', 'error' => 'reservation_changed', 'status' => 'held', 'attempt' => 1, 'revision' => 2, 'expected_revision' => 1,
+            'message' => 'the reservation changed after that revision (an extension, a new attempt, a commit or an expiry): nothing was released'], $r->body);
+        $this->assertBal(10, 0, 2, $sku);
+        self::assertSame($ledger, $this->ledgerCount(), 'nothing booked');
+        self::assertSame($before, $this->reservation($site, '7101'), 'the reservation as it was');
+        self::assertSame('held', $this->unitState($site, '1'));
+
+        // with the current revision: released
+        $r = $this->res->release($site, '7101', 1, $this->key('rel'), 2);
+        self::assertSame([200, 'released', 'released', 3], [$r->status, $r->body['result'], $r->body['status'], $r->body['revision']]);
+        $this->assertBal(10, 0, 0, $sku);
+        // a release with the old revision afterwards: refused, nothing changes (already released either way)
+        $r = $this->res->release($site, '7101', 1, $this->key('rel'), 2);
+        self::assertSame([409, 'reservation_changed', 'released', 3], [$r->status, $r->body['error'], $r->body['status'], $r->body['revision']]);
+    }
+
+    public function testAReleaseWithoutTheFieldIsWhatItAlwaysWas(): void
+    {
+        $site = $this->site();
+        $sku = $this->item('strict', 10);
+        $this->listing($site, 'V1', $sku);
+        $this->reserve($site, '7201', [self::line('V1', '1')]);
+        $this->reserve($site, '7201', [self::line('V1', '1')]);
+        $r = $this->release($site, '7201', 1);
+        self::assertSame([200, 'released', 3], [$r->status, $r->body['result'], $r->body['revision']], 'an older connector: released as today');
+        $this->assertBal(10, 0, 0, $sku);
+        // an unknown order without the field: tombstoned as today; with it: refused, no tombstone (the shop believed a hold existed)
+        $r = $this->res->release($site, '7202', 1, $this->key('rel'), 4);
+        self::assertSame(['order_ref' => '7202', 'error' => 'reservation_changed', 'status' => 'none', 'attempt' => null, 'revision' => null, 'expected_revision' => 4,
+            'message' => 'the reservation changed after that revision (an extension, a new attempt, a commit or an expiry): nothing was released'], $r->body);
+        self::assertNull($this->reservation($site, '7202'), 'no tombstone');
+    }
+
+    public function testAnExpiryMovesTheRevisionAndTheKeyReplaysOnlyTheSameRequest(): void
+    {
+        $site = $this->site();
+        $sku = $this->item('strict', 10);
+        $this->listing($site, 'V1', $sku);
+        $this->reserve($site, '7301', [self::line('V1', '1')]);
+        $this->now = $this->now->modify('+2 days');
+        self::assertSame(1, $this->res->expireDue());
+        self::assertSame(['expired', 2], [$this->reservation($site, '7301')['status'], (int) $this->reservation($site, '7301')['revision']]);
+        $r = $this->res->release($site, '7301', 1, $this->key('rel'), 1);
+        self::assertSame([409, 'reservation_changed', 'expired', 2], [$r->status, $r->body['error'], $r->body['status'], $r->body['revision']]);
+        $r = $this->res->release($site, '7301', 1, $this->key('rel'), 2);
+        self::assertSame([200, 'already_released', 'expired', 2], [$r->status, $r->body['result'], $r->body['status'], $r->body['revision']]);
+        // one key, one request: the same request replays; another expected_revision under the same key is refused
+        $key = $this->key('rel');
+        $this->reserve($site, '7302', [self::line('V1', '2')]);
+        $first = $this->res->release($site, '7302', 1, $key, 1);
+        self::assertSame('released', $first->body['result']);
+        $again = $this->res->release($site, '7302', 1, $key, 1);
+        self::assertTrue($again->replayed);
+        self::assertEquals($first->body, $again->body); // a stored answer comes back with its keys in canonical order
+        $other = $this->res->release($site, '7302', 1, $key, 7);
+        self::assertSame([422, 'idempotency_key_reused'], [$other->status, $other->body['error'] ?? null]);
+        // a key used WITHOUT the field before this release replays as it did (the request it stored had no expected_revision)
+        $old = $this->key('rel');
+        $this->reserve($site, '7303', [self::line('V1', '3')]);
+        self::assertSame('released', $this->release($site, '7303', 1, $old)->body['result']);
+        self::assertTrue($this->release($site, '7303', 1, $old)->replayed);
+    }
+}
