@@ -71,6 +71,7 @@ final class SwapScreensTest extends KernelUiTestCase
         $orig = $web->get('/ui/profit/orders/view', ['store' => (string) $ch, 'ref' => '9300001']);
         self::assertSame(200, $orig->status, $orig->describe());
         $t = self::text($orig);
+        self::assertStringContainsString('Pod flavour B', $t, 'the original names the item sent in place of its line');
         self::assertStringContainsString(sprintf(Words::PROFIT['swapped_for'], 'Pod flavour B') . ' 9300002 - ' . Words::SWAP_REASON['not_on_shelf'], $t);
         self::assertStringContainsString(Words::PROFIT['swap_cost'] . '£4.00', $t);
         self::assertStringContainsString(Words::PROFIT['with_swaps'] . '£4.33 (52.0%)', $t);

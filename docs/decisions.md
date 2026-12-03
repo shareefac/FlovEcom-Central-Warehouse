@@ -23681,9 +23681,14 @@ the store's selling warehouse as `available` is; both null for a variant not lin
 **SW22. No Idempotency-Key needed for a read.** The kernel asks every POST for a key except Api\Kernel::READ_POSTS (this route); a key sent is
 ignored and never stored (no idempotency row).
 
-**SW23. Full size (lessons 12, 13, 26).** Measured on the CW test box with tests/perf/swap_bench.php on made-up rows of CW live's size
-(see the builder's report for the numbers of the run): the peek read, Count today's reads, the snapshot path of a swap against a plain order, and
-the re-work of every swapped order.
+**SW23. Full size (lessons 12, 13, 26).** Measured on the CW test box (3 Dec 2026, tests/perf/swap_bench.php, made-up rows: 15,295 items with
+their balances and listings, 2.05 million ledger rows (none of these reads touches the ledger), 30,000 orders and 75,000 lines of a month, 814 open
+negative_on_hand marks, 1,000 open not_on_shelf marks, 20,000 closed review rows; median of 15, the slowest in brackets): the peek of 200 variants
+10.4 ms (20.5), ONE statement (EXPLAIN: uq_channel_listing_variant range, then channel_warehouse and stock_balance by their primary keys); Count
+today's reads 77 ms (83) in 6 statements for 200 marks listed of 1,000 and 306 items below zero (the marks from ix_count_review_open; "below zero"
+reads stock_balance whole: 16,824 rows); the snapshot path (accept + the money work) of a plain order 46.9 ms (65 statements), of a swap's original
+56.2 ms (90) and of its sub order 57.6 ms (86): a swap adds about 10 ms and 25 statements to each of its two orders, a plain order 4 short reads (SW10);
+the re-work of 400 swaps (800 orders) 42-44 s each way (about 53 ms an order).
 
 **SW24. The money rule's switch (the lead, 3 Dec 2026: a way back that needs no rollback).** `profit.swap_rule` (on, seeded in 0092 with its
 baseline; off; missing or anything else: off): off = the links are still taken, stored and listed (why `rule_off`) but none resolves, so every order
