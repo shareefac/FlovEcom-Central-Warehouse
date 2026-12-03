@@ -23551,3 +23551,147 @@ Dispatch "refunded" mark (no migration). Merged in that order, behaviour unchang
 - Every change stays additive: older connectors (0.4.18 / 0.4.19) send no expected_revision and no discounts list and work as before;
   the orders_only kind (Hayati) is refused every release and the discounts route (POST /v1/order-discounts is not in
   Api\Kernel::ORDERS_ONLY_ROUTES: 403 not_for_this_channel).
+
+## The swap release, the CW side (CW-1215, CW-1217 in part; branch `swap-0422`, 3 Dec 2026; SW1-SW25; migrations 0092, 0093; connector 0.4.22)
+
+The owner (CW chat, 3 Dec 2026): 13:36 "the same thing will happen after we go live with vapebig then alectrofag . first we will do for vape and
+go. so scrop it so no need to do extra work when we start working on vapebig and alectrofag"; 13:46 "we might have submitted purchase invoice and
+the stock is not booked yet like if we havnt received it yet for some reason at that timee i dont want make it not sellable. we will either
+dispatch it seperatly when we receive the rest or if the customer agreed to another then we just send another but the item should not go to not
+sellable"; 14:01 "Yes, that way" to "never off sale by itself, and CW only puts the item on the count list when nothing is on its way"; 22:27
+"yes" to building it on the test copies. Built from /root/cw_work/swap_0422/DESIGN.md (the lead's contract, D1-D5, D7). A swap: a packer cannot
+find item A; the shop cancels A's unit without a refund and sends B on an office sub order (sub_of the original) at GBP 0. Built once for all three
+shops; nothing names a shop. Nothing goes live without his separate go.
+
+**SW1. The contract (SnapshotBody).** A snapshot line may carry `replaces`: a list of 1 to 10 line ids (the LINE_ID shape: the shop's number, a
+proto copy's prefix at most), none twice (without case), never the line's own id; a bad shape is 400 bad_snapshot naming the entry
+(lines[3].replaces[1]), never its content; `"replaces": null` is a bad shape (as `"discounts": null`, PC2), and a JSON object where the list belongs
+is refused from the JSON's own shape (checkJsonShapes). `reason`: one word, not_on_shelf | damaged | other; any other string is kept as other (no
+free text is ever kept); a non-string (null too) is 400, checked whenever it is sent; kept only beside `replaces`. Both keys exist on a line only
+when `replaces` was sent (`reason` then null when none came): a body without them is byte for byte, and its hash, what CW stored before (no
+flood, no "changed" order after the upgrade: the CW-1204 rule). A link that does not resolve is never a 400: stored, listed, no figure moves.
+
+**SW2. When a link counts (resolves).** The B line's order has sub_of = the order that holds A (the same store: every read is by channel, so a
+line of another store never resolves, leaks or moves anything), A is a line of that order, cancelled and not removed, B is neither cancelled nor
+removed, and the sub order is paid. Else it is kept with what is missing (sale_swap.why: not_sub_order, not_on_original (that order may not be in CW
+yet), not_cancelled, line_removed, replacement_cancelled, not_paid, rule_off) and listed on "Swap links to look at" and on both orders' pages.
+
+**SW3. A's sale is kept.** While a link resolves, A's line keeps its SALE although cancelled: price - discount - refund, as a line that counts
+(ProfitMath::line; a free A keeps 0; a clone's sells nothing, PR129), units 0, cost 0 (sale_line.swap_kept = 1). A refund on A's line comes off as on
+any line; an order-level refund comes off as before (its ex-VAT share by the lines' sale, PR105, now with A's kept sale among them). B's line is as
+it always was (free: units and cost, sale 0; priced: its own sale too).
+
+**SW4. A swap is no order.** A sub order whose every counting line (not cancelled, not removed) is a resolved replacement is a swap
+(sale_order.swap_only): not counted as an order in profit_day (`swaps` instead, as `resends`), the Dashboard's daily facts (not paid, not counted,
+nor its parcels' follow-ups: as a re-send) or the Dashboard's hours. A sub order with any other line too stays an order. An original whose every
+line was swapped still counts as one order (its units are 0, its kept sale is not: `units > 0 OR swap_kept > 0` wherever "an order" was `units > 0`).
+The owner's example worked by hand: GBP 10.00 inc VAT for A (8.33 ex VAT), B costs GBP 4.00: the original sells 8.33 with no cost of its own, the
+swap costs 4.00, one order; before this release: no sale, 4.00 of cost, and the sub order was the order.
+
+**SW5. The original carries its swaps.** sale_order.swaps / swap_cost / swap_open: the resolved replacement lines sent for its lines (each B once),
+their cost (from B's own line) and how many have no known cost yet; its margin is worked out with them (OrderSnapshots::marginOf, as resend_cost,
+PR8): (goods - cost - re-sends' cost - swaps' cost) / goods, none while one of them waits for a cost. Profit by order and the page show "Cost of
+the items sent in their place" and "Profit with its swaps". The replacement's cost is OURS in the own-goods split (VB11): a shop's own item sent as a
+replacement is not split out of it in this release (SW12).
+
+**SW6. The day summaries, and a closed month.** B's cost counts on the sub order's paid day (its own row, as a re-send's); A's sale on the
+original's day (on its own line under A's item: the lists by product, brand and supplier keep A's sale under A and B's cost under B; re-attributing
+the sale to B is not in this release, the link is stored for it). CW has no closed-month rule for profit beyond PR8's "a re-send's cost is on its
+own day, so a closed month never moves": a swap follows it. A swap made in December for a November order leaves November's sale where it was (A's
+sale stays on the original's day: November keeps its order and its sale, without A's units and cost, which never left) and puts B's cost and the
+swap on the December day (SwapMoneyTest). Between A's cancel and the swap's arrival the original shows the cancel as before (no sale); when the sub
+order arrives first, November never moves at all.
+
+**SW7. The screens (no customer-facing words).** The original's Profit page: "Swapped for <B's item>, sent on order <link> - not on the shelf"
+per link, its swaps' cost and its profit with them; the sub order's page: a swap note and "Sent in place of <A's item>, of order <link>"; a link not
+counted: "Not counted yet: <what is missing>". Profit by order shows a swap-only sub order as "Swap for order <n>" in place of its profit and margin
+(never a loss) and leaves it out of "the lowest margin first". Profit › Swap links to look at: the links not counted, newest first (100), with the
+shop, the sub order, the lines, the reason and what is missing. Sales returns: a unit freed as "on its way" says so.
+
+**SW8. Two orders worked out together: the one lock order.** Every money writer of an order holds the guards (named locks) of its re-send chain
+AND of its swap partners: the order its sub_of names (as stored, as worked out last, as waiting) and the orders its links name, and the sub orders
+whose links name it, all taken in NAME order (OrderSnapshots::guarded, read again under the locks); apply() then takes the daily facts' locks of
+every day it may move (its own, its partners' paid days and their parcels' label days) and the day guards of the paid ones, each in one call in
+day order, before any row; then its own rows, then the partners' rows (SaleSwaps::settle). A partner's day that moved meanwhile is `busy` (retried).
+The original and the sub order arriving in either order, or at the same moment from two processes, end in the same rows (SwapMoneyTest).
+
+**SW9. Storage (0092).** sale_swap: one row per link (store, B line, A line) as the newest worked-out snapshot of the sub order sends it, with its
+sub order, the order its sub_of names, the reason, resolved / why and when it changed; a link the sub order no longer sends is marked removed (kept,
+never deleted: NO_DELETE). Columns, INSTANT, defaults 0: sale_line.swap_kept; sale_order.swap_kept, swaps, swap_cost, swap_open, swap_only;
+profit_day.swaps. Written only inside OrderSnapshots::apply (SaleSwaps::settle), in the snapshot's own transaction.
+
+**SW10. Every path is the same path.** The API's money job, the bulk files, the returns sweep, the pending costs, the re-cost and the ERPNext import
+all work an order out through apply(), which settles its swaps and its partners': a B line whose cost the cost job fixes later reaches its original
+(PendingCosts -> recompute(S) -> the original's swap_cost and margin); a back-fill and the live feed agree row for row, and a day rebuilt from its
+orders is what change() kept (SwapMoneyTest; PR3). An order with no link near it pays four short reads by key for this release (the partners' read in the guards, twice, and in apply(); the
+sub order's stored links in settle) and writes nothing more.
+
+**SW11. Mixed versions.** New CW + connector 0.4.21 (no `replaces`): every figure as before (no link, nothing written; SwapMoneyTest). Connector
+0.4.22 + CW 1ebf6492 (after a CW undo): 1ebf6492 ignores the unknown keys and never stores them (PR2; its snapshot hash is the one without them), its
+cancel ignores `reason`, and POST /v1/stock/peek is 404 there (the connector then answers null). Nothing waits, nothing is refused.
+
+**SW12. Readings the contract left open (said in the builder's report).** (a) A sub order with other lines too stays an order, as built: its own
+row keeps B's cost and the original's margin counts it too (two margins name one cost; no sum adds it twice: the day counts it once, on the sub
+order's day). (b) A shop's own item sent as a replacement counts as ours in the original's own-goods split. (c) `reason` without `replaces` is checked
+(a non-string 400) and then dropped. (d) The original counts as an order while it has a kept sale, even with no units of its own left.
+
+**SW13. The cancel's reason and its rule (0093).** POST /v1/reservations/{ref}/cancel takes an optional `reason` (SW1's words; a non-string 400
+naming it); absent, the request and its idempotency hash are exactly as before; present, it is part of the request: the same key with another reason
+(or none) is another request (422 idempotency_key_reused, Idempotency's rule for any changed body). An orders_only shop's reason is ignored and never
+part of its request. The setting `stock.cancel_reason_rule` (on, seeded with its baseline; off; missing or anything else: off) is read once per call.
+
+**SW14. On its way: only freed.** Under the rule, a PAID (allocated) unit cancelled not restockable with not_on_shelf is judged from CW's own
+figures at its sale warehouse BEFORE this cancel: the balance rows read under the balance lock the cancel takes, before any movement of the call
+(two units of one item in one call are both judged on the same figures). incoming > 0 or on_hand <= 0 = ON ITS WAY: the unit is only freed
+(allocated -u, exactly a restockable cancel's movement); no write-off, no VERIFY move, no mark; result `cancelled`, outcome `on_its_way` (a result the
+0.4.18+ connectors know, NR10). Its uncancel allocates it back as a restockable-cancelled unit's (lastCancels sees a plain cancel).
+
+**SW15. Should be on the shelf: the rule as before, plus one mark.** Otherwise the cancel does what stock.cancel_not_restockable says (write_off: one
+write-off at the average cost, availability unchanged; verify: the VERIFY move and its recount) PLUS one Count today mark: count_review source
+not_on_shelf at the unit's warehouse, ONE open per warehouse and item (dedupe key not_on_shelf:<warehouse>:<item>, retired with "#<id>" when it
+closes); a second report adds to it (times reported, the last report: when, store, order, unit, and what CW held then). Serialised by the balance
+lock. Never an oversell, never a change of the item's rule or mode: the item stays on sale. Its uncancel is as before (the write-off taken back).
+damaged / other / no reason / restockable / a held unit / the rule off: exactly as before.
+
+**SW16. The reason on the movement.** The cancel's own allocated row is noted: not_on_shelf_on_its_way, not_on_shelf_count (judged), else
+reason_<word> (the rule off, damaged, other, a restockable or held unit); Stock movements say them in words (LEDGER_NOTE). The write-off keeps its
+note cancel_not_restockable (lastCancels, invariants 12-13 and Sales returns read it).
+
+**SW17. A count closes the mark.** A count of the item at that warehouse booked after the mark (Movements::count: every count, a sheet's or the
+API's, not a stale one) closes it in the count's own transaction, under the balance lock: resolution `counted`, the count's record in its note.
+
+**SW18. Inventory › Counts › Count today (CW-1217 in part).** A Show choice of Stock counts, for the people who read records (documents.view): the
+open not_on_shelf marks, newest first (200 a page): the item, the warehouse, CW's shelf figure and on its way there now, times reported, the first
+and the last report (when, the shop, the order: its Profit page for those who see profit), "Count it" (a count sheet) for the people who count;
+then "Below zero now": the items whose on_hand is below zero at a selling warehouse, read from stock_balance (never from the old negative_on_hand
+marks, which are left alone), the lowest first (200). A menu badge and a Home card (the people who count) count the open marks.
+
+**SW19. Clearing a mark.** A person who can count (doc.CNT.post, never admin; checked in the route and again under the row's lock) clears a mark
+with a note of 3-500 characters: resolution `cleared`, who, when, the note, its key retired; audited (count_today.clear). The same person with the
+same note again (a double click) is no second effect; a closed mark is 409 mark_closed. CSRF on the form.
+
+**SW20. Not built here:** cleaning the 814 old negative_on_hand marks; "wait for the delivery" as its own record; anything on the shops' admin.
+
+**SW21. POST /v1/stock/peek.** {variant_ids: [1..200]} (each a whole number or 1-64 printable characters; strict: a JSON object where the list
+belongs, 0 or 201 ids, a bad id: 400 bad_request naming it) with the store's key, every store mode, never an orders_only store (403). Answer:
+data.variants, a list of {variant_id (as sent, a string), shelf, on_way}, one per DISTINCT id in the order asked (connector 0.4.22 sends no id twice
+and refuses an answer naming one twice); shelf = on_hand (signed), on_way = incoming (0 or more), each floor(CW units / units_per_item) summed over
+the store's selling warehouse as `available` is; both null for a variant not linked or of another store. ONE statement, no lock, nothing written.
+
+**SW22. No Idempotency-Key needed for a read.** The kernel asks every POST for a key except Api\Kernel::READ_POSTS (this route); a key sent is
+ignored and never stored (no idempotency row).
+
+**SW23. Full size (lessons 12, 13, 26).** Measured on the CW test box with tests/perf/swap_bench.php on made-up rows of CW live's size
+(see the builder's report for the numbers of the run): the peek read, Count today's reads, the snapshot path of a swap against a plain order, and
+the re-work of every swapped order.
+
+**SW24. The money rule's switch (the lead, 3 Dec 2026: a way back that needs no rollback).** `profit.swap_rule` (on, seeded in 0092 with its
+baseline; off; missing or anything else: off): off = the links are still taken, stored and listed (why `rule_off`) but none resolves, so every order
+is worked out by the rules before this release. It applies to an order the next time it is worked out: bin/swap_rework.php (SaleSwaps::reworkAll; a
+dry run unless --go; at most 2,000 orders a run, resumable with --after; busy orders left and counted) works every order that holds or is named by a
+link out again. on -> off -> re-work = today's figures row for row; off -> on -> re-work = the swap figures (SwapMoneyTest).
+
+**SW25. The way back.** The two settings are the way back with no rollback (SW13, SW24). A code undo to 1ebf6492 leaves 0092's table and columns and
+0093's setting (the release before never reads them); its next work of a swapped order computes the old way, but its day rows' `orders` / `swaps`
+stay as this release left them: rebuild those store-days (bin/rebuild_profit_days.php --apply) after such an undo; better, set profit.swap_rule off
+and re-work first, then undo. The go-live kit is a later round.

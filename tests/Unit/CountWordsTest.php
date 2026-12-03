@@ -86,12 +86,12 @@ final class CountWordsTest extends TestCase
         // The menu: Stock counts is an Inventory entry whose three pages are its Show (RD2), each with its name; the entry has its line,
         // its create button and its badge.
         $pages = Sections::MAP['inventory']['tabs']['counts']['pages'];
-        self::assertSame(['counts', 'count_sheets', 'count_differences'], array_column($pages, 'key'));
+        self::assertSame(['counts', 'count_sheets', 'count_differences', 'count_today'], array_column($pages, 'key')); // the swap release added Count today (SW18)
         foreach ($pages as $page) {
             self::assertTrue(Words::has('SEGMENT', (string) $page['key']));
             self::assertSame('documents.view', $page['perm'], 'the people who read records look');
         }
-        self::assertSame(['Items to count', 'Count sheets', 'Differences'], array_map(static fn (array $p): string => Words::SEGMENT[$p['key']], $pages));
+        self::assertSame(['Items to count', 'Count sheets', 'Differences', 'Count today'], array_map(static fn (array $p): string => Words::SEGMENT[$p['key']], $pages));
         self::assertSame(['perm' => 'doc.CNT.post', 'href' => '/ui/stock/counts#new', 'label' => 'counts'], $pages[0]['new']);
         self::assertSame('counts_open', $pages[2]['badge']);
         foreach (['MENU_HELP' => 'counts', 'NEW' => 'counts', 'BADGE' => 'counts_open', 'PAGE_TITLE' => 'count_differences'] as $group => $code) {

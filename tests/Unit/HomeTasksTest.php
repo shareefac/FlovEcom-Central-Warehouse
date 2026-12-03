@@ -151,7 +151,7 @@ final class HomeTasksTest extends TestCase
         $f = array_replace(self::ownerToday(), [
             'code_off' => '2026-10-27 18:00:00.000000', 'pending' => 2, 'orders' => ['drafts' => 1, 'not_sent' => 1, 'not_ok' => 1], 'demand' => true, 'sales' => 4,
             'suppliers' => ['drafts' => 1, 'due' => 1], 'receiving' => ['bench' => 1, 'to_post' => 1, 'refused' => 1], 'incidents' => 1, 'website_bugs' => 1,
-            'stock_ops' => ['drafts' => 1, 'waiting' => 1, 'drafts_kind' => 'transfer', 'waiting_kind' => 'release'], 'doubt' => 2,
+            'stock_ops' => ['drafts' => 1, 'waiting' => 1, 'drafts_kind' => 'transfer', 'waiting_kind' => 'release'], 'doubt' => 2, 'count_today' => 1,
             'staff' => ['test' => [['id' => 31, 'name' => 'T']], 'reviewers' => 1, 'clashes' => [['id' => 9, 'name' => 'Owner', 'off' => ['reviewer']], ['id' => 4, 'name' => 'Me', 'off' => ['buyer']]]],
             'integrity' => ['ok' => false, 'problems' => 2, 'finished_at' => '2026-10-20 01:00:00', 'hours' => 1], 'staff_requests' => 1,
             'watch' => [['at' => '2026-10-20 01:00:00', 'action' => 'staff.create', 'who' => 'A', 'person' => 'B', 'rule' => null]], 'setup_closed' => [['id' => 5, 'name' => 'C']],
@@ -382,7 +382,7 @@ final class HomeTasksTest extends TestCase
      */
     public function testTheStockRecordCards(): void
     {
-        self::assertSame(['stock_ops', 'doubt'], HomeTasks::needs(['warehouse']), 'the warehouse keeps transfers, and counts');
+        self::assertSame(['stock_ops', 'doubt', 'count_today'], HomeTasks::needs(['warehouse']), 'the warehouse keeps transfers, and counts (the swap release: Count today)');
         $f = ['stock_ops' => ['drafts' => 2, 'waiting' => 1, 'drafts_kind' => 'out', 'waiting_kind' => 'adjust']];
         $cards = HomeTasks::build(9, ['stock_controller'], $f);
         self::assertSame(['stock_drafts'], self::keys($cards['jobs']));
@@ -418,7 +418,7 @@ final class HomeTasksTest extends TestCase
     {
         self::assertSame(['company', 'receiving'], HomeTasks::needs(['goods_in']));
         self::assertSame(['company', 'receiving', 'stock_ops', 'incidents', 'website_bugs'], HomeTasks::needs(['purchasing_desk']), 'they sort orders out (LP8)');
-        self::assertSame(['barcodes', 'stock_ops', 'incidents', 'website_bugs', 'doubt'], HomeTasks::needs(['stock_controller']));
+        self::assertSame(['barcodes', 'stock_ops', 'incidents', 'website_bugs', 'doubt', 'count_today'], HomeTasks::needs(['stock_controller']));
 
         $f = ['receiving' => ['bench' => 2, 'to_post' => 1, 'refused' => 1], 'incidents' => 3, 'company' => ['confirmed' => true, 'missing' => []]];
         $goodsIn = HomeTasks::build(5, ['goods_in'], $f);

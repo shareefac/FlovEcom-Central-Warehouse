@@ -401,6 +401,8 @@ final class Context
             $out['counts_open'] = $this->countReviews()->openCount($this->who->id, $this->who->roles);
             // Inventory › Doubtful stock (0066; docs/decisions.md DS1): the items of every store still to check on the shelf, for the people who count.
             $out['stock_doubt'] = (new \CW\Counts\StockDoubt($this->db))->openCount();
+            // Inventory › Counts › Count today (the swap release, docs/decisions.md SW18): the items packers did not find on the shelf, for the people who count.
+            $out['count_today'] = (new \CW\Counts\CountToday($this->db))->openCount();
         }
         // --- Pack C: the posted invoices whose 3-way match needs a person, for the people who post or accept invoices.
         if ($this->who !== null && ($this->who->can('doc.SINV.post') || $this->who->can('invoices.accept'))) {

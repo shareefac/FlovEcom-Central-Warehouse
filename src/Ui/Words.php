@@ -49,6 +49,8 @@ final class Words
         'COUNT_NOTICE', 'COUNT_ERROR',
         // Doubtful stock (0066, docs/decisions.md DS1)
         'DOUBT', 'DOUBT_WHY', 'DOUBT_STATE', 'DOUBT_NOTICE', 'DOUBT_ERROR',
+        // the swap release (docs/decisions.md SW7, SW18)
+        'COUNT_TODAY', 'SWAP_REASON', 'SWAP_WHY',
         'WATCH', 'STOCK_VIEW', 'TILE', 'BULK', 'BULK_ACTION', 'BULK_DONE', 'BULK_SKIP', 'BULK_ERROR', 'BULK_CONFIRM', 'BULK_RESULT', 'BY_STORE',
         'STORE_PRODUCTS', 'STORE_STATE', 'BY_PRODUCT', 'PRODUCT_STORE', 'QUEUE_SHOW', 'ONE_AT_A_TIME', 'CHECK',
         'BY_ITEM_BULK', 'BY_ITEM_SKIP', 'STORE_NEW', 'SIMPLE_MATCH',
@@ -338,6 +340,7 @@ final class Words
         'profit_periods' => 'Profit by day',
         'profit_breakdown' => 'Profit by product',
         'profit_orders' => 'Profit by order',
+        'profit_swaps' => 'Swap links to look at', // the swap release (docs/decisions.md SW7)
         'profit_no_cost' => 'No buying price',
         // 0077 (docs/decisions.md DL23): the carriers' bills
         'profit_delivery' => 'Delivery bills',
@@ -370,6 +373,7 @@ final class Words
         'counts' => 'Items to count',
         'count_sheets' => 'Count sheets',
         'count_differences' => 'Differences',
+        'count_today' => 'Count today', // the swap release (docs/decisions.md SW18)
         // Inventory › Doubtful stock (0066, docs/decisions.md DS1)
         'doubtful' => 'To check',
         'doubtful_checked' => 'Checked',
@@ -497,6 +501,7 @@ final class Words
         'profit_periods' => 'The profit day by day, week by week or month by month.',
         'profit_breakdown' => 'The profit by shop, product, brand or supplier, the biggest first.',
         'profit_orders' => 'Every order with its profit and margin, the lowest margin first if you want.',
+        'profit_swaps' => 'Swaps the shops sent that are not counted yet, and what is missing for each.', // SW7
         'profit_no_cost' => 'Products sold with no buying price: their profit is not known yet.',
         'profit_delivery' => 'The carriers\' bills (DPD): what each parcel cost, put on its order.',
         'profit_real' => 'Each shop\'s profit after delivery, expenses and regular costs, for the days you choose.',
@@ -547,6 +552,7 @@ final class Words
         'adjustments_open' => 'adjustments waiting for your check or OK',
         'counts_open' => 'count differences waiting for your answer',
         'stock_doubt' => 'doubtful items to check on the shelf', // 0066 (DS1)
+        'count_today' => 'items not found on the shelf, to count', // the swap release (SW18)
         // A sidebar section's count: everything in it that waits for this person.
         'section' => 'waiting for you',
         // --- Pack C (IM7): supplier invoices, credit notes, returns to suppliers.
@@ -578,6 +584,7 @@ final class Words
         'expense_types' => 'Expense types', // 0079 (docs/decisions.md EX10)
         'own_items' => 'Own items', // CW-1153 (0083; docs/decisions.md VB4)
         'count_differences' => 'Count differences to check',
+        'count_today' => 'Count today', // the swap release (SW18)
         'count_before' => 'Before it is final',
         'login' => 'Sign in',
         'password' => 'Change password',
@@ -745,6 +752,9 @@ final class Words
         'count_sheet_open' => ['An open sheet of a shelf count: nothing is booked until you make it final.',
             'Scan or find each item, enter how many are on the shelf and press Enter, then "Save and review".'],
         'count_sheet' => ['One shelf count record: what was found on the shelf, what it booked, and what became of each difference.', ''],
+        // Inventory › Counts › Count today (the swap release, docs/decisions.md SW18)
+        'count_today' => ['Items a packer did not find on the shelf while CW had them, and items CW holds below zero now. They stay on sale.',
+            'Make a shelf count of each item: its line goes from this list by itself. Or clear it with a note.'],
         // Inventory › Doubtful stock (0066, docs/decisions.md DS1)
         'doubtful' => ['Items whose stock figure is in doubt, one store at a time: the shop and CW differ, or CW holds them below zero.',
             'Look on the shelf, type how many are there and save: it is booked as a shelf count.'],
@@ -834,6 +844,8 @@ final class Words
         'profit_periods' => ['The profit day by day, week by week or month by month.', ''],
         'profit_breakdown' => ['The profit by shop, product, brand or supplier.', ''],
         'profit_orders' => ['Every paid order with its profit and margin.', ''],
+        'profit_swaps' => ['Swaps a shop sent (an item sent in place of one not found on the shelf) that are not in the figures yet: no figure moves for them.',
+            'Each says what is missing. Most settle by themselves when the shop sends the order again.'],
         'profit_order' => ['One order: every line with its sale, its buying cost and its margin.', ''],
         'profit_no_cost' => ['Products sold with no buying price.', ''],
         'profit_delivery' => ['The carriers\' bills CW has read, the newest first.', ''],
@@ -1587,6 +1599,8 @@ final class Words
         'written_off_nocost' => 'Written off at %s: not restockable (no cost known)',
         'unlinked' => 'Not linked to a warehouse item at the sale: no stock was kept',
         'unknown' => 'No stock change was found for it',
+        // the swap release (docs/decisions.md SW14): not on the shelf, stock on its way (or none on the shelf): only freed, nothing written off
+        'on_its_way' => 'Back on sale at %s: not on the shelf, but stock is on its way, so nothing was written off',
     ];
     // ---- end of pack D ----
 
@@ -2882,6 +2896,10 @@ final class Words
         'stock.adjust_opens_on' => 'Reason a new adjustment opens on',
         // CW-1180 (0081; docs/decisions.md NR1).
         'stock.cancel_not_restockable' => 'A cancelled paid item the store marked "don\'t restock"',
+        // the swap release (0093; docs/decisions.md SW13).
+        'stock.cancel_reason_rule' => 'A cancelled item the store says is not on the shelf',
+        // the swap release (0092; docs/decisions.md SW24).
+        'profit.swap_rule' => 'Swaps in the profit',
         // CW-1153 (0083; docs/decisions.md VB3).
         'stock.own_items_shop' => 'The shop whose own items are listed',
         // Who is here on a draft order (0070; docs/decisions.md LV9).
@@ -3571,6 +3589,12 @@ final class Words
             'title' => 'Barcodes to check',
             'unit' => ['to check', 'to check'],
             'line' => 'The computer could not place them: you decide',
+            'button' => 'Open the list',
+        ],
+        'count_today' => [ // the swap release (docs/decisions.md SW18)
+            'title' => 'Count today',
+            'unit' => ['to count', 'to count'],
+            'line' => 'Packers did not find them on the shelf: count each one',
             'button' => 'Open the list',
         ],
         'doubt' => [ // 0066 (docs/decisions.md DS1)
@@ -4447,6 +4471,13 @@ final class Words
             . 'item leaves stock straight away, as a write-off at its average cost, and nobody has to count it again. "Move it to Doubtful cancels": the '
             . 'way before: it waits in Doubtful cancels until someone counts it. Either way the shop\'s stock figure does not move. If the store takes '
             . 'the cancel back, CW puts the item back exactly as it took it out.',
+        'profit.swap_rule' => 'When a packer sends another item on a sub order in place of one not on the shelf (a swap). "On": the original order keeps '
+            . 'its sale, the item sent counts its cost against it, and the sub order is not counted as an order. "Off": the swaps are kept and listed, '
+            . 'and every figure is worked out as before. After a change, the swapped orders must be worked out again (the operations notes say how).',
+        'stock.cancel_reason_rule' => 'When a store cancels a paid item, does not restock it and says it was not on the shelf (a swap at packing). "On": '
+            . 'if CW has stock of it on its way, or none on the shelf by its own figures, the item is only freed: nothing is written off and nothing is '
+            . 'counted. Otherwise the rule above as before, and the item goes on Inventory > Counts > Count today for someone to count it. The item '
+            . 'always stays on sale. "Off": CW only notes the reason on the movement, the way before.',
         'stock.own_items_shop' => 'The code of the shop whose own goods Settings > Own items lists (vapebig: Vape Big). Our profit, stock value, purchasing '
             . 'and reorder figures leave those items out, and the shop\'s profit page shows them on their own line. It can name another shop only while '
             . 'no item is the first shop\'s own.',
@@ -10364,6 +10395,62 @@ final class Words
             'write_off' => 'Write it off at once (at its cost)',
             'verify' => 'Move it to Doubtful cancels for a recount (the way before)',
         ],
+        // the swap release (0093; docs/decisions.md SW13)
+        'stock.cancel_reason_rule' => [
+            'on' => 'On: free it when stock is on its way, else put it on Count today',
+            'off' => 'Off: only note the reason (the way before)',
+        ],
+        // the swap release (0092; docs/decisions.md SW24)
+        'profit.swap_rule' => [
+            'on' => 'On: the original keeps its sale, the swap is not an order',
+            'off' => 'Off: swaps are kept and listed, every figure as before',
+        ],
+    ];
+
+    /** Inventory › Counts › Count today (the swap release, docs/decisions.md SW18-SW20): the page's words. */
+    public const COUNT_TODAY = [
+        'marks' => 'Not found on the shelf',
+        'marks_text' => 'A packer did not find these while CW had them on the shelf and nothing on its way. They stay on sale.',
+        'none' => 'Nothing to count from the packing benches.',
+        'none_text' => 'When a packer does not find an item CW has on the shelf, it comes here.',
+        'below' => 'Below zero now',
+        'below_text' => 'Items CW holds below zero at a selling warehouse: a count puts the figure right.',
+        'below_none' => 'No item is below zero.',
+        'col_item' => 'Item',
+        'col_where' => 'Warehouse',
+        'col_shelf' => 'CW shelf figure',
+        'col_way' => 'On its way',
+        'col_times' => 'Times reported',
+        'col_first' => 'First report',
+        'col_last' => 'Last report',
+        'col_answer' => 'Answer',
+        'report' => '%s, %s, order %s',
+        'count_it' => 'Count it',
+        'clear' => 'Clear',
+        'note' => 'Why it needs no count',
+        'shown' => 'The newest %s of %s are shown.',
+        'below_shown' => 'The lowest %s of %s are shown.',
+        'cleared' => 'Cleared: %s is off the count list.',
+        'error_mark_closed' => 'This item is off the count list already: nothing changed.',
+        'error_unknown_mark' => 'There is no such item on the count list.',
+    ];
+
+    /** The swap release (docs/decisions.md SW1, SW13): a swap's and a cancel's reason in words. */
+    public const SWAP_REASON = [
+        'not_on_shelf' => 'not on the shelf',
+        'damaged' => 'damaged',
+        'other' => 'another reason',
+    ];
+
+    /** The swap release (SW2, SW7): why a swap link is not counted (sale_swap.why), in words. */
+    public const SWAP_WHY = [
+        'not_sub_order' => 'the order it was sent on is not a sub order of another order',
+        'not_on_original' => 'the line it replaces is not a line of the order it was added to (that order may not have reached CW yet)',
+        'not_cancelled' => 'the line it replaces is not cancelled',
+        'line_removed' => 'the line it replaces is no longer on its order',
+        'replacement_cancelled' => 'the item sent was cancelled',
+        'not_paid' => 'the sub order is not paid',
+        'rule_off' => 'swaps are switched off in the profit (Settings: Swaps in the profit)',
     ];
 
     /** CW-1180 (NR7): the system notes of stock movements in words (Stock > Movements); another note is shown as it is. */
@@ -10373,6 +10460,12 @@ final class Words
         'after_write_off' => 'Cancel taken back after a count: a person checks it',
         'uncancel_from_verify' => 'Cancel taken back: moved back from Doubtful cancels',
         'after_verify' => 'Cancel taken back after Doubtful cancels was dealt with: a person checks it',
+        // the swap release (docs/decisions.md SW16): the reason a store sent with its cancel
+        'not_on_shelf_on_its_way' => 'Cancelled by the store, not on the shelf: stock is on its way, so it was only freed',
+        'not_on_shelf_count' => 'Cancelled by the store, not on the shelf: on the Count today list',
+        'reason_not_on_shelf' => 'Cancelled by the store: not on the shelf',
+        'reason_damaged' => 'Cancelled by the store: damaged',
+        'reason_other' => 'Cancelled by the store: another reason',
     ];
 
     /** Notices after saving a setting (ReferenceController). */
@@ -10996,6 +11089,7 @@ final class Words
         'stock_doubt.count' => 'Doubtful item saved from the shelf',
         'stock_doubt.clear' => 'Doubtful item checked and booked',
         'stock_doubt.dismiss' => 'Doubtful item marked not needed',
+        'count_today.clear' => 'Count today item cleared', // the swap release (SW19)
         // Pack H (0038).
         'handover.create' => 'Hand-over started',
         'handover.header' => 'Hand-over\'s details changed',
@@ -11529,6 +11623,29 @@ final class Words
         'resend_of' => 'Re-send of %s',
         'resend_not_counted' => 'A re-send (a replacement): the price the shop has on it, goods %s and delivery %s with VAT, is not counted as money in. Its goods cost goes on its first order.',
         'sub_of' => 'Added to order %s',
+        // the swap release (docs/decisions.md SW7): a swap on the order pages and lists
+        'swaps' => 'Swaps',
+        'swap_cost' => 'Cost of the items sent in their place',
+        'with_swaps' => 'Profit with its swaps',
+        'swap_table' => 'Swaps',
+        'swapped_for' => 'Swapped for %s, sent on order',
+        'sent_for' => 'Sent in place of %s, of order',
+        'swap_line' => 'line %s',
+        'swap_reason' => 'Why: %s',
+        'swap_not_counted' => 'Not counted yet: %s',
+        'swap_only_note' => 'A swap: this sub order only sends items in place of ones not found on the shelf. It is not counted as an order; its cost counts on its own day and on the order it replaces.',
+        'swap_row' => 'Swap for order %s',
+        'swap_original' => 'Swaps of this order: %s, cost %s',
+        'swap_links' => 'Swap links to look at',
+        'swap_links_none' => 'No swap link to look at.',
+        'swap_links_none_text' => 'Every swap the shops sent is counted.',
+        'swap_col_store' => 'Shop',
+        'swap_col_sub' => 'Sub order',
+        'swap_col_sent' => 'Item sent (line)',
+        'swap_col_replaces' => 'In place of (line)',
+        'swap_col_why' => 'What is missing',
+        'swap_col_when' => 'Last change',
+        'swap_more' => 'Only the newest %s are shown.',
         'page' => 'Page %s of %s.',
         'older' => 'Next page',
         'newer' => 'Previous page',

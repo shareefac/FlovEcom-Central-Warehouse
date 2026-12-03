@@ -32,8 +32,17 @@ use CW\Db;
  */
 final class SaleSwaps
 {
-    /** Why a link does not resolve (sale_swap.why; the words: Ui\Words::SWAP_WHY). */
-    public const WHY = ['not_sub_order', 'not_on_original', 'not_cancelled', 'line_removed', 'replacement_cancelled', 'not_paid'];
+    /** Why a link does not resolve (sale_swap.why; the words: Ui\Words::SWAP_WHY); `rule_off`: profit.swap_rule is off (SW24). */
+    public const WHY = ['not_sub_order', 'not_on_original', 'not_cancelled', 'line_removed', 'replacement_cancelled', 'not_paid', 'rule_off'];
+    /**
+     * SW24 (0092; the lead, 3 Dec 2026: a way back that needs no rollback): `on` (seeded) or `off` = the links are still taken, stored and listed,
+     * but none resolves: every order is worked out by the rules before this release. Missing or anything else: off. A change applies to an order
+     * the next time it is worked out: bin/swap_rework.php (reworkAll()) works every order that holds or is named by a link out again.
+     */
+    public const RULE_SETTING = 'profit.swap_rule';
+    public const RULE_MODES = ['on', 'off'];
+    /** The most orders one run of bin/swap_rework.php works out (it says where to go on: --after). */
+    public const REWORK_MAX = 2000;
     /** The most links one list page shows (Swap links to look at). */
     public const PAGE = 100;
 
@@ -70,12 +79,10 @@ final class SaleSwaps
                 $out[strtolower((string) $b['sub_of'])] = (string) $b['sub_of'];
             }
         }
-        foreach ($db->all('SELECT orig_ref, sub_ref FROM sale_swap WHERE channel_id = ? AND sub_ref = ? AND removed_at IS NULL AND orig_ref IS NOT NULL', [$channelId, $ref])
-            as $r) {
-            $out[strtolower((string) $r['orig_ref'])] = (string) $r['orig_ref'];
-        }
-        foreach ($db->column('SELECT DISTINCT sub_ref FROM sale_swap WHERE channel_id = ? AND orig_ref = ? AND removed_at IS NULL', [$channelId, $ref]) as $s) {
-            $out[strtolower((string) $s)] = (string) $s;
+        // ONE read, both indexes (ix_sale_swap_sub, ix_sale_swap_orig): the orders its own links name, and the sub orders whose links name it
+        foreach ($db->column('SELECT orig_ref FROM sale_swap WHERE channel_id = ? AND sub_ref = ? AND removed_at IS NULL AND orig_ref IS NOT NULL '
+            . 'UNION SELECT sub_ref FROM sale_swap WHERE channel_id = ? AND orig_ref = ? AND removed_at IS NULL', [$channelId, $ref, $channelId, $ref]) as $p) {
+            $out[strtolower((string) $p)] = (string) $p;
         }
         unset($out[strtolower($ref)]);
         ksort($out, SORT_STRING);
@@ -210,6 +217,7 @@ final class SaleSwaps
         if ($refs === []) {
             return $out;
         }
+        $on = self::ruleOn($db);
         $marks = implode(', ', array_fill(0, count($refs), '?'));
         $rows = $db->all('SELECT w.b_line_id, w.a_line_id, w.sub_ref, w.orig_ref, w.resolved, w.why, so.sub_of AS s_sub_of, so.paid_at AS s_paid, '
             . 'b.order_ref AS b_order, b.cancelled AS b_cancelled, b.removed_at AS b_removed, a.order_ref AS a_order, a.cancelled AS a_cancelled, a.removed_at AS a_removed '
@@ -219,7 +227,7 @@ final class SaleSwaps
             . "WHERE w.channel_id = ? AND w.removed_at IS NULL AND (w.sub_ref IN ({$marks}) OR w.orig_ref IN ({$marks})) ORDER BY w.b_line_id, w.a_line_id",
             [$channelId, ...$refs, ...$refs]);
         foreach ($rows as $r) {
-            $why = self::why($r);
+            $why = $on ? self::why($r) : 'rule_off';
             if ((int) $r['resolved'] !== ($why === null ? 1 : 0) || $r['why'] !== $why) {
                 $db->exec('UPDATE sale_swap SET resolved = ?, why = ?, updated_at = ? WHERE channel_id = ? AND b_line_id = ? AND a_line_id = ?',
                     [$why === null ? 1 : 0, $why, $now, $channelId, (string) $r['b_line_id'], (string) $r['a_line_id']]);
@@ -393,6 +401,51 @@ final class SaleSwaps
             . 'WHERE w.resolved = 0 AND w.removed_at IS NULL' . ($store === null ? '' : ' AND w.channel_id = ?') . ' ORDER BY w.updated_at DESC LIMIT ' . (self::PAGE + 1),
             $store === null ? [] : [$store]);
         return ['rows' => array_slice($rows, 0, self::PAGE), 'more' => count($rows) > self::PAGE];
+    }
+
+    /** profit.swap_rule (SW24): whether a link may resolve; read on every settle (a plain read of a seed table, no lock). Missing / other: off. */
+    public static function ruleOn(Db $db): bool
+    {
+        $raw = $db->value('SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ?', [self::RULE_SETTING]);
+        return is_string($raw) && json_decode($raw, false, 2) === 'on';
+    }
+
+    /**
+     * SW24: every order that holds or is named by a link (sale_swap, removed links included), in (store, ref) order after $after, at most $max,
+     * worked out again from its stored snapshot (OrderSnapshots::recompute: its swap figures, and its partners', follow profit.swap_rule as it is
+     * now). Without $go nothing is written (the orders are only counted). An order another money writer holds is left (busy: run again); an order
+     * with a newer snapshot waiting is left to the money job, which works it out with the rule anyway. `next`: the cursor to go on from (null:
+     * done).
+     *
+     * @param array{0: int, 1: string}|null $after
+     * @return array{orders: int, reworked: int, not_stored: int, busy: int, next: ?array{0: int, 1: string}}
+     */
+    public static function reworkAll(Db $db, OrderSnapshots $svc, ?array $after, int $max, bool $go): array
+    {
+        $max = max(1, min($max, self::REWORK_MAX));
+        $rows = $db->all('SELECT channel_id, ref FROM (SELECT channel_id, sub_ref AS ref FROM sale_swap UNION SELECT channel_id, orig_ref FROM sale_swap WHERE orig_ref IS NOT NULL) x '
+            . ($after === null ? '' : 'WHERE (channel_id, ref) > (?, ?) ') . 'ORDER BY channel_id, ref LIMIT ' . ($max + 1), $after === null ? [] : [$after[0], $after[1]]);
+        $more = count($rows) > $max;
+        $rows = array_slice($rows, 0, $max);
+        $out = ['orders' => count($rows), 'reworked' => 0, 'not_stored' => 0, 'busy' => 0, 'next' => null];
+        foreach ($rows as $r) {
+            if (!$go) {
+                continue;
+            }
+            try {
+                $out[$svc->recompute((int) $r['channel_id'], (string) $r['ref']) ? 'reworked' : 'not_stored']++;
+            } catch (\Throwable $e) {
+                if (!OrderSnapshots::isBusy($e)) {
+                    throw $e;
+                }
+                $out['busy']++;
+            }
+        }
+        if ($more && $rows !== []) {
+            $last = $rows[count($rows) - 1];
+            $out['next'] = [(int) $last['channel_id'], (string) $last['ref']];
+        }
+        return $out;
     }
 
     /** How many links wait to be looked at (one store or all). */

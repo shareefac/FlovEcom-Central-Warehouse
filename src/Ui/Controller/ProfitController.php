@@ -6,6 +6,7 @@ namespace CW\Ui\Controller;
 
 use CW\Profit\ProfitDays;
 use CW\Profit\ProfitViews;
+use CW\Profit\SaleSwaps;
 use CW\Settings;
 use CW\Ui\Context;
 use CW\Ui\Html;
@@ -470,11 +471,39 @@ final class ProfitController
             return $ctx->error(404, 'not_found', 'there is no such order', [self::PATH . '/orders', Words::MENU['profit_orders']]);
         }
         $link = static fn (?string $r): ?string => $r === null ? null : Html::url(self::PATH . '/orders/view', ['store' => $store, 'ref' => $r]);
-        return $ctx->page('profit_order', $o + ['parent_href' => $link($o['order']['parent_ref']), 'sub_href' => $link($o['order']['sub_of']),
+        // the swap release (SW7): each link of the order, from its side (an original: what its lines were swapped for; a sub order: what each sent
+        // line replaces), with the other order's page
+        $mineRef = (string) $o['order']['order_ref'];
+        $swapLinks = array_map(static fn (array $w): array => $w + ['mine_is_original' => strcasecmp((string) ($w['orig_ref'] ?? ''), $mineRef) === 0
+            && strcasecmp((string) $w['sub_ref'], $mineRef) !== 0, 'sub_href' => $link((string) $w['sub_ref']), 'orig_href' => $link($w['orig_ref'] === null ? null : (string) $w['orig_ref'])],
+            $o['swaps'] ?? []);
+        return $ctx->page('profit_order', $o + ['parent_href' => $link($o['order']['parent_ref']), 'sub_href' => $link($o['order']['sub_of']), 'swap_links' => $swapLinks,
             'itemLinks' => $ctx->me()->can('catalogue.view'),
             'gateway_words' => self::gateway((string) $o['order']['gateway']),
             'resend_href' => array_map(static fn (array $r): string => (string) $link((string) $r['order_ref']), $o['resends'])],
             200, ['title' => Words::say('PROFIT', 'order_title', (string) ($o['order']['order_no'] !== '' ? $o['order']['order_no'] : $o['order']['order_ref']))]);
+    }
+
+    /**
+     * Profit › Swap links to look at (the swap release, docs/decisions.md SW7): the links a shop sent (an item sent in place of one not found on the
+     * shelf) that CW does not count yet, newest first, with what is missing for each; one shop or all (the Profit pages' shop rule). Read only.
+     */
+    public function swaps(Context $ctx): HtmlResponse
+    {
+        $views = new ProfitViews($ctx->db);
+        $stores = $views->stores();
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
+        $r = SaleSwaps::toLookAt($ctx->db, $store);
+        $rows = array_map(static fn (array $w): array => $w + [
+            'sub_href' => Html::url(self::PATH . '/orders/view', ['store' => (string) $w['channel_id'], 'ref' => (string) $w['sub_ref']]),
+            'orig_href' => $w['orig_ref'] === null ? null : Html::url(self::PATH . '/orders/view', ['store' => (string) $w['channel_id'], 'ref' => (string) $w['orig_ref']]),
+            'why_words' => Words::SWAP_WHY[(string) $w['why']] ?? (string) $w['why'], 'reason_words' => $w['reason'] === null ? null : (Words::SWAP_REASON[(string) $w['reason']] ?? null),
+        ], $r['rows']);
+        return $ctx->page('profit_swaps', ['rows' => $rows, 'more' => $r['more'] ? Words::say('PROFIT', 'swap_more', SaleSwaps::PAGE) : null, 'stores' => $stores, 'storeId' => $store],
+            200, ['title' => Words::MENU['profit_swaps']]);
     }
 
     public function noCost(Context $ctx): HtmlResponse

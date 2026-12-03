@@ -47,6 +47,7 @@ final class HomeTasks
         'not_sent' => 60,
         'bench' => 65,
         'bench_refused' => 67,
+        'count_today' => 68, // the swap release (SW18): an item packers did not find while CW has it on the shelf
         'doubt' => 69, // Doubtful stock (0066, DS1): a wrong figure goes to the shop and its customers
         'to_post' => 70,
         'spot_check' => 100,
@@ -83,7 +84,7 @@ final class HomeTasks
         'bench' => 'purchases', 'bench_refused' => 'purchases', 'to_post' => 'purchases', 'incidents' => 'purchases', 'drafts' => 'purchases',
         'not_sent' => 'purchases', 'not_ok' => 'purchases', 'to_buy' => 'purchases', 'old_sales' => 'purchases', 'supplier_drafts' => 'purchases',
         'checks_due' => 'purchases',
-        'stock_drafts' => 'inventory', 'stock_waiting' => 'inventory', 'doubt' => 'inventory',
+        'stock_drafts' => 'inventory', 'stock_waiting' => 'inventory', 'doubt' => 'inventory', 'count_today' => 'inventory',
         'barcodes' => 'items',
         'spot_check' => 'listings', 'duplicates' => 'listings', 'set_aside' => 'listings', 'second_ok' => 'listings', 'clues' => 'listings',
         'strong' => 'listings', 'other' => 'listings',
@@ -121,6 +122,7 @@ final class HomeTasks
         'setup_closed' => ['staff.manage', 'staff.approve'],
         'code_off' => ['settings.manage'],
         'doubt' => ['doc.CNT.post'], // 0066 (DS1): the people who count
+        'count_today' => ['doc.CNT.post'], // the swap release (SW18): the people who count
     ];
     /** Lines the "changes to look at" card shows (the rest: the audit log). */
     public const WATCH_LINES = 8;
@@ -298,6 +300,8 @@ final class HomeTasks
         }
         // Doubtful stock (0066; docs/decisions.md DS1): the items still to check on the shelf, for the people who count.
         if ($can('doc.CNT.post')) {
+            // Count today (the swap release, SW18): the items packers did not find on the shelf, for the people who count.
+            $out[] = self::counted('count_today', (int) ($f['count_today'] ?? 0), \CW\Ui\Controller\CountTodayController::PATH);
             $out[] = self::counted('doubt', (int) ($f['doubt'] ?? 0), \CW\Ui\Controller\DoubtController::PATH);
         }
         // Website bugs (LP8): orders a store took for a landing page, for the people who sort orders out with the customer.

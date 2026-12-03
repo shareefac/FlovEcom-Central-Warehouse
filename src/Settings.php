@@ -323,6 +323,12 @@ final class Settings
         // ---- CW-1180 (0081; docs/decisions.md NR1): a cancelled paid unit the store marked "don't restock": written off at once (the owner's rule)
         // or moved to VERIFY for a recount (the way before, D37); the screens show the two choices in words (Ui\Words::SETTING_CHOICE).
         'stock.cancel_not_restockable' => ['in' => Reservations::NOT_RESTOCKABLE_MODES, 'required' => true],
+        // ---- the swap release (0093; docs/decisions.md SW13): a not-restockable cancel the store says is not on the shelf: judged from CW's figures
+        // (on) or only noted (off, the way before); the screens show the two choices in words (Ui\Words::SETTING_CHOICE).
+        'stock.cancel_reason_rule' => ['in' => Reservations::REASON_RULE_MODES, 'required' => true],
+        // ---- the swap release (0092; docs/decisions.md SW24): the money rule of a swap, on or off (the links kept and listed, every figure as before);
+        // after a change bin/swap_rework.php --go works the swapped orders out again.
+        'profit.swap_rule' => ['in' => \CW\Profit\SaleSwaps::RULE_MODES, 'required' => true],
         // ---- CW-1153 (0083; docs/decisions.md VB3): the shop whose own items Settings > Own items adds (a shop's code); another shop only while
         // no item is the first one's own (ItemOwners).
         'stock.own_items_shop' => ['own_items_shop' => true, 'required' => true],

@@ -547,11 +547,20 @@ final class OrderSnapshots
         // (the Codex review of 57d98ad, N9).
         $parentsNow = function () use ($channelId, $ref, $parent): array {
             // The swap release (docs/decisions.md SW8): the orders whose swap figures move with this one's are held too: the order its sub_of names
-            // (as stored, as worked out last, as waiting) and the sub orders whose links name it (SaleSwaps::partners), in the same name order
-            $out = self::swapGuards($this->db, $channelId, $ref);
-            foreach ([$parent, $this->db->value('SELECT parent_ref FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]),
-                $this->db->value("SELECT JSON_UNQUOTE(JSON_EXTRACT(body, '$.parent_ref')) FROM order_snapshot WHERE channel_id = ? AND order_ref = ?", [$channelId, $ref]),
-                $this->db->value("SELECT JSON_UNQUOTE(JSON_EXTRACT(body, '$.parent_ref')) FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ?", [$channelId, $ref])] as $p) {
+            // (as stored, as worked out last, as waiting: read with the parents, in the same three reads) and the sub orders whose links name it
+            // and the orders its own links name (SaleSwaps::partners), in the same name order
+            $o = $this->db->one('SELECT parent_ref, sub_of FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]) ?? [];
+            $sn = $this->db->one("SELECT JSON_UNQUOTE(JSON_EXTRACT(body, '$.parent_ref')) AS parent_ref, JSON_UNQUOTE(JSON_EXTRACT(body, '$.sub_of')) AS sub_of "
+                . 'FROM order_snapshot WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]) ?? [];
+            $qu = $this->db->one("SELECT JSON_UNQUOTE(JSON_EXTRACT(body, '$.parent_ref')) AS parent_ref, JSON_UNQUOTE(JSON_EXTRACT(body, '$.sub_of')) AS sub_of "
+                . 'FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]) ?? [];
+            $out = [];
+            foreach ([$o['sub_of'] ?? null, $sn['sub_of'] ?? null, $qu['sub_of'] ?? null, ...SaleSwaps::partners($this->db, $channelId, $ref)] as $p) {
+                if ($p !== null && $p !== 'null' && strcasecmp((string) $p, $ref) !== 0) {
+                    $out[] = (string) $p;
+                }
+            }
+            foreach ([$parent, $o['parent_ref'] ?? null, $sn['parent_ref'] ?? null, $qu['parent_ref'] ?? null] as $p) {
                 if ($p !== null && $p !== 'null' && strcasecmp((string) $p, $ref) !== 0) {
                     $out[] = (string) $p;
                     // ... and the first order of its chain, whose re-send figures this work changes (a reparent elsewhere in the chain holds
@@ -594,27 +603,6 @@ final class OrderSnapshots
                 }
             }
         }
-    }
-
-    /**
-     * The swap release (docs/decisions.md SW8): the refs whose guards a money writer of $ref holds besides its own and its re-send chain's: the
-     * order its sub_of names (as stored, as worked out last and as waiting: a superset of what SaleSwaps::partners() reads from the body apply()
-     * works out) and the orders its stored links name, and the sub orders whose stored links name it. Three short reads by key.
-     *
-     * @return list<string>
-     */
-    public static function swapGuards(Db $db, int $channelId, string $ref): array
-    {
-        $out = [];
-        foreach ([$db->value('SELECT sub_of FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]),
-            $db->value("SELECT JSON_UNQUOTE(JSON_EXTRACT(body, '$.sub_of')) FROM order_snapshot WHERE channel_id = ? AND order_ref = ?", [$channelId, $ref]),
-            $db->value("SELECT JSON_UNQUOTE(JSON_EXTRACT(body, '$.sub_of')) FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ?", [$channelId, $ref]),
-            ...SaleSwaps::partners($db, $channelId, $ref)] as $p) {
-            if ($p !== null && $p !== 'null' && strcasecmp((string) $p, $ref) !== 0) {
-                $out[] = (string) $p;
-            }
-        }
-        return $out;
     }
 
     /**

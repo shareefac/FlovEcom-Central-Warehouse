@@ -13,15 +13,19 @@
 --    counting line is a resolved replacement: no order, a swap).
 --  * profit_day.swaps: the swap-only sub orders of the day with units (as `resends`); `orders` leaves them out.
 --    Every new figure is 0 while no link resolves: a shop whose connector sends no `replaces` (0.4.21 and before) keeps every figure as before.
+--  * app_setting `profit.swap_rule` ("on"; one of on, off; SW24), with its version 1 (baseline) in config_change: "off" = the links are still
+--    taken, stored and listed, but none resolves (every order worked out by the rules before this release); the code reads "off" while the row
+--    is not there. A change applies to each order the next time it is worked out: bin/swap_rework.php --go works every order that holds or is
+--    named by a link out again (the way back that needs no rollback: the setting off, then the re-work).
 --
--- HOW IT IS APPLIED: one CREATE TABLE IF NOT EXISTS (new, empty) and three column additions, each only while it is not there (a prepared
--- statement, ALGORITHM = INSTANT: no table is copied; if the server cannot add it instantly the statement fails instead of copying). No row is
--- changed, nothing is deleted. A second run does nothing.
+-- HOW IT IS APPLIED: one CREATE TABLE IF NOT EXISTS (new, empty), three column additions, each only while it is not there (a prepared
+-- statement, ALGORITHM = INSTANT: no table is copied; if the server cannot add it instantly the statement fails instead of copying), and one
+-- setting with its baseline. No row is changed, nothing is deleted. A second run does nothing.
 -- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the table and the columns stay (the release before never reads them). A swap that resolved under
 -- this release keeps its figures until its orders are worked out again; the release before then works them out its old way, but leaves its day
 -- rows' `orders` / `swaps` as they were: after a code undo, rebuild the days of the orders in sale_swap (bin/rebuild_profit_days.php --apply on
--- those store-days) and the figures are the release before's exactly. The quick stop that needs no rollback is the connector's (0.4.22 sends no
--- link while its shop has no orders_item_swaps table) and, for the stock side, the setting of 0093.
+-- those store-days) and the figures are the release before's exactly. The way back that needs no rollback is profit.swap_rule = off and
+-- bin/swap_rework.php --go (every figure then as before this release, row for row); for the stock side, the setting of 0093.
 
 CREATE TABLE IF NOT EXISTS sale_swap (
   channel_id   SMALLINT UNSIGNED NOT NULL,
@@ -67,3 +71,12 @@ SET @cw_0092_profit_day = IF((SELECT COUNT(*) FROM information_schema.columns WH
 PREPARE cw_0092_profit_day FROM @cw_0092_profit_day;
 EXECUTE cw_0092_profit_day;
 DEALLOCATE PREPARE cw_0092_profit_day;
+
+INSERT INTO app_setting (setting_key, value_type, value_json, provisional, decision, description) VALUES
+ ('profit.swap_rule','string','"on"',1,'SW24','A swap a shop sends (an item sent on a sub order in place of one not on the shelf): on (the original keeps its sale, the swap is not an order) or off (links kept and listed, figures as before)')
+ ON DUPLICATE KEY UPDATE setting_key = setting_key;
+
+INSERT INTO config_change (subject_type, subject_key, version, action, state, actor)
+  SELECT 'setting', s.setting_key, 1, 'baseline', JSON_OBJECT('value', CAST(s.value_json AS CHAR), 'provisional', s.provisional), 'system:migrate'
+  FROM app_setting s WHERE s.setting_key = 'profit.swap_rule'
+    AND NOT EXISTS (SELECT 1 FROM config_change c WHERE c.subject_type = 'setting' AND c.subject_key = s.setting_key);

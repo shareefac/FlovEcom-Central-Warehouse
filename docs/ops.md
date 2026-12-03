@@ -2939,6 +2939,16 @@ write-once storage), so the way back does not need CW on the day. It is set up w
 - A bill made final with these items before their mark: `php bin/item_owner_set.php --items=<codes> --from=<the mark's start> --apply`
   marks every bill of only their goods made since as the shop's own (a mixed bill refuses the whole run: decide it first).
 
+## Swaps and Count today (the swap release; `docs/decisions.md` SW1-SW25)
+
+- Two settings, each a way back with no rollback: `profit.swap_rule` (on / off: the money of a swap, SW24) and `stock.cancel_reason_rule`
+  (on / off: what a `not_on_shelf` cancel does to stock, SW13). The stock setting works on the next cancel. After changing the money setting,
+  work the swapped orders out again: `php bin/swap_rework.php` (a dry run: how many orders), then `php bin/swap_rework.php --go`
+  (at most 2,000 orders a run; it prints `--after=<channel>:<ref>` when more are left; an order the money job holds is left busy: run again;
+  `--fail-busy` for a kit). Full size on the test box: SW23.
+- Profit › Swap links to look at: the links not counted yet and why (most settle when the shop sends the order again). Inventory › Counts ›
+  Count today: the open `not_on_shelf` marks (a booked count of the item at that warehouse closes its mark) and the items below zero now.
+
 ## The production server (`deploy/production/`; go-live plan "Ops and security for I-Day")
 
 | What | Where |

@@ -84,7 +84,7 @@ final class WordsTest extends TestCase
             'SEGMENT' => ['review', 'samples', 'pending', 'reorder', 'brands', 'anomalies', 'sales_history', 'receiving', 'bench', 'incidents', 'transfers', 'releases',
                 'accounts', 'settings', 'series',
                 'integrity',
-                'counts', 'count_sheets', 'count_differences',
+                'counts', 'count_sheets', 'count_differences', 'count_today',
                 // Pack F (PF5): Approvals › From the stores
                 'queue_suspense', 'queue_corrections', 'queue_modes', 'queue_oversold',
                 // --- Pack G
@@ -434,6 +434,7 @@ final class WordsTest extends TestCase
             '0051_hide_unsold.sql', // HU (hide-unsold): the matching lists leave out what was not sold in a year (HU1)
             '0070_live_presence.sql', // who is here on a draft order (LV9)
             '0081_cancel_not_restockable.sql', // CW-1180: a cancelled item the store marked "don't restock" (NR1)
+            '0093_cancel_reason.sql', // the swap release: a cancel the store says is not on the shelf (SW13)
         ] as $file) {
             preg_match_all("/^ \\('([a-z_]+\.[a-z_.]+)','/m", $sql($file), $m);
             $keys = [...$keys, ...$m[1]];

@@ -398,6 +398,68 @@ final class SwapMoneyTest extends StockTestCase
             'Vape Big: its sub order stays an order (no link resolves)');
     }
 
+    /** bin/swap_rework.php against this test schema. @return array{code: int, out: string, err: string} */
+    private static function rework(string ...$args): array
+    {
+        $root = dirname(__DIR__, 3);
+        $p = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', "{$root}/bin/swap_rework.php", '--db=' . TestDb::name(), '--admin', ...$args], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes, $root);
+        self::assertIsResource($p);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return ['code' => proc_close($p), 'out' => $out, 'err' => $err];
+    }
+
+    private static function rule(string $v): void
+    {
+        self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE(?) WHERE setting_key = 'profit.swap_rule'", [$v]);
+    }
+
+    public function testTheMoneyRuleSwitchedOffAndReworkedIsTodaysFiguresRowForRowAndBackOnIsTheSwap(): void
+    {
+        $w = $this->shop('vapeandgo'); // with links
+        $t = $this->shop('vapebig'); // the same orders without links: today's rules
+        foreach ([[self::O, self::original(false)], [self::O, self::original(true)], [self::S, self::sub(true)]] as [$ref, $body]) {
+            self::store($w, $ref, $body);
+        }
+        foreach ([[self::O, self::original(false)], [self::O, self::original(true)], [self::S, self::sub(false)]] as [$ref, $body]) {
+            self::store($t, $ref, $body);
+        }
+        $this->assertTheOwnersExample($w, 'on');
+        $swapped = self::figures($w);
+        self::assertSame(['1', 'null', 'not_on_shelf', self::O, '0'], self::link($w));
+        // off: nothing moves until the orders are worked out again; the dry run writes nothing
+        self::rule('off');
+        self::assertSame($swapped, self::figures($w), 'the setting alone moves no figure');
+        $dry = self::rework();
+        self::assertSame(0, $dry['code'], $dry['err'] . $dry['out']);
+        self::assertStringContainsString('2 orders would be worked out again (dry run: add --go)', $dry['out']);
+        self::assertSame($swapped, self::figures($w), 'the dry run writes nothing');
+        // a bounded run says where to go on; the rest from there
+        $one = self::rework('--go', '--max=1');
+        self::assertSame(0, $one['code'], $one['err'] . $one['out']);
+        self::assertSame(1, preg_match('/go on with --after=(\d+:\S+)/', $one['out'], $m), $one['out']);
+        $rest = self::rework('--go', '--after=' . $m[1]);
+        self::assertSame(0, $rest['code'], $rest['err'] . $rest['out']);
+        self::assertStringNotContainsString('more orders are left', $rest['out']);
+        self::assertSame(self::figures($t, false), self::figures($w, false), 'off, worked out again: today\'s figures row for row');
+        self::assertSame(['0', '0', '0', '0', '0'], self::row('SELECT swap_kept, swaps, swap_cost, swap_open, swap_only FROM sale_order WHERE channel_id = ? AND order_ref = ?',
+            [$w, self::O]));
+        self::assertSame(['0', 'rule_off', 'not_on_shelf', self::O, '0'], self::link($w), 'the link kept and listed, with why');
+        self::assertSame(1, \CW\Profit\SaleSwaps::toLookAtCount(self::$db, $w));
+        self::assertDaysWhole($w);
+        // a new swap stored while the rule is off: kept and listed, no figure moves
+        self::store($w, self::S, self::sub(true, ['version' => 2001]));
+        self::assertSame(self::figures($t, false), self::figures($w, false));
+        // on again, worked out again: the swap figures
+        self::rule('on');
+        self::assertSame(0, self::rework('--go')['code']);
+        $this->assertTheOwnersExample($w, 'on again');
+        self::assertSame($swapped, self::figures($w), 'back on: the same rows as before');
+    }
+
     public function testAShopThatSendsNoLinkKeepsEveryFigureAndBodyAsBefore(): void
     {
         $ch = $this->shop('vapeandgo');

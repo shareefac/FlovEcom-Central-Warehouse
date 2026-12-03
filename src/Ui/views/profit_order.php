@@ -16,6 +16,9 @@
 // with their value, each coupon by its code; one given back on a refund says so), their total; when they differ from the discount on the order's
 // lines by more than a few pence, a note says both; a list kept from an earlier snapshot (the newest had none) says so; none: "none used"; no
 // list from its shop: "not sent by this shop yet".
+// The swap release (docs/decisions.md SW7): an original's swaps' cost and its profit with them; a swap-only sub order says it is a swap; the links
+// of the order (its lines "Swapped for <item> (sent on order <link>) - not on the shelf", or what each line of a sub order was sent in place
+// of), a link not counted yet with what is missing. Nothing customer-facing.
 $o = $order;
 $ours = $split['ours'];
 $shopOwn = $split['own'];
@@ -36,6 +39,9 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
 <?php endif; ?>
 <?php if ($split['any_own']): ?>
 <p class="muted"><?= $word('PROFIT', 'own_order_note') ?></p>
+<?php endif; ?>
+<?php if ((int) ($o['swap_only'] ?? 0) === 1): ?>
+<p class="note swap-only" role="status"><?= $word('PROFIT', 'swap_only_note') ?></p>
 <?php endif; ?>
 <?php if ($o['parent_ref'] !== null && ((int) $clone_goods_inc !== 0 || (int) $o['delivery_charged_inc'] !== 0)): ?>
 <p class="note" role="status"><?= $say('PROFIT', 'resend_not_counted', \CW\Ui\Html::money((int) $clone_goods_inc / 100),
@@ -72,6 +78,16 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
     <tr><th scope="row"><?= $word('PROFIT', 'with_resends') ?></th><td class="num"><?= $word('PROFIT', 'unknown') ?> <span class="muted"><?= $word('PROFIT', 'incomplete') ?></span></td></tr>
 <?php else: ?>
     <tr><th scope="row"><?= $word('PROFIT', 'with_resends') ?></th><td class="num"><?= $money($ours['with_resends'] / 100) ?> (<?= $e(\CW\Profit\ProfitViews::pct(\CW\Profit\ProfitMath::marginBp($ours['with_resends'], $sale))) ?>)</td></tr>
+<?php endif; ?>
+<?php endif; ?>
+<?php if ((int) ($o['swaps'] ?? 0) > 0): ?>
+    <tr><th scope="row"><?= $word('PROFIT', 'swap_cost') ?></th><td class="num"><?= $money($ours['swap_cost'] / 100) ?></td></tr>
+<?php if ($o['paid_at'] === null): ?>
+    <tr><th scope="row"><?= $word('PROFIT', 'with_swaps') ?></th><td class="num"><?= $word('PROFIT', 'unpaid_profit') ?></td></tr>
+<?php elseif ($ours['with_swaps'] === null): ?>
+    <tr><th scope="row"><?= $word('PROFIT', 'with_swaps') ?></th><td class="num"><?= $word('PROFIT', 'unknown') ?> <span class="muted"><?= $word('PROFIT', 'incomplete') ?></span></td></tr>
+<?php else: ?>
+    <tr><th scope="row"><?= $word('PROFIT', 'with_swaps') ?></th><td class="num"><?= $money($ours['with_swaps'] / 100) ?> (<?= $e(\CW\Profit\ProfitViews::pct(\CW\Profit\ProfitMath::marginBp($ours['with_swaps'], $sale))) ?>)</td></tr>
 <?php endif; ?>
 <?php endif; ?>
     <tr><th scope="row"><?= $word('PROFIT', 'delivery_method') ?></th><td><?= $e((string) ($o['delivery_method'] ?? '')) ?></td></tr>
@@ -114,6 +130,16 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
   </tbody>
 </table>
 </div>
+<?php endif; ?>
+
+<?php if ($swap_links !== []): ?>
+
+<h2><?= $word('PROFIT', 'swap_table') ?></h2>
+<ul class="swap-links">
+<?php foreach ($swap_links as $sw): ?>
+  <li class="<?= $e($sw['resolved'] === 1 ? 'swap-counted' : 'swap-not-counted') ?>"><?php if ($sw['mine_is_original']): ?><?= $say('PROFIT', 'swapped_for', (string) ($sw['b_name'] ?? \CW\Ui\Words::say('PROFIT', 'swap_line', (string) $sw['b_line_id']))) ?> <a href="<?= $e($sw['sub_href']) ?>"><?= $e($sw['sub_ref']) ?></a><?php else: ?><?= $say('PROFIT', 'sent_for', (string) ($sw['a_name'] ?? \CW\Ui\Words::say('PROFIT', 'swap_line', (string) $sw['a_line_id']))) ?> <?php if ($sw['orig_href'] !== null): ?><a href="<?= $e($sw['orig_href']) ?>"><?= $e($sw['orig_ref']) ?></a><?php else: ?>-<?php endif; ?><?php endif; ?><?php if ($sw['reason'] !== null): ?> - <?= $e(\CW\Ui\Words::SWAP_REASON[$sw['reason']] ?? $sw['reason']) ?><?php endif; ?><?php if ($sw['resolved'] !== 1 && $sw['why'] !== null): ?> <span class="muted"><?= $say('PROFIT', 'swap_not_counted', \CW\Ui\Words::SWAP_WHY[$sw['why']] ?? $sw['why']) ?></span><?php endif; ?></li>
+<?php endforeach; ?>
+</ul>
 <?php endif; ?>
 
 <h2><?= $word('PROFIT', 'disc_table') ?></h2>

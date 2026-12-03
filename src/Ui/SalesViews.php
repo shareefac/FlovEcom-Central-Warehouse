@@ -60,7 +60,9 @@ final class SalesViews
     public const VERIFY = 'VERIFY';
     /** Where a returned or cancelled unit's stock is now (restock(); Words::SALE_RESTOCK_TEXT): CW-1180 added the two written-off ones (NR7). */
     public const RESTOCK_OUTCOMES = ['returned', 'cancelled', 'cancelled_held', 'verify_open', 'verify_resolved', 'verify_dismissed', 'written_off',
-        'written_off_nocost', 'unlinked', 'unknown'];
+        'written_off_nocost', 'unlinked', 'unknown',
+        // the swap release (docs/decisions.md SW14): not on the shelf, but stock was on its way (or none on the shelf): only freed
+        'on_its_way'];
     /** The day a week starts on: Monday (the UK's, and ISO 8601's; docs/decisions.md PD6). */
     public const WEEK_START = 'monday this week';
 
@@ -1002,7 +1004,7 @@ final class SalesViews
                 . 'ORDER BY l.id', [$store, ...$ids]) as $l) {
                 $key = $store . "\x1f" . $l['unit_id'];
                 if ($l['movement_type'] === 'cancel') {
-                    $lastCancel[$key] = ['id' => (int) $l['id'], 'bucket' => (string) $l['bucket']];
+                    $lastCancel[$key] = ['id' => (int) $l['id'], 'bucket' => (string) $l['bucket'], 'note' => $l['note'] === null ? null : (string) $l['note']];
                     unset($toVerify[$key], $written[$key]);
                 } elseif (!isset($lastCancel[$key]) || $l['note'] !== Reservations::NOTE_NOT_RESTOCKABLE) {
                     continue;
@@ -1039,7 +1041,9 @@ final class SalesViews
                 $out[] = ['restock' => 'no', 'outcome' => 'verify_' . $status, 'where_id' => $verify, 'recount' => $status, 'value' => null];
             } elseif (isset($lastCancel[$key])) {
                 $held = $lastCancel[$key]['bucket'] === 'held';
-                $out[] = ['restock' => 'yes', 'outcome' => $held ? 'cancelled_held' : 'cancelled', 'where_id' => $wh, 'recount' => null, 'value' => null];
+                // (the swap release, SW14: a unit not on the shelf whose stock was on its way was only freed: said so)
+                $out[] = ['restock' => 'yes', 'outcome' => $held ? 'cancelled_held' : (($lastCancel[$key]['note'] ?? null) === Reservations::NOTE_ON_ITS_WAY ? 'on_its_way' : 'cancelled'),
+                    'where_id' => $wh, 'recount' => null, 'value' => null];
             } else {
                 $out[] = ['restock' => 'none', 'outcome' => 'unknown', 'where_id' => null, 'recount' => null, 'value' => null];
             }

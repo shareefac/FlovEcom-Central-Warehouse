@@ -676,6 +676,8 @@ final class Kernel
         $r->add('GET', ProfitController::PATH . '/orders', ProfitController::PERM, $profit->orders(...));
         $r->add('GET', ProfitController::PATH . '/orders/view', ProfitController::PERM, $profit->order(...));
         $r->add('GET', ProfitController::PATH . '/no-cost', ProfitController::PERM, $profit->noCost(...));
+        // the swap release (docs/decisions.md SW7): the swap links not counted yet, read only (profit.view)
+        $r->add('GET', ProfitController::PATH . '/swaps', ProfitController::PERM, $profit->swaps(...));
         // ---- CW-1198 (0088; docs/decisions.md OV9): the Dashboard, the Profit section's first page, read only (profit.view).
         $r->add('GET', ProfitController::PATH . '/dashboard', ProfitController::PERM, $profit->dashboard(...));
         // its tables, and Profit by day's and Profit by product's, as files (CW-1198, PLAN 5.5; the owner's Q1: downloads yes)
@@ -904,6 +906,9 @@ final class Kernel
         // Inventory › Doubtful stock (0066; docs/decisions.md DS1): documents.view looks; doc.CNT.post saves a shelf count of one item or says it
         // is not needed (checked again by CW\Counts\StockDoubt and the counts engine, never admin).
         \CW\Ui\Controller\DoubtController::routes($r);
+        // Inventory › Counts › Count today (the swap release, docs/decisions.md SW18): documents.view looks; doc.CNT.post clears a mark with a note
+        // (checked again by CW\Counts\CountToday under the row's lock, never admin).
+        \CW\Ui\Controller\CountTodayController::routes($r);
         // ---- Pack H (0038; docs/decisions.md PH13): Stock > Hand-overs (documents.view looks; doc.TRD.post keeps hand-overs,
         // handovers.customers the customer list and its prices, handovers.pay the payments received) and Purchasing > Goods in > Duty
         // register (duty.view, read only). Checked again by CW\Handovers\* and the document base, never admin. ----

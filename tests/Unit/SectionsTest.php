@@ -111,7 +111,7 @@ final class SectionsTest extends TestCase
             }
         }
         self::assertSame(['approvals_inbox', 'reviews_open', 'queue_suspense', 'queue_corrections', 'queue_modes', 'queue_oversold', 'queue_landing', 'queue_new_products',
-            'barcodes_open', 'adjustments_open', 'stock_in_open', 'stock_out_open', 'releases_open', 'transfers_open', 'counts_open', 'stock_doubt', 'incidents_open', 'arrivals_late',
+            'barcodes_open', 'adjustments_open', 'stock_in_open', 'stock_out_open', 'releases_open', 'transfers_open', 'counts_open', 'count_today', 'stock_doubt', 'incidents_open', 'arrivals_late',
             'invoices_to_match', 'invoices_timed_failed', 'linking_pending', 'linking_duplicates'], Sections::badgeNames());
     }
 
@@ -392,7 +392,7 @@ final class SectionsTest extends TestCase
         $show = static fn (array $f): array => array_map(static fn (array $s): string => $s['label'] . ($s['here'] ? '*' : ($s['current'] ? '+' : '')), $f['segments']);
         self::assertSame(['All kinds', 'Corrections', 'Stock in*', 'Stock out', 'Releases'], $show(Sections::frame(['buyer'], [], '/ui/stock/in')));
         self::assertSame(['All kinds', 'Corrections', 'Stock in+', 'Stock out', 'Releases'], $show(Sections::frame(['buyer'], [], '/ui/stock/in/12')), 'a record: its page current, no "here"');
-        self::assertSame(['Items to count', 'Count sheets*', 'Differences'], $show(Sections::frame(['buyer'], [], '/ui/stock/counts/sheets')));
+        self::assertSame(['Items to count', 'Count sheets*', 'Differences', 'Count today'], $show(Sections::frame(['buyer'], [], '/ui/stock/counts/sheets')));
         self::assertSame(['To check*', 'Checked'], $show(Sections::frame(['buyer'], [], '/ui/stock/doubtful')));
         self::assertSame(['Transfers', 'Balance owed*'], $show(Sections::frame(['buyer'], [], '/ui/stock/accounts')));
         self::assertSame(['All items*', 'Made by hand'], $show(Sections::frame(['stock_controller'], [], '/ui/items/cards')));
@@ -417,7 +417,7 @@ final class SectionsTest extends TestCase
         self::assertSame(['Company', 'Warehouses', 'Stores', 'APIs*', 'Users', 'Roles and permissions', 'Approval rules', 'Reasons', 'Expense types', 'Own items', 'Rules and numbers', 'Numbering',
             'System checks', 'Audit log'], $show(Sections::frame(['admin'], [], '/ui/system/apis')), 'Settings › APIs (0063, AK9)');
         $counted = Sections::frame(['stock_controller'], ['counts_open' => 3], '/ui/stock/counts')['segments'];
-        self::assertSame([0, 0, 3], array_column($counted, 'count'));
+        self::assertSame([0, 0, 3, 0], array_column($counted, 'count'));
         self::assertSame(Words::BADGE['counts_open'], $counted[2]['countWords']);
 
         // Store listings: its specialist pages under the header's More of its lists (never in the sidebar), with their counts and lines.

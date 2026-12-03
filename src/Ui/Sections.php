@@ -113,6 +113,8 @@ final class Sections
                 ['key' => 'count_sheets', 'perm' => 'documents.view', 'path' => '/ui/stock/counts/sheets', 'match' => ['/ui/stock/counts/sheets*', '/ui/stock/counts/{id}*']],
                 ['key' => 'count_differences', 'perm' => 'documents.view', 'path' => '/ui/stock/counts/differences', 'match' => ['/ui/stock/counts/differences*'],
                     'badge' => 'counts_open'],
+                // the swap release (docs/decisions.md SW18): the items packers did not find on the shelf, and those below zero now
+                ['key' => 'count_today', 'perm' => 'documents.view', 'path' => '/ui/stock/count-today', 'match' => ['/ui/stock/count-today*'], 'badge' => 'count_today'],
             ]],
             // Doubtful stock (0066; docs/decisions.md DS1): the items of a store whose stock figure is in doubt, checked on the shelf one at a time,
             // and the ones checked. The people who read records look; the people who count answer (doc.CNT.post, the POST routes). The store
@@ -236,6 +238,8 @@ final class Sections
             'profit_periods' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/periods', 'match' => ['/ui/profit/periods*']]]],
             'profit_breakdown' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/by', 'match' => ['/ui/profit/by*']]]],
             'profit_orders' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/orders', 'match' => ['/ui/profit/orders*']]]],
+            // the swap release (docs/decisions.md SW7): the swap links a shop sent that are not counted yet
+            'profit_swaps' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/swaps', 'match' => ['/ui/profit/swaps*']]]],
             'profit_no_cost' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/no-cost', 'match' => ['/ui/profit/no-cost*']]]],
             // 0077 (docs/decisions.md DL23): the carriers' bills, looked at by Finance and the Delivery bills job (who also uploads).
             'profit_delivery' => ['pages' => [['perm' => 'delivery.view', 'path' => '/ui/profit/delivery', 'match' => ['/ui/profit/delivery', '/ui/profit/delivery/*']]]],
