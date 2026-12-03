@@ -49,17 +49,20 @@ final class OwnerDayFacts
     public static function ofOrder(?array $order, array $parcels, ?bool $atLoss = null): array
     {
         $out = ['days' => [], 'ways' => []];
-        if ($order === null || ($order['parent_ref'] ?? null) !== null) {
+        // the swap release (SW4): a sub order that is only a swap is no order, as a re-send (nothing of it is a card's figure)
+        if ($order === null || ($order['parent_ref'] ?? null) !== null || (int) ($order['swap_only'] ?? 0) === 1) {
             return $out;
         }
         $live = array_values(array_filter($parcels, static fn (array $p): bool => ($p['removed_at'] ?? null) === null));
         if (($order['paid_at'] ?? null) !== null && ($order['day'] ?? null) !== null) {
             $d = (string) $order['day'];
             $units = (int) $order['units'];
+            // (SW4: an original whose every line was swapped still counts: its kept sale, swap_kept)
+            $counts = $units > 0 || (int) ($order['swap_kept'] ?? 0) > 0;
             $f = array_fill_keys(self::FIELDS, 0);
             $f['paid'] = 1;
-            $f['counted'] = $units > 0 ? 1 : 0;
-            $f['nothing_left'] = $units === 0 ? 1 : 0;
+            $f['counted'] = $counts ? 1 : 0;
+            $f['nothing_left'] = $counts ? 0 : 1;
             $f['refunded'] = (int) $order['line_refund_inc'] + (int) $order['order_refund_inc'] + (int) $order['delivery_refund_inc'] > 0 ? 1 : 0;
             $f['goods_refund_inc'] = (int) $order['line_refund_inc'] + (int) $order['order_refund_inc'];
             $f['delivery_refund_inc'] = (int) $order['delivery_refund_inc'];
@@ -74,7 +77,7 @@ final class OwnerDayFacts
             $f['part_orders'] = array_filter($live, static fn (array $p): bool => (int) $p['is_partial'] === 1) !== [] ? 1 : 0;
             $f['multi_orders'] = count($live) >= 2 ? 1 : 0;
             $out['days'][$d] = $f;
-            if ($units > 0) {
+            if ($counts) {
                 $out['ways'][$d . '|' . (string) $order['gateway']] = 1;
             }
         }
@@ -256,12 +259,13 @@ final class OwnerDayFacts
      */
     public static function compute(Db $db, int $channelId, string $day): array
     {
-        $r = $db->one('SELECT COUNT(*) AS paid, COALESCE(SUM(units > 0), 0) AS counted, COALESCE(SUM(units = 0), 0) AS nothing_left, '
+        // (the swap release, SW4: a swap-only sub order is none of these; an original whose every line was swapped counts by its kept sale)
+        $r = $db->one('SELECT COUNT(*) AS paid, COALESCE(SUM(units > 0 OR swap_kept > 0), 0) AS counted, COALESCE(SUM(units = 0 AND swap_kept = 0), 0) AS nothing_left, '
             . 'COALESCE(SUM(line_refund_inc + order_refund_inc + delivery_refund_inc > 0), 0) AS refunded, COALESCE(SUM(line_refund_inc + order_refund_inc), 0) AS goods_refund_inc, '
             . 'COALESCE(SUM(delivery_refund_inc), 0) AS delivery_refund_inc, COALESCE(SUM(discount_inc), 0) AS discount_inc, COALESCE(SUM(goods_inc), 0) AS goods_inc, '
             . 'COALESCE(SUM(resends), 0) AS resends, COALESCE(SUM(resends > 0), 0) AS resent_orders, COALESCE(SUM(resend_cost), 0) AS resend_cost, '
             . 'COALESCE(SUM(discount_inc > 0), 0) AS with_discount '
-            . 'FROM sale_order o WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL', [$day, $channelId]) ?? [];
+            . 'FROM sale_order o WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.swap_only = 0', [$day, $channelId]) ?? [];
         $f = array_fill_keys(self::FIELDS, 0);
         foreach ($r as $k => $v) {
             $f[$k] = (int) $v;
@@ -270,25 +274,27 @@ final class OwnerDayFacts
         $wait = static fn (string $owner): string => '(SELECT COUNT(*) FROM sale_line l WHERE l.channel_id = o.channel_id AND l.order_ref = o.order_ref AND l.cost_source IS NULL '
             . "AND l.removed_at IS NULL AND l.units > 0 AND l.restocked = 0 AND l.item_owner IS {$owner})";
         foreach ($db->all('SELECT o.*, ' . $wait('NULL') . ' AS w_ours, ' . $wait('NOT NULL') . ' AS w_own FROM sale_order o '
-            . 'WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.units > 0', [$day, $channelId]) as $o) {
+            . 'WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.swap_only = 0 AND (o.units > 0 OR o.swap_kept > 0)',
+            [$day, $channelId]) as $o) {
             $rs = (int) $o['resends'] > 0 ? OrderSnapshots::resendFigures($db, $channelId, (string) $o['order_ref']) : null;
             $f['at_loss'] += ProfitViews::soldAtLoss($o, (int) $o['w_ours'], (int) $o['w_own'], $rs) ? 1 : 0;
         }
         $pm = $db->one('SELECT COALESCE(SUM(n >= 2), 0) AS multi, COALESCE(SUM(part = 1), 0) AS part FROM (SELECT COUNT(*) AS n, MAX(p.is_partial) AS part '
             . 'FROM sale_order o JOIN sale_parcel p ON p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL '
-            . 'WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL GROUP BY o.order_ref HAVING COUNT(*) >= 2 OR MAX(p.is_partial) = 1) x',
+            . 'WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.swap_only = 0 GROUP BY o.order_ref '
+            . 'HAVING COUNT(*) >= 2 OR MAX(p.is_partial) = 1) x',
             [$day, $channelId]) ?? [];
         $f['multi_orders'] = (int) ($pm['multi'] ?? 0);
         $f['part_orders'] = (int) ($pm['part'] ?? 0);
         [$lo, $hi] = ReportRefresh::bounds($day);
         $f['follow_parcels'] = (int) $db->value('SELECT COUNT(*) FROM sale_parcel p FORCE INDEX (ix_sale_parcel_label) JOIN sale_order o ON o.channel_id = p.channel_id '
-            . 'AND o.order_ref = p.order_ref AND o.parent_ref IS NULL WHERE p.channel_id = ? AND p.label_at >= ? AND p.label_at < ? AND p.removed_at IS NULL '
+            . 'AND o.order_ref = p.order_ref AND o.parent_ref IS NULL AND o.swap_only = 0 WHERE p.channel_id = ? AND p.label_at >= ? AND p.label_at < ? AND p.removed_at IS NULL '
             . 'AND EXISTS (SELECT 1 FROM sale_parcel q WHERE q.channel_id = p.channel_id AND q.order_ref = p.order_ref AND q.removed_at IS NULL AND q.label_at IS NOT NULL '
             . 'AND (q.label_at < p.label_at OR (q.label_at = p.label_at AND q.parcel_ref < p.parcel_ref)))',
             [$channelId, \CW\Clock::db($lo), \CW\Clock::db($hi)]);
         $ways = [];
-        foreach ($db->all('SELECT gateway, SUM(units > 0) AS n FROM sale_order WHERE day = ? AND channel_id = ? AND paid_at IS NOT NULL AND parent_ref IS NULL '
-            . 'GROUP BY gateway HAVING n > 0 ORDER BY gateway', [$day, $channelId]) as $w) {
+        foreach ($db->all('SELECT gateway, SUM(units > 0 OR swap_kept > 0) AS n FROM sale_order WHERE day = ? AND channel_id = ? AND paid_at IS NOT NULL '
+            . 'AND parent_ref IS NULL AND swap_only = 0 GROUP BY gateway HAVING n > 0 ORDER BY gateway', [$day, $channelId]) as $w) {
             $ways[(string) $w['gateway']] = (int) $w['n'];
         }
         return ['day' => $f, 'ways' => $ways];

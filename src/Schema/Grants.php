@@ -294,7 +294,9 @@ final class Grants
         // tracking numbers and pins filled from NULL) and each run of bin/p2g_pull.php.
         'p2g_line', 'p2g_parcel', 'p2g_run',
         // 0087 (docs/decisions.md DE16): the last delivery estimate and its stamp (overwritten, never removed)
-        'delivery_est_cache'];
+        'delivery_est_cache',
+        // 0092 (the swap release, docs/decisions.md SW9): a swap link a sub order's snapshot sent (resolved again, marked removed, never deleted)
+        'sale_swap'];
     public const FULL = ['Select', 'Insert', 'Update', 'Delete'];
 
     /** @return list<string> privileges (mysql.tables_priv spelling) the app login should hold on $table */

@@ -35,6 +35,8 @@ final class ProfitDays
 {
     public const DAY_FIELDS = ['orders', 'resends', 'units', 'sale_ex', 'order_refund_ex', 'cost', 'units_no_cost', 'delivery_ex', 'delivery_cost', 'delivery_other',
         'fee_cost', 'fee_other',
+        // the swap release (0092, docs/decisions.md SW4): the swap-only sub orders of the day (not orders)
+        'swaps',
         // CW-1153 (0083, docs/decisions.md VB10): the selling shop's own goods' part of units, sale_ex, order_refund_ex, cost and units_no_cost
         // (inside them: the whole figures never change; ours = whole - own)
         'own_units', 'own_sale_ex', 'own_refund_ex', 'own_cost', 'own_no_cost',
@@ -62,10 +64,14 @@ final class ProfitDays
         $units = (int) $order['units'];
         $resend = $order['parent_ref'] !== null;
         $refundEx = (int) $order['order_refund_ex'];
-        $days = [$day => ['orders' => !$resend && $units > 0 ? 1 : 0, 'resends' => $resend && $units > 0 ? 1 : 0, 'units' => $units,
+        // The swap release (SW4): a sub order that is only a swap is no order (`swaps` instead); an original whose every line was swapped still is
+        // one (its kept sale: swap_kept), with no units of its own left
+        $swapOnly = (int) ($order['swap_only'] ?? 0) === 1;
+        $isOrder = !$resend && !$swapOnly && ($units > 0 || (int) ($order['swap_kept'] ?? 0) > 0);
+        $days = [$day => ['orders' => $isOrder ? 1 : 0, 'resends' => $resend && $units > 0 ? 1 : 0, 'units' => $units,
             'sale_ex' => (int) $order['sale_ex'] + $refundEx, 'order_refund_ex' => $refundEx, 'cost' => (int) $order['cost'],
             'units_no_cost' => (int) $order['units_no_cost'], 'delivery_ex' => (int) $order['delivery_ex'], 'delivery_cost' => $deliveryCost, 'delivery_other' => 0,
-            'fee_cost' => $feeCost, 'fee_other' => 0,
+            'fee_cost' => $feeCost, 'fee_other' => 0, 'swaps' => $swapOnly && !$resend && $units > 0 ? 1 : 0,
             'own_units' => (int) ($order['own_units'] ?? 0), 'own_sale_ex' => (int) ($order['own_sale_ex'] ?? 0), 'own_refund_ex' => (int) ($order['own_refund_ex'] ?? 0),
             'own_cost' => (int) ($order['own_cost'] ?? 0), 'own_no_cost' => (int) ($order['own_no_cost'] ?? 0),
             'gp_fee' => (int) $gp['fee'], 'gp_fee_est' => (int) $gp['est'], 'gp_other' => 0]];

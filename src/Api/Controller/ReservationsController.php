@@ -8,6 +8,7 @@ use CW\Api\Context;
 use CW\Api\Input;
 use CW\Api\Response;
 use CW\CwException;
+use CW\Profit\SnapshotBody;
 use CW\Reservations;
 
 /**
@@ -76,19 +77,25 @@ final class ReservationsController
         return $v;
     }
 
-    /** {unit_ids, restockable} — restockable is required: the site sends its tick as it is. */
+    /**
+     * {unit_ids, restockable, reason?} — restockable is required: the site sends its tick as it is. The swap release (docs/decisions.md SW13):
+     * `reason` optional, one word (not_on_shelf | damaged | other; any other string is kept as other, a non-string is 400 naming it); absent: the
+     * request exactly as before. An orders_only shop's reason is ignored and never part of its request (its cancels are untouched).
+     */
     public function cancel(Context $c): Response
     {
         $b = $c->json();
         if (!array_key_exists('restockable', $b)) {
             throw new CwException('bad_request', 'restockable (true/false) is required', 400, ['field' => 'restockable']);
         }
+        $reason = array_key_exists('reason', $b) && !$c->channel->ordersOnly() ? SnapshotBody::reason($b['reason'], 'reason', 'bad_request') : null;
         return Response::fromOpResult($this->res($c)->cancel(
             $c->caller(),
             $c->param('ref'),
             Input::list($b['unit_ids'] ?? null, 'unit_ids', 'bad_unit_ids'),
             Input::bool($b['restockable'], 'restockable'),
             $c->idemKey(),
+            $reason,
         ));
     }
 

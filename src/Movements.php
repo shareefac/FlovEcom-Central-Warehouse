@@ -675,6 +675,11 @@ final class Movements
         $this->stock->apply($wh, $sku, 'on_hand', $delta,
             ['note' => "counted={$counted} ships_after={$shipsAfter}" . ($noteSuffix === null ? '' : ' ' . $noteSuffix)] + $m, true);
         $this->stock->setCountedAt($wh, $sku, $countedAt);
+        // The swap release (docs/decisions.md SW17): the item's open Count today mark at this warehouse closes by itself, in this count's own
+        // transaction, under the balance lock it holds (resolution `counted`; its key retired so the next report opens a new one)
+        $this->db->exec("UPDATE count_review SET status = 'resolved', resolution = 'counted', resolved_at = ?, note = ?, dedupe_key = CONCAT(dedupe_key, '#', id) "
+            . "WHERE dedupe_key = ? AND status = 'open'", [Clock::db(($this->clock)()), mb_strcut('counted' . ($docRef === null ? '' : ' on ' . $docRef)
+            . ": {$counted} counted", 0, 500, 'UTF-8'), Reservations::notOnShelfKey($wh, $sku)]);
 
         // R13: other on_hand movements booked after counted_at (a goods-in, a return, a write-off,
         // a cancel moved to VERIFY, ...) were probably not seen by the counter, and the count has

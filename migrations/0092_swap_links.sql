@@ -1,0 +1,69 @@
+-- 0092_swap_links.sql — the swap release (tracker CW-1215; docs/decisions.md SW1-SW12): a packer cannot find item A, the shop cancels A's unit
+-- without a refund and sends item B on an office sub order (sub_of the original) at GBP 0. Connector 0.4.22 says which cancelled line(s) each
+-- B line was sent in place of (`replaces`, the order snapshot's optional field; with `reason`). The owner, CW chat 3 Dec 2026: built once for all
+-- three shops, Vape and Go first; 22:27 "yes" to building it on the test copies.
+--
+--  * sale_swap: one row per link the newest worked-out snapshot of a sub order sends (B line, A line); kept when a newer snapshot no longer sends
+--    it (removed_at), never deleted. `resolved` says whether it counts now (SW2: the sub order is a paid sub order of the order that holds A, A is
+--    cancelled and not removed, B is neither); `why` says what is missing when it does not (the list "Swap links to look at"). Written ONLY by
+--    Profit\OrderSnapshots::apply (Profit\SaleSwaps), under the guards of both orders, in the snapshot's own transaction.
+--  * sale_line.swap_kept: 1 = this cancelled line keeps its sale because a resolved link names it (SW3: units 0, cost 0).
+--  * sale_order.swap_kept (its lines kept so), swaps, swap_cost and swap_open (the resolved replacement lines sent for its lines, their cost and
+--    how many of them have no known cost yet: its margin is worked out with them, as resend_cost), swap_only (1 = a sub order whose every
+--    counting line is a resolved replacement: no order, a swap).
+--  * profit_day.swaps: the swap-only sub orders of the day with units (as `resends`); `orders` leaves them out.
+--    Every new figure is 0 while no link resolves: a shop whose connector sends no `replaces` (0.4.21 and before) keeps every figure as before.
+--
+-- HOW IT IS APPLIED: one CREATE TABLE IF NOT EXISTS (new, empty) and three column additions, each only while it is not there (a prepared
+-- statement, ALGORITHM = INSTANT: no table is copied; if the server cannot add it instantly the statement fails instead of copying). No row is
+-- changed, nothing is deleted. A second run does nothing.
+-- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the table and the columns stay (the release before never reads them). A swap that resolved under
+-- this release keeps its figures until its orders are worked out again; the release before then works them out its old way, but leaves its day
+-- rows' `orders` / `swaps` as they were: after a code undo, rebuild the days of the orders in sale_swap (bin/rebuild_profit_days.php --apply on
+-- those store-days) and the figures are the release before's exactly. The quick stop that needs no rollback is the connector's (0.4.22 sends no
+-- link while its shop has no orders_item_swaps table) and, for the stock side, the setting of 0093.
+
+CREATE TABLE IF NOT EXISTS sale_swap (
+  channel_id   SMALLINT UNSIGNED NOT NULL,
+  b_line_id    VARCHAR(64) NOT NULL COMMENT 'the replacement line (a line of the sub order)',
+  a_line_id    VARCHAR(64) NOT NULL COMMENT 'the cancelled line B was sent in place of (a line of the original)',
+  sub_ref      VARCHAR(64) NOT NULL COMMENT 'the order of the B line (the sub order)',
+  orig_ref     VARCHAR(64) NULL COMMENT 'the order the sub order names (its sub_of) as its newest worked-out snapshot says; NULL: none',
+  reason       ENUM('not_on_shelf','damaged','other') NULL COMMENT 'as the shop sent it (any other word = other); NULL: none sent',
+  resolved     TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: the link counts now (SW2)',
+  why          VARCHAR(24) NULL COMMENT 'not resolved: what is missing (SaleSwaps::WHY); NULL when resolved',
+  first_at     DATETIME(6) NOT NULL,
+  updated_at   DATETIME(6) NOT NULL,
+  removed_at   DATETIME(6) NULL COMMENT 'a newer snapshot of the sub order no longer sends this link (kept, counts nothing)',
+  PRIMARY KEY (channel_id, b_line_id, a_line_id),
+  KEY ix_sale_swap_sub (channel_id, sub_ref),
+  KEY ix_sale_swap_orig (channel_id, orig_ref),
+  KEY ix_sale_swap_a (channel_id, a_line_id),
+  KEY ix_sale_swap_look (resolved, removed_at, updated_at) COMMENT 'Swap links to look at: the links not resolved, newest first',
+  CONSTRAINT ck_sale_swap_flags CHECK (resolved IN (0, 1) AND (resolved = 0 OR why IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='per replacement line of a sub order: the cancelled line(s) of the original it was sent in place of (0092, the swap release)';
+
+SET @cw_0092_sale_line = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sale_line'
+  AND column_name = 'swap_kept') = 0,
+  'ALTER TABLE sale_line ADD COLUMN swap_kept TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: a cancelled line that keeps its sale (a resolved swap names it: units 0, cost 0)'', ALGORITHM = INSTANT',
+  'DO 0');
+PREPARE cw_0092_sale_line FROM @cw_0092_sale_line;
+EXECUTE cw_0092_sale_line;
+DEALLOCATE PREPARE cw_0092_sale_line;
+
+SET @cw_0092_sale_order = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sale_order'
+  AND column_name = 'swap_only') = 0,
+  'ALTER TABLE sale_order ADD COLUMN swap_kept INT NOT NULL DEFAULT 0 COMMENT ''its cancelled lines that keep their sale (resolved swaps)'', ADD COLUMN swaps INT NOT NULL DEFAULT 0 COMMENT ''the resolved replacement lines sent for its lines'', ADD COLUMN swap_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: their buying cost (counted on the sub order''''s own day; its margin is worked out with it)'', ADD COLUMN swap_open INT NOT NULL DEFAULT 0 COMMENT ''of those, the lines whose cost is not known (none, or waiting): no margin meanwhile'', ADD COLUMN swap_only TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: a sub order whose every counting line is a resolved replacement (a swap, no order)'', ALGORITHM = INSTANT',
+  'DO 0');
+PREPARE cw_0092_sale_order FROM @cw_0092_sale_order;
+EXECUTE cw_0092_sale_order;
+DEALLOCATE PREPARE cw_0092_sale_order;
+
+SET @cw_0092_profit_day = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'profit_day'
+  AND column_name = 'swaps') = 0,
+  'ALTER TABLE profit_day ADD COLUMN swaps INT NOT NULL DEFAULT 0 COMMENT ''the swap-only sub orders of the day with units (not orders)'', ALGORITHM = INSTANT',
+  'DO 0');
+PREPARE cw_0092_profit_day FROM @cw_0092_profit_day;
+EXECUTE cw_0092_profit_day;
+DEALLOCATE PREPARE cw_0092_profit_day;

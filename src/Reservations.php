@@ -88,6 +88,27 @@ final class Reservations
     public const OUTCOME_WRITTEN_OFF = 'written_off';
     public const OUTCOME_TAKEN_BACK = 'write_off_taken_back';
     public const OUTCOME_AFTER_WRITE_OFF = 'after_write_off';
+    /**
+     * The swap release (0093; docs/decisions.md SW13-SW20): what a cancel's `reason` not_on_shelf does, a setting on the Settings page: `on` (the
+     * owner's rule, seeded: judged from CW's own figures before the cancel) or `off` (the reason is only noted on the movement). Missing or
+     * anything else: `off`, exactly the way before.
+     */
+    public const REASON_RULE_SETTING = 'stock.cancel_reason_rule';
+    public const REASON_RULE_MODES = ['on', 'off'];
+    public const REASON_RULE_FALLBACK = 'off';
+    /**
+     * SW14: the per-unit outcome of a not_on_shelf cancel of a paid unit whose stock is on its way (incoming above 0, or nothing on the shelf):
+     * only freed, as a restockable cancel (result `cancelled`: a result the shops' connectors know, NR10's rule).
+     */
+    public const OUTCOME_ON_ITS_WAY = 'on_its_way';
+    /** SW15: the Count today mark's count_review source (one open per warehouse and item: its dedupe key notOnShelfKey()). */
+    public const REVIEW_NOT_ON_SHELF = 'not_on_shelf';
+    /**
+     * SW16: the note of a cancel's own allocated row when the store sent a reason: `reason_<word>`; under the rule, a not_on_shelf unit judged on
+     * its way or to be counted says so. Stock > Movements shows them in words (Ui\Words::LEDGER_NOTE).
+     */
+    public const NOTE_ON_ITS_WAY = 'not_on_shelf_on_its_way';
+    public const NOTE_TO_COUNT = 'not_on_shelf_count';
     /** CW-1145 (HY9): the oversell kind of a short commit of an orders_only shop (oversell_event.kind is a VARCHAR: no schema change). */
     public const PAID_IMPORT = 'paid_import';
     /** HY4: why an orders_only commit could not record a unit (the per-unit `reason` of `not_linked`; the staff exception's reason). */
@@ -836,14 +857,30 @@ final class Reservations
      * documents' own pattern): a version that moved meanwhile has its cost read again there, once (NR11 M1, NR12). The cost is the average of
      * exactly what comes before the write-off in the item's value sequence.
      *
+     * The swap release (0093; docs/decisions.md SW13-SW20): an optional $reason (not_on_shelf | damaged | other; the controller keeps any other
+     * word as other), part of the request (a replay with another reason is another request: 422 idempotency_key_reused, as for any changed body;
+     * absent: the request and its key exactly as before). Under stock.cancel_reason_rule = on, a paid unit cancelled not restockable with the
+     * reason not_on_shelf is judged from CW's own figures at its sale warehouse BEFORE this cancel, read under the balance lock: stock on its way
+     * (incoming above 0) or nothing on the shelf (on hand 0 or below) = only freed (allocated -u, as a restockable cancel; no write-off, no VERIFY
+     * move, no mark; outcome on_its_way); else the rule above as before PLUS one Count today mark (count_review not_on_shelf, one open per
+     * warehouse and item, a second report adds to it). The item stays on sale: no rule or mode of it is ever changed. The reason is written on the
+     * cancel's own allocated row (NOTE_*, `reason_<word>`). damaged / other, a restockable cancel, a held unit, the rule off: as before. An
+     * orders_only shop never gets here with a reason (the controller ignores it).
+     *
      * @param list<string|int> $unitIds
      */
-    public function cancel(Caller $caller, string $orderRef, array $unitIds, bool $restockable, string $idemKey): OpResult
+    public function cancel(Caller $caller, string $orderRef, array $unitIds, bool $restockable, string $idemKey, ?string $reason = null): OpResult
     {
-        return $this->unitOperation($caller, 'cancel', $orderRef, $unitIds, ['restockable' => $restockable], $idemKey,
-            function (string $orderRef, array $units, array $wanted, string $idemKey) use ($caller, $restockable): array {
+        if ($reason !== null && !in_array($reason, \CW\Profit\SnapshotBody::REASONS, true)) {
+            throw new \InvalidArgumentException("unknown cancel reason {$reason}");
+        }
+        return $this->unitOperation($caller, 'cancel', $orderRef, $unitIds, ['restockable' => $restockable] + ($reason === null ? [] : ['reason' => $reason]), $idemKey,
+            function (string $orderRef, array $units, array $wanted, string $idemKey, array $ctx) use ($caller, $restockable, $reason): array {
                 $verify = $this->stock->warehouseId('VERIFY');
                 $writeOff = !$restockable && $this->notRestockableMode() === 'write_off';
+                // SW14: judged only for not_on_shelf on a website under the rule (read in the transaction, once per call)
+                $judge = $reason === 'not_on_shelf' && !$restockable && ($ctx['channel']['kind'] ?? null) !== ChannelKind::ORDERS_ONLY
+                    && $this->cancelReasonRule() === 'on';
                 $pairs = [];
                 $costOf = [];
                 foreach ($units as $u) {
@@ -871,6 +908,15 @@ final class Reservations
                     $costs = $hints->average($skuIds);
                 }
                 $this->stock->lock($pairs);
+                // SW14: the figures each paid unit's balance had BEFORE this cancel (read under its lock, before any movement of this call)
+                $before = [];
+                if ($judge) {
+                    foreach ($units as $u) {
+                        if ($u['sku_id'] !== null && $u['state'] === 'allocated') {
+                            $before[Stock::key($u['warehouse_id'], $u['sku_id'])] ??= $this->stock->row($u['warehouse_id'], $u['sku_id']);
+                        }
+                    }
+                }
                 if ($skuIds !== []) {
                     $this->stock->lockValueClocks($skuIds);
                     $held = $this->valueVersions($skuIds);
@@ -900,8 +946,21 @@ final class Reservations
                     $result = 'cancelled';
                     $outcome = null;
                     if ($u['sku_id'] !== null) {
-                        $m = $this->move('cancel', $caller, $orderRef, $id, $idemKey);
+                        // SW14: a paid unit not on the shelf whose stock is on its way, or of which none is on the shelf, by CW's figures before this cancel
+                        $b = $judge && $u['state'] === 'allocated' ? ($before[Stock::key($u['warehouse_id'], $u['sku_id'])] ?? null) : null;
+                        $onItsWay = $b !== null && ($b['incoming'] > 0 || $b['on_hand'] <= 0);
+                        $note = $reason === null ? null : ($b === null ? 'reason_' . $reason : ($onItsWay ? self::NOTE_ON_ITS_WAY : self::NOTE_TO_COUNT));
+                        $m = $this->move('cancel', $caller, $orderRef, $id, $idemKey, $note);
                         $this->stock->apply($u['warehouse_id'], $u['sku_id'], $u['state'], -$u['u'], $m);
+                        if ($b !== null) {
+                            if ($onItsWay) {
+                                // only freed, exactly what a restockable cancel moves (allocated -u): no write-off, no VERIFY move, no mark (SW14)
+                                $out[] = ['unit_id' => $id, 'result' => 'cancelled', 'outcome' => self::OUTCOME_ON_ITS_WAY];
+                                continue;
+                            }
+                            // it should be on the shelf: one Count today mark (SW15), then the rule as before
+                            $this->markNotOnShelf($u['warehouse_id'], $u['sku_id'], $u['channel_id'], $orderRef, $id, $b);
+                        }
                         if ($writeOff && $u['state'] === 'allocated') {
                             // The owner's rule (CW-1180, NR2): the store said it cannot go back on sale, so it leaves stock now, at its cost.
                             $cost = $costs[$u['sku_id']] ?? null;
@@ -2096,6 +2155,50 @@ final class Reservations
         $raw = $this->db->value('SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ?', [self::NOT_RESTOCKABLE_SETTING]);
         $v = is_string($raw) ? json_decode($raw, false, 2) : null;
         return is_string($v) && in_array($v, self::NOT_RESTOCKABLE_MODES, true) ? $v : self::NOT_RESTOCKABLE_FALLBACK;
+    }
+
+    /**
+     * stock.cancel_reason_rule as it is now (the swap release, SW13): `on` or `off`, read on every call without a lock, as notRestockableMode().
+     * Missing (a release running a moment before 0093) or anything else: `off`, the way before.
+     */
+    public function cancelReasonRule(): string
+    {
+        $raw = $this->db->value('SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ?', [self::REASON_RULE_SETTING]);
+        $v = is_string($raw) ? json_decode($raw, false, 2) : null;
+        return is_string($v) && in_array($v, self::REASON_RULE_MODES, true) ? $v : self::REASON_RULE_FALLBACK;
+    }
+
+    /** The dedupe key of the ONE open Count today mark of a warehouse and item (SW15); a closed mark's key gets "#<its id>" (retired). */
+    public static function notOnShelfKey(int $warehouseId, int $skuId): string
+    {
+        return 'not_on_shelf:' . $warehouseId . ':' . $skuId;
+    }
+
+    /**
+     * SW15: one Count today mark of the warehouse and item, opened or added to (times reported, the last report: when, store, order, unit, and
+     * what CW held then), under the balance lock the cancel holds (serialised per warehouse and item). Never moves stock, never changes the
+     * item's rule or mode. Nothing personal: the order ref and the unit id are the shop's numbers.
+     *
+     * @param array{on_hand: int, incoming: int} $held the balance before this cancel
+     */
+    private function markNotOnShelf(int $warehouseId, int $skuId, int $channelId, string $orderRef, string $unitId, array $held): void
+    {
+        $key = self::notOnShelfKey($warehouseId, $skuId);
+        $report = ['at' => Clock::db($this->now()), 'channel_id' => $channelId, 'order_ref' => $orderRef, 'unit_id' => $unitId,
+            'on_hand' => (int) $held['on_hand'], 'incoming' => (int) $held['incoming']];
+        $open = $this->db->one("SELECT id, CAST(detail AS CHAR) AS detail FROM count_review WHERE dedupe_key = ? AND status = 'open' FOR UPDATE", [$key]);
+        if ($open === null) {
+            $this->stock->openCountReview($warehouseId, $skuId, self::REVIEW_NOT_ON_SHELF, null, "{$channelId}:{$orderRef}:{$unitId}",
+                ['times' => 1, 'first' => $report, 'last' => $report], $key);
+            return;
+        }
+        $d = json_decode((string) $open['detail'], true);
+        $d = is_array($d) ? $d : [];
+        $d['times'] = (int) ($d['times'] ?? 1) + 1;
+        $d['first'] ??= $report;
+        $d['last'] = $report;
+        $this->db->exec('UPDATE count_review SET detail = ?, ref = ? WHERE id = ?',
+            [Idempotency::json($d), substr("{$channelId}:{$orderRef}:{$unitId}", 0, 191), (int) $open['id']]);
     }
 
     /** @return array{id: int, status: string, attempt: int, lines_hash: ?string, origin: string, is_tombstone: bool, expires_at: ?string}|null */

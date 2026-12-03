@@ -104,6 +104,10 @@ final class SnapshotBody
     public const COUPON_CODE = '/^[A-Z0-9_-]{1,64}$/D';
     /** CW-1204: the most points one entry may hold (INT; the shops' biggest is a few thousand). */
     public const MAX_POINTS = 2_147_483_647;
+    /** The swap release (SW1): the most cancelled lines one replacement line may name in `replaces`. */
+    public const MAX_REPLACES = 10;
+    /** The swap release (SW1): the words of a swap's and a cancel's `reason`; any other string is kept as `other`. */
+    public const REASONS = ['not_on_shelf', 'damaged', 'other'];
     /** A paid or label time may be at most this far after CW's clock (the shops' clocks drift a little). */
     public const MAX_AHEAD_SEC = Clock::MAX_AHEAD_SEC;
 
@@ -182,7 +186,7 @@ final class SnapshotBody
                 throw self::bad("{$f}.discount_inc", "{$f}.discount_inc may be below 0 by at most the line's price + " . self::MAX_NEGATIVE_PRICE . ' pence and at most '
                     . self::MAX_NEGATIVE_DISCOUNT . ' pence');
             }
-            $outLines[] = [
+            $line = [
                 'line_id' => $id,
                 'variant_id' => self::ref($l['variant_id'] ?? null, "{$f}.variant_id", self::VARIANT_ID, self::VARIANT_WORDS),
                 'qty' => $qty,
@@ -192,6 +196,14 @@ final class SnapshotBody
                 'refund_inc' => self::pence($l['refund_inc'] ?? 0, "{$f}.refund_inc"),
                 'free' => self::flag($l['free'] ?? false, "{$f}.free"),
             ];
+            // The swap release (docs/decisions.md SW1): `replaces` + `reason` only when `replaces` was sent (absent: the line, the body and its hash
+            // exactly as CW stored them before); `reason` is checked whenever it is sent, kept only beside `replaces`.
+            $reason = array_key_exists('reason', $l) ? self::reason($l['reason'], "{$f}.reason") : null;
+            if (array_key_exists('replaces', $l)) {
+                $line['replaces'] = self::replaces($l['replaces'], "{$f}.replaces", $id);
+                $line['reason'] = $reason;
+            }
+            $outLines[] = $line;
         }
         $d = $raw['delivery'] ?? null;
         if ($d !== null && (!is_array($d) || (array_is_list($d) && $d !== []))) {
@@ -339,6 +351,51 @@ final class SnapshotBody
         return $out;
     }
 
+    /**
+     * The swap release (docs/decisions.md SW1): a line's `replaces`, the cancelled line(s) of the original this line was sent in place of: a list
+     * of 1 to MAX_REPLACES line ids in the LINE_ID shape, none twice (without case, as the key compares) and never the line's own id. A bad shape is
+     * 400 bad_snapshot naming the entry (lines[3].replaces[1]); a line id that names no cancelled line of the original is never refused here (the
+     * link is kept and listed: SaleSwaps).
+     *
+     * @return list<string>
+     */
+    private static function replaces(mixed $list, string $field, string $ownId): array
+    {
+        if (!is_array($list) || !array_is_list($list)) {
+            throw self::bad($field, "{$field} must be a list of line ids");
+        }
+        if ($list === [] || count($list) > self::MAX_REPLACES) {
+            throw self::bad($field, "{$field} must name 1 to " . self::MAX_REPLACES . ' lines');
+        }
+        $out = [];
+        $seen = [];
+        foreach ($list as $i => $v) {
+            $id = self::ref($v, "{$field}[{$i}]", self::LINE_ID, self::LINE_WORDS);
+            if (strcasecmp($id, $ownId) === 0) {
+                throw self::bad("{$field}[{$i}]", "{$field}[{$i}] is the line itself");
+            }
+            if (isset($seen[strtolower($id)])) {
+                throw self::bad("{$field}[{$i}]", "{$field}[{$i}]: line {$id} appears twice");
+            }
+            $seen[strtolower($id)] = true;
+            $out[] = $id;
+        }
+        return $out;
+    }
+
+    /**
+     * The swap release (SW1): why a line was swapped or a unit cancelled, one word of REASONS; any other STRING is kept as `other` (no free text
+     * is ever kept); anything that is not a string (null included) is 400 naming the field. Also the cancel's `reason` (POST
+     * /v1/reservations/{ref}/cancel; ReservationsController).
+     */
+    public static function reason(mixed $v, string $field, string $code = 'bad_snapshot'): string
+    {
+        if (!is_string($v)) {
+            throw new CwException($code, "{$field} must be one word: " . implode(', ', self::REASONS), 400, ['field' => $field]);
+        }
+        return in_array($v, self::REASONS, true) ? $v : 'other';
+    }
+
     /** sha256 of the normalised content without its version (and without any `ref` of a bulk line). */
     public static function hash(array $body): string
     {
@@ -426,6 +483,14 @@ final class SnapshotBody
         }
         if (property_exists($o, 'delivery') && $o->delivery !== null && !$o->delivery instanceof \stdClass) {
             throw self::bad('delivery', 'delivery must be an object or null');
+        }
+        // The swap release (SW1): a line's `replaces` is a JSON list ({"0": "8812345"} would decode as one)
+        if (property_exists($o, 'lines') && is_array($o->lines)) {
+            foreach ($o->lines as $i => $l) {
+                if ($l instanceof \stdClass && property_exists($l, 'replaces') && !is_array($l->replaces)) {
+                    throw self::bad("lines[{$i}].replaces", "lines[{$i}].replaces must be a list of line ids");
+                }
+            }
         }
     }
 

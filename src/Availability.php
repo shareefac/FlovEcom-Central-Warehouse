@@ -71,6 +71,43 @@ final class Availability
     }
 
     /**
+     * The swap release (POST /v1/stock/peek; docs/decisions.md SW21-SW23): per variant of $channelId, what CW holds on the shelf (on_hand,
+     * signed) and on its way (incoming, 0 or more), each in LISTING units (floor(central units / units_per_item), as `available`), summed over
+     * the channel's sellable warehouse(s) as `available` is; both null for a variant that is not linked (no listing of THIS channel: another
+     * store's variant is none of its; a listing not mapped or quarantined). ONE statement (uq_channel_listing_variant, then each linked item's
+     * balances by their primary key), no lock, nothing written. In the order asked.
+     *
+     * @param list<string> $variantIds at most 200 (the controller's limit)
+     * @return list<array{variant_id: string, shelf: ?int, on_way: ?int}>
+     */
+    public function peek(int $channelId, array $variantIds): array
+    {
+        $variantIds = array_values(array_unique(array_map('strval', $variantIds)));
+        if ($variantIds === []) {
+            return [];
+        }
+        $found = [];
+        foreach ($this->db->all(
+            "SELECT cl.external_variant_id AS v, cl.units_per_item AS u, IF(cl.status IN ('mapped', 'quarantined') AND cl.sku_id IS NOT NULL, 1, 0) AS linked, "
+            . 'COALESCE(SUM(b.on_hand), 0) AS shelf, COALESCE(SUM(b.incoming), 0) AS on_way FROM channel_listing cl '
+            . 'LEFT JOIN channel_warehouse cw ON cw.channel_id = cl.channel_id AND cw.is_sellable = 1 '
+            . "LEFT JOIN stock_balance b ON b.warehouse_id = cw.warehouse_id AND b.sku_id = cl.sku_id AND cl.status IN ('mapped', 'quarantined') "
+            . 'WHERE cl.channel_id = ? AND cl.external_variant_id IN (' . self::marks($variantIds) . ') GROUP BY cl.id, cl.external_variant_id, cl.units_per_item, cl.status, cl.sku_id',
+            [$channelId, ...$variantIds],
+        ) as $r) {
+            $u = max(1, (int) $r['u']);
+            $found[strtolower((string) $r['v'])] = (int) $r['linked'] === 1
+                ? ['shelf' => Reservations::listingUnits((int) $r['shelf'], $u), 'on_way' => Reservations::listingUnits(max(0, (int) $r['on_way']), $u)]
+                : ['shelf' => null, 'on_way' => null];
+        }
+        $out = [];
+        foreach ($variantIds as $v) {
+            $out[] = ['variant_id' => $v] + ($found[strtolower($v)] ?? ['shelf' => null, 'on_way' => null]);
+        }
+        return $out;
+    }
+
+    /**
      * One page of every listing of the channel, by listing id (the 15-minute snapshot).
      *
      * @return array{listings: list<array<string, mixed>>, next_after_listing: ?int, seq: int}

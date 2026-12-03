@@ -18,6 +18,7 @@ use CW\Api\Controller\OrderDiscountsController;
 use CW\Api\Controller\RelayController;
 use CW\Api\Controller\ReservationsController;
 use CW\Api\Controller\SnapshotController;
+use CW\Api\Controller\StockPeekController;
 use CW\Api\Controller\StoreChoicesController;
 use CW\Config;
 use CW\ConfigException;
@@ -66,6 +67,10 @@ final class Kernel
         'POST /v1/reservations/{ref}/cancel',
         self::UNITS_ROUTE,
     ];
+    /**
+     * The swap release (docs/decisions.md SW22): POST routes that only READ (no lock, no write, no idempotency row): no Idempotency-Key needed.
+     */
+    public const READ_POSTS = ['POST /v1/stock/peek'];
     /** HY6: the read route of an orders_only channel's units (its connector's repair and the go-live kit); a website is refused it. */
     public const UNITS_ROUTE = 'GET /v1/reservations/{ref}/units';
 
@@ -141,7 +146,7 @@ final class Kernel
             throw new CwException('channel_off', 'this site is switched off in CW; stock calls start in shadow mode', 409);
         }
         $ctx = new Context($req, $channel, $db, $params);
-        if ($req->method === 'POST') {
+        if ($req->method === 'POST' && !in_array($sig, self::READ_POSTS, true)) {
             $ctx->idemKey();
         }
         return ($route->handler)($ctx);
@@ -173,6 +178,8 @@ final class Kernel
         $r->add('POST', '/v1/relay/modes', $relay->modes(...), true);
         $r->add('GET', '/v1/changes', (new ChangesController())->index(...));
         $r->add('GET', '/v1/availability', (new AvailabilityController())->index(...));
+        // the swap release (SW21): what CW holds on the shelf and on its way, for a packing screen (a read: any mode, no Idempotency-Key)
+        $r->add('POST', '/v1/stock/peek', (new StockPeekController())->peek(...));
         $r->add('GET', '/v1/snapshot', (new SnapshotController())->index(...));
         $r->add('PUT', '/v1/listings', (new ListingsController())->put(...));
         // A store's choice at Add product (docs/decisions.md SC1, SC2): kept for bin/apply_store_choices.php; allowed while the store is off, like
