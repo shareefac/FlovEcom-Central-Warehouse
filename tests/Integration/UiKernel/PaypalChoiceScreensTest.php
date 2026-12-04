@@ -138,13 +138,28 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertSame(200, $look->status, $look->describe());
         self::assertNotNull(self::rowText($look, 'pp-look', self::N1));
         self::assertStringNotContainsString('action="' . self::PATH . '/', $look->body, 'no form for Finance');
-        self::assertStringContainsString('A person with the Expenses job can close this one.', (string) self::rowText($look, 'pp-look', self::N1), 'round 1, R14');
-        self::assertStringContainsString(Words::PROFIT['pp_team'], (string) self::rowText($look, 'pp-look', '7B0000000000000F1'));
         $token = $this->token($fin);
         self::assertSame(403, $fin->post(self::PATH . '/' . self::id(self::N1) . '/close', ['csrf' => $token, 'choice' => 'not_business', 'seen' => '2'])->status);
         self::assertSame(403, $fin->post(self::PATH . '/' . self::id(self::N1) . '/reopen', ['csrf' => $token, 'seen' => '2'])->status);
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
-        // the Expenses job alone (no Profit) is not let into the page, and cannot act on it either (round 1, R4): 403, no list, nothing written
+        // the Expenses job alone (no Profit) is not let into the page
+        $exp = $this->signIn($this->uiUser('expenses'));
+        self::assertSame(403, $exp->get(self::PATH)->status);
+    }
+
+    /** Round 1, R14 (tester F8): a closable row shown to a person without the buttons says who can close it. */
+    public function testAClosableRowSaysWhoCanCloseIt(): void
+    {
+        $fin = $this->signIn($this->uiUser('finance'));
+        $look = $fin->get(self::PATH);
+        self::assertSame(200, $look->status, $look->describe());
+        self::assertStringContainsString('A person with the Expenses job can close this one.', (string) self::rowText($look, 'pp-look', self::N1));
+        self::assertStringContainsString(Words::PROFIT['pp_team'], (string) self::rowText($look, 'pp-look', '7B0000000000000F1'), 'a row nobody closes here');
+    }
+
+    /** Round 1, R4 (Codex 4, tester F2): the Expenses job alone (no Profit) cannot act on the page it cannot see: 403, no list, nothing written. */
+    public function testTheExpensesJobAloneCannotActOnThePage(): void
+    {
         $exp = $this->signIn($this->uiUser('expenses'));
         self::assertSame(403, $exp->get(self::PATH)->status);
         $token = $this->token($exp);
