@@ -2450,9 +2450,8 @@ final class PaypalFees
             $first = function (Db $db) use ($staff, $rowId, $seenVersion, $choice, $note, &$made): void {
                 self::mayChoose($db, $staff);
                 $row = self::choiceRow($db, $rowId, $seenVersion);
-                // a person's click never decides NEW PayPal facts (round 1, R1) and never moves money (the final review, row 1): the job decides first
+                // a person's click never decides NEW PayPal facts (round 1, R1): the job decides a row PayPal changed first
                 self::notDue($row);
-                self::noMoney($row);
                 // a row a release before this one left as a look with its choice live (round 1, R6): decided again below, never a second choice
                 if ($db->value('SELECT id FROM paypal_txn_choice WHERE live_row = ? FOR UPDATE', [$rowId]) !== null) {
                     throw new CwException(self::CHOICE_LIVE, 'this PayPal row already has a live choice', 409);
@@ -2462,6 +2461,8 @@ final class PaypalFees
                 if (!self::closable($row) || $floor === null || (string) $row['day'] < $floor) {
                     throw new CwException('paypal_not_closable', 'this PayPal row is not one a person closes: the CW team looks at it', 409);
                 }
+                // and never moves money (the final review, row 1): nothing counted before (a closable row has none), nothing after ($last)
+                self::noMoney($row);
                 $made = $db->insert("INSERT INTO paypal_txn_choice (txn_row, account, choice, note, look_reason_at, money_sig, state, made_by, made_actor, made_at) VALUES "
                     . "(?, ?, ?, ?, ?, ?, 'live', ?, ?, ?)", [$rowId, (string) $row['account'], $choice, $note, (string) $row['look_reason'], self::moneySig($row),
                         $staff->staffUserId, $staff->actor, Clock::db(($this->clock)())]);
