@@ -113,6 +113,8 @@ final class PaypalChoiceTest extends StockTestCase
             'P1' => $p1,
             'P1b' => ['transaction_amount' => ['currency_code' => 'GBP', 'value' => '-20.00']] + $p1,
             'O1' => PaypalTx::row('7A0000000000000O1', 'T0107', '2026-10-31T10:00:00Z', '-2.00', null),
+            // money to the bank: ignored, not counted (round 1, R8: a choice forged on it is no close a person could make)
+            'I1' => PaypalTx::row('7A0000000000000I1', 'T0403', '2026-11-12T10:00:00Z', '-900.00', null),
         ];
     }
 
@@ -500,6 +502,14 @@ final class PaypalChoiceTest extends StockTestCase
         self::assertNotSame([], $pp7(), 'its money is not what it was closed on');
         self::$db->exec('UPDATE paypal_txn SET amount_pence = amount_pence + 1 WHERE id = ?', [(int) $n1['id']]);
         self::assertSame([], $pp7());
+        // round 1 (R8): a live choice forged on a row a person could never close (money to the bank: ignored, not counted, its own money signature)
+        $i1 = self::row('7A0000000000000I1');
+        self::assertSame(['ignore', 'not_counted'], [$i1['kind'], $i1['count_state']]);
+        $forged = self::$db->insert("INSERT INTO paypal_txn_choice (txn_row, account, choice, look_reason_at, money_sig, state, made_by, made_actor, made_at) VALUES "
+            . "(?, 'vapeandgo', 'not_business', 'unknown_code', ?, 'live', ?, ?, UTC_TIMESTAMP(6))", [(int) $i1['id'], PaypalFees::moneySig($i1), $who->staffUserId, $who->actor]);
+        self::assertNotSame([], $pp7(), 'a choice its row\'s facts do not allow');
+        self::$db->exec('DELETE FROM paypal_txn_choice WHERE id = ?', [$forged]);
+        self::assertSame([], $pp7());
         // two live choices of one row, forced past the unique key
         $key = (string) self::$db->value("SELECT index_name AS k FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'paypal_txn_choice' "
             . "AND column_name = 'live_row'");
@@ -531,6 +541,176 @@ final class PaypalChoiceTest extends StockTestCase
             self::assertNotSame($sig, PaypalFees::moneySig([$k => $v] + $n1), "{$k}: a money fact");
         }
         self::assertSame($sig, PaypalFees::moneySig(['amount_pence' => '-35395', 'fee_pence' => '0'] + $n1), 'numbers as the database gives them');
+    }
+
+    /** Round 1, R1 (Codex 1): a person's click never decides NEW PayPal facts: open again refuses a due row, as close does. */
+    public function testOpenAgainNeverDecidesNewPaypalFacts(): void
+    {
+        $http = $this->world();
+        $who = $this->person();
+        $n1 = self::row(self::N1);
+        $c = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', null);
+        $profit = $this->profit();
+        // a run stores PayPal's corrected payment (money received now, with a £7 fee) and stops before deciding it (its time ran out)
+        $month = self::month();
+        $month['N1'] = ['transaction_updated_date' => '2026-11-22T10:00:00Z'] + PaypalTx::row(self::N1, 'T0006', '2026-11-20T22:09:11Z', '350.00', '-7.00', '1312009');
+        $http->set(array_values($month));
+        $stopping = new PaypalFees(self::$db, static fn (): \DateTimeImmutable => new \DateTimeImmutable(self::PP_NOW, new \DateTimeZone('UTC')), null, PaypalFees::CHUNK,
+            -30.0, 0.0);
+        try {
+            $stopping->run(self::system(), self::api($http), '2026-11-18', '2026-11-24', 'nightly', microtime(true) - 1);
+            self::fail('the run stops before its decisions');
+        } catch (CwException $e) {
+            self::assertSame('paypal_deadline', $e->errorCode);
+        }
+        $n1 = self::row(self::N1);
+        self::assertSame([1, 35000, -700, 'not_counted'], [(int) $n1['due'], (int) $n1['amount_pence'], (int) $n1['fee_pence'], $n1['count_state']], 'stored, not decided');
+        self::refused(static fn () => self::fees()->reopenLook($who, (int) $n1['id'], (int) $n1['version']), 'paypal_row_due', 409, 'open again on a row of new facts');
+        self::assertSame($profit, $this->profit(), 'no money moved');
+        // the job decides it: the choice void (no longer a look), the sale's fee counts
+        self::fees()->decideAll(self::system(), 'vapeandgo', null);
+        self::assertSame(['counts', 700], [self::row(self::N1)['count_state'], (int) self::row(self::N1)['alloc_pence']]);
+        self::assertSame(['void', 'not_needed', null], array_values((array) self::$db->one('SELECT state, void_reason, void_by FROM paypal_txn_choice WHERE id = ?',
+            [$c['choice']])));
+        self::assertSame([], PaypalInvariants::check(self::$db));
+    }
+
+    /**
+     * Round 1, R2 (Codex 2): PayPal giving a closed payment again with other facts at the same update time (two reads disagree: pp_conflict) flags
+     * it again, also for an unknown code (whose look reason comes before pp_conflict: the reason and the money CW keeps did not change).
+     */
+    public function testAConflictingSecondReadOfAClosedPaymentFlagsItAgain(): void
+    {
+        $http = $this->world();
+        $who = $this->person();
+        $u1 = self::row('7A0000000000000U1');
+        $cu = self::fees()->closeLook($who, (int) $u1['id'], (int) $u1['version'], 'not_business', null);
+        $n1 = self::row(self::N1);
+        $cn = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'business_cost', null);
+        $month = self::month();
+        $month['U1'] = PaypalTx::row('7A0000000000000U1', 'T0107', '2026-11-19T10:00:00Z', '-1.00', '-0.10');
+        $month['N1'] = PaypalTx::row(self::N1, 'T0006', '2026-11-20T22:09:11Z', '-353.95', '-0.10');
+        $http->set(array_values($month));
+        self::fees()->run(self::system(), self::api($http), '2026-11-18', '2026-11-24', 'nightly');
+        $u1 = self::row('7A0000000000000U1');
+        self::assertSame([1, 0], [(int) $u1['pp_conflict'], (int) $u1['fee_pence']], 'the facts CW had kept, the row in doubt');
+        self::assertSame(['look', 'unknown_code'], [$u1['count_state'], $u1['look_reason']]);
+        self::assertFalse(PaypalFees::closable($u1), 'a row in doubt is no row a person closes');
+        self::assertSame(['void', 'changed'], array_values((array) self::$db->one('SELECT state, void_reason FROM paypal_txn_choice WHERE id = ?', [$cu['choice']])),
+            'an unknown code: flagged again');
+        self::assertSame(['look', 'pp_conflict', 'void', 'changed'], [self::row(self::N1)['count_state'], self::row(self::N1)['look_reason'],
+            self::$db->value('SELECT state FROM paypal_txn_choice WHERE id = ?', [$cn['choice']]), self::$db->value('SELECT void_reason FROM paypal_txn_choice WHERE id = ?',
+                [$cn['choice']])], 'a sale\'s code: flagged again');
+        self::assertSame([], PaypalInvariants::check(self::$db));
+    }
+
+    /**
+     * Round 1, R6 (Codex 6, tester F3): a code rollback and forward again. The release before decides a closed row as a look again (its version
+     * moved, the choice, in a table it never reads, still live). The next nightly heals it (rematch() marks such a row due, the decision applies
+     * the choice again); a press of Close before that never hits the unique key: the row is decided again now and the page is told to look again.
+     */
+    public function testARowAReleaseBeforeLeftAsALookWithItsChoiceHealsItself(): void
+    {
+        $http = $this->world();
+        $who = $this->person();
+        $n1 = self::row(self::N1);
+        $c = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', 'kept');
+        $back = static function () use ($n1): void {
+            self::$db->exec("UPDATE paypal_txn SET count_state = 'look', look_reason = 'sign', version = version + 1 WHERE id = ?", [(int) $n1['id']]);
+        };
+        $pp7 = static fn (): array => array_values(array_filter(PaypalInvariants::check(self::$db), static fn (string $l): bool => str_starts_with($l, 'PP7')));
+        $back();
+        self::assertNotSame([], $pp7(), 'the release before left it a look with a live choice');
+        self::fees()->run(self::system(), self::api($http), '2026-11-18', '2026-11-24', 'nightly');
+        self::assertSame(['not_counted', 0, 'live'], [self::row(self::N1)['count_state'], (int) self::row(self::N1)['due'],
+            self::$db->value('SELECT state FROM paypal_txn_choice WHERE id = ?', [$c['choice']])], 'the next nightly heals it');
+        self::assertSame([], $pp7());
+        // again, and a press of Close on it before the nightly: no database error; decided again now, the page told to look again
+        $back();
+        $row = self::row(self::N1);
+        try {
+            self::fees()->closeLook($who, (int) $row['id'], (int) $row['version'], 'business_cost', 'second press');
+            self::fail('told to look again');
+        } catch (CwException $e) {
+            self::assertSame(['changed_meanwhile', 409], [$e->errorCode, $e->httpStatus]);
+        }
+        self::assertSame(['not_counted', 1, 'not_business'], [self::row(self::N1)['count_state'], (int) self::$db->value("SELECT COUNT(*) FROM paypal_txn_choice WHERE state = 'live'"),
+            self::$db->value("SELECT choice FROM paypal_txn_choice WHERE state = 'live'")], 'closed, its one choice the first one');
+        self::assertSame([], $pp7());
+    }
+
+    /**
+     * Round 1, R10 (tester F1): only a row the page lists may be closed (a hand-made POST): never one of an account whose PayPal fees are switched
+     * off, never one from before the alert's first day (the page's "older" line). A close made stays valid when that day moves later.
+     */
+    public function testOnlyARowThePageListsCanBeClosed(): void
+    {
+        $this->world();
+        $who = $this->person();
+        $o1 = self::row('7A0000000000000O1');
+        self::assertTrue(PaypalFees::closable($o1), 'closable by its facts');
+        self::refused(static fn () => self::fees()->closeLook($who, (int) $o1['id'], (int) $o1['version'], 'not_business', null), 'paypal_not_closable', 409,
+            'a row from before the first fee day');
+        $n1 = self::row(self::N1);
+        $this->setting('profit.paypal_from_vapeandgo', '""');
+        self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', null), 'paypal_not_closable', 409,
+            'an account whose PayPal fees are switched off');
+        $this->setting('profit.paypal_from_vapeandgo', '"2026-11-01"');
+        $c = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', null);
+        $this->setting('profit.paypal_from_vapeandgo', '"2026-11-21"');
+        self::$db->exec('UPDATE paypal_txn SET due = 1, due_since = UTC_TIMESTAMP(6) WHERE id = ?', [(int) $n1['id']]);
+        self::fees()->decideAll(self::system(), 'vapeandgo', null);
+        self::assertSame(['not_counted', 'live'], [self::row(self::N1)['count_state'], self::$db->value('SELECT state FROM paypal_txn_choice WHERE id = ?', [$c['choice']])],
+            'the first day moved after the close: the close stands');
+    }
+
+    /** Round 1, R11 (tester F4): an account that names no shop CW holds is refused in words, never a PHP error (the job's own decisions too). */
+    public function testAnAccountThatNamesNoShopIsRefusedInWords(): void
+    {
+        $this->world();
+        $who = $this->person();
+        $n1 = self::row(self::N1);
+        self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', null);
+        $n1 = self::row(self::N1);
+        $u1 = self::row('7A0000000000000U1');
+        $this->setting('profit.paypal_shops_vapeandgo', '"hayati"');
+        $this->setting('profit.paypal_main_vapeandgo', '"hayati"');
+        self::assertSame([], PaypalFees::accountShops(self::$db, 'vapeandgo'));
+        self::refused(static fn () => self::fees()->closeLook($who, (int) $u1['id'], (int) $u1['version'], 'not_business', null), 'paypal_no_shops', 409, 'close');
+        self::refused(static fn () => self::fees()->reopenLook($who, (int) $n1['id'], (int) $n1['version']), 'paypal_no_shops', 409, 'open again');
+        self::$db->exec('UPDATE paypal_txn SET due = 1, due_since = UTC_TIMESTAMP(6) WHERE id = ?', [(int) $u1['id']]);
+        try {
+            self::fees()->decideRows(self::system(), [(int) $u1['id']]);
+            self::fail('refused');
+        } catch (CwException $e) {
+            self::assertSame('paypal_no_shops', $e->errorCode);
+        }
+        self::$db->exec('UPDATE paypal_txn SET due = 0, due_since = NULL WHERE id = ?', [(int) $u1['id']]);
+    }
+
+    /** Round 1, R13 (tester F7): the note is trimmed of every kind of space; a format or direction character is refused like a control character. */
+    public function testTheNoteIsTrimmedOfEverySpaceAndRefusesFormatCharacters(): void
+    {
+        self::assertNull(PaypalFees::choiceNote("\u{00A0}\u{00A0}"), 'only no-break spaces: no note');
+        self::assertSame('office chairs', PaypalFees::choiceNote("\u{2003} office chairs\u{00A0}\u{3000}"));
+        foreach (["\u{202E}abc" => 'a right-to-left override', "ab\u{200B}c" => 'a zero-width space', "ab\u{00AD}c" => 'a soft hyphen', "\u{2066}x\u{2069}" => 'an isolate'] as $note => $what) {
+            try {
+                PaypalFees::choiceNote($note);
+                self::fail("{$what}: refused");
+            } catch (CwException $e) {
+                self::assertSame(['paypal_bad_note', 422], [$e->errorCode, $e->httpStatus], $what);
+            }
+        }
+    }
+
+    /** Round 1, R15: the daily message says where the payments out with no fee can be closed; the words of the reasons are plain. */
+    public function testTheWordsSayWhereToCloseAPayment(): void
+    {
+        $line = \CW\Ui\Words::say('ALERT', 'paypal_needs_look', 'Vape and Go', '7', 'x', '2026-11-20');
+        self::assertStringContainsString('7 PayPal rows that need a look', $line);
+        self::assertStringContainsString('Open Profit › PayPal to look at: payments out with no fee can be closed there.', $line);
+        self::assertSame('money went the opposite way to what this type of payment should do', \CW\Ui\Words::PAYPAL_LOOK['sign']);
+        self::assertStringContainsString('CW cannot match that refund to PayPal (its fee is counted)', \CW\Ui\Words::PAYPAL_LOOK['refund_not_on_paypal']);
     }
 
     public function testStatusSaysClosedByAPerson(): void

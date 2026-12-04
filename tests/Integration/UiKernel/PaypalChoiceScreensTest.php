@@ -13,6 +13,7 @@ use CW\Tests\Support\FakePaypalHttp;
 use CW\Tests\Support\KernelUiTestCase;
 use CW\Tests\Support\PaypalTx;
 use CW\Tests\Support\UiResponse;
+use CW\Ui\FormOnce;
 use CW\Ui\Words;
 
 /**
@@ -106,7 +107,12 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         foreach (['PayPal Checkout APIs', Words::say('PROFIT', 'pp_money_out', '£353.95'), Words::PROFIT['pp_no_fee'], Words::PAYPAL_LOOK['sign'], '20 Nov 2026, 22:09'] as $want) {
             self::assertStringContainsString($want, $n1);
         }
-        self::assertStringContainsString(Words::say('PROFIT', 'pp_type_unknown', 'T0107'), (string) self::rowText($page, 'pp-look', '7B0000000000000U1'));
+        self::assertStringContainsString('A type CW does not know (PayPal code T0107)', (string) self::rowText($page, 'pp-look', '7B0000000000000U1'), 'round 1, R15');
+        // round 1, R15: the page says what it is (its intro is drawn), its column says why a row is here
+        self::assertStringContainsString('PayPal payments CW could not place by itself.', $page->text());
+        self::assertStringContainsString('A payment that went out with no fee can be closed here as a business cost or not business. The CW team looks at the others.',
+            $page->text());
+        self::assertSame(1, substr_count($page->body, '>Why it is here<'), 'the column of the rows to look at');
         // the newest first
         self::assertSame(['7B0000000000000N1', '7B0000000000000U1', '7B0000000000000M1', '7B0000000000000F1'], array_values(array_filter(array_map(
             static fn (array $row): ?string => preg_match('/7B0+[A-Z][0-9]/', implode(' ', $row), $m) === 1 ? $m[0] : null, self::rows($page, 'pp-look')))));
@@ -121,7 +127,7 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
                 self::assertStringContainsString(Words::PROFIT['pp_team'], (string) self::rowText($page, 'pp-look', $txn), "{$txn}: the CW team looks at it");
             }
         }
-        self::assertStringContainsString(Words::say('PROFIT', 'pp_older', '1'), $page->text(), 'the row of 31 Oct: one line');
+        self::assertStringContainsString('1 older payment, from before CW read PayPal fees, is not listed.', $page->text(), 'the row of 31 Oct: one line (R15)');
         self::assertNull(self::rowText($page, 'pp-look', '7B0000000000000O1'), 'not listed');
         self::assertNull(self::rowText($page, 'pp-look', '7B0000000000000A1'), 'a row that counts is no look');
         self::assertStringContainsString(Words::PROFIT['pp_closed_none'], $page->text());
@@ -132,13 +138,25 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertSame(200, $look->status, $look->describe());
         self::assertNotNull(self::rowText($look, 'pp-look', self::N1));
         self::assertStringNotContainsString('action="' . self::PATH . '/', $look->body, 'no form for Finance');
+        self::assertStringContainsString('A person with the Expenses job can close this one.', (string) self::rowText($look, 'pp-look', self::N1), 'round 1, R14');
+        self::assertStringContainsString(Words::PROFIT['pp_team'], (string) self::rowText($look, 'pp-look', '7B0000000000000F1'));
         $token = $this->token($fin);
         self::assertSame(403, $fin->post(self::PATH . '/' . self::id(self::N1) . '/close', ['csrf' => $token, 'choice' => 'not_business', 'seen' => '2'])->status);
         self::assertSame(403, $fin->post(self::PATH . '/' . self::id(self::N1) . '/reopen', ['csrf' => $token, 'seen' => '2'])->status);
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
-        // the Expenses job alone (no Profit) is not let into the page
+        // the Expenses job alone (no Profit) is not let into the page, and cannot act on it either (round 1, R4): 403, no list, nothing written
         $exp = $this->signIn($this->uiUser('expenses'));
         self::assertSame(403, $exp->get(self::PATH)->status);
+        $token = $this->token($exp);
+        $n1 = self::id(self::N1);
+        $v = (string) self::$db->value('SELECT version FROM paypal_txn WHERE id = ?', [$n1]);
+        foreach (['/close' => ['choice' => 'not_business', 'note' => '', 'seen' => $v], '/reopen' => ['seen' => $v]] as $what => $f) {
+            $r = $exp->post(self::PATH . "/{$n1}{$what}", ['csrf' => $token, 'form_key' => FormOnce::newKey()] + $f);
+            self::assertSame(403, $r->status, "{$what}: " . $r->describe());
+            self::assertStringNotContainsString(self::N1, $r->body, "{$what}: no list in the answer");
+            self::assertStringNotContainsString('pp-look', $r->body, $what);
+        }
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
     }
 
     public function testCloseAndOpenAgainThroughThePage(): void
@@ -148,7 +166,7 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         $page = $job->get(self::PATH);
         $n1 = self::id(self::N1);
         $form = $page->form(self::PATH . "/{$n1}/close");
-        self::assertSame(['csrf', 'seen', 'note'], array_keys($form));
+        self::assertSame(['csrf', 'form_key', 'seen', 'note'], array_keys($form), 'one effect per form: a form key (round 1, R12)');
         // CSRF: a form without its token does nothing
         $bad = $job->post(self::PATH . "/{$n1}/close", ['csrf' => 'x', 'choice' => 'business_cost'] + $form);
         self::assertSame(403, $bad->status);
@@ -162,13 +180,18 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::PROFIT['pp_err_note_long'], $r->text());
         $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'seen' => (string) ((int) $form['seen'] - 1)] + $form);
         self::assertSame(409, $r->status, $r->describe());
-        self::assertStringContainsString(Words::PROFIT['pp_err_changed'], $r->text());
+        self::assertStringContainsString('This payment was changed a moment ago, perhaps by a second press. Check the lists below: if it is under Closed by a person, it is done.',
+            $r->text(), 'round 1, R12');
+        // a note sent as a list (a hand-made form) is refused, never dropped (round 1, R13)
+        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'note' => ['made-up']] + $form);
+        self::assertSame(422, $r->status, $r->describe());
         $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'seen' => 'x'] + $form);
         self::assertSame(400, $r->status, $r->describe());
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
 
         // Business cost, with a note: 303 back with its notice, which points to Expenses
-        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'business_cost', 'note' => 'made-up office chairs'] + $form);
+        $sent = ['choice' => 'business_cost', 'note' => 'made-up office chairs'] + $form;
+        $r = $job->post(self::PATH . "/{$n1}/close", $sent);
         self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
         self::assertSame(self::PATH . '?notice=closed_business', $r->location());
         $after = $job->follow($r);
@@ -183,12 +206,14 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         }
         self::assertSame(['not_counted', 'business_cost'], [self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$n1]),
             self::$db->value("SELECT choice FROM paypal_txn_choice WHERE state = 'live'")]);
-        self::assertSame(409, $job->post(self::PATH . "/{$n1}/close", ['choice' => 'business_cost'] + $form)->status, 'the same form again: changed meanwhile');
+        $again = $job->post(self::PATH . "/{$n1}/close", $sent);
+        self::assertSame([303, self::PATH . '?notice=closed_business'], [$again->status, $again->location()], 'the same form again: the first answer (R12)');
         self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'), 'one effect per form');
+        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'paypal.look.close'"));
 
         // Open again
         $reopen = $after->form(self::PATH . "/{$n1}/reopen");
-        self::assertSame(['csrf', 'seen'], array_keys($reopen));
+        self::assertSame(['csrf', 'form_key', 'seen'], array_keys($reopen));
         $r = $job->post(self::PATH . "/{$n1}/reopen", ['csrf' => 'x'] + $reopen);
         self::assertSame(403, $r->status, 'CSRF on open again too');
         $r = $job->post(self::PATH . "/{$n1}/reopen", $reopen);
@@ -198,7 +223,8 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::PROFIT['pp_notice_reopened'], $back->text());
         self::assertNotNull(self::rowText($back, 'pp-look', self::N1), 'to look at again');
         self::assertSame('look', self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$n1]));
-        self::assertSame(409, $job->post(self::PATH . "/{$n1}/reopen", $reopen)->status, 'open again twice: refused');
+        self::assertSame(303, $job->post(self::PATH . "/{$n1}/reopen", $reopen)->status, 'the same form again: the first answer');
+        self::assertSame(409, $job->post(self::PATH . "/{$n1}/reopen", ['form_key' => FormOnce::newKey()] + $reopen)->status, 'open again from an old page: refused');
 
         // Not business: its own notice; an unknown notice is never shown
         $u1 = self::id('7B0000000000000U1');

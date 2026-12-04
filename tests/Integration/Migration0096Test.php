@@ -85,6 +85,11 @@ final class Migration0096Test extends IntegrationTestCase
             . 'ORDER BY ordinal_position'));
         self::assertSame(['id', 'txn_row', 'account', 'choice', 'note', 'look_reason_at', 'money_sig', 'state', 'void_reason', 'made_by', 'made_actor', 'made_at', 'void_by',
             'void_actor', 'void_at', 'live_row'], $cols);
+        // round 1 (R9): the live choices by the unique key (PP7's walk), the list by state then the newest close (no scan of the void history)
+        $keys = array_map('strval', $db->column("SELECT CONCAT(index_name, ':', GROUP_CONCAT(column_name ORDER BY seq_in_index)) AS k FROM information_schema.statistics "
+            . "WHERE table_schema = DATABASE() AND table_name = 'paypal_txn_choice' GROUP BY index_name ORDER BY index_name"));
+        self::assertContains('uq_paypal_txn_choice_live:live_row', $keys);
+        self::assertContains('ix_paypal_txn_choice_state:state,made_at,id', $keys);
         foreach (['name', 'email', 'payer', 'address', 'phone', 'invoice_id', 'custom_field'] as $personal) {
             self::assertNotContains($personal, $cols, 'nothing personal');
         }
@@ -105,6 +110,12 @@ final class Migration0096Test extends IntegrationTestCase
         self::assertNull($db->value('SELECT live_row FROM paypal_txn_choice WHERE id = ?', [$first]), 'void: out of the unique column');
         $second = $ins(['choice' => 'business_cost', 'note' => 'a made-up note']);
         self::assertGreaterThan($first, $second, 'a new live choice once the first is void');
+        // CW's own voids carry the actor only (R7)
+        $db->exec("UPDATE paypal_txn_choice SET state = 'void', void_reason = 'changed', void_actor = 'system:paypal_fees', void_at = NOW(6) WHERE id = ?", [$second]);
+        self::assertSame('changed', $db->value('SELECT void_reason FROM paypal_txn_choice WHERE id = ?', [$second]));
+        $third = $ins(['choice' => 'business_cost']);
+        $db->exec("UPDATE paypal_txn_choice SET state = 'void', void_reason = 'not_needed', void_actor = 'system:paypal_fees', void_at = NOW(6) WHERE id = ?", [$third]);
+        self::assertSame(0, (int) $db->value("SELECT COUNT(*) FROM paypal_txn_choice WHERE state = 'live'"), 'none live: each broken row below meets its rule, never the unique key');
         foreach ([
             'another choice' => ['choice' => 'count_it'],
             'another reason' => ['look_reason_at' => 'currency', 'state' => 'void', 'void_reason' => 'changed', 'void_actor' => 'system:paypal_fees', 'void_at' => '2026-12-04 10:00:00'],
@@ -113,10 +124,19 @@ final class Migration0096Test extends IntegrationTestCase
             'void without when' => ['state' => 'void', 'void_reason' => 'changed', 'void_actor' => 'system:paypal_fees'],
             'void without who' => ['state' => 'void', 'void_reason' => 'changed', 'void_at' => '2026-12-04 10:00:00'],
             'live with a why' => ['void_reason' => 'changed'],
+            // round 1 (R7): NULL-safe; live = every void column empty; void = why and when (and the actor); a person only on 'reopened'
+            'live with a person who opened it' => ['void_by' => $staff],
+            'live with an actor' => ['void_actor' => 'system:paypal_fees'],
+            'live with a time' => ['void_at' => '2026-12-04 10:00:00'],
+            'reopened without the person' => ['state' => 'void', 'void_reason' => 'reopened', 'void_actor' => 'staff:' . $staff, 'void_at' => '2026-12-04 10:00:00'],
+            'changed with a person' => ['state' => 'void', 'void_reason' => 'changed', 'void_by' => $staff, 'void_actor' => 'staff:' . $staff, 'void_at' => '2026-12-04 10:00:00'],
+            'not_needed with a person' => ['state' => 'void', 'void_reason' => 'not_needed', 'void_by' => $staff, 'void_actor' => 'staff:' . $staff,
+                'void_at' => '2026-12-04 10:00:00'],
+            'void with a person but no why' => ['state' => 'void', 'void_by' => $staff, 'void_actor' => 'staff:' . $staff, 'void_at' => '2026-12-04 10:00:00'],
             'a note of 201 characters' => ['note' => str_repeat('n', 201)],
         ] as $what => $over) {
             $code = self::mysqlError(static fn () => $ins($over));
-            self::assertContains($code, [1265, 1406, 3819, 1062], "{$what}: refused ({$code})");
+            self::assertContains($code, [1265, 1406, 3819], "{$what}: refused ({$code})");
         }
         $db->exec('DELETE FROM paypal_txn_choice');
 
