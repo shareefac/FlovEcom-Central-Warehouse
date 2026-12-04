@@ -182,7 +182,7 @@ final class OwnerDayFacts
         if ($order === null || ($order['parent_ref'] ?? null) !== null) {
             return null;
         }
-        if ($rs === null && (int) ($order['resends'] ?? 0) > 0) {
+        if ($rs === null && ((int) ($order['resends'] ?? 0) > 0 || (int) ($order['resend_cost'] ?? 0) !== 0)) { // (round 2, A4: a cost with no unit too)
             $rs = OrderSnapshots::resendFigures($db, $channelId, (string) $order['order_ref']);
         }
         [$ours, $own] = self::waiting($lines);
@@ -276,7 +276,7 @@ final class OwnerDayFacts
         foreach ($db->all('SELECT o.*, ' . $wait('NULL') . ' AS w_ours, ' . $wait('NOT NULL') . ' AS w_own FROM sale_order o '
             . 'WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.swap_only = 0 AND (o.units > 0 OR o.swap_kept > 0)',
             [$day, $channelId]) as $o) {
-            $rs = (int) $o['resends'] > 0 ? OrderSnapshots::resendFigures($db, $channelId, (string) $o['order_ref']) : null;
+            $rs = (int) $o['resends'] > 0 || (int) $o['resend_cost'] !== 0 ? OrderSnapshots::resendFigures($db, $channelId, (string) $o['order_ref']) : null;
             $f['at_loss'] += ProfitViews::soldAtLoss($o, (int) $o['w_ours'], (int) $o['w_own'], $rs) ? 1 : 0;
         }
         $pm = $db->one('SELECT COALESCE(SUM(n >= 2), 0) AS multi, COALESCE(SUM(part = 1), 0) AS part FROM (SELECT COUNT(*) AS n, MAX(p.is_partial) AS part '

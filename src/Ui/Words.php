@@ -10444,6 +10444,7 @@ final class Words
 
     /** The swap release (SW2, SW7): why a swap link is not counted (sale_swap.why), in words. */
     public const SWAP_WHY = [
+        're_send' => 'the order it was sent on is a re-send of an earlier order: its cost goes to the first order of that re-send chain, as for any re-send',
         'not_sub_order' => 'the order it was sent on is not a sub order of another order',
         'not_on_original' => 'the line it replaces is not a line of the order it was added to (that order may not have reached CW yet)',
         'not_cancelled' => 'the line it replaces is not cancelled',

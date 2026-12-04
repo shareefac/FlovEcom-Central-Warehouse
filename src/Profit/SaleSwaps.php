@@ -13,7 +13,8 @@ use CW\Db;
  * line ids of the original) and `reason`. Nothing here is read or written for an order without a link: every figure is then exactly as before.
  *
  * A link (B line, A line) RESOLVES (SW2) when the B line's order has sub_of = the order that holds A (same store: every read is by channel),
- * A is a line of that order, cancelled and not removed, B is neither cancelled nor removed, and the sub order is paid. Else it is kept and
+ * A is a line of that order, cancelled and not removed, B is neither cancelled nor removed, and the sub order is paid and is no re-send (round 2,
+ * A1: ONE relationship per order: a re-send's links stay unresolved, `re_send`, PR8 alone applies). Else it is kept and
  * listed ("Swap links to look at", with what is missing: WHY) and changes no figure. While it resolves (SW3-SW6):
  *  - A's line keeps its SALE although cancelled (price - discount - refund, as a line that counts; units 0, cost 0): sale_line.swap_kept;
  *  - B's line is as it always was (free: units and cost, sale 0; priced: its own sale too);
@@ -33,7 +34,7 @@ use CW\Db;
 final class SaleSwaps
 {
     /** Why a link does not resolve (sale_swap.why; the words: Ui\Words::SWAP_WHY); `rule_off`: profit.swap_rule is off (SW24). */
-    public const WHY = ['not_sub_order', 'not_on_original', 'not_cancelled', 'line_removed', 'replacement_cancelled', 'not_paid', 'rule_off'];
+    public const WHY = ['re_send', 'not_sub_order', 'not_on_original', 'not_cancelled', 'line_removed', 'replacement_cancelled', 'not_paid', 'rule_off'];
     /**
      * SW24 (0092; the lead, 3 Dec 2026: a way back that needs no rollback): `on` (seeded) or `off` = the links are still taken, stored and listed,
      * but none resolves: every order is worked out by the rules before this release. Missing or anything else: off. A change applies to an order
@@ -186,7 +187,7 @@ final class SaleSwaps
             // of both shares alike, so the difference is exactly what the swap moved
             ProfitDays::change($db, $channelId, ProfitDays::orderShare($oldO, $oldL), ProfitDays::orderShare($newO, $newL));
             // its daily facts from what they counted (its re-send figures as its facts were last written: $rsSeen) to what it counts now
-            $rsNow = ($newO['parent_ref'] ?? null) === null && ((int) ($newO['resends'] ?? 0) > 0 || isset($rsSeen[$k]))
+            $rsNow = ($newO['parent_ref'] ?? null) === null && ((int) ($newO['resends'] ?? 0) > 0 || (int) ($newO['resend_cost'] ?? 0) !== 0 || isset($rsSeen[$k]))
                 ? OrderSnapshots::resendFigures($db, $channelId, (string) $newO['order_ref']) : null;
             OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($oldO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $oldO, $oldL, $rsSeen[$k] ?? $rsNow)),
                 OwnerDayFacts::ofOrder($newO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $newO, $newL, $rsNow)));
@@ -239,7 +240,7 @@ final class SaleSwaps
         }
         $on = self::ruleOn($db);
         $marks = implode(', ', array_fill(0, count($refs), '?'));
-        $rows = $db->all('SELECT w.b_line_id, w.a_line_id, w.sub_ref, w.orig_ref, w.resolved, w.why, so.sub_of AS s_sub_of, so.paid_at AS s_paid, '
+        $rows = $db->all('SELECT w.b_line_id, w.a_line_id, w.sub_ref, w.orig_ref, w.resolved, w.why, so.sub_of AS s_sub_of, so.paid_at AS s_paid, so.parent_ref AS s_parent, '
             . 'b.order_ref AS b_order, b.cancelled AS b_cancelled, b.removed_at AS b_removed, a.order_ref AS a_order, a.cancelled AS a_cancelled, a.removed_at AS a_removed '
             . 'FROM sale_swap w LEFT JOIN sale_order so ON so.channel_id = w.channel_id AND so.order_ref = w.sub_ref '
             . 'LEFT JOIN sale_line b ON b.channel_id = w.channel_id AND b.line_id = w.b_line_id '
@@ -268,6 +269,8 @@ final class SaleSwaps
     {
         $sub = $r['s_sub_of'] ?? null;
         return match (true) {
+            // round 2 (A1, Codex r2 3): ONE relationship per order: a re-send (parent_ref) is never a swap's sub order: PR8 alone applies to it
+            ($r['s_parent'] ?? null) !== null => 're_send',
             $sub === null || strcasecmp((string) $sub, (string) $r['sub_ref']) === 0 => 'not_sub_order',
             ($r['a_order'] ?? null) === null || strcasecmp((string) $r['a_order'], (string) $sub) !== 0 => 'not_on_original',
             ($r['a_removed'] ?? null) !== null => 'line_removed',
@@ -350,19 +353,39 @@ final class SaleSwaps
         $new['swap_own_open'] = $f['open_own'];
         // round 1 (Codex 3, 5): the cost of its OWN lines that are resolved replacements sent for another order: inside its cost and its day (money
         // adds up), left out of its margin and of the loss lists (the original carries it), and out of its chain root's re-send cost (once)
-        $out = ['c' => 0, 'own' => 0];
+        $out = ['c' => 0, 'own' => 0, 'nc' => 0, 'own_nc' => 0, 'wait' => 0, 'own_wait' => 0];
         foreach ($newLines as $k => $l) {
             if (isset($mineB[$k]) && $l['removed_at'] === null) {
+                $own = ($l['item_owner'] ?? null) !== null;
                 $out['c'] += (int) $l['cost'];
-                $out['own'] += ($l['item_owner'] ?? null) !== null ? (int) $l['cost'] : 0;
+                $out['own'] += $own ? (int) $l['cost'] : 0;
+                // round 2 (A3, Codex r2 6): the outgoing replacements' units with no price and lines waiting for one, left out of the margin's
+                // and the rankings' "cost known" checks (they stay in the money's)
+                $nc = OrderSnapshots::unitsNoCost($l);
+                $wait = $l['cost_source'] === null && $l['day'] !== null && (int) $l['units'] > 0 && (int) $l['restocked'] === 0 ? 1 : 0;
+                $out['nc'] += $nc;
+                $out['own_nc'] += $own ? $nc : 0;
+                $out['wait'] += $wait;
+                $out['own_wait'] += $own ? $wait : 0;
             }
         }
+        $new['swap_out_nc'] = $out['nc'];
+        $new['swap_out_own_nc'] = $out['own_nc'];
+        $new['swap_out_wait'] = $out['wait'];
+        $new['swap_out_own_wait'] = $out['own_wait'];
         $new['swap_out_cost'] = $out['c'];
         $new['swap_out_own_cost'] = $out['own'];
-        $new['margin_bp'] = OrderSnapshots::marginOf($db, $channelId, $new, $newLines, null, $mineB);
+        // round 2 (A1, Codex r2 3): a chain's first order is re-derived AFTER the links are settled, in every arrival order: its re-sends' figures
+        // read now (its re-sends were worked out before it: settle's order), never the ones read before the swap work
+        $rsNow = ($order['parent_ref'] ?? null) === null ? OrderSnapshots::resendFigures($db, $channelId, $ref) : null;
+        if ($rsNow !== null) {
+            $new['resends'] = (int) $rsNow['n'];
+            $new['resend_cost'] = (int) $rsNow['c'];
+        }
+        $new['margin_bp'] = OrderSnapshots::marginOf($db, $channelId, $new, $newLines, $rsNow, $mineB);
         $fields = ['units', 'goods_inc', 'discount_inc', 'line_refund_inc', 'sale_inc', 'sale_ex', 'cost', 'units_no_cost', 'order_refund_ex', 'own_units', 'own_sale_ex',
             'own_refund_ex', 'own_cost', 'own_no_cost', 'swap_kept', 'swap_only', 'swaps', 'swap_cost', 'swap_open', 'swap_own_cost', 'swap_own_open', 'swap_out_cost',
-            'swap_out_own_cost', 'margin_bp'];
+            'swap_out_own_cost', 'swap_out_nc', 'swap_out_own_nc', 'swap_out_wait', 'swap_out_own_wait', 'resends', 'resend_cost', 'margin_bp'];
         $same = $changedLines === [];
         foreach ($fields as $c) {
             $same = $same && ((string) ($order[$c] ?? '') === (string) ($new[$c] ?? ''));
@@ -499,7 +522,12 @@ final class SaleSwaps
      * figure: orders (any swap column not 0), lines (swap_kept), day rows (swaps), links resolved; and whether the rule is off. `clean` only when
      * the rule is off and nothing carries one. Reads only: one count of each table (sale_order and sale_line are read whole once each).
      *
-     * @return array{rule_off: bool, orders: int, lines: int, days: int, links: int, clean: bool}
+     * Round 2 (A1, Codex r2 3 and 8): it also re-derives the first order of every chain that holds an order with a link (the orders of sale_swap
+     * and their roots): its re-send figures and margin as they follow from the rows (OrderSnapshots::chainFigures) against the stored ones
+     * (`roots` that differ), and each of those orders' days: the day summaries and the daily facts against what their orders add up to (`facts`:
+     * days that differ; a row of zeros an item's day keeps is the known empty-row case, not counted).
+     *
+     * @return array{rule_off: bool, orders: int, lines: int, days: int, links: int, roots: int, facts: int, clean: bool}
      */
     public static function verifyOff(Db $db): array
     {
@@ -509,8 +537,39 @@ final class SaleSwaps
         $days = (int) $db->value('SELECT COUNT(*) FROM profit_day WHERE swaps <> 0');
         $links = (int) $db->value('SELECT COUNT(*) FROM sale_swap WHERE resolved <> 0');
         $off = !self::ruleOn($db);
-        return ['rule_off' => $off, 'orders' => $orders, 'lines' => $lines, 'days' => $days, 'links' => $links,
-            'clean' => $off && $orders === 0 && $lines === 0 && $days === 0 && $links === 0];
+        $roots = [];
+        $dayKeys = [];
+        foreach ($db->all('SELECT channel_id, sub_ref AS ref FROM sale_swap UNION SELECT channel_id, orig_ref FROM sale_swap WHERE orig_ref IS NOT NULL') as $r) {
+            $ch = (int) $r['channel_id'];
+            $root = OrderSnapshots::rootOf($db, $ch, (string) $r['ref']);
+            $roots[$ch . "\n" . strtolower($root)] = [$ch, $root];
+            foreach ([(string) $r['ref'], $root] as $o) {
+                $d = $db->value('SELECT day FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$ch, $o]);
+                if ($d !== null) {
+                    $dayKeys[$ch . "\n" . $d] = [$ch, (string) $d];
+                }
+            }
+        }
+        $rootsOff = 0;
+        foreach ($roots as [$ch, $root]) {
+            $p = $db->one('SELECT * FROM sale_order WHERE channel_id = ? AND order_ref = ? AND parent_ref IS NULL', [$ch, $root]);
+            if ($p === null) {
+                continue;
+            }
+            ['rs' => $rs, 'margin' => $margin] = OrderSnapshots::chainFigures($db, $ch, $p);
+            if ((int) $p['resends'] !== (int) $rs['n'] || (int) $p['resend_cost'] !== (int) $rs['c'] || ($p['margin_bp'] === null ? null : (int) $p['margin_bp']) !== $margin) {
+                $rootsOff++;
+            }
+        }
+        $factsOff = 0;
+        foreach ($dayKeys as [$ch, $d]) {
+            $diff = array_filter(ProfitDays::differences($db, $ch, $d), static fn (string $m): bool => !str_contains($m, 'a row of zeros kept'));
+            if ($diff !== [] || OwnerDayFacts::differences($db, $ch, $d) !== []) {
+                $factsOff++;
+            }
+        }
+        return ['rule_off' => $off, 'orders' => $orders, 'lines' => $lines, 'days' => $days, 'links' => $links, 'roots' => $rootsOff, 'facts' => $factsOff,
+            'clean' => $off && $orders === 0 && $lines === 0 && $days === 0 && $links === 0 && $rootsOff === 0 && $factsOff === 0];
     }
 
     /** How many links wait to be looked at (one store or all). */

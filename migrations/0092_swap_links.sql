@@ -20,9 +20,21 @@
 --    is not there. A change applies to each order the next time it is worked out: bin/swap_rework.php --go works every order that holds or is
 --    named by a link out again (the way back that needs no rollback: the setting off, then the re-work).
 --
--- HOW IT IS APPLIED: one CREATE TABLE IF NOT EXISTS (new, empty), three column additions, each only while it is not there (a prepared
--- statement, ALGORITHM = INSTANT: no table is copied; if the server cannot add it instantly the statement fails instead of copying), and one
--- setting with its baseline. No row is changed, nothing is deleted. A second run does nothing.
+-- HOW IT IS APPLIED (with the code, in one `install_cron.sh --migrate` run, writers stopped, as every migration): statement by statement, on
+-- MySQL 8.4 —
+--   1. CREATE TABLE IF NOT EXISTS sale_swap: a new, empty table (no existing table touched).
+--   2. ALTER TABLE sale_line (~1 million rows live) ADD COLUMN swap_kept, ALGORITHM = INSTANT.
+--   3. ALTER TABLE sale_order (one row per order: fewer than sale_line) ADD 13 columns in ONE statement, ALGORITHM = INSTANT (one row version, not 13).
+--   4. ALTER TABLE profit_day (one row per store and day: small) ADD COLUMN swaps, ALGORITHM = INSTANT.
+--   5. INSERT of the setting and its baseline (one row each, only when not there).
+--   Each ALTER runs only while its column is not there (a prepared statement) and names ALGORITHM = INSTANT explicitly: it changes the table's
+--   metadata only, never copies or rebuilds the table, and if the server cannot do it instantly (a table at InnoDB's 64 instant row versions,
+--   for one) the statement FAILS instead of silently copying a big table under a lock. Earlier migrations altered these tables only a few
+--   times (sale_order and sale_line 3 statements each in 0083, profit_day 6 in 0077-0084), far from that limit. The stock tables are not touched (0093 adds two setting rows only). No row is changed, nothing is deleted.
+--   A second run does nothing.
+--   This file was changed in place during the release's review (round 1: the swap_out_* columns; never applied anywhere that persists, so it
+--   is not split). A TEST schema that applied an earlier version of it must be rebuilt (dropped and migrated again): the migrator refuses a
+--   schema whose recorded checksum of an applied file differs from the file.
 -- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the table and the columns stay (the release before never reads them). A swap that resolved under
 -- this release keeps its figures until its orders are worked out again; the release before then works them out its old way, but leaves its day
 -- rows' `orders` / `swaps` as they were: after a code undo, rebuild the days of the orders in sale_swap (bin/rebuild_profit_days.php --apply on
@@ -60,7 +72,7 @@ DEALLOCATE PREPARE cw_0092_sale_line;
 
 SET @cw_0092_sale_order = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sale_order'
   AND column_name = 'swap_only') = 0,
-  'ALTER TABLE sale_order ADD COLUMN swap_kept INT NOT NULL DEFAULT 0 COMMENT ''its cancelled lines that keep their sale (resolved swaps)'', ADD COLUMN swaps INT NOT NULL DEFAULT 0 COMMENT ''the resolved replacement lines sent for its lines'', ADD COLUMN swap_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: their buying cost (counted on the sub order''''s own day; its margin is worked out with it)'', ADD COLUMN swap_open INT NOT NULL DEFAULT 0 COMMENT ''of those, the lines whose cost is not known (none, or waiting): no margin meanwhile'', ADD COLUMN swap_own_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: of swap_cost, the replacements that are the selling shop''''s own goods'', ADD COLUMN swap_own_open INT NOT NULL DEFAULT 0 COMMENT ''of swap_open, the shop''''s own goods'', ADD COLUMN swap_out_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: the cost of ITS OWN lines that are resolved replacements sent for another order (inside cost; left out of its margin)'', ADD COLUMN swap_out_own_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''of swap_out_cost, the shop''''s own goods'', ADD COLUMN swap_only TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: a sub order whose every counting line is a resolved replacement (a swap, no order)'', ALGORITHM = INSTANT',
+  'ALTER TABLE sale_order ADD COLUMN swap_kept INT NOT NULL DEFAULT 0 COMMENT ''its cancelled lines that keep their sale (resolved swaps)'', ADD COLUMN swaps INT NOT NULL DEFAULT 0 COMMENT ''the resolved replacement lines sent for its lines'', ADD COLUMN swap_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: their buying cost (counted on the sub order''''s own day; its margin is worked out with it)'', ADD COLUMN swap_open INT NOT NULL DEFAULT 0 COMMENT ''of those, the lines whose cost is not known (none, or waiting): no margin meanwhile'', ADD COLUMN swap_own_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: of swap_cost, the replacements that are the selling shop''''s own goods'', ADD COLUMN swap_own_open INT NOT NULL DEFAULT 0 COMMENT ''of swap_open, the shop''''s own goods'', ADD COLUMN swap_out_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: the cost of ITS OWN lines that are resolved replacements sent for another order (inside cost; left out of its margin)'', ADD COLUMN swap_out_own_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''of swap_out_cost, the shop''''s own goods'', ADD COLUMN swap_out_nc INT NOT NULL DEFAULT 0 COMMENT ''units of those lines with no buying price (left out of its margin''''s checks)'', ADD COLUMN swap_out_own_nc INT NOT NULL DEFAULT 0 COMMENT ''of swap_out_nc, the shop''''s own goods'', ADD COLUMN swap_out_wait INT NOT NULL DEFAULT 0 COMMENT ''those lines waiting for their cost (left out of its margin''''s checks)'', ADD COLUMN swap_out_own_wait INT NOT NULL DEFAULT 0 COMMENT ''of swap_out_wait, the shop''''s own goods'', ADD COLUMN swap_only TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: a sub order whose every counting line is a resolved replacement (a swap, no order)'', ALGORITHM = INSTANT',
   'DO 0');
 PREPARE cw_0092_sale_order FROM @cw_0092_sale_order;
 EXECUTE cw_0092_sale_order;

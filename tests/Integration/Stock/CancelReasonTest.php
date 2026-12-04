@@ -263,11 +263,32 @@ final class CancelReasonTest extends StockTestCase
         $this->listing($site, 'V1', $sku);
         $this->commit($site, '1', [self::line('V1', 'a')]);
         $old = $this->cancel($site, '1', ['a'], false, null, 'c-old'); // as the release before stored it (no reason in its request)
+        // ... BEFORE this release's 0093 was applied on this database (round 2, A2: only such a row replays through the earlier hash)
+        self::$db->exec("UPDATE idempotency SET created_at = (SELECT applied_at - INTERVAL 1 HOUR FROM schema_migrations WHERE version = '0093_cancel_reason.sql') "
+            . "WHERE idem_key = 'c-old'");
         $retry = $this->res->cancel($site, '1', ['a'], false, 'c-old', 'not_on_shelf');
         self::assertSame(200, $retry->status, (string) json_encode($retry->body));
         self::assertTrue($retry->replayed, 'the stored answer');
         self::assertEquals($old->body, $retry->body);
         self::assertSame(['cancel allocated' => -1, 'write_off/cancel_not_restockable on_hand' => -1], $this->ledgerOf('c-old'), 'booked once');
+    }
+
+    /**
+     * Round 2 (A2, Codex r2 5): a reasonless cancel THIS release stored (after 0093 was applied here) replays only on its full hash: the same key with
+     * not_on_shelf is another request (422), never the stored write-off's answer while stock is on its way; nothing booked twice.
+     */
+    public function testAReasonlessCancelThisReleaseStoredIsAnotherRequestWhenItsRetryCarriesAReason(): void
+    {
+        $site = $this->site();
+        $sku = $this->item('strict', 5);
+        $this->listing($site, 'V1', $sku);
+        $this->commit($site, '1', [self::line('V1', 'a')]);
+        $this->incoming($sku, 1);
+        $this->cancel($site, '1', ['a'], false, null, 'c-new');
+        $retry = $this->res->cancel($site, '1', ['a'], false, 'c-new', 'not_on_shelf');
+        self::assertSame([422, 'idempotency_key_reused'], [$retry->status, $retry->body['error'] ?? null], (string) json_encode($retry->body));
+        self::assertFalse($retry->replayed);
+        self::assertSame(['cancel allocated' => -1, 'write_off/cancel_not_restockable on_hand' => -1], $this->ledgerOf('c-new'), 'booked once');
     }
 
     public function testAReplayWithTheSameReasonIsTheStoredAnswerAndAnotherReasonIsAnotherRequest(): void

@@ -17,8 +17,8 @@ use CW\Tests\Support\TestDb;
 /**
  * The swap release, fix round 1 (the lead's decisions on the Codex review and the tester's check, LEAD_DECISIONS_R1.md; docs/decisions.md
  * SW26-SW30), the money side:
- *  - Codex 3: a swap on an order that is itself a re-send, and a sub order naming one order as both parent_ref and sub_of: each replacement
- *    line's cost is counted ONCE on the first order of the chain (its re-send cost or its swap cost, never both, never neither);
+ *  - Codex 3: a swap on an order that is itself a re-send: each replacement line's cost is counted ONCE on the first order of the chain (round 2,
+ *    A1: an order naming one order as both parent_ref and sub_of is a re-send, never a swap's sub order: SwapRound2Test);
  *  - Codex 5 + the tester's M1/M2 (the ONE display rule): a sub order's margin and the loss lists leave a resolved replacement's cost out (a
  *    swap-only one has no margin; a mixed one is ranked on its ordinary lines); its money stays in its own profit and day;
  *  - Codex 6 / T-8b: a replacement that is the selling shop's own goods is split out of OUR swap cost and its unknown flag (item-owner periods);
@@ -138,20 +138,6 @@ final class SwapRound1Test extends StockTestCase
         // R's re-send cost is the replacement's GBP 4.00 (the re-sent unit never left): (8.33 - 2.50 - 4.00) / 8.33
         self::assertSame(['400', '2197'], self::row('SELECT resend_cost, margin_bp FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$ch, '9300010']),
             'the replacement of a re-sent unit costs the first order once');
-        self::assertDaysWhole($ch);
-    }
-
-    public function testASubOrderNamingOneOrderAsParentAndSubOfCountsTheReplacementOnce(): void
-    {
-        $ch = $this->shop('vapeandgo');
-        self::store($ch, '9300020', self::body('9300020', [self::sl('9400020', '9200001', 1000, ['cancelled' => true])]));
-        self::store($ch, '9300021', self::sub('9300021', '9300020', '9400021', '9400020', ['parent_ref' => '9300020']));
-        // R keeps its sale (8.33) with no cost of its own; the GBP 4.00 once: (8.33 - 4.00) / 8.33
-        self::assertSame(['400', '0', '5198'], self::row('SELECT swap_cost, resend_cost, margin_bp FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$ch, '9300020']),
-            'its swap cost, never also its re-send cost');
-        self::assertSame(['400', '400'], self::row('SELECT cost, swap_out_cost FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$ch, '9300021']));
-        self::assertSame(['1', '833', '400'], self::row('SELECT orders, sale_ex, cost FROM profit_day WHERE channel_id = ? AND day = ?', [$ch, self::DAY]),
-            'the day: one order, its sale, the cost once');
         self::assertDaysWhole($ch);
     }
 

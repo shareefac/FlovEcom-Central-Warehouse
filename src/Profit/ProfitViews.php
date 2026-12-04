@@ -422,6 +422,7 @@ final class ProfitViews
         $cols = 'o.channel_id, o.order_ref, o.order_no, o.status, o.paid_at, o.gateway, o.parent_ref, o.units, o.sale_ex, o.cost, o.resend_cost, o.resends, '
             // the swap release (SW5, SW7): its swaps and their cost; a swap-only sub order is shown as a swap, never as a loss
             . 'o.sub_of, o.swap_kept, o.swaps, o.swap_cost, o.swap_open, o.swap_own_cost, o.swap_own_open, o.swap_out_cost, o.swap_out_own_cost, o.swap_only, '
+            . 'o.swap_out_nc, o.swap_out_own_nc, o.swap_out_wait, o.swap_out_own_wait, '
             . 'o.delivery_ex, o.margin_bp, o.units_no_cost, c.name AS store, '
             // CW-1153 (VB11): the selling shop's own goods of the order (each row shows ours and them apart)
             . 'o.own_units, o.own_sale_ex, o.own_refund_ex, o.own_cost, o.own_no_cost, '
@@ -433,7 +434,9 @@ final class ProfitViews
         // final review of 3c31d94, a-M9, c-M6, PR143), read for the rows that have re-sends (a few on a page).
         $chain = function (array $rows): array {
             foreach ($rows as $i => $r) {
-                $rows[$i]['rs'] = (int) $r['resends'] > 0 ? OrderSnapshots::resendFigures($this->db, (int) $r['channel_id'], (string) $r['order_ref']) : self::NO_RESENDS;
+                // (round 2, A4: also a first order whose re-sends count no units but cost something: a re-sent unit swapped)
+                $rows[$i]['rs'] = (int) $r['resends'] > 0 || (int) $r['resend_cost'] !== 0
+                    ? OrderSnapshots::resendFigures($this->db, (int) $r['channel_id'], (string) $r['order_ref']) : self::NO_RESENDS;
             }
             return $rows;
         };
@@ -543,12 +546,14 @@ final class ProfitViews
     private function lowestMargin(string $cols, array $where, array $params, ?array $after, \Closure $chain): array
     {
         ['any' => $any, 'goods' => $goods, 'profit' => $profit, 'waiting' => $waiting] = self::shownParts('o');
-        $shown = "CASE WHEN NOT {$any} THEN o.margin_bp WHEN o.units_no_cost - o.own_no_cost > 0 OR {$goods} <= 0 OR {$waiting} > 0 OR o.swap_open - o.swap_own_open > 0 THEN NULL "
+        // (round 2, A3: its outgoing replacements' units with no price and lines waiting are left out of the "cost known" checks)
+        $shown = "CASE WHEN NOT {$any} THEN o.margin_bp WHEN o.units_no_cost - o.own_no_cost - (o.swap_out_nc - o.swap_out_own_nc) > 0 OR {$goods} <= 0 "
+            . "OR {$waiting} - (o.swap_out_wait - o.swap_out_own_wait) > 0 OR o.swap_open - o.swap_own_open > 0 THEN NULL "
             . "ELSE SIGN({$profit}) * ((ABS({$profit}) * 20000 + {$goods}) DIV (2 * {$goods})) END";
         $hint = ' USE INDEX (ix_sale_order_paid, ix_sale_order_store_paid)';
         // the swap release (SW7): a swap-only sub order is no order: never listed as one sold at a loss
         $where[] = 'o.swap_only = 0';
-        $plain = implode(' AND ', [...$where, 'o.resends = 0']);
+        $plain = implode(' AND ', [...$where, 'o.resends = 0', 'o.resend_cost = 0']);
         $total = $after === null ? (int) $this->db->value("SELECT COUNT(*) FROM (SELECT {$shown} AS shown_bp FROM sale_order o{$hint} WHERE {$plain}) t WHERE t.shown_bp IS NOT NULL",
             $params) : null;
         $having = 'shown_bp IS NOT NULL' . ($after === null ? '' : ' AND (shown_bp, channel_id, order_ref) > (?, ?, ?)');
@@ -566,7 +571,7 @@ final class ProfitViews
         $cmp = static fn (array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]] ?: strcasecmp($a[2], $b[2]);
         $resent = [];
         foreach (array_map(self::orderRow(...), $chain($this->db->all("SELECT {$cols} FROM sale_order o{$hint} JOIN channel c ON c.id = o.channel_id WHERE "
-            . implode(' AND ', [...$where, 'o.resends > 0']), $params))) as $row) {
+            . implode(' AND ', [...$where, '(o.resends > 0 OR o.resend_cost <> 0)']), $params))) as $row) {
             if ($row['margin_bp'] === null || ($after !== null && $cmp([$row['margin_bp'], $row['store_id'], $row['ref']], [(int) $after[0], (int) $after[1], $after[2]]) <= 0)) {
                 continue;
             }
@@ -628,6 +633,8 @@ final class ProfitViews
             'status' => (string) $r['status'], 'paid_at' => $r['paid_at'] === null ? null : (string) $r['paid_at'], 'gateway' => (string) $r['gateway'],
             'parent' => $r['parent_ref'] === null ? null : (string) $r['parent_ref'], 'units' => $ours['units'], 'sale' => $ours['goods'], 'cost' => $ours['cost'],
             'resends' => (int) $r['resends'], 'resend_cost' => $ours['resend_cost'], 'profit' => $ours['profit'], 'with_resends' => $ours['with_resends'],
+            // round 2 (T2-L2): the re-sends' cost line shows whenever it is not 0, also when the re-sends count no units
+            'has_resends' => (int) $r['resends'] > 0 || (int) $r['resend_cost'] !== 0,
             // An order not paid (any more) shows no profit and no margin, whatever its rows still hold (the Codex check of the fix round, F18 PARTLY,
             // PR152: a sale paid with its cost fixed and then unpaid showed £7, 70%).
             'margin_bp' => $unpaid || $margin === null ? null : (int) $margin, 'unpaid' => $unpaid,
@@ -661,7 +668,8 @@ final class ProfitViews
     public static function split(array $o, array $rs, int $pending, int $ownPending): array
     {
         $unpaid = $o['paid_at'] === null;
-        $resends = (int) ($o['resends'] ?? 0);
+        // (round 2, A4 / T2-L2: an order with re-sends' cost but no re-sent units, a re-sent unit swapped, shows its profit with them too)
+        $resends = (int) ($o['resends'] ?? 0) > 0 || (int) ($o['resend_cost'] ?? 0) !== 0 ? max(1, (int) ($o['resends'] ?? 0)) : 0;
         $wholeRefund = (int) ($o['order_refund_ex'] ?? 0);
         $ownRefund = (int) ($o['own_refund_ex'] ?? 0);
         $ownGoods = (int) ($o['own_sale_ex'] ?? 0) - $ownRefund;
@@ -672,9 +680,11 @@ final class ProfitViews
         // with the day) and out of its quality signal (margin_bp: the margin, the loss lists): the original carries it; a swap-only order has none.
         $swaps = (int) ($o['swaps'] ?? 0);
         $swapOnly = (int) ($o['swap_only'] ?? 0) === 1;
+        // (round 2, A3: the margin's "cost known" checks leave its outgoing replacements' units with no price and lines waiting out: $outNc, $outWait)
         $side = static function (int $units, int $goods, int $refund, int $cost, int $noCost, int $pend, int $resendCost, int $resendNc, int $resendOpen,
-            int $swapCost, bool $swapUnknown, int $swapOut) use ($unpaid, $resends, $swaps, $swapOnly): array {
+            int $swapCost, bool $swapUnknown, int $swapOut, int $outNc = 0, int $outWait = 0) use ($unpaid, $resends, $swaps, $swapOnly): array {
             $unknown = $unpaid || $noCost > 0 || $pend > 0;
+            $qualityUnknown = $unpaid || $noCost - $outNc > 0 || $pend - $outWait > 0;
             $resendUnknown = $resendNc > 0 || $resendOpen > 0;
             return ['units' => $units, 'goods' => $goods, 'refund' => $refund, 'cost' => $cost, 'no_cost' => $noCost, 'pending' => $pend,
                 'profit' => $unknown ? null : $goods - $cost, 'resend_cost' => $resendCost,
@@ -682,7 +692,7 @@ final class ProfitViews
                 // (a replacement with no known cost leaves the profit with its swaps unknown, as a re-send's does)
                 'swap_cost' => $swapCost, 'swap_unknown' => $swapUnknown, 'swap_out' => $swapOut,
                 'with_swaps' => $swaps === 0 ? null : ($unknown || $resendUnknown || $swapUnknown ? null : $goods - $cost - $resendCost - $swapCost),
-                'margin_bp' => $swapOnly || $unknown || $resendUnknown || $swapUnknown ? null
+                'margin_bp' => $swapOnly || $qualityUnknown || $resendUnknown || $swapUnknown ? null
                     : ProfitMath::marginBp($goods - ($cost - $swapOut) - $resendCost - $swapCost, $goods),
                 'unknown' => $unknown, 'resend_unknown' => $resendUnknown];
         };
@@ -692,11 +702,16 @@ final class ProfitViews
         $swapOwnOpen = (int) ($o['swap_own_open'] ?? 0);
         $swapOut = (int) ($o['swap_out_cost'] ?? 0);
         $swapOutOwn = (int) ($o['swap_out_own_cost'] ?? 0);
+        $outNc = (int) ($o['swap_out_nc'] ?? 0);
+        $outOwnNc = (int) ($o['swap_out_own_nc'] ?? 0);
+        $outWait = (int) ($o['swap_out_wait'] ?? 0);
+        $outOwnWait = (int) ($o['swap_out_own_wait'] ?? 0);
         $own = $side((int) ($o['own_units'] ?? 0), $ownGoods, $ownRefund, (int) ($o['own_cost'] ?? 0), (int) ($o['own_no_cost'] ?? 0), $ownPending, $ownResend,
-            (int) ($rs['nc_own'] ?? 0), (int) ($rs['open_own'] ?? 0), $swapOwnCost, $swapOwnOpen > 0, $swapOutOwn);
+            (int) ($rs['nc_own'] ?? 0), (int) ($rs['open_own'] ?? 0), $swapOwnCost, $swapOwnOpen > 0, $swapOutOwn, $outOwnNc, $outOwnWait);
         $ours = $side((int) $o['units'] - $own['units'], (int) $o['sale_ex'] - $ownGoods, $wholeRefund - $ownRefund, (int) $o['cost'] - $own['cost'],
             (int) $o['units_no_cost'] - $own['no_cost'], $pending, (int) $o['resend_cost'] - $ownResend, (int) ($rs['nc'] ?? 0) - (int) ($rs['nc_own'] ?? 0),
-            (int) ($rs['open'] ?? 0) - (int) ($rs['open_own'] ?? 0), $swapCost - $swapOwnCost, $swapOpen - $swapOwnOpen > 0, $swapOut - $swapOutOwn);
+            (int) ($rs['open'] ?? 0) - (int) ($rs['open_own'] ?? 0), $swapCost - $swapOwnCost, $swapOpen - $swapOwnOpen > 0, $swapOut - $swapOutOwn,
+            $outNc - $outOwnNc, $outWait - $outOwnWait);
         $any = $own['units'] !== 0 || $own['goods'] !== 0 || $own['cost'] !== 0 || $own['no_cost'] !== 0 || $ownPending !== 0 || $ownResend !== 0
             || (int) ($rs['nc_own'] ?? 0) !== 0 || (int) ($rs['open_own'] ?? 0) !== 0 || $swapOwnCost !== 0 || $swapOwnOpen !== 0 || $swapOutOwn !== 0;
         return ['ours' => $ours, 'own' => $own, 'any_own' => $any];

@@ -1763,6 +1763,8 @@ final class Reservations
                 return OpResult::of(200, ['order_ref' => $orderRef, 'status' => $res['status'], 'units' => $out] + $more);
             },
             array_map(static fn (array $e): array => ['order_ref' => $orderRef, 'unit_ids' => $wanted] + $e, $earlierExtra),
+            // round 2 (A2): only for a row stored before this release's cancel reason (0093) was applied on this database
+            $earlierExtra === [] ? '' : '0093_cancel_reason.sql',
         );
     }
 

@@ -23741,3 +23741,38 @@ day row or link carries a swap figure; the way back is: the rule off, the re-wor
 **SW33. A sub order cancelled as a whole (the tester's observation).** Its status alone moves no money (PR6: the money follows the lines); 0.4.22
 drops its link, so the original goes back to today's rules and the sub order still counts its line's unit and cost, exactly as 1ebf6492 does on the
 same rows (checked on 1ebf6492; SwapRound1Test). Left as it is.
+
+### Fix round 2 (the second Codex review, the tester's re-check TESTER_CHECK_R2, the lead's decisions LEAD_DECISIONS_R2.md, 4 Dec 2026): SW34-SW39
+
+**SW34. One relationship per order (A1; Codex r2 3 and 8; replaces SW27's "parent_ref and sub_of" case).** An order that carries `parent_ref` (a
+re-send) is never a swap's sub order: its `replaces` links stay unresolved with the reason `re_send` ("Swap links to look at") and change no figure;
+PR8 alone applies (its cost goes to the first order of its chain, once). The supported case stays: an order that is itself a re-send has a unit
+swapped out and B sits on an ORDINARY sub order (sub_of only) of it: the re-send keeps its sale, its chain's first order counts the swap's cost
+through resendFigures. Whatever the arrival order (the replacement first, the original first, both in one money run), the chain's first order is
+worked out again AFTER the links are settled (SaleSwaps::rework also re-derives a root's resends / resend_cost from the rows, and its margin with
+them; OrderSnapshots::chainFigures is the one computation refreshParent and the check share).
+
+**SW35. The way back checks the chains too (A1).** bin/swap_rework.php --verify-off also re-derives the first order of every chain that holds an
+order of sale_swap (OrderSnapshots::chainFigures against the stored resends, resend_cost and margin) and every day of those orders (the day
+summaries and the daily facts against what their orders add up to; a row of zeros an item's day keeps is the known empty-row case, not counted);
+it exits 1 while any differs.
+
+**SW36. The release-before cancel hash, bounded (A2; Codex r2 5).** Idempotency::run's `earlier` hashes count ONLY for a row stored before
+migration 0093 was applied on that database (schema_migrations.applied_at; both clocks UTC). A row the new code stored replays only on its full
+hash: a reasonless cancel stored by this release, then the same key with `reason` = 422 idempotency_key_reused. No record of 0093 = no row is
+older (the code and the migrations go live in one run, writers stopped, so that never happens outside a test schema).
+
+**SW37. Margins and rankings leave a replacement's unknown cost out (A3; Codex r2 6).** An order keeps `swap_out_nc` / `swap_out_wait` (and their
+own-goods parts): of its own lines that are resolved replacements sent for another order, the units without a buying price and the lines waiting
+for their cost. They stay in the money columns, but the cost-completeness checks of its margin, the "sold at a loss" facts and the lowest-margin
+list leave them out: a mixed sub order with a real loss on its ordinary line stays on the loss list while the replacement's cost is not known yet.
+
+**SW38. Owner corrections and roots without re-sent units (A4; Codex r2 7; the tester's T2-L2).** An owner correction (OrderSnapshots::reown, from
+an item_owner period added after the sale) of an order with swap links works its swap partners out again in the same transaction (their guards
+and days' facts held), so the original's swap_own_cost and the daily facts move with the replacement's new owner. A chain's first order loads its
+chain figures when resends > 0 OR resend_cost <> 0 (a re-send that counts no units can still carry a swap's cost), everywhere: the margin, the
+loss facts, Profit by order (its "re-sends' cost" line) and the order's page.
+
+**SW39. 0092 states its algorithm (A5; Codex r2 12).** Every ALTER of 0092 names ALGORITHM = INSTANT (0093 has none): it fails rather than copy a
+big table. 0092 was changed in place during the review (never applied anywhere that persists): a test schema that applied an earlier version of it
+must be rebuilt; the header says so, statement by statement.

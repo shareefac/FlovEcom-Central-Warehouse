@@ -102,6 +102,45 @@ final class SwapScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::MENU['profit_swaps'], self::text($orig), 'the Profit menu has the page');
     }
 
+    /**
+     * Round 2: a first order whose re-sent unit was swapped (its re-sends count no unit, their cost GBP 4.00) shows its re-sends' cost line on Profit by
+     * order and on its page (the tester's T2-L2); a re-send naming its original as sub_of too is listed under Swap links to look at with its reason in
+     * words (A1).
+     */
+    public function testAFirstOrderWhoseReSentUnitWasSwappedShowsItsReSendsCostAndAReSendsLinkIsListedWithItsReason(): void
+    {
+        $site = $this->site('vapeandgo');
+        $a = $this->item('legacy', 0, 'Pod flavour A');
+        $b = $this->item('legacy', 0, 'Pod flavour B');
+        self::price($a, 25000);
+        self::price($b, 40000);
+        $this->listing($site, '9200001', $a);
+        $this->listing($site, '9200002', $b);
+        $s = new OrderSnapshots(self::$db, static fn (): \DateTimeImmutable => new \DateTimeImmutable('2026-12-03 18:00:00', Clock::utc()));
+        $ch = (int) $site->channelId;
+        $sub = ['gateway' => 'office', 'grand_inc' => 0, 'paid_at' => '2026-11-28T15:00:00Z'];
+        $b0 = ['free' => true, 'reason' => 'not_on_shelf'];
+        $s->store($ch, '9300010', self::body([self::sl('9400010', '9200001', 1000)], ['order_no' => '9300010']), 'api');
+        $s->store($ch, '9300011', self::body([self::sl('9400011', '9200001', 1000, ['cancelled' => true])], ['order_no' => '9300011', 'parent_ref' => '9300010',
+            'gateway' => 'office']), 'api');
+        $s->store($ch, '9300012', self::body([self::sl('9400012', '9200002', 0, $b0 + ['replaces' => ['9400011']])], ['order_no' => '9300012', 'sub_of' => '9300011'] + $sub), 'api');
+        $s->store($ch, '9300020', self::body([self::sl('9400020', '9200001', 1000, ['cancelled' => true])], ['order_no' => '9300020']), 'api');
+        $s->store($ch, '9300021', self::body([self::sl('9400021', '9200002', 0, $b0 + ['replaces' => ['9400020']])], ['order_no' => '9300021', 'sub_of' => '9300020',
+            'parent_ref' => '9300020'] + $sub), 'api');
+
+        $web = $this->signIn($this->uiUser('finance'));
+        $list = $web->get('/ui/profit/orders', ['period' => 'choose', 'from' => '2026-11-28', 'to' => '2026-11-28', 'store' => (string) $ch]);
+        self::assertSame(200, $list->status, $list->describe());
+        $row = trim((string) preg_replace('/\s+/u', ' ', (string) (new \DOMXPath($list->dom()))->evaluate('string(//table[contains(@class, "profit-orders")]/tbody/tr[th/a[normalize-space(.)="9300010"]])')));
+        self::assertStringContainsString(Words::PROFIT['resend_cost'] . ': £4.00', $row, 'Profit by order: the re-sends\' cost line');
+        self::assertStringContainsString(Words::PROFIT['with_resends'] . ': £1.83', $row);
+        $page = self::text($web->get('/ui/profit/orders/view', ['store' => (string) $ch, 'ref' => '9300010']));
+        self::assertStringContainsString(Words::PROFIT['resend_cost'] . '£4.00', $page, 'its page: the re-sends\' cost line');
+        $look = self::text($web->get('/ui/profit/swaps'));
+        self::assertStringContainsString(Words::SWAP_WHY['re_send'], $look);
+        self::assertStringContainsString('9300021', $look);
+    }
+
     public function testCountTodayListsTheMarksAndBelowZeroAndAPersonWhoCountsClearsOne(): void
     {
         $this->now = Clock::now();

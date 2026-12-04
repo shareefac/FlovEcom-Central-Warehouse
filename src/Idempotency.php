@@ -40,6 +40,9 @@ final class Idempotency
      * @param list<array<string, mixed>> $earlier the same request as a release before this one stored it (the swap release, round 1, Codex 4: a
      *        cancel whose `reason` the release before did not hash): a stored result under one of their hashes is replayed as this request's,
      *        never 422 (a retry of a request in flight across the upgrade)
+     * @param string $earlierBefore with $earlier: the migration of the release that changed the hash (schema_migrations.version); round 2 (A2,
+     *        Codex r2 5): the earlier hashes count ONLY for a row stored before that migration was applied on this database, so a row the new code
+     *        stored replays only on its full hash (no record of the migration = no row is older)
      */
     public function run(
         Caller $caller,
@@ -51,8 +54,12 @@ final class Idempotency
         ?string $entityId,
         callable $effect,
         array $earlier = [],
+        string $earlierBefore = '',
     ): OpResult {
         self::checkKey($idemKey);
+        if ($earlier !== [] && $earlierBefore === '') {
+            throw new \LogicException('earlier request hashes need the migration they date from');
+        }
         if ($this->db->inTransaction()) {
             throw new \LogicException('idempotent operations own their transaction; do not call them inside one');
         }
@@ -61,7 +68,7 @@ final class Idempotency
 
         $stored = $this->lookup($caller, $idemKey);
         if ($stored !== null) {
-            return self::replay($stored, $hash, $alt);
+            return self::replay($stored, $hash, $this->altFor($stored, $alt, $earlierBefore));
         }
 
         // Same-key calls queue here, one at a time (H1). A waiter holds no row lock, so it cannot
@@ -70,9 +77,9 @@ final class Idempotency
         try {
             $stored = $this->lookup($caller, $idemKey);
             if ($stored !== null) {
-                return self::replay($stored, $hash, $alt);
+                return self::replay($stored, $hash, $this->altFor($stored, $alt, $earlierBefore));
             }
-            return $this->runClaimed($caller, $idemKey, $action, $path, $hash, $entityType, $entityId, $effect, $alt);
+            return $this->runClaimed($caller, $idemKey, $action, $path, $hash, $entityType, $entityId, $effect, $alt, $earlierBefore);
         } finally {
             $this->unlockKey($lock);
         }
@@ -80,7 +87,7 @@ final class Idempotency
 
     /** @param callable(Db): OpResult $effect */
     private function runClaimed(Caller $caller, string $idemKey, string $action, string $path, string $hash,
-        ?string $entityType, ?string $entityId, callable $effect, array $alt = []): OpResult
+        ?string $entityType, ?string $entityId, callable $effect, array $alt = [], string $earlierBefore = ''): OpResult
     {
         for ($attempt = 0; ; $attempt++) {
             try {
@@ -101,7 +108,7 @@ final class Idempotency
             } catch (KeyAlreadyClaimed) {
                 $stored = $this->lookup($caller, $idemKey);
                 if ($stored !== null) {
-                    return self::replay($stored, $hash, $alt);
+                    return self::replay($stored, $hash, $this->altFor($stored, $alt, $earlierBefore));
                 }
                 if ($attempt >= self::MAX_RETRIES) {
                     throw new \RuntimeException('idempotency key claimed but no stored result');
@@ -185,12 +192,29 @@ final class Idempotency
         }
     }
 
-    /** @return array{request_hash: string, response_status: int, response_body: string}|null */
+    /**
+     * The earlier hashes that count for a stored row: all of them for a row stored before migration $before was applied here, none for a row
+     * stored since (or when the migration has no record).
+     *
+     * @param array{request_hash: string, response_status: int, response_body: string, created_at: string} $row
+     * @param list<string> $alt
+     * @return list<string>
+     */
+    private function altFor(array $row, array $alt, string $before): array
+    {
+        if ($alt === []) {
+            return [];
+        }
+        $older = $this->db->value('SELECT 1 FROM schema_migrations WHERE version = ? AND applied_at > ?', [$before, (string) $row['created_at']]);
+        return $older === null ? [] : $alt;
+    }
+
+    /** @return array{request_hash: string, response_status: int, response_body: string, created_at: string}|null */
     private function lookup(Caller $caller, string $idemKey): ?array
     {
-        /** @var array{request_hash: string, response_status: int, response_body: string}|null $row */
+        /** @var array{request_hash: string, response_status: int, response_body: string, created_at: string}|null $row */
         $row = $this->db->one(
-            'SELECT request_hash, response_status, response_body FROM idempotency '
+            'SELECT request_hash, response_status, response_body, created_at FROM idempotency '
             . 'WHERE scope_channel_id = ? AND source = ? AND idem_key = ?',
             [$caller->channelId ?? 0, $caller->source, $idemKey],
         );

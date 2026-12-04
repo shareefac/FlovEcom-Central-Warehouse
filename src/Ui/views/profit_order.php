@@ -70,7 +70,7 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
 <?php else: ?>
     <tr><th scope="row"><?= $word('PROFIT', 'profit') ?></th><td class="num"><?= $money($ours['profit'] / 100) ?> (<?= $e(\CW\Profit\ProfitViews::pct((int) ($o['swap_only'] ?? 0) === 1 ? null : \CW\Profit\ProfitMath::marginBp($ours['profit'] + (int) $ours['swap_out'], $sale))) ?>)</td></tr>
 <?php endif; ?>
-<?php if ((int) $o['resends'] > 0): ?>
+<?php if ((int) $o['resends'] > 0 || (int) $o['resend_cost'] !== 0): ?>
     <tr><th scope="row"><?= $word('PROFIT', 'resend_cost') ?></th><td class="num"><?= $money($resendCost / 100) ?></td></tr>
 <?php if ($o['paid_at'] === null): ?>
     <tr><th scope="row"><?= $word('PROFIT', 'with_resends') ?></th><td class="num"><?= $word('PROFIT', 'unpaid_profit') ?></td></tr>
@@ -124,7 +124,7 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
 <?php if ((int) ($o['swaps'] ?? 0) > 0 && (int) $shopOwn['swap_cost'] !== 0): ?>
     <tr><th scope="row"><?= $word('PROFIT', 'swap_cost') ?></th><td class="num"><?= $money($shopOwn['swap_cost'] / 100) ?></td></tr>
 <?php endif; ?>
-<?php if ((int) $o['resends'] > 0): ?>
+<?php if ((int) $o['resends'] > 0 || (int) $o['resend_cost'] !== 0): ?>
     <tr><th scope="row"><?= $word('PROFIT', 'resend_cost') ?></th><td class="num"><?= $money($shopOwn['resend_cost'] / 100) ?></td></tr>
 <?php if ($o['paid_at'] !== null): ?>
     <tr><th scope="row"><?= $word('PROFIT', 'with_resends') ?></th><td class="num"><?php if ($shopOwn['with_resends'] === null): ?><?= $word('PROFIT', 'unknown') ?> <span class="muted"><?= $word('PROFIT', 'incomplete') ?></span><?php else: ?><?= $money($shopOwn['with_resends'] / 100) ?><?php endif; ?></td></tr>

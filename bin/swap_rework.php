@@ -14,8 +14,9 @@ declare(strict_types=1);
  * Without --go: how many orders it would work out (nothing written). --max: at most N orders this run (default and most SaleSwaps::REWORK_MAX);
  * when more are left it prints the --after to go on from. An order another money writer holds right now is left BUSY (round 1, Codex 12): it is
  * named, the --after printed stays just before the first busy order (so the next run works it out), and the exit code is 1 while any is left.
- * --verify-off (round 1, Codex 13; the way back before any code rollback): exit 0 only when profit.swap_rule is off and no order, line, day row or
- * link carries a swap figure any more; else what is left and exit 1. Reads only.
+ * --verify-off (round 1, Codex 13; the way back before any code rollback): exit 0 only when profit.swap_rule is off, no order, line, day row or
+ * link carries a swap figure any more, and (round 2, A1) the first order of every chain that held a swap and the days of those orders hold exactly
+ * what their rows add up to; else what is left and exit 1. Reads only.
  * --fail-busy is accepted for older kits (a busy order now always exits 1).
  * Exit codes: 0 done (or clean) · 1 orders left busy (or not clean) · 2 usage · 3 cannot run · 4 busy (another run holds the lock).
  */
@@ -34,8 +35,9 @@ exit(Cli::main('swap_rework', ['go', 'max:', 'after:', 'fail-busy', 'verify-off'
                 throw new InvalidArgumentException('--verify-off reads only: give it alone');
             }
             $v = SaleSwaps::verifyOff($cli->db);
-            $cli->log(sprintf('profit.swap_rule is %s; still carrying a swap figure: %d orders, %d lines, %d day rows; %d links resolved',
-                $v['rule_off'] ? 'off' : 'ON (set it off first)', $v['orders'], $v['lines'], $v['days'], $v['links']));
+            $cli->log(sprintf('profit.swap_rule is %s; still carrying a swap figure: %d orders, %d lines, %d day rows; %d links resolved; '
+                . '%d chain first orders and %d days whose stored figures differ from what their orders add up to',
+                $v['rule_off'] ? 'off' : 'ON (set it off first)', $v['orders'], $v['lines'], $v['days'], $v['links'], $v['roots'], $v['facts']));
             if (!$v['clean']) {
                 $cli->error('not clean: ' . ($v['rule_off'] ? 'run bin/swap_rework.php --go until it says ok, then verify again' : 'set profit.swap_rule off, re-work, verify'));
                 return Cli::PROBLEM;
