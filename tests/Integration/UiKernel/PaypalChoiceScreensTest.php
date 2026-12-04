@@ -109,7 +109,8 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         }
         self::assertStringContainsString('A type CW does not know (PayPal code T0107)', (string) self::rowText($page, 'pp-look', '7B0000000000000U1'), 'round 1, R15');
         // round 1, R15: the page says what it is (its intro is drawn), its column says why a row is here
-        self::assertStringContainsString('PayPal payments CW could not place by itself.', $page->text());
+        self::assertStringContainsString('CW could not work out what these PayPal payments are.', $page->text(), 'round 1b, N3 (c)');
+        self::assertStringContainsString('a type of PayPal entry CW does not know yet', (string) self::rowText($page, 'pp-look', '7B0000000000000U1'), 'type, never kind');
         self::assertStringContainsString('A payment that went out with no fee can be closed here as a business cost or not business. The CW team looks at the others.',
             $page->text());
         self::assertSame(1, substr_count($page->body, '>Why it is here<'), 'the column of the rows to look at');
@@ -145,6 +146,28 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         // the Expenses job alone (no Profit) is not let into the page
         $exp = $this->signIn($this->uiUser('expenses'));
         self::assertSame(403, $exp->get(self::PATH)->status);
+    }
+
+    /**
+     * Round 1b, N2: a press of Close that finds the payment already closed by someone before (a release before this one had put it back on the list:
+     * round 1, R6) says so: closed with the first person's choice; and a pasted soft hyphen or tab in a note is cleaned, never refused (N3).
+     */
+    public function testAPressOnAPaymentClosedBeforeSaysSo(): void
+    {
+        $job = $this->signIn($this->uiUser(['finance', 'expenses']));
+        $n1 = self::id(self::N1);
+        $page = $job->get(self::PATH);
+        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'note' => "made-up\u{00AD}\tnote"] + $page->form(self::PATH . "/{$n1}/close"));
+        self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
+        self::assertSame('made-up note', self::$db->value("SELECT note FROM paypal_txn_choice WHERE state = 'live'"), 'cleaned: the soft hyphen gone, the tab a space');
+        // what the release before does at its next decision of the row: a look again, the choice still live
+        self::$db->exec("UPDATE paypal_txn SET count_state = 'look', look_reason = 'sign', version = version + 1 WHERE id = ?", [$n1]);
+        $page = $job->get(self::PATH);
+        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'business_cost'] + $page->form(self::PATH . "/{$n1}/close"));
+        self::assertSame(409, $r->status, $r->describe());
+        self::assertStringContainsString('This payment was already closed by someone before. Check it under Closed by a person.', $r->text());
+        self::assertNull(self::rowText($r, 'pp-look', self::N1), 'no longer to look at');
+        self::assertStringContainsString('made-up note', (string) self::rowText($r, 'pp-closed', self::N1), 'closed with the first person\'s choice and note');
     }
 
     /** Round 1, R14 (tester F8): a closable row shown to a person without the buttons says who can close it. */
@@ -192,7 +215,7 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::PROFIT['pp_err_choice'], $r->text());
         $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'note' => str_repeat('x', 201)] + $form);
         self::assertSame(422, $r->status, $r->describe());
-        self::assertStringContainsString(Words::PROFIT['pp_err_note_long'], $r->text());
+        self::assertStringContainsString('The note can be at most 200 characters.', $r->text(), 'round 1b, N3');
         $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'seen' => (string) ((int) $form['seen'] - 1)] + $form);
         self::assertSame(409, $r->status, $r->describe());
         self::assertStringContainsString('This payment was changed a moment ago, perhaps by a second press. Check the lists below: if it is under Closed by a person, it is done.',
@@ -200,6 +223,7 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         // a note sent as a list (a hand-made form) is refused, never dropped (round 1, R13)
         $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'note' => ['made-up']] + $form);
         self::assertSame(422, $r->status, $r->describe());
+        self::assertStringContainsString('The note must be text.', $r->text(), 'round 1b, N3');
         $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'seen' => 'x'] + $form);
         self::assertSame(400, $r->status, $r->describe());
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
@@ -239,7 +263,10 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertNotNull(self::rowText($back, 'pp-look', self::N1), 'to look at again');
         self::assertSame('look', self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$n1]));
         self::assertSame(303, $job->post(self::PATH . "/{$n1}/reopen", $reopen)->status, 'the same form again: the first answer');
-        self::assertSame(409, $job->post(self::PATH . "/{$n1}/reopen", ['form_key' => FormOnce::newKey()] + $reopen)->status, 'open again from an old page: refused');
+        $old = $job->post(self::PATH . "/{$n1}/reopen", ['form_key' => FormOnce::newKey()] + $reopen);
+        self::assertSame(409, $old->status, 'open again from an old page: refused');
+        self::assertStringContainsString('This payment was changed a moment ago, perhaps by a second press. Check the lists below: if it is under To look at, it is done.',
+            $old->text(), 'round 1b, N1: open again has its own words');
 
         // Not business: its own notice; an unknown notice is never shown
         $u1 = self::id('7B0000000000000U1');

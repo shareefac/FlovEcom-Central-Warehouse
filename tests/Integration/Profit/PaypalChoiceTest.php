@@ -311,17 +311,13 @@ final class PaypalChoiceTest extends StockTestCase
             403, 'a shop');
         self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'count_it', null), 'paypal_bad_choice', 422, 'an unknown choice');
         self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], '', null), 'paypal_bad_choice', 422, 'no choice');
-        foreach (["a tab\there", "a new line\nhere", "a nul\0", "an escape \e[31m", "a delete \x7f"] as $i => $note) {
-            self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', $note), 'paypal_bad_note', 422,
-                "a note with a control character ({$i})");
-        }
         self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', "bad \xC3\x28 bytes"), 'paypal_bad_note', 422,
             'a note that is not text');
         self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', str_repeat('é', 201)), 'paypal_bad_note', 422,
             'a note of 201 characters');
-        // 200 characters (accents count as one), spaces around taken off: fine
-        $ok = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', '  ' . str_repeat('é', 200) . ' ');
-        self::assertSame(str_repeat('é', 200), self::$db->value('SELECT note FROM paypal_txn_choice WHERE id = ?', [$ok['choice']]));
+        // 200 characters after cleaning (accents count as one; a tab becomes a space, a soft hyphen goes: round 1b, N3), spaces around taken off: fine
+        $ok = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', "  " . str_repeat('é', 99) . "\t\u{00AD}" . str_repeat('é', 100) . ' ');
+        self::assertSame(str_repeat('é', 99) . ' ' . str_repeat('é', 100), self::$db->value('SELECT note FROM paypal_txn_choice WHERE id = ?', [$ok['choice']]));
         $n1 = self::row(self::N1);
         // a second close of a closed row (round 1, R6: a row with a live choice is decided again, which here changes nothing, and the page is
         // told to look again; never a second choice)
@@ -634,7 +630,7 @@ final class PaypalChoiceTest extends StockTestCase
             self::fees()->closeLook($who, (int) $row['id'], (int) $row['version'], 'business_cost', 'second press');
             self::fail('told to look again');
         } catch (CwException $e) {
-            self::assertSame(['changed_meanwhile', 409], [$e->errorCode, $e->httpStatus]);
+            self::assertSame(['changed_meanwhile', 409, 'already_closed'], [$e->errorCode, $e->httpStatus, $e->detail['why'] ?? null], 'round 1b, N2: closed before');
         }
         self::assertSame(['not_counted', 1, 'not_business'], [self::row(self::N1)['count_state'], (int) self::$db->value("SELECT COUNT(*) FROM paypal_txn_choice WHERE state = 'live'"),
             self::$db->value("SELECT choice FROM paypal_txn_choice WHERE state = 'live'")], 'closed, its one choice the first one');
@@ -690,17 +686,26 @@ final class PaypalChoiceTest extends StockTestCase
         self::$db->exec('UPDATE paypal_txn SET due = 0, due_since = NULL WHERE id = ?', [(int) $u1['id']]);
     }
 
-    /** Round 1, R13 (tester F7): the note is trimmed of every kind of space; a format or direction character is refused like a control character. */
-    public function testTheNoteIsTrimmedOfEverySpaceAndRefusesFormatCharacters(): void
+    /**
+     * Round 1b, N3 (replaces round 1's R13 refusals): the note is CLEANED, never refused for its characters: every format or direction character
+     * removed, every control character one space, then trimmed of every kind of space; only more than 200 characters after cleaning is refused;
+     * text that is not valid UTF-8 still is.
+     */
+    public function testTheNoteIsCleanedNeverRefusedForItsCharacters(): void
     {
         self::assertNull(PaypalFees::choiceNote("\u{00A0}\u{00A0}"), 'only no-break spaces: no note');
         self::assertSame('office chairs', PaypalFees::choiceNote("\u{2003} office chairs\u{00A0}\u{3000}"));
-        foreach (["\u{202E}abc" => 'a right-to-left override', "ab\u{200B}c" => 'a zero-width space', "ab\u{00AD}c" => 'a soft hyphen', "\u{2066}x\u{2069}" => 'an isolate'] as $note => $what) {
+        foreach (["ab\u{00AD}c" => 'abc', "\u{202E}abc" => 'abc', "ab\u{200B}c" => 'abc', "\u{FEFF}abc" => 'abc', "\u{2066}x\u{2069}" => 'x', "a tab\there" => 'a tab here',
+            "line one\nline two" => 'line one line two', "a nul\0" => 'a nul', "an escape \e[31m" => 'an escape  [31m', "a delete \x7f" => 'a delete', "\t\n" => null] as $note => $want) {
+            self::assertSame($want, PaypalFees::choiceNote($note), json_encode($note));
+        }
+        self::assertSame(200, mb_strlen((string) PaypalFees::choiceNote(str_repeat('x', 200) . "\u{00AD}\u{200B}")), 'format characters do not count');
+        foreach ([str_repeat('x', 201) => 'long', "x\t" . str_repeat('y', 199) => 'long', "bad \xC3\x28 bytes" => 'encoding'] as $note => $why) {
             try {
                 PaypalFees::choiceNote($note);
-                self::fail("{$what}: refused");
+                self::fail("{$why}: refused");
             } catch (CwException $e) {
-                self::assertSame(['paypal_bad_note', 422], [$e->errorCode, $e->httpStatus], $what);
+                self::assertSame(['paypal_bad_note', 422, $why], [$e->errorCode, $e->httpStatus, $e->detail['why'] ?? null], $why);
             }
         }
     }
@@ -712,6 +717,11 @@ final class PaypalChoiceTest extends StockTestCase
         self::assertStringContainsString('7 PayPal rows that need a look', $line);
         self::assertStringContainsString('Open Profit › PayPal to look at: payments out with no fee can be closed there.', $line);
         self::assertSame('money went the opposite way to what this type of payment should do', \CW\Ui\Words::PAYPAL_LOOK['sign']);
+        self::assertSame('a type of PayPal entry CW does not know yet', \CW\Ui\Words::PAYPAL_LOOK['unknown_code'], 'round 1b, N3: type, never kind');
+        foreach ([...array_values(\CW\Ui\Words::PAYPAL_LOOK), ...array_values(array_filter(\CW\Ui\Words::PROFIT, static fn (string $k): bool => str_starts_with($k, 'pp_'),
+            ARRAY_FILTER_USE_KEY)), \CW\Ui\Words::MENU_HELP['profit_paypal'], ...\CW\Ui\Words::PAGE_INTRO['profit_paypal']] as $text) {
+            self::assertDoesNotMatchRegularExpression('/\bkinds?\b/i', $text, 'type, never kind');
+        }
         self::assertStringContainsString('CW cannot match that refund to PayPal (its fee is counted)', \CW\Ui\Words::PAYPAL_LOOK['refund_not_on_paypal']);
     }
 
