@@ -20,12 +20,12 @@ final class PaypalLooks
     public const PAGE = 200;
     /**
      * The rows closed by a person: the live choices, the newest close first, read by (state, made_at, id) (round 1, R9: never the void history),
-     * one more than PAGE (whether there are more).
+     * one more than PAGE (whether there are more). The person's name by its key for each row listed (a join to staff_user, a table of a few
+     * rows, is made a hash join by MySQL, which loses the index's order and sorts: PaypalChoiceSizeTest).
      */
-    public const CLOSED_SQL = 'SELECT c.id AS choice_id, c.choice, c.note, c.made_at, c.look_reason_at, u.display_name AS made_by_name, t.id, t.account, t.txn_id, '
-        . 't.event_code, t.status, t.initiated_at, t.day, t.currency, t.amount_pence, t.fee_currency, t.fee_pence, t.version FROM paypal_txn_choice c '
-        . "JOIN paypal_txn t ON t.id = c.txn_row LEFT JOIN staff_user u ON u.id = c.made_by WHERE c.state = 'live' ORDER BY c.made_at DESC, c.id DESC "
-        . 'LIMIT ' . (self::PAGE + 1);
+    public const CLOSED_SQL = 'SELECT c.id AS choice_id, c.choice, c.note, c.made_at, c.look_reason_at, (SELECT u.display_name FROM staff_user u WHERE u.id = c.made_by) '
+        . 'AS made_by_name, t.id, t.account, t.txn_id, t.event_code, t.status, t.initiated_at, t.day, t.currency, t.amount_pence, t.fee_currency, t.fee_pence, t.version '
+        . "FROM paypal_txn_choice c JOIN paypal_txn t ON t.id = c.txn_row WHERE c.state = 'live' ORDER BY c.made_at DESC, c.id DESC LIMIT " . (self::PAGE + 1);
 
     /**
      * @return array{look: list<array<string, mixed>>, more: bool, older: int, closed: list<array<string, mixed>>, closed_more: bool}
