@@ -97,7 +97,7 @@ final class ItemStockRouteTest extends ApiKernelTestCase
 
     /**
      * THE parity check: the website's u = 1 listing $variant and the route's entry for $code show the same `available`; the entry is $expected
-     * (keys in the contract's order); $siteWhy: the website's `site.why` (its writer is on), when given.
+     * (entry()); $siteWhy: the website's `site.why` (its writer is on), when given.
      *
      * @param array<string, mixed> $expected
      */
@@ -113,10 +113,15 @@ final class ItemStockRouteTest extends ApiKernelTestCase
         }
     }
 
-    /** @return array{code: string, item: ?string, sell: bool, why: string, available: ?int} one entry of the answer, keys in the contract's order */
+    /**
+     * One entry of the answer. Its keys come in canonical (sorted) order, as every answer's of the API (Response::envelope canonicalises the
+     * data): a reader takes them by name, never by position.
+     *
+     * @return array{available: ?int, code: string, item: ?string, sell: bool, why: string}
+     */
     private static function entry(string $code, ?string $item, bool $sell, string $why, ?int $available): array
     {
-        return ['code' => $code, 'item' => $item, 'sell' => $sell, 'why' => $why, 'available' => $available];
+        return ['available' => $available, 'code' => $code, 'item' => $item, 'sell' => $sell, 'why' => $why];
     }
 
     private function staffUser(string $role): Caller
@@ -374,7 +379,8 @@ final class ItemStockRouteTest extends ApiKernelTestCase
         self::assertSame($none['items'], self::data($this->ask($hk, $codes, 'hs-key-0001'))['items']);
         self::assertSame([self::entry($ca, $ca, true, 'ok', 9)], self::data($this->ask($hk, [$ca], 'hs-key-0001'))['items']);
         self::assertSame($before, self::counts(), 'no idempotency, listing, audit, feed, ledger, balance, exception or health row');
-        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM idempotency'));
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM idempotency WHERE channel_id = ? OR path LIKE '%items/stock%'", [$hy->channelId]),
+            'no idempotency row of the shop or the route (the fixtures\' own staff rows are theirs)');
         self::assertSame($hayatiListings, (int) self::$db->value('SELECT COUNT(*) FROM channel_listing WHERE channel_id = ?', [$hy->channelId]),
             'no listing is made for a code asked (only a commit links)');
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM orders_only_exception'), 'an unknown code asked opens no staff exception');

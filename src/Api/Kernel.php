@@ -8,6 +8,7 @@ use CW\Api\Controller\AvailabilityController;
 use CW\Api\Controller\ChangesController;
 use CW\Api\Controller\HealthController;
 use CW\Api\Controller\HeartbeatController;
+use CW\Api\Controller\ItemStockController;
 use CW\Api\Controller\ItemSuggestionsController;
 use CW\Api\Controller\ListingsController;
 use CW\Api\Controller\MovementsController;
@@ -33,7 +34,7 @@ use CW\Db;
  *      authenticate: the key's hash AND the channel's IP allowlist (Auth)     401 / 403
  *   3. route                                                                    404 / 405
  *   3b. CW-1145 (HY2): a route this channel's KIND may not call                 403 not_for_this_channel
- *       (an orders_only channel: only ORDERS_ONLY_ROUTES; a website: never the orders_only read route)
+ *       (an orders_only channel: only ORDERS_ONLY_ROUTES; a website: never the orders_only routes ORDERS_ONLY_OWN, CW-1224 HS2)
  *   4. a stock-writing route while the channel is `off`                        409 channel_off
  *   5. every POST needs an Idempotency-Key                                      400
  *   6. the controller; domain outcomes come back as stored OpResults (replays included)
@@ -57,6 +58,8 @@ final class Kernel
      * other route answers it 403 not_for_this_channel, before the off gate and before any controller: no hold at checkout (reserve,
      * release, uncancel), no return, no listings, store choices, snapshots, order snapshots, movements, relay, feed, availability,
      * purchasing or item suggestions. The kind is the server's, never a picker hidden on a page (PLAN 4.2, Codex #13).
+     * CW-1224 (docs/decisions.md HS2): its item stock read (POST /v1/items/stock) is one of its routes; the feed, availability, snapshot, peek
+     * and purchasing stay refused (its figures are asked per CW item code, never through listings).
      */
     public const ORDERS_ONLY_ROUTES = [
         'GET /v1/health',
@@ -66,13 +69,22 @@ final class Kernel
         'POST /v1/reservations/{ref}/unship',
         'POST /v1/reservations/{ref}/cancel',
         self::UNITS_ROUTE,
+        self::ITEM_STOCK_ROUTE,
     ];
     /**
      * The swap release (docs/decisions.md SW22): POST routes that only READ (no lock, no write, no idempotency row): no Idempotency-Key needed.
+     * CW-1224 (HS1): the orders_only item stock read too.
      */
-    public const READ_POSTS = ['POST /v1/stock/peek'];
+    public const READ_POSTS = ['POST /v1/stock/peek', self::ITEM_STOCK_ROUTE];
     /** HY6: the read route of an orders_only channel's units (its connector's repair and the go-live kit); a website is refused it. */
     public const UNITS_ROUTE = 'GET /v1/reservations/{ref}/units';
+    /**
+     * CW-1224 (HS1, HS2): an orders_only channel's stock figure per CW item code, for its own link that writes its site's stock (Hayati Vapes):
+     * a read in any mode; a website is refused it (it has the feed).
+     */
+    public const ITEM_STOCK_ROUTE = 'POST /v1/items/stock';
+    /** The routes ONLY an orders_only channel may call: a website is refused each (403 not_for_this_channel). */
+    public const ORDERS_ONLY_OWN = [self::UNITS_ROUTE, self::ITEM_STOCK_ROUTE];
 
     /** MySQL errors that mean "try again shortly": deadlock after retries, lock wait timeout. */
     private const BUSY_CODES = [1205, 1213];
@@ -137,7 +149,7 @@ final class Kernel
         $channel = (new Auth($db, $this->log))->authenticate($req);
         [$route, $params] = $this->router()->match($req->method, $req->path);
         $sig = $route->method . ' ' . $route->pattern;
-        if ($channel->ordersOnly() ? !in_array($sig, self::ORDERS_ONLY_ROUTES, true) : $sig === self::UNITS_ROUTE) {
+        if ($channel->ordersOnly() ? !in_array($sig, self::ORDERS_ONLY_ROUTES, true) : in_array($sig, self::ORDERS_ONLY_OWN, true)) {
             throw new CwException('not_for_this_channel', $channel->ordersOnly()
                 ? 'this shop\'s orders only hold and take stock in CW (orders_only): this call is not for it'
                 : 'this call is for a shop whose orders only hold and take stock in CW (orders_only)', 403);
@@ -180,6 +192,8 @@ final class Kernel
         $r->add('GET', '/v1/availability', (new AvailabilityController())->index(...));
         // the swap release (SW21): what CW holds on the shelf and on its way, for a packing screen (a read: any mode, no Idempotency-Key)
         $r->add('POST', '/v1/stock/peek', (new StockPeekController())->peek(...));
+        // CW-1224 (HS1-HS3): an orders_only shop's stock figure per CW item code, the feed's figure (a read: any mode, no Idempotency-Key)
+        $r->add('POST', '/v1/items/stock', (new ItemStockController())->stock(...));
         $r->add('GET', '/v1/snapshot', (new SnapshotController())->index(...));
         $r->add('PUT', '/v1/listings', (new ListingsController())->put(...));
         // A store's choice at Add product (docs/decisions.md SC1, SC2): kept for bin/apply_store_choices.php; allowed while the store is off, like

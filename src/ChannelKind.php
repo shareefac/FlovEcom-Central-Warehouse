@@ -10,7 +10,8 @@ namespace CW;
  *   site         a website (Vape and Go, Electrofag, Vape Big): it holds at checkout, reads the feed, has its settings, writer, profit and
  *                pages. Every channel before 0089 is one (the column's default).
  *   orders_only  a shop whose PAID orders only hold, take off and give back stock (Hayati Vapes, a WooCommerce shop VPG's App imports, its
- *                channel code `hayativapes`): no checkout hold, no feed, no snapshot, no money, no writer, no selling mode. Its listings are
+ *                channel code `hayativapes`): no checkout hold, no feed, no snapshot, no money, no writer, no selling mode (its own link
+ *                writes its site's stock from POST /v1/items/stock, the feed's figure per CW item code: CW-1224 HS1-HS8). Its listings are
  *                CW's own (one per CW item code, 1 unit each, linked by CW at the commit, HY4) and its kind is enforced on the SERVER:
  *                the API answers 403 not_for_this_channel to every route but its own (Api\Kernel::ORDERS_ONLY_ROUTES, HY2), and each
  *                service that would treat it as a website refuses it (refuse(), HY7); the pages that list websites leave it out (HY8);

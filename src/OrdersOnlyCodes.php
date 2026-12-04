@@ -16,6 +16,9 @@ use CW\Items\ItemOwners;
  *   - the item (the kept one) is a shop's own item now (CW-1153, item_owner open): `own_item` (a shop's own item is linked on no other
  *     shop, ItemOwnerInvariants O1).
  * There is no "retired" state of an item in CW (sku has none; item_card.discontinued is a card flag, the item still exists and links).
+ * CW-1224 (HS4): the orders_only item stock read (POST /v1/items/stock) uses the same rule through resolveMany(): the same rule() over rows read
+ * in a fixed number of statements (the codes at once, then one statement per merge level), never one query per code; resolve() reads row by
+ * row exactly as before (the commit's statements and lock order are unchanged).
  */
 final class OrdersOnlyCodes
 {
@@ -29,18 +32,102 @@ final class OrdersOnlyCodes
     public static function resolve(Db $db, array $codes, bool $forShare): array
     {
         $lock = $forShare ? ' FOR SHARE' : '';
+        return self::rule(
+            $db,
+            $codes,
+            static fn (string $upper): ?array => $db->one('SELECT id, code, merged_into_sku_id FROM sku WHERE code = ?' . $lock, [$upper]),
+            static fn (int $id): ?array => $db->one('SELECT id, code, merged_into_sku_id FROM sku WHERE id = ?' . $lock, [$id]),
+        );
+    }
+
+    /**
+     * resolve()'s answers for many codes with plain reads (no lock) in a fixed number of statements: every code's item in ONE statement, then
+     * each merge level's items in one statement (none when no code asked is merged; at most MAX_HOPS levels, as resolve() follows at most
+     * MAX_HOPS), then the owners (ItemOwners::open, one statement). The same rule() decides; only how the rows are read differs.
+     *
+     * @param list<string> $codes
+     * @return array<string, array{sku_id: ?int, sku_code: ?string, alias_of: ?string, reason: ?string}> keyed by the code as given
+     */
+    public static function resolveMany(Db $db, array $codes): array
+    {
+        $uppers = [];
+        foreach ($codes as $code) {
+            $upper = self::normal((string) $code);
+            if ($upper !== null) {
+                $uppers[$upper] = true;
+            }
+        }
+        $byCode = [];
+        $byId = [];
+        $fresh = [];
+        foreach (array_chunk(array_map('strval', array_keys($uppers)), 1000) as $chunk) {
+            foreach ($db->all('SELECT id, code, merged_into_sku_id FROM sku WHERE code IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk) as $r) {
+                $byCode[strtoupper((string) $r['code'])] = $r;
+                $byId[(int) $r['id']] = $r;
+                $fresh[] = $r;
+            }
+        }
+        $asked = $byId; // ids read (found or not): never read twice
+        for ($hop = 0; $hop < self::MAX_HOPS; $hop++) {
+            $want = [];
+            foreach ($fresh as $r) {
+                if ($r['merged_into_sku_id'] !== null && !isset($asked[(int) $r['merged_into_sku_id']])) {
+                    $want[(int) $r['merged_into_sku_id']] = true;
+                }
+            }
+            if ($want === []) {
+                break;
+            }
+            $want = array_keys($want);
+            $fresh = [];
+            foreach (array_chunk($want, 1000) as $chunk) {
+                foreach ($db->all('SELECT id, code, merged_into_sku_id FROM sku WHERE id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk) as $r) {
+                    $byId[(int) $r['id']] = $r;
+                    $fresh[] = $r;
+                }
+            }
+            foreach ($want as $id) {
+                $asked[$id] = true;
+            }
+        }
+        return self::rule(
+            $db,
+            $codes,
+            static fn (string $upper): ?array => $byCode[$upper] ?? null,
+            static fn (int $id): ?array => $byId[$id] ?? null,
+        );
+    }
+
+    /** A code as the rule compares it: upper case, trimmed, in the CW-nnnnnn form; null for any other form. */
+    public static function normal(string $code): ?string
+    {
+        $upper = strtoupper(trim($code));
+        return preg_match(self::CODE, $upper) === 1 ? $upper : null;
+    }
+
+    /**
+     * THE rule (class docblock), over rows read by $byCode (an upper-case code's item row) and $byId (an item id's row): each row
+     * {id, code, merged_into_sku_id}, or null when there is none.
+     *
+     * @param list<string> $codes
+     * @param \Closure(string): ?array<string, mixed> $byCode
+     * @param \Closure(int): ?array<string, mixed> $byId
+     * @return array<string, array{sku_id: ?int, sku_code: ?string, alias_of: ?string, reason: ?string}>
+     */
+    private static function rule(Db $db, array $codes, \Closure $byCode, \Closure $byId): array
+    {
         $out = [];
         $kept = [];
         foreach ($codes as $code) {
-            $upper = strtoupper(trim($code));
-            $row = preg_match(self::CODE, $upper) === 1 ? $db->one('SELECT id, code, merged_into_sku_id FROM sku WHERE code = ?' . $lock, [$upper]) : null;
+            $upper = self::normal($code);
+            $row = $upper === null ? null : $byCode($upper);
             if ($row === null) {
                 $out[$code] = ['sku_id' => null, 'sku_code' => null, 'alias_of' => null, 'reason' => 'unknown_item'];
                 continue;
             }
             $asked = (string) $row['code'];
             for ($hops = 0; $row !== null && $row['merged_into_sku_id'] !== null && $hops < self::MAX_HOPS; $hops++) {
-                $row = $db->one('SELECT id, code, merged_into_sku_id FROM sku WHERE id = ?' . $lock, [(int) $row['merged_into_sku_id']]);
+                $row = $byId((int) $row['merged_into_sku_id']);
             }
             if ($row === null || $row['merged_into_sku_id'] !== null) {
                 $out[$code] = ['sku_id' => null, 'sku_code' => null, 'alias_of' => null, 'reason' => 'unknown_item'];

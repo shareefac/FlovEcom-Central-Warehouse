@@ -108,6 +108,66 @@ final class Availability
     }
 
     /**
+     * CW-1224 (POST /v1/items/stock; docs/decisions.md HS1-HS8): per CW item code an orders_only shop asks, the figure the three websites are
+     * told for a units_per_item 1 listing of that item on a channel selling from $channelId's sellable warehouse(s), and whether it may be sold.
+     * Each code is resolved by the commit's own rule (OrdersOnlyCodes: the CW-nnnnnn form, merged items followed, another shop's own item refused),
+     * the figure is the feed's own expression (availableSql(), floored by u = 1 as Reservations::listingUnits floors every listing), the block
+     * is the item card's 'sell' test SiteView::blocks uses (ItemCompliance::selling) and `stopped` is the item's sell_policy. Entries, one per code
+     * in the order given (`code` as given):
+     *   item null, sell false, why unknown_item | own_item, available null      the code does not resolve / another shop's own item;
+     *   item <the kept code>, sell false, why blocked, available <figure>       the item card forbids selling it (before stopped, as SiteView::rule);
+     *   item <the kept code>, sell false, why stopped, available <figure>       sell_policy stopped;
+     *   item <the kept code>, sell true, why ok, available <figure>             otherwise (legacy, strict and backorder alike; the figure is signed).
+     * `seq` is the feed head read FIRST (as snapshot() reads it), so no figure is older than it. Plain reads, no lock, nothing written; a fixed
+     * number of statements whatever the number of codes (the head, the codes, one per merge level only when a merged code is asked, the owners,
+     * the figures with the policies, the cards): no query per code.
+     *
+     * @param list<string> $codes at most 200 (the controller's limit), none twice
+     * @return array{items: list<array{code: string, item: ?string, sell: bool, why: string, available: ?int}>, seq: int}
+     */
+    public function itemStock(int $channelId, array $codes): array
+    {
+        $seq = $this->headSeq();
+        $resolved = OrdersOnlyCodes::resolveMany($this->db, $codes);
+        $skus = [];
+        foreach ($resolved as $r) {
+            if ($r['sku_id'] !== null) {
+                $skus[$r['sku_id']] = true;
+            }
+        }
+        $skus = array_keys($skus);
+        $rows = [];
+        $blocked = [];
+        if ($skus !== []) {
+            foreach ($this->db->all(
+                'SELECT s.id, s.sell_policy, ' . self::availableSql('s.id', '?') . ' AS avail FROM sku s WHERE s.id IN (' . self::marks($skus) . ')',
+                [$channelId, ...$skus],
+            ) as $r) {
+                $rows[(int) $r['id']] = ['policy' => $r['sell_policy'] === null ? null : (string) $r['sell_policy'], 'avail' => (int) ($r['avail'] ?? 0)];
+            }
+            $blocked = (new Catalogue\ItemCompliance($this->db))->selling($skus);
+        }
+        $items = [];
+        foreach ($codes as $code) {
+            $code = (string) $code;
+            $r = $resolved[$code] ?? null;
+            $sku = $r['sku_id'] ?? null;
+            if ($r === null || $sku === null || !isset($rows[$sku])) {
+                $items[] = ['code' => $code, 'item' => null, 'sell' => false, 'why' => $r['reason'] ?? 'unknown_item', 'available' => null];
+                continue;
+            }
+            $why = match (true) {
+                isset($blocked[$sku]) => 'blocked',
+                $rows[$sku]['policy'] === 'stopped' => 'stopped',
+                default => 'ok',
+            };
+            $items[] = ['code' => $code, 'item' => (string) $r['sku_code'], 'sell' => $why === 'ok', 'why' => $why,
+                'available' => Reservations::listingUnits($rows[$sku]['avail'], 1)];
+        }
+        return ['items' => $items, 'seq' => $seq];
+    }
+
+    /**
      * One page of every listing of the channel, by listing id (the 15-minute snapshot).
      *
      * @return array{listings: list<array<string, mixed>>, next_after_listing: ?int, seq: int}
@@ -207,6 +267,20 @@ final class Availability
     public function headSeq(): int
     {
         return (int) ($this->db->value('SELECT MAX(seq) FROM stock_change') ?? 0);
+    }
+
+    /**
+     * THE selling figure of one item for one channel, in central units, as SQL (a scalar subquery): SUM over the channel's sellable
+     * warehouse(s) of (on_hand + incoming - allocated - held) (PJ1; Stock::available is the same sum for one locked balance). NULL when the item
+     * has no balance there (a caller reads it as 0). $sku and $channel are SQL expressions (a column, or `?` bound by the caller), never input.
+     * One text for the feed (values(): every listing view of /v1/changes, /v1/snapshot, /v1/availability) and the orders_only item read
+     * (itemStock(), CW-1224 HS3), so the two can never tell a different figure; the feed's text is byte for byte the one before HS3.
+     */
+    public static function availableSql(string $sku, string $channel): string
+    {
+        return '(SELECT SUM(b.on_hand + b.incoming - b.allocated - b.held) FROM channel_warehouse cw '
+            . '   JOIN stock_balance b ON b.warehouse_id = cw.warehouse_id AND b.sku_id = ' . $sku . ' '
+            . '   WHERE cw.channel_id = ' . $channel . ' AND cw.is_sellable = 1)';
     }
 
     /**
@@ -344,9 +418,7 @@ final class Availability
         $rows = $this->db->all(
             'SELECT cl.id, cl.external_variant_id, cl.status, cl.units_per_item, '
             . "IF(cl.status IN ('mapped', 'quarantined'), cl.sku_id, NULL) AS sku_id, s.code, s.sell_policy, "
-            . '(SELECT SUM(b.on_hand + b.incoming - b.allocated - b.held) FROM channel_warehouse cw '
-            . '   JOIN stock_balance b ON b.warehouse_id = cw.warehouse_id AND b.sku_id = cl.sku_id '
-            . '   WHERE cw.channel_id = cl.channel_id AND cw.is_sellable = 1) AS avail '
+            . self::availableSql('cl.sku_id', 'cl.channel_id') . ' AS avail '
             . "FROM channel_listing cl LEFT JOIN sku s ON s.id = cl.sku_id AND cl.status IN ('mapped', 'quarantined') "
             . 'WHERE cl.channel_id = ? AND cl.id IN (' . self::marks($ids) . ') ORDER BY cl.id',
             [$channelId, ...$ids],
