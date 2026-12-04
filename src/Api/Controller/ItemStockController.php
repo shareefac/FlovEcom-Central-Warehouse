@@ -10,7 +10,7 @@ use CW\Availability;
 use CW\CwException;
 
 /**
- * POST /v1/items/stock {codes: [1..200 CW item codes]} (CW-1224, docs/decisions.md HS1-HS9): per CW item code, the stock figure the three
+ * POST /v1/items/stock {codes: [1..200 CW item codes]} (CW-1224, docs/decisions.md HS1-HS11): per CW item code, the stock figure the three
  * websites are told for a units_per_item 1 listing of that item, for an orders_only shop (Hayati Vapes) whose own link writes its site's stock
  * (Availability::itemStock says what each entry means). The store's key; an orders_only store ONLY (Api\Kernel refuses a website first, and
  * this controller again: a website has the feed); every mode (a read: no stock moves). No lock, no write of any kind, no idempotency row: the

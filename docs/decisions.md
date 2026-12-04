@@ -23819,7 +23819,7 @@ on-its-way test sees the on-hand figure less the units of the same item before i
 VERIFY). On hand 1 and two units not_on_shelf = one write-off (and its mark) + one on_its_way, as two calls give. Nits (F12): SaleSwaps::ofOrder's
 `resolved` cast applies; apply() reads a swap partner's re-send figures on the same test as reown() (re-sends OR their cost).
 
-## The Hayati stock link, the CW side (CW-1224, branch `hayati-sitestock`, 4 Dec 2026; HS1-HS9; no migration)
+## The Hayati stock link, the CW side (CW-1224, branch `hayati-sitestock`, 4 Dec 2026; HS1-HS11; no migration)
 
 The owner (CW chat, 4 Dec 2026): 11:44 "now on hayati vapes the stock doesnot match our cw now what we need to do to hayati vapes work as other
 3 websites. like to show stock and match and all"; 11:52 "Yes, build it" (on the test copies only; going live needs his word again). Built from
@@ -23829,8 +23829,8 @@ separate build in VPG's App) writes the stock on the WooCommerce site. Nothing h
 **HS1. The route.** `POST /v1/items/stock` `{"codes": ["CW-000123", ...]}` (Api\Controller\ItemStockController; Availability::itemStock). A READ
 POST (Api\Kernel::READ_POSTS, as the swap release's peek, SW22): no Idempotency-Key needed, one sent is ignored (no idempotency row, so the same
 key with another body is not a 422). Answer 200 `{"items": [...], "seq": <int>}`: one entry per code, in the order asked:
-`{code (as sent), item (the resolved CW code | null), sell (bool), why (word), available (int | null)}`. `seq` is the feed head, read FIRST (as
-GET /v1/snapshot reads it), so no figure in the answer is older than it. Every answer's keys come in canonical (sorted) order, as every API
+`{code (as sent), item (the resolved CW code | null), sell (bool), why (word), available (int | null)}`. `seq` is the feed head of the SAME
+moment as every figure, code and block in the answer (one consistent snapshot, HS10). Every answer's keys come in canonical (sorted) order, as every API
 answer's (Response::envelope): a reader takes them by name. The body is strict: exactly the one key `codes` (any other key, `codes` missing or
 not a JSON list - `{"codes": {}}` and `{"codes": {"0": ...}}` are refused from the JSON's own shape) and 1 to 200 codes, each a STRING of 1-32
 printable ASCII characters without a space (the commit's id rule, `[\x21-\x7e]`, shorter), none twice (byte for byte: `CW-000123` and
@@ -23871,11 +23871,12 @@ channel_listing, touching invariants OO7 / OO8) and would still say `writer_off`
 Peek (shelf and on its way, allocated and held not taken off) and /v1/purchasing (no incoming, every sellable warehouse) give other figures.
 A read keyed by CW item code needs no listing, writes nothing, and reuses the feed's figure, the commit's code rule and the card block.
 **HS7. CW writes nothing for it; no writer switch.** channel.site_writer stays 0 for the kind (OO3 unchanged; ChannelAdmin still refuses the
-switch for it): CW answers, the store's own link writes its site. The route takes no lock and writes no row of any kind (no idempotency,
+switch for it): CW answers, the store's own link writes its site. The route takes no row lock and writes no row of any kind (no idempotency,
 listing, audit, feed, ledger, balance, exception or health row: counted before and after in the test, with an unknown code that a commit would
 open an exception for). Statements per call do not grow with the codes (the test: 1 code and 200 codes, merged among them, read with as many
 statements; none a write or a lock): the key check, the feed head, the codes, one per merge level when a merged code is asked, the owners, the
-figures with the policies, the cards. Full size: HS9.
+figures with the policies, the cards; all inside one read-only consistent snapshot (HS10). The fixed number of reads is on record in HS11.
+Full size: HS9.
 **HS8. The heartbeat may carry a `stock` object (DESIGN D5).** POST /v1/heartbeat already keeps every key of its body in channel_health.payload
 (canonical JSON, at most 16,384 bytes: a larger body is 413), validating only its known keys; no reader looks at `$.stock` (the health check
 reads `flagged_units` / `flagged_oldest_age_sec` only), so a `stock` object {mode, due, errors, oldest_due_sec, last_ok_at} from the shop's
@@ -23888,4 +23889,28 @@ then writes nothing. Full size (tests/perf/item_stock_bench.php on the CW test b
 2,048,000 ledger rows, 500 merged items, 81 own items, 4,000 item cards of which 60 block, 200,000 feed rows; `runs_a/perf2.log`): 20 calls
 of 200 codes each (blocked, stopped, merged, own and unknown among them) through the real kernel: median 28.8 ms, slowest 31.5 ms, 7
 statements each (the key check and 6 reads, every one by a key: uq_sku_code, PRIMARY; item_owner's 81 rows scanned); the read alone median
-26.5 ms; one writer run's 892 codes in 5 calls: 126 ms. The limit was 0.25 s per call.
+26.5 ms; one writer run's 892 codes in 5 calls: 126 ms. The limit was 0.25 s per call. Measured again ONCE after fix round 1's snapshot (HS10;
+`runs_a/r1_perf.log`, the same rows): median 36.3 ms, slowest 56.3 ms per call of 200 codes, 10 statements received by the server per call
+(the session's Questions: the key check, the 6 reads, the snapshot's 3); the read alone median 35.4 ms; the writer run's 892 codes 222 ms.
+
+### Fix round 1 (the outside review of both halves, review_r1/codex_r1_findings.txt 15, 21, 22; the lead's LEAD_DECISIONS_R1.md A1, A2; 4 Dec 2026): HS10-HS11
+
+**HS10. One moment (Codex 15, A1).** The route read the feed head, the codes, the merge levels, the owners, the figures and the cards in
+separate statements under READ COMMITTED, so a commit between two of them could give an answer that never existed (code A resolved to B,
+then a split moved B's stock before the figure was read; or the seq of the moment before with a figure, a policy, a block or an owner of the
+moment after). Availability::itemStock now runs every read inside ONE read-only consistent snapshot, CW's existing helper Ops\Snapshot::read
+(REPEATABLE READ, START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY): no row lock is taken, nothing is written, it never blocks a writer,
+and the answer is one moment with `seq` that moment's feed head. The snapshot adds three statements to a call (its start, the isolation of the
+next transaction, its end), whatever the number of codes. Test (ItemStockRouteTest::testTheAnswerIsOneMomentWhateverCommitsBetweenItsReads): a
+second session commits between two of the route's reads (a stock move after the feed head, a merge after the codes, a stop before the figures,
+a block after the figures, an owner after the merge level); each answer is exactly what a call just before the change answers, and a call
+after it shows the change. On 0b0efb6a all five answers mixed two moments (runs_a/r1_red2.log); green with the snapshot (runs_a/r1_g1.log).
+**HS11. On record: the number of reads and the code characters (Codex 21, 22; A2: the lead accepted both; DESIGN D1 corrected by the lead).**
+(a) DESIGN D1 asked for "one or two statements for 200 codes". The route uses a FIXED number instead, which never grows with the number of
+codes: the feed head, the codes (one statement for all), one statement per merge level only when a merged code's chain needs it (none for
+ordinary codes), the owners, the figures with the policies, the cards - 5 reads for 200 ordinary codes, 6 with merged codes among them -
+plus the API's key check and the
+snapshot's three (HS10). The reads are the existing code's (Availability's figure, OrdersOnlyCodes' rule, ItemOwners, ItemCompliance), not a
+second copy folded into one statement; full size: HS9. (b) A code is 1-32 characters of `[\x21-\x7e]`: printable ASCII WITHOUT a space,
+the commit's own id rule (Reservations::id). D1's "printable" was read that way on purpose: `" CW-000123"` is a 400, not trimmed into a
+match; the store's link sends normalised codes (CW-nnnnnn).

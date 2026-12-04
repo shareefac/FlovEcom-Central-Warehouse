@@ -20,7 +20,7 @@ use CW\Tests\Support\RecordingStatement;
 use CW\Tests\Support\TestDb;
 
 /**
- * CW-1224 (docs/decisions.md HS1-HS9; DESIGN D1, D5): POST /v1/items/stock through the real /v1 kernel. An orders_only shop (Hayati Vapes)
+ * CW-1224 (docs/decisions.md HS1-HS11; DESIGN D1, D5): POST /v1/items/stock through the real /v1 kernel. An orders_only shop (Hayati Vapes)
  * asks, per CW item code, the stock figure the three websites are told: `available` = SUM over the channel's sellable warehouse of
  * (on_hand + incoming - allocated - held), the feed's figure of a units_per_item 1 listing.
  *  - PARITY (decisive): in every state the tests can make (on hand, on its way, a held unit, an allocated unit, below zero, no balance row,
@@ -31,6 +31,7 @@ use CW\Tests\Support\TestDb;
  *  - only an orders_only shop may ask (a website: 403 not_for_this_channel), in every mode; no Idempotency-Key needed, one sent is ignored;
  *  - nothing is written (no idempotency, listing, audit, feed, ledger or exception row);
  *  - the statements of one call do not grow with the number of codes (no query per code);
+ *  - the answer is ONE moment: a commit by another session between two of its reads never shows (fix round 1, HS10);
  *  - the feed's own figure SQL is byte for byte what it was (the expression is shared, not copied);
  *  - an orders_only heartbeat may carry a `stock` object: accepted and stored as every heartbeat body is today (D5).
  * Literals only for the new route (no class of the release is named), so the file runs on the base (46b0eaf4) and fails there on its assertions.

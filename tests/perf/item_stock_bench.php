@@ -12,7 +12,7 @@ declare(strict_types=1);
  * gate, the strict body, the read, the answer):
  *
  *  1. --reps calls of 200 codes each (a different 200 each call: mostly items, some blocked, merged, own, unknown; every `why` must be
- *     answered or the bench fails): median and slowest, the
+ *     answered or the bench fails): median and slowest, every statement the server received for one call (Questions), the
  *     statements per call (all of them, the key check included), the EXPLAIN of the read's statements;
  *  2. the read alone (Availability::itemStock) for the same calls;
  *  3. one connector run's worth: --writer codes (892 on 4 Dec) in calls of 200: the total.
@@ -226,8 +226,14 @@ foreach (['ok', 'blocked', 'stopped', 'unknown_item', 'own_item'] as $w) {
         exit(1);
     }
 }
+// every statement the server received for one call, the snapshot's start and end included (PDO::exec is not seen by RecordingStatement):
+// the session's Questions counter before and after (the second SHOW counts itself once)
+$questions = static fn (): int => (int) $rec->pdo()->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+$q0 = $questions();
+$call($codesFor(0));
+$sentPerCall = $questions() - $q0 - 1;
 sort($ms);
-$out['kernel_200'] = ['calls' => $opt['reps'], 'median_ms' => round($ms[intdiv(count($ms), 2)], 2), 'max_ms' => round(end($ms), 2), 'min_ms' => round($ms[0], 2),
+$out['kernel_200'] = ['calls' => $opt['reps'], 'statements_sent_per_call' => $sentPerCall, 'median_ms' => round($ms[intdiv(count($ms), 2)], 2), 'max_ms' => round(end($ms), 2), 'min_ms' => round($ms[0], 2),
     'statements_per_call' => array_values(array_unique($st)), 'answers_by_why' => $why, 'statements' => $lastSql];
 
 // the read alone
