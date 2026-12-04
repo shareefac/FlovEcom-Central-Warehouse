@@ -118,17 +118,30 @@ final class Availability
      *   item <the kept code>, sell false, why blocked, available <figure>       the item card forbids selling it (before stopped, as SiteView::rule);
      *   item <the kept code>, sell false, why stopped, available <figure>       sell_policy stopped;
      *   item <the kept code>, sell true, why ok, available <figure>             otherwise (legacy, strict and backorder alike; the figure is signed).
-     * `seq` is the feed head read FIRST (as snapshot() reads it), so no figure is older than it. Plain reads, no lock, nothing written; a fixed
-     * number of statements whatever the number of codes (the head, the codes, one per merge level only when a merged code is asked, the owners,
-     * the figures with the policies, the cards): no query per code.
+     * Every read - the feed head (`seq`), the codes, the merge levels, the owners, the figures with the policies, the cards - runs inside ONE
+     * read-only consistent snapshot (Ops\Snapshot::read: REPEATABLE READ, START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY; fix round 1,
+     * HS10): the answer is one moment, `seq` that moment's feed head, never a mix of a moment before and after a commit between two reads. No
+     * lock, nothing written. A FIXED number of reads whatever the number of codes (HS7: the head, the codes, one per merge level only when a
+     * merged code is asked, the owners, the figures, the cards; plus the snapshot's start and end): no query per code.
      *
      * @param list<string> $codes at most 200 (the controller's limit), none twice
      * @return array{items: list<array{code: string, item: ?string, sell: bool, why: string, available: ?int}>, seq: int}
      */
     public function itemStock(int $channelId, array $codes): array
     {
-        $seq = $this->headSeq();
-        $resolved = OrdersOnlyCodes::resolveMany($this->db, $codes);
+        return Ops\Snapshot::read($this->db, fn (Db $db): array => $this->itemStockRead($db, $channelId, $codes));
+    }
+
+    /**
+     * itemStock()'s reads, on $db inside the caller's snapshot.
+     *
+     * @param list<string> $codes
+     * @return array{items: list<array{code: string, item: ?string, sell: bool, why: string, available: ?int}>, seq: int}
+     */
+    private function itemStockRead(Db $db, int $channelId, array $codes): array
+    {
+        $seq = $this->headSeq(); // $this->db is $db: the same connection, inside the snapshot
+        $resolved = OrdersOnlyCodes::resolveMany($db, $codes);
         $skus = [];
         foreach ($resolved as $r) {
             if ($r['sku_id'] !== null) {
@@ -139,13 +152,13 @@ final class Availability
         $rows = [];
         $blocked = [];
         if ($skus !== []) {
-            foreach ($this->db->all(
+            foreach ($db->all(
                 'SELECT s.id, s.sell_policy, ' . self::availableSql('s.id', '?') . ' AS avail FROM sku s WHERE s.id IN (' . self::marks($skus) . ')',
                 [$channelId, ...$skus],
             ) as $r) {
                 $rows[(int) $r['id']] = ['policy' => $r['sell_policy'] === null ? null : (string) $r['sell_policy'], 'avail' => (int) ($r['avail'] ?? 0)];
             }
-            $blocked = (new Catalogue\ItemCompliance($this->db))->selling($skus);
+            $blocked = (new Catalogue\ItemCompliance($db))->selling($skus);
         }
         $items = [];
         foreach ($codes as $code) {
