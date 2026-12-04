@@ -86,6 +86,20 @@ final class PaypalChoiceSizeTest extends IntegrationTestCase
         $pp7 = array_values(array_filter(PaypalInvariants::check(self::$db), static fn (string $l): bool => str_starts_with($l, 'PP7')));
         $checkSec = microtime(true) - $t;
         self::assertSame([], $pp7);
-        fwrite(STDERR, sprintf("[size] 2,000 live + 20,000 void choices: the page %.3f s, PP1-PP7 %.3f s\n", $pageSec, $checkSec));
+        // the final review, row 2: every run decides every row with a live choice again (once a decideAll: rematch()'s first round), never the
+        // loop guard; the first decision of these made-up rows sets what a decision keeps (its forms), the second changes nothing
+        $fees = new PaypalFees(self::$db);
+        $t = microtime(true);
+        $first = $fees->decideAll(\CW\Caller::system('paypal_test'), 'vapeandgo', null);
+        $firstSec = microtime(true) - $t;
+        $t = microtime(true);
+        $again = $fees->decideAll(\CW\Caller::system('paypal_test'), 'vapeandgo', null);
+        $againSec = microtime(true) - $t;
+        self::assertSame([2000, 0], [$first, $again], 'every live choice decided once a run; the second run moves nothing');
+        self::assertSame(2000, (int) self::$db->value("SELECT COUNT(*) FROM paypal_txn WHERE txn_id LIKE 'SZ%' AND count_state = 'not_counted' AND due = 0"));
+        self::assertLessThan(60.0, $againSec, 'a run re-checking 2,000 live choices');
+        self::assertSame([], array_values(array_filter(PaypalInvariants::check(self::$db), static fn (string $l): bool => str_starts_with($l, 'PP'))));
+        fwrite(STDERR, sprintf("[size] 2,000 live + 20,000 void choices: the page %.3f s, PP1-PP7 %.3f s; a run re-checking the 2,000: %.2f s (first %.2f s)\n",
+            $pageSec, $checkSec, $againSec, $firstSec));
     }
 }

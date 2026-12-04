@@ -725,6 +725,82 @@ final class PaypalChoiceTest extends StockTestCase
         self::assertStringContainsString('CW cannot match that refund to PayPal (its fee is counted)', \CW\Ui\Words::PAYPAL_LOOK['refund_not_on_paypal']);
     }
 
+    /**
+     * The final review, row 1 (High): A PERSON'S CLICK NEVER MOVES MONEY. A release before this one (it never reads the choices) counted a £7 fee on
+     * a closed payment PayPal corrected to a sale, then the shop's first fee day moved past it: Open again and Close (whose second decision after
+     * the live choice is found would decide it) are refused, nothing written, the profit unchanged; the job's next run decides it (the choice void).
+     */
+    public function testAPersonsClickNeverMovesMoney(): void
+    {
+        $http = $this->world();
+        $who = $this->person();
+        $n1 = self::row(self::N1);
+        $c = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', null);
+        // the release before: the choice unseen, PayPal's correction read and decided (the fee counts on the shop's line), the choice live again
+        self::$db->exec("UPDATE paypal_txn_choice SET state = 'void', void_reason = 'changed', void_actor = 'system:test', void_at = UTC_TIMESTAMP(6) WHERE id = ?", [$c['choice']]);
+        $month = self::month();
+        $month['N1'] = ['transaction_updated_date' => '2026-11-22T10:00:00Z'] + PaypalTx::row(self::N1, 'T0006', '2026-11-20T22:09:11Z', '350.00', '-7.00', '1312009');
+        $http->set(array_values($month));
+        self::fees()->run(self::system(), self::api($http), '2026-11-18', '2026-11-24', 'nightly');
+        self::$db->exec("UPDATE paypal_txn_choice SET state = 'live', void_reason = NULL, void_actor = NULL, void_at = NULL WHERE id = ?", [$c['choice']]);
+        $n1 = self::row(self::N1);
+        self::assertSame(['counts', 'shop', 700, 0], [$n1['count_state'], $n1['alloc_dest'], (int) $n1['alloc_pence'], (int) $n1['due']], 'the fee counted, the choice live');
+        // the shop's first fee day moves past it (deciding the row again now would take the £7 out of the profit)
+        $this->setting('profit.paypal_from_vapeandgo', '"2026-11-21"');
+        $profit = $this->profit();
+        self::refused(static fn () => self::fees()->reopenLook($who, (int) $n1['id'], (int) $n1['version']), 'paypal_row_due', 409, 'open again on a row with money');
+        self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'business_cost', null), 'paypal_row_due', 409,
+            'close (its second decision) on a row with money');
+        self::assertSame($profit, $this->profit(), 'no money moved by a click');
+        // the job's next run decides it: no longer a look, the choice void
+        self::fees()->run(self::system(), self::api($http), '2026-11-18', '2026-11-24', 'nightly');
+        self::assertSame(['void', 'not_needed'], array_values((array) self::$db->one('SELECT state, void_reason FROM paypal_txn_choice WHERE id = ?', [$c['choice']])));
+        self::assertSame([], PaypalInvariants::check(self::$db));
+    }
+
+    /**
+     * The final review, row 2: every run re-checks every live choice through the one decision path (rematch() marks every row with one). A release
+     * before this one decided a closed payment as a denied sale (not counted, the choice still live): the next run makes the choice void. Closing
+     * and deciding again never hit the loop guard.
+     */
+    public function testEveryRunRechecksEveryLiveChoice(): void
+    {
+        $http = $this->world();
+        $who = $this->person();
+        $n1 = self::row(self::N1);
+        $c = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', null);
+        $u1 = self::row('7A0000000000000U1');
+        $cu = self::fees()->closeLook($who, (int) $u1['id'], (int) $u1['version'], 'business_cost', null);
+        self::$db->exec("UPDATE paypal_txn_choice SET state = 'void', void_reason = 'changed', void_actor = 'system:test', void_at = UTC_TIMESTAMP(6) WHERE id = ?", [$c['choice']]);
+        $month = self::month();
+        $month['N1'] = ['transaction_updated_date' => '2026-11-22T10:00:00Z'] + PaypalTx::row(self::N1, 'T0006', '2026-11-20T22:09:11Z', '353.95', null, null, 'D');
+        $http->set(array_values($month));
+        self::fees()->run(self::system(), self::api($http), '2026-11-18', '2026-11-24', 'nightly');
+        self::$db->exec("UPDATE paypal_txn_choice SET state = 'live', void_reason = NULL, void_actor = NULL, void_at = NULL WHERE id = ?", [$c['choice']]);
+        self::assertSame(['not_counted', 'D', 0], [self::row(self::N1)['count_state'], self::row(self::N1)['status'], (int) self::row(self::N1)['due']]);
+        self::assertNotSame([], array_values(array_filter(PaypalInvariants::check(self::$db), static fn (string $l): bool => str_starts_with($l, 'PP7'))), 'a stale choice');
+        self::fees()->run(self::system(), self::api($http), '2026-11-18', '2026-11-24', 'nightly');
+        self::assertSame(['void', 'not_needed'], array_values((array) self::$db->one('SELECT state, void_reason FROM paypal_txn_choice WHERE id = ?', [$c['choice']])),
+            'the next run made it void');
+        self::assertSame('live', self::$db->value('SELECT state FROM paypal_txn_choice WHERE id = ?', [$cu['choice']]), 'a choice that still holds stands');
+        self::assertSame(0, self::fees()->decideAll(self::system(), 'vapeandgo', null), 'decided again: nothing moves, no loop');
+        self::assertSame([], PaypalInvariants::check(self::$db));
+    }
+
+    /** The final review, row 15: the SQL form of the one rule (the page lists the rows a person can close first) says what closable() says, row by row. */
+    public function testTheClosableRuleInSqlIsTheSameRule(): void
+    {
+        $this->world();
+        self::assertStringContainsString("look_reason IN ('" . implode("', '", PaypalFees::CLOSABLE) . "')", PaypalFees::CLOSABLE_SQL);
+        foreach (self::$db->all('SELECT t.*, (' . PaypalFees::CLOSABLE_SQL . ') AS by_sql FROM paypal_txn t ORDER BY id') as $r) {
+            self::assertSame(PaypalFees::closable($r), (bool) $r['by_sql'], (string) $r['txn_id']);
+        }
+        self::$db->exec("UPDATE paypal_txn SET pp_conflict = 1 WHERE txn_id = ?", [self::N1]);
+        $r = self::$db->one('SELECT t.*, (' . PaypalFees::CLOSABLE_SQL . ') AS by_sql FROM paypal_txn t WHERE txn_id = ?', [self::N1]) ?? [];
+        self::assertSame([false, false], [PaypalFees::closable($r), (bool) $r['by_sql']]);
+        self::$db->exec("UPDATE paypal_txn SET pp_conflict = 0 WHERE txn_id = ?", [self::N1]);
+    }
+
     public function testStatusSaysClosedByAPerson(): void
     {
         $this->world();

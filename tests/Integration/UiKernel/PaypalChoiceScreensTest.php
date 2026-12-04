@@ -186,6 +186,50 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertStringNotContainsString('if it is under Closed by a person, it is done', $old->text());
     }
 
+    /**
+     * The final review, row 15: the payments a person can close come FIRST (then the others, each group newest first), so one is never hidden behind
+     * 200 newer payments only the CW team looks at; 200 a list; the closed list says how an older close is opened again.
+     */
+    public function testThePaymentsYouCanCloseComeFirst(): void
+    {
+        $user = $this->uiUser(['finance', 'expenses']);
+        $vpg = (int) self::$db->value("SELECT id FROM channel WHERE code = 'vapeandgo'");
+        $run = (int) self::$db->value('SELECT MAX(id) FROM paypal_run');
+        $vals = [];
+        for ($i = 1; $i <= 205; $i++) {
+            // newer than every closable row, in euros: the CW team's
+            $vals[] = sprintf("('vapeandgo', %d, 'EU%013d', 'T0006', 'S', '2026-11-23 %02d:%02d:00', '2026-11-23', 'EUR', -100, 0, 'none', 'none', 'sale', 'look', 'currency', 0, %d, %d, "
+                . 'NOW(6), NOW(6))', $vpg, $i, intdiv($i, 60), $i % 60, $run, $run);
+        }
+        self::$db->exec('INSERT INTO paypal_txn (account, channel_id, txn_id, event_code, status, initiated_at, day, currency, amount_pence, fee_pence, invoice_state, custom_state, '
+            . 'kind, count_state, look_reason, due, first_run, last_run, read_at, changed_at) VALUES ' . implode(', ', $vals));
+        $job = $this->signIn($user);
+        $page = $job->get(self::PATH);
+        self::assertSame(200, $page->status, $page->describe());
+        $rows = self::rows($page, 'pp-look');
+        self::assertCount(200, $rows, '200 a list');
+        self::assertStringContainsString(self::N1, implode(' ', $rows[0]), 'the newest payment a person can close first');
+        self::assertStringContainsString('7B0000000000000U1', implode(' ', $rows[1]));
+        self::assertTrue($page->hasForm(self::PATH . '/' . self::id(self::N1) . '/close'));
+        self::assertStringContainsString('EU0000000000205', implode(' ', $rows[2]), 'then the others, the newest first');
+        self::assertStringContainsString('Only the first 200 are listed: the payments you can close first, then the others, the newest first.', $page->text());
+        // 201 closes: the newest 200 listed, and a line says how an older one is opened again
+        $staff = (int) $user['id'];
+        $vals = [];
+        for ($i = 1; $i <= 201; $i++) {
+            $vals[] = sprintf("('vapeandgo', %d, 'CL%013d', 'T0006', 'S', '2026-11-22 10:00:00', '2026-11-22', 'GBP', -1000, 0, 'none', 'none', 'sale', 'not_counted', 0, %d, %d, "
+                . 'NOW(6), NOW(6))', $vpg, $i, $run, $run);
+        }
+        self::$db->exec('INSERT INTO paypal_txn (account, channel_id, txn_id, event_code, status, initiated_at, day, currency, amount_pence, fee_pence, invoice_state, custom_state, '
+            . 'kind, count_state, due, first_run, last_run, read_at, changed_at) VALUES ' . implode(', ', $vals));
+        $sig = PaypalFees::moneySig(self::$db->one("SELECT * FROM paypal_txn WHERE txn_id = 'CL0000000000001'") ?? []);
+        self::$db->exec("INSERT INTO paypal_txn_choice (txn_row, account, choice, look_reason_at, money_sig, state, made_by, made_actor, made_at) SELECT id, 'vapeandgo', 'not_business', "
+            . "'sign', ?, 'live', ?, ?, UTC_TIMESTAMP(6) FROM paypal_txn WHERE txn_id LIKE 'CL%'", [$sig, $staff, 'staff:' . $staff]);
+        $page = $job->get(self::PATH);
+        self::assertCount(200, self::rows($page, 'pp-closed'));
+        self::assertStringContainsString('Only the newest 200 closes are listed. To open an older one again, ask the CW team.', $page->text());
+    }
+
     /** Round 1, R14 (tester F8): a closable row shown to a person without the buttons says who can close it. */
     public function testAClosableRowSaysWhoCanCloseIt(): void
     {
