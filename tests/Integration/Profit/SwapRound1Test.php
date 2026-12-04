@@ -286,16 +286,20 @@ final class SwapRound1Test extends StockTestCase
         return ['code' => proc_close($p), 'out' => $out, 'err' => $err];
     }
 
-    public function testTheReworkNeverSkipsABusyOrderAndVerifyOffSaysWhatIsLeft(): void
+    /** Two swap pairs of the shop (originals 9300001, 9300003; their sub orders 9300002, 9300004). */
+    private function twoPairs(): int
     {
         $ch = $this->shop('vapeandgo');
         foreach ([['9300001', '9300002', '9400001', '9400002'], ['9300003', '9300004', '9400003', '9400004']] as [$o, $s, $a, $b]) {
             self::store($ch, $o, self::body($o, [self::sl($a, '9200001', 1000, ['cancelled' => true])]));
             self::store($ch, $s, self::sub($s, $o, $b, $a));
         }
-        $not = self::rework('--verify-off');
-        self::assertSame(1, $not['code'], $not['err'] . $not['out']);
-        self::assertStringContainsString('ON (set it off first)', $not['out']);
+        return $ch;
+    }
+
+    public function testTheReworkNeverSkipsABusyOrder(): void
+    {
+        $ch = $this->twoPairs();
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('off') WHERE setting_key = 'profit.swap_rule'");
         // the second pair's original is held by another money writer: both of its orders are left busy, named, and the --after stays before them
         $guard = OrderSnapshots::lockName($ch, '9300003');
@@ -309,15 +313,27 @@ final class SwapRound1Test extends StockTestCase
         self::assertStringContainsString("{$ch}:9300003", $busy['err']);
         self::assertStringContainsString("{$ch}:9300004", $busy['err']);
         self::assertStringContainsString("go on with --after={$ch}:9300002", $busy['out'], 'the resume point stays before the first busy order');
-        $left = self::rework('--verify-off');
-        self::assertSame(1, $left['code']);
-        self::assertStringContainsString('2 orders', $left['out'], 'the busy pair still carries its swap');
+        self::assertSame(['1', '1'], self::row("SELECT swap_kept, swaps FROM sale_order WHERE channel_id = ? AND order_ref = '9300003'", [$ch]), 'still swapped: not skipped');
         $rest = self::rework('--go', '--after=' . $ch . ':9300002');
         self::assertSame(0, $rest['code'], $rest['err'] . $rest['out']);
+        self::assertSame(['0', '0'], self::row("SELECT swap_kept, swaps FROM sale_order WHERE channel_id = ? AND order_ref = '9300003'", [$ch]));
+    }
+
+    public function testVerifyOffSaysWhatStillCarriesASwap(): void
+    {
+        $ch = $this->twoPairs();
+        $not = self::rework('--verify-off');
+        self::assertSame(1, $not['code'], $not['err'] . $not['out']);
+        self::assertStringContainsString('ON (set it off first)', $not['out']);
+        self::assertStringContainsString('4 orders, 2 lines, 1 day rows; 2 links resolved', $not['out']);
+        self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('off') WHERE setting_key = 'profit.swap_rule'");
+        self::assertSame(1, self::rework('--verify-off')['code'], 'the rule off alone: the figures still carry the swaps');
+        self::assertSame(0, self::rework('--go')['code']);
         $clean = self::rework('--verify-off');
         self::assertSame(0, $clean['code'], $clean['err'] . $clean['out']);
         self::assertStringContainsString('clean', $clean['out']);
         self::assertSame(2, self::rework('--verify-off', '--go')['code'], '--verify-off reads only');
+        self::assertGreaterThan(0, $ch);
     }
 
     // ---- T-obs: a sub order cancelled as a whole -------------------------------------------------------------------------------------
