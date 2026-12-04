@@ -85,7 +85,7 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
     }
 
     /** @return list<string> the row of this PayPal id in the table, joined */
-    private static function line(UiResponse $r, string $class, string $txn): ?string
+    private static function rowText(UiResponse $r, string $class, string $txn): ?string
     {
         foreach (self::rows($r, $class) as $row) {
             if (str_contains(implode(' | ', $row), $txn)) {
@@ -101,12 +101,12 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         $page = $job->get(self::PATH);
         self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
         self::assertContains(Words::MENU['profit_paypal'], array_column(self::sectionTabs($page), 'label'), 'in the Profit menu');
-        $n1 = self::line($page, 'pp-look', self::N1);
+        $n1 = self::rowText($page, 'pp-look', self::N1);
         self::assertNotNull($n1, 'the row with PayPal\'s whole transaction id');
         foreach (['PayPal Checkout APIs', Words::say('PROFIT', 'pp_money_out', '£353.95'), Words::PROFIT['pp_no_fee'], Words::PAYPAL_LOOK['sign'], '20 Nov 2026, 22:09'] as $want) {
             self::assertStringContainsString($want, $n1);
         }
-        self::assertStringContainsString(Words::say('PROFIT', 'pp_type_unknown', 'T0107'), (string) self::line($page, 'pp-look', '7B0000000000000U1'));
+        self::assertStringContainsString(Words::say('PROFIT', 'pp_type_unknown', 'T0107'), (string) self::rowText($page, 'pp-look', '7B0000000000000U1'));
         // the newest first
         self::assertSame(['7B0000000000000N1', '7B0000000000000U1', '7B0000000000000M1', '7B0000000000000F1'], array_values(array_filter(array_map(
             static fn (array $row): ?string => preg_match('/7B0{12}[A-Z][0-9]/', implode(' ', $row), $m) === 1 ? $m[0] : null, self::rows($page, 'pp-look')))));
@@ -118,19 +118,19 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
                 self::assertSame(['business_cost', 'not_business'], $page->buttons($action, 'choice'), "{$txn}: the two buttons");
                 self::assertArrayHasKey('note', $page->form($action));
             } else {
-                self::assertStringContainsString(Words::PROFIT['pp_team'], (string) self::line($page, 'pp-look', $txn), "{$txn}: the CW team looks at it");
+                self::assertStringContainsString(Words::PROFIT['pp_team'], (string) self::rowText($page, 'pp-look', $txn), "{$txn}: the CW team looks at it");
             }
         }
         self::assertStringContainsString(Words::say('PROFIT', 'pp_older', '1'), $page->text(), 'the row of 31 Oct: one line');
-        self::assertNull(self::line($page, 'pp-look', '7B0000000000000O1'), 'not listed');
-        self::assertNull(self::line($page, 'pp-look', '7B0000000000000A1'), 'a row that counts is no look');
+        self::assertNull(self::rowText($page, 'pp-look', '7B0000000000000O1'), 'not listed');
+        self::assertNull(self::rowText($page, 'pp-look', '7B0000000000000A1'), 'a row that counts is no look');
         self::assertStringContainsString(Words::PROFIT['pp_closed_none'], $page->text());
 
         // Finance looks only: no buttons, both POSTs refused
         $fin = $this->signIn($this->uiUser('finance'));
         $look = $fin->get(self::PATH);
         self::assertSame(200, $look->status, $look->describe());
-        self::assertNotNull(self::line($look, 'pp-look', self::N1));
+        self::assertNotNull(self::rowText($look, 'pp-look', self::N1));
         self::assertStringNotContainsString('action="' . self::PATH . '/', $look->body, 'no form for Finance');
         $token = $this->token($fin);
         self::assertSame(403, $fin->post(self::PATH . '/' . self::id(self::N1) . '/close', ['csrf' => $token, 'choice' => 'not_business', 'seen' => '2'])->status);
@@ -175,8 +175,8 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertSame(200, $after->status, $after->describe());
         self::assertStringContainsString(Words::PROFIT['pp_notice_closed_business'], $after->text());
         self::assertContains('/ui/profit/expenses', $after->hrefs(), 'a link to Expenses');
-        self::assertNull(self::line($after, 'pp-look', self::N1), 'no longer to look at');
-        $closed = (string) self::line($after, 'pp-closed', self::N1);
+        self::assertNull(self::rowText($after, 'pp-look', self::N1), 'no longer to look at');
+        $closed = (string) self::rowText($after, 'pp-closed', self::N1);
         $made = \CW\Ui\Html::when((string) self::$db->value("SELECT made_at FROM paypal_txn_choice WHERE state = 'live'"));
         foreach ([Words::PROFIT['pp_business'], 'made-up office chairs', 'Finance-expenses', $made, Words::say('PROFIT', 'pp_money_out', '£353.95')] as $want) {
             self::assertStringContainsString($want, $closed);
@@ -196,7 +196,7 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertSame(self::PATH . '?notice=reopened', $r->location());
         $back = $job->follow($r);
         self::assertStringContainsString(Words::PROFIT['pp_notice_reopened'], $back->text());
-        self::assertNotNull(self::line($back, 'pp-look', self::N1), 'to look at again');
+        self::assertNotNull(self::rowText($back, 'pp-look', self::N1), 'to look at again');
         self::assertSame('look', self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$n1]));
         self::assertSame(409, $job->post(self::PATH . "/{$n1}/reopen", $reopen)->status, 'open again twice: refused');
 
