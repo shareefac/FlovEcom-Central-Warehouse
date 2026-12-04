@@ -109,7 +109,7 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::say('PROFIT', 'pp_type_unknown', 'T0107'), (string) self::rowText($page, 'pp-look', '7B0000000000000U1'));
         // the newest first
         self::assertSame(['7B0000000000000N1', '7B0000000000000U1', '7B0000000000000M1', '7B0000000000000F1'], array_values(array_filter(array_map(
-            static fn (array $row): ?string => preg_match('/7B0{12}[A-Z][0-9]/', implode(' ', $row), $m) === 1 ? $m[0] : null, self::rows($page, 'pp-look')))));
+            static fn (array $row): ?string => preg_match('/7B0+[A-Z][0-9]/', implode(' ', $row), $m) === 1 ? $m[0] : null, self::rows($page, 'pp-look')))));
         // buttons only on a closable row
         foreach (['7B0000000000000N1' => true, '7B0000000000000U1' => true, '7B0000000000000F1' => false, '7B0000000000000M1' => false] as $txn => $closable) {
             $action = self::PATH . '/' . self::id($txn) . '/close';

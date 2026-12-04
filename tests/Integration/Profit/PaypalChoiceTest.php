@@ -242,8 +242,8 @@ final class PaypalChoiceTest extends StockTestCase
         $a = self::$db->one("SELECT actor, staff_user_id, entity_type, entity_id, detail FROM audit_log WHERE action = 'paypal.look.close'");
         self::assertSame(['staff:' . $who->staffUserId, $who->staffUserId, 'paypal_txn', (string) $n1['id']], [$a['actor'], (int) $a['staff_user_id'], $a['entity_type'],
             $a['entity_id']]);
-        self::assertSame(['choice' => 'not_business', 'note' => 'paid for something personal'], array_intersect_key((array) json_decode((string) $a['detail'], true),
-            ['choice' => 1, 'note' => 1]));
+        $detail = (array) json_decode((string) $a['detail'], true);
+        self::assertSame(['not_business', 'paid for something personal'], [$detail['choice'] ?? null, $detail['note'] ?? null]);
         self::assertSame(6, self::alertCount(), 'the needs-a-look message no longer counts it');
         self::assertSame(1, PaypalFees::status(self::$db, 'vapeandgo')['closed'], 'status: closed by a person: 1');
         self::assertSame($profit, $this->profit(), 'the profit is identical after the close');
@@ -501,16 +501,17 @@ final class PaypalChoiceTest extends StockTestCase
         self::$db->exec('UPDATE paypal_txn SET amount_pence = amount_pence + 1 WHERE id = ?', [(int) $n1['id']]);
         self::assertSame([], $pp7());
         // two live choices of one row, forced past the unique key
-        $key = self::$db->one("SELECT index_name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'paypal_txn_choice' AND column_name = 'live_row'");
-        self::assertNotNull($key);
-        self::$db->pdo()->exec('ALTER TABLE paypal_txn_choice DROP INDEX ' . $key['index_name']);
+        $key = (string) self::$db->value("SELECT index_name AS k FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'paypal_txn_choice' "
+            . "AND column_name = 'live_row'");
+        self::assertSame('uq_paypal_txn_choice_live', $key);
+        self::$db->pdo()->exec('ALTER TABLE paypal_txn_choice DROP INDEX ' . $key);
         try {
             self::$db->exec('INSERT INTO paypal_txn_choice (txn_row, account, choice, look_reason_at, money_sig, state, made_by, made_actor, made_at) SELECT txn_row, account, '
                 . "choice, look_reason_at, money_sig, 'live', made_by, made_actor, made_at FROM paypal_txn_choice WHERE id = ?", [$c['choice']]);
             self::assertNotSame([], $pp7(), 'two live choices of one row');
         } finally {
             self::$db->exec('DELETE FROM paypal_txn_choice WHERE id <> ?', [$c['choice']]);
-            self::$db->pdo()->exec('ALTER TABLE paypal_txn_choice ADD UNIQUE KEY ' . $key['index_name'] . ' (live_row)');
+            self::$db->pdo()->exec('ALTER TABLE paypal_txn_choice ADD UNIQUE KEY ' . $key . ' (live_row)');
         }
         self::assertSame([], $pp7());
     }
