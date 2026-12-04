@@ -441,6 +441,79 @@ final class ItemStockRouteTest extends ApiKernelTestCase
         }
     }
 
+    // ---- one moment (fix round 1, Codex 15; HS10) ------------------------------------------------------------------------------------------------
+
+    /**
+     * Another session commits a change BETWEEN two of the route's reads (HookedStatement runs it just before the named read, on the kernel's own
+     * connection): the answer is still ONE moment - every entry and the seq exactly what a call just before the change answers - never a mix of
+     * the moment before and the moment after. A call after it shows the change (it really happened). Each change writes a feed row, so a mixed
+     * answer would also tell a figure, a policy or a block that its own `seq` never had.
+     */
+    public function testTheAnswerIsOneMomentWhateverCommitsBetweenItsReads(): void
+    {
+        [$vpg] = $this->apiSite('vapeandgo', 'live');
+        [, $hk] = $this->hayati();
+        $x = $this->item('strict', 10);
+        $cx = self::code($x);
+        $this->listing($vpg, 'V1', $x);
+        $mid = $this->item('strict', 4);
+        $old = self::makeSku('Joined earlier');
+        self::$db->exec('UPDATE sku SET merged_into_sku_id = ? WHERE id = ?', [$mid, $old]);
+        $kept = $this->item('strict', 9);
+        $vb = $this->site('vapebig', 'live');
+        $codes = [$cx, self::code($old)];
+
+        $hooked = TestDb::connect();
+        $hooked->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\CW\Tests\Support\HookedStatement::class, []]);
+        $kernel = new Kernel(static fn (): \CW\Db => $hooked, static function (string $m): void {
+        });
+        $askHooked = static function (array $codes) use ($kernel, $hk): array {
+            $r = $kernel->handle(Request::create('POST', self::ROUTE, ['Authorization' => 'Bearer ' . $hk, 'Content-Type' => 'application/json'],
+                (string) json_encode(['codes' => $codes]), self::CLIENT_IP));
+            self::assertSame(200, $r->status, $r->json());
+            return self::data($r);
+        };
+        $changes = [
+            // after the feed head, before the codes: a stock move (goods in +5: a ledger row and a feed row)
+            'a stock move after the head' => ['SELECT id, code, merged_into_sku_id FROM sku WHERE code IN (', fn () => $this->book('goods_in', $x, 5)],
+            // after the codes, before the merge level: the kept item of the asked merged code is merged on into another item
+            'a merge after the codes' => ['SELECT id, code, merged_into_sku_id FROM sku WHERE id IN (', static function () use ($mid, $kept): void {
+                self::$db->exec('UPDATE sku SET merged_into_sku_id = ? WHERE id = ?', [$kept, $mid]);
+            }],
+            // after the owners, before the figures: the item is stopped (a policy change: a feed row)
+            'a stop before the figures' => ['SELECT s.id, s.sell_policy, ', fn () => $this->ok($this->stock->setPolicy(self::staff(), $x, 'stopped', $this->key('policy')))],
+            // after the figures, before the cards: a blocking card is confirmed (a feed row)
+            'a block after the figures' => ['SELECT sku_id, product_type', fn () => $this->blockedCard($x)],
+            // after the merge level, before the owners: the item becomes another shop's own item
+            'an owner after the merge level' => ['SELECT sku_id, channel_id FROM item_owner', static function () use ($x, $vb): void {
+                self::$db->exec("INSERT INTO item_owner (sku_id, channel_id, from_at, add_reason, added_actor, added_at) VALUES (?, ?, '2026-11-01 00:00:00', "
+                    . "'Vape Big own', 'test', '2026-11-01 00:00:00')", [$x, $vb->channelId]);
+            }],
+        ];
+        $mixed = [];
+        try {
+            foreach ($changes as $what => [$prefix, $change]) {
+                $before = self::data($this->ask($hk, $codes));
+                \CW\Tests\Support\HookedStatement::$before = [$prefix => $change];
+                $during = $askHooked($codes);
+                self::assertSame([], \CW\Tests\Support\HookedStatement::$before, "{$what}: the change ran between the route's reads");
+                if ($during !== $before) {
+                    $mixed[$what] = ['before' => $before, 'answered' => $during];
+                }
+                self::assertNotSame($before['items'], self::data($this->ask($hk, $codes))['items'], "{$what}: a call after it shows the change");
+            }
+        } finally {
+            \CW\Tests\Support\HookedStatement::$before = [];
+        }
+        self::assertSame([], $mixed, 'one moment, the one before the change: these answers mixed two moments');
+        // what the changes did, read after them all: X is another shop's own item; the merged code follows the new merge
+        self::assertSame([self::entry($cx, null, false, 'own_item', null), self::entry(self::code($old), self::code($kept), true, 'ok', 9)],
+            self::data($this->ask($hk, $codes))['items']);
+        // the own mark ended: X is blocked (before stopped), its figure the 10 + 5
+        self::$db->exec("UPDATE item_owner SET to_at = '2026-11-02 00:00:00', remove_reason = 'not own', removed_actor = 'test' WHERE sku_id = ?", [$x]);
+        self::assertSame(self::entry($cx, $cx, false, 'blocked', 15), self::data($this->ask($hk, [$cx]))['items'][0]);
+    }
+
     // ---- the feed's SQL is unchanged (the expression is shared, not copied) ---------------------------------------------------------------------
 
     public function testTheFeedReadsItsFigureWithTheSameSqlAsBefore(): void
