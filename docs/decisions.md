@@ -24094,3 +24094,64 @@ switching off while CW holds a sale order OR any snapshot of the shop in order_s
 shop will not send it again), reading them with LOCKING reads (the newest committed rows). So a snapshot answered `stored` is never orphaned by a
 switch-off; the builder's choice over deferring such rows: a refusal is simpler, needs no new state, and a switch-off after money is not a way back
 anyway (MC19, K-D4). A moved day is handled by MC31 (deferred, re-applied).
+
+## The PayPal choice: a person closes a PayPal row that needs a look (CW-1177, branch `paypal-choice`, 4 Dec 2026; PPF82; migration 0094)
+
+**PPF82. A person may close a PayPal row that needs a look and counts nothing, and open it again (amends PPF12: the row's state only, never its money).**
+The owner, CW chat 4 Dec 2026, about production row 9360 (PayPal Checkout, 353.95 going out, no fee, 3 Dec 22:09; CW keeps no payee): 17:41 "Not
+business"; 17:48 "i think it should flag and i should choose it to not a business what do you think" (NOT an automatic rule: CW keeps flagging,
+a PERSON chooses); 18:02 "Yes, build it" (two buttons, Business cost and Not business, plus a short note; both mean not a sale, do not count it;
+CW records who chose and when; the daily needs-a-look message stops for that row; if PayPal later changes that payment CW flags it again; NO
+third button "count it as a sale"). PPF12 stays true for PayPal's facts and for where a row counts: no person ever writes paypal_txn; a close
+is a row of its own and the row is decided again by the code that decides every row.
+(a) Which rows (ONE rule, PaypalFees::closable(), used by the page, the service, the decision and the check): count_state look, look_reason
+sign or unknown_code, amount below 0 (money going out), fee 0. Such a row counts nothing today (no alloc). Never a HELD reason (a chargeback
+whose fee counts), never a row with a fee, never money received, never PayPal's own doubt (pp_conflict, status, currency, fee_on_ignored) or a
+shop's (form_*, ref_*): those are listed with "The CW team looks at this one." An unknown code's money out in another currency is still
+unknown_code (that check comes first in place()) and closable by the same rule: it counts nothing either way.
+(b) The choice is its own table, 0094 paypal_txn_choice: the row, its account, the choice (business_cost, not_business), the note, the row's
+reason and money facts at the close (look_reason_at; money_sig = PaypalFees::moneySig(): sha256 of event code, status, currency, amount, fee
+currency, fee, reference id and type; never PayPal's update time, never the forms' captures), state live / void, why void (reopened, changed,
+not_needed), who and when for both; a generated live_row, UNIQUE: at most one live choice a row. Grants: added; only state and the void
+columns updated; never deleted. paypal_txn's columns, ENUMs and CHECK are unchanged; PaypalCodes is unchanged.
+(c) One decision path (DESIGN D3; PaypalFees::chosen(), inside decide()): place() gives the look the row was closed as (the same reason), the
+money is the money it was closed on and it is still closable by those facts: not_counted, as an ignored row (no reason, no alloc; its shop
+and number as place() named them). A look of another reason, other money or a fee: the look stands and the choice is void ('changed'). Not a
+look at all (money received now, a sale): place() stands, the choice void ('not_needed'). The void is written in the decision's own guarded
+write, by its caller (the job: system:paypal_fees). So every decision again (a forms change marks every row, a parent read, the nightly's
+re-read, a newer version of PayPal with the same money) keeps a close that still holds, and a payment PayPal changed is flagged again by itself.
+The choices are read once a plan by the unique key of the live ones, after the plan's rows are held FOR UPDATE: every writer of a choice
+holds its row first, so none changes before the commit (a plain read; no gap lock on the choice table).
+(d) The service (PaypalFees::closeLook / reopenLook): its own authorisation, a person with the Expenses job (ExpenseAccess::mayEdit: roles
+read again inside the transaction; never admin), never a system caller or a shop (the job paths' authorise() is unchanged); the account's lock
+(the nightly's GET_LOCK) waited for 5 seconds, then busy 409 "CW is reading PayPal right now. Try again in a minute." (a row of the decision
+held elsewhere past the guarded write's budget is the same busy); then, in ONE transaction, the first step of decide()'s guarded write: the
+jobs read again, the row FOR UPDATE at the version the page showed (changed_meanwhile 409), still closable (paypal_not_closable 409), decided
+since PayPal last changed it (due = 0, else paypal_row_due 409: a row whose facts changed since its last decision could be another look by
+them; the builder's decision, DESIGN left it open), the choice row, Audit::write('paypal.look.close', 'paypal_txn', id, [choice, note, ...]),
+then the row decided again through decide() (its history row 'allocated' with the person as actor, and markFollowers, are decide()'s own),
+and a last check that it is not_counted. Open again: the live choice FOR UPDATE (paypal_not_closed 409), void 'reopened' with who and when,
+audit 'paypal.look.reopen', decided again (a look with its reason, as PayPal has it now). The note: spaces around it taken off, at most 200
+characters, no control characters (refused whole, never stripped), text only; empty = none. A refusal writes nothing.
+(e) The page, Profit › PayPal to look at (GET /ui/profit/paypal, profit.view; the menu entry after Card fees): "To look at" = the rows the
+health alert counts (look, from PaypalFees::lookFloor(): the earliest first fee day of the account's shops switched on, the alert's own floor,
+now one function), the newest first (200 at most): when (UK), PayPal's name of the type, money out / in, the fee, why CW flags it, PayPal's
+whole transaction id; the note box and the two buttons on a closable row for expenses.edit; "N older" in one line. "Closed by a person": the
+live choices, the newest first, with the choice, the note, who, when and Open again. POST {id}/close (choice, note, seen) and POST {id}/reopen
+(seen): expenses.edit at the router and in the service; CSRF; 303 back with ?notice=closed_business (with the words "Remember to enter it
+under Expenses." and a link to it), closed_not_business or reopened (a fixed list). No new permission (staff 1 and 2 hold Finance and the
+Expenses job).
+(f) The alert and --status: their rules are unchanged (they count count_state look); a closed row is not_counted, so the message no longer
+counts it. bin/paypal_fees.php --status also says "closed by a person: N" (the account's live choices).
+(g) Invariant PP7 (PaypalInvariants): every live choice's row is not_counted with no alloc, of the choice's account, and (once decided: due 0)
+has the money it was closed on; at most one live choice a row; so no look row has one.
+(h) Money: a closable row counts nothing, so the profit is IDENTICAL before a close, after it and after Open again (PaypalChoiceTest: the
+profit day rows, the product days, the month's totals, the fingerprint's profit tables and every row's allocation). The finance fingerprint's
+paypal_txn part (grouped by count_state) DOES move on a close (look to not_counted: the same rows and money): a go-live gate that compares it
+across a close must expect that.
+(i) Not in this build: "count it as a sale"; the other look reasons; flagging payments sent (owner rule 5 stays: the 10 payments out since 1 Nov
+are ignored by kind, no choice offered; said to the owner as information only).
+(j) The way back: a code rollback leaves the table (the release before never reads it). A row closed by a person is then a not_counted row the
+release before decides as a look again at its next decision of it (a forms change, a re-read of its day, a parent read): the message counts it
+again; no money moves either way. Switching forward again: every live choice stands again at the row's next decision unless PayPal changed the
+payment meanwhile (then void, changed).

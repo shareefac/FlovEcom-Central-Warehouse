@@ -24,6 +24,9 @@ use CW\Db;
  *  PP5. no run is still "running" STALE hours after it started (one that died: its rows stay due for the next one).
  *  PP6. no order queued for its PayPal chargebacks (paypal_order_due: a snapshot changed its refunds or payment) waits STALE hours (the
  *       next PayPal run takes the queue first: PPF59).
+ *  PP7. a person's live choice (CW-1177, PPF82): its row is not counted and counts nowhere (no alloc), of the choice's account, and (once
+ *       decided: not due) has the money it was closed on (PaypalFees::moneySig); it is the only live choice of its row; so no row that needs
+ *       a look has one.
  */
 final class PaypalInvariants
 {
@@ -81,6 +84,35 @@ final class PaypalInvariants
             . self::MAX_PER_CHECK) as $r) {
             $v[] = "PP6 queued order {$r['id']} (shop {$r['channel_id']}): its PayPal chargebacks still wait " . PaypalFees::STALE_HOURS
                 . ' hours after its snapshot (the next PayPal run takes them first)';
+        }
+        // PP7: the live choices with their rows, 5,000 a read (the memory stays small at any size, checklist 26)
+        $n = 0;
+        for ($after = 0; $n < self::MAX_PER_CHECK; ) {
+            $rows = $db->all("SELECT c.id AS choice_id, c.account AS choice_account, c.money_sig, t.* FROM paypal_txn_choice c JOIN paypal_txn t ON t.id = c.txn_row "
+                . "WHERE c.state = 'live' AND c.id > ? ORDER BY c.id LIMIT 5000", [$after]);
+            if ($rows === []) {
+                break;
+            }
+            foreach ($rows as $r) {
+                $after = (int) $r['choice_id'];
+                $bad = match (true) {
+                    $r['count_state'] !== 'not_counted' => "is {$r['count_state']}" . ($r['look_reason'] === null ? '' : " ({$r['look_reason']})"),
+                    $r['alloc_dest'] !== null || (int) $r['alloc_pence'] !== 0 => 'counts somewhere',
+                    $r['choice_account'] !== $r['account'] => 'is of another account',
+                    (int) $r['due'] === 0 && !hash_equals((string) $r['money_sig'], PaypalFees::moneySig($r)) => 'has other money than it was closed on',
+                    default => null,
+                };
+                if ($bad !== null) {
+                    $v[] = "PP7 PayPal row {$r['id']}: closed by a person (choice {$r['choice_id']}) but {$bad}";
+                    if (++$n >= self::MAX_PER_CHECK) {
+                        break;
+                    }
+                }
+            }
+        }
+        foreach ($db->all("SELECT txn_row, COUNT(*) AS n FROM paypal_txn_choice WHERE state = 'live' GROUP BY txn_row HAVING COUNT(*) > 1 ORDER BY txn_row LIMIT "
+            . self::MAX_PER_CHECK) as $r) {
+            $v[] = "PP7 PayPal row {$r['txn_row']}: {$r['n']} live choices of a person (one at most)";
         }
         return $v;
     }

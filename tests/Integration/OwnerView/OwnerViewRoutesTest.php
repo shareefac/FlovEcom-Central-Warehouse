@@ -33,6 +33,7 @@ final class OwnerViewRoutesTest extends OwnerViewTestCase
         'GET /ui/profit/expenses' => 'READ', 'GET /ui/profit/expenses/suppliers' => 'READ', 'GET /ui/profit/expenses/{id}' => 'READ',
         'GET /ui/profit/regular' => 'READ', 'GET /ui/profit/regular/{id}' => 'READ',
         'GET /ui/profit/card-fees' => 'READ', 'GET /ui/profit/card-fees/{id}' => 'READ',
+        'GET /ui/profit/paypal' => 'READ', // CW-1177 (PPF82): PayPal to look at, a Profit page like the others (its two POSTs are the Expenses job's)
     ];
 
     public function testOnlyTheHandListedRoutesOpenAndEveryOtherIsRefused(): void

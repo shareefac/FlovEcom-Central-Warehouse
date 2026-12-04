@@ -184,6 +184,9 @@ final class Grants
         'gp_invoice' => ['merchant_no', 'invoice_date', 'sales_pence', 'net_pence', 'vat_pence', 'total_pence', 'rate_e4', 'note', 'spread_state', 'spread_version',
             'spread_at', 'spread_orders', 'spread_pence', 'cw_takings_pence', 'other_channel', 'other_day', 'other_pence', 'version', 'updated_by', 'updated_actor',
             'updated_at', 'deleted_at', 'deleted_by', 'deleted_actor', 'deleted_reason'],
+        // CW-1177 (0094, docs/decisions.md PPF82): a person's close of a PayPal row that needs a look is added once (the row, the choice, the note, the
+        // reason and the money it was made on, who and when are frozen) and only made void later (why, by whom, when); it is never removed.
+        'paypal_txn_choice' => ['state', 'void_reason', 'void_by', 'void_actor', 'void_at'],
     ];
     /**
      * Tables the app login may INSERT into naming only the listed columns (column-level INSERT instead of a table-level one; the

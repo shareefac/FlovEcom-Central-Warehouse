@@ -13,6 +13,7 @@ declare(strict_types=1);
  *   php bin/paypal_fees.php --account=vapeandgo --from=2026-11-01 [--to=2026-11-24]   a backfill of these UK days (to: today when not given)
  *   php bin/paypal_fees.php --account=vapeandgo --decide          no PayPal call: the rows still due decided (after a run that stopped)
  *   php bin/paypal_fees.php --account=vapeandgo --status          read only: the newest runs, the rows by kind and state, the money, what waits
+ *                                                                 and the rows closed by a person (CW-1177)
  *
  * Exit codes: 0 done (also: skipped, another run holds the job's lock; the nightly held by the go-live kit: <key file>.hold) · 1 a problem (PayPal could not be read whole, an order was busy:
  * the run is recorded as failed; what was read stays, its rows due) · 2 usage · 3 cannot run (no key, a refused key, no schema).
@@ -67,6 +68,8 @@ exit(Cli::main('paypal_fees', ['account:', 'from:', 'to:', 'decide', 'status'], 
             $out[] = sprintf('  waiting: %d due, %d pending (oldest %s), %d orders queued for their chargebacks, %d sale fees on orders not paid in CW (%s)', $s['due'],
                 $s['pending'], $s['oldest_pending'] ?? '-', $s['queued'], $s['unpaid']['rows'], ProfitViews::gbp($s['unpaid']['pence']));
             $out[] = sprintf('  needs a look: %d%s', $s['look_total'], $s['look_total'] > count($s['look']) ? sprintf(' (the newest %d shown)', count($s['look'])) : '');
+            // CW-1177 (PPF82): the rows a person closed on Profit > PayPal to look at (not counted, no longer a look)
+            $out[] = sprintf('  closed by a person: %d', $s['closed']);
             foreach ($s['look'] as $r) {
                 $out[] = sprintf('    row %d: %s %s status %s %s (%s): %s %s, fee %s', $r['id'], $r['day'], $r['event_code'], $r['status'], $r['kind'], $r['look_reason'],
                     $r['currency'], ProfitViews::gbp((int) $r['amount_pence']), ProfitViews::gbp((int) $r['fee_pence']));

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace CW\Profit;
 
+use CW\Audit;
 use CW\Caller;
 use CW\Clock;
 use CW\CwException;
 use CW\Db;
+use CW\Expenses\ExpenseAccess;
 use CW\Reports\ReportRefresh;
 use CW\Settings;
 
@@ -28,6 +30,11 @@ use CW\Settings;
  * orders' days read again under them, then the rows and the figures by the difference); an order paid or moved to another day takes its
  * sale fees along (OrderSnapshots passes orderFee() to ProfitDays::orderShare), and ProfitDays::compute() works both out from scratch with
  * dayFigures(): the kept days always equal a rebuild.
+ *
+ * A person's choice (CW-1177, PPF82): closeLook() / reopenLook() let a person with the Expenses job close a row that needs a look and counts
+ * nothing (closable(): money going out with no fee, an unknown code or the wrong sign) as a business cost or not business, and open it again.
+ * The choice is its own row (paypal_txn_choice); the row itself is only ever decided again through decide(), which honours a live choice made
+ * on the reason and the money it still has (chosen()) and makes it void otherwise. No money moves either way.
  */
 final class PaypalFees
 {
@@ -107,6 +114,14 @@ final class PaypalFees
     public const HELD = ['refund_not_on_paypal', 'order_ambiguous'];
     public const DEFAULT_REREAD_DAYS = 7;
     public const DEFAULT_ALARM_PENCE = 5000;
+    /** A person's choice on a row that needs a look (CW-1177, PPF82): both mean not a sale, nothing counted. */
+    public const CHOICES = ['business_cost', 'not_business'];
+    /** The look reasons a person may close (closable()): rows that count nothing today, never a HELD reason, never PayPal's doubt about the row. */
+    public const CLOSABLE = ['sign', 'unknown_code'];
+    /** The longest note of a choice, in characters. */
+    public const NOTE_MAX = 200;
+    /** How long a close or an open again waits for the account's lock (the nightly holds it while it reads PayPal), in seconds. */
+    public const CHOICE_LOCK_WAIT_SEC = 5;
     /** PayPal's statuses: S done, V reversed (it happened; the reversal is a row of its own), P pending, D denied (PPF5). */
     public const STATUS_COUNTS = ['S', 'V'];
     /** What PayPal says of a row, compared on a re-read (a change of one of them is a change of the row, PPF2). */
@@ -981,11 +996,10 @@ final class PaypalFees
                     'name' => 'PayPal ' . $account, 'mode' => null, 'data' => ['account' => $account, 'run' => 0, 'error' => $e->getMessage()]];
                 continue;
             }
-            $froms = array_filter(array_map(static fn (array $s): ?string => self::feesFrom($db, $s['code']), $shops), static fn (?string $d): bool => $d !== null && $d <= $today);
-            if ($shops === [] || $froms === []) {
+            $from = $shops === [] ? null : self::lookFloor($db, $shops, $today);
+            if ($from === null) {
                 continue;
             }
-            $from = min($froms);
             $main = $shops[0];
             $ch = $main['id'];
             $base = ['channel' => $main['code'], 'channel_id' => $ch, 'name' => $main['name'], 'mode' => null];
@@ -1074,6 +1088,18 @@ final class PaypalFees
     }
 
     /**
+     * The first day of an account's rows the health alert watches (its "needs a look" rows from this day on; health()), and the page of the rows to
+     * look at lists (CW-1177): the earliest first fee day of its shops that is set and reached by $today; null: none (nothing of it is watched).
+     *
+     * @param list<array{id: ?int, code: string, name: string, form: string}> $shops accountShops()
+     */
+    public static function lookFloor(Db $db, array $shops, string $today): ?string
+    {
+        $froms = array_filter(array_map(static fn (array $s): ?string => self::feesFrom($db, $s['code']), $shops), static fn (?string $d): bool => $d !== null && $d <= $today);
+        return $froms === [] ? null : min($froms);
+    }
+
+    /**
      * What bin/paypal_fees.php --status says of an account (read only, one moment of the database): its newest runs, its rows by kind and
      * state, the money counted on orders and not on an order since the shop's first fee day, what waits (due, pending, on orders not paid in
      * CW) and the rows that need a look (all counted: look_total; the newest 50 shown, each with CW's own row id; never anything personal).
@@ -1102,6 +1128,8 @@ final class PaypalFees
             $look = $db->all("SELECT id, day, event_code, status, kind, look_reason, currency, amount_pence, fee_pence FROM paypal_txn WHERE account = ? AND count_state = 'look' "
                 . 'ORDER BY day DESC, id DESC LIMIT 50', [$account]);
             $lookTotal = (int) $db->value("SELECT COUNT(*) FROM paypal_txn WHERE account = ? AND count_state = 'look'", [$account]);
+            // the rows a person closed (CW-1177, PPF82): not counted, no longer a look; each with its live choice
+            $closed = (int) $db->value("SELECT COUNT(*) FROM paypal_txn_choice WHERE account = ? AND state = 'live'", [$account]);
             $wait = $db->one("SELECT SUM(due = 1) AS due, SUM(count_state = 'pending') AS pending, MIN(IF(count_state = 'pending', day, NULL)) AS oldest_pending "
                 . 'FROM paypal_txn WHERE account = ?', [$account]) ?? [];
             // the orders snapshots queued for their chargebacks and not taken yet, of the account's shops (PPF59: the next run takes them first)
@@ -1112,7 +1140,7 @@ final class PaypalFees
             $byShop = $db->all("SELECT c.code, t.alloc_dest, COUNT(*) AS n, SUM(t.alloc_pence) AS pence FROM paypal_txn t JOIN channel c ON c.id = t.alloc_channel "
                 . 'WHERE t.account = ? AND t.alloc_dest IS NOT NULL GROUP BY c.code, t.alloc_dest ORDER BY c.code, t.alloc_dest', [$account]);
             return ['account' => $account, 'shops' => $shops, 'by_shop' => $byShop, 'runs' => $runs, 'states' => $states, 'money' => $money,
-                'unpaid' => ['rows' => (int) ($unpaid['n'] ?? 0), 'pence' => (int) ($unpaid['pence'] ?? 0)], 'look' => $look, 'look_total' => $lookTotal,
+                'unpaid' => ['rows' => (int) ($unpaid['n'] ?? 0), 'pence' => (int) ($unpaid['pence'] ?? 0)], 'look' => $look, 'look_total' => $lookTotal, 'closed' => $closed,
                 'due' => (int) ($wait['due'] ?? 0), 'pending' => (int) ($wait['pending'] ?? 0), 'oldest_pending' => $wait['oldest_pending'] ?? null, 'queued' => $queued];
         });
     }
@@ -1497,14 +1525,25 @@ final class PaypalFees
      *  - Every order a chargeback is on (now or as stored) is guarded whatever its money (round 3: its order's refunds decide it).
      *  - A row whose shop, number, order or state changes marks due, in the same write, every row that refers to it (its refunds, chargebacks,
      *    fees: they follow it, final review a5); they are decided in the same decideAll().
+     *  - A row with a person's live choice (CW-1177, PPF82; chosen()): not counted while place() makes it the look it was closed as, on the money
+     *    it was closed on; otherwise the choice is made void in the same write ('changed': another reason or other money; 'not_needed': no
+     *    longer a look) and place() stands.
+     * $first (a person's close or open again: closeLook(), reopenLook()) runs at the start of every try of the write's transaction, before the
+     * rows are read (its checks and its choice row are in the same transaction as the decision: a refusal, or a try made again, writes
+     * nothing); $last at the end of the write, before the commit (a check of the decision's result: an exception undoes all of it).
      *
      * @param list<int> $ids
+     * @param (\Closure(Db): void)|null $first
+     * @param (\Closure(Db): void)|null $last
      * @return int rows whose place changed
      */
-    private function decide(Caller $caller, array $ids, ?int $runId): int
+    private function decide(Caller $caller, array $ids, ?int $runId, ?\Closure $first = null, ?\Closure $last = null): int
     {
         $bills = new DeliveryBills($this->db);
-        return $bills->guardedWrite(function (Db $db) use ($ids, $runId, $caller): array {
+        return $bills->guardedWrite(function (Db $db) use ($ids, $runId, $caller, $first, $last): array {
+            if ($first !== null) {
+                $first($db);
+            }
             for ($pass = 1; ; $pass++) {
                 $rows = $db->all('SELECT * FROM paypal_txn WHERE id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ') ORDER BY id FOR UPDATE', $ids);
                 $accounts = array_values(array_unique(array_column($rows, 'account')));
@@ -1582,9 +1621,19 @@ final class PaypalFees
             $after = [];
             $watch = [];
             $plans = [];
+            // a person's live choices on these rows (CW-1177, PPF82), read once a plan by the unique key of the live ones: each row is held FOR UPDATE
+            // above, and every writer of a choice (closeLook, reopenLook, this write) holds its row first, so none changes before this commit
+            $choices = self::liveChoices($db, array_map(static fn (array $r): int => (int) $r['id'], $rows));
+            $voids = [];
             foreach ($rows as $r) {
                 $id = (int) $r['id'];
                 $place = (isset($checks[$id]) ? self::place($r, $forms[$id], $shops[0]['id'], $from, $lookup, $checks[$id], $unread[$id]) : $prelim[$id]) + ['decided_sig' => $sig];
+                if (isset($choices[$id])) {
+                    [$place, $void] = self::chosen($r, $place, $choices[$id]);
+                    if ($void !== null) {
+                        $voids[$void][] = (int) $choices[$id]['id'];
+                    }
+                }
                 $plans[$id] = [$r, $place];
                 // every order a chargeback is or was on is guarded, whatever its money (its order's refunds decide it: round 3), as resolved now
                 // and as stored
@@ -1618,7 +1667,7 @@ final class PaypalFees
                 // the orders of the numbers read again last, right before the commit: one stored meanwhile (a second of a number, or the first)
                 // makes the plan old (checklist 11: a match is exactly one order, re-checked under the write's guards); the refund budgets too
                 'verify' => static fn (Db $db): bool => self::orders($db, $keys) === $lookup && self::chargebackChecks($db, $rows, $prelim, $readStart) === $checks,
-                'write' => function (Db $db) use ($plans, $runId, $caller, $account): int {
+                'write' => function (Db $db) use ($plans, $runId, $caller, $account, $voids, $last): int {
                     // a few statements whatever the chunk (the guards are held: the hold budget at full size, PPF15): the changed rows in ONE
                     // update (a CASE per column), their history in ONE insert, the others' due marks cleared in one more
                     $now = Clock::db(($this->clock)());
@@ -1665,6 +1714,18 @@ final class PaypalFees
                     // the rows that refer to a row that moved follow it, and those that refer to them (a row in between whose own place stays, a
                     // denied chargeback, may still carry its parent's shop to its fee): due now, decided next (durable in this same write)
                     self::markFollowers($db, $account, $moved, $now);
+                    // a person's choice its row no longer keeps (CW-1177, PPF82): void in the same write, by this decision (the job's, or the person's
+                    // whose close or open again this is), one statement a reason
+                    foreach ($voids as $why => $cids) {
+                        $n = $db->exec("UPDATE paypal_txn_choice SET state = 'void', void_reason = ?, void_by = NULL, void_actor = ?, void_at = ? WHERE state = 'live' AND id IN ("
+                            . implode(', ', array_fill(0, count($cids), '?')) . ')', [$why, $caller->actor, $now, ...$cids]);
+                        if ($n !== count($cids)) {
+                            throw new \LogicException("PayPal choices made void: {$n} of " . count($cids));
+                        }
+                    }
+                    if ($last !== null) {
+                        $last($db);
+                    }
                     return count($changed);
                 }];
         });
@@ -2067,6 +2128,49 @@ final class PaypalFees
     }
 
     /**
+     * A row's place with a person's live choice on it (CW-1177, PPF82; DESIGN D3): place() gives the look the row was closed as (the same
+     * reason), its money facts are the ones it was closed on (moneySig()) and it is still closable() by them: not counted, as an ignored row (no
+     * reason, no alloc; its shop and number as place() named them). place() gives a look of another reason, or the money changed, or it is no
+     * longer closable (a fee came): the look stands and the choice is void ('changed'). place() gives anything else: it stands, the choice is
+     * void ('not_needed'). So every decision again (a forms change, a parent read, the nightly's re-read) keeps a close that still holds, and a
+     * payment PayPal changed is flagged again by itself.
+     *
+     * @param array<string, mixed> $r the paypal_txn row
+     * @param array<string, mixed> $place place()'s answer (with decided_sig)
+     * @param array<string, mixed> $choice its live paypal_txn_choice
+     * @return array{0: array<string, mixed>, 1: ?string} the place, and why the choice is made void (null: it stands)
+     */
+    private static function chosen(array $r, array $place, array $choice): array
+    {
+        if ($place['count_state'] !== 'look') {
+            return [$place, 'not_needed'];
+        }
+        if ($place['look_reason'] === (string) $choice['look_reason_at'] && hash_equals((string) $choice['money_sig'], self::moneySig($r))
+            && self::closable(['count_state' => 'look', 'look_reason' => $place['look_reason']] + $r)) {
+            return [['count_state' => 'not_counted', 'look_reason' => null] + $place, null];
+        }
+        return [$place, 'changed'];
+    }
+
+    /**
+     * The live choices of these rows, by row id (one statement a 500 rows, by the unique key of the live ones).
+     *
+     * @param list<int> $ids
+     * @return array<int, array<string, mixed>>
+     */
+    private static function liveChoices(Db $db, array $ids): array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($ids)), 500) as $chunk) {
+            foreach ($db->all('SELECT id, txn_row, choice, look_reason_at, money_sig FROM paypal_txn_choice WHERE live_row IN (' . implode(', ', array_fill(0, count($chunk), '?'))
+                . ')', $chunk) as $c) {
+                $out[(int) $c['txn_row']] = $c;
+            }
+        }
+        return $out;
+    }
+
+    /**
      * The orders of each (shop, number), by "channel|number": their refs sorted (the plan's lookup and the verify's).
      *
      * @param list<array{0: int, 1: string}> $keys
@@ -2230,12 +2334,209 @@ final class PaypalFees
         return preg_match('/^(20\d{2})-(\d{2})-(\d{2})$/D', $d, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
     }
 
+    // ---- a person's choice on a row that needs a look (CW-1177; docs/decisions.md PPF82, amending PPF12) -----------------------------------
+
+    /**
+     * Whether a person may close this row (DESIGN D1: ONE rule, used by the page, closeLook(), chosen() and the invariant PP7): it needs a look
+     * for an unknown code or the wrong sign (CLOSABLE), its money went OUT and PayPal took no fee. Such a row counts nothing today; never a HELD
+     * reason (a chargeback whose fee counts), never a row with a fee, never money received, never PayPal's own doubt (pp_conflict, status,
+     * currency, fee_on_ignored) or a shop's (form_*, ref_*).
+     *
+     * @param array<string, mixed> $row a paypal_txn row (or what place() would make of it, with its money facts)
+     */
+    public static function closable(array $row): bool
+    {
+        return ($row['count_state'] ?? null) === 'look' && in_array($row['look_reason'] ?? null, self::CLOSABLE, true) && (int) ($row['amount_pence'] ?? 0) < 0
+            && (int) ($row['fee_pence'] ?? 0) === 0;
+    }
+
+    /**
+     * The row's money facts as one sha256 (DESIGN D2): its event code, status, currency, amount, fee currency, fee, and PayPal's reference and its
+     * type; never its update time (a newer version with the same money keeps a close) and never the forms' captures. A choice is made on it and
+     * stands while the row's is the same (chosen(); PP7).
+     *
+     * @param array<string, mixed> $row a paypal_txn row
+     */
+    public static function moneySig(array $row): string
+    {
+        $text = static fn (mixed $v): ?string => $v === null ? null : (string) $v;
+        return hash('sha256', self::json(['event_code' => $text($row['event_code'] ?? null), 'status' => $text($row['status'] ?? null), 'currency' => $text($row['currency'] ?? null),
+            'amount_pence' => (int) ($row['amount_pence'] ?? 0), 'fee_currency' => $text($row['fee_currency'] ?? null), 'fee_pence' => (int) ($row['fee_pence'] ?? 0),
+            'ref_txn_id' => $text($row['ref_txn_id'] ?? null), 'ref_type' => $text($row['ref_type'] ?? null)]));
+    }
+
+    /**
+     * A choice's note as kept (DESIGN D4): spaces around it taken off, at most NOTE_MAX characters, no control characters (refused, never
+     * stripped: a tab or a new line is refused whole), text only; empty is none (null).
+     */
+    public static function choiceNote(?string $note): ?string
+    {
+        if ($note === null) {
+            return null;
+        }
+        if (!mb_check_encoding($note, 'UTF-8') || preg_match('/\p{Cc}/u', $note) === 1) {
+            throw new CwException('paypal_bad_note', 'the note has a character that cannot be kept (a tab, a new line or similar)', 422, ['field' => 'note', 'why' => 'control']);
+        }
+        $note = trim($note);
+        if (mb_strlen($note) > self::NOTE_MAX) {
+            throw new CwException('paypal_bad_note', 'the note is longer than ' . self::NOTE_MAX . ' characters', 422, ['field' => 'note', 'why' => 'long']);
+        }
+        return $note === '' ? null : $note;
+    }
+
+    /**
+     * A person closes a row that needs a look (DESIGN D4; Profit › PayPal to look at): "Business cost" or "Not business" (CHOICES), with a note.
+     * Both mean not a sale, nothing counted: the choice is kept (paypal_txn_choice: who, when, the row's reason and money at the close) and the
+     * row is decided again through decide(), which makes it not_counted (chosen()); its history row and its followers come from decide()'s own
+     * write. Under the account's lock (the nightly's; CHOICE_LOCK_WAIT_SEC, then busy 409), in ONE transaction: the person's jobs read again
+     * (the Expenses job: ExpenseAccess::mayEdit; never a system caller, never admin), the row FOR UPDATE at the version the page showed
+     * (changed_meanwhile 409), still closable() (paypal_not_closable 409) and decided since PayPal last changed it (paypal_row_due 409), the
+     * choice, the audit row (paypal.look.close), the decision. A refusal writes nothing.
+     *
+     * @return array{choice: int, version: int} the choice's id, the row's version after it
+     */
+    public function closeLook(Caller $staff, int $rowId, int $seenVersion, string $choice, ?string $note): array
+    {
+        if (!in_array($choice, self::CHOICES, true)) {
+            throw new CwException('paypal_bad_choice', 'choose a business cost or not business', 422, ['field' => 'choice']);
+        }
+        $note = self::choiceNote($note);
+        self::mayChoose($this->db, $staff);
+        $made = 0;
+        $version = 0;
+        $this->choiceLocked($this->choiceAccount($rowId), function () use ($staff, $rowId, $seenVersion, $choice, $note, &$made, &$version): void {
+            $first = function (Db $db) use ($staff, $rowId, $seenVersion, $choice, $note, &$made): void {
+                self::mayChoose($db, $staff);
+                $row = self::choiceRow($db, $rowId, $seenVersion);
+                if (!self::closable($row)) {
+                    throw new CwException('paypal_not_closable', 'this PayPal row is not one a person closes: the CW team looks at it', 409);
+                }
+                if ((int) $row['due'] !== 0) {
+                    throw new CwException('paypal_row_due', 'CW has not decided this PayPal row since PayPal changed it: try again after its next decision', 409);
+                }
+                $made = $db->insert("INSERT INTO paypal_txn_choice (txn_row, account, choice, note, look_reason_at, money_sig, state, made_by, made_actor, made_at) VALUES "
+                    . "(?, ?, ?, ?, ?, ?, 'live', ?, ?, ?)", [$rowId, (string) $row['account'], $choice, $note, (string) $row['look_reason'], self::moneySig($row),
+                        $staff->staffUserId, $staff->actor, Clock::db(($this->clock)())]);
+                Audit::write($db, $staff, 'paypal.look.close', 'paypal_txn', (string) $rowId, null, ['choice' => $choice, 'note' => $note, 'choice_id' => $made,
+                    'look_reason' => (string) $row['look_reason'], 'version' => (int) $row['version']]);
+            };
+            $last = static function (Db $db) use ($rowId, &$version): void {
+                $after = $db->one('SELECT count_state, version FROM paypal_txn WHERE id = ?', [$rowId]) ?? [];
+                if (($after['count_state'] ?? null) !== 'not_counted') {
+                    throw new CwException('changed_meanwhile', 'this PayPal row changed while it was closed: look at it again', 409);
+                }
+                $version = (int) $after['version'];
+            };
+            $this->decide($staff, [$rowId], null, $first, $last);
+        });
+        return ['choice' => $made, 'version' => $version];
+    }
+
+    /**
+     * A person opens a closed row again (DESIGN D4: "Open again"): its live choice made void ('reopened', by whom, when) and the row decided again
+     * through decide() (a look again with its reason, as PayPal has it now). The same lock, transaction and checks as closeLook(): the row has a
+     * live choice (paypal_not_closed 409), at the version the page showed; the audit row paypal.look.reopen.
+     *
+     * @return array{version: int} the row's version after it
+     */
+    public function reopenLook(Caller $staff, int $rowId, int $seenVersion): array
+    {
+        self::mayChoose($this->db, $staff);
+        $version = 0;
+        $this->choiceLocked($this->choiceAccount($rowId), function () use ($staff, $rowId, $seenVersion, &$version): void {
+            $first = function (Db $db) use ($staff, $rowId, $seenVersion): void {
+                self::mayChoose($db, $staff);
+                $row = self::choiceRow($db, $rowId, $seenVersion);
+                $c = $db->one('SELECT id, choice FROM paypal_txn_choice WHERE live_row = ? FOR UPDATE', [$rowId]);
+                if ($c === null) {
+                    throw new CwException('paypal_not_closed', 'this PayPal row is not closed by a person', 409);
+                }
+                $n = $db->exec("UPDATE paypal_txn_choice SET state = 'void', void_reason = 'reopened', void_by = ?, void_actor = ?, void_at = ? WHERE id = ? AND state = 'live'",
+                    [$staff->staffUserId, $staff->actor, Clock::db(($this->clock)()), (int) $c['id']]);
+                if ($n !== 1) {
+                    throw new \LogicException("PayPal choice {$c['id']} was not live");
+                }
+                Audit::write($db, $staff, 'paypal.look.reopen', 'paypal_txn', (string) $rowId, null, ['choice' => (string) $c['choice'], 'choice_id' => (int) $c['id'],
+                    'version' => (int) $row['version']]);
+            };
+            $last = static function (Db $db) use ($rowId, &$version): void {
+                $version = (int) $db->value('SELECT version FROM paypal_txn WHERE id = ?', [$rowId]);
+            };
+            $this->decide($staff, [$rowId], null, $first, $last);
+        });
+        return ['version' => $version];
+    }
+
+    /**
+     * Who may close a row or open it again (DESIGN D4): a person holding the Expenses job (expenses.edit), the jobs read again from the database
+     * now (called before the lock and again inside the transaction); never a system caller or a shop (the job paths' authorise() is another
+     * rule), never admin (ExpenseAccess::mayEdit).
+     */
+    private static function mayChoose(Db $db, Caller $caller): void
+    {
+        if ($caller->staffUserId === null) {
+            throw new CwException('staff_required', 'a PayPal row is closed or opened again by a person', 403);
+        }
+        ExpenseAccess::mayEdit($db, $caller);
+    }
+
+    /** The account of the row a person closes or opens again (its lock is taken first); not_found 404. */
+    private function choiceAccount(int $rowId): string
+    {
+        $account = $this->db->value('SELECT account FROM paypal_txn WHERE id = ?', [$rowId]);
+        if ($account === null) {
+            throw new CwException('not_found', 'there is no such PayPal row', 404);
+        }
+        return (string) $account;
+    }
+
+    /** The row FOR UPDATE at the version the page showed (changed_meanwhile 409, with the version now). @return array<string, mixed> */
+    private static function choiceRow(Db $db, int $rowId, int $seenVersion): array
+    {
+        $row = $db->one('SELECT * FROM paypal_txn WHERE id = ? FOR UPDATE', [$rowId]) ?? throw new CwException('not_found', 'there is no such PayPal row', 404);
+        if ((int) $row['version'] !== $seenVersion) {
+            throw new CwException('changed_meanwhile', 'this PayPal row changed since the page was shown: look at it again', 409, ['version' => (int) $row['version']]);
+        }
+        return $row;
+    }
+
+    /**
+     * $fn under the account's PayPal lock, waited for CHOICE_LOCK_WAIT_SEC (the nightly holds it while it reads PayPal and decides): held, or a
+     * row of the decision held elsewhere past the guarded write's budget, is busy 409 in the person's words; nothing written.
+     */
+    private function choiceLocked(string $account, \Closure $fn): void
+    {
+        $busy = static fn (): CwException => new CwException('busy', 'CW is reading PayPal right now. Try again in a minute.', 409);
+        $name = self::lockName($this->db, $account);
+        if ((int) $this->db->value('SELECT GET_LOCK(?, ?)', [$name, self::CHOICE_LOCK_WAIT_SEC]) !== 1) {
+            throw $busy();
+        }
+        try {
+            $fn();
+        } catch (CwException $e) {
+            throw $e->errorCode === 'busy' ? $busy() : $e;
+        } finally {
+            try {
+                $this->db->value('SELECT RELEASE_LOCK(?)', [$name]);
+            } catch (\Throwable) {
+                // the connection is gone: MySQL released it with the session
+            }
+        }
+    }
+
     /** Only a server job (bin/paypal_fees.php, the tests): no person and no store writes PayPal's rows (PPF12). */
     private static function authorise(Caller $caller): void
     {
         if ($caller->staffUserId !== null || !str_starts_with($caller->actor, 'system:')) {
             throw new CwException('staff_cannot', 'PayPal\'s rows are written by the nightly job only', 403);
         }
+    }
+
+    /** The account's PayPal lock (MySQL's GET_LOCK name): one run, one close or open again of a row of the account, at a time. */
+    public static function lockName(Db $db, string $account): string
+    {
+        $name = 'cw_paypal:' . $account . ':' . (string) $db->value('SELECT DATABASE()');
+        return strlen($name) <= 64 ? $name : 'cw_paypal:' . sha1($name);
     }
 
     /**
@@ -2247,8 +2548,7 @@ final class PaypalFees
      */
     public function locked(string $account, \Closure $fn): mixed
     {
-        $name = 'cw_paypal:' . $account . ':' . (string) $this->db->value('SELECT DATABASE()');
-        $name = strlen($name) <= 64 ? $name : 'cw_paypal:' . sha1($name);
+        $name = self::lockName($this->db, $account);
         if ((int) $this->db->value('SELECT GET_LOCK(?, ?)', [$name, self::LOCK_WAIT_SEC]) !== 1) {
             throw new CwException('busy', 'another PayPal run of this account holds its lock: nothing was read; try again later', 503);
         }

@@ -34,6 +34,7 @@ use CW\Ui\Controller\ItemController;
 use CW\Ui\Controller\ItemNameController;
 use CW\Ui\Controller\NewVariantsController;
 use CW\Ui\Controller\OtherAccountsController;
+use CW\Ui\Controller\PaypalLooksController;
 use CW\Ui\Controller\PeopleController;
 use CW\Ui\Controller\PurchaseOrdersController;
 use CW\Ui\Controller\ReasonsController;
@@ -741,6 +742,13 @@ final class Kernel
         $r->add('GET', GpFeesController::PATH . '/{id}', GpFeesController::PERM_VIEW, $gpf->show(...));
         $r->add('POST', GpFeesController::PATH . '/{id}/change', GpFeesController::PERM_EDIT, $gpf->change(...));
         $r->add('POST', GpFeesController::PATH . '/{id}/delete', GpFeesController::PERM_EDIT, $gpf->delete(...));
+        // CW-1177 (0094; docs/decisions.md PPF82): Profit > PayPal to look at: Finance (and the business owner) look (profit.view); the Expenses job
+        // closes a PayPal payment out with no fee as a business cost or not business, and opens it again (expenses.edit; checked again by
+        // PaypalFees inside its transaction, under the account's lock)
+        $ppl = new PaypalLooksController();
+        $r->add('GET', PaypalLooksController::PATH, PaypalLooksController::PERM_VIEW, $ppl->list(...));
+        $r->add('POST', PaypalLooksController::PATH . '/{id}/close', PaypalLooksController::PERM_EDIT, $ppl->close(...));
+        $r->add('POST', PaypalLooksController::PATH . '/{id}/reopen', PaypalLooksController::PERM_EDIT, $ppl->reopen(...));
         $types = new ExpenseTypesController();
         $r->add('GET', ExpenseTypesController::PATH, 'reference.view', $types->index(...));
         $r->add('POST', ExpenseTypesController::PATH . '/add', 'settings.manage', $types->add(...));

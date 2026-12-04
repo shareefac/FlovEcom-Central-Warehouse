@@ -252,6 +252,9 @@ final class Sections
             // CW-1174 (0084; docs/decisions.md GPF12): Global Payments' card fees per account and month, and their invoices (Finance and the Expenses
             // job look; the job enters them on the page itself).
             'profit_card_fees' => ['pages' => [['perm' => 'expenses.view', 'path' => '/ui/profit/card-fees', 'match' => ['/ui/profit/card-fees', '/ui/profit/card-fees/*']]]],
+            // CW-1177 (0094; docs/decisions.md PPF82): the PayPal rows CW flags; Finance looks, the Expenses job closes a payment out with no fee
+            // (its two buttons on the page itself) and opens it again.
+            'profit_paypal' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/paypal', 'match' => ['/ui/profit/paypal', '/ui/profit/paypal/*']]]],
         ]],
         // Settings: ONE entry for every settings page (no sub-items); each page one of its choices, the audit log last (docs/decisions.md RD7).
         'settings' => ['tabs' => [

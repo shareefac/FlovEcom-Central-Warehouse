@@ -349,6 +349,7 @@ final class Words
         'profit_expenses' => 'Expenses',
         'profit_regular' => 'Regular costs',
         'profit_card_fees' => 'Card fees', // CW-1174 (0084, docs/decisions.md GPF12): Global Payments' card fees
+        'profit_paypal' => 'PayPal to look at', // CW-1177 (0094, docs/decisions.md PPF82): the PayPal rows CW flags, closed by a person
     ];
 
     /** A Show choice: Sections::MAP `key` of a page in an entry of two or more pages => its name in the page's Show (RD2). */
@@ -508,6 +509,7 @@ final class Words
         'profit_expenses' => 'The invoices you add for each shop, with their PDF, month by month.',
         'profit_regular' => 'Costs with no invoice that go out every week, month or year, shared out per day.',
         'profit_card_fees' => 'Global Payments\' card fees: estimated on every card order, replaced by each month\'s invoice.',
+        'profit_paypal' => 'PayPal payments CW does not count until someone looks. Close the ones that are not sales.', // CW-1177 (PPF82)
         'low_stock' => 'Products a store can sell only a few of, or none.',
         'stock_value' => 'What the stock is worth at its average cost, by product, brand and warehouse.',
         'slow_stock' => 'Products in stock that have not sold for a long time.',
@@ -863,6 +865,9 @@ final class Words
         // CW-1174 (0084, docs/decisions.md GPF12)
         'profit_card_fees' => ['Global Payments\' card fees, month by month: estimated on every card order, then the real invoice. All amounts without VAT.', ''],
         'profit_card_fee' => ['One Global Payments invoice: how it was shared over the month\'s card orders, and every change made to it.', ''],
+        // CW-1177 (0094, docs/decisions.md PPF82)
+        'profit_paypal' => ['PayPal payments CW does not count until someone looks at them, the newest first.',
+            'For money that went out with no fee, choose Business cost or Not business. Neither counts it as a sale.'],
         'expense_types' => ['The types an expense is put under, and the groups of the regular costs.', ''],
         'own_items' => ['Items that are a shop\'s own goods: its own stock, bought with its own money, not ours.', ''], // CW-1153 (VB4)
         'low_stock' => ['Products the stores can sell only a few of, or none.',
@@ -11544,6 +11549,50 @@ final class Words
         'gp_notice_changed' => 'Changed. The month is shared again.',
         'gp_notice_unchanged' => 'Nothing was different: nothing changed.',
         'gp_notice_deleted' => 'Deleted. Its month is back to estimates.',
+        // CW-1177 (0094, docs/decisions.md PPF82): Profit > PayPal to look at
+        'pp_to_look' => 'To look at',
+        'pp_closed' => 'Closed by a person',
+        'pp_none' => 'Nothing to look at',
+        'pp_none_text' => 'CW lists a PayPal payment here when it cannot tell what the payment is.',
+        'pp_closed_none' => 'No payment has been closed by a person.',
+        'pp_older' => '%s older payments to look at are from before PayPal fees counted. They are not listed.',
+        'pp_more' => 'Only the newest %s are listed.',
+        'pp_col_when' => 'When',
+        'pp_col_type' => 'Type',
+        'pp_col_money' => 'Money',
+        'pp_col_fee' => 'Fee',
+        'pp_col_why' => 'Why CW flags it',
+        'pp_col_id' => 'PayPal transaction ID',
+        'pp_col_do' => 'What to do',
+        'pp_col_closed_as' => 'Closed as',
+        'pp_col_note' => 'Note',
+        'pp_col_who' => 'Who',
+        'pp_col_closed_at' => 'Closed on',
+        'pp_money_out' => 'Money out %s',
+        'pp_money_in' => 'Money in %s',
+        'pp_no_fee' => 'No fee',
+        'pp_type_unknown' => 'A kind CW does not know (%s)',
+        'pp_note' => 'Note (you can leave it empty)',
+        'pp_business' => 'Business cost',
+        'pp_not_business' => 'Not business',
+        'pp_both_mean' => 'Both mean: not a sale. CW does not count it.',
+        'pp_team' => 'The CW team looks at this one.',
+        'pp_wait' => 'CW is still working this one out. Look again later.',
+        'pp_reopen' => 'Open again',
+        'pp_notice_closed_business' => 'Closed as a business cost. Remember to enter it under Expenses.',
+        'pp_notice_closed_not_business' => 'Closed as not business. CW does not count it.',
+        'pp_notice_reopened' => 'Opened again. It is back in the list to look at.',
+        'pp_expenses_link' => 'Go to Expenses',
+        'pp_err_busy' => 'CW is reading PayPal right now. Try again in a minute.',
+        'pp_err_changed' => 'This payment changed since the page was opened. Nothing was saved. Look at it again below.',
+        'pp_err_not_closable' => 'This payment cannot be closed here. The CW team looks at it.',
+        'pp_err_not_closed' => 'This payment is not closed. Nothing was changed.',
+        'pp_err_choice' => 'Press Business cost or Not business.',
+        'pp_err_note_long' => 'The note is too long. It can be at most 200 characters.',
+        'pp_err_note_bad' => 'The note has a character that cannot be saved (a tab, a new line or similar). Type it again.',
+        'pp_err_due' => 'CW is still working this payment out. Nothing was saved. Try again later.',
+        'pp_err_not_found' => 'There is no such PayPal payment.',
+        'pp_err_other' => 'CW could not do this just now. Nothing was saved. Tell the CW team.',
         // 0080 (docs/decisions.md PPF17): a shop whose PayPal fees are read
         'real_fees_paypal' => '%s\'s payment fees are PayPal\'s, read from PayPal every night, from %s: each sale\'s fee on its order, a refund\'s fee back, a '
             . 'chargeback\'s money and fees, and what is on no order. Card fees (Global Payments) are on their own line.',

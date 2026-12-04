@@ -2979,6 +2979,24 @@ write-once storage), so the way back does not need CW on the day. It is set up w
 - Looking at one item by hand (read only, the test box or with the shop's key): the answer for a code is the same `available` as GET
   /v1/availability gives a website's 1-unit listing of the same item; a difference is a bug (the parity test, HS3).
 
+## PayPal rows that need a look (CW-1177; `docs/decisions.md` PPF82)
+
+- What it is: Profit › PayPal to look at lists the PayPal payments CW does not count until someone looks (the same rows as the daily "PayPal
+  rows that need a look" message), the newest first, each with PayPal's whole transaction id (search PayPal with it). Finance and the business
+  owner see it; a person with the Expenses job (staff 1 and 2) can close a payment.
+- The two buttons appear only on money that went OUT with NO fee and that CW flags for an unknown kind or the wrong sign (the owner's 353.95
+  of 3 Dec is one). "Business cost" and "Not business" both mean: not a sale, CW does not count it. The row is closed (not counted), the daily
+  message stops counting it, and CW keeps who chose, when and the note. A business cost is NOT entered as an expense by this: enter it under
+  Profit › Expenses yourself (the page says so). No figure of the profit moves either way: such a row counts nothing.
+- "Open again" (under "Closed by a person") puts it back on the list. If PayPal later says something else about that payment (another amount,
+  status, fee or currency), CW makes the choice void by itself and flags the row again; if it turns into money received, it is counted as a sale.
+- Every other row says "The CW team looks at this one" (a fee on it, money received, PayPal giving two versions, another currency, a chargeback
+  waiting for its refunds, a shop's pattern): the lead decides those, as before.
+- "CW is reading PayPal right now": the nightly (05:20) holds the account for a few minutes: try again after it. "CW is still working this
+  payment out": PayPal changed it and CW has not decided it again yet (the next PayPal read does it).
+- By hand (read only): `php bin/paypal_fees.php --account=vapeandgo --status` says "closed by a person: N"; the nightly check PP7 says a closed
+  row that no longer matches its choice (it should never happen: a choice that no longer holds is made void at the row's decision).
+
 ## The production server (`deploy/production/`; go-live plan "Ops and security for I-Day")
 
 | What | Where |

@@ -1,0 +1,53 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Profit;
+
+use CW\CwException;
+use CW\Db;
+
+/**
+ * Profit › PayPal to look at (CW-1177; docs/decisions.md PPF82), read only, one moment of the database (ProfitDays::snapshot):
+ *  - the rows the health alert counts: needing a look, from each account's PaypalFees::lookFloor() on (the earliest first fee day of its shops
+ *    switched on), the newest first, PAGE at most;
+ *  - how many rows needing a look are older than that (one line on the page, no list);
+ *  - the rows closed by a person (their live choices), the newest close first, PAGE at most.
+ * Nothing personal: PayPal's id, code, status, money and fee only; the person's own note and the staff member's name.
+ */
+final class PaypalLooks
+{
+    public const PAGE = 200;
+
+    /**
+     * @return array{look: list<array<string, mixed>>, more: bool, older: int, closed: list<array<string, mixed>>, closed_more: bool}
+     */
+    public static function page(Db $db, string $today): array
+    {
+        return ProfitDays::snapshot($db, static function (Db $db) use ($today): array {
+            $look = [];
+            $older = 0;
+            foreach (PaypalFees::accounts($db) as $account) {
+                try {
+                    $floor = PaypalFees::lookFloor($db, PaypalFees::accountShops($db, $account), $today);
+                } catch (CwException) {
+                    $floor = null; // its shops' settings are refused: the health alert says so; none of its rows is watched
+                }
+                if ($floor !== null) {
+                    array_push($look, ...$db->all('SELECT id, account, txn_id, event_code, status, initiated_at, day, currency, amount_pence, fee_currency, fee_pence, kind, '
+                        . "count_state, look_reason, due, version FROM paypal_txn WHERE account = ? AND count_state = 'look' AND day >= ? ORDER BY initiated_at DESC, id DESC "
+                        . 'LIMIT ' . (self::PAGE + 1), [$account, $floor]));
+                }
+                $older += (int) ($floor === null ? $db->value("SELECT COUNT(*) FROM paypal_txn WHERE account = ? AND count_state = 'look'", [$account])
+                    : $db->value("SELECT COUNT(*) FROM paypal_txn WHERE account = ? AND count_state = 'look' AND day < ?", [$account, $floor]));
+            }
+            usort($look, static fn (array $a, array $b): int => [(string) $b['initiated_at'], (int) $b['id']] <=> [(string) $a['initiated_at'], (int) $a['id']]);
+            $closed = $db->all('SELECT c.id AS choice_id, c.choice, c.note, c.made_at, c.look_reason_at, u.display_name AS made_by_name, t.id, t.account, t.txn_id, '
+                . 't.event_code, t.status, t.initiated_at, t.day, t.currency, t.amount_pence, t.fee_currency, t.fee_pence, t.version FROM paypal_txn_choice c '
+                . 'JOIN paypal_txn t ON t.id = c.txn_row LEFT JOIN staff_user u ON u.id = c.made_by WHERE c.live_row IS NOT NULL ORDER BY c.made_at DESC, c.id DESC '
+                . 'LIMIT ' . (self::PAGE + 1));
+            return ['look' => array_slice($look, 0, self::PAGE), 'more' => count($look) > self::PAGE, 'older' => $older, 'closed' => array_slice($closed, 0, self::PAGE),
+                'closed_more' => count($closed) > self::PAGE];
+        });
+    }
+}
