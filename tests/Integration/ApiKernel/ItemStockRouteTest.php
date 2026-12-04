@@ -20,7 +20,7 @@ use CW\Tests\Support\RecordingStatement;
 use CW\Tests\Support\TestDb;
 
 /**
- * CW-1224 (docs/decisions.md HS1-HS8; DESIGN D1, D5): POST /v1/items/stock through the real /v1 kernel. An orders_only shop (Hayati Vapes)
+ * CW-1224 (docs/decisions.md HS1-HS9; DESIGN D1, D5): POST /v1/items/stock through the real /v1 kernel. An orders_only shop (Hayati Vapes)
  * asks, per CW item code, the stock figure the three websites are told: `available` = SUM over the channel's sellable warehouse of
  * (on_hand + incoming - allocated - held), the feed's figure of a units_per_item 1 listing.
  *  - PARITY (decisive): in every state the tests can make (on hand, on its way, a held unit, an allocated unit, below zero, no balance row,
@@ -358,6 +358,17 @@ final class ItemStockRouteTest extends ApiKernelTestCase
         // no key: 401 before anything
         self::envelope($this->call('POST', self::ROUTE, null, ['codes' => [$ca]], ''), 401);
         self::assertSame($before, self::counts());
+        // the controller refuses a website again (lesson 10: the route AND the service), were the kernel's gate ever bypassed
+        $controller = 'CW\\Api\\Controller\\ItemStockController';
+        self::assertTrue(class_exists($controller), 'the route\'s controller');
+        $site = new \CW\Api\ApiChannel(1, 'vapeandgo', 'live');
+        $req = Request::create('POST', self::ROUTE, ['Content-Type' => 'application/json'], (string) json_encode(['codes' => [$ca]]), self::CLIENT_IP);
+        try {
+            (new $controller())->stock(new \CW\Api\Context($req, $site, self::$db, []));
+            self::fail('a website was answered');
+        } catch (\CW\CwException $e) {
+            self::assertSame(['not_for_this_channel', 403], [$e->errorCode, $e->httpStatus]);
+        }
     }
 
     // ---- nothing written; no Idempotency-Key -------------------------------------------------------------------------------------------------

@@ -198,7 +198,7 @@ stay on the sites.
 | `warehouse` | id, code, is_sellable, owner_entity (Part 2) | day one: `MAIN` + non-sellable `VERIFY` (doubtful cancels) and `UNSTAMPED` (duty sweep, §15.1); later `RETURNS` |
 | `sku`, `sku_barcode` | §2.1; barcode PK, is_usable, units_per_scan | a barcode found on 2 items is unusable until fixed |
 | `sku_erp_item` | item_code → sku | **override only**; ERP goods-in normally resolves via Vape and Go's listing link (§9) |
-| `stock_balance` | (warehouse, sku) PK, on_hand, allocated, held | cached sums; **available = on_hand − allocated − held** |
+| `stock_balance` | (warehouse, sku) PK, on_hand, allocated, held, incoming | cached sums; **available = on_hand + incoming − allocated − held** (incoming since pack J, `docs/decisions.md` PJ1; corrected here by CW-1224 HS3) |
 | `stock_ledger` | id, warehouse, sku, **bucket** (on_hand/allocated/held), qty_delta, balance_after, movement_type, channel, order/unit ref, idem_key, actor, created_at | append-only (no UPDATE/DELETE grant); every bucket change journalled |
 | `reservation` | (channel, order_ref) UNIQUE, status held/committed/released/expired, attempt, lines_hash, origin reserved/unreserved/opening, expires_at | state machine §3 |
 | `reservation_unit` | (channel, unit_id = `ordi_id`) PK, reservation, listing, sku NULL, units_per_item, warehouse, state held/allocated/shipped/cancelled/released/returned, dispatched_at | one row per sold unit (`orders_items` has no qty column); snapshots the link at sale time, so reversals never depend on today's link |
@@ -215,6 +215,11 @@ stay on the sites.
 - `on_hand` = units physically in the building. Falls only when goods leave (dispatch), rises on
   goods-in/returns. A count sets it.
 - `allocated` = paid, not yet dispatched. `held` = unpaid checkouts (expire after the TTL).
+- `incoming` (a fourth bucket since pack J, `docs/decisions.md` PJ1) = units of final supplier invoices still on their way: they
+  count as for sale. So **available = on_hand + incoming − allocated − held**, summed over the channel's sellable warehouse, and may
+  be negative. The feed, `/v1/availability`, the snapshot and, for an orders_only shop, `POST /v1/items/stock` read it through one
+  SQL text (`CW\Availability::availableSql`, CW-1224 HS3); the stock core's checks take the same sum of a locked balance
+  (`Stock::available`). (This paragraph said on_hand − allocated − held until CW-1224 corrected it; the code has counted incoming since PJ1.)
 - **All quantities inside CW are in central (SKU) units.** A listing unit converts with the link's
   `units_per_item` (u): a "10 x 10ml" listing moves 10 units; the site is shown floor(available / u).
 
@@ -243,6 +248,7 @@ every in-flight order is already inside `allocated` — nothing is lost at the s
 | `GET /v1/changes?after=<seq>` | site worker every 2 s | per **listing**: link status, central code, policy, u, available, state, version = global `seq`; stock, link, policy and warehouse changes all appear; `head_seq` = the feed head (below the site's last seq = CW was restored → resync) |
 | `GET /v1/availability?variant_ids=` · snapshot | cart pre-check · every 15 min | current values, same version rule |
 | `POST /v1/stock/peek` `{variant_ids: [1..200]}` (the swap release, SW21-SW23) | the admin's packing screen opens an order | per variant of the calling shop `{variant_id, shelf, on_way}` in listing units (on hand signed, incoming), both null for a variant not linked or another shop's; one per distinct id, in the order asked; any mode; no Idempotency-Key needed, none stored; orders_only 403 |
+| `POST /v1/items/stock` `{codes: [1..200]}` (CW-1224, `docs/decisions.md` HS1-HS9) | an orders_only shop's own link (Hayati Vapes, connector 0.4.23), every minute, for the stock it writes on its site | per CW item code `{code, item, sell, why, available}` + `seq` (the feed head, read first): the code resolved as its commit resolves it (merged items followed; `unknown_item` / `own_item` = null figure), `available` = the feed's figure of a u = 1 listing on the shop's sellable warehouse (on_hand + incoming − allocated − held, signed), `why` `blocked` (item card) / `stopped` (policy) = sell false with the figure, else `ok`; one per code in the order asked; strict body (1-200 strings of 1-32 printable characters, none twice, no other key); any mode; no Idempotency-Key needed, none stored; nothing written; a website 403 (it has the feed) |
 | `PUT /v1/orders/{ref}/snapshot` `+ lines[i].replaces / reason` (SW1-SW12) | connector 0.4.22, a sub order sent in place of a cancelled line | optional; absent = the body and its hash as before; a link that does not resolve is kept and listed, never refused |
 | `PUT /v1/listings` | on product save (15-min hash delta) + nightly | writes `listing_profile` only (titles, brand, attributes, all barcodes, price, perma_link, units); `DecisionService` creates the `unmapped` listing row |
 | `POST /v1/heartbeat` | site worker every 60 s | outbox depth/age, dead-letters, last seq, site mode, connector version; needs an `Idempotency-Key` like every POST (a retry re-sends the same body; same key + another body → 422) |

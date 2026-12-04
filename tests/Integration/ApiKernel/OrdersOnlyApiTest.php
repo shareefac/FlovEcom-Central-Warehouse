@@ -19,6 +19,8 @@ use CW\Tests\Support\ApiKernelTestCase;
  * on its assertions (red first).
  *
  * The kernel's Reservations reads the REAL clock, so the stock tests' clock is moved to now and every reported time is relative to it.
+ * CW-1224 (docs/decisions.md HS2), changed on purpose: the item stock read POST /v1/items/stock is one of its routes now (open in mode off,
+ * refused to a website like the units read); peek and order-discounts are named among the routes it is still refused.
  */
 final class OrdersOnlyApiTest extends ApiKernelTestCase
 {

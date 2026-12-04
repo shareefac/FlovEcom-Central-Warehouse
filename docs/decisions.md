@@ -23818,3 +23818,74 @@ nothing was worked out or verified", never 0.
 on-its-way test sees the on-hand figure less the units of the same item before it in that call that left the shelf (written off, or moved to
 VERIFY). On hand 1 and two units not_on_shelf = one write-off (and its mark) + one on_its_way, as two calls give. Nits (F12): SaleSwaps::ofOrder's
 `resolved` cast applies; apply() reads a swap partner's re-send figures on the same test as reown() (re-sends OR their cost).
+
+## The Hayati stock link, the CW side (CW-1224, branch `hayati-sitestock`, 4 Dec 2026; HS1-HS9; no migration)
+
+The owner (CW chat, 4 Dec 2026): 11:44 "now on hayati vapes the stock doesnot match our cw now what we need to do to hayati vapes work as other
+3 websites. like to show stock and match and all"; 11:52 "Yes, build it" (on the test copies only; going live needs his word again). Built from
+`cw_work/hayati_stock_writer/DESIGN.md` D1, D5, D6 and the Seam (the lead's contract). CW only ANSWERS: Hayati's own link (connector 0.4.23, a
+separate build in VPG's App) writes the stock on the WooCommerce site. Nothing here writes a row.
+
+**HS1. The route.** `POST /v1/items/stock` `{"codes": ["CW-000123", ...]}` (Api\Controller\ItemStockController; Availability::itemStock). A READ
+POST (Api\Kernel::READ_POSTS, as the swap release's peek, SW22): no Idempotency-Key needed, one sent is ignored (no idempotency row, so the same
+key with another body is not a 422). Answer 200 `{"items": [...], "seq": <int>}`: one entry per code, in the order asked:
+`{code (as sent), item (the resolved CW code | null), sell (bool), why (word), available (int | null)}`. `seq` is the feed head, read FIRST (as
+GET /v1/snapshot reads it), so no figure in the answer is older than it. Every answer's keys come in canonical (sorted) order, as every API
+answer's (Response::envelope): a reader takes them by name. The body is strict: exactly the one key `codes` (any other key, `codes` missing or
+not a JSON list - `{"codes": {}}` and `{"codes": {"0": ...}}` are refused from the JSON's own shape) and 1 to 200 codes, each a STRING of 1-32
+printable ASCII characters without a space (the commit's id rule, `[\x21-\x7e]`, shorter), none twice (byte for byte: `CW-000123` and
+`cw-000123` are two strings, each answered as sent); anything else 400 `bad_request` naming the field (`body`, `codes`, `codes[i]`), never its
+content; not JSON or no body 400 `bad_json`, a wrong content type 415 (Context::json, every route).
+**HS2. Who may ask: an orders_only shop only, in any mode.** The route is in Kernel::ORDERS_ONLY_ROUTES and in Kernel::ORDERS_ONLY_OWN (the
+routes ONLY an orders_only shop may call, with HY6's units read): a website is refused 403 `not_for_this_channel` after authentication (the
+mode header on it) and before any controller - it has the feed - and the controller refuses it again (lesson 10: the route and the service).
+Reads work in every mode today (only the stock-writing routes have the off gate): kept, so the shop's link can read in shadow, live and off.
+Changed ON PURPOSE (each named): tests/Integration/ApiKernel/OrdersOnlyApiTest.php - its own-routes test now calls the item read (200 in mode
+off) and sees it refused to a website; its refusedRoutes list names peek and order-discounts as still refused (changes, snapshot,
+availability, listings, purchasing, item suggestions were there already): every other read of stock stays refused to the kind. HY2 stands as
+written for everything else.
+**HS3. The figure IS the feed's (decisive).** `available` = SUM over the asking shop's sellable warehouse(s) of (on_hand + incoming -
+allocated - held) (PJ1: stock on a final supplier invoice still on its way counts), floored by u = 1 through Reservations::listingUnits as every
+listing view; signed (below zero is told as it is); 0 when the item has no balance row. One SQL text, `Availability::availableSql($sku,
+$channel)`, now builds both the feed's figure (Availability::values: every view of /v1/changes, /v1/snapshot, /v1/availability) and this read,
+so the two can never tell a different figure; the feed's statement is byte for byte what it was (pinned in ItemStockRouteTest by the text of
+46b0eaf4). The parity test (ItemStockRouteTest) puts the same item through GET /v1/availability on a website's mapped u = 1 listing on the
+same warehouse and through this route in every state the tests make - on hand, stock in a warehouse that is no channel's sellable one (counted
+by neither), on its way, a held unit, an allocated unit (a Hayati commit), below zero (a back-order item shipped with none on the shelf, then
+more Hayati units), no balance row, a merged item (one and two hops, and in lower case), a blocked item card, policy stopped, blocked and
+stopped - and they agree every time. docs/plan.md 2.2 and 2.3 said available = on_hand - allocated - held: corrected (since PJ1).
+**HS4. The code is resolved by the commit's own rule.** CW\OrdersOnlyCodes now holds the rule ONCE (`rule()`: the CW-nnnnnn form upper case,
+merged items followed at most MAX_HOPS, a chain that never ends = `unknown_item`, the kept item another shop's own item now = `own_item`);
+`resolve()` feeds it row by row exactly as before (the commit's statements, their order and its FOR SHARE locks are unchanged; the commit and
+check tests run green), `resolveMany()` feeds it rows read in a fixed number of plain statements (every code at once, then one statement per
+merge level, none when no code asked is merged). The test compares every answer's item and reason with OrdersOnlyCodes::resolve.
+**HS5. sell and why.** `unknown_item` (the code does not resolve) and `own_item`: sell false, item null, available null. Otherwise item = the
+kept code and: `blocked` when the item card forbids selling - the 'sell' test SiteView::blocks uses (ItemCompliance::selling), applied
+whatever the shop's writer switch, because this shop has none - before `stopped` (sell_policy stopped), as SiteView::rule orders them: sell
+false, available = the figure (for the record); else `ok`, sell true (legacy, strict and backorder alike). What a figure of 0 or less means
+on the site (out of stock, no backorders) is the store link's rule (DESIGN D7), not CW's: CW tells the signed figure.
+**HS6. Why a new route and not the feed.** An orders_only shop's listings exist only for codes that were on one of its orders (DecisionService
+::linkOrdersOnly, inside a commit: 49 on 4 Dec, against 892 items on its site), and the feed is per listing, keyed by the site's variant id.
+Opening changes / snapshot / availability to the kind would need listings made outside a commit (a new "register codes" path writing
+channel_listing, touching invariants OO7 / OO8) and would still say `writer_off` in the site block (no item-card block would reach Hayati).
+Peek (shelf and on its way, allocated and held not taken off) and /v1/purchasing (no incoming, every sellable warehouse) give other figures.
+A read keyed by CW item code needs no listing, writes nothing, and reuses the feed's figure, the commit's code rule and the card block.
+**HS7. CW writes nothing for it; no writer switch.** channel.site_writer stays 0 for the kind (OO3 unchanged; ChannelAdmin still refuses the
+switch for it): CW answers, the store's own link writes its site. The route takes no lock and writes no row of any kind (no idempotency,
+listing, audit, feed, ledger, balance, exception or health row: counted before and after in the test, with an unknown code that a commit would
+open an exception for). Statements per call do not grow with the codes (the test: 1 code and 200 codes, merged among them, read with as many
+statements; none a write or a lock): the key check, the feed head, the codes, one per merge level when a merged code is asked, the owners, the
+figures with the policies, the cards. Full size: HS9.
+**HS8. The heartbeat may carry a `stock` object (DESIGN D5).** POST /v1/heartbeat already keeps every key of its body in channel_health.payload
+(canonical JSON, at most 16,384 bytes: a larger body is 413), validating only its known keys; no reader looks at `$.stock` (the health check
+reads `flagged_units` / `flagged_oldest_age_sec` only), so a `stock` object {mode, due, errors, oldest_due_sec, last_ok_at} from the shop's
+link is accepted and stored and shows nothing new. No change was needed: ItemStockRouteTest pins it (green on 46b0eaf4 too).
+**HS9. Mixed versions, the way back, timing.** No migration, no setting, no schema change. CW with the route and connector 0.4.22: nothing
+calls it. Connector 0.4.23 against a CW without the route (46b0eaf4 or older): 404 `not_found` "no such API endpoint" (the router answers
+before the kind gate; the mode header is on it) - the link writes nothing (`cw_route_missing`). Stop at once: the link's stop file on the
+shop's server (DESIGN D6); CW needs no rollback for the way back (the route only reads); a CW code rollback removes the route and the link
+then writes nothing. Full size (tests/perf/item_stock_bench.php on the CW test box, 4 Dec 2026, made-up rows the size of live: 15,295 items,
+2,048,000 ledger rows, 500 merged items, 81 own items, 4,000 item cards of which 60 block, 200,000 feed rows; `runs_a/perf2.log`): 20 calls
+of 200 codes each (blocked, stopped, merged, own and unknown among them) through the real kernel: median 28.8 ms, slowest 31.5 ms, 7
+statements each (the key check and 6 reads, every one by a key: uq_sku_code, PRIMARY; item_owner's 81 rows scanned); the read alone median
+26.5 ms; one writer run's 892 codes in 5 calls: 126 ms. The limit was 0.25 s per call.

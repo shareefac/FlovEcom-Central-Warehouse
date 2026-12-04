@@ -108,7 +108,7 @@ final class Availability
     }
 
     /**
-     * CW-1224 (POST /v1/items/stock; docs/decisions.md HS1-HS8): per CW item code an orders_only shop asks, the figure the three websites are
+     * CW-1224 (POST /v1/items/stock; docs/decisions.md HS1-HS9): per CW item code an orders_only shop asks, the figure the three websites are
      * told for a units_per_item 1 listing of that item on a channel selling from $channelId's sellable warehouse(s), and whether it may be sold.
      * Each code is resolved by the commit's own rule (OrdersOnlyCodes: the CW-nnnnnn form, merged items followed, another shop's own item refused),
      * the figure is the feed's own expression (availableSql(), floored by u = 1 as Reservations::listingUnits floors every listing), the block

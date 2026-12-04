@@ -2961,6 +2961,24 @@ write-once storage), so the way back does not need CW on the day. It is set up w
   the unit list and restockable are, as in the release before), so a retry replays across a switch in either direction; nothing has to wait for
   reason-bearing cancels in flight.
 
+## Hayati stock (CW-1224; `docs/decisions.md` HS1-HS9)
+
+- What it is: the Hayati Vapes WooCommerce site's stock is written by Hayati's OWN link (the Vape and Go server's connector 0.4.23, its
+  writer `bin/woo_site_stock.php`), never by CW. Every minute the link asks CW `POST /v1/items/stock` with the CW item codes of the site's
+  options (up to 200 per call) and gets, per code, the figure the three websites are told (on hand + on its way - paid not sent - held, at
+  Main), whether it may be sold (`blocked` by its item card / `stopped` = not for sale; `unknown_item` / `own_item` = no figure) and the feed
+  head. The link works out the site's figure from it and writes only what changed.
+- CW keeps NO switch for it: channel `hayativapes` stays kind orders_only with its site writer off (invariant OO3); the route only reads
+  (no lock, no row written, no Idempotency-Key), answers in every mode and only to the orders_only shop (a website gets 403). A website's
+  stock is unchanged: the feed's figure SQL is the same text as before.
+- To stop the writes at once: the link's stop file on the SHOP server (`<state_dir>/woo_site_stock.stop`; see the connector's README), not
+  anything in CW. The way back for the site's figures is the link's `--restore-before`. CW needs NO rollback for either: nothing in CW changed
+  state. A CW code rollback to a release without the route makes the link stop writing (it gets 404 `not_found` and says `cw_route_missing`).
+- The link's heartbeat may carry a small `stock` object (mode, due, errors, oldest_due_sec, last_ok_at): CW keeps it in channel_health.payload
+  like the rest of the heartbeat and shows nothing new for it in this release.
+- Looking at one item by hand (read only, the test box or with the shop's key): the answer for a code is the same `available` as GET
+  /v1/availability gives a website's 1-unit listing of the same item; a difference is a bug (the parity test, HS3).
+
 ## The production server (`deploy/production/`; go-live plan "Ops and security for I-Day")
 
 | What | Where |
