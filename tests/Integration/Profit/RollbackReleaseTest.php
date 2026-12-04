@@ -30,8 +30,9 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * (CW-1182, docs/decisions.md AI14) went live on top of 86c21af (CW-1180), whose last is 0081. PayPal's fees (CW-1172) go live on top of
      * 19980e0 (CW-1182, live 25 Nov 22:13), whose migrations stop at 0079 and add 0081 and 0082 (BEFORE_ALSO): its own 0080 sorts before them.
      */
-    // CW-1230 (docs/decisions.md MC19): the release before is the swap release, live as 059e5310, its files up to 0093
-    public const BEFORE_LAST = '0093_cancel_reason.sql';
+    // CW-1230 (docs/decisions.md MC19): the release before was the swap release, live as 059e5310, its files up to 0093
+    // the PayPal choice (CW-1177, docs/decisions.md PPF82): the release before is dce2530e (CW-1230, live 6 Dec 2026), its files up to 0095
+    public const BEFORE_LAST = '0095_order_allocation_by_reference.sql';
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -60,9 +61,11 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * code with 0090 and 0091 added, byte for byte. The swap release (CW-1215, docs/decisions.md SW25) goes live on top of combined-0421's live
      * commit 1ebf6492, whose migrations stop at 0091; its rollback source is that commit's code with 0092 and 0093 added, byte for byte. CW-1230
      * (the two WooCommerce shops' money, docs/decisions.md MC19) goes live on top of the swap release's live commit 059e5310, whose migrations stop
-     * at 0093; its rollback source is that commit's code with 0094 and 0095 added, byte for byte. */
-    public const ROLLBACK_FILES = ['0094_money_channels.sql', '0095_order_allocation_by_reference.sql'];
-    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for the swap release. */
+     * at 0093; its rollback source was that commit's code with 0094 and 0095 added, byte for byte. The PayPal choice (CW-1177, docs/decisions.md
+     * PPF82; the final review's row 4 for the kit) goes live on top of CW-1230's live commit dce2530e, whose migrations stop at 0095; its rollback
+     * source is that commit's code with 0096 added, byte for byte (and 0096's grants class: the kit's rollback build). */
+    public const ROLLBACK_FILES = ['0096_paypal_choice.sql'];
+    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for the PayPal choice. */
     public const BEFORE_ALSO = [];
 
     private ?string $dir = null;
