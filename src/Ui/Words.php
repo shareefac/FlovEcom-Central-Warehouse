@@ -509,7 +509,7 @@ final class Words
         'profit_expenses' => 'The invoices you add for each shop, with their PDF, month by month.',
         'profit_regular' => 'Costs with no invoice that go out every week, month or year, shared out per day.',
         'profit_card_fees' => 'Global Payments\' card fees: estimated on every card order, replaced by each month\'s invoice.',
-        'profit_paypal' => 'PayPal payments CW could not place by itself. Those that went out with no fee can be closed here.', // CW-1177 (PPF82)
+        'profit_paypal' => 'PayPal payments CW could not work out; those that went out with no fee can be closed here.', // CW-1177 (PPF82)
         'low_stock' => 'Products a store can sell only a few of, or none.',
         'stock_value' => 'What the stock is worth at its average cost, by product, brand and warehouse.',
         'slow_stock' => 'Products in stock that have not sold for a long time.',
@@ -866,7 +866,7 @@ final class Words
         'profit_card_fees' => ['Global Payments\' card fees, month by month: estimated on every card order, then the real invoice. All amounts without VAT.', ''],
         'profit_card_fee' => ['One Global Payments invoice: how it was shared over the month\'s card orders, and every change made to it.', ''],
         // CW-1177 (0094, docs/decisions.md PPF82)
-        'profit_paypal' => ['PayPal payments CW could not place by itself.',
+        'profit_paypal' => ['CW could not work out what these PayPal payments are.',
             'A payment that went out with no fee can be closed here as a business cost or not business. The CW team looks at the others.'],
         'expense_types' => ['The types an expense is put under, and the groups of the regular costs.', ''],
         'own_items' => ['Items that are a shop\'s own goods: its own stock, bought with its own money, not ours.', ''], // CW-1153 (VB4)
@@ -11587,11 +11587,14 @@ final class Words
         'pp_expenses_link' => 'Go to Expenses',
         'pp_err_busy' => 'CW is reading PayPal right now. Try again in a minute.',
         'pp_err_changed' => 'This payment was changed a moment ago, perhaps by a second press. Check the lists below: if it is under Closed by a person, it is done.',
+        'pp_err_changed_reopen' => 'This payment was changed a moment ago, perhaps by a second press. Check the lists below: if it is under To look at, it is done.',
+        'pp_err_already_closed' => 'This payment was already closed by someone before. Check it under Closed by a person.',
         'pp_err_not_closable' => 'This payment cannot be closed here. The CW team looks at it.',
         'pp_err_not_closed' => 'This payment is not closed. Nothing was changed.',
         'pp_err_choice' => 'Press Business cost or Not business.',
-        'pp_err_note_long' => 'The note is too long. It can be at most 200 characters.',
-        'pp_err_note_bad' => 'The note has a character that cannot be saved (a tab, a new line or similar). Type it again.',
+        'pp_err_note_long' => 'The note can be at most 200 characters.',
+        'pp_err_note_text' => 'The note must be text.',
+        'pp_err_note_bad' => 'The note has letters that cannot be read. Type it again.',
         'pp_err_due' => 'CW is still working this payment out. Nothing was saved. Try again later.',
         'pp_err_not_found' => 'There is no such PayPal payment.',
         'pp_err_other' => 'CW could not do this just now. Nothing was saved. Tell the CW team.',
@@ -14610,7 +14613,7 @@ final class Words
      * (never the code). The two chargebacks whose fee counts say so.
      */
     public const PAYPAL_LOOK = [
-        'unknown_code' => 'an entry of a kind CW does not know yet',
+        'unknown_code' => 'a type of PayPal entry CW does not know yet',
         'status' => 'a PayPal status CW does not know',
         'pp_conflict' => 'PayPal gave two different versions of it',
         'fee_on_ignored' => 'a fee on an entry CW does not count',

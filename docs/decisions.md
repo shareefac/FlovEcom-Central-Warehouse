@@ -24188,3 +24188,16 @@ direction character (\p{Cf}) is refused like a control character. (R14, R15) The
 with the Expenses job can close this one."; the page draws its intro (View::INTRO_KEPT); the older line has a singular; the column is "Why it
 is here"; the reasons sign and refund_not_on_paypal and an unknown type are said plainly; the daily message ends "Open Profit › PayPal to look
 at: payments out with no fee can be closed there.".
+
+### Round 1b (the tester's round 2: N1-N3, words only; the lead's LEAD_DECISIONS_R1.md "ROUND 1b", 4 Dec 2026)
+(N1) Open again refused because the row changed meanwhile has its own words: "... if it is under To look at, it is done." (Close keeps "...
+if it is under Closed by a person, it is done."). (N2) A press of Close that finds the payment already closed by someone before (round 1, R6:
+the row is decided again and its choice stands) says "This payment was already closed by someone before. Check it under Closed by a
+person." (the service's changed_meanwhile carries why: already_closed; when deciding it again made the old choice void, the plain words
+stay). (N3) The note is CLEANED, never refused for its characters (this replaces round 1's R13 refusals): every format or direction
+character (\p{Cf}) is removed, every control character (\p{Cc}) becomes one space, then it is trimmed of every space (\p{Z}); only a note
+longer than 200 characters after cleaning is refused ("The note can be at most 200 characters."), a note that is not text (a list) is 422
+("The note must be text."), text that is not valid UTF-8 is still refused. "Type" everywhere a person reads, never "kind" (the unknown
+code's reason: "a type of PayPal entry CW does not know yet"); the intro: "CW could not work out what these PayPal payments are. A payment
+that went out with no fee can be closed here as a business cost or not business. The CW team looks at the others." and the menu help in one
+line. decide() and rematch() did not change.

@@ -62,7 +62,7 @@ final class PaypalLooksController
                 $done = FormOnce::run($ctx, 'ui.paypal.close', $request, static fn (Db $db): OpResult => OpResult::of(303, ['redirect' => $to]));
             }
         } catch (CwException $e) {
-            return ExpensesController::deniedWrite($e) ? ExpensesController::denied($ctx, $e) : $this->page($ctx, $e->httpStatus, $e, null);
+            return ExpensesController::deniedWrite($e) ? ExpensesController::denied($ctx, $e) : $this->page($ctx, $e->httpStatus, $e, null, 'close');
         }
         return FormOnce::redirect($done);
     }
@@ -84,7 +84,7 @@ final class PaypalLooksController
                 $done = FormOnce::run($ctx, 'ui.paypal.reopen', $request, static fn (Db $db): OpResult => OpResult::of(303, ['redirect' => $to]));
             }
         } catch (CwException $e) {
-            return ExpensesController::deniedWrite($e) ? ExpensesController::denied($ctx, $e) : $this->page($ctx, $e->httpStatus, $e, null);
+            return ExpensesController::deniedWrite($e) ? ExpensesController::denied($ctx, $e) : $this->page($ctx, $e->httpStatus, $e, null, 'reopen');
         }
         return FormOnce::redirect($done);
     }
@@ -105,7 +105,8 @@ final class PaypalLooksController
         return $raw;
     }
 
-    private function page(Context $ctx, int $status, ?CwException $error, ?string $notice): HtmlResponse
+    /** @param string $action the press refused (close | reopen): its own words where "done" is (round 1b, N1) */
+    private function page(Context $ctx, int $status, ?CwException $error, ?string $notice, string $action = 'close'): HtmlResponse
     {
         $p = PaypalLooks::page($ctx->db, ProfitViews::today());
         $look = array_map(static fn (array $r): array => self::facts($r) + ['why' => Words::PAYPAL_LOOK[(string) $r['look_reason']] ?? '',
@@ -114,7 +115,7 @@ final class PaypalLooksController
             'choice' => Words::PROFIT[(string) $r['choice'] === 'business_cost' ? 'pp_business' : 'pp_not_business'], 'note' => $r['note'] === null ? '' : (string) $r['note'],
             'who' => (string) ($r['made_by_name'] ?? ''), 'made_at' => (string) $r['made_at']], $p['closed']);
         return $ctx->page('profit_paypal', ['look' => $look, 'more' => $p['more'], 'older' => $p['older'], 'closed' => $closed, 'closedMore' => $p['closed_more'],
-            'page' => PaypalLooks::PAGE, 'canEdit' => $ctx->me()->can(self::PERM_EDIT), 'notice' => $notice, 'error' => $error === null ? null : self::plain($error)],
+            'page' => PaypalLooks::PAGE, 'canEdit' => $ctx->me()->can(self::PERM_EDIT), 'notice' => $notice, 'error' => $error === null ? null : self::plain($error, $action)],
             $status, ['title' => Words::MENU['profit_paypal']]);
     }
 
@@ -136,15 +137,24 @@ final class PaypalLooksController
     }
 
     /** A refusal in the page's words (never a code, never the service's own text). */
-    private static function plain(CwException $e): string
+    private static function plain(CwException $e, string $action): string
     {
         return match ($e->errorCode) {
             'busy' => Words::PROFIT['pp_err_busy'],
-            'changed_meanwhile' => Words::PROFIT['pp_err_changed'],
+            // round 1b: closed before (N2: a press that found the payment already closed); open again's own "done" (N1); close's
+            'changed_meanwhile' => Words::PROFIT[match (true) {
+                ($e->detail['why'] ?? '') === 'already_closed' => 'pp_err_already_closed',
+                $action === 'reopen' => 'pp_err_changed_reopen',
+                default => 'pp_err_changed',
+            }],
             'paypal_not_closable' => Words::PROFIT['pp_err_not_closable'],
             'paypal_not_closed' => Words::PROFIT['pp_err_not_closed'],
             'paypal_bad_choice' => Words::PROFIT['pp_err_choice'],
-            'paypal_bad_note' => Words::PROFIT[($e->detail['why'] ?? '') === 'long' ? 'pp_err_note_long' : 'pp_err_note_bad'],
+            'paypal_bad_note' => Words::PROFIT[match ($e->detail['why'] ?? '') {
+                'long' => 'pp_err_note_long',
+                'not_text' => 'pp_err_note_text',
+                default => 'pp_err_note_bad',
+            }],
             'paypal_row_due' => Words::PROFIT['pp_err_due'],
             'not_found' => Words::PROFIT['pp_err_not_found'],
             'paypal_no_shops' => Words::PROFIT['pp_err_no_shops'],

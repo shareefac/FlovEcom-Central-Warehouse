@@ -2394,18 +2394,21 @@ final class PaypalFees
     }
 
     /**
-     * A choice's note as kept (DESIGN D4; round 1, R13): every kind of space around it taken off (\p{Z}: no-break spaces too), at most NOTE_MAX
-     * characters, no control character and no format or direction character (\p{Cc}, \p{Cf}: refused whole, never stripped: a tab, a new line,
-     * a right-to-left override, a zero-width space), text only; empty is none (null).
+     * A choice's note as kept (DESIGN D4; round 1b, N3, replacing round 1's refusals): CLEANED, never refused for its characters - every format or
+     * direction character removed (\p{Cf}: a soft hyphen, a zero-width space, a direction mark, a byte-order mark), every control character one
+     * space (\p{Cc}: a tab, a new line, a zero byte), then every kind of space around it taken off (\p{Z}: no-break spaces too); refused only
+     * when it is longer than NOTE_MAX characters after that (why: long) or is not valid UTF-8 text (why: encoding); empty is none (null).
      */
     public static function choiceNote(?string $note): ?string
     {
         if ($note === null) {
             return null;
         }
-        if (!mb_check_encoding($note, 'UTF-8') || preg_match('/[\p{Cc}\p{Cf}]/u', $note) === 1) {
-            throw new CwException('paypal_bad_note', 'the note has a character that cannot be kept (a tab, a new line or similar)', 422, ['field' => 'note', 'why' => 'control']);
+        if (!mb_check_encoding($note, 'UTF-8')) {
+            throw new CwException('paypal_bad_note', 'the note is not text CW can read', 422, ['field' => 'note', 'why' => 'encoding']);
         }
+        $note = (string) preg_replace('/\p{Cf}/u', '', $note);
+        $note = (string) preg_replace('/\p{Cc}/u', ' ', $note);
         $note = (string) preg_replace('/^\p{Z}+|\p{Z}+$/u', '', $note);
         if (mb_strlen($note) > self::NOTE_MAX) {
             throw new CwException('paypal_bad_note', 'the note is longer than ' . self::NOTE_MAX . ' characters', 422, ['field' => 'note', 'why' => 'long']);
@@ -2473,7 +2476,9 @@ final class PaypalFees
                 // round 1, R6: the row is decided again now (it was decided before: not due), which applies its live choice or makes it void, and
                 // the page is told to look again (both lists then say the truth)
                 $this->decide($staff, [$rowId], null);
-                throw new CwException('changed_meanwhile', 'this PayPal row changed since the page was shown: look at it again', 409);
+                // round 1b, N2: said as closed before when the choice stands after it (the row is closed with that choice and its note)
+                $stands = $this->db->value('SELECT id FROM paypal_txn_choice WHERE live_row = ?', [$rowId]) !== null;
+                throw new CwException('changed_meanwhile', 'this PayPal row changed since the page was shown: look at it again', 409, $stands ? ['why' => 'already_closed'] : []);
             }
         });
         return ['choice' => $made, 'version' => $version];
