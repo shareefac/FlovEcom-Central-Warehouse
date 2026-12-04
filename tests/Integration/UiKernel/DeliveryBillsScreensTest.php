@@ -347,7 +347,7 @@ final class DeliveryBillsScreensTest extends KernelUiTestCase
         // expenses and the regular costs after the bills).
         // CW-1198 (OV9): the Dashboard first
         self::assertSame([Words::MENU['profit_dashboard'], Words::MENU['profit_summary'], Words::MENU['profit_real'], Words::MENU['profit_periods'], Words::MENU['profit_breakdown'],
-            Words::MENU['profit_orders'], Words::MENU['profit_no_cost'], Words::MENU['profit_delivery'], Words::MENU['profit_expenses'], Words::MENU['profit_regular'],
+            Words::MENU['profit_orders'], Words::MENU['profit_swaps'], Words::MENU['profit_no_cost'], Words::MENU['profit_delivery'], Words::MENU['profit_expenses'], Words::MENU['profit_regular'],
             Words::MENU['profit_card_fees']], array_column(self::sectionTabs($sum), 'label')); // CW-1174 (GPF12): the card fees last
     }
 }

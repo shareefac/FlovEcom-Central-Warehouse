@@ -485,9 +485,10 @@ final class OwnerDashboard
         $side = ['today' => ['sales' => 0, 'orders' => 0, 'cost' => 0, 'hours' => array_fill(0, 24, 0), 'hourSales' => array_fill(0, 24, 0)],
             'last' => ['sales' => 0, 'orders' => 0, 'cost' => 0, 'hours' => array_fill(0, 24, 0), 'hourSales' => array_fill(0, 24, 0)]];
         // ours as Profit by order shows it (sale_ex is already net of the order-level refund: Codex 8)
-        foreach ($this->db->all('SELECT day, paid_at, sale_ex - own_sale_ex + own_refund_ex AS goods, cost - own_cost AS cost FROM sale_order '
-            // (the swap release, SW4: a swap-only sub order is no order; an original whose every line was swapped still is one)
-            . "WHERE day IN (?, ?) AND paid_at IS NOT NULL AND parent_ref IS NULL AND swap_only = 0 AND (units > 0 OR swap_kept > 0) AND channel_id IN ({$in})",
+        foreach ($this->db->all('SELECT day, paid_at, sale_ex - own_sale_ex + own_refund_ex AS goods, cost - own_cost AS cost, swap_only FROM sale_order '
+            // (the swap release, SW4; round 1, Codex 8: a swap-only sub order is no order, so it is left out of the order counters only: its money
+            // (the replacement's cost on its own day) stays in the hours' and the headline's sums; an original whose every line was swapped is one)
+            . "WHERE day IN (?, ?) AND paid_at IS NOT NULL AND parent_ref IS NULL AND (units > 0 OR swap_kept > 0 OR swap_only = 1) AND channel_id IN ({$in})",
             [$today, $last, ...$ids]) as $r) {
             $at = (new \DateTimeImmutable((string) $r['paid_at'], new \DateTimeZone('UTC')))->setTimezone($uk);
             $k = (string) $r['day'] === $today ? 'today' : 'last';
@@ -496,11 +497,12 @@ final class OwnerDashboard
                 continue;
             }
             $h = (int) $at->format('G');
-            $side[$k]['hours'][$h]++;
+            $order = (int) $r['swap_only'] === 0;
+            $side[$k]['hours'][$h] += $order ? 1 : 0;
             $side[$k]['hourSales'][$h] += (int) $r['goods'];
             $side[$k]['sales'] += (int) $r['goods'];
             $side[$k]['cost'] += (int) $r['cost'];
-            $side[$k]['orders']++;
+            $side[$k]['orders'] += $order ? 1 : 0;
         }
         return $side + ['cut' => $now->format('H:i'), 'hour' => (int) $now->format('G'), 'lastDay' => $last];
     }

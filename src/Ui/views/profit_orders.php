@@ -3,8 +3,9 @@
 // or the orders with the number typed (any day); each opens its page. Goods, cost and profit are each order's own, so the rows add up to the
 // day summaries (a re-send's cost is on the re-send's row); a first order also shows its re-sends' cost and its profit with them, and its
 // margin is the one with them (PR10, PR102). A profit not known (a unit with no price) says so, never a number (PR102). Paged.
-// The swap release (docs/decisions.md SW7): an original shows its swaps' cost and its profit with them; a swap-only sub order is shown as a swap
-// (never with a profit or margin of its own: it is no order).
+// The swap release (docs/decisions.md SW7; round 1, the lead's ONE display rule): the money columns add up to the day: every row shows its OWN
+// profit (a sub order's includes the replacement's cost: a swap-only one muted, beside "Swap for order N"); the original's profit is its own, with
+// its swaps' cost and its profit with them below it. The margin is the quality signal: the original's with its swaps; a swap-only sub order none.
 ?>
 <?= $head(\CW\Ui\Words::MENU['profit_orders'], intro: 'profit_orders', aside: $explain('profit', \CW\Ui\Words::PROFIT['profit'])) ?>
 <form class="toolbar" method="get" aria-label="<?= $word('PROFIT', 'find') ?>">
@@ -52,7 +53,8 @@
       <td class="num" data-label="<?= $word('PROFIT', 'goods') ?>"><?= $money($r['sale'] / 100) ?><?php if (($r['shop_own'] ?? null) !== null): ?><br><span class="muted own-goods"><?= $e(\CW\Ui\Words::say('PROFIT', 'own_order_line', (string) $r['store'], \CW\Expenses\ExpenseMoney::gbp((int) $r['shop_own']['goods']), \CW\Expenses\ExpenseMoney::gbp((int) $r['shop_own']['cost']))) ?></span><?php endif; ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'cost') ?>"><?= $money($r['cost'] / 100) ?><?php if ($r['resends'] > 0): ?><br><span class="muted"><?= $word('PROFIT', 'resend_cost') ?>: <?= $money($r['resend_cost'] / 100) ?></span><?php endif; ?><?php if (($r['swaps'] ?? 0) > 0): ?><br><span class="muted"><?= $word('PROFIT', 'swap_cost') ?>: <?= $money($r['swap_cost'] / 100) ?></span><?php endif; ?></td>
 <?php if ($r['swap_only'] ?? false): ?>
-      <td class="num" data-label="<?= $word('PROFIT', 'profit') ?>" colspan="2"><span class="muted"><?= $say('PROFIT', 'swap_row', (string) $r['sub_of']) ?></span></td>
+      <td class="num" data-label="<?= $word('PROFIT', 'profit') ?>"><span class="muted"><?php if ($r['profit'] === null): ?><?= $word('PROFIT', 'unknown') ?><?php else: ?><?= $money($r['profit'] / 100) ?><?php endif; ?> <?= $say('PROFIT', 'swap_row', (string) $r['sub_of']) ?></span></td>
+      <td class="num" data-label="<?= $word('PROFIT', 'margin') ?>"><?= $e(\CW\Profit\ProfitViews::pct(null)) ?></td>
 <?php else: ?>
       <td class="num" data-label="<?= $word('PROFIT', 'profit') ?>"><?php if ($r['unpaid'] ?? false): ?><?= $word('PROFIT', 'unpaid_profit') ?><?php elseif ($r['profit'] === null): ?><?= $word('PROFIT', 'unknown') ?><?php else: ?><?= $money($r['profit'] / 100) ?><?php endif; ?><?php if ($r['resends'] > 0): ?><br><span class="muted"><?= $word('PROFIT', 'with_resends') ?>: <?php if ($r['with_resends'] === null): ?><?= $word('PROFIT', 'unknown') ?><?php else: ?><?= $money($r['with_resends'] / 100) ?><?php endif; ?></span><?php endif; ?><?php if (($r['swaps'] ?? 0) > 0): ?><br><span class="muted"><?= $word('PROFIT', 'with_swaps') ?>: <?php if ($r['with_swaps'] === null): ?><?= $word('PROFIT', 'unknown') ?><?php else: ?><?= $money($r['with_swaps'] / 100) ?><?php endif; ?></span><?php endif; ?></td>
       <td class="num" data-label="<?= $word('PROFIT', 'margin') ?>"><?= $e(\CW\Profit\ProfitViews::pct($r['margin_bp'])) ?><?php if ($r['incomplete']): ?> <span class="muted" title="<?= $word('PROFIT', 'incomplete_note') ?>"><?= $word('PROFIT', 'incomplete') ?></span><?php endif; ?></td>

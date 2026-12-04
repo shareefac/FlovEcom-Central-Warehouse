@@ -23700,3 +23700,44 @@ link out again. on -> off -> re-work = today's figures row for row; off -> on ->
 0093's setting (the release before never reads them); its next work of a swapped order computes the old way, but its day rows' `orders` / `swaps`
 stay as this release left them: rebuild those store-days (bin/rebuild_profit_days.php --apply) after such an undo; better, set profit.swap_rule off
 and re-work first, then undo. The go-live kit is a later round.
+
+### Fix round 1 (the Codex review of fbdd55df, the tester's end-to-end check, the lead's decisions LEAD_DECISIONS_R1.md, 4 Dec 2026): SW26-SW33
+
+**SW26. The links CW kept (Codex 2; the seam with connector 0.4.22).** A snapshot answer `stored` or `same` carries `links_kept`: the number of
+lines of that body whose `replaces` CW holds for the order after the call (absent: a body without links, `older_ignored`, `out_of_range`; a CW
+before this release never says it). profit.swap_rule does not matter: stored is stored. The connector acknowledges a link only on that count.
+
+**SW27. Each replacement's cost once, a re-send's too (Codex 3).** An order keeps `swap_out_cost` / `swap_out_own_cost`: the cost of ITS OWN lines
+that are resolved replacements sent for another order (inside its cost and its day). A chain's first order counts its re-sends' cost as each
+re-send's cost LESS its swap_out PLUS its swap_cost (OrderSnapshots::resendFigures): a re-sent unit swapped on a sub order of the re-send costs the
+first order the replacement once; a sub order naming one order as both parent_ref and sub_of costs it once (its swap, never also its re-send).
+When a swap partner is a re-send, the first order of its chain is held (its guard), its day's facts locked, and worked out again (refreshParent)
+after the swap work; settle works the sub orders and re-sends first and the other orders last, and every order's daily facts move from the
+re-send figures they were last written with (apply()'s running map), never from figures read after a write.
+
+**SW28. The ONE display rule (Codex 5; the tester's M1, M2).** Money adds up to the day: every order's own profit in Profit by order includes its
+own lines' cost, a replacement's too (a swap-only sub order's row shows its own profit, muted, beside "Swap for order N"); the original's Profit is
+its own, its swaps' cost and its profit with them shown below it. Quality signals attribute the swap to the original: a sub order's margin, the
+"sold at a loss" count and the lowest-margin list leave a resolved replacement's cost out (a swap-only sub order has no margin and is on no loss
+list; a mixed one is ranked on its ordinary lines); the original's margin is with its swaps. OrderSnapshots::marginOf is the one margin rule.
+
+**SW29. A shop's own replacement (Codex 6, T-8b).** The original keeps `swap_own_cost` / `swap_own_open` (the replacements that are the selling
+shop's own goods, by each line's recorded owner) and the order views split the swap's cost and its "not known" flag by them, as the day's split
+does: the shop's own replacement never costs us.
+
+**SW30. Smaller fixes.** Codex 7: a cancelled line that keeps its sale weighs in the order-level refund's split (OrderSnapshots::ownShare). Codex 8:
+the Dashboard's "today so far" leaves a swap-only sub order out of its order counters only, its money stays in the hours and the headline.
+Codex 9: the money job works a snapshot out only while its queue row is the same generation (seq AND body hash: a row taken away and made again
+starts at seq 1) and this session holds every guard THAT body needs (guardsFor, holdsAll); else it reads it again with them.
+
+**SW31. Cancels across a version change (Codex 4).** A reason-bearing cancel the release before stored (its hash without `reason`) whose answer was
+lost is replayed when its retry reaches this release (Idempotency::run's `earlier` requests), never 422. The other way (a code rollback while such
+a cancel is queued or in flight) cannot be fixed in the old code: the undo waits until no shop has one queued or in flight (ops.md; the kit).
+
+**SW32. The re-work and the way back (Codex 12, 13).** bin/swap_rework.php never skips a busy order: it names them, the --after it prints stays
+just before the first one, and it exits 1 while any is left. `--verify-off` (read only) exits 0 only when profit.swap_rule is off and no order, line,
+day row or link carries a swap figure; the way back is: the rule off, the re-work, the verify, and only then a code rollback (ops.md).
+
+**SW33. A sub order cancelled as a whole (the tester's observation).** Its status alone moves no money (PR6: the money follows the lines); 0.4.22
+drops its link, so the original goes back to today's rules and the sub order still counts its line's unit and cost, exactly as 1ebf6492 does on the
+same rows (checked on 1ebf6492; SwapRound1Test). Left as it is.

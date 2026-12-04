@@ -186,6 +186,10 @@ final class OrderSnapshots
         // again under its locks (two orders storing the same line at once).
         self::foreignLines($this->db, $channelId, $ref, array_map(static fn (array $l): string => (string) $l['line_id'], $body['lines']));
         $hash = SnapshotBody::hash($body);
+        // Round 1 (Codex 2; the seam with connector 0.4.22): how many lines of this body carry `replaces`: said in a `stored` or `same` answer as
+        // links_kept (CW holds them for the order after the call), so the connector knows a link was KEPT (a CW before this release answers none)
+        $kept = count(array_filter($body['lines'], static fn (array $l): bool => array_key_exists('replaces', $l)));
+        $links = $kept > 0 ? ['links_kept' => $kept] : [];
         $at = Clock::db($now);
         $lock = self::intakeLockName($channelId, $ref);
         $api = $source === 'api';
@@ -202,7 +206,7 @@ final class OrderSnapshots
                 $wait = (int) $got['wait'];
                 $this->db->exec('SET SESSION innodb_lock_wait_timeout = ' . self::API_ROW_WAIT_SEC);
             }
-            return $this->db->transaction(function (Db $db) use ($channelId, $ref, $body, $hash, $source, $at): array {
+            return $this->db->transaction(function (Db $db) use ($channelId, $ref, $body, $hash, $source, $at, $links): array {
                 // The newest CW holds: the one waiting (its row locked: the job takes it away only at the very end of its transaction), else
                 // the one worked out (read as committed; only the job writes it, from a queue row this read would have found).
                 $q = $db->one("SELECT version, body_hash, JSON_EXTRACT(body, '$.discounts') AS discounts, JSON_EXTRACT(body, '$." . self::LIST_FROM . "') AS list_from, "
@@ -215,7 +219,7 @@ final class OrderSnapshots
                     }
                     if (hash_equals((string) $cur['body_hash'], $hash)) {
                         if ($body['version'] <= $stored) {
-                            return ['result' => 'same', 'version' => $stored];
+                            return ['result' => 'same', 'version' => $stored] + $links;
                         }
                         // A newer version of the same content: remembered (the order's row takes it on the next money work). Its seq moves on and
                         // its refusal is forgotten, as for any newer snapshot: a job working the older version out meanwhile never takes the
@@ -226,7 +230,7 @@ final class OrderSnapshots
                         } else {
                             self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, false);
                         }
-                        return ['result' => 'same', 'version' => $body['version'], 'queued' => true];
+                        return ['result' => 'same', 'version' => $body['version'], 'queued' => true] + $links;
                     }
                 }
                 // F1 #3 (Codex final; kept in F2): a snapshot WITHOUT a list replacing a waiting one WITH a list keeps that list, with the version it
@@ -239,7 +243,7 @@ final class OrderSnapshots
                     }
                 }
                 self::enqueue($db, $channelId, $ref, $body, $hash, $source, $at, $q !== null);
-                return ['result' => 'stored', 'version' => $body['version'], 'queued' => true];
+                return ['result' => 'stored', 'version' => $body['version'], 'queued' => true] + $links;
             });
         } catch (\PDOException $e) {
             if (Db::driverCode($e) === 1205) {
@@ -388,28 +392,35 @@ final class OrderSnapshots
     private function applyOne(int $channelId, string $ref, bool $throw): string
     {
         for ($try = 0; $try < 3; $try++) {
-            $pre = $this->db->one("SELECT seq, JSON_UNQUOTE(JSON_EXTRACT(body, '$.parent_ref')) AS parent FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = ? "
-                . 'AND failed = 0', [$channelId, $ref]);
+            // (round 1, Codex 9: with the body's hash, the row's generation besides its seq: a row taken away and made again starts at seq 1 again)
+            $pre = $this->db->one("SELECT seq, body_hash, JSON_UNQUOTE(JSON_EXTRACT(body, '$.parent_ref')) AS parent FROM order_snapshot_queue WHERE channel_id = ? "
+                . 'AND order_ref = ? AND failed = 0', [$channelId, $ref]);
             if ($pre === null) {
                 return 'none';
             }
             $parent = $pre['parent'] === null || $pre['parent'] === 'null' ? null : (string) $pre['parent'];
             $seq = (int) $pre['seq'];
+            $preHash = (string) $pre['body_hash'];
             $marked = false;
             $this->paypalOrders = [];
             try {
-                $r = $this->guarded($channelId, $ref, $parent, function () use ($channelId, $ref, $seq, &$marked): string {
+                $r = $this->guarded($channelId, $ref, $parent, function () use ($channelId, $ref, $seq, $preHash, &$marked): string {
                     try {
-                        return $this->db->transaction(function (Db $db) use ($channelId, $ref, $seq): string {
+                        return $this->db->transaction(function (Db $db) use ($channelId, $ref, $seq, $preHash): string {
                             $q = $db->one('SELECT seq, version, body_hash, source, first_at, CAST(body AS CHAR) AS body FROM order_snapshot_queue '
                                 . 'WHERE channel_id = ? AND order_ref = ? AND failed = 0', [$channelId, $ref]);
                             if ($q === null) {
                                 return 'none';
                             }
-                            if ((int) $q['seq'] !== $seq) {
-                                return 'changed'; // replaced since its guards were chosen: read again
+                            if ((int) $q['seq'] !== $seq || !hash_equals($preHash, (string) $q['body_hash'])) {
+                                return 'changed'; // replaced since its guards were chosen (another row of the same seq too): read again
                             }
                             $body = json_decode((string) $q['body'], true, 64, JSON_THROW_ON_ERROR);
+                            // Round 1 (Codex 9): the guards THIS body needs (its re-send chain, its sub_of's and its swap partners' with theirs) all held
+                            // by this session, else read again with them: never worked out under the guards an earlier body of the order needed
+                            if (!self::holdsAll($db, self::guardsFor($db, $channelId, $ref, $body))) {
+                                return 'changed';
+                            }
                             $now = Clock::db(($this->clock)());
                             // CW-1204 R1 #7 (Codex round 1): a snapshot whose money content is the one CW worked out last (only its points and
                             // coupons list, or its version, differ: the discounts back-fill) changes the list ALONE: the money work is never run
@@ -558,6 +569,12 @@ final class OrderSnapshots
             foreach ([$o['sub_of'] ?? null, $sn['sub_of'] ?? null, $qu['sub_of'] ?? null, ...SaleSwaps::partners($this->db, $channelId, $ref)] as $p) {
                 if ($p !== null && $p !== 'null' && strcasecmp((string) $p, $ref) !== 0) {
                     $out[] = (string) $p;
+                    // round 1 (Codex 3): and the first order of a partner's re-send chain (apply() works it out again when the partner's swap
+                    // figures move)
+                    $root = self::rootOf($this->db, $channelId, (string) $p);
+                    if (strcasecmp($root, (string) $p) !== 0 && strcasecmp($root, $ref) !== 0) {
+                        $out[] = $root;
+                    }
                 }
             }
             foreach ([$parent, $o['parent_ref'] ?? null, $sn['parent_ref'] ?? null, $qu['parent_ref'] ?? null] as $p) {
@@ -606,27 +623,75 @@ final class OrderSnapshots
     }
 
     /**
+     * Round 1 (Codex 9): the guard names a money writer must hold to work $body out for $ref: its own, its parent's and the first order of that
+     * chain, the order its sub_of names and the first order of THAT chain, and its swap partners (SaleSwaps::partners with the body) with theirs.
+     * A subset of what guarded() takes (it reads the stored rows too).
+     *
+     * @param array<string, mixed> $body
+     * @return list<string>
+     */
+    public static function guardsFor(Db $db, int $channelId, string $ref, array $body): array
+    {
+        $refs = [$ref];
+        foreach ([$body['parent_ref'] ?? null, $body['sub_of'] ?? null, ...SaleSwaps::partners($db, $channelId, $ref, [$body])] as $p) {
+            if ($p === null || strcasecmp((string) $p, $ref) === 0) {
+                continue;
+            }
+            $refs[] = (string) $p;
+            $root = self::rootOf($db, $channelId, (string) $p);
+            if (strcasecmp($root, $ref) !== 0) {
+                $refs[] = $root;
+            }
+        }
+        return array_values(array_unique(array_map(static fn (string $r): string => self::lockName($channelId, $r), $refs)));
+    }
+
+    /** @param list<string> $names whether this session holds every one of these named locks (one read) */
+    public static function holdsAll(Db $db, array $names): bool
+    {
+        if ($names === []) {
+            return true;
+        }
+        return (int) $db->value('SELECT ' . implode(' AND ', array_fill(0, count($names), '(IS_USED_LOCK(?) <=> CONNECTION_ID())')), $names) === 1;
+    }
+
+    /**
      * An order's margin (PR11, PR54) from its row and lines: none while a unit it counts, one of its paid re-sends' or one of the replacements sent
      * for its lines (SW5: swap_open) has no buying price or waits for one; else (goods sold - cost - re-sends' cost - swaps' cost) / goods sold.
      * $rs: its re-sends' figures when the caller read them (else read here when it has any).
      *
+     * Round 1 (Codex 5; the lead's ONE display rule, quality signals): a swap-only sub order has no margin; the cost of an order's own lines that
+     * are resolved replacements sent for another order ($outB: their lower-case ids; swap_out_cost) is left out of its margin (the original's
+     * carries it), and such a line waiting for its cost leaves this margin known.
+     *
      * @param array<string, mixed> $order a sale_order row (or the row about to be written)
      * @param array<string, array<string, mixed>> $lines its sale_line rows
      * @param array<string, int|string>|null $rs
+     * @param array<string, mixed> $outB lower-case line id => anything: its lines that are resolved replacements of another order's line
      */
-    public static function marginOf(Db $db, int $channelId, array $order, array $lines, ?array $rs = null): ?int
+    public static function marginOf(Db $db, int $channelId, array $order, array $lines, ?array $rs = null, array $outB = []): ?int
     {
+        if ((int) ($order['swap_only'] ?? 0) === 1) {
+            return null;
+        }
         if ($rs === null) {
             $rs = ($order['parent_ref'] ?? null) !== null || (int) ($order['resends'] ?? 0) === 0 ? ['nc' => 0, 'open' => 0]
                 : self::resendFigures($db, $channelId, (string) $order['order_ref']);
         }
-        $open = array_filter($lines, static fn (array $r): bool => $r['removed_at'] === null && $r['cost_source'] === null && $r['day'] !== null
-            && (int) $r['units'] > 0 && (int) $r['restocked'] === 0);
-        if ((int) $order['units_no_cost'] > 0 || $open !== [] || (int) $rs['nc'] > 0 || (int) $rs['open'] > 0 || (int) ($order['swap_open'] ?? 0) > 0) {
+        $noCost = 0;
+        $open = false;
+        foreach ($lines as $k => $r) {
+            if (isset($outB[strtolower((string) $k)])) {
+                continue;
+            }
+            $noCost += self::unitsNoCost($r);
+            $open = $open || ($r['removed_at'] === null && $r['cost_source'] === null && $r['day'] !== null && (int) $r['units'] > 0 && (int) $r['restocked'] === 0);
+        }
+        if ($noCost > 0 || $open || (int) $rs['nc'] > 0 || (int) $rs['open'] > 0 || (int) ($order['swap_open'] ?? 0) > 0) {
             return null;
         }
-        return ProfitMath::marginBp((int) $order['sale_ex'] - (int) $order['cost'] - (int) ($order['resend_cost'] ?? 0) - (int) ($order['swap_cost'] ?? 0),
-            (int) $order['sale_ex']);
+        return ProfitMath::marginBp((int) $order['sale_ex'] - ((int) $order['cost'] - (int) ($order['swap_out_cost'] ?? 0)) - (int) ($order['resend_cost'] ?? 0)
+            - (int) ($order['swap_cost'] ?? 0), (int) $order['sale_ex']);
     }
 
     /**
@@ -878,6 +943,19 @@ final class OrderSnapshots
         $swapPartners = SaleSwaps::partners($db, $channelId, $ref, [$body]);
         $swapDays = $swapPartners === [] ? ['paid' => [], 'facts' => []] : SaleSwaps::lockDays($db, $channelId, $swapPartners);
         $factDays = [...$factDays, ...$swapDays['facts']];
+        // round 1 (Codex 3): a partner that is a re-send has its chain's first order worked out again too (its re-send cost holds the partner's
+        // swap figures): its guard is held (guarded()), its paid day's facts lock taken with the others
+        $swapRoots = [];
+        foreach ($swapPartners as $sp) {
+            $root = self::rootOf($db, $channelId, $sp);
+            if (strcasecmp($root, $sp) !== 0 && strcasecmp($root, $ref) !== 0) {
+                $swapRoots[strtolower($root)] = $root;
+                $rootDay = $db->value('SELECT day FROM sale_order WHERE channel_id = ? AND order_ref = ?', [$channelId, $root]);
+                if ($rootDay !== null) {
+                    $factDays[] = (string) $rootDay;
+                }
+            }
+        }
         // A card order (before or now): Global Payments' first days held before ANY lock of its days (0084; the check of 513fa3d, M4), so a snapshot
         // that waits for one being saved holds no lock of its day meanwhile (the other orders of the day go on); the card fee reads them under it.
         if (($body['gateway'] ?? null) === GpFees::GATEWAY || ($cur['gateway'] ?? null) === GpFees::GATEWAY) {
@@ -912,11 +990,28 @@ final class OrderSnapshots
                 $rsBefore[strtolower($root)] = $root;
             }
         }
+        // round 1 (Codex 3): with them, the first orders of the swap partners' chains (refreshed after the swap work), and the partners themselves
+        // and this order when they have re-sends: what each one's daily facts were last written with ($rsSeen, followed by every write below)
+        foreach ($swapRoots as $k => $root) {
+            $rsBefore[$k] = $root;
+        }
         ksort($rsBefore, SORT_STRING);
         foreach ($rsBefore as $k => $root) {
             $db->value('SELECT order_ref FROM sale_order WHERE channel_id = ? AND order_ref = ? FOR UPDATE', [$channelId, $root]);
             $rsBefore[$k] = self::resendFigures($db, $channelId, $root);
         }
+        $rsSeen = $rsBefore;
+        if ($old !== null && $old['parent_ref'] === null && (int) $old['resends'] > 0 && !isset($rsSeen[strtolower($ref)])) {
+            $rsSeen[strtolower($ref)] = self::resendFigures($db, $channelId, $ref);
+        }
+        foreach ($swapPartners as $sp) {
+            if (!isset($rsSeen[strtolower($sp)]) && (int) ($db->value('SELECT resends FROM sale_order WHERE channel_id = ? AND order_ref = ? AND parent_ref IS NULL',
+                [$channelId, $sp]) ?? 0) > 0) {
+                $rsSeen[strtolower($sp)] = self::resendFigures($db, $channelId, $sp);
+            }
+        }
+        // this order's own: what its facts were written with (null: none, or no re-sends: read when needed, as before)
+        $rsSeenOwn = $rsSeen[strtolower($ref)] ?? null;
         $ids = array_map(static fn (array $l): string => (string) $l['line_id'], $body['lines']);
         self::foreignLines($db, $channelId, $ref, $ids);
         $vatBp = $old !== null ? (int) $old['vat_bp'] : $this->settings->vatBp();
@@ -1123,7 +1218,7 @@ final class OrderSnapshots
         SaleDiscounts::write($db, $channelId, $ref, $body['discounts'] ?? null, ['snapshot_version' => self::listVersion($body, (int) $body['version'])] + $order, $now);
         // The swap release (docs/decisions.md SW2-SW8): this order's links stored as its snapshot says, every link near it resolved again, and its
         // swap figures and its partners' worked out again (their day summaries moved here; this order's own with the change below)
-        [$order, $newLines] = SaleSwaps::settle($db, $channelId, $ref, $body, $now, $swapPartners, $paidLocked, $factLocked, $order, $newLines);
+        [$order, $newLines] = SaleSwaps::settle($db, $channelId, $ref, $body, $now, $swapPartners, $paidLocked, $factLocked, $order, $newLines, $rsSeen);
         // The re-send figures of the first order(s) of the chain(s) this one is (or was) in: its parent followed up to the order that is none's
         // re-send (PR143).
         $parents = [];
@@ -1133,9 +1228,13 @@ final class OrderSnapshots
                 $parents[strtolower($root)] = $root;
             }
         }
+        // (round 1, Codex 3: and the first orders of the swap partners' chains, under their guards: a partner re-send's swap figures moved)
+        foreach ($swapRoots as $k => $p) {
+            $parents[$k] = $p;
+        }
         ksort($parents, SORT_STRING);
         foreach ($parents as $k => $p) {
-            self::refreshParent($db, $channelId, $p, $factLocked, $rsBefore[$k] ?? null);
+            self::refreshParent($db, $channelId, $p, $factLocked, $rsSeen[$k] ?? null);
         }
         // The day summaries: what the order counts now less what it counted before. Its delivery bill lines (0077, docs/decisions.md DL12) go
         // with it: the same amount before and now, so an order paid, or moved to another day, takes them along (they never change here; a
@@ -1150,7 +1249,8 @@ final class OrderSnapshots
         ProfitDays::change($db, $channelId, ProfitDays::orderShare($old, $oldLines, $delivery, $fee, $gpOld),
             ProfitDays::orderShare($order, $newLines, $delivery, $fee, $gpNew));
         // CW-1198 (OV17): the Dashboard's daily facts the same way: what the order and its parcels count now less before
-        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $oldParcels, OwnerDayFacts::atLoss($db, $channelId, $old, $oldLines)),
+        // (round 1, Codex 3: before, with the re-send figures its facts were written with: a swap partner's work may have moved them since)
+        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $oldParcels, OwnerDayFacts::atLoss($db, $channelId, $old, $oldLines, $rsSeenOwn)),
             OwnerDayFacts::ofOrder($order, $newParcels, OwnerDayFacts::atLoss($db, $channelId, $order, $newLines)));
         // Its PayPal chargebacks (0080, docs/decisions.md PPF54, PPF59): whether each counts rests on this order's refunds and payment, so when it
         // has any the order is queued in THIS transaction (paypal_order_due: durable with the snapshot; no PayPal row written or locked, so this
@@ -1269,8 +1369,8 @@ final class OrderSnapshots
                 $o['own_cost'] += (int) $r['cost'];
                 $o['own_no_cost'] += self::unitsNoCost($r);
             }
-            if ((int) ($r['cancelled'] ?? 0) !== 0) {
-                continue; // no owner of the refund (M13)
+            if ((int) ($r['cancelled'] ?? 0) !== 0 && (int) ($r['swap_kept'] ?? 0) === 0) {
+                continue; // no owner of the refund (M13); a cancelled line that keeps its sale (a resolved swap) weighs like any line (round 1, Codex 7)
             }
             $w = max(0, (int) $r['sale_inc']);
             $counting++;
@@ -1367,9 +1467,11 @@ final class OrderSnapshots
         $ownOpen = (int) $db->value('SELECT COUNT(*) FROM sale_line WHERE channel_id = ? AND order_ref = ? AND cost_source IS NULL AND day IS NOT NULL AND removed_at IS NULL '
             . 'AND units > 0 AND restocked = 0',
             [$channelId, $parent]);
-        // (the swap release, SW5: the replacements sent for its lines count in its margin too, as its re-sends)
+        // (the swap release, SW5: the replacements sent for its lines count in its margin too, as its re-sends; round 1: ONE margin rule, marginOf:
+        // a swap-only order has none, its own replacement lines' cost is left out)
         $complete = (int) $p['units_no_cost'] === 0 && $ownOpen === 0 && (int) $rs['nc'] === 0 && (int) $rs['open'] === 0 && (int) ($p['swap_open'] ?? 0) === 0;
-        $margin = $complete ? ProfitMath::marginBp((int) $p['sale_ex'] - (int) $p['cost'] - (int) $rs['c'] - (int) ($p['swap_cost'] ?? 0), (int) $p['sale_ex']) : null;
+        $margin = !$complete || (int) ($p['swap_only'] ?? 0) === 1 ? null : ProfitMath::marginBp((int) $p['sale_ex'] - ((int) $p['cost'] - (int) ($p['swap_out_cost'] ?? 0))
+            - (int) $rs['c'] - (int) ($p['swap_cost'] ?? 0), (int) $p['sale_ex']);
         $db->exec('UPDATE sale_order SET resends = ?, resend_cost = ?, margin_bp = ? WHERE channel_id = ? AND order_ref = ?',
             [(int) $rs['n'], (int) $rs['c'], $margin, $channelId, $parent]);
         // CW-1198 (OV17): its paid day's facts (re-sends, their cost, sold at a loss) moved with it; its parcels did not move (none counted here),
@@ -1396,14 +1498,19 @@ final class OrderSnapshots
         foreach (array_chunk($refs, 500) as $chunk) {
             // Counted as the day counts a re-send (ProfitDays::orderShare): only with units that count (a re-send whose every line was cancelled is
             // none on its first order either: the third final review, c-L1, PR154); the chain is still followed through it (descendants()).
-            $f = $db->one('SELECT COALESCE(SUM(o.units > 0), 0) AS n, COALESCE(SUM(o.cost), 0) AS c, COALESCE(SUM(o.units_no_cost), 0) AS nc, '
-                . 'COALESCE(SUM(o.own_cost), 0) AS c_own, COALESCE(SUM(o.own_no_cost), 0) AS nc_own FROM sale_order o '
+            // (the swap release, round 1, Codex 3: each replacement line's cost once: a re-send's own resolved replacement lines sent for another
+            // order are that order's (swap_out_cost, out), and the replacements sent for a re-send's lines are its chain root's (swap_cost, in))
+            $f = $db->one('SELECT COALESCE(SUM(o.units > 0), 0) AS n, COALESCE(SUM(o.cost - o.swap_out_cost + o.swap_cost), 0) AS c, '
+                . 'COALESCE(SUM(o.units_no_cost), 0) AS nc, COALESCE(SUM(o.own_cost - o.swap_out_own_cost + o.swap_own_cost), 0) AS c_own, '
+                . 'COALESCE(SUM(o.own_no_cost), 0) AS nc_own, COALESCE(SUM(o.swap_open), 0) AS so, COALESCE(SUM(o.swap_own_open), 0) AS so_own FROM sale_order o '
                 . 'WHERE o.channel_id = ? AND o.order_ref IN (' . self::marks($chunk) . ') AND o.paid_at IS NOT NULL', [$channelId, ...$chunk]) ?? [];
             $r['n'] += (int) ($f['n'] ?? 0);
             $r['c'] += (int) ($f['c'] ?? 0);
             $r['nc'] += (int) ($f['nc'] ?? 0);
             $r['c_own'] += (int) ($f['c_own'] ?? 0);
             $r['nc_own'] += (int) ($f['nc_own'] ?? 0);
+            $r['open'] += (int) ($f['so'] ?? 0);
+            $r['open_own'] += (int) ($f['so_own'] ?? 0);
             $open = $db->one('SELECT COUNT(*) AS open, COALESCE(SUM(l.item_owner IS NOT NULL), 0) AS open_own FROM sale_line l JOIN sale_order o '
                 . 'ON o.channel_id = l.channel_id AND o.order_ref = l.order_ref '
                 . 'WHERE o.channel_id = ? AND o.order_ref IN (' . self::marks($chunk) . ') AND o.paid_at IS NOT NULL AND l.cost_source IS NULL AND l.removed_at IS NULL '

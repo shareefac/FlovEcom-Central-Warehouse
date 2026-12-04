@@ -9,8 +9,10 @@
 --    Profit\OrderSnapshots::apply (Profit\SaleSwaps), under the guards of both orders, in the snapshot's own transaction.
 --  * sale_line.swap_kept: 1 = this cancelled line keeps its sale because a resolved link names it (SW3: units 0, cost 0).
 --  * sale_order.swap_kept (its lines kept so), swaps, swap_cost and swap_open (the resolved replacement lines sent for its lines, their cost and
---    how many of them have no known cost yet: its margin is worked out with them, as resend_cost), swap_only (1 = a sub order whose every
---    counting line is a resolved replacement: no order, a swap).
+--    how many of them have no known cost yet: its margin is worked out with them, as resend_cost), swap_own_cost / swap_own_open (the part of
+--    those that is the selling shop's own goods), swap_out_cost / swap_out_own_cost (the cost of its OWN lines that are resolved replacements
+--    sent for another order: inside its cost, left out of its margin), swap_only (1 = a sub order whose every counting line is a resolved
+--    replacement: no order, a swap).
 --  * profit_day.swaps: the swap-only sub orders of the day with units (as `resends`); `orders` leaves them out.
 --    Every new figure is 0 while no link resolves: a shop whose connector sends no `replaces` (0.4.21 and before) keeps every figure as before.
 --  * app_setting `profit.swap_rule` ("on"; one of on, off; SW24), with its version 1 (baseline) in config_change: "off" = the links are still
@@ -58,7 +60,7 @@ DEALLOCATE PREPARE cw_0092_sale_line;
 
 SET @cw_0092_sale_order = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sale_order'
   AND column_name = 'swap_only') = 0,
-  'ALTER TABLE sale_order ADD COLUMN swap_kept INT NOT NULL DEFAULT 0 COMMENT ''its cancelled lines that keep their sale (resolved swaps)'', ADD COLUMN swaps INT NOT NULL DEFAULT 0 COMMENT ''the resolved replacement lines sent for its lines'', ADD COLUMN swap_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: their buying cost (counted on the sub order''''s own day; its margin is worked out with it)'', ADD COLUMN swap_open INT NOT NULL DEFAULT 0 COMMENT ''of those, the lines whose cost is not known (none, or waiting): no margin meanwhile'', ADD COLUMN swap_only TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: a sub order whose every counting line is a resolved replacement (a swap, no order)'', ALGORITHM = INSTANT',
+  'ALTER TABLE sale_order ADD COLUMN swap_kept INT NOT NULL DEFAULT 0 COMMENT ''its cancelled lines that keep their sale (resolved swaps)'', ADD COLUMN swaps INT NOT NULL DEFAULT 0 COMMENT ''the resolved replacement lines sent for its lines'', ADD COLUMN swap_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: their buying cost (counted on the sub order''''s own day; its margin is worked out with it)'', ADD COLUMN swap_open INT NOT NULL DEFAULT 0 COMMENT ''of those, the lines whose cost is not known (none, or waiting): no margin meanwhile'', ADD COLUMN swap_own_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: of swap_cost, the replacements that are the selling shop''''s own goods'', ADD COLUMN swap_own_open INT NOT NULL DEFAULT 0 COMMENT ''of swap_open, the shop''''s own goods'', ADD COLUMN swap_out_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: the cost of ITS OWN lines that are resolved replacements sent for another order (inside cost; left out of its margin)'', ADD COLUMN swap_out_own_cost BIGINT NOT NULL DEFAULT 0 COMMENT ''of swap_out_cost, the shop''''s own goods'', ADD COLUMN swap_only TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: a sub order whose every counting line is a resolved replacement (a swap, no order)'', ALGORITHM = INSTANT',
   'DO 0');
 PREPARE cw_0092_sale_order FROM @cw_0092_sale_order;
 EXECUTE cw_0092_sale_order;

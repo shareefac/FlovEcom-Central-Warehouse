@@ -3,17 +3,21 @@
 declare(strict_types=1);
 
 /**
- * The swap release (docs/decisions.md SW24; CW\Profit\SaleSwaps::reworkAll): every order that holds or is named by a swap link worked out again
- * from its stored snapshot, so its figures (and its partner's) follow the setting profit.swap_rule as it is now. Run it after changing the
- * setting: off -> every figure as before the release, row for row; on -> the swap figures. Only the money work of those orders is run again (the
- * same as the returns sweep's): nothing else is read or written. An order another money writer holds right now is left (counted busy: run again).
+ * The swap release (docs/decisions.md SW24; CW\Profit\SaleSwaps::reworkAll, verifyOff): every order that holds or is named by a swap link worked
+ * out again from its stored snapshot, so its figures (and its partner's) follow the setting profit.swap_rule as it is now. Run it after changing
+ * the setting: off -> every figure as before the release, row for row; on -> the swap figures. Only the money work of those orders is run again (the
+ * same as the returns sweep's): nothing else is read or written.
  *
- *   php bin/swap_rework.php [--go] [--max=N] [--after=<channel id>:<order ref>] [--fail-busy]
+ *   php bin/swap_rework.php [--go] [--max=N] [--after=<channel id>:<order ref>]
+ *   php bin/swap_rework.php --verify-off
  *
  * Without --go: how many orders it would work out (nothing written). --max: at most N orders this run (default and most SaleSwaps::REWORK_MAX);
- * when more are left it prints the --after to go on from (resumable: a run started again from the beginning only works the same orders out again).
- * --fail-busy (a go-live kit): exit 1 when an order was left busy.
- * Exit codes: 0 done · 1 (--fail-busy) orders left · 2 usage · 3 cannot run · 4 busy (another run holds the lock).
+ * when more are left it prints the --after to go on from. An order another money writer holds right now is left BUSY (round 1, Codex 12): it is
+ * named, the --after printed stays just before the first busy order (so the next run works it out), and the exit code is 1 while any is left.
+ * --verify-off (round 1, Codex 13; the way back before any code rollback): exit 0 only when profit.swap_rule is off and no order, line, day row or
+ * link carries a swap figure any more; else what is left and exit 1. Reads only.
+ * --fail-busy is accepted for older kits (a busy order now always exits 1).
+ * Exit codes: 0 done (or clean) · 1 orders left busy (or not clean) · 2 usage · 3 cannot run · 4 busy (another run holds the lock).
  */
 
 use CW\Ops\Cli;
@@ -22,9 +26,24 @@ use CW\Profit\SaleSwaps;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-exit(Cli::main('swap_rework', ['go', 'max:', 'after:', 'fail-busy'],
-    'usage: php bin/swap_rework.php [--go] [--max=N] [--after=<channel id>:<order ref>] [--fail-busy]',
+exit(Cli::main('swap_rework', ['go', 'max:', 'after:', 'fail-busy', 'verify-off'],
+    'usage: php bin/swap_rework.php [--go] [--max=N] [--after=<channel id>:<order ref>] | --verify-off',
     static function (Cli $cli, array $opts): int {
+        if (array_key_exists('verify-off', $opts)) {
+            if (array_key_exists('go', $opts) || array_key_exists('max', $opts) || array_key_exists('after', $opts)) {
+                throw new InvalidArgumentException('--verify-off reads only: give it alone');
+            }
+            $v = SaleSwaps::verifyOff($cli->db);
+            $cli->log(sprintf('profit.swap_rule is %s; still carrying a swap figure: %d orders, %d lines, %d day rows; %d links resolved',
+                $v['rule_off'] ? 'off' : 'ON (set it off first)', $v['orders'], $v['lines'], $v['days'], $v['links']));
+            if (!$v['clean']) {
+                $cli->error('not clean: ' . ($v['rule_off'] ? 'run bin/swap_rework.php --go until it says ok, then verify again' : 'set profit.swap_rule off, re-work, verify'));
+                return Cli::PROBLEM;
+            }
+            $cli->log('clean: no swap figure is left; a code rollback leaves the figures exactly as the release before computes them');
+            $cli->log('ok');
+            return Cli::OK;
+        }
         $max = SaleSwaps::REWORK_MAX;
         if (array_key_exists('max', $opts)) {
             if (!is_string($opts['max']) || preg_match('/^[1-9][0-9]{0,4}$/D', $opts['max']) !== 1) {
@@ -42,14 +61,17 @@ exit(Cli::main('swap_rework', ['go', 'max:', 'after:', 'fail-busy'],
         $go = array_key_exists('go', $opts);
         $t = microtime(true);
         $r = SaleSwaps::reworkAll($cli->db, new OrderSnapshots($cli->db, null, null, OrderSnapshots::QUEUE_LOCK_WAIT_SEC), $after, $max, $go);
-        $cli->log(sprintf('profit.swap_rule is %s; %d orders %s; %d not in CW (no snapshot); %d left busy (another money writer held them: run again); %.1f s',
+        $cli->log(sprintf('profit.swap_rule is %s; %d orders %s; %d not in CW (no snapshot); %d left busy; %.1f s',
             SaleSwaps::ruleOn($cli->db) ? 'on' : 'off', $go ? $r['reworked'] : $r['orders'], $go ? 'worked out again' : 'would be worked out again (dry run: add --go)',
             $r['not_stored'], $r['busy'], microtime(true) - $t));
-        if ($r['next'] !== null) {
-            $cli->log("more orders are left: go on with --after={$r['next'][0]}:{$r['next'][1]}");
+        if ($r['busy'] > 0) {
+            $cli->error('busy (another money writer held them; worked out by the next run): ' . implode(', ', array_slice($r['busy_refs'], 0, 50))
+                . (count($r['busy_refs']) > 50 ? ', ...' : ''));
         }
-        if ($r['busy'] > 0 && array_key_exists('fail-busy', $opts)) {
-            $cli->error("busy={$r['busy']}");
+        if ($r['more']) {
+            $cli->log($r['next'] === null ? 'more orders are left: run it again without --after' : "more orders are left: go on with --after={$r['next'][0]}:{$r['next'][1]}");
+        }
+        if ($r['busy'] > 0) {
             return Cli::PROBLEM;
         }
         $cli->log('ok');

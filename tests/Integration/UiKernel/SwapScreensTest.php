@@ -84,7 +84,15 @@ final class SwapScreensTest extends KernelUiTestCase
         self::assertStringContainsString(sprintf(Words::PROFIT['swap_row'], '9300001'), $lt, 'the sub order is shown as a swap');
         $subRow = trim((string) preg_replace('/\s+/u', ' ', (string) (new \DOMXPath($list->dom()))->evaluate('string(//table[contains(@class, "profit-orders")]/tbody/tr[th/a[normalize-space(.)="9300002"]])')));
         self::assertStringContainsString(sprintf(Words::PROFIT['swap_row'], '9300001'), $subRow);
-        self::assertStringNotContainsString('-£4.00', $subRow, 'never as a loss (the sub order whose link is not counted yet is an order as before: 9300004)');
+        // round 1 (the lead's ONE display rule, the tester's M1): the money columns add up to the day: the swap shows its own -4.00 (muted, beside its
+        // words), with no margin; the visible Profit column of the day's list sums to the day's profit
+        self::assertStringContainsString('-£4.00 ' . sprintf(Words::PROFIT['swap_row'], '9300001'), $subRow);
+        $sum = 0;
+        foreach ((new \DOMXPath($list->dom()))->query('//table[contains(@class, "profit-orders")]/tbody/tr/td[@data-label="' . Words::PROFIT['profit'] . '"]') ?: [] as $cell) {
+            self::assertSame(1, preg_match('/(-?)£([0-9,]+)\.([0-9]{2})/u', (string) $cell->textContent, $m), 'every row shows a profit figure: ' . $cell->textContent);
+            $sum += ($m[1] === '-' ? -1 : 1) * ((int) str_replace(',', '', $m[2]) * 100 + (int) $m[3]);
+        }
+        self::assertSame((new \CW\Profit\ProfitViews(self::$db))->totals('2026-11-28', '2026-11-28', $ch)['profit'], $sum, 'the Profit column adds up to the day');
         $look = $web->get('/ui/profit/swaps');
         self::assertSame(200, $look->status, $look->describe());
         $kt = self::text($look);

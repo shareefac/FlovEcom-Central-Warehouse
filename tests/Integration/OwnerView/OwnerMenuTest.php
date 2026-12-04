@@ -91,7 +91,7 @@ final class OwnerMenuTest extends OwnerViewTestCase
         // T5: the menu
         self::assertSame([Words::SECTION['profit']], self::sections($dash), 'one section, Profit');
         self::assertSame(array_map(static fn (string $k): string => Words::MENU[$k], ['profit_dashboard', 'profit_summary', 'profit_real', 'profit_periods',
-            'profit_breakdown', 'profit_orders', 'profit_no_cost', 'profit_delivery', 'profit_expenses', 'profit_regular', 'profit_card_fees']),
+            'profit_breakdown', 'profit_orders', 'profit_swaps', 'profit_no_cost', 'profit_delivery', 'profit_expenses', 'profit_regular', 'profit_card_fees']),
             array_column(self::sectionTabs($dash), 'label'), 'the Dashboard first, then the Profit pages');
         self::assertStringNotContainsString('side-find', $dash->body, 'no Find box');
         self::assertStringNotContainsString('href="/ui/approvals"', $dash->body, 'no bell');

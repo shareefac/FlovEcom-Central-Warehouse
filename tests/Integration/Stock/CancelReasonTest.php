@@ -252,6 +252,24 @@ final class CancelReasonTest extends StockTestCase
         self::assertSame([1], array_column(self::marks(), 'times'));
     }
 
+    /**
+     * Round 1 (Codex 4): a cancel the release before took (it hashes no `reason`: the request as stored without it) whose answer was lost, retried
+     * after the upgrade with its reason under the same key: the stored answer, never 422; nothing booked twice.
+     */
+    public function testACancelTheReleaseBeforeStoredIsReplayedWhenItsRetryCarriesTheReason(): void
+    {
+        $site = $this->site();
+        $sku = $this->item('strict', 5);
+        $this->listing($site, 'V1', $sku);
+        $this->commit($site, '1', [self::line('V1', 'a')]);
+        $old = $this->cancel($site, '1', ['a'], false, null, 'c-old'); // as the release before stored it (no reason in its request)
+        $retry = $this->res->cancel($site, '1', ['a'], false, 'c-old', 'not_on_shelf');
+        self::assertSame(200, $retry->status, (string) json_encode($retry->body));
+        self::assertTrue($retry->replayed, 'the stored answer');
+        self::assertEquals($old->body, $retry->body);
+        self::assertSame(['cancel allocated' => -1, 'write_off/cancel_not_restockable on_hand' => -1], $this->ledgerOf('c-old'), 'booked once');
+    }
+
     public function testAReplayWithTheSameReasonIsTheStoredAnswerAndAnotherReasonIsAnotherRequest(): void
     {
         $site = $this->site();

@@ -37,6 +37,9 @@ final class Idempotency
     /**
      * @param array<string, mixed> $request canonical request (the stored hash covers it)
      * @param callable(Db): OpResult $effect runs inside the transaction; no side effects outside the DB
+     * @param list<array<string, mixed>> $earlier the same request as a release before this one stored it (the swap release, round 1, Codex 4: a
+     *        cancel whose `reason` the release before did not hash): a stored result under one of their hashes is replayed as this request's,
+     *        never 422 (a retry of a request in flight across the upgrade)
      */
     public function run(
         Caller $caller,
@@ -47,16 +50,18 @@ final class Idempotency
         ?string $entityType,
         ?string $entityId,
         callable $effect,
+        array $earlier = [],
     ): OpResult {
         self::checkKey($idemKey);
         if ($this->db->inTransaction()) {
             throw new \LogicException('idempotent operations own their transaction; do not call them inside one');
         }
         $hash = hash('sha256', $action . "\n" . $path . "\n" . self::canonicalJson($request));
+        $alt = array_map(static fn (array $r): string => hash('sha256', $action . "\n" . $path . "\n" . self::canonicalJson($r)), $earlier);
 
         $stored = $this->lookup($caller, $idemKey);
         if ($stored !== null) {
-            return self::replay($stored, $hash);
+            return self::replay($stored, $hash, $alt);
         }
 
         // Same-key calls queue here, one at a time (H1). A waiter holds no row lock, so it cannot
@@ -65,9 +70,9 @@ final class Idempotency
         try {
             $stored = $this->lookup($caller, $idemKey);
             if ($stored !== null) {
-                return self::replay($stored, $hash);
+                return self::replay($stored, $hash, $alt);
             }
-            return $this->runClaimed($caller, $idemKey, $action, $path, $hash, $entityType, $entityId, $effect);
+            return $this->runClaimed($caller, $idemKey, $action, $path, $hash, $entityType, $entityId, $effect, $alt);
         } finally {
             $this->unlockKey($lock);
         }
@@ -75,7 +80,7 @@ final class Idempotency
 
     /** @param callable(Db): OpResult $effect */
     private function runClaimed(Caller $caller, string $idemKey, string $action, string $path, string $hash,
-        ?string $entityType, ?string $entityId, callable $effect): OpResult
+        ?string $entityType, ?string $entityId, callable $effect, array $alt = []): OpResult
     {
         for ($attempt = 0; ; $attempt++) {
             try {
@@ -96,7 +101,7 @@ final class Idempotency
             } catch (KeyAlreadyClaimed) {
                 $stored = $this->lookup($caller, $idemKey);
                 if ($stored !== null) {
-                    return self::replay($stored, $hash);
+                    return self::replay($stored, $hash, $alt);
                 }
                 if ($attempt >= self::MAX_RETRIES) {
                     throw new \RuntimeException('idempotency key claimed but no stored result');
@@ -192,10 +197,17 @@ final class Idempotency
         return $row;
     }
 
-    /** @param array{request_hash: string, response_status: int, response_body: string} $row */
-    private static function replay(array $row, string $hash): OpResult
+    /**
+     * @param array{request_hash: string, response_status: int, response_body: string} $row
+     * @param list<string> $alt the hashes the same request had under a release before (run()'s $earlier)
+     */
+    private static function replay(array $row, string $hash, array $alt = []): OpResult
     {
-        if (!hash_equals((string) $row['request_hash'], $hash)) {
+        $same = hash_equals((string) $row['request_hash'], $hash);
+        foreach ($alt as $h) {
+            $same = $same || hash_equals((string) $row['request_hash'], $h);
+        }
+        if (!$same) {
             return new OpResult(422, [
                 'error' => 'idempotency_key_reused',
                 'message' => 'this Idempotency-Key was used for a different request',

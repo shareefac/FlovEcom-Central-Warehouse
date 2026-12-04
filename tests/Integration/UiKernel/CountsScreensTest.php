@@ -169,7 +169,8 @@ final class CountsScreensTest extends KernelUiTestCase
         self::assertSame([null, true], [array_column(self::sectionTabs($page), 'href', 'label')['Stock counts'], array_column(self::sectionTabs($page), 'current', 'label')['Stock counts']],
             'Stock counts, the entry shown (no link: CV13)');
         self::assertSame('/ui/stock/counts', array_column(self::sectionTabs($web->get(self::PATH . '/sheets')), 'href', 'label')['Stock counts'], 'from its other pages a link');
-        self::assertSame([['Items to count', true], ['Count sheets', false], ['Differences', false]], array_map(static fn (array $s): array => [$s['label'], $s['current']], self::segments($page)));
+        self::assertSame([['Items to count', true], ['Count sheets', false], ['Differences', false], ['Count today', false]], // the swap release (SW18): Count today
+            array_map(static fn (array $s): array => [$s['label'], $s['current']], self::segments($page)));
         $xp = new \DOMXPath($page->dom());
         self::assertSame(Words::INV_LIST['counts'], trim((string) $xp->evaluate('string(//main//h1)')), 'the artboard\'s title (RD-A6)');
         self::assertSame(0, $xp->query('//main//p[@class="lede"]')->length, 'no sentence under the heading (DC1)');

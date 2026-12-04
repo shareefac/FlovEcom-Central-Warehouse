@@ -300,8 +300,9 @@ final class SwapMoneyTest extends StockTestCase
         self::assertSame(['700', '583', '167', '500', '416', '1', '400'], self::row('SELECT (SELECT sale_inc FROM sale_line l WHERE l.channel_id = o.channel_id AND l.line_id = ?), '
             . '(SELECT sale_ex FROM sale_line l WHERE l.channel_id = o.channel_id AND l.line_id = ?), order_refund_ex, sale_inc, sale_ex, swaps, swap_cost FROM sale_order o '
             . 'WHERE channel_id = ? AND order_ref = ?', [self::A, self::A, $ch, self::O]));
-        // the priced B: its own sale (£10.00 ex VAT) on the sub order, still a swap (every counting line a resolved replacement), not an order
-        self::assertSame(['1000', '400', '1', '6000'], self::row('SELECT sale_ex, cost, swap_only, margin_bp FROM sale_order WHERE channel_id = ? AND order_ref = ?',
+        // the priced B: its own sale (£10.00 ex VAT) on the sub order, still a swap (every counting line a resolved replacement), not an order; no
+        // margin of its own (round 1, the ONE display rule: a swap-only sub order has none)
+        self::assertSame(['1000', '400', '1', 'null'], self::row('SELECT sale_ex, cost, swap_only, margin_bp FROM sale_order WHERE channel_id = ? AND order_ref = ?',
             [$ch, self::S]));
         // the day: one order, one swap; sold 5.83 + 10.00 less the order refund 1.67 = 14.16 (sale_ex before the order refund 15.83)
         self::assertSame(['1', '1', '1583', '167', '400'], self::row('SELECT orders, swaps, sale_ex, order_refund_ex, cost FROM profit_day WHERE channel_id = ? AND day = ?',

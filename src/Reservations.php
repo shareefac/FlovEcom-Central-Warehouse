@@ -874,6 +874,7 @@ final class Reservations
         if ($reason !== null && !in_array($reason, \CW\Profit\SnapshotBody::REASONS, true)) {
             throw new \InvalidArgumentException("unknown cancel reason {$reason}");
         }
+        // round 1 (Codex 4): a cancel the release before stored (its hash without `reason`) and retried after the upgrade is the same request
         return $this->unitOperation($caller, 'cancel', $orderRef, $unitIds, ['restockable' => $restockable] + ($reason === null ? [] : ['reason' => $reason]), $idemKey,
             function (string $orderRef, array $units, array $wanted, string $idemKey, array $ctx) use ($caller, $restockable, $reason): array {
                 $verify = $this->stock->warehouseId('VERIFY');
@@ -988,7 +989,7 @@ final class Reservations
                     $out[] = ['unit_id' => $id, 'result' => $result] + ($outcome === null ? [] : ['outcome' => $outcome]);
                 }
                 return $out;
-            });
+            }, $reason === null ? [] : [['restockable' => $restockable]]);
     }
 
     /**
@@ -1720,7 +1721,8 @@ final class Reservations
      * @param array<string, mixed> $extra request fields besides order_ref/unit_ids
      * @param callable(string, array<string, array<string, mixed>>, list<string>, string, array<string, mixed>): array<int|string, mixed> $fn
      */
-    private function unitOperation(Caller $caller, string $op, string $orderRef, array $unitIds, array $extra, string $idemKey, callable $fn): OpResult
+    private function unitOperation(Caller $caller, string $op, string $orderRef, array $unitIds, array $extra, string $idemKey, callable $fn,
+        array $earlierExtra = []): OpResult
     {
         $ch = $this->channel($caller);
         if ($ch['kind'] === ChannelKind::ORDERS_ONLY && !in_array($op, ['cancel', 'ship', 'unship'], true)) {
@@ -1760,6 +1762,7 @@ final class Reservations
                 $this->stock->flush();
                 return OpResult::of(200, ['order_ref' => $orderRef, 'status' => $res['status'], 'units' => $out] + $more);
             },
+            array_map(static fn (array $e): array => ['order_ref' => $orderRef, 'unit_ids' => $wanted] + $e, $earlierExtra),
         );
     }
 

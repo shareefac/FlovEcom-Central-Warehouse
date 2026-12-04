@@ -50,7 +50,8 @@ final class Migration0092Test extends IntegrationTestCase
     {
         $db->pdo()->exec('DROP TABLE IF EXISTS sale_swap');
         // COPY: dropping and adding INSTANT columns again and again would reach InnoDB's row-version limit on the scratch tables
-        foreach (['sale_line' => ['swap_kept'], 'sale_order' => ['swap_kept', 'swaps', 'swap_cost', 'swap_open', 'swap_only'], 'profit_day' => ['swaps']] as $t => $cols) {
+        foreach (['sale_line' => ['swap_kept'], 'sale_order' => ['swap_kept', 'swaps', 'swap_cost', 'swap_open', 'swap_own_cost', 'swap_own_open', 'swap_out_cost',
+            'swap_out_own_cost', 'swap_only'], 'profit_day' => ['swaps']] as $t => $cols) {
             $have = array_map('strval', $db->column('SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?', [$t]));
             $drop = array_values(array_intersect($cols, $have));
             if ($drop !== []) {
@@ -87,14 +88,16 @@ final class Migration0092Test extends IntegrationTestCase
         $after = self::state($db);
         self::assertSame(['sale_swap'], array_values(array_diff($after['tables'], $before['tables'])));
         self::assertSame(['profit_day.swaps:int:NO:0', 'sale_line.swap_kept:tinyint(1):NO:0', 'sale_order.swap_cost:bigint:NO:0', 'sale_order.swap_kept:int:NO:0',
-            'sale_order.swap_only:tinyint(1):NO:0', 'sale_order.swap_open:int:NO:0', 'sale_order.swaps:int:NO:0'],
+            'sale_order.swap_only:tinyint(1):NO:0', 'sale_order.swap_open:int:NO:0', 'sale_order.swap_out_cost:bigint:NO:0', 'sale_order.swap_out_own_cost:bigint:NO:0',
+            'sale_order.swap_own_cost:bigint:NO:0', 'sale_order.swap_own_open:int:NO:0', 'sale_order.swaps:int:NO:0'],
             array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => !str_starts_with($c, 'sale_swap.'))));
         self::assertSame([['setting_key' => 'profit.swap_rule', 'v' => '"on"', 'provisional' => 1, 'decision' => 'SW24'],
             ['setting_key' => 'stock.cancel_reason_rule', 'v' => '"on"', 'provisional' => 1, 'decision' => 'SW13']], $after['settings']);
         self::assertSame([['subject_key' => 'profit.swap_rule', 'version' => 1, 'action' => 'baseline'], ['subject_key' => 'stock.cancel_reason_rule', 'version' => 1,
             'action' => 'baseline']], $after['baselines']);
         $strip = static fn (array $rows, array $cols): array => array_map(static fn (array $r): array => array_diff_key($r, array_flip($cols)), $rows);
-        self::assertSame($before['orders'], $strip($after['orders'], ['swap_kept', 'swaps', 'swap_cost', 'swap_open', 'swap_only']), 'no order changed');
+        self::assertSame($before['orders'], $strip($after['orders'], ['swap_kept', 'swaps', 'swap_cost', 'swap_open', 'swap_own_cost', 'swap_own_open', 'swap_out_cost',
+            'swap_out_own_cost', 'swap_only']), 'no order changed');
         self::assertSame($before['lines'], $strip($after['lines'], ['swap_kept']), 'no line changed');
         self::assertSame($before['days'], $strip($after['days'], ['swaps']), 'no day changed');
         self::assertSame([0, 0, 0, 0, 0, 0, 0], array_map('intval', [$after['orders'][0]['swap_kept'], $after['orders'][0]['swaps'], $after['orders'][0]['swap_cost'],

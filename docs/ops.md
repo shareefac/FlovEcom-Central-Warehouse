@@ -2948,6 +2948,18 @@ write-once storage), so the way back does not need CW on the day. It is set up w
   `--fail-busy` for a kit). Full size on the test box: SW23.
 - Profit › Swap links to look at: the links not counted yet and why (most settle when the shop sends the order again). Inventory › Counts ›
   Count today: the open `not_on_shelf` marks (a booked count of the item at that warehouse closes its mark) and the items below zero now.
+- `bin/swap_rework.php` names every order it had to leave busy (another money writer held it), prints an `--after` that stays just before the
+  first of them, and exits 1 while any is left: run it again until it says ok (round 1, SW26).
+- **The way back, in this order (round 1, SW27):** (1) `profit.swap_rule` off; (2) `php bin/swap_rework.php --go` until it says ok;
+  (3) `php bin/swap_rework.php --verify-off` must exit 0 (no order, line, day row or link carries a swap figure); (4) only then a code rollback.
+  A rollback made WITHOUT steps 1-3 leaves the kept sales and the swap figures in the rows, and the release before neither removes them nor can
+  work the swap out (its own re-work and day rebuild sum the stored kept sale back in): switch the code forward to this release again (the
+  schema is the same), do steps 1-3, then roll back.
+- **Cancels with a reason across a CW version change (round 1, SW28):** forward (the release before took a reason-bearing cancel, its answer
+  was lost, this release gets the retry): accepted as the same request (the stored hash without `reason` is replayed, never 422). Backward
+  (a code rollback while a reason-bearing cancel is queued or in flight on a shop): the release before hashes it without the reason and answers
+  422 to the retry; so the undo step waits until no shop has a reason-bearing cancel queued or in flight before it switches CW back (the
+  go-live kit's undo gates on it).
 
 ## The production server (`deploy/production/`; go-live plan "Ops and security for I-Day")
 

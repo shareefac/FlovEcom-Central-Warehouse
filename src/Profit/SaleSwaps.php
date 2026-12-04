@@ -123,10 +123,13 @@ final class SaleSwaps
      * @param list<string> $paidLocked the paid days whose guard apply() holds; $factLocked the days whose facts' lock it holds
      * @param array<string, mixed> $order $ref's sale_order row as apply() wrote it
      * @param array<string, array<string, mixed>> $lines $ref's sale_line rows as apply() wrote them (lower-case line id keys)
+     * @param array<string, array<string, int|string>> $rsSeen lower-case ref => the re-send figures the daily facts of that order were last
+     *        written with (apply() reads them before any write; round 1, Codex 3): each partner's facts move from what they counted, and the map
+     *        follows each write, so apply()'s refreshParent of a chain root moves its facts on from there
      * @return array{0: array<string, mixed>, 1: array<string, array<string, mixed>>} $ref's row and lines with their swap figures
      */
     public static function settle(Db $db, int $channelId, string $ref, array $body, string $now, array $partners, array $paidLocked, array $factLocked,
-        array $order, array $lines): array
+        array $order, array $lines, array &$rsSeen = []): array
     {
         $links = self::fromBody($body);
         $stored = (int) $db->value('SELECT COUNT(*) FROM sale_swap WHERE channel_id = ? AND sub_ref = ?', [$channelId, $ref]);
@@ -147,6 +150,17 @@ final class SaleSwaps
         ksort($set, SORT_STRING);
         $resolved = self::resolve($db, $channelId, array_values($set), $now);
         $mine = [$order, $lines];
+        // Round 1 (Codex 3): the sub orders and re-sends first, the orders that are neither last: a chain root's margin reads its re-sends' rows
+        // (their swap figures), so they are written before it
+        $kind = [];
+        foreach (array_chunk(array_values($set), 200) as $chunk) {
+            foreach ($db->all('SELECT order_ref, sub_of, parent_ref FROM sale_order WHERE channel_id = ? AND order_ref IN (' . implode(', ', array_fill(0, count($chunk), '?'))
+                . ')', [$channelId, ...$chunk]) as $r) {
+                $kind[strtolower((string) $r['order_ref'])] = $r['sub_of'] !== null || $r['parent_ref'] !== null ? 0 : 1;
+            }
+        }
+        $kind[strtolower($ref)] = ($order['sub_of'] ?? null) !== null || ($order['parent_ref'] ?? null) !== null ? 0 : 1;
+        uksort($set, static fn (string $a, string $b): int => [$kind[$a] ?? 1, $a] <=> [$kind[$b] ?? 1, $b]);
         foreach ($set as $k => $p) {
             $w = self::rework($db, $channelId, $p, $resolved, $now, $k === strtolower($ref) ? $order : null, $k === strtolower($ref) ? $lines : null);
             if ($w === null) {
@@ -171,8 +185,14 @@ final class SaleSwaps
             // the partner's delivery bills, PayPal and card fees are the same before and after (its paid day and money in do not move): left out
             // of both shares alike, so the difference is exactly what the swap moved
             ProfitDays::change($db, $channelId, ProfitDays::orderShare($oldO, $oldL), ProfitDays::orderShare($newO, $newL));
-            OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($oldO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $oldO, $oldL)),
-                OwnerDayFacts::ofOrder($newO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $newO, $newL)));
+            // its daily facts from what they counted (its re-send figures as its facts were last written: $rsSeen) to what it counts now
+            $rsNow = ($newO['parent_ref'] ?? null) === null && ((int) ($newO['resends'] ?? 0) > 0 || isset($rsSeen[$k]))
+                ? OrderSnapshots::resendFigures($db, $channelId, (string) $newO['order_ref']) : null;
+            OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($oldO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $oldO, $oldL, $rsSeen[$k] ?? $rsNow)),
+                OwnerDayFacts::ofOrder($newO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $newO, $newL, $rsNow)));
+            if ($rsNow !== null) {
+                $rsSeen[$k] = $rsNow;
+            }
         }
         return $mine;
     }
@@ -325,9 +345,24 @@ final class SaleSwaps
         $new['swaps'] = $f['n'];
         $new['swap_cost'] = $f['c'];
         $new['swap_open'] = $f['open'];
-        $new['margin_bp'] = OrderSnapshots::marginOf($db, $channelId, $new, $newLines);
+        // round 1 (Codex 6): the part of them that is the selling shop's own goods (by each replacement line's recorded owner, as the day's split)
+        $new['swap_own_cost'] = $f['c_own'];
+        $new['swap_own_open'] = $f['open_own'];
+        // round 1 (Codex 3, 5): the cost of its OWN lines that are resolved replacements sent for another order: inside its cost and its day (money
+        // adds up), left out of its margin and of the loss lists (the original carries it), and out of its chain root's re-send cost (once)
+        $out = ['c' => 0, 'own' => 0];
+        foreach ($newLines as $k => $l) {
+            if (isset($mineB[$k]) && $l['removed_at'] === null) {
+                $out['c'] += (int) $l['cost'];
+                $out['own'] += ($l['item_owner'] ?? null) !== null ? (int) $l['cost'] : 0;
+            }
+        }
+        $new['swap_out_cost'] = $out['c'];
+        $new['swap_out_own_cost'] = $out['own'];
+        $new['margin_bp'] = OrderSnapshots::marginOf($db, $channelId, $new, $newLines, null, $mineB);
         $fields = ['units', 'goods_inc', 'discount_inc', 'line_refund_inc', 'sale_inc', 'sale_ex', 'cost', 'units_no_cost', 'order_refund_ex', 'own_units', 'own_sale_ex',
-            'own_refund_ex', 'own_cost', 'own_no_cost', 'swap_kept', 'swap_only', 'swaps', 'swap_cost', 'swap_open', 'margin_bp'];
+            'own_refund_ex', 'own_cost', 'own_no_cost', 'swap_kept', 'swap_only', 'swaps', 'swap_cost', 'swap_open', 'swap_own_cost', 'swap_own_open', 'swap_out_cost',
+            'swap_out_own_cost', 'margin_bp'];
         $same = $changedLines === [];
         foreach ($fields as $c) {
             $same = $same && ((string) ($order[$c] ?? '') === (string) ($new[$c] ?? ''));
@@ -352,19 +387,22 @@ final class SaleSwaps
      * (no price, or waiting for the cost job), from their own rows (SW5).
      *
      * @param list<string> $bLines
-     * @return array{n: int, c: int, open: int}
+     * @return array{n: int, c: int, open: int, c_own: int, open_own: int} c_own / open_own: the part of them that is the shop's own goods
      */
     public static function sentFigures(Db $db, int $channelId, array $bLines): array
     {
-        $out = ['n' => 0, 'c' => 0, 'open' => 0];
+        $out = ['n' => 0, 'c' => 0, 'open' => 0, 'c_own' => 0, 'open_own' => 0];
         foreach (array_chunk($bLines, 500) as $chunk) {
-            foreach ($db->all('SELECT cost, cost_source, units, restocked, removed_at, day FROM sale_line WHERE channel_id = ? AND line_id IN ('
+            foreach ($db->all('SELECT cost, cost_source, units, restocked, removed_at, day, item_owner FROM sale_line WHERE channel_id = ? AND line_id IN ('
                 . implode(', ', array_fill(0, count($chunk), '?')) . ')', [$channelId, ...$chunk]) as $b) {
+                $own = $b['item_owner'] !== null;
                 $out['n']++;
                 $out['c'] += (int) $b['cost'];
+                $out['c_own'] += $own ? (int) $b['cost'] : 0;
                 $counts = $b['removed_at'] === null && (int) $b['units'] > 0 && (int) $b['restocked'] === 0;
                 if ($counts && ($b['cost_source'] === 'none' || $b['cost_source'] === null)) {
                     $out['open']++;
+                    $out['open_own'] += $own ? 1 : 0;
                 }
             }
         }
@@ -413,12 +451,12 @@ final class SaleSwaps
     /**
      * SW24: every order that holds or is named by a link (sale_swap, removed links included), in (store, ref) order after $after, at most $max,
      * worked out again from its stored snapshot (OrderSnapshots::recompute: its swap figures, and its partners', follow profit.swap_rule as it is
-     * now). Without $go nothing is written (the orders are only counted). An order another money writer holds is left (busy: run again); an order
-     * with a newer snapshot waiting is left to the money job, which works it out with the rule anyway. `next`: the cursor to go on from (null:
-     * done).
+     * now). Without $go nothing is written (the orders are only counted). An order another money writer holds is left busy; round 1 (Codex 12):
+     * never skipped by the cursor: when any is busy, `next` stays just before the FIRST busy order of the run (null with `more`: from the cursor
+     * the run started at, or the beginning), `busy_refs` names them, and the caller keeps failing until none is left.
      *
      * @param array{0: int, 1: string}|null $after
-     * @return array{orders: int, reworked: int, not_stored: int, busy: int, next: ?array{0: int, 1: string}}
+     * @return array{orders: int, reworked: int, not_stored: int, busy: int, busy_refs: list<string>, next: ?array{0: int, 1: string}, more: bool}
      */
     public static function reworkAll(Db $db, OrderSnapshots $svc, ?array $after, int $max, bool $go): array
     {
@@ -427,8 +465,9 @@ final class SaleSwaps
             . ($after === null ? '' : 'WHERE (channel_id, ref) > (?, ?) ') . 'ORDER BY channel_id, ref LIMIT ' . ($max + 1), $after === null ? [] : [$after[0], $after[1]]);
         $more = count($rows) > $max;
         $rows = array_slice($rows, 0, $max);
-        $out = ['orders' => count($rows), 'reworked' => 0, 'not_stored' => 0, 'busy' => 0, 'next' => null];
-        foreach ($rows as $r) {
+        $out = ['orders' => count($rows), 'reworked' => 0, 'not_stored' => 0, 'busy' => 0, 'busy_refs' => [], 'next' => null, 'more' => false];
+        $firstBusy = null;
+        foreach ($rows as $i => $r) {
             if (!$go) {
                 continue;
             }
@@ -439,13 +478,39 @@ final class SaleSwaps
                     throw $e;
                 }
                 $out['busy']++;
+                $out['busy_refs'][] = $r['channel_id'] . ':' . $r['ref'];
+                $firstBusy ??= $i;
             }
         }
-        if ($more && $rows !== []) {
+        if ($firstBusy !== null) {
+            // go on from just before the first order left busy (it, and every order after it, is worked out again by the next run)
+            $out['next'] = $firstBusy === 0 ? $after : [(int) $rows[$firstBusy - 1]['channel_id'], (string) $rows[$firstBusy - 1]['ref']];
+            $out['more'] = true;
+        } elseif ($more && $rows !== []) {
             $last = $rows[count($rows) - 1];
             $out['next'] = [(int) $last['channel_id'], (string) $last['ref']];
+            $out['more'] = true;
         }
         return $out;
+    }
+
+    /**
+     * Round 1 (Codex 13; the way back: profit.swap_rule off, the re-work, THIS check, and only then a code rollback): what still carries a swap
+     * figure: orders (any swap column not 0), lines (swap_kept), day rows (swaps), links resolved; and whether the rule is off. `clean` only when
+     * the rule is off and nothing carries one. Reads only: one count of each table (sale_order and sale_line are read whole once each).
+     *
+     * @return array{rule_off: bool, orders: int, lines: int, days: int, links: int, clean: bool}
+     */
+    public static function verifyOff(Db $db): array
+    {
+        $orders = (int) $db->value('SELECT COUNT(*) FROM sale_order WHERE swap_kept <> 0 OR swaps <> 0 OR swap_cost <> 0 OR swap_open <> 0 OR swap_own_cost <> 0 '
+            . 'OR swap_own_open <> 0 OR swap_out_cost <> 0 OR swap_out_own_cost <> 0 OR swap_only <> 0');
+        $lines = (int) $db->value('SELECT COUNT(*) FROM sale_line WHERE swap_kept <> 0');
+        $days = (int) $db->value('SELECT COUNT(*) FROM profit_day WHERE swaps <> 0');
+        $links = (int) $db->value('SELECT COUNT(*) FROM sale_swap WHERE resolved <> 0');
+        $off = !self::ruleOn($db);
+        return ['rule_off' => $off, 'orders' => $orders, 'lines' => $lines, 'days' => $days, 'links' => $links,
+            'clean' => $off && $orders === 0 && $lines === 0 && $days === 0 && $links === 0];
     }
 
     /** How many links wait to be looked at (one store or all). */

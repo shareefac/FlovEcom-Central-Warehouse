@@ -136,6 +136,43 @@ final class SwapRoutesTest extends ApiKernelTestCase
         self::assertCount(200, self::data($this->call('POST', '/v1/stock/peek', $key, ['variant_ids' => array_map('strval', range(1, 200))], ''))['variants']);
     }
 
+    /** @return array<string, mixed> a sub order of 1567469 with $n replacement lines (made-up numbers) */
+    private static function subBody(int $n, array $over = []): array
+    {
+        $lines = [];
+        for ($i = 0; $i < max(1, $n); $i++) {
+            $lines[] = ['line_id' => (string) (8812400 + $i), 'variant_id' => '40124', 'qty' => 1, 'price_inc' => 0, 'discount_inc' => 0, 'cancelled' => false,
+                'refund_inc' => 0, 'free' => true] + ($i < $n ? ['replaces' => [(string) (8812345 + $i)], 'reason' => 'not_on_shelf'] : []);
+        }
+        return $over + ['v' => 1, 'version' => 1763586245123, 'order_no' => '1567470', 'status' => 'completed', 'placed_at' => '2026-11-19T21:04:05Z',
+            'paid_at' => '2026-11-19T21:05:00Z', 'gateway' => 'office', 'currency' => 'GBP', 'parent_ref' => null, 'sub_of' => '1567469', 'lines' => $lines,
+            'delivery' => null, 'order_refund_inc' => 0, 'grand_inc' => 0, 'parcels' => []];
+    }
+
+    /**
+     * Round 1 (Codex 2; the seam with connector 0.4.22, LEAD_DECISIONS_R1 "links_kept"): a snapshot answer says how many lines of the body CW
+     * holds `replaces` for (stored and same); none for a body without links or an older version (a CW before this release says none either).
+     */
+    public function testTheSnapshotAnswerSaysHowManyLinksCwKept(): void
+    {
+        [$site, $key] = $this->apiSite('vapeandgo', 'live');
+        self::$db->exec("INSERT INTO reservation (channel_id, order_ref, status, committed_at, created_at) VALUES (?, '1500000', 'committed', ?, ?)",
+            [$site->channelId, '2026-10-28 10:28:00.000000', '2026-10-28 10:28:00.000000']);
+        $uri = '/v1/orders/1567470/snapshot';
+        self::assertEquals(['result' => 'stored', 'version' => 1763586245123, 'links_kept' => 2], self::data($this->call('PUT', $uri, $key, self::subBody(2))));
+        self::assertEquals(['result' => 'same', 'version' => 1763586245123, 'links_kept' => 2], self::data($this->call('PUT', $uri, $key, self::subBody(2))),
+            'the same content again: same, and the links are held');
+        self::assertEquals(['result' => 'same', 'version' => 1763586245200, 'links_kept' => 2],
+            self::data($this->call('PUT', $uri, $key, self::subBody(2, ['version' => 1763586245200]))), 'a newer version of the same content');
+        self::assertEquals(['result' => 'older_ignored', 'version' => 1763586245200], self::data($this->call('PUT', $uri, $key, self::subBody(1, ['version' => 5]))),
+            'an older version: nothing kept from it, no count');
+        self::assertEquals(['result' => 'stored', 'version' => 1763586245300], self::data($this->call('PUT', $uri, $key, self::subBody(0, ['version' => 1763586245300]))),
+            'a body without links: no count');
+        // (compared as maps: the answer's keys come in canonical order) the money rule off changes nothing of it: stored is stored
+        self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('off') WHERE setting_key = 'profit.swap_rule'");
+        self::assertEquals(['result' => 'stored', 'version' => 1763586245400, 'links_kept' => 1], self::data($this->call('PUT', $uri, $key, self::subBody(1, ['version' => 1763586245400]))));
+    }
+
     public function testPeekIsRefusedToAnOrdersOnlyShop(): void
     {
         [$hy, $key] = $this->apiSite('hayativapes', 'live');
