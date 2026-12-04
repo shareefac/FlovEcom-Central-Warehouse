@@ -279,7 +279,8 @@ final class InventoryRedesignScreensTest extends KernelUiTestCase
         $b = $this->item('strict', 4, 'Slow liquid');
         $web = $this->signIn($this->uiUser('stock_controller'));
         $page = $web->get('/ui/stock/counts');
-        self::assertSame([[Words::INV_LIST['view_items'], true], [Words::INV_LIST['view_sheets'], false], [Words::INV_LIST['view_differences'], false]],
+        self::assertSame([[Words::INV_LIST['view_items'], true], [Words::INV_LIST['view_sheets'], false], [Words::INV_LIST['view_differences'], false],
+            [Words::SEGMENT['count_today'], false]], // the swap release (SW18): Count today is one of Counts' pages
             self::assertSimpleList($page, 'stock counts', Words::INV_LIST['counts']));
         self::assertSame([[Words::COUNT_GROUP['never'], '2']], self::groupHeads($page));
         self::assertSame(['grp-block doc-group waiting'], self::attrs($page, '//main//div[contains(@class, "doc-group")]', 'class'), 'Never counted is grey');

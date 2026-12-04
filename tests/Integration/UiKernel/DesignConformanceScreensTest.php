@@ -69,7 +69,8 @@ final class DesignConformanceScreensTest extends KernelUiTestCase
         $counts = $stock->get('/ui/stock/counts');
         self::assertMockupHead($counts, 'Counts', null);
         self::assertSame(0, self::xp($counts)->query('//main//nav[contains(@class, "tabs")]')->length, 'Counts: no tab row, no segment row (DC28)');
-        self::assertSame(['Items to count', 'Count sheets', 'Differences'], array_column(self::segments($counts), 'label'), 'its pages: its Show (RD2)');
+        self::assertSame(['Items to count', 'Count sheets', 'Differences', 'Count today'], array_column(self::segments($counts), 'label'), // the swap release (SW18)
+            'its pages: its Show (RD2)');
 
         $goods = $this->signIn($this->uiUser('goods_in'));
         $in = $goods->get('/ui/receiving');
@@ -150,7 +151,7 @@ final class DesignConformanceScreensTest extends KernelUiTestCase
         $arriving = self::xp($web->get('/ui/receiving/arriving'));
         self::assertSame(1, $arriving->query('//main//header[contains(@class, "page-head")]/following-sibling::div[@class="show-row"][1]/details[@class="show-menu"]')->length,
             'a grouped page without a toolbar: the group\'s Show right under the title (RD2)');
-        self::assertSame(['Items to count', 'Count sheets', 'Differences'], array_column(self::segments($sheets), 'label'));
+        self::assertSame(['Items to count', 'Count sheets', 'Differences', 'Count today'], array_column(self::segments($sheets), 'label')); // the swap release (SW18)
         self::assertSame(0, $sx->query('//main//header[contains(@class, "page-head")]//p[contains(@class, "ph-eyebrow")]')->length, 'a list is its title alone (RD3)');
         $home = $web->get('/ui/');
         $hx = self::xp($home);

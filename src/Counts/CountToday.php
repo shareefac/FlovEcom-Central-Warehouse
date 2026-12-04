@@ -95,6 +95,20 @@ final class CountToday
     }
 
     /** The open marks (the menu badge and Home's card). */
+    /**
+     * Doubtful stock's menu count (StockDoubt::openCount(), every store) and Count today's (openCount()) in ONE statement: every page of a person
+     * who counts shows both (Ui\Context::badges()), so no page costs a statement more than before this release (the full suite's page budgets,
+     * docs/decisions.md SW40).
+     *
+     * @return array{0: int, 1: int} the open stock_doubt rows, the open not_on_shelf marks
+     */
+    public static function withDoubt(Db $db): array
+    {
+        $r = $db->one("SELECT (SELECT COUNT(*) FROM stock_doubt WHERE status = 'open') AS doubt, "
+            . "(SELECT COUNT(*) FROM count_review FORCE INDEX (ix_count_review_open) WHERE status = 'open' AND source = ?) AS today", [Reservations::REVIEW_NOT_ON_SHELF]);
+        return [(int) ($r['doubt'] ?? 0), (int) ($r['today'] ?? 0)];
+    }
+
     public function openCount(): int
     {
         return (int) $this->db->value("SELECT COUNT(*) FROM count_review FORCE INDEX (ix_count_review_open) WHERE status = 'open' AND source = ?",

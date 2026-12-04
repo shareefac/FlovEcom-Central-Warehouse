@@ -23776,3 +23776,11 @@ loss facts, Profit by order (its "re-sends' cost" line) and the order's page.
 **SW39. 0092 states its algorithm (A5; Codex r2 12).** Every ALTER of 0092 names ALGORITHM = INSTANT (0093 has none): it fails rather than copy a
 big table. 0092 was changed in place during the review (never applied anywhere that persists): a test schema that applied an earlier version of it
 must be rebuilt; the header says so, statement by statement.
+
+### The heavy once-only runs (the lead's word after TESTER_CHECK_R3, 4 Dec 2026): SW40
+
+**SW40. No page costs a statement more (the full suite, part A).** The full suite on 8c5a9ae1 found Count today's menu count read as a statement of
+its own on every page of a person who counts (DispatchRefundMarkTest's budget: 43 > 42 on the warehouse's dispatch page). Doubtful stock's count and
+Count today's are now ONE read (CountToday::withDoubt, from Ui\Context::badges()), so every page costs what it cost before this release. The same
+run found three pinned lists of Counts' pages without Count today (DesignConformanceScreensTest twice, InventoryRedesignScreensTest): the tests
+now name it, as CountsScreensTest did since part 1.
