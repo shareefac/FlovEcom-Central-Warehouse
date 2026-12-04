@@ -35,11 +35,11 @@
 --   This file was changed in place during the release's review (round 1: the swap_out_* columns; never applied anywhere that persists, so it
 --   is not split). A TEST schema that applied an earlier version of it must be rebuilt (dropped and migrated again): the migrator refuses a
 --   schema whose recorded checksum of an applied file differs from the file.
--- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the table and the columns stay (the release before never reads them). A swap that resolved under
--- this release keeps its figures until its orders are worked out again; the release before then works them out its old way, but leaves its day
--- rows' `orders` / `swaps` as they were: after a code undo, rebuild the days of the orders in sale_swap (bin/rebuild_profit_days.php --apply on
--- those store-days) and the figures are the release before's exactly. The way back that needs no rollback is profit.swap_rule = off and
--- bin/swap_rework.php --go (every figure then as before this release, row for row); for the stock side, the setting of 0093.
+-- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the table and the columns stay (the release before never reads them). The way back, in this
+-- order (docs/ops.md, "Swaps and Count today"): profit.swap_rule off, bin/swap_rework.php --go until it says ok, bin/swap_rework.php --verify-off
+-- exit 0 (every figure then as before this release, row for row), and only then the code rollback; for the stock side, the setting of 0093. A
+-- code rollback made without those steps leaves the kept sales and the swap figures in the rows, which the release before can neither remove nor
+-- work out: switch the code forward to this release again (the schema is the same), do the steps, then roll back.
 
 CREATE TABLE IF NOT EXISTS sale_swap (
   channel_id   SMALLINT UNSIGNED NOT NULL,

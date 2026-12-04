@@ -424,6 +424,8 @@ final class ProfitViews
             . 'o.sub_of, o.swap_kept, o.swaps, o.swap_cost, o.swap_open, o.swap_own_cost, o.swap_own_open, o.swap_out_cost, o.swap_out_own_cost, o.swap_only, '
             . 'o.swap_out_nc, o.swap_out_own_nc, o.swap_out_wait, o.swap_out_own_wait, '
             . 'o.delivery_ex, o.margin_bp, o.units_no_cost, c.name AS store, '
+            // (the final review, 14: whether it has any re-send at all: OrderSnapshots::hasChain()'s rule)
+            . '(o.parent_ref IS NULL AND EXISTS (SELECT 1 FROM sale_order k WHERE k.channel_id = o.channel_id AND k.parent_ref = o.order_ref)) AS has_children, '
             // CW-1153 (VB11): the selling shop's own goods of the order (each row shows ours and them apart)
             . 'o.own_units, o.own_sale_ex, o.own_refund_ex, o.own_cost, o.own_no_cost, '
             . '(SELECT COUNT(*) FROM sale_line l WHERE l.channel_id = o.channel_id AND l.order_ref = o.order_ref AND l.cost_source IS NULL AND l.removed_at IS NULL '
@@ -434,8 +436,9 @@ final class ProfitViews
         // final review of 3c31d94, a-M9, c-M6, PR143), read for the rows that have re-sends (a few on a page).
         $chain = function (array $rows): array {
             foreach ($rows as $i => $r) {
-                // (round 2, A4: also a first order whose re-sends count no units but cost something: a re-sent unit swapped)
-                $rows[$i]['rs'] = (int) $r['resends'] > 0 || (int) $r['resend_cost'] !== 0
+                // (round 2, A4: also a first order whose re-sends count no units but cost something: a re-sent unit swapped; the final review, 14:
+                // and one with any re-send: its swapped re-sent unit's replacement may have no known cost yet)
+                $rows[$i]['rs'] = (int) $r['resends'] > 0 || (int) $r['resend_cost'] !== 0 || (int) ($r['has_children'] ?? 0) === 1
                     ? OrderSnapshots::resendFigures($this->db, (int) $r['channel_id'], (string) $r['order_ref']) : self::NO_RESENDS;
             }
             return $rows;
@@ -553,7 +556,9 @@ final class ProfitViews
         $hint = ' USE INDEX (ix_sale_order_paid, ix_sale_order_store_paid)';
         // the swap release (SW7): a swap-only sub order is no order: never listed as one sold at a loss
         $where[] = 'o.swap_only = 0';
-        $plain = implode(' AND ', [...$where, 'o.resends = 0', 'o.resend_cost = 0']);
+        // (the final review, 14: a first order with ANY re-send is ranked by orderRow() from its chain, never by its row alone)
+        $child = 'EXISTS (SELECT 1 FROM sale_order k WHERE k.channel_id = o.channel_id AND k.parent_ref = o.order_ref)';
+        $plain = implode(' AND ', [...$where, 'o.resends = 0', 'o.resend_cost = 0', "NOT {$child}"]);
         $total = $after === null ? (int) $this->db->value("SELECT COUNT(*) FROM (SELECT {$shown} AS shown_bp FROM sale_order o{$hint} WHERE {$plain}) t WHERE t.shown_bp IS NOT NULL",
             $params) : null;
         $having = 'shown_bp IS NOT NULL' . ($after === null ? '' : ' AND (shown_bp, channel_id, order_ref) > (?, ?, ?)');
@@ -571,7 +576,7 @@ final class ProfitViews
         $cmp = static fn (array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]] ?: strcasecmp($a[2], $b[2]);
         $resent = [];
         foreach (array_map(self::orderRow(...), $chain($this->db->all("SELECT {$cols} FROM sale_order o{$hint} JOIN channel c ON c.id = o.channel_id WHERE "
-            . implode(' AND ', [...$where, '(o.resends > 0 OR o.resend_cost <> 0)']), $params))) as $row) {
+            . implode(' AND ', [...$where, "(o.resends > 0 OR o.resend_cost <> 0 OR {$child})"]), $params))) as $row) {
             if ($row['margin_bp'] === null || ($after !== null && $cmp([$row['margin_bp'], $row['store_id'], $row['ref']], [(int) $after[0], (int) $after[1], $after[2]]) <= 0)) {
                 continue;
             }

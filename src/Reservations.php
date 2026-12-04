@@ -858,9 +858,11 @@ final class Reservations
      * exactly what comes before the write-off in the item's value sequence.
      *
      * The swap release (0093; docs/decisions.md SW13-SW20): an optional $reason (not_on_shelf | damaged | other; the controller keeps any other
-     * word as other), part of the request (a replay with another reason is another request: 422 idempotency_key_reused, as for any changed body;
-     * absent: the request and its key exactly as before). Under stock.cancel_reason_rule = on, a paid unit cancelled not restockable with the
-     * reason not_on_shelf is judged from CW's own figures at its sale warehouse BEFORE this cancel, read under the balance lock: stock on its way
+     * word as other). It is NEVER part of the request's identity (the final review, SW41): the key, the unit list and restockable are, exactly
+     * what the release before hashes, so a retry replays across a CW switch either way, and a replay under the same key with another reason (or
+     * none) returns the stored result (the cancel happened). Under stock.cancel_reason_rule = on, a paid unit cancelled not restockable with the
+     * reason not_on_shelf is judged from CW's own figures at its sale warehouse BEFORE this cancel, read under the balance lock (less the units
+     * of the same item this call already took off the shelf before it: F5): stock on its way
      * (incoming above 0) or nothing on the shelf (on hand 0 or below) = only freed (allocated -u, as a restockable cancel; no write-off, no VERIFY
      * move, no mark; outcome on_its_way); else the rule above as before PLUS one Count today mark (count_review not_on_shelf, one open per
      * warehouse and item, a second report adds to it). The item stays on sale: no rule or mode of it is ever changed. The reason is written on the
@@ -874,8 +876,8 @@ final class Reservations
         if ($reason !== null && !in_array($reason, \CW\Profit\SnapshotBody::REASONS, true)) {
             throw new \InvalidArgumentException("unknown cancel reason {$reason}");
         }
-        // round 1 (Codex 4): a cancel the release before stored (its hash without `reason`) and retried after the upgrade is the same request
-        return $this->unitOperation($caller, 'cancel', $orderRef, $unitIds, ['restockable' => $restockable] + ($reason === null ? [] : ['reason' => $reason]), $idemKey,
+        // the final review (SW41): `reason` is never hashed: the request is what the release before hashes
+        return $this->unitOperation($caller, 'cancel', $orderRef, $unitIds, ['restockable' => $restockable], $idemKey,
             function (string $orderRef, array $units, array $wanted, string $idemKey, array $ctx) use ($caller, $restockable, $reason): array {
                 $verify = $this->stock->warehouseId('VERIFY');
                 $writeOff = !$restockable && $this->notRestockableMode() === 'write_off';
@@ -948,7 +950,10 @@ final class Reservations
                     $outcome = null;
                     if ($u['sku_id'] !== null) {
                         // SW14: a paid unit not on the shelf whose stock is on its way, or of which none is on the shelf, by CW's figures before this cancel
-                        $b = $judge && $u['state'] === 'allocated' ? ($before[Stock::key($u['warehouse_id'], $u['sku_id'])] ?? null) : null;
+                        // (the final review, F5: a RUNNING figure: the units of the same item before it in this call that left the shelf are taken off,
+                        // so one call judges as the same cancels sent one by one)
+                        $bKey = Stock::key($u['warehouse_id'], $u['sku_id']);
+                        $b = $judge && $u['state'] === 'allocated' ? ($before[$bKey] ?? null) : null;
                         $onItsWay = $b !== null && ($b['incoming'] > 0 || $b['on_hand'] <= 0);
                         $note = $reason === null ? null : ($b === null ? 'reason_' . $reason : ($onItsWay ? self::NOTE_ON_ITS_WAY : self::NOTE_TO_COUNT));
                         $m = $this->move('cancel', $caller, $orderRef, $id, $idemKey, $note);
@@ -970,6 +975,9 @@ final class Reservations
                                 + ['effective_at' => Clock::db($this->now())] // booking time (D45)
                                 + ($cost === null ? [] : ['unit_cost' => $cost, 'cost_source' => 'estimate']));
                             $outcome = self::OUTCOME_WRITTEN_OFF; // result stays "cancelled" (NR10)
+                            if ($b !== null) {
+                                $before[$bKey]['on_hand'] -= $u['u']; // F5: what the next unit of this item in this call sees
+                            }
                         } elseif (!$restockable && $u['state'] === 'allocated') {
                             // Doubtful: the goods never left, but staff did not confirm they are back
                             // on the shelf. Park them in VERIFY for a recount; never a write-off here.
@@ -983,13 +991,16 @@ final class Reservations
                                 ['order_ref' => $orderRef, 'unit_id' => $id, 'units' => $u['u'], 'from_warehouse_id' => $u['warehouse_id']],
                                 "verify:{$u['channel_id']}:{$id}");
                             $result = 'cancelled_to_verify';
+                            if ($b !== null) {
+                                $before[$bKey]['on_hand'] -= $u['u']; // F5: it left the sale warehouse's shelf too
+                            }
                         }
                     }
                     // NR10: the outcome only where it says more than the result (the write-off way); the way before answers as it always did
                     $out[] = ['unit_id' => $id, 'result' => $result] + ($outcome === null ? [] : ['outcome' => $outcome]);
                 }
                 return $out;
-            }, $reason === null ? [] : [['restockable' => $restockable]]);
+            });
     }
 
     /**
@@ -1721,8 +1732,7 @@ final class Reservations
      * @param array<string, mixed> $extra request fields besides order_ref/unit_ids
      * @param callable(string, array<string, array<string, mixed>>, list<string>, string, array<string, mixed>): array<int|string, mixed> $fn
      */
-    private function unitOperation(Caller $caller, string $op, string $orderRef, array $unitIds, array $extra, string $idemKey, callable $fn,
-        array $earlierExtra = []): OpResult
+    private function unitOperation(Caller $caller, string $op, string $orderRef, array $unitIds, array $extra, string $idemKey, callable $fn): OpResult
     {
         $ch = $this->channel($caller);
         if ($ch['kind'] === ChannelKind::ORDERS_ONLY && !in_array($op, ['cancel', 'ship', 'unship'], true)) {
@@ -1762,9 +1772,6 @@ final class Reservations
                 $this->stock->flush();
                 return OpResult::of(200, ['order_ref' => $orderRef, 'status' => $res['status'], 'units' => $out] + $more);
             },
-            array_map(static fn (array $e): array => ['order_ref' => $orderRef, 'unit_ids' => $wanted] + $e, $earlierExtra),
-            // round 2 (A2): only for a row stored before this release's cancel reason (0093) was applied on this database
-            $earlierExtra === [] ? '' : '0093_cancel_reason.sql',
         );
     }
 

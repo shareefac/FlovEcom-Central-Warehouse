@@ -162,13 +162,17 @@ final class SaleSwaps
         }
         $kind[strtolower($ref)] = ($order['sub_of'] ?? null) !== null || ($order['parent_ref'] ?? null) !== null ? 0 : 1;
         uksort($set, static fn (string $a, string $b): int => [$kind[$a] ?? 1, $a] <=> [$kind[$b] ?? 1, $b]);
+        // (the final review, 13: the keys are compared as STRINGS: PHP turns a numeric key such as '9300002' into an int, and an int is never
+        // === a string, so $ref itself was worked out as a partner and its settled row never returned)
+        $me = strtolower($ref);
         foreach ($set as $k => $p) {
-            $w = self::rework($db, $channelId, $p, $resolved, $now, $k === strtolower($ref) ? $order : null, $k === strtolower($ref) ? $lines : null);
+            $k = (string) $k;
+            $w = self::rework($db, $channelId, $p, $resolved, $now, $k === $me ? $order : null, $k === $me ? $lines : null);
             if ($w === null) {
                 continue;
             }
             [$oldO, $oldL, $newO, $newL] = $w;
-            if ($k === strtolower($ref)) {
+            if ($k === $me) {
                 $mine = [$newO, $newL];
                 continue;
             }
@@ -187,7 +191,7 @@ final class SaleSwaps
             // of both shares alike, so the difference is exactly what the swap moved
             ProfitDays::change($db, $channelId, ProfitDays::orderShare($oldO, $oldL), ProfitDays::orderShare($newO, $newL));
             // its daily facts from what they counted (its re-send figures as its facts were last written: $rsSeen) to what it counts now
-            $rsNow = ($newO['parent_ref'] ?? null) === null && ((int) ($newO['resends'] ?? 0) > 0 || (int) ($newO['resend_cost'] ?? 0) !== 0 || isset($rsSeen[$k]))
+            $rsNow = ($newO['parent_ref'] ?? null) === null && (isset($rsSeen[$k]) || OrderSnapshots::hasChain($db, $channelId, $newO))
                 ? OrderSnapshots::resendFigures($db, $channelId, (string) $newO['order_ref']) : null;
             OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($oldO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $oldO, $oldL, $rsSeen[$k] ?? $rsNow)),
                 OwnerDayFacts::ofOrder($newO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $newO, $newL, $rsNow)));
@@ -440,7 +444,7 @@ final class SaleSwaps
      */
     public static function ofOrder(Db $db, int $channelId, string $ref): array
     {
-        return array_map(static fn (array $r): array => $r + ['resolved' => (int) $r['resolved']], $db->all(
+        return array_map(static fn (array $r): array => ['resolved' => (int) $r['resolved']] + $r, $db->all(
             'SELECT w.b_line_id, w.a_line_id, w.sub_ref, w.orig_ref, CAST(w.reason AS CHAR) AS reason, w.resolved, w.why, w.updated_at, '
             . 'b.order_ref AS b_order, bs.name AS b_name, a.order_ref AS a_order, sa.name AS a_name '
             . 'FROM sale_swap w LEFT JOIN sale_line b ON b.channel_id = w.channel_id AND b.line_id = w.b_line_id LEFT JOIN sku bs ON bs.id = b.sku_id '
@@ -484,8 +488,12 @@ final class SaleSwaps
     public static function reworkAll(Db $db, OrderSnapshots $svc, ?array $after, int $max, bool $go): array
     {
         $max = max(1, min($max, self::REWORK_MAX));
-        $rows = $db->all('SELECT channel_id, ref FROM (SELECT channel_id, sub_ref AS ref FROM sale_swap UNION SELECT channel_id, orig_ref FROM sale_swap WHERE orig_ref IS NOT NULL) x '
-            . ($after === null ? '' : 'WHERE (channel_id, ref) > (?, ?) ') . 'ORDER BY channel_id, ref LIMIT ' . ($max + 1), $after === null ? [] : [$after[0], $after[1]]);
+        // (the final review, 6: and the orders whose stored body sends links that have no sale_swap row: unlinked())
+        $u = self::unlinked($db);
+        $rows = $db->all('SELECT channel_id, ref FROM (SELECT channel_id, sub_ref AS ref FROM sale_swap UNION SELECT channel_id, orig_ref FROM sale_swap WHERE orig_ref IS NOT NULL'
+            . ($u === null ? '' : ' UNION ' . $u[0]) . ') x '
+            . ($after === null ? '' : 'WHERE (channel_id, ref) > (?, ?) ') . 'ORDER BY channel_id, ref LIMIT ' . ($max + 1),
+            [...($u === null ? [] : $u[1]), ...($after === null ? [] : [$after[0], $after[1]])]);
         $more = count($rows) > $max;
         $rows = array_slice($rows, 0, $max);
         $out = ['orders' => count($rows), 'reworked' => 0, 'not_stored' => 0, 'busy' => 0, 'busy_refs' => [], 'next' => null, 'more' => false];
@@ -527,12 +535,19 @@ final class SaleSwaps
      * (`roots` that differ), and each of those orders' days: the day summaries and the daily facts against what their orders add up to (`facts`:
      * days that differ; a row of zeros an item's day keeps is the known empty-row case, not counted).
      *
-     * @return array{rule_off: bool, orders: int, lines: int, days: int, links: int, roots: int, facts: int, clean: bool}
+     * The final review: all thirteen order columns of 0092 (8), and the stored bodies that send links with no sale_swap row (6, `unlinked`).
+     *
+     * @return array{rule_off: bool, orders: int, lines: int, days: int, links: int, roots: int, facts: int, unlinked: int, clean: bool}
      */
     public static function verifyOff(Db $db): array
     {
+        // (the final review, 8: every one of the thirteen order columns 0092 adds)
         $orders = (int) $db->value('SELECT COUNT(*) FROM sale_order WHERE swap_kept <> 0 OR swaps <> 0 OR swap_cost <> 0 OR swap_open <> 0 OR swap_own_cost <> 0 '
-            . 'OR swap_own_open <> 0 OR swap_out_cost <> 0 OR swap_out_own_cost <> 0 OR swap_only <> 0');
+            . 'OR swap_own_open <> 0 OR swap_out_cost <> 0 OR swap_out_own_cost <> 0 OR swap_out_nc <> 0 OR swap_out_own_nc <> 0 OR swap_out_wait <> 0 '
+            . 'OR swap_out_own_wait <> 0 OR swap_only <> 0');
+        // (the final review, 6: a stored body that sends links with no sale_swap row: not worked out under this release yet)
+        $u = self::unlinked($db);
+        $unlinked = $u === null ? 0 : (int) $db->value("SELECT COUNT(*) FROM ({$u[0]}) x", $u[1]);
         $lines = (int) $db->value('SELECT COUNT(*) FROM sale_line WHERE swap_kept <> 0');
         $days = (int) $db->value('SELECT COUNT(*) FROM profit_day WHERE swaps <> 0');
         $links = (int) $db->value('SELECT COUNT(*) FROM sale_swap WHERE resolved <> 0');
@@ -569,7 +584,26 @@ final class SaleSwaps
             }
         }
         return ['rule_off' => $off, 'orders' => $orders, 'lines' => $lines, 'days' => $days, 'links' => $links, 'roots' => $rootsOff, 'facts' => $factsOff,
-            'clean' => $off && $orders === 0 && $lines === 0 && $days === 0 && $links === 0 && $rootsOff === 0 && $factsOff === 0];
+            'unlinked' => $unlinked,
+            'clean' => $off && $orders === 0 && $lines === 0 && $days === 0 && $links === 0 && $rootsOff === 0 && $factsOff === 0 && $unlinked === 0];
+    }
+
+    /**
+     * The final review (6): the orders whose STORED snapshot body sends links (`replaces` on a line) but which have no sale_swap row at all: a
+     * body this release's API stored that the release before's money job worked out after a code rollback (it never makes links). The re-work
+     * works them out again (their links then made and resolved as the rule says); --verify-off counts them. Only bodies stored since 0092 was
+     * applied on this database (none before can carry links); no record of 0092: none. Its SQL selects (channel_id, ref).
+     *
+     * @return array{0: string, 1: list<string>}|null
+     */
+    private static function unlinked(Db $db): ?array
+    {
+        $since = $db->value("SELECT applied_at FROM schema_migrations WHERE version = '0092_swap_links.sql'");
+        if ($since === null) {
+            return null;
+        }
+        return ['SELECT s.channel_id, s.order_ref AS ref FROM order_snapshot s WHERE s.stored_at >= ? AND JSON_CONTAINS_PATH(s.body, \'one\', \'$.lines[*].replaces\') '
+            . 'AND NOT EXISTS (SELECT 1 FROM sale_swap w WHERE w.channel_id = s.channel_id AND w.sub_ref = s.order_ref)', [(string) $since]];
     }
 
     /** How many links wait to be looked at (one store or all). */

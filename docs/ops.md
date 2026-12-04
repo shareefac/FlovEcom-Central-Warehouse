@@ -2952,16 +2952,14 @@ write-once storage), so the way back does not need CW on the day. It is set up w
   first of them, and exits 1 while any is left: run it again until it says ok (round 1, SW26).
 - **The way back, in this order (round 1, SW27):** (1) `profit.swap_rule` off; (2) `php bin/swap_rework.php --go` until it says ok;
   (3) `php bin/swap_rework.php --verify-off` must exit 0 (no order, line, day row or link carries a swap figure, and the first order of every
-  chain that held a swap and the days of those orders hold exactly what their rows add up to: SW35); (4) only then a code rollback.
+  chain that held a swap and the days of those orders hold exactly what their rows add up to: SW35; every order column of 0092 zero and no stored
+  body with links left unworked: SW42); (4) only then a code rollback. bin/swap_rework.php runs one at a time: another run = exit 4, nothing done.
   A rollback made WITHOUT steps 1-3 leaves the kept sales and the swap figures in the rows, and the release before neither removes them nor can
   work the swap out (its own re-work and day rebuild sum the stored kept sale back in): switch the code forward to this release again (the
   schema is the same), do steps 1-3, then roll back.
-- **Cancels with a reason across a CW version change (round 1, SW28):** forward (the release before took a reason-bearing cancel, its answer
-  was lost, this release gets the retry): accepted as the same request (the stored hash without `reason` is replayed, never 422), but only
-  for a row stored before 0093 was applied on that database (round 2, SW36: a row this release stored replays only on its full hash). Backward
-  (a code rollback while a reason-bearing cancel is queued or in flight on a shop): the release before hashes it without the reason and answers
-  422 to the retry; so the undo step waits until no shop has a reason-bearing cancel queued or in flight before it switches CW back (the
-  go-live kit's undo gates on it).
+- **Cancels with a reason across a CW version change (the final review, SW41):** `reason` is never part of a cancel's idempotency hash (the key,
+  the unit list and restockable are, as in the release before), so a retry replays across a switch in either direction; nothing has to wait for
+  reason-bearing cancels in flight.
 
 ## The production server (`deploy/production/`; go-live plan "Ops and security for I-Day")
 

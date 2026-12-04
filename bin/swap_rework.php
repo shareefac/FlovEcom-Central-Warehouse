@@ -16,9 +16,12 @@ declare(strict_types=1);
  * named, the --after printed stays just before the first busy order (so the next run works it out), and the exit code is 1 while any is left.
  * --verify-off (round 1, Codex 13; the way back before any code rollback): exit 0 only when profit.swap_rule is off, no order, line, day row or
  * link carries a swap figure any more, and (round 2, A1) the first order of every chain that held a swap and the days of those orders hold exactly
- * what their rows add up to; else what is left and exit 1. Reads only.
+ * what their rows add up to; else what is left and exit 1. Reads only. The final review: every one of 0092's thirteen order columns (8), and no
+ * stored body that sends links without a sale_swap row (6: a body this release stored that the release before worked out after a rollback; the
+ * re-work finds those too).
  * --fail-busy is accepted for older kits (a busy order now always exits 1).
- * Exit codes: 0 done (or clean) · 1 orders left busy (or not clean) · 2 usage · 3 cannot run · 4 busy (another run holds the lock).
+ * Exit codes: 0 done (or clean) · 1 orders left busy (or not clean) · 2 usage · 3 cannot run · 4 busy: another run holds the job's lock,
+ * nothing was done or verified (the final review, F4: never 0).
  */
 
 use CW\Ops\Cli;
@@ -30,14 +33,19 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 exit(Cli::main('swap_rework', ['go', 'max:', 'after:', 'fail-busy', 'verify-off'],
     'usage: php bin/swap_rework.php [--go] [--max=N] [--after=<channel id>:<order ref>] | --verify-off',
     static function (Cli $cli, array $opts): int {
+        if (array_key_exists('verify-off', $opts) && (array_key_exists('go', $opts) || array_key_exists('max', $opts) || array_key_exists('after', $opts))) {
+            throw new InvalidArgumentException('--verify-off reads only: give it alone');
+        }
+        // (the final review, F4: its own lock, taken here: another run holding it is BUSY, exit 4, never 0 "skipped")
+        if (!$cli->tryLock()) {
+            $cli->error('not run: another run of bin/swap_rework.php holds its lock; nothing was worked out or verified (run it again when that one ended)');
+            return Cli::BUSY;
+        }
         if (array_key_exists('verify-off', $opts)) {
-            if (array_key_exists('go', $opts) || array_key_exists('max', $opts) || array_key_exists('after', $opts)) {
-                throw new InvalidArgumentException('--verify-off reads only: give it alone');
-            }
             $v = SaleSwaps::verifyOff($cli->db);
             $cli->log(sprintf('profit.swap_rule is %s; still carrying a swap figure: %d orders, %d lines, %d day rows; %d links resolved; '
-                . '%d chain first orders and %d days whose stored figures differ from what their orders add up to',
-                $v['rule_off'] ? 'off' : 'ON (set it off first)', $v['orders'], $v['lines'], $v['days'], $v['links'], $v['roots'], $v['facts']));
+                . '%d chain first orders and %d days whose stored figures differ from what their orders add up to; %d stored bodies with links not worked out',
+                $v['rule_off'] ? 'off' : 'ON (set it off first)', $v['orders'], $v['lines'], $v['days'], $v['links'], $v['roots'], $v['facts'], $v['unlinked']));
             if (!$v['clean']) {
                 $cli->error('not clean: ' . ($v['rule_off'] ? 'run bin/swap_rework.php --go until it says ok, then verify again' : 'set profit.swap_rule off, re-work, verify'));
                 return Cli::PROBLEM;
@@ -78,4 +86,4 @@ exit(Cli::main('swap_rework', ['go', 'max:', 'after:', 'fail-busy', 'verify-off'
         }
         $cli->log('ok');
         return Cli::OK;
-    }, true, true));
+    }, false, true));

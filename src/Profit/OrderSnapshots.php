@@ -675,9 +675,8 @@ final class OrderSnapshots
             return null;
         }
         if ($rs === null) {
-            // (round 2, A4: a first order whose re-sends count no units but still cost something, a re-sent unit swapped, loads them too)
-            $rs = ($order['parent_ref'] ?? null) !== null || ((int) ($order['resends'] ?? 0) === 0 && (int) ($order['resend_cost'] ?? 0) === 0) ? ['nc' => 0, 'open' => 0]
-                : self::resendFigures($db, $channelId, (string) $order['order_ref']);
+            // (round 2, A4; the final review, 14: any re-send at all, hasChain(): a swapped re-sent unit whose replacement has no known cost too)
+            $rs = !self::hasChain($db, $channelId, $order) ? ['nc' => 0, 'open' => 0] : self::resendFigures($db, $channelId, (string) $order['order_ref']);
         }
         $noCost = 0;
         $open = false;
@@ -1048,8 +1047,9 @@ final class OrderSnapshots
             $rsSeen[strtolower($ref)] = self::resendFigures($db, $channelId, $ref);
         }
         foreach ($swapPartners as $sp) {
-            if (!isset($rsSeen[strtolower($sp)]) && (int) ($db->value('SELECT resends FROM sale_order WHERE channel_id = ? AND order_ref = ? AND parent_ref IS NULL',
-                [$channelId, $sp]) ?? 0) > 0) {
+            // (the final review, F12: the same test as reown(): re-sends that count units OR cost something)
+            if (!isset($rsSeen[strtolower($sp)]) && $db->value('SELECT 1 FROM sale_order WHERE channel_id = ? AND order_ref = ? AND parent_ref IS NULL '
+                . 'AND (resends > 0 OR resend_cost <> 0)', [$channelId, $sp]) !== null) {
                 $rsSeen[strtolower($sp)] = self::resendFigures($db, $channelId, $sp);
             }
         }
@@ -1489,6 +1489,25 @@ final class OrderSnapshots
     }
 
     /** The re-sends of $parent's chain (paid, stored) and their cost on its row, and its margin with them; a replacement holds none (PR143). */
+    /**
+     * Whether a first order's chain figures (resendFigures()) must be read for its margin, its loss facts and its views: it has re-sends that
+     * count units or cost something, or (the final review, 14) ANY re-send: a re-sent unit swapped for a replacement whose cost is not known yet
+     * counts no unit and costs nothing yet, and its unknown cost still leaves the margin unknown. One read by ix_sale_order_parent only when the
+     * stored count and cost are both 0. Readers of many rows use the same rule in SQL (ProfitViews, OwnerDayFacts::compute).
+     *
+     * @param array<string, mixed> $order a sale_order row (order_ref, parent_ref, resends, resend_cost)
+     */
+    public static function hasChain(Db $db, int $channelId, array $order): bool
+    {
+        if (($order['parent_ref'] ?? null) !== null) {
+            return false;
+        }
+        if ((int) ($order['resends'] ?? 0) > 0 || (int) ($order['resend_cost'] ?? 0) !== 0) {
+            return true;
+        }
+        return $db->value('SELECT 1 FROM sale_order WHERE channel_id = ? AND parent_ref = ? LIMIT 1', [$channelId, (string) $order['order_ref']]) !== null;
+    }
+
     /**
      * A chain's first order's re-send figures and margin as they follow from the rows now (refreshParent writes them; the swap release, round 2:
      * bin/swap_rework.php --verify-off compares them with the stored ones).

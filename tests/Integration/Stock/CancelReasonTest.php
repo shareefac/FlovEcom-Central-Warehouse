@@ -152,16 +152,19 @@ final class CancelReasonTest extends StockTestCase
         self::assertSame(['a' => 'uncancelled|write_off_taken_back'], self::results($u));
     }
 
-    public function testTheFiguresBeforeThisCancelJudgeEveryUnitOfIt(): void
+    /**
+     * The final review (F5, SW47): two units of one item in ONE cancel are judged on a RUNNING figure: the first sees the 1 on the shelf (written
+     * off, one mark), the second what that write-off left (0: only freed) - as two cancels sent one by one; the shelf never goes below 0 by it.
+     */
+    public function testTwoUnitsOfOneItemInOneCancelAreJudgedAsTwoCancelsWouldBe(): void
     {
         $site = $this->site();
         $sku = $this->item('strict', 1); // one on the shelf before the cancel
         $this->listing($site, 'V1', $sku);
         $this->commit($site, '1', [self::line('V1', 'a', 'b')]);
-        // two units of one item in ONE cancel: both judged on the shelf of 1 before it (never on what its own first write-off left)
-        self::assertSame(['a' => 'cancelled|written_off', 'b' => 'cancelled|written_off'], self::results($this->cancel($site, '1', ['a', 'b'], false, 'not_on_shelf')));
-        self::assertSame(2, self::marks()[0]['times'] ?? null);
-        $this->assertBal(-1, 0, 0, $sku);
+        self::assertSame(['a' => 'cancelled|written_off', 'b' => 'cancelled|on_its_way'], self::results($this->cancel($site, '1', ['a', 'b'], false, 'not_on_shelf')));
+        self::assertSame(1, self::marks()[0]['times'] ?? null, 'one report: the unit judged on the shelf');
+        $this->assertBal(0, 0, 0, $sku);
     }
 
     public function testInVerifyModeTheShelfCaseParksInVerifyAndMarks(): void
@@ -253,59 +256,45 @@ final class CancelReasonTest extends StockTestCase
     }
 
     /**
-     * Round 1 (Codex 4): a cancel the release before took (it hashes no `reason`: the request as stored without it) whose answer was lost, retried
-     * after the upgrade with its reason under the same key: the stored answer, never 422; nothing booked twice.
+     * The final review (5, SW41): `reason` is never part of the cancel's identity. A reasonless cancel (as the release before sends and hashes it)
+     * whose answer was lost, retried with its reason under the same key: the stored answer, whenever it was stored (no clock, no 0093 date);
+     * nothing booked twice.
      */
-    public function testACancelTheReleaseBeforeStoredIsReplayedWhenItsRetryCarriesTheReason(): void
-    {
-        $site = $this->site();
-        $sku = $this->item('strict', 5);
-        $this->listing($site, 'V1', $sku);
-        $this->commit($site, '1', [self::line('V1', 'a')]);
-        $old = $this->cancel($site, '1', ['a'], false, null, 'c-old'); // as the release before stored it (no reason in its request)
-        // ... BEFORE this release's 0093 was applied on this database (round 2, A2: only such a row replays through the earlier hash)
-        self::$db->exec("UPDATE idempotency SET created_at = (SELECT applied_at - INTERVAL 1 HOUR FROM schema_migrations WHERE version = '0093_cancel_reason.sql') "
-            . "WHERE idem_key = 'c-old'");
-        $retry = $this->res->cancel($site, '1', ['a'], false, 'c-old', 'not_on_shelf');
-        self::assertSame(200, $retry->status, (string) json_encode($retry->body));
-        self::assertTrue($retry->replayed, 'the stored answer');
-        self::assertEquals($old->body, $retry->body);
-        self::assertSame(['cancel allocated' => -1, 'write_off/cancel_not_restockable on_hand' => -1], $this->ledgerOf('c-old'), 'booked once');
-    }
-
-    /**
-     * Round 2 (A2, Codex r2 5): a reasonless cancel THIS release stored (after 0093 was applied here) replays only on its full hash: the same key with
-     * not_on_shelf is another request (422), never the stored write-off's answer while stock is on its way; nothing booked twice.
-     */
-    public function testAReasonlessCancelThisReleaseStoredIsAnotherRequestWhenItsRetryCarriesAReason(): void
+    public function testAReasonlessCancelRetriedWithItsReasonIsTheStoredAnswer(): void
     {
         $site = $this->site();
         $sku = $this->item('strict', 5);
         $this->listing($site, 'V1', $sku);
         $this->commit($site, '1', [self::line('V1', 'a')]);
         $this->incoming($sku, 1);
-        $this->cancel($site, '1', ['a'], false, null, 'c-new');
-        $retry = $this->res->cancel($site, '1', ['a'], false, 'c-new', 'not_on_shelf');
-        self::assertSame([422, 'idempotency_key_reused'], [$retry->status, $retry->body['error'] ?? null], (string) json_encode($retry->body));
-        self::assertFalse($retry->replayed);
-        self::assertSame(['cancel allocated' => -1, 'write_off/cancel_not_restockable on_hand' => -1], $this->ledgerOf('c-new'), 'booked once');
+        $old = $this->cancel($site, '1', ['a'], false, null, 'c-old');
+        $retry = $this->res->cancel($site, '1', ['a'], false, 'c-old', 'not_on_shelf');
+        self::assertSame([200, true], [$retry->status, $retry->replayed], (string) json_encode($retry->body));
+        self::assertEquals($old->body, $retry->body, 'the stored answer (the cancel happened)');
+        self::assertSame(['cancel allocated' => -1, 'write_off/cancel_not_restockable on_hand' => -1], $this->ledgerOf('c-old'), 'booked once');
     }
 
-    public function testAReplayWithTheSameReasonIsTheStoredAnswerAndAnotherReasonIsAnotherRequest(): void
+    /**
+     * The final review (5, SW41): a cancel with a reason, retried under the same key with the same reason, another reason or none: the stored answer
+     * each time (as the release before would replay it); another unit list or restockable under that key: another request (422).
+     */
+    public function testTheSameKeyReplaysWhateverTheReasonAndAnotherUnitListOrRestockableIsAnotherRequest(): void
     {
         $site = $this->site();
         $sku = $this->item('strict', 0);
         $this->incoming($sku, 1);
         $this->listing($site, 'V1', $sku);
-        $this->commit($site, '1', [self::line('V1', 'a')]);
+        $this->commit($site, '1', [self::line('V1', 'a', 'b')]);
         $first = $this->cancel($site, '1', ['a'], false, 'not_on_shelf', 'c-rep');
-        $again = $this->cancel($site, '1', ['a'], false, 'not_on_shelf', 'c-rep');
-        self::assertTrue($again->replayed);
-        self::assertEquals($first->body, $again->body);
-        $other = $this->res->cancel($site, '1', ['a'], false, 'c-rep', 'damaged');
-        self::assertSame([422, 'idempotency_key_reused'], [$other->status, $other->body['error'] ?? null], 'the same key with another reason: another request');
-        $none = $this->res->cancel($site, '1', ['a'], false, 'c-rep');
-        self::assertSame(422, $none->status, 'and without one');
+        foreach (['not_on_shelf', 'damaged', null] as $reason) {
+            $again = $this->res->cancel($site, '1', ['a'], false, 'c-rep', $reason);
+            self::assertSame([200, true], [$again->status, $again->replayed], 'reason ' . ($reason ?? 'none') . ': ' . json_encode($again->body));
+            self::assertEquals($first->body, $again->body);
+        }
+        $units = $this->res->cancel($site, '1', ['a', 'b'], false, 'c-rep', 'not_on_shelf');
+        self::assertSame([422, 'idempotency_key_reused'], [$units->status, $units->body['error'] ?? null], 'another unit list');
+        $restock = $this->res->cancel($site, '1', ['a'], true, 'c-rep', 'not_on_shelf');
+        self::assertSame([422, 'idempotency_key_reused'], [$restock->status, $restock->body['error'] ?? null], 'restockable');
         self::assertSame(['cancel/not_on_shelf_on_its_way allocated' => -1], $this->ledgerOf('c-rep'), 'booked once');
     }
 }

@@ -23636,8 +23636,8 @@ order's day). (b) A shop's own item sent as a replacement counts as ours in the 
 (a non-string 400) and then dropped. (d) The original counts as an order while it has a kept sale, even with no units of its own left.
 
 **SW13. The cancel's reason and its rule (0093).** POST /v1/reservations/{ref}/cancel takes an optional `reason` (SW1's words; a non-string 400
-naming it); absent, the request and its idempotency hash are exactly as before; present, it is part of the request: the same key with another reason
-(or none) is another request (422 idempotency_key_reused, Idempotency's rule for any changed body). An orders_only shop's reason is ignored and never
+naming it); it is never part of the request's idempotency hash (the final review, SW41: the key, the unit list and restockable, as before; a
+replay under the same key with another reason returns the stored result). An orders_only shop's reason is ignored and never
 part of its request. The setting `stock.cancel_reason_rule` (on, seeded with its baseline; off; missing or anything else: off) is read once per call.
 
 **SW14. On its way: only freed.** Under the rule, a PAID (allocated) unit cancelled not restockable with not_on_shelf is judged from CW's own
@@ -23697,9 +23697,9 @@ dry run unless --go; at most 2,000 orders a run, resumable with --after; busy or
 link out again. on -> off -> re-work = today's figures row for row; off -> on -> re-work = the swap figures (SwapMoneyTest).
 
 **SW25. The way back.** The two settings are the way back with no rollback (SW13, SW24). A code undo to 1ebf6492 leaves 0092's table and columns and
-0093's setting (the release before never reads them); its next work of a swapped order computes the old way, but its day rows' `orders` / `swaps`
-stay as this release left them: rebuild those store-days (bin/rebuild_profit_days.php --apply) after such an undo; better, set profit.swap_rule off
-and re-work first, then undo. The go-live kit is a later round.
+0093's setting (the release before never reads them). (Corrected by the final review, F10, see SW43: the way back is ONLY profit.swap_rule off,
+the re-work, --verify-off, then the code undo; a code undo without those steps is put right by switching forward, doing them, and undoing again.)
+The go-live kit is a later round.
 
 ### Fix round 1 (the Codex review of fbdd55df, the tester's end-to-end check, the lead's decisions LEAD_DECISIONS_R1.md, 4 Dec 2026): SW26-SW33
 
@@ -23784,3 +23784,37 @@ its own on every page of a person who counts (DispatchRefundMarkTest's budget: 4
 Count today's are now ONE read (CountToday::withDoubt, from Ui\Context::badges()), so every page costs what it cost before this release. The same
 run found three pinned lists of Counts' pages without Count today (DesignConformanceScreensTest twice, InventoryRedesignScreensTest): the tests
 now name it, as CountsScreensTest did since part 1.
+
+### The final review (one Codex run, gpt-6.2-astra, and the top model's line-by-line read; the lead's FINAL_DECISIONS.md, 4 Dec 2026): SW41-SW47
+
+**SW41. `reason` is never part of a cancel's identity (final 5; replaces SW31 and SW36).** A cancel's idempotency hash is its key, its unit list
+and restockable: exactly what the release before hashes. A retry therefore replays across a CW switch in either direction, with no clock and no
+dependence on when 0093 was applied; a replay under the same key with another reason, or none, returns the stored result (the cancel happened).
+A different unit list or restockable is another request (422). The "earlier hash" of fix rounds 1 and 2 (Idempotency::run's `earlier` and
+`earlierBefore`, the 0093 applied_at read) is removed: src/Idempotency.php is again exactly the release before's.
+
+**SW42. The re-work finds linked bodies without links (final 6).** bin/swap_rework.php also works out every order whose STORED snapshot body sends
+links (`replaces`) but has no sale_swap row (a body this release's API stored that the release before's money job worked out after a rollback);
+--verify-off counts them (`stored bodies with links not worked out`) and is clean only at 0. Bounded: bodies stored since 0092 was applied.
+And --verify-off now requires all thirteen order columns of 0092 to be zero (final 8).
+
+**SW43. The way back, one text (F10).** 0092's header and SW25 now say what docs/ops.md says: profit.swap_rule off, the re-work, --verify-off,
+then the code rollback; no "rebuild the days after a code undo" second way. 0092's bytes changed (comments only; nothing persistent applied it).
+
+**SW44. Order refs as strings (final 13).** SaleSwaps::settle compared each order's key with `===` against the order's ref: PHP turns a numeric
+key ('9300002') into an int, so the order itself was worked out as a partner and its settled row never returned to apply(); a mixed-owner sub
+order's daily facts then drifted on every work-out (its outgoing replacement counted in the loss test of the row apply() kept). The keys are
+compared as strings. The rest of the new code was searched for a strict comparison of a ref or line id taken from an array key: none other
+(array_diff compares as strings; isset() and lookups normalise the key).
+
+**SW45. Any re-send reads its chain (final 14).** A first order with ANY re-send reads its chain figures for its margin, its loss facts, Profit by
+order and the lowest-margin list (OrderSnapshots::hasChain; in SQL an EXISTS by ix_sale_order_parent): a re-sent unit swapped for a replacement
+whose cost is not known yet counts no unit and costs nothing yet, and its unknown cost leaves the margin unknown.
+
+**SW46. One rework at a time, said (F4).** bin/swap_rework.php takes its own lock; another run holding it = exit 4 (BUSY) with "not run: ...
+nothing was worked out or verified", never 0.
+
+**SW47. One cancel call judges like several (F5).** Two or more units of one item in ONE cancel are judged on a RUNNING figure: each unit's
+on-its-way test sees the on-hand figure less the units of the same item before it in that call that left the shelf (written off, or moved to
+VERIFY). On hand 1 and two units not_on_shelf = one write-off (and its mark) + one on_its_way, as two calls give. Nits (F12): SaleSwaps::ofOrder's
+`resolved` cast applies; apply() reads a swap partner's re-send figures on the same test as reown() (re-sends OR their cost).
