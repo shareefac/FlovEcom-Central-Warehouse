@@ -36,6 +36,9 @@ use CW\Tests\Support\StockTestCase;
  * of every sequence so far; converged (deciding again changes nothing); an older version read never changed a row; every 25th sequence and
  * the last: the PayPal checks (PP1-PP5) find nothing and the days are what a rebuild works out.
  * CW_PP_FUZZ_N sequences (default 10 in the suite; the round's small run: 1,000; the final tip: 5,000 once), CW_PP_FUZZ_SEED.
+ * CW-1177 (PPF82): sometimes a payment out with no fee (a sale's code, money going out: a look, closable) that a person closes and opens again
+ * (seeded steps) while PayPal changes it or gives it again with the same money: its truth is the last close still standing on the money CW
+ * holds now (closed: counts nothing; void once that money changed; a sale again when it turns into money received).
  */
 final class PaypalFuzzTest extends StockTestCase
 {
@@ -119,6 +122,12 @@ final class PaypalFuzzTest extends StockTestCase
         $this->setting('profit.paypal_from_electrofag', '"' . self::EF_FROM . '"');
         $this->setting('profit.paypal_form_electrofag', self::WIDE);
         $caller = Caller::system('paypal_test');
+        // CW-1177: the person who closes a payment out with no fee (the Expenses job, and Finance to see the page)
+        $staffId = self::$db->insert("INSERT INTO staff_user (username, email, display_name, password_hash) VALUES ('fz-person', 'fz-person@example.com', 'Fuzz person', 'x')");
+        foreach (['finance', 'expenses'] as $role) {
+            self::$db->exec('INSERT INTO staff_role (staff_user_id, role) VALUES (?, ?)', [$staffId, $role]);
+        }
+        $person = Caller::staff($staffId);
         $http = new FakePaypalHttp([], '', null, '2026-12-06T02:00:00Z');
         $days = ['2026-10-28'];
         for ($d = '2026-11-14'; $d <= '2026-12-06'; $d = (new \DateTimeImmutable($d))->modify('+1 day')->format('Y-m-d')) {
@@ -191,6 +200,17 @@ final class PaypalFuzzTest extends StockTestCase
                 $put('R1', PaypalTx::row($id('R1'), 'T1107', $at($day('2026-11-22', 12), 8), '-' . [10, 20, 30][mt_rand(0, 2)] . '.00', '0.20', null, 'S',
                     $inv(['v1', 'v2', 'e1', 'h1'][mt_rand(0, 3)])));
             }
+            // CW-1177: sometimes a payment out with no fee under a sale's code (a look CW flags: sign), which a person may close
+            if (mt_rand(0, 1) === 1) {
+                $put('Q1', PaypalTx::row($id('Q1'), 'T0006', $at('2026-11-25', 14), '-' . [12, 30, 45][mt_rand(0, 2)] . '.00', null));
+            }
+            // its money as CW holds it when a person closed it (null: not closed, or the close made void since); compared after every read
+            $qClosed = null;
+            $qFacts = static function () use ($account, $id): ?array {
+                $q = self::$db->one('SELECT event_code, status, currency, amount_pence, fee_currency, fee_pence, ref_txn_id, ref_type FROM paypal_txn WHERE account = ? '
+                    . 'AND txn_id = ?', [$account, $id('Q1')]);
+                return $q === null ? null : array_map(static fn (mixed $v): ?string => $v === null ? null : (string) $v, $q);
+            };
             $older = [];
             $narrowed = false;
             $read = function (array $served) use ($http, $fees, $caller, $api, $id, $tag, &$older): void {
@@ -213,7 +233,7 @@ final class PaypalFuzzTest extends StockTestCase
                 $older = [];
             };
             for ($op = 0, $ops = mt_rand(3, 6); $op < $ops; $op++) {
-                switch (mt_rand(0, 7)) {
+                switch (mt_rand(0, 9)) {
                     case 0: // a chargeback's status or amount changes (a newer version)
                         $k = $cbs[mt_rand(0, count($cbs) - 1)];
                         $pool[$k]['transaction_status'] = ['S', 'P', 'D'][mt_rand(0, 2)];
@@ -261,17 +281,56 @@ final class PaypalFuzzTest extends StockTestCase
                         $this->setting('profit.paypal_from_electrofag', '"' . self::EF_FROM . '"');
                         $fees->decideAll($caller, $account, null);
                         break;
+                    case 8: // CW-1177: a person closes the payment out with no fee (when it is one CW has decided), or opens it again
+                        $q = self::$db->one('SELECT * FROM paypal_txn WHERE account = ? AND txn_id = ?', [$account, $id('Q1')]);
+                        if ($q !== null && $qClosed === null && PaypalFees::closable($q) && (int) $q['due'] === 0) {
+                            $fees->closeLook($person, (int) $q['id'], (int) $q['version'], mt_rand(0, 1) === 1 ? 'business_cost' : 'not_business', mt_rand(0, 1) === 1 ? 'fz' : null);
+                            $qClosed = $qFacts();
+                            self::assertSame(['not_counted', null, 'live'], [self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [(int) $q['id']]),
+                                self::$db->value('SELECT look_reason FROM paypal_txn WHERE id = ?', [(int) $q['id']]),
+                                self::$db->value("SELECT state FROM paypal_txn_choice WHERE txn_row = ? AND state = 'live'", [(int) $q['id']])], "{$tag}: closed");
+                        } elseif ($q !== null && $qClosed !== null) {
+                            $fees->reopenLook($person, (int) $q['id'], (int) $q['version']);
+                            $qClosed = null;
+                            self::assertSame(['look', 'sign'], [self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [(int) $q['id']]),
+                                self::$db->value('SELECT look_reason FROM paypal_txn WHERE id = ?', [(int) $q['id']])], "{$tag}: opened again");
+                        }
+                        break;
+                    case 9: // CW-1177: PayPal gives the payment out again: the same money or another amount, another status, a fee, or money received
+                        if (isset($pool['Q1'])) {
+                            $w = mt_rand(0, 5);
+                            if ($w <= 2) {
+                                $pool['Q1']['transaction_amount']['value'] = '-' . [12, 30, 45][mt_rand(0, 2)] . '.00';
+                            } elseif ($w === 3) {
+                                $pool['Q1']['transaction_status'] = $pool['Q1']['transaction_status'] === 'S' ? 'P' : 'S';
+                            } elseif ($w === 4 && isset($pool['Q1']['fee_amount'])) {
+                                unset($pool['Q1']['fee_amount']);
+                            } elseif ($w === 4) {
+                                $pool['Q1']['fee_amount'] = ['currency_code' => 'GBP', 'value' => '-0.40'];
+                            } else {
+                                $pool['Q1']['transaction_amount']['value'] = '15.00';
+                            }
+                            $put('Q1', $pool['Q1']);
+                        }
+                        break;
                     default: // a PayPal refund of an order (read again: a newer version of the same refund, its order corrected)
                         $put('R2', PaypalTx::row($id('R2'), 'T1107', (string) ($pool['R2']['transaction_initiation_date'] ?? $at($day('2026-11-22', 12), 8)), '-20.00',
                             '0.30', null, 'S', $inv(['v1', 'v2', 'e1', 'h1'][mt_rand(0, 3)])));
                 }
                 $read(array_merge($pool, $older));
+                // a close stands while the money CW holds is the money it was made on (PPF82): any other money makes it void, for good
+                if ($qClosed !== null && $qFacts() !== $qClosed) {
+                    $qClosed = null;
+                }
             }
             // the forms put back, and a last read of every row as PayPal has it now
             if ($narrowed) {
                 $this->setting('profit.paypal_form_electrofag', self::WIDE);
             }
             $read($pool);
+            if ($qClosed !== null && $qFacts() !== $qClosed) {
+                $qClosed = null;
+            }
 
             // ---- the truth, worked out from the generated world alone ------------------------------------------------------------------
             $byTxn = [];
@@ -320,6 +379,12 @@ final class PaypalFuzzTest extends StockTestCase
                 $w = $whose($k);
                 $e = ['count_state' => null, 'look_reason' => null, 'alloc_dest' => null, 'alloc_channel' => null, 'alloc_order_ref' => null, 'alloc_day' => null,
                     'alloc_pence' => 0];
+                if ($k === 'Q1' && $amount < 0) {
+                    // money going out under a sale's code: a look (sign), whatever its fee or status; counted nowhere. A person's close standing on
+                    // the money CW holds: not counted (CW-1177, PPF82)
+                    $expected[$k] = ['count_state' => $qClosed !== null ? 'not_counted' : 'look', 'look_reason' => $qClosed !== null ? null : 'sign'] + $e;
+                    continue;
+                }
                 $shop = $w[0] ?? 'vapeandgo';
                 $start = $shop === 'electrofag' ? self::EF_FROM : self::VPG_FROM;
                 $ok = $orderOf($w);

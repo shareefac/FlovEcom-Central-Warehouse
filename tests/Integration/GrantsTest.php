@@ -228,6 +228,12 @@ final class GrantsTest extends IntegrationTestCase
         $columns = array_map('strval', self::$db->column(
             "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'count_sheet_line' ORDER BY ORDINAL_POSITION"));
         self::assertSame(array_values(array_diff($columns, ['document_id', 'line_no', 'sku_id', 'expected_qty', 'added_at'])), $line, 'every other column is a state column');
+        // 0094 (CW-1177, docs/decisions.md PPF82): a person's choice on a PayPal row is added, and later made void (its state and the void columns:
+        // why, by whom, when), never rewritten or deleted; who chose what, on which money, when, stays readable.
+        self::assertSame(['Select', 'Insert'], Grants::desired('paypal_txn_choice'));
+        self::assertContains('paypal_txn_choice', array_keys(Grants::UPDATE_COLUMNS));
+        self::assertSame(['state' => ['Update'], 'void_reason' => ['Update'], 'void_by' => ['Update'], 'void_actor' => ['Update'], 'void_at' => ['Update']],
+            Grants::desiredColumns('paypal_txn_choice'));
     }
 
     public function testApplyConvergesAndTheAppLoginIsLimited(): void
@@ -996,6 +1002,50 @@ CW-" . sprintf('%06d', $b) . ",20
             }
             self::$db->exec("DELETE FROM reason_code WHERE code = 'seal'");
         }
+    }
+
+    /**
+     * 0094 as the app login (CW-1177, PPF82): the page's close and open again run with exactly these rights (the choice added, made void; the row
+     * decided again with its history and the audit row), and nothing of a choice but its state and void columns can be changed; none is deleted.
+     */
+    public function testThePaypalChoiceAsTheAppLogin(): void
+    {
+        Grants::apply(self::$db, TestDb::name(), self::$user);
+        $app = $this->appSession();
+        $ch = self::makeChannel('vapeandgo', 'live');
+        $sig = \CW\Profit\PaypalFees::formsSig(\CW\Profit\PaypalFees::accountShops(self::$db, 'vapeandgo'));
+        $run = self::$db->insert("INSERT INTO paypal_run (account, channel_id, kind, from_day, to_day, state, actor, started_at, finished_at) VALUES ('vapeandgo', ?, 'nightly', "
+            . "'2026-12-03', '2026-12-03', 'ok', 'system:paypal_fees', NOW(6), NOW(6))", [$ch]);
+        $row = self::$db->insert("INSERT INTO paypal_txn (account, channel_id, txn_id, event_code, status, initiated_at, day, currency, amount_pence, fee_pence, invoice_state, "
+            . "custom_state, kind, count_state, look_reason, matched_by, due, version, decided_sig, read_sig, first_run, last_run, read_at, changed_at) VALUES ('vapeandgo', ?, "
+            . "'9GRANTSMADEUP01', 'T0006', 'S', '2026-12-03 22:09:11', '2026-12-03', 'GBP', -35395, 0, 'none', 'none', 'sale', 'look', 'sign', 'none', 0, 2, ?, ?, ?, ?, NOW(6), "
+            . 'NOW(6))', [$ch, $sig, $sig, $run, $run]);
+        $uid = self::$db->insert("INSERT INTO staff_user (username, display_name, email, password_hash) VALUES ('g-pp', 'g pp', 'g-pp@test.example', 'x')");
+        foreach (['finance', 'expenses'] as $role) {
+            self::$db->exec('INSERT INTO staff_role (staff_user_id, role) VALUES (?, ?)', [$uid, $role]);
+        }
+        $fees = new \CW\Profit\PaypalFees($app);
+        $c = $fees->closeLook(Caller::staff($uid), $row, 2, 'not_business', 'made-up note');
+        self::assertSame(['not_counted', 3], [self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$row]),
+            (int) self::$db->value('SELECT version FROM paypal_txn WHERE id = ?', [$row])]);
+        $fees->reopenLook(Caller::staff($uid), $row, 3);
+        self::assertSame(['look', 'void'], [self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$row]),
+            self::$db->value('SELECT state FROM paypal_txn_choice WHERE id = ?', [$c['choice']])]);
+        self::assertSame(2, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action IN ('paypal.look.close', 'paypal.look.reopen')"));
+        foreach ([
+            "UPDATE paypal_txn_choice SET choice = 'business_cost'" => self::COLUMN_DENIED,
+            "UPDATE paypal_txn_choice SET note = 'x'" => self::COLUMN_DENIED,
+            "UPDATE paypal_txn_choice SET money_sig = REPEAT('0', 64)" => self::COLUMN_DENIED,
+            "UPDATE paypal_txn_choice SET look_reason_at = 'sign'" => self::COLUMN_DENIED,
+            'UPDATE paypal_txn_choice SET made_by = NULL' => self::COLUMN_DENIED,
+            'UPDATE paypal_txn_choice SET made_at = NOW(6)' => self::COLUMN_DENIED,
+            'UPDATE paypal_txn_choice SET txn_row = 1' => self::COLUMN_DENIED,
+            "UPDATE paypal_txn_choice SET account = 'x'" => self::COLUMN_DENIED,
+            'DELETE FROM paypal_txn_choice' => self::DENIED,
+        ] as $sql => $code) {
+            self::assertSame($code, self::mysqlError(fn () => $app->exec($sql)), $sql);
+        }
+        self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
     }
 
     public function testRelayMovementsAndQueuesRunWithTheAppGrants(): void

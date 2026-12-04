@@ -1,0 +1,214 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Tests\Integration\UiKernel;
+
+use CW\Caller;
+use CW\Profit\OrderSnapshots;
+use CW\Profit\PaypalApi;
+use CW\Profit\PaypalFees;
+use CW\Profit\PaypalKey;
+use CW\Tests\Support\FakePaypalHttp;
+use CW\Tests\Support\KernelUiTestCase;
+use CW\Tests\Support\PaypalTx;
+use CW\Tests\Support\UiResponse;
+use CW\Ui\Words;
+
+/**
+ * Profit > PayPal to look at (CW-1177; docs/decisions.md PPF82) through the real /ui kernel as cw_app: the PayPal rows CW flags, the newest
+ * first, with PayPal's own name of the type, money in or out, the fee, why CW flags it and PayPal's whole transaction id; a row of money out
+ * with no fee gets a note box and two buttons, Business cost and Not business, for a person with the Expenses job only; every other row says
+ * the CW team looks at it; rows from before the first fee day are one line. Closed rows are listed below with the choice, the note, who and
+ * when, and Open again. Finance sees the page and is refused the two POSTs (403); CSRF on both; the notices are a fixed list.
+ */
+final class PaypalChoiceScreensTest extends KernelUiTestCase
+{
+    private const KEY = ['client_id' => 'AclientIDmadeUp0123456789', 'client_secret' => 'EsecretMadeUp0123456789xyz', 'api_base' => 'https://api-m.paypal.com',
+        'shop' => 'vapeandgo', 'account' => 'vapeandgo', 'merchant_id' => 'TESTACCOUNT'];
+    private const N1 = '7B0000000000000N1';
+    private const PATH = '/ui/profit/paypal';
+
+    /** @var array<string, string> */
+    private array $settingsBefore = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        foreach (['profit.paypal_from_vapeandgo' => '"2026-11-01"', 'profit.paypal_merchant_vapeandgo' => '"TESTACCOUNT"'] as $k => $v) {
+            $this->settingsBefore[$k] ??= (string) self::$db->value('SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ?', [$k]);
+            self::$db->exec('UPDATE app_setting SET value_json = ? WHERE setting_key = ?', [$v, $k]);
+        }
+        $vpg = (int) $this->site('vapeandgo', 'live')->channelId;
+        (new OrderSnapshots(self::$db))->store($vpg, '1001', ['v' => 1, 'version' => 1, 'order_no' => '1312001', 'status' => 'completed', 'placed_at' => '2026-11-01T09:00:00Z',
+            'paid_at' => '2026-11-03T10:00:00Z', 'gateway' => 'paypal', 'currency' => 'GBP', 'parent_ref' => null, 'lines' => [], 'delivery' => null, 'order_refund_inc' => 0,
+            'grand_inc' => 5000, 'parcels' => []], 'api');
+        $http = new FakePaypalHttp([
+            PaypalTx::sale('7B0000000000000A1', '2026-11-03T10:01:00Z', '50.00', '-1.20', '1312001'),
+            PaypalTx::row(self::N1, 'T0006', '2026-11-20T22:09:11Z', '-353.95', null),
+            PaypalTx::row('7B0000000000000U1', 'T0107', '2026-11-19T10:00:00Z', '-1.00', null),
+            PaypalTx::row('7B0000000000000F1', 'T0006', '2026-11-17T10:00:00Z', '-20.00', '-0.50'),
+            PaypalTx::row('7B0000000000000M1', 'T0107', '2026-11-18T10:00:00Z', '5.00', null),
+            PaypalTx::row('7B0000000000000O1', 'T0107', '2026-10-31T10:00:00Z', '-2.00', null),
+        ]);
+        (new PaypalFees(self::$db, static fn (): \DateTimeImmutable => new \DateTimeImmutable('2026-11-25 05:20:00', new \DateTimeZone('UTC'))))
+            ->run(Caller::system('paypal_test'), new PaypalApi(PaypalKey::fromArray(self::KEY, 'vapeandgo'), $http, static function (int $s): void {
+            }), '2026-10-31', '2026-11-24', 'backfill');
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->settingsBefore as $k => $v) {
+            self::$db->exec('UPDATE app_setting SET value_json = ? WHERE setting_key = ?', [$v, $k]);
+        }
+        parent::tearDown();
+    }
+
+    private static function id(string $txn): int
+    {
+        return (int) self::$db->value('SELECT id FROM paypal_txn WHERE txn_id = ?', [$txn]);
+    }
+
+    /** @return list<list<string>> the rows of the table of this class, each cell's text */
+    private static function rows(UiResponse $r, string $class): array
+    {
+        $xp = new \DOMXPath($r->dom());
+        $out = [];
+        foreach ($xp->query("//table[contains(concat(' ', @class, ' '), ' {$class} ')]/tbody/tr") ?: [] as $tr) {
+            $row = [];
+            foreach ($xp->query('th|td', $tr) ?: [] as $c) {
+                $row[] = trim((string) preg_replace('/\s+/u', ' ', (string) $c->textContent));
+            }
+            $out[] = $row;
+        }
+        return $out;
+    }
+
+    /** @return list<string> the row of this PayPal id in the table, joined */
+    private static function line(UiResponse $r, string $class, string $txn): ?string
+    {
+        foreach (self::rows($r, $class) as $row) {
+            if (str_contains(implode(' | ', $row), $txn)) {
+                return implode(' | ', $row);
+            }
+        }
+        return null;
+    }
+
+    public function testTheListsTheButtonsAndWhoMayPressThem(): void
+    {
+        $job = $this->signIn($this->uiUser(['finance', 'expenses']));
+        $page = $job->get(self::PATH);
+        self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+        self::assertContains(Words::MENU['profit_paypal'], array_column(self::sectionTabs($page), 'label'), 'in the Profit menu');
+        $n1 = self::line($page, 'pp-look', self::N1);
+        self::assertNotNull($n1, 'the row with PayPal\'s whole transaction id');
+        foreach (['PayPal Checkout APIs', Words::say('PROFIT', 'pp_money_out', '£353.95'), Words::PROFIT['pp_no_fee'], Words::PAYPAL_LOOK['sign'], '20 Nov 2026, 22:09'] as $want) {
+            self::assertStringContainsString($want, $n1);
+        }
+        self::assertStringContainsString(Words::say('PROFIT', 'pp_type_unknown', 'T0107'), (string) self::line($page, 'pp-look', '7B0000000000000U1'));
+        // the newest first
+        self::assertSame(['7B0000000000000N1', '7B0000000000000U1', '7B0000000000000M1', '7B0000000000000F1'], array_values(array_filter(array_map(
+            static fn (array $row): ?string => preg_match('/7B0{12}[A-Z][0-9]/', implode(' ', $row), $m) === 1 ? $m[0] : null, self::rows($page, 'pp-look')))));
+        // buttons only on a closable row
+        foreach (['7B0000000000000N1' => true, '7B0000000000000U1' => true, '7B0000000000000F1' => false, '7B0000000000000M1' => false] as $txn => $closable) {
+            $action = self::PATH . '/' . self::id($txn) . '/close';
+            self::assertSame($closable, $page->hasForm($action), "{$txn}: buttons or not");
+            if ($closable) {
+                self::assertSame(['business_cost', 'not_business'], $page->buttons($action, 'choice'), "{$txn}: the two buttons");
+                self::assertArrayHasKey('note', $page->form($action));
+            } else {
+                self::assertStringContainsString(Words::PROFIT['pp_team'], (string) self::line($page, 'pp-look', $txn), "{$txn}: the CW team looks at it");
+            }
+        }
+        self::assertStringContainsString(Words::say('PROFIT', 'pp_older', '1'), $page->text(), 'the row of 31 Oct: one line');
+        self::assertNull(self::line($page, 'pp-look', '7B0000000000000O1'), 'not listed');
+        self::assertNull(self::line($page, 'pp-look', '7B0000000000000A1'), 'a row that counts is no look');
+        self::assertStringContainsString(Words::PROFIT['pp_closed_none'], $page->text());
+
+        // Finance looks only: no buttons, both POSTs refused
+        $fin = $this->signIn($this->uiUser('finance'));
+        $look = $fin->get(self::PATH);
+        self::assertSame(200, $look->status, $look->describe());
+        self::assertNotNull(self::line($look, 'pp-look', self::N1));
+        self::assertStringNotContainsString('action="' . self::PATH . '/', $look->body, 'no form for Finance');
+        $token = $this->token($fin);
+        self::assertSame(403, $fin->post(self::PATH . '/' . self::id(self::N1) . '/close', ['csrf' => $token, 'choice' => 'not_business', 'seen' => '2'])->status);
+        self::assertSame(403, $fin->post(self::PATH . '/' . self::id(self::N1) . '/reopen', ['csrf' => $token, 'seen' => '2'])->status);
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
+        // the Expenses job alone (no Profit) is not let into the page
+        $exp = $this->signIn($this->uiUser('expenses'));
+        self::assertSame(403, $exp->get(self::PATH)->status);
+    }
+
+    public function testCloseAndOpenAgainThroughThePage(): void
+    {
+        $user = $this->uiUser(['finance', 'expenses']);
+        $job = $this->signIn($user);
+        $page = $job->get(self::PATH);
+        $n1 = self::id(self::N1);
+        $form = $page->form(self::PATH . "/{$n1}/close");
+        self::assertSame(['csrf', 'seen', 'note'], array_keys($form));
+        // CSRF: a form without its token does nothing
+        $bad = $job->post(self::PATH . "/{$n1}/close", ['csrf' => 'x', 'choice' => 'business_cost'] + $form);
+        self::assertSame(403, $bad->status);
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
+        // a refusal comes back as the page with its words: an unknown choice, a long note, an old version
+        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'count_it'] + $form);
+        self::assertSame(422, $r->status, $r->describe());
+        self::assertStringContainsString(Words::PROFIT['pp_err_choice'], $r->text());
+        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'note' => str_repeat('x', 201)] + $form);
+        self::assertSame(422, $r->status, $r->describe());
+        self::assertStringContainsString(Words::PROFIT['pp_err_note_long'], $r->text());
+        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'seen' => (string) ((int) $form['seen'] - 1)] + $form);
+        self::assertSame(409, $r->status, $r->describe());
+        self::assertStringContainsString(Words::PROFIT['pp_err_changed'], $r->text());
+        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business', 'seen' => 'x'] + $form);
+        self::assertSame(400, $r->status, $r->describe());
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'));
+
+        // Business cost, with a note: 303 back with its notice, which points to Expenses
+        $r = $job->post(self::PATH . "/{$n1}/close", ['choice' => 'business_cost', 'note' => 'made-up office chairs'] + $form);
+        self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
+        self::assertSame(self::PATH . '?notice=closed_business', $r->location());
+        $after = $job->follow($r);
+        self::assertSame(200, $after->status, $after->describe());
+        self::assertStringContainsString(Words::PROFIT['pp_notice_closed_business'], $after->text());
+        self::assertContains('/ui/profit/expenses', $after->hrefs(), 'a link to Expenses');
+        self::assertNull(self::line($after, 'pp-look', self::N1), 'no longer to look at');
+        $closed = (string) self::line($after, 'pp-closed', self::N1);
+        $made = \CW\Ui\Html::when((string) self::$db->value("SELECT made_at FROM paypal_txn_choice WHERE state = 'live'"));
+        foreach ([Words::PROFIT['pp_business'], 'made-up office chairs', 'Finance-expenses', $made, Words::say('PROFIT', 'pp_money_out', '£353.95')] as $want) {
+            self::assertStringContainsString($want, $closed);
+        }
+        self::assertSame(['not_counted', 'business_cost'], [self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$n1]),
+            self::$db->value("SELECT choice FROM paypal_txn_choice WHERE state = 'live'")]);
+        self::assertSame(409, $job->post(self::PATH . "/{$n1}/close", ['choice' => 'business_cost'] + $form)->status, 'the same form again: changed meanwhile');
+        self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn_choice'), 'one effect per form');
+
+        // Open again
+        $reopen = $after->form(self::PATH . "/{$n1}/reopen");
+        self::assertSame(['csrf', 'seen'], array_keys($reopen));
+        $r = $job->post(self::PATH . "/{$n1}/reopen", ['csrf' => 'x'] + $reopen);
+        self::assertSame(403, $r->status, 'CSRF on open again too');
+        $r = $job->post(self::PATH . "/{$n1}/reopen", $reopen);
+        self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
+        self::assertSame(self::PATH . '?notice=reopened', $r->location());
+        $back = $job->follow($r);
+        self::assertStringContainsString(Words::PROFIT['pp_notice_reopened'], $back->text());
+        self::assertNotNull(self::line($back, 'pp-look', self::N1), 'to look at again');
+        self::assertSame('look', self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$n1]));
+        self::assertSame(409, $job->post(self::PATH . "/{$n1}/reopen", $reopen)->status, 'open again twice: refused');
+
+        // Not business: its own notice; an unknown notice is never shown
+        $u1 = self::id('7B0000000000000U1');
+        $r = $job->post(self::PATH . "/{$u1}/close", ['choice' => 'not_business'] + $back->form(self::PATH . "/{$u1}/close"));
+        self::assertSame(self::PATH . '?notice=closed_not_business', $r->location(), $r->describe());
+        self::assertStringContainsString(Words::PROFIT['pp_notice_closed_not_business'], $job->follow($r)->text());
+        $odd = $job->get(self::PATH, ['notice' => 'Your account is locked']);
+        self::assertSame(200, $odd->status);
+        self::assertStringNotContainsString('Your account is locked', $odd->text(), 'the notices are a fixed list');
+        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'paypal.look.reopen'"));
+        self::assertSame(2, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'paypal.look.close'"));
+    }
+}

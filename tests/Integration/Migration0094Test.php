@@ -51,8 +51,9 @@ final class Migration0094Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search('0094_money_channels.sql', $files, true);
         self::assertIsInt($at);
-        self::assertSame(['0093_cancel_reason.sql', '0094_money_channels.sql', '0095_order_allocation_by_reference.sql'], array_slice($files, $at - 1),
-            'on top of the live release\'s 0093, the newest two');
+        // (CW-1177's 0096, the PayPal choice, follows them: the next release; the newest-migration check is Migration0096Test's)
+        self::assertSame(['0093_cancel_reason.sql', '0094_money_channels.sql', '0095_order_allocation_by_reference.sql'], array_slice($files, $at - 1, 3),
+            'on top of the live release\'s 0093, CW-1230\'s two');
         foreach (['0094_money_channels.sql', '0095_order_allocation_by_reference.sql'] as $f) {
             self::assertDoesNotMatchRegularExpression('/\bDELETE\s+FROM\b|\bUPDATE\s+\w+\s+SET\b|\bDROP\s+(TABLE|COLUMN|INDEX)\b/i',
                 (string) file_get_contents(dirname(__DIR__, 2) . '/migrations/' . $f), "{$f}: no row changed or deleted, no table, column or index dropped");
