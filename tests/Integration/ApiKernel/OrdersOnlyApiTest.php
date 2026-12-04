@@ -95,6 +95,9 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
             'item-suggestions' => ['GET', '/v1/item-suggestions?q=abc'],
             'order snapshot' => ['PUT', '/v1/orders/W1/snapshot'],
             'purchasing' => ['GET', '/v1/purchasing'],
+            // CW-1224 (HS2): the item stock read is ITS route now; every other read of stock stays refused (named here on purpose)
+            'stock peek' => ['POST', '/v1/stock/peek'],
+            'order discounts' => ['POST', '/v1/order-discounts'],
         ];
     }
 
@@ -121,9 +124,14 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
         }
         $hb = $this->call('POST', '/v1/heartbeat', $key, ['outbox_depth' => 0]);
         self::assertNotSame(403, $hb->status, 'the heartbeat is one of its routes: ' . $hb->json());
+        // CW-1224 (HS2): its item stock read answers in any mode (off too), without an Idempotency-Key
+        $st = $this->call('POST', '/v1/items/stock', $key, ['codes' => ['CW-999999']], '');
+        self::assertSame(200, $st->status, 'the item stock read is one of its routes: ' . $st->json());
 
         [, $vpg] = $this->apiSite('vpg', 'live');
         self::envelope($this->call('GET', '/v1/reservations/W9.1/units', $vpg), 403, 'not_for_this_channel');
+        // a website has the feed: the item stock read is refused to it like the units read
+        self::envelope($this->call('POST', '/v1/items/stock', $vpg, ['codes' => ['CW-999999']], ''), 403, 'not_for_this_channel');
         // a website's routes are as before
         self::envelope($this->call('GET', '/v1/reservations/W9.1/release', $vpg), 405, 'method_not_allowed');
     }
