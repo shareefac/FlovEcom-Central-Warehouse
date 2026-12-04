@@ -67,7 +67,9 @@ final class View
      * changed yet. Every other page names its intro (`intro:`) and draws none. (Page keys, so here and not in Words, whose texts are all words.)
      */
     public const INTRO_KEPT = ['login', 'login_no_code', 'password', 'enrol', 'new_code', 'bulk_confirm', 'by_item_preview', 'store_new_preview', 'supplier_paper_reversal_pending',
-        'supplier_return_reversal_pending'];
+        'supplier_return_reversal_pending',
+        // CW-1177 round 1 (R15): Profit › PayPal to look at says what its rows are and which a person closes (its buttons are the page's one task)
+        'profit_paypal'];
 
     /** @var array<string, mixed> the layout's variables of the page page() is drawing (its head draws the frame from them) */
     private array $frame = [];

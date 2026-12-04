@@ -509,7 +509,7 @@ final class Words
         'profit_expenses' => 'The invoices you add for each shop, with their PDF, month by month.',
         'profit_regular' => 'Costs with no invoice that go out every week, month or year, shared out per day.',
         'profit_card_fees' => 'Global Payments\' card fees: estimated on every card order, replaced by each month\'s invoice.',
-        'profit_paypal' => 'PayPal payments CW leaves out of the profit until someone looks. Close the ones that are not sales.', // CW-1177 (PPF82)
+        'profit_paypal' => 'PayPal payments CW could not place by itself. Those that went out with no fee can be closed here.', // CW-1177 (PPF82)
         'low_stock' => 'Products a store can sell only a few of, or none.',
         'stock_value' => 'What the stock is worth at its average cost, by product, brand and warehouse.',
         'slow_stock' => 'Products in stock that have not sold for a long time.',
@@ -866,8 +866,8 @@ final class Words
         'profit_card_fees' => ['Global Payments\' card fees, month by month: estimated on every card order, then the real invoice. All amounts without VAT.', ''],
         'profit_card_fee' => ['One Global Payments invoice: how it was shared over the month\'s card orders, and every change made to it.', ''],
         // CW-1177 (0094, docs/decisions.md PPF82)
-        'profit_paypal' => ['PayPal payments CW leaves out of the profit until someone looks at them, the newest first.',
-            'For money that went out with no fee, choose Business cost or Not business. Neither makes it a sale.'],
+        'profit_paypal' => ['PayPal payments CW could not place by itself.',
+            'A payment that went out with no fee can be closed here as a business cost or not business. The CW team looks at the others.'],
         'expense_types' => ['The types an expense is put under, and the groups of the regular costs.', ''],
         'own_items' => ['Items that are a shop\'s own goods: its own stock, bought with its own money, not ours.', ''], // CW-1153 (VB4)
         'low_stock' => ['Products the stores can sell only a few of, or none.',
@@ -11555,13 +11555,14 @@ final class Words
         'pp_none' => 'Nothing to look at',
         'pp_none_text' => 'CW lists a PayPal payment here when it cannot tell what the payment is.',
         'pp_closed_none' => 'No payment has been closed by a person.',
-        'pp_older' => '%s older payments to look at are from before PayPal fees counted. They are not listed.',
+        'pp_older_one' => '1 older payment, from before CW read PayPal fees, is not listed.',
+        'pp_older' => '%s older payments, from before CW read PayPal fees, are not listed.',
         'pp_more' => 'Only the newest %s are listed.',
         'pp_col_when' => 'When',
         'pp_col_type' => 'Type',
         'pp_col_money' => 'Money',
         'pp_col_fee' => 'Fee',
-        'pp_col_why' => 'Why CW flags it',
+        'pp_col_why' => 'Why it is here',
         'pp_col_id' => 'PayPal transaction ID',
         'pp_col_do' => 'What to do',
         'pp_col_closed_as' => 'Closed as',
@@ -11571,12 +11572,13 @@ final class Words
         'pp_money_out' => 'Money out %s',
         'pp_money_in' => 'Money in %s',
         'pp_no_fee' => 'No fee',
-        'pp_type_unknown' => 'A kind CW does not know (%s)',
+        'pp_type_unknown' => 'A type CW does not know (PayPal code %s)',
         'pp_note' => 'Note (you can leave it empty)',
         'pp_business' => 'Business cost',
         'pp_not_business' => 'Not business',
         'pp_both_mean' => 'Both mean: not a sale. CW does not count it.',
         'pp_team' => 'The CW team looks at this one.',
+        'pp_job_can' => 'A person with the Expenses job can close this one.',
         'pp_wait' => 'CW is still working this one out. Look again later.',
         'pp_reopen' => 'Open again',
         'pp_notice_closed_business' => 'Closed as a business cost. Remember to enter it under Expenses.',
@@ -11584,7 +11586,7 @@ final class Words
         'pp_notice_reopened' => 'Opened again. It is back in the list to look at.',
         'pp_expenses_link' => 'Go to Expenses',
         'pp_err_busy' => 'CW is reading PayPal right now. Try again in a minute.',
-        'pp_err_changed' => 'This payment changed since the page was opened. Nothing was saved. Look at it again below.',
+        'pp_err_changed' => 'This payment was changed a moment ago, perhaps by a second press. Check the lists below: if it is under Closed by a person, it is done.',
         'pp_err_not_closable' => 'This payment cannot be closed here. The CW team looks at it.',
         'pp_err_not_closed' => 'This payment is not closed. Nothing was changed.',
         'pp_err_choice' => 'Press Business cost or Not business.',
@@ -11593,6 +11595,8 @@ final class Words
         'pp_err_due' => 'CW is still working this payment out. Nothing was saved. Try again later.',
         'pp_err_not_found' => 'There is no such PayPal payment.',
         'pp_err_other' => 'CW could not do this just now. Nothing was saved. Tell the CW team.',
+        'pp_err_no_shops' => 'PayPal is not set up for a shop yet.',
+        'pp_err_no_view' => 'Your jobs do not show the PayPal payments to look at. Nothing was done.',
         // 0080 (docs/decisions.md PPF17): a shop whose PayPal fees are read
         'real_fees_paypal' => '%s\'s payment fees are PayPal\'s, read from PayPal every night, from %s: each sale\'s fee on its order, a refund\'s fee back, a '
             . 'chargeback\'s money and fees, and what is on no order. Card fees (Global Payments) are on their own line.',
@@ -14611,7 +14615,7 @@ final class Words
         'pp_conflict' => 'PayPal gave two different versions of it',
         'fee_on_ignored' => 'a fee on an entry CW does not count',
         'currency' => 'not in pounds',
-        'sign' => 'money going the wrong way for its kind',
+        'sign' => 'money went the opposite way to what this type of payment should do',
         'form_unread' => 'read before an order-number pattern was changed (it waits for PayPal to be read again)',
         'field_conflict' => 'its invoice and its custom field name two different shops',
         'ref_conflict' => 'it names another order than the payment it belongs to, or that payment names two orders',
@@ -14619,7 +14623,7 @@ final class Words
         'ref_unresolved' => 'the payment it belongs to needs a look first',
         'ref_missing' => 'the payment it belongs to was not read from PayPal',
         'form_lost' => 'its shop\'s order-number pattern no longer fits it',
-        'refund_not_on_paypal' => 'a chargeback on an order with a refund in CW: CW could not verify this refund against PayPal (its fee is counted)',
+        'refund_not_on_paypal' => 'a chargeback on an order with a refund in CW: CW cannot match that refund to PayPal (its fee is counted)',
         'order_ambiguous' => 'a chargeback whose order number two orders have (its fee is counted)',
     ];
 
@@ -14655,7 +14659,8 @@ final class Words
         'paypal_not_read' => '%s: PayPal has not been read for %s hours, so its payment fees are not up to date. Tell the CW team.',
         'paypal_failed' => '%s: the last PayPal read failed (%s). The next night reads it again; tell the CW team if this stays.',
         'paypal_stale' => '%s: PayPal says its data is complete only up to %s, so the payment fees are not up to date. Tell the CW team if this stays.',
-        'paypal_needs_look' => '%s: %s PayPal rows that need a look (%s; the newest %s). The money in doubt is not counted until the CW team looks at them.',
+        'paypal_needs_look' => '%s: %s PayPal rows that need a look (%s; the newest %s). The money in doubt is not counted until the CW team looks at them. '
+            . 'Open Profit › PayPal to look at: payments out with no fee can be closed there.',
         'paypal_not_on_order' => '%s: %s day(s) with more than %s of PayPal money on no order in CW (the newest %s: %s). Tell the CW team if this is not expected.',
         // CW-1174 (0084, docs/decisions.md GPF15): Global Payments' card fees
         'gp_never_run' => '%s: the card fees job has not run since the account was switched on, so its card fees are not up to date. Tell the CW team.',

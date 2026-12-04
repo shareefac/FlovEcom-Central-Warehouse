@@ -2989,11 +2989,17 @@ write-once storage), so the way back does not need CW on the day. It is set up w
   message stops counting it, and CW keeps who chose, when and the note. A business cost is NOT entered as an expense by this: enter it under
   Profit › Expenses yourself (the page says so). No figure of the profit moves either way: such a row counts nothing.
 - "Open again" (under "Closed by a person") puts it back on the list. If PayPal later says something else about that payment (another amount,
-  status, fee or currency), CW makes the choice void by itself and flags the row again; if it turns into money received, it is counted as a sale.
+  status, fee or currency, or PayPal gives two versions of it), CW makes the choice void by itself and flags the row again; if it turns into
+  money received, it is treated as a sale again (only its fee counts).
 - Every other row says "The CW team looks at this one" (a fee on it, money received, PayPal giving two versions, another currency, a chargeback
   waiting for its refunds, a shop's pattern): the lead decides those, as before.
 - "CW is reading PayPal right now": the nightly (05:20) holds the account for a few minutes: try again after it. "CW is still working this
-  payment out": PayPal changed it and CW has not decided it again yet (the next PayPal read does it).
+  payment out": PayPal changed it and CW has not decided it again yet (the next PayPal read does it); this holds for Open again too.
+- Only the payments the page lists can be closed (not the "older" ones from before CW read PayPal fees, nothing of an account whose PayPal
+  fees are switched off). "This payment was changed a moment ago, perhaps by a second press": look at the lists; a second press of the same
+  button is harmless (the first answer is shown again).
+- After a CW code rollback and forward again, a closed payment the release before put back on the list heals by itself at the next PayPal
+  read (or `php bin/paypal_fees.php --account=vapeandgo --decide`); pressing Close on it meanwhile closes it again and asks you to look again.
 - By hand (read only): `php bin/paypal_fees.php --account=vapeandgo --status` says "closed by a person: N"; the nightly check PP7 says a closed
   row that no longer matches its choice (it should never happen: a choice that no longer holds is made void at the row's decision).
 

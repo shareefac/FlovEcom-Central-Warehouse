@@ -323,7 +323,9 @@ final class PaypalChoiceTest extends StockTestCase
         $ok = self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', '  ' . str_repeat('é', 200) . ' ');
         self::assertSame(str_repeat('é', 200), self::$db->value('SELECT note FROM paypal_txn_choice WHERE id = ?', [$ok['choice']]));
         $n1 = self::row(self::N1);
-        self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', null), 'paypal_not_closable', 409,
+        // a second close of a closed row (round 1, R6: a row with a live choice is decided again, which here changes nothing, and the page is
+        // told to look again; never a second choice)
+        self::refused(static fn () => self::fees()->closeLook($who, (int) $n1['id'], (int) $n1['version'], 'not_business', null), 'changed_meanwhile', 409,
             'a second close of a closed row');
         $u1 = self::row('7A0000000000000U1');
         self::refused(static fn () => self::fees()->reopenLook($who, (int) $u1['id'], (int) $u1['version']), 'paypal_not_closed', 409, 'an open again of an open row');

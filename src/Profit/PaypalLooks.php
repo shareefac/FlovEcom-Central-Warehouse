@@ -18,6 +18,14 @@ use CW\Db;
 final class PaypalLooks
 {
     public const PAGE = 200;
+    /**
+     * The rows closed by a person: the live choices, the newest close first, read by (state, made_at, id) (round 1, R9: never the void history),
+     * one more than PAGE (whether there are more).
+     */
+    public const CLOSED_SQL = 'SELECT c.id AS choice_id, c.choice, c.note, c.made_at, c.look_reason_at, u.display_name AS made_by_name, t.id, t.account, t.txn_id, '
+        . 't.event_code, t.status, t.initiated_at, t.day, t.currency, t.amount_pence, t.fee_currency, t.fee_pence, t.version FROM paypal_txn_choice c '
+        . "JOIN paypal_txn t ON t.id = c.txn_row LEFT JOIN staff_user u ON u.id = c.made_by WHERE c.state = 'live' ORDER BY c.made_at DESC, c.id DESC "
+        . 'LIMIT ' . (self::PAGE + 1);
 
     /**
      * @return array{look: list<array<string, mixed>>, more: bool, older: int, closed: list<array<string, mixed>>, closed_more: bool}
@@ -35,17 +43,14 @@ final class PaypalLooks
                 }
                 if ($floor !== null) {
                     array_push($look, ...$db->all('SELECT id, account, txn_id, event_code, status, initiated_at, day, currency, amount_pence, fee_currency, fee_pence, kind, '
-                        . "count_state, look_reason, due, version FROM paypal_txn WHERE account = ? AND count_state = 'look' AND day >= ? ORDER BY initiated_at DESC, id DESC "
+                        . "pp_conflict, count_state, look_reason, due, version FROM paypal_txn WHERE account = ? AND count_state = 'look' AND day >= ? ORDER BY initiated_at DESC, id DESC "
                         . 'LIMIT ' . (self::PAGE + 1), [$account, $floor]));
                 }
                 $older += (int) ($floor === null ? $db->value("SELECT COUNT(*) FROM paypal_txn WHERE account = ? AND count_state = 'look'", [$account])
                     : $db->value("SELECT COUNT(*) FROM paypal_txn WHERE account = ? AND count_state = 'look' AND day < ?", [$account, $floor]));
             }
             usort($look, static fn (array $a, array $b): int => [(string) $b['initiated_at'], (int) $b['id']] <=> [(string) $a['initiated_at'], (int) $a['id']]);
-            $closed = $db->all('SELECT c.id AS choice_id, c.choice, c.note, c.made_at, c.look_reason_at, u.display_name AS made_by_name, t.id, t.account, t.txn_id, '
-                . 't.event_code, t.status, t.initiated_at, t.day, t.currency, t.amount_pence, t.fee_currency, t.fee_pence, t.version FROM paypal_txn_choice c '
-                . 'JOIN paypal_txn t ON t.id = c.txn_row LEFT JOIN staff_user u ON u.id = c.made_by WHERE c.live_row IS NOT NULL ORDER BY c.made_at DESC, c.id DESC '
-                . 'LIMIT ' . (self::PAGE + 1));
+            $closed = $db->all(self::CLOSED_SQL);
             return ['look' => array_slice($look, 0, self::PAGE), 'more' => count($look) > self::PAGE, 'older' => $older, 'closed' => array_slice($closed, 0, self::PAGE),
                 'closed_more' => count($closed) > self::PAGE];
         });

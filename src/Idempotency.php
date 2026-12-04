@@ -73,6 +73,19 @@ final class Idempotency
         }
     }
 
+    /**
+     * The answer stored for this key, replayed (stored for another request: 422 idempotency_key_reused), or null when none is: a look only,
+     * nothing claimed or locked (FormOnce::stored(): a form whose work runs in transactions of its own; CW-1177 round 1).
+     *
+     * @param array<string, mixed> $request
+     */
+    public function stored(Caller $caller, string $idemKey, string $action, string $path, array $request): ?OpResult
+    {
+        self::checkKey($idemKey);
+        $row = $this->lookup($caller, $idemKey);
+        return $row === null ? null : self::replay($row, hash('sha256', $action . "\n" . $path . "\n" . self::canonicalJson($request)));
+    }
+
     /** @param callable(Db): OpResult $effect */
     private function runClaimed(Caller $caller, string $idemKey, string $action, string $path, string $hash,
         ?string $entityType, ?string $entityId, callable $effect): OpResult

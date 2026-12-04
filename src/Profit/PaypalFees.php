@@ -122,6 +122,8 @@ final class PaypalFees
     public const NOTE_MAX = 200;
     /** How long a close or an open again waits for the account's lock (the nightly holds it while it reads PayPal), in seconds. */
     public const CHOICE_LOCK_WAIT_SEC = 5;
+    /** closeLook()'s own signal (round 1, R6): the row already has a live choice (never seen outside it). */
+    private const CHOICE_LIVE = 'paypal_choice_live';
     /** PayPal's statuses: S done, V reversed (it happened; the reversal is a row of its own), P pending, D denied (PPF5). */
     public const STATUS_COUNTS = ['S', 'V'];
     /** What PayPal says of a row, compared on a re-read (a change of one of them is a change of the row, PPF2). */
@@ -818,6 +820,11 @@ final class PaypalFees
             . "AND count_state NOT IN ('look', 'not_counted') AND " . self::CAPTURED, [$account, $sig])));
         array_push($ids, ...array_map('intval', $this->db->column("SELECT id FROM paypal_txn WHERE account = ? AND due = 0 AND look_reason = 'form_unread' AND read_sig = ?",
             [$account, $sig])));
+        // a row with a person's live choice that is not the closed row the choice makes it (CW-1177 round 1, R6: a release before this one, which
+        // never reads the choices, decided it again; switched forward, the row is decided again here, which applies the choice or makes it void).
+        // The live choices only, by their unique key: a few rows, read whatever their age
+        array_push($ids, ...array_map('intval', $this->db->column("SELECT t.id FROM paypal_txn_choice c JOIN paypal_txn t ON t.id = c.txn_row WHERE c.live_row IS NOT NULL "
+            . "AND t.account = ? AND t.due = 0 AND t.count_state <> 'not_counted'", [$account])));
         $this->rematchParts['decided'] = round(microtime(true) - $t0, 3);
         $t0 = microtime(true);
         // a shop's first fee day set, moved or cleared: the rows it now puts on the other side, a chargeback held for a look whose FEE counts
@@ -1554,6 +1561,11 @@ final class PaypalFees
                 // the account's shops and their forms, read once a plan (checklist 13); each row's shop by PayPal's reference to its sale, else
                 // by its captured invoice; then the orders of that shop with its number; each CW shop's first fee day
                 $shops = self::accountShops($db, $account);
+                if ($shops === []) {
+                    // CW-1177 round 1 (R11): an account that serves no shop CW has decides nothing (run() refuses it before reading; decideRows,
+                    // a close and an open again are told so here, in words, never a PHP error)
+                    throw self::noShops($account);
+                }
                 $sig = self::formsSig($shops);
                 $from = [];
                 foreach ($shops as $sh) {
@@ -2048,18 +2060,7 @@ final class PaypalFees
             'alloc_day' => null, 'alloc_pence' => 0];
         $kind = (string) $r['kind'];
         $status = (string) $r['status'];
-        $look = match (true) {
-            $kind === 'unknown' => 'unknown_code',
-            // an unknown status is said whatever the kind, before an ignored row is let go (final review e2)
-            !in_array($status, ['S', 'V', 'P', 'D'], true) => 'status',
-            // two PayPal versions at the same time (two reads, or one answer: PPF60): before an ignored row is let go (its kept fee may be the
-            // one in doubt: round 3)
-            (int) ($r['pp_conflict'] ?? 0) !== 0 => 'pp_conflict',
-            $kind === 'ignore' => (int) $r['fee_pence'] !== 0 ? 'fee_on_ignored' : null,
-            $r['currency'] !== 'GBP' || ($r['fee_currency'] !== null && $r['fee_currency'] !== 'GBP') => 'currency',
-            !PaypalCodes::signOk($kind, (int) $r['amount_pence']) => 'sign',
-            default => null,
-        };
+        $look = self::factsLook($r);
         $named = ['form_shop' => $form['code'], 'order_no' => $form['no'], 'matched_by' => $form['by']] + $none;
         if ($look !== null) {
             return ['count_state' => 'look', 'look_reason' => $look] + $named;
@@ -2168,6 +2169,31 @@ final class PaypalFees
             }
         }
         return $out;
+    }
+
+    /**
+     * Whether, and why, a row needs a look by its own facts alone (place()'s first checks, in their order; CW-1177 round 1: PP7 asks the same of
+     * a closed row): an unknown code, an unknown status, two PayPal versions at the same time (checked BEFORE an ignored row is let go: a reread of
+     * one with a fee in conflict is a look, round 3), a fee on an ignored row, another currency, the wrong sign; null: none of them.
+     *
+     * @param array<string, mixed> $r a paypal_txn row (kind, status, pp_conflict, currency, fee_currency, fee_pence, amount_pence)
+     */
+    public static function factsLook(array $r): ?string
+    {
+        $kind = (string) $r['kind'];
+        $status = (string) $r['status'];
+        return match (true) {
+            $kind === 'unknown' => 'unknown_code',
+            // an unknown status is said whatever the kind, before an ignored row is let go (final review e2)
+            !in_array($status, ['S', 'V', 'P', 'D'], true) => 'status',
+            // two PayPal versions at the same time (two reads, or one answer: PPF60): before an ignored row is let go (its kept fee may be the
+            // one in doubt: round 3)
+            (int) ($r['pp_conflict'] ?? 0) !== 0 => 'pp_conflict',
+            $kind === 'ignore' => (int) $r['fee_pence'] !== 0 ? 'fee_on_ignored' : null,
+            $r['currency'] !== 'GBP' || ($r['fee_currency'] !== null && $r['fee_currency'] !== 'GBP') => 'currency',
+            !PaypalCodes::signOk($kind, (int) $r['amount_pence']) => 'sign',
+            default => null,
+        };
     }
 
     /**
@@ -2337,17 +2363,19 @@ final class PaypalFees
     // ---- a person's choice on a row that needs a look (CW-1177; docs/decisions.md PPF82, amending PPF12) -----------------------------------
 
     /**
-     * Whether a person may close this row (DESIGN D1: ONE rule, used by the page, closeLook(), chosen() and the invariant PP7): it needs a look
-     * for an unknown code or the wrong sign (CLOSABLE), its money went OUT and PayPal took no fee. Such a row counts nothing today; never a HELD
-     * reason (a chargeback whose fee counts), never a row with a fee, never money received, never PayPal's own doubt (pp_conflict, status,
-     * currency, fee_on_ignored) or a shop's (form_*, ref_*).
+     * Whether a person may close this row (DESIGN D1: ONE rule for the row's facts, used by the page, closeLook(), chosen() and the invariant PP7):
+     * it needs a look for an unknown code or the wrong sign (CLOSABLE), its money went OUT, PayPal took no fee and PayPal is in no doubt about it
+     * (pp_conflict 0: round 1, R2 - an unknown code's look comes before pp_conflict, so the reason alone does not say it). Such a row counts
+     * nothing today; never a HELD reason (a chargeback whose fee counts), never a row with a fee, never money received, never PayPal's own doubt
+     * (pp_conflict, status, currency, fee_on_ignored) or a shop's (form_*, ref_*). Whether the page lists the row (its account's first fee day)
+     * is closeLook()'s own check, not this rule's (a close made stays valid when that day moves later).
      *
      * @param array<string, mixed> $row a paypal_txn row (or what place() would make of it, with its money facts)
      */
     public static function closable(array $row): bool
     {
         return ($row['count_state'] ?? null) === 'look' && in_array($row['look_reason'] ?? null, self::CLOSABLE, true) && (int) ($row['amount_pence'] ?? 0) < 0
-            && (int) ($row['fee_pence'] ?? 0) === 0;
+            && (int) ($row['fee_pence'] ?? 0) === 0 && (int) ($row['pp_conflict'] ?? 0) === 0;
     }
 
     /**
@@ -2366,18 +2394,19 @@ final class PaypalFees
     }
 
     /**
-     * A choice's note as kept (DESIGN D4): spaces around it taken off, at most NOTE_MAX characters, no control characters (refused, never
-     * stripped: a tab or a new line is refused whole), text only; empty is none (null).
+     * A choice's note as kept (DESIGN D4; round 1, R13): every kind of space around it taken off (\p{Z}: no-break spaces too), at most NOTE_MAX
+     * characters, no control character and no format or direction character (\p{Cc}, \p{Cf}: refused whole, never stripped: a tab, a new line,
+     * a right-to-left override, a zero-width space), text only; empty is none (null).
      */
     public static function choiceNote(?string $note): ?string
     {
         if ($note === null) {
             return null;
         }
-        if (!mb_check_encoding($note, 'UTF-8') || preg_match('/\p{Cc}/u', $note) === 1) {
+        if (!mb_check_encoding($note, 'UTF-8') || preg_match('/[\p{Cc}\p{Cf}]/u', $note) === 1) {
             throw new CwException('paypal_bad_note', 'the note has a character that cannot be kept (a tab, a new line or similar)', 422, ['field' => 'note', 'why' => 'control']);
         }
-        $note = trim($note);
+        $note = (string) preg_replace('/^\p{Z}+|\p{Z}+$/u', '', $note);
         if (mb_strlen($note) > self::NOTE_MAX) {
             throw new CwException('paypal_bad_note', 'the note is longer than ' . self::NOTE_MAX . ' characters', 422, ['field' => 'note', 'why' => 'long']);
         }
@@ -2390,8 +2419,11 @@ final class PaypalFees
      * row is decided again through decide(), which makes it not_counted (chosen()); its history row and its followers come from decide()'s own
      * write. Under the account's lock (the nightly's; CHOICE_LOCK_WAIT_SEC, then busy 409), in ONE transaction: the person's jobs read again
      * (the Expenses job: ExpenseAccess::mayEdit; never a system caller, never admin), the row FOR UPDATE at the version the page showed
-     * (changed_meanwhile 409), still closable() (paypal_not_closable 409) and decided since PayPal last changed it (paypal_row_due 409), the
-     * choice, the audit row (paypal.look.close), the decision. A refusal writes nothing.
+     * (changed_meanwhile 409), decided since PayPal last changed it (paypal_row_due 409: a click never decides new facts, round 1 R1), with no
+     * live choice yet (round 1, R6: one a release before left on a look is applied or made void by deciding the row again now, committed, and
+     * the answer is changed_meanwhile: never a second choice), its account serving a CW shop (paypal_no_shops 409, R11), a row the page lists
+     * (its account's first fee day set and reached, the row not older: R10) and closable() (paypal_not_closable 409), the choice, the audit row
+     * (paypal.look.close), the decision. A refusal writes nothing.
      *
      * @return array{choice: int, version: int} the choice's id, the row's version after it
      */
@@ -2408,11 +2440,16 @@ final class PaypalFees
             $first = function (Db $db) use ($staff, $rowId, $seenVersion, $choice, $note, &$made): void {
                 self::mayChoose($db, $staff);
                 $row = self::choiceRow($db, $rowId, $seenVersion);
-                if (!self::closable($row)) {
-                    throw new CwException('paypal_not_closable', 'this PayPal row is not one a person closes: the CW team looks at it', 409);
+                // a person's click never decides NEW PayPal facts (round 1, R1): the job decides a row PayPal changed first
+                self::notDue($row);
+                // a row a release before this one left as a look with its choice live (round 1, R6): decided again below, never a second choice
+                if ($db->value('SELECT id FROM paypal_txn_choice WHERE live_row = ? FOR UPDATE', [$rowId]) !== null) {
+                    throw new CwException(self::CHOICE_LIVE, 'this PayPal row already has a live choice', 409);
                 }
-                if ((int) $row['due'] !== 0) {
-                    throw new CwException('paypal_row_due', 'CW has not decided this PayPal row since PayPal changed it: try again after its next decision', 409);
+                // only a row the page lists (round 1, R10): its account serves a CW shop (R11) whose PayPal fees count, from its first fee day on
+                $floor = self::lookFloor($db, self::choiceShops($db, (string) $row['account']), ReportRefresh::ukDay(Clock::db(($this->clock)())));
+                if (!self::closable($row) || $floor === null || (string) $row['day'] < $floor) {
+                    throw new CwException('paypal_not_closable', 'this PayPal row is not one a person closes: the CW team looks at it', 409);
                 }
                 $made = $db->insert("INSERT INTO paypal_txn_choice (txn_row, account, choice, note, look_reason_at, money_sig, state, made_by, made_actor, made_at) VALUES "
                     . "(?, ?, ?, ?, ?, ?, 'live', ?, ?, ?)", [$rowId, (string) $row['account'], $choice, $note, (string) $row['look_reason'], self::moneySig($row),
@@ -2427,15 +2464,27 @@ final class PaypalFees
                 }
                 $version = (int) $after['version'];
             };
-            $this->decide($staff, [$rowId], null, $first, $last);
+            try {
+                $this->decide($staff, [$rowId], null, $first, $last);
+            } catch (CwException $e) {
+                if ($e->errorCode !== self::CHOICE_LIVE) {
+                    throw $e;
+                }
+                // round 1, R6: the row is decided again now (it was decided before: not due), which applies its live choice or makes it void, and
+                // the page is told to look again (both lists then say the truth)
+                $this->decide($staff, [$rowId], null);
+                throw new CwException('changed_meanwhile', 'this PayPal row changed since the page was shown: look at it again', 409);
+            }
         });
         return ['choice' => $made, 'version' => $version];
     }
 
     /**
      * A person opens a closed row again (DESIGN D4: "Open again"): its live choice made void ('reopened', by whom, when) and the row decided again
-     * through decide() (a look again with its reason, as PayPal has it now). The same lock, transaction and checks as closeLook(): the row has a
-     * live choice (paypal_not_closed 409), at the version the page showed; the audit row paypal.look.reopen.
+     * through decide() (a look again with its reason). The same lock, transaction and checks as closeLook(): at the version the page showed, never
+     * a due row (paypal_row_due 409: round 1, R1 - the builder's decision 7 reversed; a payment PayPal changed is decided by the job, which makes
+     * the choice void itself), its account serving a CW shop (R11), the row has a live choice (paypal_not_closed 409); the audit row
+     * paypal.look.reopen.
      *
      * @return array{version: int} the row's version after it
      */
@@ -2447,6 +2496,9 @@ final class PaypalFees
             $first = function (Db $db) use ($staff, $rowId, $seenVersion): void {
                 self::mayChoose($db, $staff);
                 $row = self::choiceRow($db, $rowId, $seenVersion);
+                // never on NEW PayPal facts (round 1, R1: the builder's decision 7 reversed): the job decides a row PayPal changed first
+                self::notDue($row);
+                self::choiceShops($db, (string) $row['account']);
                 $c = $db->one('SELECT id, choice FROM paypal_txn_choice WHERE live_row = ? FOR UPDATE', [$rowId]);
                 if ($c === null) {
                     throw new CwException('paypal_not_closed', 'this PayPal row is not closed by a person', 409);
@@ -2498,6 +2550,34 @@ final class PaypalFees
             throw new CwException('changed_meanwhile', 'this PayPal row changed since the page was shown: look at it again', 409, ['version' => (int) $row['version']]);
         }
         return $row;
+    }
+
+    /** A row PayPal changed since CW last decided it (due) is decided by the job first, never by a person's click (round 1, R1). */
+    private static function notDue(array $row): void
+    {
+        if ((int) $row['due'] !== 0) {
+            throw new CwException('paypal_row_due', 'CW has not decided this PayPal row since PayPal changed it: try again after its next decision', 409);
+        }
+    }
+
+    /**
+     * The shops of the row's account (round 1, R11): one that serves no shop CW has is refused in words (paypal_no_shops), as a list set wrong is
+     * (accountShops()'s own refusals).
+     *
+     * @return list<array{id: ?int, code: string, name: string, form: string}>
+     */
+    private static function choiceShops(Db $db, string $account): array
+    {
+        $shops = self::accountShops($db, $account);
+        if ($shops === []) {
+            throw self::noShops($account);
+        }
+        return $shops;
+    }
+
+    private static function noShops(string $account): CwException
+    {
+        return new CwException('paypal_no_shops', "the PayPal account {$account} serves no shop CW has (Settings › Profit: profit.paypal_shops_{$account}): nothing decided", 409);
     }
 
     /**

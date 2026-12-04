@@ -1025,7 +1025,14 @@ CW-" . sprintf('%06d', $b) . ",20
             self::$db->exec('INSERT INTO staff_role (staff_user_id, role) VALUES (?, ?)', [$uid, $role]);
         }
         $fees = new \CW\Profit\PaypalFees($app);
-        $c = $fees->closeLook(Caller::staff($uid), $row, 2, 'not_business', 'made-up note');
+        // the page lists only the rows of an account whose PayPal fees count, from their first day (round 1, R10): switched on for this test
+        $from = (string) self::$db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'profit.paypal_from_vapeandgo'");
+        self::$db->exec("UPDATE app_setting SET value_json = '\"2026-11-01\"' WHERE setting_key = 'profit.paypal_from_vapeandgo'");
+        try {
+            $c = $fees->closeLook(Caller::staff($uid), $row, 2, 'not_business', 'made-up note');
+        } finally {
+            self::$db->exec("UPDATE app_setting SET value_json = ? WHERE setting_key = 'profit.paypal_from_vapeandgo'", [$from]);
+        }
         self::assertSame(['not_counted', 3], [self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$row]),
             (int) self::$db->value('SELECT version FROM paypal_txn WHERE id = ?', [$row])]);
         $fees->reopenLook(Caller::staff($uid), $row, 3);

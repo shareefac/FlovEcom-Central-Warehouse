@@ -434,7 +434,8 @@ final class PaypalFeesR6Test extends StockTestCase
     public function testTheHeldRefundsWordsSayCwCouldNotVerifyIt(): void
     {
         $words = Words::of('PAYPAL_LOOK', 'refund_not_on_paypal');
-        self::assertStringContainsString('CW could not verify this refund against PayPal', $words);
+        // CW-1177 round 1 (R15, the lead's words): "cannot match that refund to PayPal" (was "could not verify this refund against PayPal")
+        self::assertStringContainsString('CW cannot match that refund to PayPal', $words);
         self::assertStringContainsString('its fee is counted', $words);
         self::assertStringNotContainsString('outside PayPal', $words);
     }

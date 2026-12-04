@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace CW\Ui\Controller;
 
 use CW\CwException;
+use CW\Db;
 use CW\Expenses\ExpenseAccess;
 use CW\Expenses\ExpenseMoney;
 use CW\Profit\PaypalCodes;
 use CW\Profit\PaypalFees;
 use CW\Profit\PaypalLooks;
 use CW\Profit\ProfitViews;
+use CW\OpResult;
 use CW\Ui\Context;
+use CW\Ui\FormOnce;
 use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
 use CW\Ui\Words;
@@ -21,8 +24,11 @@ use CW\Ui\Words;
  * when, PayPal's own name of its type, money in or out, the fee, why CW flags it and PayPal's whole transaction id (the owner searches PayPal
  * with it). A row of money going out with no fee (PaypalFees::closable) gets a note box and two buttons, Business cost and Not business, for
  * a person with the Expenses job (expenses.edit, checked again by PaypalFees inside its transaction); every other row says the CW team looks
- * at it. The rows closed by a person are listed below with Open again. Finance and the business owner look (profit.view). The two POSTs answer
- * 303 back to the page with a notice of a fixed list; a refusal shows the page again with its words.
+ * at it. The rows closed by a person are listed below with Open again. Finance and the business owner look (profit.view). The two POSTs need
+ * BOTH permissions (round 1, R4): expenses.edit at the router, profit.view here before anything else (a person who cannot see the page never
+ * acts on it, nor gets its lists in an answer). One effect per form (round 1, R12): a hidden form_key; the same form sent again replays the
+ * first answer (FormOnce::stored, then the work in its own transactions, then FormOnce::run stores the 303). They answer 303 back to the page
+ * with a notice of a fixed list; a refusal shows the page again with its words.
  */
 final class PaypalLooksController
 {
@@ -37,28 +43,66 @@ final class PaypalLooksController
         return $this->page($ctx, 200, null, in_array($n, self::NOTICES, true) ? $n : null);
     }
 
-    /** POST {id}/close: choice (business_cost | not_business), note, seen (the row's version the page showed). */
+    /** POST {id}/close: choice (business_cost | not_business), note, seen (the row's version the page showed), form_key. */
     public function close(Context $ctx): HtmlResponse
     {
+        if (!$ctx->me()->can(self::PERM_VIEW)) {
+            return self::noView($ctx);
+        }
+        $id = $ctx->id();
         $choice = self::text($ctx, 'choice');
         try {
-            $note = $ctx->req->field('note');
-            (new PaypalFees($ctx->db))->closeLook($ctx->caller(), $ctx->id(), self::seen($ctx), $choice, is_string($note) ? $note : null);
+            $note = self::note($ctx);
+            $seen = self::seen($ctx);
+            $request = ['row' => $id, 'choice' => $choice, 'note' => $note, 'seen' => $seen];
+            $done = FormOnce::stored($ctx, 'ui.paypal.close', $request);
+            if ($done === null) {
+                (new PaypalFees($ctx->db))->closeLook($ctx->caller(), $id, $seen, $choice, $note);
+                $to = Html::url(self::PATH, ['notice' => $choice === 'business_cost' ? 'closed_business' : 'closed_not_business']);
+                $done = FormOnce::run($ctx, 'ui.paypal.close', $request, static fn (Db $db): OpResult => OpResult::of(303, ['redirect' => $to]));
+            }
         } catch (CwException $e) {
             return ExpensesController::deniedWrite($e) ? ExpensesController::denied($ctx, $e) : $this->page($ctx, $e->httpStatus, $e, null);
         }
-        return HtmlResponse::redirect(Html::url(self::PATH, ['notice' => $choice === 'business_cost' ? 'closed_business' : 'closed_not_business']));
+        return FormOnce::redirect($done);
     }
 
-    /** POST {id}/reopen: seen (the row's version the page showed). */
+    /** POST {id}/reopen: seen (the row's version the page showed), form_key. */
     public function reopen(Context $ctx): HtmlResponse
     {
+        if (!$ctx->me()->can(self::PERM_VIEW)) {
+            return self::noView($ctx);
+        }
+        $id = $ctx->id();
         try {
-            (new PaypalFees($ctx->db))->reopenLook($ctx->caller(), $ctx->id(), self::seen($ctx));
+            $seen = self::seen($ctx);
+            $request = ['row' => $id, 'seen' => $seen];
+            $done = FormOnce::stored($ctx, 'ui.paypal.reopen', $request);
+            if ($done === null) {
+                (new PaypalFees($ctx->db))->reopenLook($ctx->caller(), $id, $seen);
+                $to = Html::url(self::PATH, ['notice' => 'reopened']);
+                $done = FormOnce::run($ctx, 'ui.paypal.reopen', $request, static fn (Db $db): OpResult => OpResult::of(303, ['redirect' => $to]));
+            }
         } catch (CwException $e) {
             return ExpensesController::deniedWrite($e) ? ExpensesController::denied($ctx, $e) : $this->page($ctx, $e->httpStatus, $e, null);
         }
-        return HtmlResponse::redirect(Html::url(self::PATH, ['notice' => 'reopened']));
+        return FormOnce::redirect($done);
+    }
+
+    /** The plain refusal of a POST by a person whose jobs do not show the page (round 1, R4): never its lists, nothing done. */
+    private static function noView(Context $ctx): HtmlResponse
+    {
+        return $ctx->error(403, 'role_not_allowed', Words::PROFIT['pp_err_no_view']);
+    }
+
+    /** The note as sent: none, or text; anything else (a list from a hand-made form) is refused, never dropped (round 1, R13). */
+    private static function note(Context $ctx): ?string
+    {
+        $raw = $ctx->req->post['note'] ?? null;
+        if ($raw !== null && !is_string($raw)) {
+            throw new CwException('paypal_bad_note', 'the note is not text', 422, ['field' => 'note', 'why' => 'not_text']);
+        }
+        return $raw;
     }
 
     private function page(Context $ctx, int $status, ?CwException $error, ?string $notice): HtmlResponse
@@ -103,7 +147,9 @@ final class PaypalLooksController
             'paypal_bad_note' => Words::PROFIT[($e->detail['why'] ?? '') === 'long' ? 'pp_err_note_long' : 'pp_err_note_bad'],
             'paypal_row_due' => Words::PROFIT['pp_err_due'],
             'not_found' => Words::PROFIT['pp_err_not_found'],
+            'paypal_no_shops' => Words::PROFIT['pp_err_no_shops'],
             'bad_form' => Words::ERROR['bad_form'],
+            'bad_form_key', 'idempotency_key_reused' => Words::error($e->errorCode),
             default => Words::PROFIT['pp_err_other'],
         };
     }

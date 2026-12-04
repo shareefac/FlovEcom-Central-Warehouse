@@ -41,10 +41,7 @@ final class FormOnce
      */
     public static function run(Context $ctx, string $action, array $request, \Closure $effect): OpResult
     {
-        $key = $ctx->req->field(self::FIELD);
-        if ($key === null || preg_match('/^[0-9a-f]{32}$/D', $key) !== 1) {
-            throw new CwException('bad_form_key', Words::error('bad_form_key'), 400);
-        }
+        $key = self::key($ctx);
         $me = $ctx->me();
         $r = (new Idempotency($ctx->db))->run(Caller::staff($me->id, $ctx->req->ip), "ui:{$me->id}:{$key}", $action, $ctx->req->path, $request, null, null,
             static fn (Db $db): OpResult => $effect($db));
@@ -52,6 +49,34 @@ final class FormOnce
             throw new CwException('idempotency_key_reused', Words::error('idempotency_key_reused'), 422);
         }
         return $r;
+    }
+
+    /**
+     * The answer stored for this form (the same form sent again: replayed), or null (CW-1177 round 1). For work that cannot run inside
+     * Idempotency's transaction (it takes a named lock and makes a guarded write of its own: PaypalFees::closeLook / reopenLook): the controller
+     * asks this first, does the work in its own transactions, then run()s an effect that only returns the answer, which stores it. Two presses
+     * at the very same moment both pass this look: the work's own check (the row's version) refuses the second. The same refusals as run().
+     *
+     * @param array<string, mixed> $request what the form sent (without csrf and form_key)
+     */
+    public static function stored(Context $ctx, string $action, array $request): ?OpResult
+    {
+        $key = self::key($ctx);
+        $me = $ctx->me();
+        $r = (new Idempotency($ctx->db))->stored(Caller::staff($me->id, $ctx->req->ip), "ui:{$me->id}:{$key}", $action, $ctx->req->path, $request);
+        if (($r?->body['error'] ?? null) === 'idempotency_key_reused') {
+            throw new CwException('idempotency_key_reused', Words::error('idempotency_key_reused'), 422);
+        }
+        return $r;
+    }
+
+    private static function key(Context $ctx): string
+    {
+        $key = $ctx->req->field(self::FIELD);
+        if ($key === null || preg_match('/^[0-9a-f]{32}$/D', $key) !== 1) {
+            throw new CwException('bad_form_key', Words::error('bad_form_key'), 400);
+        }
+        return $key;
     }
 
     /** The 303 of a FormOnce result (its `redirect`). */

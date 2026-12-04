@@ -24155,3 +24155,36 @@ are ignored by kind, no choice offered; said to the owner as information only).
 release before decides as a look again at its next decision of it (a forms change, a re-read of its day, a parent read): the message counts it
 again; no money moves either way. Switching forward again: every live choice stands again at the row's next decision unless PayPal changed the
 payment meanwhile (then void, changed).
+
+### Round 1 (the outside review, review_r1/codex_r1_findings.txt 1-9, and the tester's TESTER_CHECK F1-F12; the lead's LEAD_DECISIONS_R1.md R1-R15, 4 Dec 2026): PPF82 as amended
+(R1) A person's click never decides NEW PayPal facts: Open again refuses a due row exactly as Close does (paypal_row_due 409, "CW is still
+working this payment out"); the builder's decision 7 is reversed. The job decides a payment PayPal changed, which makes the choice void
+itself ('changed', or 'not_needed' when it is money received now).
+(R2) closable() also needs pp_conflict 0: an unknown code's look comes before pp_conflict in place(), so a conflicting second read of an
+unknown-code payment kept its reason and money; it is void ('changed') now and the look stands. The page reads pp_conflict too.
+(R3) No change: a transaction PayPal re-codes (another event code for the same transaction id) arrives as a NEW row, as before this build
+(the importer's identity is account, transaction id and event code), and is flagged on its own; the old row and its choice keep their state.
+(R4) Both POSTs need BOTH permissions: expenses.edit at the router and profit.view checked in the controller before anything else (no
+profit.view: the plain 403 page, never the lists, nothing written).
+(R6) Self-healing after a code rollback and forward again: rematch() marks due every row with a live choice that is not not_counted (the
+live choices by their unique key: a few rows), so the next decision applies or voids it; a press of Close on such a row never hits the
+unique key: the row is decided again now (it is not due: R1 still holds) and the answer is changed_meanwhile, so the page shows the truth.
+(R7) 0094's CHECK is NULL-safe: live = every void column empty; void = why, who acted and when; void_by (a person) exactly when
+void_reason is 'reopened' (CW's own voids carry the actor only). (R9) 0094 indexes the live choices for the page's list (state, made_at, id)
+and PP7 reads them by the unique live_row key: neither reads the void history (EXPLAIN at 2,000 live and 20,000 void choices:
+PaypalChoiceSizeTest). (R8) PP7 on a decided row also asks the shared rule of the row's facts: they give the choice's own reason
+(PaypalFees::factsLook, place()'s first checks, now one function) and closable() (money out, no fee, no doubt); the reason is one of the two.
+(R10) closeLook refuses (paypal_not_closable, nothing written) a row the page does not list: an account whose PayPal fees are switched off,
+or a day before the alert's first day ("older"). Only closeLook asks it: a close made stays valid when that day moves later.
+(R11) An account that names no shop CW holds: close, open again and the job's decisions (decide(), so decideRows too) answer
+paypal_no_shops ("PayPal is not set up for a shop yet."), never a PHP error.
+(R12) One effect per form: both forms carry a hidden form_key; the same form sent again replays the first answer (its 303). The work itself
+takes the account's named lock and makes a guarded write, which cannot run inside Idempotency's transaction, so the controller asks
+FormOnce::stored() first, does the work in its own transactions, then FormOnce::run() stores the answer; two presses at the very same moment
+both pass the look and the row's version refuses the second ("This payment was changed a moment ago, perhaps by a second press. Check the
+lists below: if it is under Closed by a person, it is done.").
+(R13) The note: a list or any non-text field is refused (422), never dropped; every kind of space around it is taken off (\p{Z}); a format or
+direction character (\p{Cf}) is refused like a control character. (R14, R15) The words: a closable row without the buttons says "A person
+with the Expenses job can close this one."; the page draws its intro (View::INTRO_KEPT); the older line has a singular; the column is "Why it
+is here"; the reasons sign and refund_not_on_paypal and an unknown type are said plainly; the daily message ends "Open Profit › PayPal to look
+at: payments out with no fee can be closed there.".

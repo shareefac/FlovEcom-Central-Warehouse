@@ -47,9 +47,12 @@ $P = \CW\Ui\Words::PROFIT;
         <span class="muted"><?= $word('PROFIT', 'pp_team') ?></span>
 <?php elseif ($r['due']): ?>
         <span class="muted"><?= $word('PROFIT', 'pp_wait') ?></span>
-<?php elseif ($canEdit): ?>
+<?php elseif (!$canEdit): ?>
+        <span class="muted"><?= $word('PROFIT', 'pp_job_can') ?></span>
+<?php else: ?>
         <form class="record pp-close" method="post" action="<?= $e('/ui/profit/paypal/' . $r['id'] . '/close') ?>">
           <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+          <input type="hidden" name="<?= $e(\CW\Ui\FormOnce::FIELD) ?>" value="<?= $e(\CW\Ui\FormOnce::newKey()) ?>">
           <input type="hidden" name="seen" value="<?= $e((string) $r['version']) ?>">
           <div class="field"><label for="pp-note-<?= $e((string) $r['id']) ?>"><?= $word('PROFIT', 'pp_note') ?></label><input id="pp-note-<?= $e((string) $r['id']) ?>" type="text" name="note" maxlength="200"></div>
           <p class="actions"><button type="submit" class="btn" name="choice" value="business_cost"><?= $word('PROFIT', 'pp_business') ?></button> <button type="submit" class="btn" name="choice" value="not_business"><?= $word('PROFIT', 'pp_not_business') ?></button></p>
@@ -63,7 +66,9 @@ $P = \CW\Ui\Words::PROFIT;
 </table>
 </div>
 <?php endif; ?>
-<?php if ($older > 0): ?>
+<?php if ($older === 1): ?>
+<p class="muted"><?= $word('PROFIT', 'pp_older_one') ?></p>
+<?php elseif ($older > 1): ?>
 <p class="muted"><?= $say('PROFIT', 'pp_older', (string) $older) ?></p>
 <?php endif; ?>
 
@@ -110,6 +115,7 @@ $P = \CW\Ui\Words::PROFIT;
       <td>
         <form class="record pp-reopen" method="post" action="<?= $e('/ui/profit/paypal/' . $r['id'] . '/reopen') ?>">
           <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+          <input type="hidden" name="<?= $e(\CW\Ui\FormOnce::FIELD) ?>" value="<?= $e(\CW\Ui\FormOnce::newKey()) ?>">
           <input type="hidden" name="seen" value="<?= $e((string) $r['version']) ?>">
           <button type="submit" class="btn"><?= $word('PROFIT', 'pp_reopen') ?></button>
         </form>

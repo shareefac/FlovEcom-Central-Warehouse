@@ -12,7 +12,10 @@
 --    look_reason_at and money_sig are the row's reason and money facts at the close (sha256 of event code, status, currency, amount, fee
 --    currency, fee, reference id and type: PaypalFees::moneySig; never PayPal's update time, never the forms' captures). live_row is generated:
 --    the row's id while live, NULL once void, UNIQUE: at most ONE live choice per PayPal row. Nothing personal: the note is the person's own
---    words about the payment (at most 200 characters, no control characters); no payer, no name, no address, no e-mail.
+--    words about the payment (at most 200 characters, no control or format characters); no payer, no name, no address, no e-mail.
+--    Its rule (NULL-safe: every part is true or false, never unknown): live = every void column empty; void = why, who acted (a person, or
+--    the job) and when; void_by (a person) exactly when a person opened it again ('reopened'). The page's "Closed by a person" list reads the
+--    live ones by (state, made_at, id) and the nightly check PP7 by live_row: neither reads the void history.
 --
 -- HOW IT IS APPLIED (with the code, in one `install_cron.sh --migrate` run, writers stopped, as every migration): ONE statement,
 --   CREATE TABLE IF NOT EXISTS paypal_txn_choice: a new, empty table; no existing table, column, key, rule or row is touched, nothing is deleted,
@@ -43,6 +46,7 @@ CREATE TABLE IF NOT EXISTS paypal_txn_choice (
   PRIMARY KEY (id),
   UNIQUE KEY uq_paypal_txn_choice_live (live_row),
   KEY ix_paypal_txn_choice_row (txn_row),
+  KEY ix_paypal_txn_choice_state (state, made_at, id) COMMENT 'Profit > PayPal to look at, Closed by a person: the live ones, newest first (never the void history)',
   KEY ix_paypal_txn_choice_account (account, state, made_at),
   KEY ix_paypal_txn_choice_made_by (made_by),
   KEY ix_paypal_txn_choice_void_by (void_by),
@@ -51,7 +55,8 @@ CREATE TABLE IF NOT EXISTS paypal_txn_choice (
   CONSTRAINT fk_paypal_txn_choice_void_by FOREIGN KEY (void_by) REFERENCES staff_user (id),
   CONSTRAINT ck_paypal_txn_choice_row CHECK (REGEXP_LIKE(account, '^[a-z][a-z0-9_]{0,31}$', 'c') AND look_reason_at IN ('sign', 'unknown_code')
     AND REGEXP_LIKE(money_sig, '^[0-9a-f]{64}$', 'c') AND (note IS NULL OR CHAR_LENGTH(note) BETWEEN 1 AND 200)
-    AND (state = 'live') = (void_reason IS NULL) AND (state = 'live') = (void_at IS NULL) AND (state = 'live') = (void_actor IS NULL)
-    AND (void_by IS NULL OR void_reason = 'reopened'))
+    AND IF(state = 'live', void_reason IS NULL AND void_by IS NULL AND void_actor IS NULL AND void_at IS NULL,
+      void_reason IS NOT NULL AND void_actor IS NOT NULL AND void_at IS NOT NULL)
+    AND (void_reason <=> 'reopened') = (void_by IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='a person''s close of a PayPal row that needs a look (docs/decisions.md PPF82): added, made void, never deleted; nothing personal';
