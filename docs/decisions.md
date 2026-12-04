@@ -24201,3 +24201,14 @@ longer than 200 characters after cleaning is refused ("The note can be at most 2
 code's reason: "a type of PayPal entry CW does not know yet"); the intro: "CW could not work out what these PayPal payments are. A payment
 that went out with no fee can be closed here as a business cost or not business. The CW team looks at the others." and the menu help in one
 line. decide() and rematch() did not change.
+
+### The final review (Codex astra on 18d1fd10, final_review/astra_findings.txt 1, 2, 15; the lead's FINAL_DECISIONS.md rows 1, 2, 15, 4 Dec 2026)
+(Row 1, High) A PERSON'S CLICK NEVER MOVES MONEY: in closeLook, reopenLook and closeLook's second decision (after the live choice is found),
+the clicked row has nothing counted before the decision and after it (alloc_dest NULL, alloc_pence 0, refund offset 0), checked inside
+decide()'s own transaction on the row as read FOR UPDATE and as written; a row the decision would give or take money from is the job's:
+everything rolled back, nothing written, paypal_row_due ("CW is still working this payment out"). (Row 2) Every run re-checks every live
+choice: rematch() marks due every row with a live choice (its first round of each decideAll), so the one decision path applies or voids each
+choice once a run - a stale choice a release before left on a row it decided otherwise (a denied sale) is void by the next run; 2,000 live
+choices re-checked in one run: PaypalChoiceSizeTest. (Row 15) "To look at" lists the payments a person can close FIRST, then the others, each
+group the newest first (PaypalFees::CLOSABLE_SQL, the SQL form of closable(), tested row by row against it), 200 a list with its line; the
+closed list stays the newest 200, with "To open an older one again, ask the CW team.".

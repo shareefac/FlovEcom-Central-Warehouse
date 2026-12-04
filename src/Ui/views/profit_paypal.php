@@ -2,7 +2,8 @@
 // Profit › PayPal to look at (CW-1177, 0094; docs/decisions.md PPF82): the PayPal rows CW flags, the newest first (when, PayPal's name of the
 // type, money in or out, the fee, why CW flags it, PayPal's whole transaction id). A row of money going out with no fee: a note box and the two
 // buttons, Business cost and Not business, for the Expenses job (both mean not a sale: CW does not count it); every other row: the CW team
-// looks at it. Rows from before PayPal fees counted: one line. Then the rows closed by a person, with Open again. A phone gets cards (.stack).
+// looks at it. The rows a person can close come first (the final review, row 15). Rows from before PayPal fees counted: one line. Then the rows
+// closed by a person, with Open again. A phone gets cards (.stack).
 $P = \CW\Ui\Words::PROFIT;
 ?>
 <?= $head(\CW\Ui\Words::MENU['profit_paypal'], intro: 'profit_paypal') ?>
@@ -77,7 +78,7 @@ $P = \CW\Ui\Words::PROFIT;
 <p class="muted"><?= $word('PROFIT', 'pp_closed_none') ?></p>
 <?php else: ?>
 <?php if ($closedMore): ?>
-<p class="muted"><?= $say('PROFIT', 'pp_more', (string) $page) ?></p>
+<p class="muted"><?= $say('PROFIT', 'pp_closed_more', (string) $page) ?></p>
 <?php endif; ?>
 <div class="table-wrap">
 <table class="stack rp-table pp-closed">

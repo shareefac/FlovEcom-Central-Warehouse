@@ -118,6 +118,11 @@ final class PaypalFees
     public const CHOICES = ['business_cost', 'not_business'];
     /** The look reasons a person may close (closable()): rows that count nothing today, never a HELD reason, never PayPal's doubt about the row. */
     public const CLOSABLE = ['sign', 'unknown_code'];
+    /**
+     * closable() in SQL (the final review, row 15: the page lists the rows a person can close first, at any size): the SAME rule, tested row by row
+     * against closable() (PaypalChoiceTest::testTheClosableRuleInSqlIsTheSameRule); change both or neither.
+     */
+    public const CLOSABLE_SQL = "count_state = 'look' AND look_reason IN ('sign', 'unknown_code') AND amount_pence < 0 AND fee_pence = 0 AND pp_conflict = 0";
     /** The longest note of a choice, in characters. */
     public const NOTE_MAX = 200;
     /** How long a close or an open again waits for the account's lock (the nightly holds it while it reads PayPal), in seconds. */
@@ -522,7 +527,7 @@ final class PaypalFees
         $seen = [];
         for ($round = 1; $round <= 4; $round++) {
             $t = microtime(true);
-            $marked = $this->rematch($account, $deadline);
+            $marked = $this->rematch($account, $deadline, $round === 1);
             $this->lastRematchSec += microtime(true) - $t;
             if ($round > 1 && $marked === 0) {
                 break;
@@ -752,7 +757,7 @@ final class PaypalFees
      *  - rows a shop's first fee day now puts on the other side (the setting changed), a held chargeback whose fee counts too (PPF66).
      * Plain indexed reads, then marks by id (MySQL planned an UPDATE with a correlated EXISTS row by row: 12 s at the real size; PPF15).
      */
-    public function rematch(string $account, ?float $deadline = null): int
+    public function rematch(string $account, ?float $deadline = null, bool $choices = true): int
     {
         $t0 = microtime(true);
         $shops = self::accountShops($this->db, $account);
@@ -820,11 +825,13 @@ final class PaypalFees
             . "AND count_state NOT IN ('look', 'not_counted') AND " . self::CAPTURED, [$account, $sig])));
         array_push($ids, ...array_map('intval', $this->db->column("SELECT id FROM paypal_txn WHERE account = ? AND due = 0 AND look_reason = 'form_unread' AND read_sig = ?",
             [$account, $sig])));
-        // a row with a person's live choice that is not the closed row the choice makes it (CW-1177 round 1, R6: a release before this one, which
-        // never reads the choices, decided it again; switched forward, the row is decided again here, which applies the choice or makes it void).
-        // The live choices only, by their unique key: a few rows, read whatever their age
-        array_push($ids, ...array_map('intval', $this->db->column("SELECT t.id FROM paypal_txn_choice c JOIN paypal_txn t ON t.id = c.txn_row WHERE c.live_row IS NOT NULL "
-            . "AND t.account = ? AND t.due = 0 AND t.count_state <> 'not_counted'", [$account])));
+        // EVERY row with a person's live choice (CW-1177 round 1, R6; the final review, row 2): decided again, so the one decision path applies each
+        // choice or makes it void once a decideAll ($choices: its first round only) - also one a release before this one, which never reads the
+        // choices, left on a row it decided otherwise (a look again, a denied sale). The live choices only, by their unique key: a few rows
+        if ($choices) {
+            array_push($ids, ...array_map('intval', $this->db->column('SELECT t.id FROM paypal_txn_choice c JOIN paypal_txn t ON t.id = c.txn_row WHERE c.live_row IS NOT NULL '
+                . 'AND t.account = ? AND t.due = 0', [$account])));
+        }
         $this->rematchParts['decided'] = round(microtime(true) - $t0, 3);
         $t0 = microtime(true);
         // a shop's first fee day set, moved or cleared: the rows it now puts on the other side, a chargeback held for a look whose FEE counts
@@ -2443,8 +2450,9 @@ final class PaypalFees
             $first = function (Db $db) use ($staff, $rowId, $seenVersion, $choice, $note, &$made): void {
                 self::mayChoose($db, $staff);
                 $row = self::choiceRow($db, $rowId, $seenVersion);
-                // a person's click never decides NEW PayPal facts (round 1, R1): the job decides a row PayPal changed first
+                // a person's click never decides NEW PayPal facts (round 1, R1) and never moves money (the final review, row 1): the job decides first
                 self::notDue($row);
+                self::noMoney($row);
                 // a row a release before this one left as a look with its choice live (round 1, R6): decided again below, never a second choice
                 if ($db->value('SELECT id FROM paypal_txn_choice WHERE live_row = ? FOR UPDATE', [$rowId]) !== null) {
                     throw new CwException(self::CHOICE_LIVE, 'this PayPal row already has a live choice', 409);
@@ -2461,7 +2469,8 @@ final class PaypalFees
                     'look_reason' => (string) $row['look_reason'], 'version' => (int) $row['version']]);
             };
             $last = static function (Db $db) use ($rowId, &$version): void {
-                $after = $db->one('SELECT count_state, version FROM paypal_txn WHERE id = ?', [$rowId]) ?? [];
+                $after = $db->one('SELECT count_state, version, alloc_dest, alloc_pence, refund_offset_pence FROM paypal_txn WHERE id = ?', [$rowId]) ?? [];
+                self::noMoney($after);
                 if (($after['count_state'] ?? null) !== 'not_counted') {
                     throw new CwException('changed_meanwhile', 'this PayPal row changed while it was closed: look at it again', 409);
                 }
@@ -2474,8 +2483,14 @@ final class PaypalFees
                     throw $e;
                 }
                 // round 1, R6: the row is decided again now (it was decided before: not due), which applies its live choice or makes it void, and
-                // the page is told to look again (both lists then say the truth)
-                $this->decide($staff, [$rowId], null);
+                // the page is told to look again (both lists then say the truth); never on new facts, never moving money (the final review, row 1)
+                $this->decide($staff, [$rowId], null, static function (Db $db) use ($rowId): void {
+                    $row = $db->one('SELECT * FROM paypal_txn WHERE id = ? FOR UPDATE', [$rowId]) ?? throw new CwException('not_found', 'there is no such PayPal row', 404);
+                    self::notDue($row);
+                    self::noMoney($row);
+                }, static function (Db $db) use ($rowId): void {
+                    self::noMoney($db->one('SELECT alloc_dest, alloc_pence, refund_offset_pence FROM paypal_txn WHERE id = ?', [$rowId]) ?? []);
+                });
                 // round 1b, N2: said as closed before when the choice stands after it (the row is closed with that choice and its note)
                 $stands = $this->db->value('SELECT id FROM paypal_txn_choice WHERE live_row = ?', [$rowId]) !== null;
                 throw new CwException('changed_meanwhile', 'this PayPal row changed since the page was shown: look at it again', 409, $stands ? ['why' => 'already_closed'] : []);
@@ -2501,8 +2516,9 @@ final class PaypalFees
             $first = function (Db $db) use ($staff, $rowId, $seenVersion): void {
                 self::mayChoose($db, $staff);
                 $row = self::choiceRow($db, $rowId, $seenVersion);
-                // never on NEW PayPal facts (round 1, R1: the builder's decision 7 reversed): the job decides a row PayPal changed first
+                // never on NEW PayPal facts (round 1, R1: the builder's decision 7 reversed) and never moving money (the final review, row 1)
                 self::notDue($row);
+                self::noMoney($row);
                 self::choiceShops($db, (string) $row['account']);
                 $c = $db->one('SELECT id, choice FROM paypal_txn_choice WHERE live_row = ? FOR UPDATE', [$rowId]);
                 if ($c === null) {
@@ -2517,7 +2533,9 @@ final class PaypalFees
                     'version' => (int) $row['version']]);
             };
             $last = static function (Db $db) use ($rowId, &$version): void {
-                $version = (int) $db->value('SELECT version FROM paypal_txn WHERE id = ?', [$rowId]);
+                $after = $db->one('SELECT version, alloc_dest, alloc_pence, refund_offset_pence FROM paypal_txn WHERE id = ?', [$rowId]) ?? [];
+                self::noMoney($after);
+                $version = (int) $after['version'];
             };
             $this->decide($staff, [$rowId], null, $first, $last);
         });
@@ -2555,6 +2573,20 @@ final class PaypalFees
             throw new CwException('changed_meanwhile', 'this PayPal row changed since the page was shown: look at it again', 409, ['version' => (int) $row['version']]);
         }
         return $row;
+    }
+
+    /**
+     * A PERSON'S CLICK NEVER MOVES MONEY (the final review, row 1): the clicked row has nothing counted before its decision and after it (no alloc,
+     * no refund offset); a row the decision would give or take money from is the job's to decide (paypal_row_due: everything rolled back). Called on
+     * the row as read FOR UPDATE ($first) and as written ($last), inside decide()'s own transaction.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function noMoney(array $row): void
+    {
+        if (($row['alloc_dest'] ?? null) !== null || (int) ($row['alloc_pence'] ?? 0) !== 0 || (int) ($row['refund_offset_pence'] ?? 0) !== 0) {
+            throw new CwException('paypal_row_due', 'this PayPal row has money counted, or would have: CW decides it itself at its next run', 409);
+        }
     }
 
     /** A row PayPal changed since CW last decided it (due) is decided by the job first, never by a person's click (round 1, R1). */
