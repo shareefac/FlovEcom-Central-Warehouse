@@ -509,7 +509,7 @@ final class Words
         'profit_expenses' => 'The invoices you add for each shop, with their PDF, month by month.',
         'profit_regular' => 'Costs with no invoice that go out every week, month or year, shared out per day.',
         'profit_card_fees' => 'Global Payments\' card fees: estimated on every card order, replaced by each month\'s invoice.',
-        'profit_paypal' => 'PayPal payments CW does not count until someone looks. Close the ones that are not sales.', // CW-1177 (PPF82)
+        'profit_paypal' => 'PayPal payments CW leaves out of the profit until someone looks. Close the ones that are not sales.', // CW-1177 (PPF82)
         'low_stock' => 'Products a store can sell only a few of, or none.',
         'stock_value' => 'What the stock is worth at its average cost, by product, brand and warehouse.',
         'slow_stock' => 'Products in stock that have not sold for a long time.',
@@ -866,8 +866,8 @@ final class Words
         'profit_card_fees' => ['Global Payments\' card fees, month by month: estimated on every card order, then the real invoice. All amounts without VAT.', ''],
         'profit_card_fee' => ['One Global Payments invoice: how it was shared over the month\'s card orders, and every change made to it.', ''],
         // CW-1177 (0094, docs/decisions.md PPF82)
-        'profit_paypal' => ['PayPal payments CW does not count until someone looks at them, the newest first.',
-            'For money that went out with no fee, choose Business cost or Not business. Neither counts it as a sale.'],
+        'profit_paypal' => ['PayPal payments CW leaves out of the profit until someone looks at them, the newest first.',
+            'For money that went out with no fee, choose Business cost or Not business. Neither makes it a sale.'],
         'expense_types' => ['The types an expense is put under, and the groups of the regular costs.', ''],
         'own_items' => ['Items that are a shop\'s own goods: its own stock, bought with its own money, not ours.', ''], // CW-1153 (VB4)
         'low_stock' => ['Products the stores can sell only a few of, or none.',
