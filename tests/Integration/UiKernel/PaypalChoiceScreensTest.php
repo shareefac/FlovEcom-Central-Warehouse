@@ -170,6 +170,22 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertStringContainsString('made-up note', (string) self::rowText($r, 'pp-closed', self::N1), 'closed with the first person\'s choice and note');
     }
 
+    /** Round 1b, N1: Open again pressed on a row already opened again (a second press from an old page) says where "done" is: To look at. */
+    public function testOpenAgainFromAnOldPageSaysToLookUnderToLookAt(): void
+    {
+        $job = $this->signIn($this->uiUser(['finance', 'expenses']));
+        $n1 = self::id(self::N1);
+        $page = $job->get(self::PATH);
+        self::assertSame(303, $job->post(self::PATH . "/{$n1}/close", ['choice' => 'not_business'] + $page->form(self::PATH . "/{$n1}/close"))->status);
+        $reopen = $job->get(self::PATH)->form(self::PATH . "/{$n1}/reopen");
+        self::assertSame(303, $job->post(self::PATH . "/{$n1}/reopen", $reopen)->status);
+        $old = $job->post(self::PATH . "/{$n1}/reopen", ['form_key' => FormOnce::newKey()] + $reopen);
+        self::assertSame(409, $old->status, $old->describe());
+        self::assertStringContainsString('This payment was changed a moment ago, perhaps by a second press. Check the lists below: if it is under To look at, it is done.',
+            $old->text());
+        self::assertStringNotContainsString('if it is under Closed by a person, it is done', $old->text());
+    }
+
     /** Round 1, R14 (tester F8): a closable row shown to a person without the buttons says who can close it. */
     public function testAClosableRowSaysWhoCanCloseIt(): void
     {
@@ -263,10 +279,7 @@ final class PaypalChoiceScreensTest extends KernelUiTestCase
         self::assertNotNull(self::rowText($back, 'pp-look', self::N1), 'to look at again');
         self::assertSame('look', self::$db->value('SELECT count_state FROM paypal_txn WHERE id = ?', [$n1]));
         self::assertSame(303, $job->post(self::PATH . "/{$n1}/reopen", $reopen)->status, 'the same form again: the first answer');
-        $old = $job->post(self::PATH . "/{$n1}/reopen", ['form_key' => FormOnce::newKey()] + $reopen);
-        self::assertSame(409, $old->status, 'open again from an old page: refused');
-        self::assertStringContainsString('This payment was changed a moment ago, perhaps by a second press. Check the lists below: if it is under To look at, it is done.',
-            $old->text(), 'round 1b, N1: open again has its own words');
+        self::assertSame(409, $job->post(self::PATH . "/{$n1}/reopen", ['form_key' => FormOnce::newKey()] + $reopen)->status, 'open again from an old page: refused');
 
         // Not business: its own notice; an unknown notice is never shown
         $u1 = self::id('7B0000000000000U1');
