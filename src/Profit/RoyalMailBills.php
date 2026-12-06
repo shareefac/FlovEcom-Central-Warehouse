@@ -1347,6 +1347,30 @@ final class RoyalMailBills
             [$at, ...($channelId === null ? [] : [$channelId]), ...($partyId === null ? [] : [$partyId])]);
     }
 
+    /**
+     * CW-1230 round 4 (A4-L1; docs/decisions.md MC35): on a LINK, also every service day of the live HELD label allocations that are the shop's
+     * own, whatever their age: a label on one of the shop's parcels (by its tracking number: held other_shop while no party had the shop) or one
+     * whose reference has the shop's own form ($refRegex, LabelDestinations::REF_FORMS); written due for its account in the caller's transaction
+     * (PartyLink, under the bills' lock and the kit's hold), so the cutover replan plans them by the link too.
+     *
+     * @return int the account days made due
+     */
+    public function dueHeldOfShop(int $channelId, ?string $refRegex): int
+    {
+        $at = Clock::db(($this->clock)());
+        $n = $this->db->exec('INSERT INTO carrier_replan_due (account_id, day, since) SELECT DISTINCT ca.id, a.day, ? FROM carrier_allocation a '
+            . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' JOIN carrier_account ca ON ca.carrier = i.carrier AND ca.account_no = i.account "
+            . 'JOIN carrier_label l ON l.id = a.label_id JOIN sale_parcel p ON p.tracking_no = l.tracking_no AND p.channel_id = ? '
+            . "WHERE a.ended_at IS NULL AND a.dest = 'held' ON DUPLICATE KEY UPDATE since = carrier_replan_due.since", [$at, $channelId]);
+        if ($refRegex !== null) {
+            $n += $this->db->exec('INSERT INTO carrier_replan_due (account_id, day, since) SELECT DISTINCT ca.id, a.day, ? FROM carrier_allocation a '
+                . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' JOIN carrier_account ca ON ca.carrier = i.carrier AND ca.account_no = i.account "
+                . "JOIN carrier_label l ON l.id = a.label_id WHERE a.ended_at IS NULL AND a.dest = 'held' AND REGEXP_LIKE(l.reference, ?, 'c') "
+                . 'ON DUPLICATE KEY UPDATE since = carrier_replan_due.since', [$at, $refRegex]);
+        }
+        return $n;
+    }
+
     /** The keys of labels refused a pin made due, per account (a plan of them holds them: two parcels). @param list<int> $ids */
     private function refusedDue(array $ids): void
     {

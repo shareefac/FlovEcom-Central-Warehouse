@@ -24075,6 +24075,8 @@ compared in MoneyChannelsRoyalMailTest), and a website's label whose shop left t
 **MC35. Link and unlink make the affected days due whatever their age (A3-M3).** RoyalMailBills::dueFromAllocations: every service day of the
 party's live allocations (a link) or of the shop's live allocations (an unlink: on its orders, by reference too, its "not on an order", before its
 start) is written due for its account in the link's transaction; the cutover replan plans every due day, also those beyond its 120-day window.
+Round 4 (A4-L1): a link also makes due the days of the shop's OWN held label allocations, whatever their age (a label on one of its parcels, held
+other_shop while no party had the shop; or one whose reference has its form): RoyalMailBills::dueHeldOfShop.
 **MC36. A known fee of 0 is a fee; "Fee not known" in place of an amount (A3-L1).** The order's page shows a money channel's paid first order's fee
 whenever it is known (a 0 the shop reported: a line of 0.00); Real profit's fee line of a money shop says "Fee not known" instead of an amount when
 every paid order of the days has its fee not known (`fee_all_unknown`), else the amount and "fee not known on N orders".

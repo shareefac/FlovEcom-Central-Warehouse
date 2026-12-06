@@ -72,8 +72,10 @@ final class PartyLink
                 // the replan's window): the cutover replan plans every due day
                 $p['due_days'] = $rm->dueFromAllocations($was, null);
             } else {
-                // A3-M3: the party's live allocations' days due, whatever their age, so the cutover replan moves every one of them
-                $p['due_days'] = $rm->dueFromAllocations(null, (int) $db->value('SELECT id FROM delivery_party WHERE code = ?', [$partyCode]));
+                // A3-M3: the party's live allocations' days due, whatever their age, so the cutover replan moves every one of them; A4-L1: and the shop's
+                // own held labels' (on its parcels, held other_shop while no party had the shop; or of its reference form), whatever their age
+                $p['due_days'] = $rm->dueFromAllocations(null, (int) $db->value('SELECT id FROM delivery_party WHERE code = ?', [$partyCode]))
+                    + $rm->dueHeldOfShop((int) $ch, self::refRegex(LabelDestinations::REF_FORMS[self::PAIRS[$partyCode]] ?? null));
             }
             $db->exec('UPDATE delivery_party SET channel_id = ?, channel_from = ? WHERE code = ?', [$ch, $p['after']['from'], $partyCode]);
             Audit::write($db, $caller, 'delivery_party.' . $p['result'], 'delivery_party', $partyCode, null, ['party' => $partyCode, 'channel' => $p['after']['channel'],
@@ -112,6 +114,12 @@ final class PartyLink
     }
 
     /** @return array{result: string, party: string, before: array{channel: ?string, from: ?string}, after: array{channel: ?string, from: ?string}} */
+    /** A REF_FORMS pattern (PHP, /^...$/D) as MySQL's REGEXP_LIKE takes it (the delimiters and flags off); null: none. */
+    private static function refRegex(?string $form): ?string
+    {
+        return $form === null || preg_match('#^/(.*)/D$#', $form, $m) !== 1 ? null : $m[1];
+    }
+
     /** @param ?string $run the hold's run an apply needs (null: a dry run, any hold) */
     private function plan(Db $db, string $partyCode, ?string $channelCode, ?string $from, bool $lock, ?string $run): array
     {
