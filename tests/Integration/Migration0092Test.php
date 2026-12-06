@@ -68,8 +68,9 @@ final class Migration0092Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search('0092_swap_links.sql', $files, true);
         self::assertIsInt($at);
-        self::assertSame(['0091_reservation_revision.sql', '0092_swap_links.sql', '0093_cancel_reason.sql'], array_slice($files, $at - 1),
-            'on top of the live release\'s 0091, the newest two');
+        // (CW-1230's 0094 and 0095 come after them: the next release, docs/decisions.md MC19)
+        self::assertSame(['0091_reservation_revision.sql', '0092_swap_links.sql', '0093_cancel_reason.sql'], array_slice($files, $at - 1, 3),
+            'on top of the live release\'s 0091');
         foreach (['0092_swap_links.sql', '0093_cancel_reason.sql'] as $f) {
             self::assertDoesNotMatchRegularExpression('/\bDELETE\s+FROM\b|\bUPDATE\s+\w+\s+SET\b|\bDROP\s+(TABLE|COLUMN|INDEX)\b/i',
                 (string) file_get_contents(dirname(__DIR__, 2) . '/migrations/' . $f), "{$f}: nothing is changed or dropped");

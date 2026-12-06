@@ -3119,6 +3119,12 @@ final class Words
         'profit.gp_merchant_ef_online' => 'Electrofag Online\'s merchant number',
         'profit.gp_expense_suppliers' => 'Expense suppliers that are Global Payments',
         'profit.gp_takings_gap_pct' => 'Ask for a tick when an invoice\'s sales are this far from CW\'s card takings (percent)',
+        // 0094 (CW-1230, docs/decisions.md MC1, MC13, MC16): the two WooCommerce shops' money in the profit
+        'profit.money_from_hayativapes' => 'Hayati Vapes\' orders count in the profit from',
+        'profit.money_from_eluxsalt' => 'Elux Salt\'s orders count in the profit from',
+        'profit.real_from_hayativapes' => 'Hayati Vapes\' real profit counts from',
+        'profit.real_from_eluxsalt' => 'Elux Salt\'s real profit counts from',
+        'profit.card_rate_eluxsalt' => 'Elux Salt\'s estimated card fee (percent of what the card was charged)',
         'profit.gp_invoice_late_days' => 'Days after a month\'s end before the alert says its card fees invoice is missing',
         'profit.gp_shop_from_vapeandgo' => 'Vape and Go\'s card orders get a card fee from',
         'profit.gp_shop_from_vapebig' => 'Vape Big\'s card orders get a card fee from',
@@ -4436,6 +4442,15 @@ final class Words
         'profit.gp_merchant_ef_online' => 'The merchant number printed on this account\'s invoices: an invoice with another number is refused.',
         'profit.gp_expense_suppliers' => 'An expense from one of these suppliers that is a card fees invoice already entered is refused, so it is never counted twice.',
         'profit.gp_takings_gap_pct' => 'When an invoice\'s sales are further than this from CW\'s card takings of the month, the page asks you to check and tick.',
+        // 0094 (CW-1230, MC1, MC13, MC16)
+        'profit.money_from_hayativapes' => 'The first UK day Hayati Vapes\' orders are taken into the profit (their money, buying cost, Royal Mail and fees). Empty: off. '
+            . 'It cannot be emptied, or moved after an order CW holds, while CW holds the shop\'s orders.',
+        'profit.money_from_eluxsalt' => 'The first UK day Elux Salt\'s orders are taken into the profit (their money, buying cost, Royal Mail and fees). Empty: off. '
+            . 'It cannot be emptied, or moved after an order CW holds, while CW holds the shop\'s orders.',
+        'profit.real_from_hayativapes' => 'The first day Hayati Vapes\' real profit counts (never before the first day CW holds its sales). Empty: not started.',
+        'profit.real_from_eluxsalt' => 'The first day Elux Salt\'s real profit counts (never before the first day CW holds its sales). Empty: not started.',
+        'profit.card_rate_eluxsalt' => 'Each Elux Salt order\'s card fee (Viva.com) is estimated at this percent of what the card was charged. Empty: no estimate '
+            . '(the fee is not known). A change works the orders out again.',
         'profit.gp_invoice_late_days' => 'The health alert says a month\'s Global Payments invoice is not entered once this many days have passed after the month\'s end.',
         'profit.gp_shop_from_vapeandgo' => 'Before this day the shop\'s card orders get no card fee; their share of an invoice goes on the account\'s main shop (on no order).',
         'profit.gp_shop_from_vapebig' => 'Before this day the shop\'s card orders get no card fee; their share of an invoice goes on Vape and Go (on no order).',

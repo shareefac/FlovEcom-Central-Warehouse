@@ -102,7 +102,9 @@ final class ExpensesFinalReviewTest extends KernelUiTestCase
      */
     public function testRealProfitCountsEachShopFromItsOwnDay(): void
     {
-        self::assertSame(['profit.real_from_electrofag' => '2026-12-01', 'profit.real_from_vapeandgo' => '2026-11-01', 'profit.real_from_vapebig' => '2026-12-01'],
+        // (CW-1230, 0094: the two WooCommerce shops' days, not set: not started)
+        self::assertSame(['profit.real_from_electrofag' => '2026-12-01', 'profit.real_from_eluxsalt' => '', 'profit.real_from_hayativapes' => '',
+            'profit.real_from_vapeandgo' => '2026-11-01', 'profit.real_from_vapebig' => '2026-12-01'],
             array_map(static fn (string $v): string => (string) json_decode($v), array_column(self::$db->all("SELECT setting_key, CAST(value_json AS CHAR) AS v FROM app_setting "
             . "WHERE setting_key LIKE 'profit.real\\_from\\_%' ORDER BY setting_key"), 'v', 'setting_key')));
         $job = $this->staffUser('expenses');
