@@ -776,7 +776,8 @@ final class ProfitViews
             // its PayPal money (0080, docs/decisions.md PPF16): a sale's fee, a refund's fee back, a chargeback's money and fees
             'paypal' => PaypalFees::orderLines($this->db, $store, (string) $o['order_ref']),
             // its Global Payments card fee (0084, docs/decisions.md GPF11): estimated (base x rate) or its share of a month's invoice; null: none
-            'gp' => self::gpLine($this->db, $store, (string) $o['order_ref']),
+            // (CW-1230, MC12: a money channel's payment fee is on its order's row: the same line, from the row already read; a website's: as before)
+            'gp' => self::gpLine($this->db, $store, (string) $o['order_ref']) ?? self::payLine($o),
             // CW-1204 (0090, docs/decisions.md PC6): its points spent and coupon codes as its shop sent them; null: not sent by its shop yet
             'discounts' => SaleDiscounts::ofOrder($this->db, $store, (string) $o['order_ref']),
             // the swap release (SW7): its swap links (what each of its lines replaces, or what its lines were swapped for)
@@ -861,6 +862,24 @@ final class ProfitViews
             . "WHERE g.channel_id = ? AND g.order_ref = ? AND g.state <> 'off'", [$store, $ref]);
         return $r === null ? null : ['state' => (string) $r['state'], 'fee' => (int) $r['fee_pence'], 'base' => (int) $r['base_pence'],
             'rate' => $r['rate_e4'] === null ? null : ProfitMath::ratePercent((int) $r['rate_e4']), 'month' => $r['month'] === null ? null : (string) $r['month']];
+    }
+
+    /**
+     * CW-1230 (0094, docs/decisions.md MC12): a money channel's payment fee of the order as the card fee line shows it, from its sale_order row:
+     * the shop's own figure (`actual`) or the estimate at its rate (`estimate`); null when it has none (every order of the three shops).
+     *
+     * @param array<string, mixed> $o a sale_order row
+     * @return array{state: string, fee: int, base: int, rate: ?string, month: null}|null
+     */
+    public static function payLine(array $o): ?array
+    {
+        $fee = (int) ($o['pay_fee'] ?? 0);
+        $rate = $o['pay_fee_rate_e4'] ?? null;
+        if ($fee === 0 && $rate === null) {
+            return null;
+        }
+        return ['state' => $rate !== null ? 'estimate' : 'actual', 'fee' => $fee, 'base' => (int) ($o['grand_inc'] ?? 0),
+            'rate' => $rate === null ? null : ProfitMath::ratePercent((int) $rate), 'month' => null];
     }
 
     /**

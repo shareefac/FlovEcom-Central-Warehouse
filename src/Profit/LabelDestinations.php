@@ -106,7 +106,7 @@ final class LabelDestinations
                 $pid = $byChannel[(int) $p['channel_id']] ?? null;
                 $ref = $l['reference'] ?? null;
                 $carrier = strtolower((string) $p['carrier']);
-                // CW-1230 (MC11): a money channel's own reference form names the parcel's order number (check e); a website's: as before
+                // CW-1230 (MC9): a money channel's own reference form names the parcel's order number (check e); a website's: as before
                 $moneyNo = isset($money[(int) $p['channel_id']]) ? self::refNumber($money[(int) $p['channel_id']], $ref === null ? null : (string) $ref) : null;
                 $ownRef = $moneyNo !== null && $moneyNo === DeliveryBills::orderNumber((string) $p['order_no']);
                 $out[$id] = match (true) {

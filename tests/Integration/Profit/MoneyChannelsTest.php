@@ -191,6 +191,8 @@ final class MoneyChannelsTest extends ApiKernelTestCase
         self::assertSame([0, 0], [(int) self::$db->value('SELECT COUNT(*) FROM gp_fee_order WHERE channel_id = ?', [$ch]),
             (int) self::$db->value('SELECT COUNT(*) FROM paypal_txn WHERE channel_id = ? OR alloc_channel = ?', [$ch, $ch])]);
         self::assertRebuilds($ch, '2026-11-09');
+        // the order's page shows its fee on the card fee line (the shop's own figure)
+        self::assertSame(['state' => 'actual', 'fee' => 101, 'base' => 2399, 'rate' => null, 'month' => null], (new ProfitViews(self::$db))->order($ch, '5001')['gp']);
         // a newer version moves the order to another day: its fee goes with it; the refund grows: the fee is what the shop says
         $later = ['version' => 107, 'paid_at' => '2026-11-10T08:00:00Z', 'payment_fee_pence' => 88] + $body;
         self::assertSame('stored', (new OrderSnapshots(self::$db))->store($ch, '5001', $later, 'api')['result']);
@@ -235,6 +237,7 @@ final class MoneyChannelsTest extends ApiKernelTestCase
         self::assertSame(['36', '36'], array_map('strval', array_values((array) self::$db->one('SELECT gp_fee, gp_fee_est FROM profit_day WHERE channel_id = ? AND day = ?',
             [$ch, '2026-12-05']))));
         self::assertSame([], MoneyFees::stale(self::$db), 'done: nothing stale');
+        self::assertSame(['state' => 'estimate', 'fee' => 36, 'base' => 2399, 'rate' => '1.5', 'month' => null], (new ProfitViews(self::$db))->order($ch, '7001')['gp']);
         self::assertRebuilds($ch, '2026-12-05');
         // the rate changed: worked out again; taken away: no fee again
         $this->setting('profit.card_rate_eluxsalt', '2');

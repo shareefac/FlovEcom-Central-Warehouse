@@ -11474,6 +11474,8 @@ final class Words
         'disc_differs' => 'The discount on this order\'s lines is %1$s; its points and coupons add up to %2$s.',
         'gp_order_estimate' => 'estimated at %s%% of %s, what the card was charged',
         'gp_order_actual' => 'its share of the %s invoice from Global Payments (by the %s the card was charged)',
+        // CW-1230 (MC12): a WooCommerce shop's own figure of the order's payment fee (Hayati Vapes: what PayPal kept)
+        'pay_order_actual' => 'the payment fee the shop reports for this order (what the payment provider kept, less what its refunds gave back)',
         'gp_how' => 'Every card order (card, Apple Pay, Google Pay) gets an estimated fee: what the card was charged times the account\'s rate. When Global '
             . 'Payments\' invoice for a month comes (early the next month: My Account > Reporting > Statements), enter it here. Its total net charge then '
             . 'replaces that month\'s estimates, shared over the month\'s card orders by amount, and its rate is used for the next estimates.',
