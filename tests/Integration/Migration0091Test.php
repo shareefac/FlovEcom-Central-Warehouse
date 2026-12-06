@@ -49,7 +49,8 @@ final class Migration0091Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
-        self::assertSame(['0092_swap_links.sql', '0093_cancel_reason.sql'], array_slice($files, $at + 1), 'the newest of combined-0421: only the swap release\'s files follow it');
+        // (CW-1230's 0094 and 0095 come after the swap release's: the next release, docs/decisions.md MC19)
+        self::assertSame(['0092_swap_links.sql', '0093_cancel_reason.sql'], array_slice($files, $at + 1, 2), 'the newest of combined-0421: the swap release\'s files follow it');
         self::assertSame('0090_discount_split.sql', $files[$at - 1], 'on top of CW-1204\'s 0090 (one release, combined-0421: 0089, then 0090, then 0091)');
         /** @var Db $db */
         [$db, $this->dir] = MigrationFixture::upTo('m91', $files[$at - 1]);
