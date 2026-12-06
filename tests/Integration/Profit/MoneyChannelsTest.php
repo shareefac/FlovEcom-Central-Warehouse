@@ -522,4 +522,39 @@ final class MoneyChannelsTest extends ApiKernelTestCase
             self::assertArrayHasKey($w, \CW\Ui\Words::PROFIT, $w);
         }
     }
+
+    /**
+     * Final review (A5-H1): the API's intake and a change of the money switch never cross. A switch-off is refused while CW holds a snapshot of the
+     * shop it has answered `stored` and not worked out yet (its queue row); the intake reads the switch under a shared lock in its own transaction
+     * (a change being saved, holding the setting's row: the intake waits, then answers busy, never `stored` past it).
+     */
+    public function testTheIntakeAndASwitchChangeNeverCross(): void
+    {
+        [$hy, $key] = $this->woo();
+        $ch = (int) $hy->channelId;
+        $this->setting('profit.money_from_hayativapes', '2026-11-01');
+        $a = $this->item('legacy');
+        $b = $this->item('legacy');
+        self::assertSame('stored', self::data($this->call('PUT', '/v1/orders/5001/snapshot', $key, self::body(self::code($a), self::code($b))))['result']);
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM sale_order WHERE channel_id = ?', [$ch]), 'answered stored, not worked out yet');
+        $s = new Settings(self::$db);
+        self::assertSame('bad_value', self::refused(static fn () => $s->checkRule('profit.money_from_hayativapes', '')), 'never off while a stored snapshot waits');
+        // a change of the switch being saved (its row held): the intake waits for it and answers busy (the shop sends again), nothing stored
+        $b2 = self::body(self::code($a), self::code($b), ['order_no' => '5002']);
+        $b2['lines'] = array_map(static fn (array $l): array => ['line_id' => '2' . $l['line_id']] + $l, $b2['lines']);
+        $other = \CW\Tests\Support\TestDb::connect();
+        $other->pdo()->beginTransaction();
+        $other->value("SELECT value_json FROM app_setting WHERE setting_key = 'profit.money_from_hayativapes' FOR UPDATE");
+        try {
+            $r = $this->call('PUT', '/v1/orders/5002/snapshot', $key, $b2);
+            self::envelope($r, 503, 'busy');
+        } finally {
+            $other->pdo()->rollBack();
+        }
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '5002'", [$ch]));
+        self::assertSame('stored', self::data($this->call('PUT', '/v1/orders/5002/snapshot', $key, $b2))['result'], 'once the change is saved: taken');
+        // worked out: the switch still cannot go off (the orders are CW's now)
+        self::assertSame(2, (new OrderSnapshots(self::$db))->applyQueued()['applied']);
+        self::assertSame('bad_value', self::refused(static fn () => $s->checkRule('profit.money_from_hayativapes', '')));
+    }
 }
