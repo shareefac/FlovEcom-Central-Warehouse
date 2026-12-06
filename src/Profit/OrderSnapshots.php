@@ -183,7 +183,9 @@ final class OrderSnapshots
         // is its money switch's day (an order placed before that UK day: out_of_range).
         if ($inRangeOnly && ($money !== null ? self::beforeMoneyFrom($money, $body['placed_at'])
             : self::beforeFirstReservation($this->db, $channelId, $body['placed_at']))) {
-            return ['result' => self::OUT_OF_RANGE, 'version' => $body['version']];
+            // round 3 (A3-X; docs/decisions.md MC33, the contract with connector 0.4.25): a money channel's answer names its money day now, so the
+            // sender sends such an order again only when CW's day moves (a website's answer: as before)
+            return ['result' => self::OUT_OF_RANGE, 'version' => $body['version']] + ($money === null ? [] : ['money_from' => $money]);
         }
         // A line of another order (or a unit of another order in CW) is refused here, by reads that lock nothing; the money work checks
         // again under its locks (two orders storing the same line at once).
@@ -346,6 +348,34 @@ final class OrderSnapshots
     public const BOUNDARY_READ_MS = 1000;
 
     /**
+     * CW-1230 round 3 (Codex 2, A3-M1; docs/decisions.md MC31): the error code of a money channel's snapshot the money job could not work out because
+     * it was placed before the shop's money day (the day moved after the API took it): its queue row is refused with it (failed 1, a state of
+     * its own by this code: bin/apply_order_snapshots.php --status names it apart) and taken again by requeueDeferred() once the day allows it.
+     */
+    public const DEFERRED_CUTOFF = 'deferred_cutoff';
+
+    /**
+     * A3-M1: the money channels' snapshots refused DEFERRED_CUTOFF whose placing is no longer before the shop's money day made waiting again (the
+     * money job, at the start of every run, before it reads the queue): one statement per money channel, none without one. A newer snapshot of
+     * the order clears the mark as for any refusal.
+     *
+     * @return int the snapshots made waiting again
+     */
+    public static function requeueDeferred(Db $db): int
+    {
+        $n = 0;
+        foreach (\CW\ChannelKind::moneyIds($db) as $ch) {
+            $day = \CW\ChannelKind::moneyFrom($db, $ch);
+            if ($day === null) {
+                continue;
+            }
+            $n += $db->exec("UPDATE order_snapshot_queue SET failed = 0, error = NULL WHERE channel_id = ? AND failed = 1 AND error LIKE 'deferred\\_cutoff:%' "
+                . "AND JSON_UNQUOTE(JSON_EXTRACT(body, '$.placed_at')) >= ?", [$ch, \CW\ChannelKind::dayStartUtc($day)]);
+        }
+        return $n;
+    }
+
+    /**
      * CW-1230 (MC4): whether an order placed at $placed (UTC; null: not known, before it as above) is before a money channel's first day $day
      * (its UK day is earlier). Pure.
      */
@@ -414,6 +444,7 @@ final class OrderSnapshots
      */
     public function applyQueued(int $maxOrders = self::QUEUE_MAX_ORDERS, float $maxSeconds = self::QUEUE_MAX_SECONDS): array
     {
+        self::requeueDeferred($this->db);
         $started = microtime(true);
         $out = ['applied' => 0, 'refused' => 0, 'busy' => 0, 'left' => 0];
         $rows = $this->db->all('SELECT channel_id, order_ref FROM order_snapshot_queue WHERE failed = 0 ORDER BY queued_at, channel_id, order_ref LIMIT ' . max(1, $maxOrders));
@@ -1030,7 +1061,9 @@ final class OrderSnapshots
             }
             $money['day'] = (string) $day;
             if (self::beforeMoneyFrom($money['day'], $body['placed_at'] === null ? null : (string) $body['placed_at'])) {
-                throw new CwException('out_of_range', "the order was placed before the shop's money day {$money['day']}: not in CW's profit", 409);
+                // round 3 (Codex 2, A3-M1): kept apart as DEFERRED on its queue row (error DEFERRED_CUTOFF), never lost: the money job takes it again by
+                // itself once the day moves back to it (requeueDeferred(); the shop was answered `stored` and will not send it again)
+                throw new CwException(self::DEFERRED_CUTOFF, "the order was placed before the shop's money day {$money['day']}: kept waiting until the day is moved back", 409);
             }
         }
         // A batch tool's costs by line id without case (as the line's key compares).

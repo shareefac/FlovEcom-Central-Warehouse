@@ -31,8 +31,11 @@ exit(Cli::main('apply_order_snapshots', ['max:', 'seconds:', 'status', 'retry-re
     'usage: php bin/apply_order_snapshots.php [--max=N] [--seconds=N] [--status | --retry-refused]',
     static function (Cli $cli, array $opts): int {
         if (array_key_exists('status', $opts)) {
-            $s = $cli->db->one('SELECT SUM(failed = 0) AS waiting, SUM(failed = 1) AS refused, MIN(IF(failed = 0, queued_at, NULL)) AS oldest FROM order_snapshot_queue');
-            $cli->log(sprintf('waiting %d (oldest %s), refused %d', (int) ($s['waiting'] ?? 0), (string) ($s['oldest'] ?? '-'), (int) ($s['refused'] ?? 0)));
+            $s = $cli->db->one("SELECT SUM(failed = 0) AS waiting, SUM(failed = 1 AND COALESCE(error, '') NOT LIKE 'deferred\\_cutoff:%') AS refused, "
+                . "SUM(failed = 1 AND error LIKE 'deferred\\_cutoff:%') AS deferred, MIN(IF(failed = 0, queued_at, NULL)) AS oldest FROM order_snapshot_queue");
+            // (CW-1230 round 3, A3-M1: a money channel's snapshots placed before its money day are DEFERRED, taken again once the day moves back)
+            $cli->log(sprintf('waiting %d (oldest %s), refused %d, deferred (before a shop\'s money day) %d', (int) ($s['waiting'] ?? 0), (string) ($s['oldest'] ?? '-'),
+                (int) ($s['refused'] ?? 0), (int) ($s['deferred'] ?? 0)));
             foreach ($cli->db->all('SELECT q.channel_id, q.order_ref, q.error, q.queued_at FROM order_snapshot_queue q WHERE q.failed = 1 ORDER BY q.queued_at LIMIT 20') as $r) {
                 $cli->log("refused: store {$r['channel_id']} order {$r['order_ref']} ({$r['queued_at']}): {$r['error']}");
             }

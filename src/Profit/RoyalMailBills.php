@@ -605,9 +605,24 @@ final class RoyalMailBills
         });
     }
 
-    /** CW-1230 round 2 (A-M5): SQL, the allocation (a)'s shop is a party of its label (l)'s account now: only then is the label pinned to its parcel. */
-    private const PARTY_NOW = '(EXISTS (SELECT 1 FROM carrier_account_party ap JOIN delivery_party dp ON dp.id = ap.party_id WHERE ap.account_id = l.account_id '
-        . 'AND dp.channel_id = a.channel_id))';
+    /**
+     * CW-1230 (MC10, MC22; round 3, A3-M2): the extra condition of the pin statements (a: the allocation, l: its label), for the MONEY channels' labels
+     * only: an allocation with no parcel (a reference's) is never pinned, nor one whose shop is no party of the label's account any more (its party
+     * unlinked: its labels are planned again by the party's rules, never pinned back before that). Every other shop's allocation: no condition at
+     * all; with no money channel switched on the statements are the base release's byte for byte.
+     */
+    private function pinScope(): string
+    {
+        return self::pinScopeOf($this->db);
+    }
+
+    /** pinScope() of a plan's own connection. */
+    private static function pinScopeOf(Db $db): string
+    {
+        $ids = \CW\ChannelKind::moneyIds($db);
+        return $ids === [] ? '' : ' AND (a.channel_id NOT IN (' . implode(', ', $ids) . ') OR (a.parcel_ref IS NOT NULL AND EXISTS (SELECT 1 FROM carrier_account_party ap '
+            . 'JOIN delivery_party dp ON dp.id = ap.party_id WHERE ap.account_id = l.account_id AND dp.channel_id = a.channel_id)))';
+    }
 
     /** The run that holds every Royal Mail write (HOLD_SETTING), null when none does. */
     public static function heldBy(Db $db): ?string
@@ -1195,12 +1210,11 @@ final class RoyalMailBills
     private function pinCommitted(): void
     {
         $this->drainPins();
-        // (CW-1230, MC10: an order allocation with no parcel, a reference's, is never pinned; round 2, A-M5: nor one whose shop is no party of the
-        // label's account any more (a money channel's party unlinked: its labels are unpinned and planned again by the party's rules, never
-        // pinned back here before that plan); every allocation of the three shops' is on a shop of a linked party, so theirs are as before)
+        // (CW-1230, MC10, MC22: a money channel's label is pinned only on its parcel and while its shop is a party of the account: pinScope(); the
+        // three shops' statement is the base release's)
         $cands = $this->db->all('SELECT a.label_id, MIN(a.channel_id) AS ch, MIN(a.order_ref) AS oref, MIN(a.parcel_ref) AS pref FROM carrier_allocation a '
             . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL "
-            . "WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND a.label_id IS NOT NULL AND " . self::PARTY_NOW . ' GROUP BY a.label_id');
+            . "WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.label_id IS NOT NULL" . $this->pinScope() . ' GROUP BY a.label_id');
         $this->refusedDue($this->pinChecked($cands));
     }
 
@@ -1221,8 +1235,7 @@ final class RoyalMailBills
             return [];
         }
         $cands = $this->db->all('SELECT a.label_id, MIN(a.channel_id) AS ch, MIN(a.order_ref) AS oref, MIN(a.parcel_ref) AS pref FROM carrier_allocation a '
-            . "JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL WHERE a.invoice_id = ? AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND a.label_id IS NOT NULL AND "
-            . self::PARTY_NOW . ' '
+            . "JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL WHERE a.invoice_id = ? AND a.dest = 'order' AND a.label_id IS NOT NULL" . $this->pinScope() . ' '
             . 'AND a.made_at <= ? AND (a.ended_at IS NULL OR a.ended_at > ?) GROUP BY a.label_id', [$invoiceId, $at, $at]);
         $refused = $this->pinChecked($cands);
         // the refused labels' keys made due BEFORE the row goes: a crash after it never leaves one on its order unplanned
@@ -1311,6 +1324,27 @@ final class RoyalMailBills
             $this->refusedDue($ids);
         }
         return count($ids);
+    }
+
+    /**
+     * CW-1230 round 3 (Codex 2, A3-M3; docs/decisions.md MC22): every service day of the live allocations of a shop ($channelId: on its orders, its
+     * "not on an order", before its start) or of a party ($partyId: on its own line) made due for its account, whatever its age, inside the
+     * caller's transaction (PartyLink's link or unlink, under the bills' lock and the kit's hold): the cutover replan plans every due day, so
+     * no allocation of the party or the shop is left as it was (a reference's has no pin; an old one is outside the replan's window).
+     *
+     * @return int the account days made due
+     */
+    public function dueFromAllocations(?int $channelId, ?int $partyId): int
+    {
+        if ($channelId === null && $partyId === null) {
+            return 0;
+        }
+        $at = Clock::db(($this->clock)());
+        return $this->db->exec('INSERT INTO carrier_replan_due (account_id, day, since) SELECT DISTINCT ca.id, a.day, ? FROM carrier_allocation a '
+            . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' JOIN carrier_account ca ON ca.carrier = i.carrier AND ca.account_no = i.account "
+            . 'WHERE a.ended_at IS NULL AND (' . ($channelId === null ? '' : 'a.channel_id = ?') . ($channelId !== null && $partyId !== null ? ' OR ' : '')
+            . ($partyId === null ? '' : 'a.party_id = ?') . ') ON DUPLICATE KEY UPDATE since = carrier_replan_due.since',
+            [$at, ...($channelId === null ? [] : [$channelId]), ...($partyId === null ? [] : [$partyId])]);
     }
 
     /** The keys of labels refused a pin made due, per account (a plan of them holds them: two parcels). @param list<int> $ids */
@@ -2001,6 +2035,9 @@ final class RoyalMailBills
         // labels' destinations; a label whose price is on an order now stays on it (sticky)
         // the label's own CW parcel, pinned when a plan first put it on an order (DL74); else a live allocation on an order (labels of before)
         $sticky = [];
+        // (CW-1230, MC22: a money channel's allocation with no parcel, or of a shop no party of the account any more, holds no label; none of the
+        // three shops': their statement is the base release's)
+        $pinScope = self::pinScopeOf($db);
         foreach (array_chunk(array_keys($labels), 500) as $chunk) {
             foreach ($db->all('SELECT id, cw_channel_id, cw_order_ref, cw_parcel_ref FROM carrier_label WHERE cw_parcel_ref IS NOT NULL AND id IN ('
                 . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk) as $l) {
@@ -2010,7 +2047,8 @@ final class RoyalMailBills
             // ... while its pin is still due (its write committed, its pin not made yet: DL80); a label whose pin was refused (a second parcel of
             // its number: F7) is held to no order (DL91)
             foreach ($db->all("SELECT a.label_id, a.channel_id, a.order_ref, a.parcel_ref FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
-                . "AND i.status = 'live' JOIN carrier_pin_due d ON d.invoice_id = a.invoice_id WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.parcel_ref IS NOT NULL "
+                . "AND i.status = 'live' JOIN carrier_pin_due d ON d.invoice_id = a.invoice_id " . ($pinScope === '' ? '' : 'JOIN carrier_label l ON l.id = a.label_id ')
+                . "WHERE a.ended_at IS NULL AND a.dest = 'order'" . $pinScope . ' '
                 . "AND a.kind IN ('label', 'wrong_weight') AND a.label_id IN (" . implode(', ', array_fill(0, count($chunk), '?')) . ') ORDER BY a.id', $chunk) as $a) {
                 $sticky[(int) $a['label_id']] ??= ['dest' => 'order', 'channel_id' => (int) $a['channel_id'], 'order_ref' => (string) $a['order_ref'],
                     'parcel_ref' => (string) $a['parcel_ref'], 'party_id' => null, 'held_reason' => null];

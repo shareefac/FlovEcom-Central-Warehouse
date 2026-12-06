@@ -777,7 +777,7 @@ final class ProfitViews
             'paypal' => PaypalFees::orderLines($this->db, $store, (string) $o['order_ref']),
             // its Global Payments card fee (0084, docs/decisions.md GPF11): estimated (base x rate) or its share of a month's invoice; null: none
             // (CW-1230, MC12: a money channel's payment fee is on its order's row: the same line, from the row already read; a website's: as before)
-            'gp' => self::gpLine($this->db, $store, (string) $o['order_ref']) ?? self::payLine($o),
+            'gp' => self::gpLine($this->db, $store, (string) $o['order_ref']) ?? self::payLine($o, \CW\ChannelKind::isMoney($this->db, $store)),
             // CW-1204 (0090, docs/decisions.md PC6): its points spent and coupon codes as its shop sent them; null: not sent by its shop yet
             'discounts' => SaleDiscounts::ofOrder($this->db, $store, (string) $o['order_ref']),
             // the swap release (SW7): its swap links (what each of its lines replaces, or what its lines were swapped for)
@@ -872,7 +872,7 @@ final class ProfitViews
      * @param array<string, mixed> $o a sale_order row
      * @return array{state: string, fee: int, base: int, rate: ?string, month: null}|null
      */
-    public static function payLine(array $o): ?array
+    public static function payLine(array $o, bool $money = false): ?array
     {
         $fee = (int) ($o['pay_fee'] ?? 0);
         $rate = $o['pay_fee_rate_e4'] ?? null;
@@ -880,7 +880,9 @@ final class ProfitViews
             // round 2 (A-L11): no figure from the shop and no rate: "fee not known", never a 0 fee
             return ['state' => 'unknown', 'fee' => 0, 'base' => (int) ($o['grand_inc'] ?? 0), 'rate' => null, 'month' => null];
         }
-        if ($fee === 0 && $rate === null) {
+        // round 3 (A3-L1): a money channel's paid first order whose fee is known is a line, a known 0 included (the shop reported 0); none on a re-send,
+        // an unpaid order or a website's order
+        if ($fee === 0 && $rate === null && (!$money || ($o['day'] ?? null) === null || ($o['parent_ref'] ?? null) !== null)) {
             return null;
         }
         return ['state' => $rate !== null ? 'estimate' : 'actual', 'fee' => $fee, 'base' => (int) ($o['grand_inc'] ?? 0),

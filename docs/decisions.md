@@ -24054,3 +24054,29 @@ charge for its Royal Mail parcels (a website's order never has one: the same ans
 own line ("by their reference") and does not call the order's Royal Mail parcels "not billed yet".
 **MC30. The contract word with the connector (B):** a money route asked for while the switch is off answers 403 `not_for_this_channel` (HY2's
 word, kept); connector 0.4.25 treats it as "hold, send later".
+
+### CW-1230 round 3 (the Codex check of round 2, review2/codex_review2.txt; the lead's decisions of 6 Dec 2026): MC31-MC37
+
+**MC31. A snapshot the money job finds before the money day is DEFERRED, never lost (A3-M1).** apply() refuses it with the code
+`deferred_cutoff` (OrderSnapshots::DEFERRED_CUTOFF; its queue row failed 1 with that error: a state of its own, counted apart by
+bin/apply_order_snapshots.php --status), and the money job makes every such row of a money channel waiting again at the start of each run once its
+placing is no longer before the shop's money day (OrderSnapshots::requeueDeferred: one statement per money channel, none without one). The shop
+was answered `stored` and never sends it again: CW keeps it. MC25 stands otherwise.
+**MC32. The link, the unlink and the cutover replan run under the delivery bills' lock (A3-H1),** the lock the hold is set and cleared under
+(RoyalMailBills::setHold): the hold's check and the whole write (the party row, the pins, the days due; the whole replan) are one step that no
+other run's hold can come between (PartyLink, DeliveryBills::inLock; the same session's named lock nests inside the replan's own steps).
+**MC33. The out_of_range answer of a money channel names its money day (A3-X, the contract with connector 0.4.25):** `{"result": "out_of_range",
+"version": n, "money_from": "YYYY-MM-DD"}` (the setting as the API read it); the sender sends such an order again only when CW's day moves. A
+website's answer is as before (no such field).
+**MC34. The pins of the three shops are the base release's (A3-M2).** MC22's re-pin exclusion is scoped to the MONEY channels' labels only
+(RoyalMailBills::pinScope: `a.channel_id NOT IN (money ids) OR (a.parcel_ref IS NOT NULL AND <its shop a party of the label's account>)`); with no
+money channel switched on, the pin statements (pinCommitted, pinDue, the plan's pin-due read) are 059e5310's byte for byte (recorded and
+compared in MoneyChannelsRoyalMailTest), and a website's label whose shop left the account between its write and its pin is pinned as before.
+**MC35. Link and unlink make the affected days due whatever their age (A3-M3).** RoyalMailBills::dueFromAllocations: every service day of the
+party's live allocations (a link) or of the shop's live allocations (an unlink: on its orders, by reference too, its "not on an order", before its
+start) is written due for its account in the link's transaction; the cutover replan plans every due day, also those beyond its 120-day window.
+**MC36. A known fee of 0 is a fee; "Fee not known" in place of an amount (A3-L1).** The order's page shows a money channel's paid first order's fee
+whenever it is known (a 0 the shop reported: a line of 0.00); Real profit's fee line of a money shop says "Fee not known" instead of an amount when
+every paid order of the days has its fee not known (`fee_all_unknown`), else the amount and "fee not known on N orders".
+**MC37. A reference's label stays at the order's level (A3-L2; MC29 narrowed).** The order's page lists it on its own line; a parcel's "not billed
+yet" is cleared only by its own bill lines or label price; the estimate's code is the base release's again (a Woo parcel is never estimated).

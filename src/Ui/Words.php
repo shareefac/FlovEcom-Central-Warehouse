@@ -11482,6 +11482,7 @@ final class Words
         'pay_order_unknown' => 'Fee not known: the shop sent no fee for this order and no rate is set for it',
         'real_pay' => '− Card and payment fees',
         'real_fee_unknown' => 'fee not known on %s orders',
+        'real_fee_all_unknown' => 'Fee not known', // round 3 (A3-L1): every order of the days: no amount
         'by_reference_line' => 'Royal Mail labels put on this order by their reference (no parcel of theirs in CW): %s, on %s',
         'gp_how' => 'Every card order (card, Apple Pay, Google Pay) gets an estimated fee: what the card was charged times the account\'s rate. When Global '
             . 'Payments\' invoice for a month comes (early the next month: My Account > Reporting > Statements), enter it here. Its total net charge then '

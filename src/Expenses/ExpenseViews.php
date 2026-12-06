@@ -509,7 +509,7 @@ final class ExpenseViews
                     'delivery_cost' => null, 'delivery_est' => null, 'est_on' => false, 'fees' => null, 'fees_other' => null, 'fees_from' => null, 'expenses' => null, 'expenses_count' => 0, 'regular' => null, 'real' => null, 'incomplete' => false,
                     'no_cost' => 0, 'own' => null, 'gp' => null, 'gp_est' => 0, 'gp_other' => 0, 'gp_on' => false, 'gp_due' => false, 'gp_from' => null,
                     // CW-1230 round 2 (A-L11, report a): a money shop's fee line is its payment fees; its orders whose fee is not known
-                    'pay' => !in_array($s['code'], self::SHOP_CODES, true), 'fee_unknown' => 0];
+                    'pay' => !in_array($s['code'], self::SHOP_CODES, true), 'fee_unknown' => 0, 'fee_all_unknown' => false];
                 if ($row['started']) {
                     $ranges[$s['id']] = [$a, $to];
                 }
@@ -523,10 +523,14 @@ final class ExpenseViews
             // for those shops only (none: no read): "fee not known" beside their fee line, never a silent 0
             $moneyRanges = array_filter($ranges, fn (int $sid): bool => !in_array($this->codeOf($sid), self::SHOP_CODES, true), ARRAY_FILTER_USE_KEY);
             $unknown = [];
+            $known = [];
             if ($moneyRanges !== []) {
                 [$mw, $mp] = ProfitViews::ranges($moneyRanges, 'day');
-                foreach ($this->db->all("SELECT channel_id, COUNT(*) AS n FROM sale_order WHERE pay_fee_unknown = 1 AND ({$mw}) GROUP BY channel_id", $mp) as $r) {
+                // (round 3, A3-L1: with the paid first orders whose fee IS known, so a period of unknown fees only shows no amount)
+                foreach ($this->db->all('SELECT channel_id, COALESCE(SUM(pay_fee_unknown = 1), 0) AS n, COALESCE(SUM(pay_fee_unknown = 0), 0) AS k FROM sale_order '
+                    . "WHERE parent_ref IS NULL AND ({$mw}) GROUP BY channel_id", $mp) as $r) {
                     $unknown[(int) $r['channel_id']] = (int) $r['n'];
+                    $known[(int) $r['channel_id']] = (int) $r['k'];
                 }
             }
             $due = self::gpDueMany($this->db, array_intersect_key(array_map(static fn (array $g): string => $g['account'], $gp), $ranges), $ranges);
@@ -580,6 +584,8 @@ final class ExpenseViews
                     $row['gp_on'] = true;
                     $row['gp_from'] = (string) $row['from'];
                     $row['fee_unknown'] = $unknown[$sid] ?? 0;
+                    // round 3 (A3-L1): every paid order of the days with its fee not known: the line says so, no amount
+                    $row['fee_all_unknown'] = ($unknown[$sid] ?? 0) > 0 && ($known[$sid] ?? 0) === 0;
                 }
                 if ($withExpenses) {
                     $e = $exp[$sid] ?? ['net' => 0, 'count' => 0];

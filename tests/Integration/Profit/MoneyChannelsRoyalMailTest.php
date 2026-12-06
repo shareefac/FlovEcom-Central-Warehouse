@@ -53,6 +53,7 @@ final class MoneyChannelsRoyalMailTest extends StockTestCase
 
     protected function tearDown(): void
     {
+        $this->hold(false); // a failed test never leaves the writes held for the next one (app_setting is a seed table)
         foreach ($this->restore as $key => $json) {
             self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = ?', [$json ?? '""', $key]);
         }

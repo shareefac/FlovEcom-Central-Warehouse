@@ -37,7 +37,8 @@ final class PartyLink
     /** A-M9: the only party -> shop links this tool makes or takes back (party code => shop code). */
     public const PAIRS = ['hayativapes' => 'hayativapes', 'eluxsalt' => 'eluxsalt'];
 
-    public function __construct(private readonly Db $db)
+    /** @param int $lockWaitSec how long a write waits for the delivery bills' lock (the tests: shorter) */
+    public function __construct(private readonly Db $db, private readonly int $lockWaitSec = DeliveryBills::LOCK_WAIT_SEC)
     {
     }
 
@@ -54,21 +55,31 @@ final class PartyLink
         if (!$apply) {
             return $plan($this->db, false) + ['applied' => false];
         }
-        $r = $this->db->transaction(function (Db $db) use ($caller, $plan, $partyCode, $by): array {
+        // round 3 (A3-H1): under the delivery bills' lock, the one the hold is set and cleared under (RoyalMailBills::setHold): the hold's check and
+        // the whole write (the party, the pins, the days due) are one step no other run's hold can come between
+        $r = (new DeliveryBills($this->db, null, null, $this->lockWaitSec))->inLock(fn (): array => $this->db->transaction(function (Db $db) use ($caller, $plan, $partyCode, $by): array {
             $p = $plan($db, true);
             if ($p['result'] === 'same') {
                 return $p;
             }
             $ch = $p['after']['channel'] === null ? null : (int) $db->value('SELECT id FROM channel WHERE code = ?', [$p['after']['channel']]);
+            $rm = new RoyalMailBills($db);
             if ($p['result'] === 'unlink') {
+                $was = (int) $db->value('SELECT id FROM channel WHERE code = ?', [(string) $p['before']['channel']]);
                 // A-M5: its pinned labels unpinned with the link (their keys due): the cutover replan plans them by the party's rules again
-                $p['unpinned'] = (new RoyalMailBills($db))->unpinShop((int) $db->value('SELECT id FROM channel WHERE code = ?', [(string) $p['before']['channel']]));
+                $p['unpinned'] = $rm->unpinShop($was);
+                // A3-M3: and every day of the shop's live allocations due, whatever its age (a reference's allocation has no pin; an old one is outside
+                // the replan's window): the cutover replan plans every due day
+                $p['due_days'] = $rm->dueFromAllocations($was, null);
+            } else {
+                // A3-M3: the party's live allocations' days due, whatever their age, so the cutover replan moves every one of them
+                $p['due_days'] = $rm->dueFromAllocations(null, (int) $db->value('SELECT id FROM delivery_party WHERE code = ?', [$partyCode]));
             }
             $db->exec('UPDATE delivery_party SET channel_id = ?, channel_from = ? WHERE code = ?', [$ch, $p['after']['from'], $partyCode]);
             Audit::write($db, $caller, 'delivery_party.' . $p['result'], 'delivery_party', $partyCode, null, ['party' => $partyCode, 'channel' => $p['after']['channel'],
                 'from' => $p['after']['from'], 'before' => $p['before'], 'held_by' => RoyalMailBills::heldBy($db), 'by' => mb_substr($by, 0, 64)]);
             return $p;
-        });
+        }));
         // read back after the commit: what the row holds now
         $now = $this->db->one('SELECT c.code, p.channel_from FROM delivery_party p LEFT JOIN channel c ON c.id = p.channel_id WHERE p.code = ?', [$partyCode]) ?? [];
         $after = ['channel' => ($now['code'] ?? null) === null ? null : (string) $now['code'], 'from' => ($now['channel_from'] ?? null) === null ? null : (string) $now['channel_from']];
@@ -90,10 +101,14 @@ final class PartyLink
         if ($caller->staffUserId !== null) {
             throw new CwException('forbidden', 'the cutover replan is the go-live kit\'s (a server tool) only', 403);
         }
-        if ($run === '' || RoyalMailBills::heldBy($this->db) !== $run) {
-            throw new CwException('not_held', 'the Royal Mail writes are not held by this run: nothing was planned', 409);
-        }
-        return (new RoyalMailBills($this->db))->replan($caller, $accountId, RoyalMailBills::REPLAN_DAYS, $run);
+        // round 3 (A3-H1): the hold checked and the whole replan run under the delivery bills' lock (taken again inside by each step: the same
+        // session's named lock nests), so no other run's hold can come between the check and the plan
+        return (new DeliveryBills($this->db, null, null, $this->lockWaitSec))->inLock(function () use ($caller, $run, $accountId): int {
+            if ($run === '' || RoyalMailBills::heldBy($this->db) !== $run) {
+                throw new CwException('not_held', 'the Royal Mail writes are not held by this run: nothing was planned', 409);
+            }
+            return (new RoyalMailBills($this->db, null, $this->lockWaitSec))->replan($caller, $accountId, RoyalMailBills::REPLAN_DAYS, $run);
+        });
     }
 
     /** @return array{result: string, party: string, before: array{channel: ?string, from: ?string}, after: array{channel: ?string, from: ?string}} */

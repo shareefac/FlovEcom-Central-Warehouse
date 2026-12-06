@@ -145,8 +145,8 @@ final class DeliveryViews
         $rm = RoyalMailViews::orderParcels($db, $channelId, $ref);
         $rmRead = $db->value("SELECT 1 FROM carrier_account a JOIN carrier c ON c.code = a.carrier AND c.family = 'pooled' JOIN carrier_account_party ap ON ap.account_id = a.id "
             . "JOIN delivery_party p ON p.id = ap.party_id AND p.channel_id = ? WHERE a.state = 'active' LIMIT 1", [$channelId]) !== null;
-        // CW-1230 round 2: the Royal Mail labels the order took by their REFERENCE (a money channel's; no parcel of theirs in CW: key ''): listed on
-        // their own, and a Royal Mail parcel of the order is then not "not billed yet" (the order's base charge is there: the estimate says the same)
+        // CW-1230 round 2-3 (A3-L2): the Royal Mail labels the order took by their REFERENCE (a money channel's; no parcel of theirs in CW: key ''):
+        // listed at the ORDER's level only; a parcel's "not billed yet" is cleared only by its OWN bill lines or label price (parcel evidence)
         $byRef = $rm[''] ?? null;
         foreach ($parcels as $p) {
             $lines = $byParcel[strtolower((string) $p['parcel_ref'])] ?? [];
@@ -155,7 +155,7 @@ final class DeliveryViews
             // or in-store one never.
             $carrier = strtolower((string) $p['carrier']);
             $waits = $lines === [] && $pooled === null && $p['removed_at'] === null && (in_array($carrier, DeliveryBills::DPD_PARCELS, true)
-                || ($rmRead && $carrier === 'royal_mail' && $byRef === null));
+                || ($rmRead && $carrier === 'royal_mail'));
             $out[] = $p + ['bill_lines' => $lines, 'bill_cost' => array_sum(array_map(static fn (array $l): int => (int) $l['cost'], $lines)) + ($pooled['pence'] ?? 0),
                 'bills' => array_values(array_unique([...array_map(static fn (array $l): string => (string) $l['invoice_no'], $lines), ...($pooled['bills'] ?? [])])),
                 'pooled' => $pooled, 'not_billed' => $waits];
