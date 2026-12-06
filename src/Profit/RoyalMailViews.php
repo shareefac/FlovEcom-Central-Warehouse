@@ -114,7 +114,8 @@ final class RoyalMailViews
     public function checkWhere(array $where): array
     {
         $shops = [];
-        foreach ($this->db->all('SELECT id, name FROM channel WHERE ' . \CW\ChannelKind::siteSql($this->db)) as $r) { // HY8: no orders_only shop
+        // HY8: no orders_only shop ... CW-1230 (MC15): a money channel's labels go on its orders: its name is shown
+        foreach ($this->db->all('SELECT id, name FROM channel WHERE ' . \CW\ChannelKind::profitSql($this->db)) as $r) {
             $shops[(int) $r['id']] = (string) $r['name'];
         }
         $parties = [];

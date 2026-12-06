@@ -256,7 +256,7 @@ final class OwnerDashboard
             $spans = self::spans([[$page && $compare ? $cf : $from, $to], ...($page ? [[min($t->modify('-6 days')->format('Y-m-d'), $t->format('Y-m-01')), $today]] : [])]);
             $spanSql = '(' . implode(' OR ', array_fill(0, count($spans), 'day BETWEEN ? AND ?')) . ')';
             $spanArgs = array_merge(...array_map(static fn (array $s): array => [$s[0], $s[1]], $spans));
-            $shops = $xv->shops();
+            $shops = $xv->realShops(); // CW-1230 (MC15): the three shops and the money channels side by side
             $shopIds = array_map(static fn (array $s): int => (int) $s['id'], $shops);
             // the trading figures of "All shops" are every channel's, as Profit summary's (an id of 0 matches nothing: never an empty IN)
             $ids = $shop === null ? array_map(static fn (array $s): int => (int) $s['id'], $sv->stores()) : [$shop];

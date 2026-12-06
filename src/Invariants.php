@@ -248,6 +248,8 @@ final class Invariants
      *   OO1 no sale_order; OO2 no order_snapshot / order_snapshot_queue; OO3 no item_channel_mode, site_writer off, no relay grants;
      *   OO4 no carrier_invoice; OO5 no gp_fee_order, no paypal_txn of it (main shop or where a cost counts); OO6 no delivery_party linked;
      *   OO7 every listing mapped, 1 unit per item, linked; OO8 every unit linked (sku_id set), none held, no held reservation.
+     *   CW-1230 (MC17): a MONEY channel (its money switch on) instead has no sale_order placed before its money day (OO1) and no delivery party
+     *   linked from before it or with no day (OO6); its snapshots are allowed (OO2).
      *
      * @return list<string>
      */
@@ -276,8 +278,30 @@ final class Invariants
         foreach ($channels as $c) {
             $id = (int) $c['id'];
             $code = (string) $c['code'];
+            // CW-1230 (0094, docs/decisions.md MC17): a MONEY channel (its money switch on) has its orders, snapshots and Royal Mail party like a
+            // website: OO1, OO2 and OO6 are checked the other way (no order placed before its money day; its party linked from that day at the
+            // earliest, never with no day). OO3-OO5, OO7, OO8 stay: no writer, delivery bill, card-fee or PayPal row of it ever (its payment fee
+            // is on its order's own row: MC12).
+            $money = ChannelKind::moneyDay($db, $code);
+            if ($money !== null) {
+                if (isset($tables['sale_order'])) {
+                    foreach ($db->column('SELECT order_ref FROM sale_order WHERE channel_id = ? AND (placed_at IS NULL OR placed_at < ?) ORDER BY order_ref LIMIT '
+                        . self::MAX_PER_CHECK, [$id, ChannelKind::dayStartUtc($money)]) as $k) {
+                        $v[] = "OO1: money channel {$code} has a sale order placed before its money day {$money}: {$k}";
+                    }
+                }
+                if (isset($tables['delivery_party'])) {
+                    foreach ($db->column('SELECT code FROM delivery_party WHERE channel_id = ? AND (channel_from IS NULL OR channel_from < ?) ORDER BY code LIMIT '
+                        . self::MAX_PER_CHECK, [$id, $money]) as $k) {
+                        $v[] = "OO6: money channel {$code} is the shop of delivery party {$k} from before its money day {$money}";
+                    }
+                }
+            }
             foreach ($checks as $table => [$no, $sql, $says]) {
                 if (!isset($tables[$table])) {
+                    continue;
+                }
+                if ($money !== null && in_array($no, ['OO1', 'OO2', 'OO6'], true)) {
                     continue;
                 }
                 $params = substr_count($sql, '?') === 2 ? [$id, $id] : [$id];

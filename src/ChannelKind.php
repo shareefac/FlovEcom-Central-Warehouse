@@ -71,6 +71,87 @@ final class ChannelKind
     }
 
     /**
+     * CW-1230 (0094, docs/decisions.md MC1): the setting that switches an orders_only channel's MONEY on: this prefix + its code, a UK day
+     * ("" = off). A "money channel" is an orders_only channel whose day is set: its order snapshots are taken from that day (in place of the
+     * three shops' first reservation), it is a shop of the profit pages; its kind, its stock routes and every refusal of HY7 but the snapshots,
+     * the re-cost and (by a guarded tool) its Royal Mail party stay as they are.
+     */
+    public const MONEY_FROM = 'profit.money_from_';
+
+    /** The day a money channel's money counts from (UK day), read from the channel row ($row: SELECT *); null: a website, or no day set. */
+    public static function moneyFromRow(Db $db, array $row): ?string
+    {
+        return self::fromRow($row) === self::ORDERS_ONLY ? self::moneyDay($db, (string) $row['code']) : null;
+    }
+
+    /** The day a money channel's money counts from (UK day); null: no such channel, a website, or an orders_only channel switched off. */
+    public static function moneyFrom(Db $db, int $channelId): ?string
+    {
+        $row = $db->one('SELECT * FROM channel WHERE id = ?', [$channelId]);
+        return $row === null ? null : self::moneyFromRow($db, $row);
+    }
+
+    public static function isMoney(Db $db, int $channelId): bool
+    {
+        return self::moneyFrom($db, $channelId) !== null;
+    }
+
+    /** The day set for shop $code (its MONEY_FROM setting: a real Y-m-d; "", no row or anything else: null). Reads the setting only. */
+    public static function moneyDay(Db $db, string $code): ?string
+    {
+        $v = $db->value('SELECT JSON_UNQUOTE(value_json) FROM app_setting WHERE setting_key = ?', [self::MONEY_FROM . $code]);
+        if (!is_string($v) || preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D', $v) !== 1) {
+            return null;
+        }
+        $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $v, Clock::utc());
+        return $d !== false && $d->format('Y-m-d') === $v ? $v : null;
+    }
+
+    /**
+     * The money channels' ids now (MC1), in id order: orders_only channels whose day is set. A schema before 0089: none. One read of the
+     * channels and one of their settings.
+     *
+     * @return list<int>
+     */
+    public static function moneyIds(Db $db): array
+    {
+        if (!self::hasColumn($db)) {
+            return [];
+        }
+        $out = [];
+        foreach ($db->all("SELECT id, code FROM channel WHERE kind = 'orders_only' ORDER BY id") as $c) {
+            if (self::moneyDay($db, (string) $c['code']) !== null) {
+                $out[] = (int) $c['id'];
+            }
+        }
+        return $out;
+    }
+
+    /** The SQL condition "channel <alias> is a money channel" (its ids inlined: whole numbers read here; none: never). */
+    public static function moneySql(Db $db, string $alias = ''): string
+    {
+        $ids = self::moneyIds($db);
+        return $ids === [] ? '1 = 0' : ($alias === '' ? '' : $alias . '.') . 'id IN (' . implode(', ', $ids) . ')';
+    }
+
+    /**
+     * CW-1230 (D6, MC15): the SQL condition "channel <alias> is a shop of CW's profit": a website, or a money channel. On a schema before 0089:
+     * always true (every channel is a site).
+     */
+    public static function profitSql(Db $db, string $alias = ''): string
+    {
+        $ids = self::moneyIds($db);
+        return $ids === [] ? self::siteSql($db, $alias) : '(' . self::siteSql($db, $alias) . ' OR ' . self::moneySql($db, $alias) . ')';
+    }
+
+    /** The UTC moment (Clock::db's form) a UK day starts: a money channel's boundary for the day files (MC4). */
+    public static function dayStartUtc(string $day): string
+    {
+        $t = new \DateTimeImmutable($day . ' 00:00:00', new \DateTimeZone('Europe/London'));
+        return Clock::db($t->setTimezone(Clock::utc()));
+    }
+
+    /**
      * HY7: refuses (422 orders_only_channel) when channel $id is an orders_only channel. $what names what was asked for, in the words of the
      * refusal ("a delivery bill's shop", "a PayPal shop list", ...). An unknown id passes (the caller's own check answers it).
      */

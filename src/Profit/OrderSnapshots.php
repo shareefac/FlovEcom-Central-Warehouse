@@ -169,17 +169,20 @@ final class OrderSnapshots
         if (!in_array($source, self::SOURCES, true)) {
             throw new \InvalidArgumentException("unknown snapshot source {$source}");
         }
-        // CW-1145 (HY7): an orders_only shop (Hayati Vapes) sends no money: no snapshot of its orders is taken (the API, the day files)
-        \CW\ChannelKind::refuse($this->db, $channelId, 'given an order snapshot');
+        // CW-1145 (HY7): an orders_only shop sends no money: no snapshot of its orders is taken (the API, the day files) ... CW-1230 (MC2): unless
+        // its money switch is on (a money channel: its own body shapes, its own boundary)
+        $money = self::moneyOrRefuse($this->db, $channelId);
         $ref = SnapshotBody::orderRef($ref, 'ref');
         $now = ($this->clock)();
-        $body = SnapshotBody::parse($raw, $now);
+        $body = SnapshotBody::parse($raw, $now, $money !== null);
         if (strcasecmp((string) $body['parent_ref'], $ref) === 0) {
             throw new CwException('bad_snapshot', 'parent_ref must be another order', 400, ['field' => 'parent_ref']);
         }
         // The backfill's boundary on the live feed too (PR154): an order CW never held (placed before the store's first reservation) is not
-        // counted, its returns are booked through the historical path, which the profit does not match.
-        if ($inRangeOnly && self::beforeFirstReservation($this->db, $channelId, $body['placed_at'])) {
+        // counted, its returns are booked through the historical path, which the profit does not match. CW-1230 (MC4): a money channel's boundary
+        // is its money switch's day (an order placed before that UK day: out_of_range).
+        if ($inRangeOnly && ($money !== null ? self::beforeMoneyFrom($money, $body['placed_at'])
+            : self::beforeFirstReservation($this->db, $channelId, $body['placed_at']))) {
             return ['result' => self::OUT_OF_RANGE, 'version' => $body['version']];
         }
         // A line of another order (or a unit of another order in CW) is refused here, by reads that lock nothing; the money work checks
@@ -341,6 +344,57 @@ final class OrderSnapshots
 
     /** The most milliseconds the live feed's boundary read may take (beforeFirstReservation()). */
     public const BOUNDARY_READ_MS = 1000;
+
+    /**
+     * CW-1230 (MC4): whether an order placed at $placed (UTC; null: not known, before it as above) is before a money channel's first day $day
+     * (its UK day is earlier). Pure.
+     */
+    public static function beforeMoneyFrom(string $day, ?string $placed): bool
+    {
+        return $placed === null || ReportRefresh::ukDay($placed) < $day;
+    }
+
+    /**
+     * The boundary of a store's day files (bin/import_order_snapshots.php without --allow-unreserved), UTC: an order placed before it is refused,
+     * the file whole (PR148). A website: its first reservation in CW (none yet: the far future, every order before it), exactly as before; a
+     * money channel (MC4): the start of its money switch's UK day. Null: an orders_only shop switched off (the file is refused by its kind).
+     *
+     * @return array{0: ?string, 1: string} the boundary and how the tool says it
+     */
+    public static function fileBoundary(Db $db, int $channelId): array
+    {
+        $money = \CW\ChannelKind::moneyFrom($db, $channelId);
+        if ($money !== null) {
+            return [\CW\ChannelKind::dayStartUtc($money), "the shop's money switch (profit.money_from): from {$money} (UK), " . \CW\ChannelKind::dayStartUtc($money) . ' UTC'];
+        }
+        $first = self::firstReservation($db, $channelId);
+        return [$first === null ? '9999-12-31 00:00:00.000000' : $first,
+            'the store\'s first reservation in CW: ' . ($first === null ? 'none yet (every order is before it)' : $first . ' UTC')];
+    }
+
+    /**
+     * CW-1230 (MC2): the money channel's first day for a snapshot of channel $id; null: a website (or no such channel: its own checks answer);
+     * an orders_only channel whose money is off is refused, 422 orders_only_channel, as before (HY7). One read of the channel (a website: the
+     * same one read as before); its setting for an orders_only channel.
+     */
+    public static function moneyOrRefuse(Db $db, int $channelId): ?string
+    {
+        return self::moneyChannel($db, $channelId)['day'] ?? null;
+    }
+
+    /** moneyOrRefuse() with the shop's code: null for a website. @return array{day: string, code: string}|null */
+    private static function moneyChannel(Db $db, int $channelId): ?array
+    {
+        $row = $db->one('SELECT * FROM channel WHERE id = ?', [$channelId]);
+        if ($row === null || \CW\ChannelKind::fromRow($row) !== \CW\ChannelKind::ORDERS_ONLY) {
+            return null;
+        }
+        $day = \CW\ChannelKind::moneyFromRow($db, $row);
+        if ($day === null) {
+            \CW\ChannelKind::refuse($db, $channelId, 'given an order snapshot');
+        }
+        return ['day' => (string) $day, 'code' => (string) $row['code']];
+    }
 
     /** The name of an order's intake lock (accept() only; never the money work's guard, so the API never waits for it). Case as the key's. */
     public static function intakeLockName(int $channelId, string $ref): string
@@ -707,7 +761,8 @@ final class OrderSnapshots
      */
     public function recompute(int $channelId, string $ref, array|\Closure $override = [], bool $keepOthers = false): bool
     {
-        \CW\ChannelKind::refuse($this->db, $channelId, 'given an order snapshot'); // CW-1145 (HY7): the ERP sales import, the re-cost
+        // CW-1145 (HY7): the ERP sales import, the re-cost ... CW-1230 (MC2): a money channel's orders are worked out again like a website's
+        self::moneyOrRefuse($this->db, $channelId);
         $this->deferred = false;
         $intake = null;
         $this->paypalOrders = [];
@@ -960,6 +1015,9 @@ final class OrderSnapshots
      */
     public function apply(Db $db, int $channelId, string $ref, array $body, string $now, array $override = [], bool $keepOthers = false): void
     {
+        // CW-1230 (MC2, MC5, MC12): a money channel's order (its lines' items by their CW code, never a reservation unit or a listing; its
+        // payment fee); an orders_only channel whose money was switched off since its snapshot was taken is refused here (HY7). A website: null.
+        $money = self::moneyChannel($db, $channelId);
         // A batch tool's costs by line id without case (as the line's key compares).
         $override = array_change_key_case($override, CASE_LOWER);
         // The days it moves (E4: the daily facts' locks first, then the day guards, before any row of the order; the order a rebuild keeps too):
@@ -1061,9 +1119,10 @@ final class OrderSnapshots
         $paid = $body['paid_at'];
         $day = $paid === null ? null : ReportRefresh::ukDay((string) $paid);
 
-        // The CW item of each line: the unit's own at the sale, else the listing's link now (an item fixed with its cost stays).
+        // The CW item of each line: the unit's own at the sale, else the listing's link now (an item fixed with its cost stays). CW-1230 (MC5): a
+        // money channel's line names its CW item code; its unit ids (W<woo id>.<line>.<n>) are never its line ids: no unit is read
         $units = [];
-        foreach (array_chunk($ids, 500) as $chunk) {
+        foreach ($money !== null ? [] : array_chunk($ids, 500) as $chunk) {
             foreach ($db->all('SELECT u.unit_id, u.listing_id, u.sku_id, u.units_per_item, u.state, r.order_ref FROM reservation_unit u JOIN reservation r ON r.id = u.reservation_id '
                 . 'WHERE u.channel_id = ? AND u.unit_id IN (' . self::marks($chunk) . ')', [$channelId, ...$chunk]) as $r) {
                 if (strcasecmp((string) $r['order_ref'], $ref) !== 0) {
@@ -1077,7 +1136,10 @@ final class OrderSnapshots
         }
         $variants = array_values(array_unique(array_map(static fn (array $l): string => (string) $l['variant_id'], $body['lines'])));
         $listings = [];
-        foreach (array_chunk($variants, 500) as $chunk) {
+        // CW-1230 (MC5): a money channel's line is the item whose code it names, read by its code (uq_sku_code); a code that is no CW item, or an
+        // item merged into another (its code is not the item sold any more), leaves the line with no item, as a website's unlinked listing
+        $byCode = $money === null ? [] : self::itemsByCode($db, $variants);
+        foreach ($money !== null ? [] : array_chunk($variants, 500) as $chunk) {
             foreach ($db->all('SELECT id, external_variant_id, sku_id, units_per_item, status FROM channel_listing WHERE channel_id = ? AND external_variant_id IN ('
                 . self::marks($chunk) . ')', [$channelId, ...$chunk]) as $r) {
                 $listings[strtolower((string) $r['external_variant_id'])] = $r;
@@ -1107,6 +1169,10 @@ final class OrderSnapshots
                 $sku = $u['sku_id'] === null ? null : (int) $u['sku_id'];
                 $upi = (int) $u['units_per_item'];
                 $listing = (int) $u['listing_id'];
+            } elseif ($money !== null) {
+                $sku = $byCode[strtoupper((string) $l['variant_id'])] ?? null; // MC5: one CW unit a line (D3), no listing
+                $upi = 1;
+                $listing = null;
             } else {
                 $linked = $li !== null && in_array((string) $li['status'], ['mapped', 'quarantined'], true) && $li['sku_id'] !== null;
                 $sku = $linked ? (int) $li['sku_id'] : null;
@@ -1222,6 +1288,9 @@ final class OrderSnapshots
             'parent_ref' => $body['parent_ref'], 'sub_of' => $body['sub_of'] ?? null, 'vat_bp' => $vatBp, 'snapshot_version' => (int) $body['version'],
             'first_at' => $old === null ? $now : (string) $old['first_at'], 'updated_at' => $now,
         ];
+        // CW-1230 (0094, MC12, MC13): a money channel's payment fee of the order, decided from this snapshot (the shop's own figure, else the
+        // shop's rate setting now x what was charged); every other order 0 / 0 / NULL, as the columns' defaults (its figures never move)
+        $order += MoneyFees::forOrder($db, $money['code'] ?? null, $body, (int) $order['grand_inc'], $day, $body['parent_ref'] !== null);
         // Its re-sends (the cost that belongs to it), as stored now: every replacement of its chain (a replacement of a replacement too) when it
         // is a first order; none when it is a replacement itself: theirs go on the first order of the chain (the owner's rule; the second final
         // review of 3c31d94, a-M9, c-M6, PR143).
@@ -1596,6 +1665,25 @@ final class OrderSnapshots
             $r['open_own'] += (int) ($open['open_own'] ?? 0);
         }
         return $r;
+    }
+
+    /**
+     * CW-1230 (MC5): the items whose code a money channel's lines name, by their code in upper case: the item itself, never one merged into
+     * another (a code whose item was merged is not the item sold: the line has no item, as an unknown code). Read by the code's key, 500 a
+     * statement, no lock (as a website's listings are read).
+     *
+     * @param list<string> $codes
+     * @return array<string, int> upper-case code => item id
+     */
+    public static function itemsByCode(Db $db, array $codes): array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('strtoupper', $codes))), 500) as $chunk) {
+            foreach ($db->all('SELECT id, code FROM sku WHERE merged_into_sku_id IS NULL AND code IN (' . self::marks($chunk) . ')', $chunk) as $r) {
+                $out[strtoupper((string) $r['code'])] = (int) $r['id'];
+            }
+        }
+        return $out;
     }
 
     /** @param list<array<string, mixed>> $parcels */

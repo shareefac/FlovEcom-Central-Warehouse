@@ -734,9 +734,16 @@ final class DeliveryBills
             . 'bills and upload the file again. Nothing was saved.', $account), 422, ['field' => 'shop']);
     }
 
-    /** The UK day of the shop's first reservation in CW (OrderSnapshots::firstReservation); null: none yet (every line is before it). */
+    /**
+     * The UK day of the shop's first reservation in CW (OrderSnapshots::firstReservation); null: none yet (every line is before it). CW-1230 (MC4,
+     * MC9): a money channel's start is its money switch's day (its orders are in CW from that day, whatever its first reservation).
+     */
     public static function startDay(Db $db, int $channelId): ?string
     {
+        $money = \CW\ChannelKind::moneyFrom($db, $channelId);
+        if ($money !== null) {
+            return $money;
+        }
         $first = OrderSnapshots::firstReservation($db, $channelId);
         return $first === null ? null : ReportRefresh::ukDay($first);
     }

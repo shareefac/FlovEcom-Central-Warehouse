@@ -74,10 +74,13 @@ final class RecostSales
         $costs = new ItemCosts($this->db, $settings);
         $service = new OrderSnapshots($this->db, $this->clock, $settings);
         $out = ['orders' => 0, 'lines' => 0, 'moves' => [], 'deferred' => 0, 'pending' => 0];
+        // CW-1230 (MC6): the money channels (an orders_only shop with its money switch on): a line with no item takes the item its CW code names now
+        $moneyIds = array_flip(\CW\ChannelKind::moneyIds($this->db));
         foreach ($orders as $o) {
             $ch = (int) $o['channel_id'];
             $ref = (string) $o['order_ref'];
-            $plan = static fn (Db $db): ?array => self::plan($db, $costs, $ch, $ref, $sources, $from, $to, $skuIds);
+            $money = isset($moneyIds[$ch]);
+            $plan = static fn (Db $db): ?array => self::plan($db, $costs, $ch, $ref, $sources, $from, $to, $skuIds, $money);
             // What would move, read now (the dry run's figures); written under the order's locks from what is stored THEN (a line an import
             // fixed meanwhile is no longer of these sources and is left alone: the Codex review of 92efa82, a11/b11).
             $p = $plan($this->db);
@@ -138,7 +141,8 @@ final class RecostSales
      * @param list<string> $sources
      * @return array{override: array<string, array<string, mixed>>, moves: array<string, int>, pending: int}|null
      */
-    private static function plan(Db $db, ItemCosts $costs, int $ch, string $ref, array $sources, string $from, string $to, ?array $skuIds = null): ?array
+    private static function plan(Db $db, ItemCosts $costs, int $ch, string $ref, array $sources, string $from, string $to, ?array $skuIds = null,
+        bool $money = false): ?array
     {
         // Still paid on one of the days asked for, read again under the order's locks when it is written (a newer snapshot may have moved its
         // payment to another day meanwhile: the final review of 6d59eda, c-M8, PR110).
@@ -148,8 +152,11 @@ final class RecostSales
         }
         $paid = (string) $o['paid_at'];
         $in = implode(', ', array_fill(0, count($sources), '?'));
-        $lines = $db->all("SELECT l.line_id, l.sku_id, l.cost_source, l.costed_by, l.unit_cost_e4, l.variant_id, c.sku_id AS now_sku, c.units_per_item AS now_upi, c.status FROM sale_line l "
-            . 'LEFT JOIN channel_listing c ON c.channel_id = l.channel_id AND c.external_variant_id = l.variant_id '
+        // CW-1230 (MC6): a money channel's line names its CW item code (no listing): the item of that code now, never one merged into another (as
+        // OrderSnapshots::itemsByCode); a website's: its listing's link, exactly as before
+        $lines = $db->all("SELECT l.line_id, l.sku_id, l.cost_source, l.costed_by, l.unit_cost_e4, l.variant_id, "
+            . ($money ? "c.id AS now_sku, 1 AS now_upi, 'mapped' AS status FROM sale_line l LEFT JOIN sku c ON c.code = l.variant_id AND c.merged_into_sku_id IS NULL "
+                : 'c.sku_id AS now_sku, c.units_per_item AS now_upi, c.status FROM sale_line l LEFT JOIN channel_listing c ON c.channel_id = l.channel_id AND c.external_variant_id = l.variant_id ')
             . "WHERE l.channel_id = ? AND l.order_ref = ? AND l.removed_at IS NULL AND l.cost_source IN ({$in})"
             . ($skuIds === null ? '' : ' AND l.sku_id IN (' . implode(', ', array_fill(0, count($skuIds), '?')) . ')'), [$ch, $ref, ...$sources, ...($skuIds ?? [])]);
         if ($lines === []) {

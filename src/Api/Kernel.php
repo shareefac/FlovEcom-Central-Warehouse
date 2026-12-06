@@ -34,7 +34,8 @@ use CW\Db;
  *      authenticate: the key's hash AND the channel's IP allowlist (Auth)     401 / 403
  *   3. route                                                                    404 / 405
  *   3b. CW-1145 (HY2): a route this channel's KIND may not call                 403 not_for_this_channel
- *       (an orders_only channel: only ORDERS_ONLY_ROUTES; a website: never the orders_only routes ORDERS_ONLY_OWN, CW-1224 HS2)
+ *       (an orders_only channel: only ORDERS_ONLY_ROUTES, and MONEY_ROUTES while its money switch is on (CW-1230, MC2); a website: never the
+ *       orders_only routes ORDERS_ONLY_OWN, CW-1224 HS2)
  *   4. a stock-writing route while the channel is `off`                        409 channel_off
  *   5. every POST needs an Idempotency-Key                                      400
  *   6. the controller; domain outcomes come back as stored OpResults (replays included)
@@ -85,6 +86,11 @@ final class Kernel
     public const ITEM_STOCK_ROUTE = 'POST /v1/items/stock';
     /** The routes ONLY an orders_only channel may call: a website is refused each (403 not_for_this_channel). */
     public const ORDERS_ONLY_OWN = [self::UNITS_ROUTE, self::ITEM_STOCK_ROUTE];
+    /**
+     * CW-1230 (docs/decisions.md MC2): the route an orders_only channel may call ONLY while its money switch is on (a money channel:
+     * CW\ChannelKind::moneyFrom): its order snapshots. Switched off: 403 not_for_this_channel, as before (HY2). A website: as before.
+     */
+    public const MONEY_ROUTES = ['PUT /v1/orders/{ref}/snapshot'];
 
     /** MySQL errors that mean "try again shortly": deadlock after retries, lock wait timeout. */
     private const BUSY_CODES = [1205, 1213];
@@ -149,7 +155,10 @@ final class Kernel
         $channel = (new Auth($db, $this->log))->authenticate($req);
         [$route, $params] = $this->router()->match($req->method, $req->path);
         $sig = $route->method . ' ' . $route->pattern;
-        if ($channel->ordersOnly() ? !in_array($sig, self::ORDERS_ONLY_ROUTES, true) : in_array($sig, self::ORDERS_ONLY_OWN, true)) {
+        // (CW-1230, MC2: a money channel's snapshot route read only for an orders_only channel asking for it: one read of its setting)
+        if ($channel->ordersOnly() ? !in_array($sig, self::ORDERS_ONLY_ROUTES, true)
+                && !(in_array($sig, self::MONEY_ROUTES, true) && \CW\ChannelKind::isMoney($db, $channel->id))
+            : in_array($sig, self::ORDERS_ONLY_OWN, true)) {
             throw new CwException('not_for_this_channel', $channel->ordersOnly()
                 ? 'this shop\'s orders only hold and take stock in CW (orders_only): this call is not for it'
                 : 'this call is for a shop whose orders only hold and take stock in CW (orders_only)', 403);

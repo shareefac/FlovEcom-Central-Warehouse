@@ -24,9 +24,24 @@ use CW\Reports\ReportRefresh;
  * in CW on that day): its own line; no party, or a party the account does not serve that day: held (shop_unknown, not_served).
  *
  * A label whose price is already on an order stays on that order (sticky: as DPD's DL7, a cost put on an order is never moved to another).
+ *
+ * CW-1230 (docs/decisions.md MC9-MC11; DL57 narrowed for these two parties only): a MONEY channel (an orders_only WooCommerce shop with its money
+ * switch on: Hayati Vapes, Elux Salt) writes its own reference on its labels (REF_FORMS: Hayati `#<order number>`, Elux `8` + the order number
+ * zero-padded to 7 digits). (1) Check e of a label ON one of its parcels takes that form as the parcel's order number. (2) A label on NO CW parcel
+ * whose party (by the account's rules) is a money channel's, served and in CW on the label's day, goes on the ORDER its reference names when
+ * exactly ONE order of that shop has that number, paid, and the label's day is within [its paid UK day - REF_DAYS_BEFORE, + REF_DAYS_AFTER]; else
+ * the party's rules as before. Such an allocation has no parcel (parcel_ref NULL: 0095 lets an order allocation have none) and is never pinned
+ * (RoyalMailBills pins parcels only); the plan's write checks the orders a reference named again (refEvidence(): the same candidates).
  */
 final class LabelDestinations
 {
+    /** CW-1230 (MC10): a money channel's label reference form, by its code: the order number is the (part). */
+    public const REF_FORMS = ['hayativapes' => '/^#([1-9][0-9]{0,9})$/D', 'eluxsalt' => '/^8([0-9]{7})$/D'];
+    /** CW-1230 (MC10): the label's day may be this many days before the order's paid UK day ... */
+    public const REF_DAYS_BEFORE = 1;
+    /** ... and this many after it. */
+    public const REF_DAYS_AFTER = 21;
+
     /** The reasons a label is held (a fixed list: shown on the bill's page). */
     public const HELD = ['two_parcels', 'other_shop', 'carrier', 'ref_differs', 'ref_unusable', 'shop_differs', 'shop_unknown', 'not_served'];
     /** What a plan names for an order it saw at two snapshots: no write passes with it (it is tried again). */
@@ -53,6 +68,9 @@ final class LabelDestinations
                 $byChannel[$p['channel_id']] = $pid;
             }
         }
+        // CW-1230 (MC9): the money channels among the parties' shops (channel id => its code), and the orders their labels' references name
+        $money = self::moneyShops($db, $parties);
+        $refOrders = $money === [] ? [] : self::refOrders($db, $money, $labels);
         $need = [];
         foreach ($labels as $id => $l) {
             if (!isset($sticky[$id])) {
@@ -88,13 +106,16 @@ final class LabelDestinations
                 $pid = $byChannel[(int) $p['channel_id']] ?? null;
                 $ref = $l['reference'] ?? null;
                 $carrier = strtolower((string) $p['carrier']);
+                // CW-1230 (MC11): a money channel's own reference form names the parcel's order number (check e); a website's: as before
+                $moneyNo = isset($money[(int) $p['channel_id']]) ? self::refNumber($money[(int) $p['channel_id']], $ref === null ? null : (string) $ref) : null;
+                $ownRef = $moneyNo !== null && $moneyNo === DeliveryBills::orderNumber((string) $p['order_no']);
                 $out[$id] = match (true) {
                     $pid === null || !self::serves($parties[$pid], $day) => self::held('other_shop'),
                     // royal_mail; or a label made by hand (carrier manual, or none given with the manual flag) with a Royal Mail number; never
                     // another carrier's parcel, manual flag or not (the Codex check r1, MEDIUM 9)
                     !($carrier === 'royal_mail' || (($carrier === 'manual' || ($carrier === '' && (int) $p['is_manual'] === 1))
                         && preg_match(self::RM_TRACKING, (string) $l['tracking_no']) === 1)) => self::held('carrier'),
-                    $ref !== null && (str_starts_with((string) $ref, '#') || DeliveryBills::orderNumber((string) $ref) !== DeliveryBills::orderNumber((string) $p['order_no']))
+                    $ref !== null && !$ownRef && (str_starts_with((string) $ref, '#') || DeliveryBills::orderNumber((string) $ref) !== DeliveryBills::orderNumber((string) $p['order_no']))
                         => self::held('ref_differs'),
                     // a reference given but unusable (kept as a flag only): never put on an order by its tracking number alone (the final review, F6)
                     !empty($l['ref_unusable']) => self::held('ref_unusable'),
@@ -122,6 +143,18 @@ final class LabelDestinations
                 continue;
             }
             $party = $parties[$ruled];
+            // CW-1230 (MC10): a money channel's party in CW on the day: the order its reference names, when exactly one fits
+            if ($party['channel_id'] !== null && isset($money[(int) $party['channel_id']]) && ($party['channel_from'] === null || $day >= $party['channel_from'])) {
+                $hit = self::byReference($refOrders, (int) $party['channel_id'], $money[(int) $party['channel_id']], $l['reference'] ?? null, $day);
+                if ($hit !== null) {
+                    $out[$id] = ['dest' => 'order', 'channel_id' => (int) $party['channel_id'], 'order_ref' => (string) $hit['order_ref'], 'parcel_ref' => null,
+                        'party_id' => null, 'held_reason' => null];
+                    $vk = (int) $party['channel_id'] . '|' . strtolower((string) $hit['order_ref']);
+                    $seen = $hit['snapshot_version'] . '|' . $hit['updated_at'];
+                    $versions[$vk] = isset($versions[$vk]) && $versions[$vk] !== $seen ? self::CONFLICT : $seen;
+                    continue;
+                }
+            }
             if ($rule['before_first'] && $party['channel_id'] !== null) {
                 // below the shop's first CW order number: its order is older than its shop in CW, whatever the label's day (DL78)
                 $out[$id] = ['dest' => 'before_start', 'channel_id' => (int) $party['channel_id'], 'order_ref' => null, 'parcel_ref' => null, 'party_id' => null,
@@ -141,6 +174,126 @@ final class LabelDestinations
         }
         ksort($out);
         ksort($versions, SORT_STRING);
+        return $out;
+    }
+
+    /**
+     * CW-1230 (MC9): the money channels among the account's parties' shops: channel id => its code (only a code with a REF_FORMS form).
+     *
+     * @param array<int, array<string, mixed>> $parties CarrierSettings::parties()
+     * @return array<int, string>
+     */
+    public static function moneyShops(Db $db, array $parties): array
+    {
+        $ids = array_flip(\CW\ChannelKind::moneyIds($db));
+        $out = [];
+        foreach ($parties as $p) {
+            if ($p['channel_id'] !== null && isset($ids[(int) $p['channel_id']])) {
+                $code = (string) $db->value('SELECT code FROM channel WHERE id = ?', [(int) $p['channel_id']]);
+                if (isset(self::REF_FORMS[$code])) {
+                    $out[(int) $p['channel_id']] = $code;
+                }
+            }
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /** CW-1230 (MC10): the order number a money channel's label reference names (its form, the zeros before it taken off); null: not its form. */
+    public static function refNumber(string $code, ?string $ref): ?string
+    {
+        $re = self::REF_FORMS[$code] ?? null;
+        if ($re === null || $ref === null || preg_match($re, $ref, $m) !== 1) {
+            return null;
+        }
+        $no = ltrim($m[1], '0');
+        return $no === '' ? null : $no;
+    }
+
+    /**
+     * CW-1230 (MC10): the orders of the money channels whose numbers these labels' references name, read once per plan (one statement per
+     * channel, by ix_sale_order_no): channel id => order number => its orders (every one of that number, paid or not).
+     *
+     * @param array<int, string> $money moneyShops()
+     * @param array<int, array<string, mixed>> $labels
+     * @return array<int, array<string, list<array{order_ref: string, day: ?string, snapshot_version: string, updated_at: string}>>>
+     */
+    public static function refOrders(Db $db, array $money, array $labels): array
+    {
+        $out = [];
+        foreach ($money as $ch => $code) {
+            $nos = [];
+            foreach ($labels as $l) {
+                $no = self::refNumber($code, isset($l['reference']) ? (string) $l['reference'] : null);
+                if ($no !== null) {
+                    $nos[$no] = true;
+                }
+            }
+            $out[$ch] = [];
+            foreach (array_chunk(array_map('strval', array_keys($nos)), 500) as $chunk) {
+                foreach ($db->all('SELECT order_ref, order_no, day, snapshot_version, updated_at FROM sale_order WHERE order_no IN ('
+                    . implode(', ', array_fill(0, count($chunk), '?')) . ') AND channel_id = ? ORDER BY order_ref', [...$chunk, $ch]) as $r) {
+                    $out[$ch][(string) $r['order_no']][] = ['order_ref' => (string) $r['order_ref'], 'day' => $r['day'] === null ? null : (string) $r['day'],
+                        'snapshot_version' => (string) $r['snapshot_version'], 'updated_at' => (string) $r['updated_at']];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * CW-1230 (MC10): the one order a money channel's label reference names: exactly ONE order of the shop has that number, it is paid, and the
+     * label's day is from REF_DAYS_BEFORE days before its paid UK day to REF_DAYS_AFTER days after it; else null (two orders of one number, none,
+     * not paid, out of the window, no day: the party's rules as before).
+     *
+     * @param array<int, array<string, list<array<string, mixed>>>> $refOrders refOrders()
+     * @return array{order_ref: string, day: ?string, snapshot_version: string, updated_at: string}|null
+     */
+    public static function byReference(array $refOrders, int $ch, string $code, mixed $reference, string $day): ?array
+    {
+        $no = self::refNumber($code, is_string($reference) ? $reference : null);
+        $rows = $no === null ? [] : ($refOrders[$ch][$no] ?? []);
+        if (count($rows) !== 1 || $rows[0]['day'] === null || $day === '') {
+            return null;
+        }
+        $gap = DeliveryBills::daysBetween((string) $rows[0]['day'], $day);
+        return $gap >= -self::REF_DAYS_BEFORE && $gap <= self::REF_DAYS_AFTER ? $rows[0] : null;
+    }
+
+    /**
+     * CW-1230 (MC10; lesson 11): what a plan's reference matches rest on, read again by its write under its guards: for every label whose
+     * reference has a money channel's form, the orders of that number ("channel|lower-case ref|paid day", sorted). Another order of that number
+     * stored since, or one paid on another day, makes the plan old (made again).
+     *
+     * @param array<string, mixed> $account
+     * @param array<int, array<string, mixed>> $labels
+     * @return array<int, list<string>>
+     */
+    public static function refEvidence(Db $db, array $account, array $labels): array
+    {
+        $money = self::moneyShops($db, CarrierSettings::parties($db, (int) $account['id']));
+        if ($money === []) {
+            return [];
+        }
+        $orders = self::refOrders($db, $money, $labels);
+        $out = [];
+        foreach ($labels as $id => $l) {
+            foreach ($money as $ch => $code) {
+                $no = self::refNumber($code, isset($l['reference']) ? (string) $l['reference'] : null);
+                if ($no === null) {
+                    continue;
+                }
+                foreach ($orders[$ch][$no] ?? [] as $o) {
+                    $out[(int) $id][] = $ch . '|' . strtolower($o['order_ref']) . '|' . ($o['day'] ?? '');
+                }
+                $out[(int) $id] ??= [];
+            }
+        }
+        foreach ($out as &$list) {
+            sort($list, SORT_STRING);
+        }
+        unset($list);
+        ksort($out);
         return $out;
     }
 

@@ -79,6 +79,14 @@ final class Settings
         'profit.real_from_vapeandgo' => ['sales_from' => 'vapeandgo'],
         'profit.real_from_electrofag' => ['sales_from' => 'electrofag'],
         'profit.real_from_vapebig' => ['sales_from' => 'vapebig'],
+        // CW-1230 (0094, docs/decisions.md MC1, MC13, MC16): the two WooCommerce shops whose orders only hold and take stock: each one's money
+        // switch (the first UK day its order snapshots are taken; empty: off), its first real profit day (as the three shops': never before the
+        // first day CW holds its sales), and Elux Salt's card fee rate (a percent with history, as a card account's: empty, no estimate)
+        'profit.money_from_hayativapes' => ['money_from' => 'hayativapes'],
+        'profit.money_from_eluxsalt' => ['money_from' => 'eluxsalt'],
+        'profit.real_from_hayativapes' => ['sales_from' => 'hayativapes'],
+        'profit.real_from_eluxsalt' => ['sales_from' => 'eluxsalt'],
+        'profit.card_rate_eluxsalt' => ['min' => '0', 'max' => '10', 'fee_rate' => true],
         // 0080 (docs/decisions.md PPF13): how many days back the nightly PayPal read goes (PayPal's window is 31 days at most), and the "not on an
         // order" alarm in pounds a day (the first fee days are plain dates: empty = not switched on)
         'profit.paypal_reread_days' => ['min' => 1, 'max' => 31],
@@ -607,6 +615,10 @@ final class Settings
                 ChannelKind::refuseCode($this->db, trim($code), "named in {$key}");
             }
         }
+        if (isset($rule['money_from'])) {
+            // CW-1230 (MC1): checked whatever the value (an empty one switches the money off): before the general early return
+            $this->checkMoneyFrom($key, (string) $rule['money_from'], $value);
+        }
         if ($rule === [] || $value === null || $value === '') {
             return;
         }
@@ -689,6 +701,35 @@ final class Settings
                     throw $bad('must be ' . ($sign === 1 ? 'at least' : 'at most') . " {$other} ({$o})");
                 }
             }
+        }
+    }
+
+    /**
+     * CW-1230 (0094, docs/decisions.md MC1): a money switch (profit.money_from_<code>). A day (Y-m-d) or empty. Never for a website (its money
+     * comes as the three shops'); and never so that orders CW holds of the shop fall before it: switched off (empty) only while CW holds no sale
+     * of the shop, moved later only while no order CW holds was placed before the new day (the way back of the go-live kit takes the shop's rows
+     * out first). One indexed read of the shop's orders (its key: channel_id, order_ref).
+     */
+    private function checkMoneyFrom(string $key, string $code, mixed $value): void
+    {
+        $bad = static fn (string $why): CwException => new CwException('bad_value', "{$key}: {$why}", 400, ['key' => $key]);
+        if ($value !== null && $value !== '' && (!is_string($value) || preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/D', $value) !== 1)) {
+            throw $bad('must be a day like 2026-11-01 (empty: off)');
+        }
+        $ch = $this->db->one('SELECT * FROM channel WHERE code = ?', [$code]);
+        if ($ch === null) {
+            return; // no such shop yet: the switch names nothing
+        }
+        if (ChannelKind::fromRow($ch) !== ChannelKind::ORDERS_ONLY) {
+            throw $bad("{$code} is a website: its money comes as the three shops' do, not by this switch");
+        }
+        $first = $this->db->value('SELECT MIN(placed_at) FROM sale_order WHERE channel_id = ?', [(int) $ch['id']]);
+        $any = $first !== null || $this->db->value('SELECT 1 FROM sale_order WHERE channel_id = ? LIMIT 1', [(int) $ch['id']]) !== null;
+        if (($value === null || $value === '') && $any) {
+            throw $bad('CW holds orders of this shop: it cannot be switched off while they are there (the go-live kit\'s way back takes them out first)');
+        }
+        if (is_string($value) && $value !== '' && $first !== null && \CW\Reports\ReportRefresh::ukDay((string) $first) < $value) {
+            throw $bad('CW holds orders of this shop placed before ' . $value . ' (the first on ' . \CW\Reports\ReportRefresh::ukDay((string) $first) . '): the day cannot be after them');
         }
     }
 

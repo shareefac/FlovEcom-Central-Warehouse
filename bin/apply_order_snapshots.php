@@ -55,7 +55,14 @@ exit(Cli::main('apply_order_snapshots', ['max:', 'seconds:', 'status', 'retry-re
         if (array_key_exists('retry-refused', $opts)) {
             $cli->log('refused snapshots to try again: ' . $cli->db->exec('UPDATE order_snapshot_queue SET failed = 0 WHERE failed = 1'));
         }
-        $r = (new OrderSnapshots($cli->db, null, null, OrderSnapshots::QUEUE_LOCK_WAIT_SEC))->applyQueued($max, $seconds);
+        $snapshots = new OrderSnapshots($cli->db, null, null, OrderSnapshots::QUEUE_LOCK_WAIT_SEC);
+        $r = $snapshots->applyQueued($max, $seconds);
         $cli->log(sprintf('applied %d, refused %d, busy %d (left for the next run), waiting %d', $r['applied'], $r['refused'], $r['busy'], $r['left']));
-        return $r['refused'] > 0 ? Cli::PROBLEM : Cli::OK;
+        // CW-1230 (MC14): a money channel's orders estimated at another rate than its setting's now, worked out again (a few hundred a run)
+        $f = \CW\Profit\MoneyFees::catchUp($cli->db, $snapshots);
+        if ($f['orders'] > 0 || $f['failed'] > 0) {
+            $cli->log(sprintf('payment fees worked out again at the rate now: %d orders, %d failed%s', $f['orders'], $f['failed'],
+                $f['errors'] === [] ? '' : ' (' . implode('; ', array_map(static fn (array $e): string => "store {$e['store']} order {$e['order']}: {$e['error']}", $f['errors'])) . ')'));
+        }
+        return $r['refused'] > 0 || $f['failed'] > 0 ? Cli::PROBLEM : Cli::OK;
     }, false, true));

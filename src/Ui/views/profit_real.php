@@ -95,7 +95,7 @@ $gpOn = array_values(array_filter($shops, static fn (array $s): bool => $s['star
 <p class="muted"><?= $word('PROFIT', 'real_fees_not_built') ?></p>
 <?php endif; ?>
 <?php foreach ($gpOn as $s): ?>
-<p class="muted"><?= $say('PROFIT', 'real_gp_note', (string) $s['shop'], \CW\Ui\Html::day((string) $s['gp_from'])) ?></p>
+<p class="muted"><?= $say('PROFIT', in_array($s['code'] ?? '', \CW\Expenses\ExpenseViews::SHOP_CODES, true) ? 'real_gp_note' : 'real_pay_note', (string) $s['shop'], \CW\Ui\Html::day((string) $s['gp_from'])) ?></p>
 <?php endforeach; ?>
 <?php foreach ($gpDoubt ?? [] as $d): ?>
 <p class="note" role="status"><?= $say('PROFIT', 'real_gp_doubt', $gbp((int) $d['net']), \CW\Ui\Html::day((string) $d['date']), (string) $d['month']) ?> <a href="<?= $e('/ui/profit/expenses/' . (int) $d['id']) ?>"><?= $word('PROFIT', 'real_gp_doubt_open') ?></a></p>

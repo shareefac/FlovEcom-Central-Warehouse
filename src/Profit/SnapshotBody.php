@@ -110,12 +110,24 @@ final class SnapshotBody
     public const REASONS = ['not_on_shelf', 'damaged', 'other'];
     /** A paid or label time may be at most this far after CW's clock (the shops' clocks drift a little). */
     public const MAX_AHEAD_SEC = Clock::MAX_AHEAD_SEC;
+    /**
+     * CW-1230 (docs/decisions.md MC3; DESIGN D3, the contract with connector 0.4.25): a MONEY channel's (an orders_only WooCommerce shop with its
+     * money switch on) own shapes, checked only for such a channel (parse() with $money): a line's variant_id is the CW item CODE (CW-nnnnnn, the
+     * commit's code rule upper case, at most 32 characters: CW resolves it to the item itself, MC5), a parcel ref is the shop's Woo parcel row
+     * `wpa:<digits>`. Every other field is the three shops' (the order ref and a line id are digits: the Woo order id and the Woo line id x 1000 +
+     * n). A website's body is parsed exactly as before: its shapes, keys and hash never change.
+     */
+    public const MONEY_VARIANT_ID = '/^CW-[0-9]{6,29}$/D';
+    public const MONEY_PARCEL_REF = '/^wpa:[0-9]{1,18}$/D';
+    private const MONEY_VARIANT_WORDS = "a CW item code: CW- and at least 6 digits, upper case (CW-003392)";
 
     /**
      * @param array<string, mixed> $raw the decoded JSON object
+     * @param bool $money CW-1230 (MC3): the body of a MONEY channel (its own variant and parcel shapes, and the optional payment_fee_pence); false:
+     *        a website's, exactly as before
      * @return array<string, mixed> the normalised body
      */
-    public static function parse(array $raw, \DateTimeImmutable $now): array
+    public static function parse(array $raw, \DateTimeImmutable $now, bool $money = false): array
     {
         if (($raw['v'] ?? null) !== 1) {
             throw self::bad('v', 'v must be 1');
@@ -188,7 +200,8 @@ final class SnapshotBody
             }
             $line = [
                 'line_id' => $id,
-                'variant_id' => self::ref($l['variant_id'] ?? null, "{$f}.variant_id", self::VARIANT_ID, self::VARIANT_WORDS),
+                'variant_id' => $money ? self::ref($l['variant_id'] ?? null, "{$f}.variant_id", self::MONEY_VARIANT_ID, self::MONEY_VARIANT_WORDS)
+                    : self::ref($l['variant_id'] ?? null, "{$f}.variant_id", self::VARIANT_ID, self::VARIANT_WORDS),
                 'qty' => $qty,
                 'price_inc' => $price,
                 'discount_inc' => $discount,
@@ -232,8 +245,8 @@ final class SnapshotBody
             }
             $ref = self::ref($p['parcel_ref'] ?? null, "{$f}.parcel_ref");
             // Only the shop's own shapes: a name or any other text there is refused, never kept (it would stay after the parcel is gone).
-            if (preg_match(self::PARCEL_REF, $ref) !== 1) {
-                throw self::bad("{$f}.parcel_ref", "{$f}.parcel_ref must be odl:<number> or orl:<number>");
+            if ($money ? preg_match(self::MONEY_PARCEL_REF, $ref) !== 1 : preg_match(self::PARCEL_REF, $ref) !== 1) {
+                throw self::bad("{$f}.parcel_ref", $money ? "{$f}.parcel_ref must be wpa:<number>" : "{$f}.parcel_ref must be odl:<number> or orl:<number>");
             }
             if (isset($seenP[strtolower($ref)])) {
                 throw self::bad("{$f}.parcel_ref", "parcel {$ref} appears twice");
@@ -274,6 +287,11 @@ final class SnapshotBody
             'grand_inc' => self::pence($raw['grand_inc'] ?? 0, 'grand_inc'),
             'parcels' => $outParcels,
         ];
+        // CW-1230 (MC12): a money channel's payment fee the shop kept for the order (Hayati: PayPal's fee less what its refunds gave back), whole
+        // pence from 0; absent or null: not known (no key: CW estimates it from a rate setting, or none). A website's body never keeps the field.
+        if ($money && ($raw['payment_fee_pence'] ?? null) !== null) {
+            $out['payment_fee_pence'] = self::pence($raw['payment_fee_pence'], 'payment_fee_pence');
+        }
         // CW-1204: the list only when sent (its absence keeps the body, and its hash, as it always was)
         if (array_key_exists('discounts', $raw)) {
             $out['discounts'] = self::discounts($raw['discounts']);

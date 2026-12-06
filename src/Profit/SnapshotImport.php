@@ -37,11 +37,14 @@ final class SnapshotImport
      */
     public function file(string $channelCode, string $path, bool $dryRun, \Closure $log, ?string $notBefore = null): array
     {
-        \CW\ChannelKind::refuseCode($this->db, $channelCode, 'given order snapshots'); // CW-1145 (HY7): before any file is read
         $channel = $this->db->value('SELECT id FROM channel WHERE code = ?', [$channelCode]);
         if ($channel === null) {
+            \CW\ChannelKind::refuseCode($this->db, $channelCode, 'given order snapshots');
             throw new \InvalidArgumentException("no store {$channelCode}");
         }
+        // CW-1145 (HY7): an orders_only shop is refused before any file is read ... CW-1230 (MC2, MC4): unless its money switch is on (its own body
+        // shapes; the boundary the tool passes is its money day's start)
+        $money = OrderSnapshots::moneyOrRefuse($this->db, (int) $channel) !== null;
         $base = basename($path);
         if (preg_match('/^snapshots_([a-z][a-z0-9_]*)_(\d{4}-\d{2}-\d{2})\.jsonl$/D', $base, $m) !== 1) {
             throw new \InvalidArgumentException("{$base}: a day file is named snapshots_<store>_<day>.jsonl (the store it is of cannot be told otherwise)");
@@ -56,7 +59,7 @@ final class SnapshotImport
         // second final review's `finally` needed PHP to reach it).
         $copy = $this->privateCopy($path);
         try {
-            return $this->checked($copy, $sum, (int) $channel, $dryRun, $log, $m[2], $notBefore);
+            return $this->checked($copy, $sum, (int) $channel, $dryRun, $log, $m[2], $notBefore, $money);
         } finally {
             fclose($copy);
         }
@@ -106,11 +109,11 @@ final class SnapshotImport
      * @param \Closure(string): void $log
      * @return array{lines: int, results: array<string, int>, refused: int, sum: array<string, mixed>, sum_ok: bool, read: array<string, int>}
      */
-    private function checked($path, array $sum, int $channel, bool $dryRun, \Closure $log, string $day, ?string $notBefore): array
+    private function checked($path, array $sum, int $channel, bool $dryRun, \Closure $log, string $day, ?string $notBefore, bool $money = false): array
     {
         $now = $this->clock === null ? \CW\Clock::now() : ($this->clock)();
         // Pass 1: every line checked, nothing written.
-        $check = $this->pass($path, null, $channel, $now, static fn (string $m) => null);
+        $check = $this->pass($path, null, $channel, $now, static fn (string $m) => null, $money);
         // The file holds each order once, each placed on the file's own London day (the connector's export: one file per day the orders were
         // PLACED, CONTRACT change 7), none placed before the store's first reservation when asked: else nothing is written (the second final
         // review of 3c31d94, a-L3, b-M5, PR138; c-HIGH3, PR148): two copies of a £12 order with a .sum of two orders and £24 passed.
@@ -162,13 +165,13 @@ final class SnapshotImport
         }
         if (!$sumOk || $dryRun) {
             if ($dryRun) {
-                $this->pass($path, null, $channel, $now, $log); // the refusals, said
+                $this->pass($path, null, $channel, $now, $log, $money); // the refusals, said
             }
             return ['lines' => $check['lines'], 'results' => array_fill_keys(OrderSnapshots::RESULTS, 0), 'refused' => $check['refused'], 'sum' => $sum,
                 'sum_ok' => $sumOk, 'totals_checked' => $totalsChecked && $sumOk, 'read' => $check['read'], 'file_refused' => 0];
         }
         // Pass 2: stored, order by order (the first reservation's boundary was kept by pass 1: a file with an order before it never gets here).
-        $done = $this->pass($path, new OrderSnapshots($this->db, $this->clock), $channel, $now, $log);
+        $done = $this->pass($path, new OrderSnapshots($this->db, $this->clock), $channel, $now, $log, $money);
         // The replacements of this file whose first order CW does not hold (its day not loaded, or before the boundary): their cost is on
         // their own day, but no first order shows it until the original's day is loaded (the third final review, c-M7, PR154).
         $orphans = $this->orphans($channel, $done['parents']);
@@ -213,7 +216,7 @@ final class SnapshotImport
      * @return array{lines: int, results: array<string, int>, refused: int, read: array<string, int>,
      *         orders: list<array{line: int, ref: string, day: ?string, placed: ?string, twice: ?int}>, parents: array<string, true>, long: list<int>}
      */
-    private function pass($fh, ?OrderSnapshots $service, int $channel, \DateTimeImmutable $now, \Closure $log): array
+    private function pass($fh, ?OrderSnapshots $service, int $channel, \DateTimeImmutable $now, \Closure $log, bool $money = false): array
     {
         $orders = [];
         $seen = [];
@@ -268,7 +271,7 @@ final class SnapshotImport
                         $seen[strtolower($ref)] ??= $n;
                     }
                     SnapshotBody::checkJsonShapes($line);
-                    $body = SnapshotBody::parse($o, $now);
+                    $body = SnapshotBody::parse($o, $now, $money);
                     // An order that names itself as its first order: refused in the dry run as in the write (the third final review, b-L1, PR154).
                     if (strcasecmp((string) $body['parent_ref'], $ref) === 0) {
                         throw new CwException('bad_snapshot', 'parent_ref must be another order', 400, ['field' => 'parent_ref']);

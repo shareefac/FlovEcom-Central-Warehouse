@@ -51,7 +51,7 @@ final class ProfitController
      */
     public function dashboard(Context $ctx): HtmlResponse
     {
-        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
+        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->realShops(); // CW-1230 (MC15): the three shops and the money channels
         [$store, $switched] = self::store($ctx, $stores);
         if ($switched !== null) {
             return $switched;
@@ -313,7 +313,7 @@ final class ProfitController
 
     private function dashboardFile(Context $ctx, string $fmt): HtmlResponse
     {
-        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
+        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->realShops(); // CW-1230 (MC15): the three shops and the money channels
         // A download never keeps a shop: the address's shop, or the shop the page would show
         [$store] = self::store($ctx, $stores);
         $req = $ctx->req;
@@ -535,7 +535,7 @@ final class ProfitController
     public function real(Context $ctx): HtmlResponse
     {
         // The three shops only, offered and taken (the Codex re-check of 8dbee81, C7; EX44): another channel asked for shows all three.
-        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
+        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->realShops(); // CW-1230 (MC15): the three shops and the money channels
         [$store, $switched] = self::store($ctx, $stores);
         if ($switched !== null) {
             return $switched;
@@ -587,7 +587,7 @@ final class ProfitController
      */
     public function notBilled(Context $ctx): HtmlResponse
     {
-        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->shops();
+        $stores = (new \CW\Expenses\ExpenseViews($ctx->db))->realShops(); // CW-1230 (MC15): the three shops and the money channels
         [$store, $switched] = self::store($ctx, $stores);
         if ($switched !== null) {
             return $switched;

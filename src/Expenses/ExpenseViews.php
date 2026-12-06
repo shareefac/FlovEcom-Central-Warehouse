@@ -48,11 +48,45 @@ final class ExpenseViews
      */
     public function knownShops(array $shops): void
     {
-        $this->givenShops = $shops;
+        // CW-1230 (MC15): a caller may pass the Real profit shops (realShops()): the expense shops are the three of them
+        $this->givenReal = $shops;
+        $this->givenShops = array_values(array_filter($shops, static fn (array $s): bool => in_array($s['code'], self::SHOP_CODES, true)));
     }
 
     /** @var list<array{id: int, code: string, name: string}>|null */
     private ?array $givenShops = null;
+    /** @var list<array{id: int, code: string, name: string}>|null CW-1230: the Real profit shops as the request read them (knownShops()) */
+    private ?array $givenReal = null;
+    /** @var array{0: ?int, 1: list<array{id: int, code: string, name: string}>}|null CW-1230: realShops() read in this snapshot */
+    private ?array $realRead = null;
+
+    /**
+     * CW-1230 (0094, docs/decisions.md MC15; DESIGN D6): the shops of Real profit and the Dashboard: the three shops, and the money channels (an
+     * orders_only WooCommerce shop with its money switch on: Hayati Vapes, Elux Salt), in id order. Each counts from its own first day
+     * (profit.real_from_<code>: a money channel without one has not started). Expenses and regular costs stay the three shops' (shops(), EX44).
+     *
+     * @return list<array{id: int, code: string, name: string}>
+     */
+    public function realShops(): array
+    {
+        if ($this->givenReal !== null) {
+            return $this->givenReal;
+        }
+        $serial = ProfitDays::serial($this->db);
+        if ($serial !== null && $this->realRead !== null && $this->realRead[0] === $serial) {
+            return $this->realRead[1];
+        }
+        $list = $this->shops();
+        $money = \CW\ChannelKind::moneyIds($this->db);
+        if ($money !== []) {
+            foreach ($this->db->all('SELECT id, code, name FROM channel WHERE id IN (' . implode(', ', array_fill(0, count($money), '?')) . ') ORDER BY id', $money) as $r) {
+                $list[] = ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name']];
+            }
+            usort($list, static fn (array $a, array $b): int => $a['id'] <=> $b['id']);
+        }
+        $this->realRead = [$serial, $list];
+        return $list;
+    }
 
     /** @return list<array{id: int, code: string, name: string}> the three shops in their order (their ids); read once per snapshot (CW-1198, #5) */
     public function shops(): array
@@ -453,7 +487,7 @@ final class ExpenseViews
             // one per shop; the figures are those of before, field for field
             $out = [];
             $ranges = [];
-            foreach ($this->shops() as $s) {
+            foreach ($this->realShops() as $s) { // CW-1230 (MC15): the money channels too, from their own first day
                 if ($shop !== null && $s['id'] !== $shop) {
                     continue;
                 }
@@ -517,6 +551,12 @@ final class ExpenseViews
                     // month's invoice spread); "estimated" while any part of them is, or an invoice of these days is still being spread
                     'gp' => (int) $f['gp'], 'gp_est' => (int) $f['gp_fee_est'], 'gp_other' => (int) $f['gp_other'],
                     'gp_on' => isset($gp[$sid]) && $gp[$sid]['from'] <= $to, 'gp_from' => $gp[$sid]['from'] ?? null, 'gp_due' => $due[$sid] ?? false] + $row;
+                // CW-1230 (MC12, MC15): a money channel's payment fees are its orders' own (the shop's figure, or its rate's estimate): a figure from its
+                // first day, "estimated" while any part of it is
+                if (!in_array($row['code'], self::SHOP_CODES, true)) {
+                    $row['gp_on'] = true;
+                    $row['gp_from'] = (string) $row['from'];
+                }
                 if ($withExpenses) {
                     $e = $exp[$sid] ?? ['net' => 0, 'count' => 0];
                     $r = $reg[$sid] ?? 0;
@@ -548,7 +588,7 @@ final class ExpenseViews
                 $this->guard();
             }
             $counted = [];
-            foreach ($this->shops() as $s) {
+            foreach ($this->realShops() as $s) { // CW-1230 (MC15)
                 if ($shop !== null && $s['id'] !== $shop) {
                     continue;
                 }

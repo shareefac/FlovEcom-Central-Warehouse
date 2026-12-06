@@ -74,7 +74,8 @@ final class ProfitDays
             'fee_cost' => $feeCost, 'fee_other' => 0, 'swaps' => $swapOnly && !$resend && $units > 0 ? 1 : 0,
             'own_units' => (int) ($order['own_units'] ?? 0), 'own_sale_ex' => (int) ($order['own_sale_ex'] ?? 0), 'own_refund_ex' => (int) ($order['own_refund_ex'] ?? 0),
             'own_cost' => (int) ($order['own_cost'] ?? 0), 'own_no_cost' => (int) ($order['own_no_cost'] ?? 0),
-            'gp_fee' => (int) $gp['fee'], 'gp_fee_est' => (int) $gp['est'], 'gp_other' => 0]];
+            // CW-1230 (0094, MC12): a money channel's payment fee of the order (its row: 0 on every other order) counts in the same card fee figures
+            'gp_fee' => (int) $gp['fee'] + (int) ($order['pay_fee'] ?? 0), 'gp_fee_est' => (int) $gp['est'] + (int) ($order['pay_fee_est'] ?? 0), 'gp_other' => 0]];
         $items = [];
         foreach ($lines as $r) {
             if ($r['removed_at'] !== null) {

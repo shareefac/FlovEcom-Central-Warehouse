@@ -1169,9 +1169,10 @@ final class RoyalMailBills
     private function pinCommitted(): void
     {
         $this->drainPins();
+        // (CW-1230, MC10: an order allocation with no parcel, a reference's, is never pinned)
         $cands = $this->db->all('SELECT a.label_id, MIN(a.channel_id) AS ch, MIN(a.order_ref) AS oref, MIN(a.parcel_ref) AS pref FROM carrier_allocation a '
             . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL "
-            . "WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.label_id IS NOT NULL GROUP BY a.label_id");
+            . "WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND a.label_id IS NOT NULL GROUP BY a.label_id");
         $this->refusedDue($this->pinChecked($cands));
     }
 
@@ -1192,7 +1193,7 @@ final class RoyalMailBills
             return [];
         }
         $cands = $this->db->all('SELECT a.label_id, MIN(a.channel_id) AS ch, MIN(a.order_ref) AS oref, MIN(a.parcel_ref) AS pref FROM carrier_allocation a '
-            . "JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL WHERE a.invoice_id = ? AND a.dest = 'order' AND a.label_id IS NOT NULL "
+            . "JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL WHERE a.invoice_id = ? AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND a.label_id IS NOT NULL "
             . 'AND a.made_at <= ? AND (a.ended_at IS NULL OR a.ended_at > ?) GROUP BY a.label_id', [$invoiceId, $at, $at]);
         $refused = $this->pinChecked($cands);
         // the refused labels' keys made due BEFORE the row goes: a crash after it never leaves one on its order unplanned
@@ -1959,7 +1960,7 @@ final class RoyalMailBills
             // ... while its pin is still due (its write committed, its pin not made yet: DL80); a label whose pin was refused (a second parcel of
             // its number: F7) is held to no order (DL91)
             foreach ($db->all("SELECT a.label_id, a.channel_id, a.order_ref, a.parcel_ref FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
-                . "AND i.status = 'live' JOIN carrier_pin_due d ON d.invoice_id = a.invoice_id WHERE a.ended_at IS NULL AND a.dest = 'order' "
+                . "AND i.status = 'live' JOIN carrier_pin_due d ON d.invoice_id = a.invoice_id WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.parcel_ref IS NOT NULL "
                 . "AND a.kind IN ('label', 'wrong_weight') AND a.label_id IN (" . implode(', ', array_fill(0, count($chunk), '?')) . ') ORDER BY a.id', $chunk) as $a) {
                 $sticky[(int) $a['label_id']] ??= ['dest' => 'order', 'channel_id' => (int) $a['channel_id'], 'order_ref' => (string) $a['order_ref'],
                     'parcel_ref' => (string) $a['parcel_ref'], 'party_id' => null, 'held_reason' => null];
@@ -1970,6 +1971,8 @@ final class RoyalMailBills
         // write's guarded check reads them again and a change for ANY label (a parcel come for a label planned to a shop, a party or held) means
         // the plan is old, made again (the astra re-check of b581e70, H1; DL91)
         $seen = self::evidence($db, $ctx, $labels, [])['seen'];
+        // CW-1230 (MC10): the orders the labels' money-channel references name, read BEFORE the destinations too (the write reads them again)
+        $refSeen = LabelDestinations::refEvidence($db, $account, $labels);
         $versions = [];
         $dests = LabelDestinations::resolve($db, $account, $labels, $sticky, $versions);
         foreach ($watch as $k => $w) {
@@ -2022,16 +2025,17 @@ final class RoyalMailBills
         // F7), read with the services in one statement (the guards' time: H1)
         $pins = [];
         foreach ($dests as $id => $d) {
-            if ($d['dest'] === 'order' && !isset($sticky[$id])) {
+            // (CW-1230, MC10: an order its reference named has no parcel: never pinned; its orders are read again below)
+            if ($d['dest'] === 'order' && !isset($sticky[$id]) && $d['parcel_ref'] !== null) {
                 $pins[(int) $id] = strtolower($d['channel_id'] . '|' . $d['order_ref'] . '|' . $d['parcel_ref']);
             }
         }
-        $verify = static function (Db $db) use ($account, $ctx, $days, $waiting, $labels, $odd, $pins, $seen): bool {
+        $verify = static function (Db $db) use ($account, $ctx, $days, $waiting, $labels, $odd, $pins, $seen, $refSeen): bool {
             if (self::waits($db, $account, $ctx, $days) !== $waiting) {
                 return false;
             }
             $e = self::evidence($db, $ctx, $labels, $pins);
-            return $e['odd'] === $odd && $e['pins'] && $e['seen'] === $seen;
+            return $e['odd'] === $odd && $e['pins'] && $e['seen'] === $seen && LabelDestinations::refEvidence($db, $account, $labels) === $refSeen;
         };
         return ['keys' => $keys, 'rows' => $rows, 'labels' => $labels, 'sticky' => $sticky, 'dests' => $dests, 'versions' => $versions, 'desired' => $desired,
             'existing' => $existing, 'end' => $end, 'add' => $add, 'gone' => array_map('intval', $gone), 'loading' => $loading, 'verify' => $verify,

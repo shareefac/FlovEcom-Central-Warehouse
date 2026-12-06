@@ -65,7 +65,8 @@ final class ProfitViews
     public function stores(): array
     {
         return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name']],
-            $this->db->all('SELECT id, code, name FROM channel WHERE ' . \CW\ChannelKind::siteSql($this->db) . ' ORDER BY id')); // HY8: no orders_only shop
+            // HY8: no orders_only shop ... CW-1230 (MC15): but a money channel (its money switch on) is one of the profit pages' shops
+            $this->db->all('SELECT id, code, name FROM channel WHERE ' . \CW\ChannelKind::profitSql($this->db) . ' ORDER BY id'));
     }
 
     /**

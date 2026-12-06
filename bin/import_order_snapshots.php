@@ -13,7 +13,8 @@ declare(strict_types=1);
  *   --dry-run           read and check every line, write nothing
  *   --allow-unreserved  load orders placed before the store's first reservation in CW too (orders CW never held: a return of one is booked
  *                       through the historical path, which the profit does not match; the second final review of 3c31d94, c-HIGH3, PR148).
- *                       Without it such a file is refused whole, nothing written (the go-live backfill starts on the first whole day after it)
+ *                       Without it such a file is refused whole, nothing written (the go-live backfill starts on the first whole day after it).
+ *                       CW-1230 (MC4): a money channel's boundary is its money switch's UK day (profit.money_from_<code>), not a reservation
  *
  * The file holds each order once, each placed on the file's own London day (PR138): else it is refused whole, nothing written.
  *
@@ -43,11 +44,12 @@ exit(Cli::main('import_order_snapshots', ['channel:', 'file:', 'dry-run', 'allow
         // before it are refused unless --allow-unreserved (PR148).
         $notBefore = null;
         if (!array_key_exists('allow-unreserved', $opts)) {
-            // The same boundary the API keeps (OrderSnapshots::firstReservation / beforeFirstReservation, PR154).
+            // The same boundary the API keeps (OrderSnapshots::firstReservation / beforeFirstReservation, PR154; CW-1230, MC4: a money channel's
+            // is its money switch's day: OrderSnapshots::fileBoundary)
             $chId = $cli->db->value('SELECT id FROM channel WHERE code = ?', [$channel]);
-            $first = $chId === null ? null : \CW\Profit\OrderSnapshots::firstReservation($cli->db, (int) $chId);
-            $notBefore = $first === null ? '9999-12-31 00:00:00.000000' : (string) $first;
-            $cli->log('the store\'s first reservation in CW: ' . ($first === null ? 'none yet (every order is before it)' : $notBefore . ' UTC'));
+            [$notBefore, $says] = $chId === null ? ['9999-12-31 00:00:00.000000', 'the store\'s first reservation in CW: none yet (every order is before it)']
+                : \CW\Profit\OrderSnapshots::fileBoundary($cli->db, (int) $chId);
+            $cli->log($says);
         }
         $r = (new SnapshotImport($cli->db))->file($channel, $file, $dry, $cli->log(...), $notBefore);
         $cli->log(sprintf('%s: %d lines, %d orders read%s, %d refused; stored %d, same %d, older ignored %d; .sum file %s; totals %s%s',
