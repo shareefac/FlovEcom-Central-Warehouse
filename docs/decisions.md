@@ -23914,3 +23914,103 @@ snapshot's three (HS10). The reads are the existing code's (Availability's figur
 second copy folded into one statement; full size: HS9. (b) A code is 1-32 characters of `[\x21-\x7e]`: printable ASCII WITHOUT a space,
 the commit's own id rule (Reservations::id). D1's "printable" was read that way on purpose: `" CW-000123"` is a 400, not trimmed into a
 match; the store's link sends normalised codes (CW-nnnnnn).
+
+## Hayati Vapes and Elux Salt in CW's profit (CW-1230, branch `cw1230-woo-profit`, 6 Dec 2026; MC1-MC20; migrations 0094, 0095)
+
+Design: `cw_work/cw1230_woo_profit/DESIGN.md` D0-D8 (the CW lead, 6 Dec 2026 ~01:40 UK; the owner's go to build: "Yes start", CW chat ~01:10 UK).
+Nothing goes live with this release: every switch below is OFF ("" in its setting), and each go-live step needs the owner's own word. The two
+WooCommerce shops (channel kind `orders_only`: Hayati Vapes `hayativapes`, Elux Salt `eluxsalt`) get the money of their orders into CW's profit
+like the three PHP shops: sale price ex VAT, buying cost, Royal Mail per order, payment fee; no expenses, no invoices; history from 1 Nov 2026.
+Vape and Go, Electrofag and Vape Big: no body, hash, row or figure changes (MC20).
+
+**MC1. A per-channel MONEY switch; the kind stays `orders_only`.** `profit.money_from_<code>` (0094: `hayativapes`, `eluxsalt`; a UK day, "" =
+off). A MONEY CHANNEL is an orders_only channel whose day is set (`CW\ChannelKind::moneyFrom()`, `isMoney()`, `moneyIds()`, `moneySql()`;
+`profitSql()` = a website or a money channel). Everything of HY1-HY23 stays for the kind (its stock routes, Reservations, its listings, its
+exceptions, the item stock read); only what MC2-MC17 name changes, and only while the switch is on. The setting's rule (Settings::checkMoneyFrom):
+a real day or empty; never for a website (its money comes as the three shops'); never emptied while CW holds a sale order of the shop, never
+moved after the placing day of an order CW holds (the go-live kit's way back takes the shop's rows out first).
+**MC2. Its order snapshots are taken (HY2 / HY7 narrowed).** `PUT /v1/orders/{ref}/snapshot` is in `Api\Kernel::MONEY_ROUTES`: an orders_only
+channel may call it while its money is on (one read of its setting, only for that route); off: 403 `not_for_this_channel` as before; every other
+refused route stays refused. `OrderSnapshots::accept` / `recompute` / `apply` and `SnapshotImport::file` allow a money channel
+(`OrderSnapshots::moneyOrRefuse`: an orders_only channel switched off is refused 422 `orders_only_channel` exactly as before, also by the money job
+when its snapshot was queued before the switch went off). The ERP sales import and the sales-history import stay refused for the kind.
+**MC3. The body of a money channel** (SnapshotBody::parse with `$money`; the contract with connector 0.4.25, DESIGN D3): `variant_id` = the CW item
+CODE (`CW-` + 6 to 29 digits, upper case: MONEY_VARIANT_ID); a parcel ref `wpa:<digits>` (MONEY_PARCEL_REF); the optional `payment_fee_pence`
+(whole pence from 0; absent or null: not known, no key). Every other field is the three shops' (order ref and line ids digits: the Woo order id,
+the Woo line id x 1000 + n). A website's body is parsed exactly as before: the field is never kept, a code or a `wpa:` ref is refused as before;
+a real-shaped Vape and Go body gives the base release's normalised body and hash byte for byte (MoneySnapshotBodyTest pins the two sha256 the
+base 059e5310 printed).
+**MC4. The boundary is the switch's day.** The API answers `out_of_range` for an order whose placing UK day is before the money day
+(`OrderSnapshots::beforeMoneyFrom`), in place of the first reservation (PR154); the day files' boundary (`OrderSnapshots::fileBoundary`, used by
+bin/import_order_snapshots.php) is the money day's UK start in UTC (`ChannelKind::dayStartUtc`); a website's: its first reservation, as before
+(the same tool output). `DeliveryBills::startDay` of a money channel is its money day (MC9).
+**MC5. A line's item is its code's item, read by its code** (`OrderSnapshots::itemsByCode`, uq_sku_code, no lock): never a reservation unit (its
+unit ids `W<woo id>.<line>.<n>` are never its line ids: none is read) and never a listing (`listing_id` NULL, `units_per_item` 1: one CW unit a
+line). A code that is no CW item, or an item merged into another (its code is not the item sold now), leaves the line with no item: `none`, as a
+website's unlinked listing (the commit's own rule follows a merge for the STOCK; the money keeps what the code was). A shop's own item resolves
+to the item (its owner by the periods at the paid time, VB9, as for any line).
+**MC6. The re-cost by code** (RecostSales): a money channel's line with no item takes the item its code names now (never a merged one); a
+website's line: its listing's link, the same statement as before. PendingCosts, ItemOwnerRefresh and the re-own work through `recompute` /
+`reown` unchanged (they now allow a money channel). The returns sweep leaves the kind out as before (HY8): an orders_only shop takes no return
+(HY15) and its line ids are never unit ids, so no return row can name one of its lines.
+**MC7. The pages (D6, HY8 narrowed).** ProfitViews::stores (every Profit page fed by it: summary, periods, breakdown, orders, swaps, no cost)
+lists a money channel; Real profit, the Dashboard (its shops side by side) and "Delivery not billed yet" list `ExpenseViews::realShops()` = the
+three shops and the money channels, each from its own `profit.real_from_<code>` (MC16); the expense shops stay the three (`shops()`,
+SHOP_CODES, EX44: knownShops() keeps them apart). The Royal Mail check names a money channel's orders and shop. Stock by Store, Low Stock,
+the Websites page and the returns sweep still leave the kind out.
+**MC8. A delivery party linked to a money channel, by a guarded tool only** (`Profit\PartyLink`, `bin/link_delivery_party.php`; HY7 / HY11
+narrowed: until now only migrations linked a party). A dry run by default; `--apply` only while the Royal Mail writes are held
+(`delivery.rm_writes_held`, the kit's run), with 0095 applied, under the party's row lock (every check again), audited
+`delivery_party.link` / `.unlink` {party, channel, from, before, held_by, by}, read back after the commit. Refused: no such party or shop, a shop
+that is not a money channel, a day before its money day, a party linked to another shop. `--unlink` (the way back) takes the link off. The
+allocations follow on the next replan (it is refused while held: the kit lets the writes go, then replans, DESIGN D4); the finance fingerprint
+(HY11) sees the party row change, as the kit expects.
+**MC9. DL57 narrowed for a money channel's party only: check e.** A label ON a money channel's parcel whose reference has the shop's own form
+(LabelDestinations::REF_FORMS: Hayati `#<order number>`, Elux `8` + the number zero-padded to 7 digits) naming the parcel's order number passes
+check e (a `#` reference was always `ref_differs` before); a reference naming another order stays `ref_differs`. Every other label: as before.
+**MC10. DL58 narrowed for a money channel's party only: the reference rule.** A label on NO CW parcel whose party (the account's rules) is a money
+channel's, served and in CW on the label's day (channel_from), goes on the ORDER its reference names when exactly ONE order of the shop has that
+number, paid, and the label's day is within [its paid UK day - 1, + 21] (REF_DAYS_BEFORE, REF_DAYS_AFTER); else the party's rules as before (the
+shop's "not on an order", or before its start). Such an allocation names no parcel: 0095 widens 0078's check `ck_carrier_allocation_dest` so an
+order allocation may have `parcel_ref` NULL (renamed `ck_carrier_allocation_dest_ref`; everything else of the check as it was; the table is
+COPIED by MySQL to check the rows: measure at live size before the go-live). It is never pinned (RoyalMailBills pins parcels only: the plan's
+first pins, pinCommitted and pinDue skip a NULL parcel, so nothing of the three shops' pins changes), and the write checks the orders a reference
+named again under its guards (`LabelDestinations::refEvidence`, compared in the plan's verify: another order of that number stored since, or a
+paid day moved, makes the plan old; lesson 11), and the order's snapshot version as every order destination (DL68). Invariant DB19: such an
+allocation names an order CW holds (the money channels' rows only, by their key). The order's cost total and its day figures count it
+(orderCost, dayFigures sum by order); the order page's per-parcel list does not show it (no parcel; its total does).
+**MC11. What is not mapped:** the `manual` 3-digit labels (8 in November, maybe Elux hand labels) and anything of another form keep the rules of
+before; a reference naming two orders, none, or out of the window: the shop's "not on an order".
+**MC12. A money channel's payment fee is on its order's row** (0094: `sale_order.pay_fee`, `pay_fee_est`, `pay_fee_rate_e4`; `Profit\MoneyFees`;
+D5: the builder's choice of "a small sibling"): the shop's own figure (`payment_fee_pence`: Hayati, PayPal's fee less what its refunds gave back,
+read by the connector), else the shop's rate setting x what was charged (grand_inc), rounded half up (GpFees::estimate), all estimated; no rate:
+none ("fee not known"); not paid or a re-send: none; a refund changes nothing. Worked out by the ONE money path (apply) under the order's day
+guards and counted by ProfitDays::orderShare in the day's `gp_fee` / `gp_fee_est` (the card / payment fee figures the pages already show), so
+a rebuild gives the same day and the fee moves with the order. Why not GpFees itself: its fees are an account's MONTHLY invoice spread over card
+orders (gp_fee_order rows, months queued, invoices, the overdue alert, the quick stop); none fits a fee the shop reports per order or a fixed
+percent with no invoice, and no gp_fee_order or PayPal row of the shop is ever written (OO5 stays as it was; the PayPal account processing,
+profit.paypal_shops_* and the forms are untouched, Hayati's PayPal rows stay `outside`). GpFees' health alert reads its own accounts only.
+GpInvariants GP2 adds the money channels' order rows to what the day must hold (the same query as before while none is on).
+**MC13. Elux Salt's rate** `profit.card_rate_eluxsalt` (0094; a percent 0-10, at most four decimals, as a card account's; "" = no estimate; its
+history in config_change as every setting). The owner gives it at go-live (Viva.com).
+**MC14. A rate changed: the estimates follow.** bin/apply_order_snapshots.php (every minute), after its queue: `MoneyFees::catchUp` works out
+again (OrderSnapshots::recompute, the one path) at most 200 paid first orders of the money channels whose estimate is at another rate than the
+setting's now (or none while one is set, or one while none is), never an order whose snapshot carries the shop's own figure; a failure is
+named and the run exits 1.
+**MC15.** (MC7's code points: ProfitViews::stores, ExpenseViews::realShops / knownShops, OwnerDashboard's shops side by side, ProfitController's
+Dashboard, Real profit and Delivery not billed yet, RoyalMailViews::checkWhere.) Real profit's card fee line of a money channel is "on" (a figure)
+from its first day, "estimated" while any part is; its note says payment fees, not Global Payments.
+**MC16. `profit.real_from_hayativapes` / `_eluxsalt`** (0094, "" = not started): the `sales_from` rule of the three shops' (EX63): never before the
+first day CW holds the shop's sales (none yet: refused, said so).
+**MC17. Invariants HY12 turned for a money channel** (Invariants::ordersOnly): OO1 = no sale order placed before its money day (bounded read);
+OO2 allowed (its snapshots); OO6 = no delivery party linked from before its money day or with no day. OO3, OO4, OO5, OO7, OO8 unchanged. Switched
+off: HY12 as before (OrdersOnlyServicesTest and OrdersOnlyApiTest unchanged and green: they make the kind with its switch off).
+**MC18. The finance fingerprint (HY11, HY22) is unchanged in shape**: no profit_day column is added (the fee is in gp_fee / gp_fee_est); sale_order
+is not in it. With the switches off nothing it reads moves (bin/hayati_check.php --finance unchanged; HayatiCheckTest green).
+**MC19. Migrations 0094 (INSTANT columns, five setting rows with baselines) and 0095 (the check, a table copy).** Both re-runnable from any stop.
+The release before is the swap release (059e5310, migrations to 0093): its rollback source is its code with 0094 and 0095 added, byte for byte
+(RollbackReleaseTest). The way back of the money: undo the party link and replan, set the switches off after the kit's way back takes the shops'
+rows out (MC1 refuses it before).
+**MC20. What does not change** (D7): every body, hash and figure of the three shops (the VPG body pinned, MC3; their allocations through the link
+and the replan compared row for row, MoneyChannelsRoyalMailTest; their snapshot, re-cost, pins and GP2 statements byte for byte while no money
+channel is on); the orders_only stock routes, Reservations, the Woo stock module; CW's PayPal reading.

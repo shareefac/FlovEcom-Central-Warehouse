@@ -36,9 +36,17 @@ final class GpInvariants
             $v[] = "GP1 card fee of order {$r['order_ref']} (shop {$r['channel_id']}): counted on {$r['day']} with base {$r['base_pence']}p, the order is "
                 . ($r['o_day'] === null ? 'not paid' : "paid on {$r['o_day']}") . " for {$r['grand_inc']}p by '{$r['gateway']}'";
         }
+        // CW-1230 (0094, docs/decisions.md MC12): a money channel's payment fees are on its orders' own rows (sale_order.pay_fee, pay_fee_est), counted
+        // in the same figures: read by the shop's key (channel_id) for those shops only; every other order holds 0 there (as before: the same query)
+        $money = \CW\ChannelKind::moneyIds($db);
+        $pay = $money === [] ? '' : ' UNION ALL SELECT o.channel_id, o.day, o.pay_fee, o.pay_fee_est FROM sale_order o WHERE o.channel_id IN (' . implode(', ', $money)
+            . ') AND o.day IS NOT NULL AND (o.pay_fee <> 0 OR o.pay_fee_est <> 0)';
         foreach ($db->all("SELECT p.channel_id, p.day, p.gp_fee, p.gp_fee_est, COALESCE(x.f, 0) AS f, COALESCE(x.e, 0) AS e FROM profit_day p LEFT JOIN ("
-            . "SELECT o.channel_id, o.day, SUM(g.fee_pence) AS f, SUM(IF(g.state = 'estimate', g.fee_pence, 0)) AS e FROM gp_fee_order g JOIN sale_order o "
-            . "ON o.channel_id = g.channel_id AND o.order_ref = g.order_ref WHERE g.state <> 'off' AND o.day IS NOT NULL GROUP BY o.channel_id, o.day) x "
+            . ($pay === '' ? '' : 'SELECT channel_id, day, SUM(f) AS f, SUM(e) AS e FROM (')
+            . "SELECT o.channel_id, o.day, " . ($pay === '' ? 'SUM(g.fee_pence) AS f, SUM(IF(g.state = \'estimate\', g.fee_pence, 0)) AS e'
+                : 'g.fee_pence AS f, IF(g.state = \'estimate\', g.fee_pence, 0) AS e') . " FROM gp_fee_order g JOIN sale_order o "
+            . "ON o.channel_id = g.channel_id AND o.order_ref = g.order_ref WHERE g.state <> 'off' AND o.day IS NOT NULL "
+            . ($pay === '' ? 'GROUP BY o.channel_id, o.day' : $pay . ') u GROUP BY channel_id, day') . ') x '
             . 'ON x.channel_id = p.channel_id AND x.day = p.day WHERE p.gp_fee <> COALESCE(x.f, 0) OR p.gp_fee_est <> COALESCE(x.e, 0) '
             . 'ORDER BY p.day, p.channel_id LIMIT ' . self::MAX_PER_CHECK) as $r) {
             $v[] = "GP2 shop {$r['channel_id']} on {$r['day']}: the day holds card fees {$r['gp_fee']}p ({$r['gp_fee_est']}p estimated), its orders {$r['f']}p ({$r['e']}p)";

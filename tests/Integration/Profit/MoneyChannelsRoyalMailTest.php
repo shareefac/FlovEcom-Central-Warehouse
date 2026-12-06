@@ -182,7 +182,9 @@ final class MoneyChannelsRoyalMailTest extends StockTestCase
             RmBill::line('2026-11-23', 'TPL', 1, 254, '943')]))['invoice_id'];
         $h = $this->acct['hayati'];
         // not linked: as today (its party's line; its parcels' labels held: the parcel's shop is no party the account serves)
-        self::assertSame(['held||other_shop' => 508, "order|{$this->vpg}|" => 254, "party|{$h}|" => 1016], self::where($id));
+        $was = ['held||other_shop' => 508, "order|{$this->vpg}|" => 254, "party|{$h}|" => 1016];
+        ksort($was);
+        self::assertSame($was, self::where($id));
         $websites = $this->websites();
         self::assertNotSame([], $websites);
         // the guarded link: refused without the hold, before the money day, for a website; a dry run writes nothing
@@ -215,7 +217,9 @@ final class MoneyChannelsRoyalMailTest extends StockTestCase
             'order|' . $this->hy . '|5007|wpa:50070|', 'held||||ref_differs', 'order|' . $this->vpg . '|1001|odl:10010|'],
             [self::labels($id)['JV000000301GB'], self::labels($id)['JV000000302GB'], self::labels($id)['JV000000303GB'], self::labels($id)['JV000000305GB'],
                 self::labels($id)['JV000000307GB'], self::labels($id)['JV000000308GB'], self::labels($id)['JV000000001GB']]);
-        self::assertSame(['held||ref_differs' => 254, "order|{$this->hy}|" => 508, "order|{$this->vpg}|" => 254, "shop|{$this->hy}|" => 762], self::where($id));
+        $want = ['held||ref_differs' => 254, "order|{$this->hy}|" => 508, "order|{$this->vpg}|" => 254, "shop|{$this->hy}|" => 762];
+        ksort($want);
+        self::assertSame($want, self::where($id));
         self::assertSame(7 * 254, array_sum(self::where($id)), 'every penny of the bill once');
         self::assertSame($websites, $this->websites(), 'Vape and Go\'s and Electrofag\'s allocations did not move');
         self::assertSame([254, 254, 0], [DeliveryBills::orderCost(self::$db, $this->hy, '5001'), DeliveryBills::orderCost(self::$db, $this->hy, '5007'),

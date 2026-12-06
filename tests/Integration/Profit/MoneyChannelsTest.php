@@ -180,8 +180,9 @@ final class MoneyChannelsTest extends ApiKernelTestCase
             $lines[(string) $r['line_id']] = [$r['sku_id'] === null ? null : (int) $r['sku_id'], $r['listing_id'], (int) $r['units_per_item'], $r['cost_source'],
                 $r['unit_cost_e4'] === null ? null : (int) $r['unit_cost_e4']];
         }
-        self::assertSame(['101001' => [$a, null, 1, 'cw_cost', 21000], '101002' => [$a, null, 1, 'cw_cost', 21000], '101003' => [$a, null, 1, 'cw_cost', 21000],
-            '102001' => [$b, null, 1, 'cw_cost', 15000], '102002' => [$b, null, 1, 'cw_cost', 15000], '103001' => [null, null, 1, 'none', null],
+        // (`estimate`: a price before CW's own cost start, profit.cost_start, as any shop's sale of 9 Nov)
+        self::assertSame(['101001' => [$a, null, 1, 'estimate', 21000], '101002' => [$a, null, 1, 'estimate', 21000], '101003' => [$a, null, 1, 'estimate', 21000],
+            '102001' => [$b, null, 1, 'estimate', 15000], '102002' => [$b, null, 1, 'estimate', 15000], '103001' => [null, null, 1, 'none', null],
             '104001' => [null, null, 1, 'none', null]], $lines, 'each unit its code\'s item, one CW unit a line, no listing; merged or unknown: no item');
         self::assertSame(2, (int) $o['units_no_cost']);
         // the payment fee in the day's card fee figures on the paid day; no card-fee or PayPal row of the shop (OO5 stays)
@@ -202,7 +203,7 @@ final class MoneyChannelsTest extends ApiKernelTestCase
         self::price($late, 5000);
         $r = (new RecostSales(self::$db))->run('2026-11-10', '2026-11-10', ['none'], 'hayativapes', true);
         self::assertSame(1, $r['orders']);
-        self::assertSame([$late, 'cw_cost', 5000], array_values(array_map(static fn ($v) => is_numeric($v) ? (int) $v : $v,
+        self::assertSame([$late, 'estimate', 5000], array_values(array_map(static fn ($v) => is_numeric($v) ? (int) $v : $v,
             (array) self::$db->one("SELECT sku_id, cost_source, unit_cost_e4 FROM sale_line WHERE channel_id = ? AND line_id = '104001'", [$ch]))));
         self::assertSame(null, self::$db->value("SELECT sku_id FROM sale_line WHERE channel_id = ? AND line_id = '103001'", [$ch]), 'a merged code stays no item');
         self::assertRebuilds($ch, '2026-11-10');

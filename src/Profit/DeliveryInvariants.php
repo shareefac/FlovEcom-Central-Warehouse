@@ -105,6 +105,17 @@ final class DeliveryInvariants
             . "WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.how = 'flat' GROUP BY a.label_id HAVING n > 1 ORDER BY a.label_id LIMIT " . self::MAX_PER_CHECK) as $r) {
             $v[] = "DB11 label {$r['label_id']}: {$r['n']} live day prices";
         }
+        // CW-1230 (0095, docs/decisions.md MC10): a money channel's label its reference put on an order names no parcel (no foreign key then): it
+        // names one of the shop's orders. Read by the shop's key (the allocations' order index), the money channels only: no other shop's order
+        // allocation is ever without its parcel (only LabelDestinations' reference rule, a money channel's party, makes one)
+        $money = \CW\ChannelKind::moneyIds($db);
+        if ($money !== []) {
+            foreach ($db->all('SELECT a.id, a.channel_id, a.order_ref FROM carrier_allocation a LEFT JOIN sale_order o ON o.channel_id = a.channel_id AND o.order_ref = a.order_ref '
+                . "WHERE a.channel_id IN (" . implode(', ', $money) . ") AND a.dest = 'order' AND a.parcel_ref IS NULL AND a.ended_at IS NULL AND o.order_ref IS NULL "
+                . 'ORDER BY a.id LIMIT ' . self::MAX_PER_CHECK) as $r) {
+                $v[] = "DB19 allocation {$r['id']}: on order {$r['order_ref']} of shop {$r['channel_id']} by its reference, and CW holds no such order";
+            }
+        }
         // Parcel2Go (0085, docs/decisions.md PGL10); a schema before 0085 has none of these tables
         if ($db->value("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'p2g_charge'") !== null) {
             array_push($v, ...P2gInvariants::check($db, self::MAX_PER_CHECK));

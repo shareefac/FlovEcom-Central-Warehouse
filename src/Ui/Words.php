@@ -11455,8 +11455,8 @@ final class Words
         'real_gp_note' => '%s\'s card fees (Global Payments, from %s) are estimated on each card order at the account\'s rate until the month\'s invoice is '
             . 'entered on Profit > Card fees; then they are the invoice\'s real charge, shared over the month\'s card orders.',
         // CW-1230 (MC15): a WooCommerce shop's payment fees (Hayati Vapes: PayPal's own fee per order; Elux Salt: estimated at its rate), on the same line
-        'real_pay_note' => '%s\'s payment fees (from %s) are each order\'s own: the fee the shop reports for it, or estimated at the shop\'s rate on Settings '
-            . '(profit.card_rate_...). An order with neither has no fee yet.',
+        'real_pay_note' => '%s\'s payment fees (from %s) are each order\'s own: the fee the shop reports for it, or estimated at the shop\'s card fee rate '
+            . '(Settings, Profit). An order with neither has no fee yet.',
         'real_gp_doubt' => 'Check: the Global Payments expense of %s dated %s may be the %s invoice already entered on Profit > Card fees. If it is the same '
             . 'invoice, delete the expense, so it is not counted twice.',
         'real_gp_doubt_open' => 'Open the expense',
