@@ -24023,7 +24023,8 @@ exactly that run (read under the party's row lock); `PartyLink::cutoverReplan($r
 `RoyalMailBills::replan(..., $holdRun)`, which checks the hold again under the bills' lock at EVERY step (notHeld($run): the replan's sweep and
 pins, each account, the due days); without a run the nightly is refused while held, as before (DL90 K2); a staff caller is refused. The kit's
 order: hold -> link -> cutover replan -> drift() + the three shops' penny compare -> release; no other writer runs in between. 0095's ALTER at
-the live size (38,292 rows, 6 Dec): 1.96 s on the test box (tests/perf/cw1230_0095_bench.php; runs_a/r2_0095_bench.log); a run again 0.002 s.
+the live size (38,292 rows, 6 Dec; 15.1 MB on the test box): 1.96 s and 2.15 s on the test box (tests/perf/cw1230_0095_bench.php;
+runs_a/r2_0095_bench.log); a run again 0.002 s.
 **MC22. The way back unpins (A-M5).** An unlink unpins the shop's pinned labels (`RoyalMailBills::unpinShop`: carrier_label.cw_* cleared, their
 keys made due) in the link's own transaction, so the cutover replan plans every one of them by the party's rules again (a pin is sticky, DL74:
 it would have kept them on the shop's orders).
