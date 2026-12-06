@@ -428,8 +428,9 @@ final class MoneyChannelsTest extends ApiKernelTestCase
         self::$db->exec("DELETE FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '5002'", [$ch]);
         $this->setting('profit.money_from_hayativapes', '2026-11-02');
         // serialised with a change of the switch: while another session holds the setting's row (a change being saved), the job waits for it
-        self::assertSame('stored', self::data($this->call('PUT', '/v1/orders/5004/snapshot', $key,
-            self::body(self::code($a), self::code($b), ['order_no' => '5004', 'placed_at' => '2026-11-04T09:00:00Z', 'paid_at' => '2026-11-04T09:01:00Z'])))['result']);
+        $b4 = self::body(self::code($a), self::code($b), ['order_no' => '5004', 'placed_at' => '2026-11-04T09:00:00Z', 'paid_at' => '2026-11-04T09:01:00Z']);
+        $b4['lines'] = array_map(static fn (array $l): array => ['line_id' => '4' . $l['line_id']] + $l, $b4['lines']); // its own Woo line ids
+        self::assertSame('stored', self::data($this->call('PUT', '/v1/orders/5004/snapshot', $key, $b4))['result']);
         $other = \CW\Tests\Support\TestDb::connect();
         $other->pdo()->beginTransaction();
         $other->value("SELECT value_json FROM app_setting WHERE setting_key = 'profit.money_from_hayativapes' FOR UPDATE");
