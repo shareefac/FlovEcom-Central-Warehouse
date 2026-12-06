@@ -197,22 +197,30 @@ final class MoneyChannelsRoyalMailTest extends StockTestCase
             }
             return 'none';
         };
-        self::assertSame('not_held', $code(static fn () => $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true)));
+        $run = self::RUN;
+        self::assertSame('not_held', $code(static fn () => $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester', $run)));
         $this->hold(true);
-        self::assertSame('before_money', $code(static fn () => $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-10-31', true)));
-        self::assertSame('not_money', $code(static fn () => $link->link(self::system(), 'hayativapes', 'vapeandgo', '2026-11-01', true)));
-        self::assertSame('linked_elsewhere', $code(static fn () => $link->link(self::system(), 'vapeandgo', 'hayativapes', '2026-11-01', true)));
+        // round 2 (A-H2): only the hold's own run links (another run: refused); A-M9: only the designated pairs, by code
+        self::assertSame('not_held', $code(static fn () => $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester', 'another-run-1')));
+        self::assertSame('not_held', $code(static fn () => $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester', null)));
+        self::assertSame('before_money', $code(static fn () => $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-10-31', true, 'tester', $run)));
+        self::assertSame('not_pair', $code(static fn () => $link->link(self::system(), 'hayativapes', 'vapeandgo', '2026-11-01', true, 'tester', $run)));
+        self::assertSame('not_pair', $code(static fn () => $link->link(self::system(), 'vapeandgo', 'hayativapes', '2026-11-01', true, 'tester', $run)));
+        self::$db->exec("INSERT INTO delivery_party (code, name) VALUES ('eluxsalt', 'Elux Salt')");
+        self::assertSame('not_pair', $code(static fn () => $link->link(self::system(), 'eluxsalt', 'hayativapes', '2026-11-01', true, 'tester', $run)),
+            'the Elux party never goes to Hayati');
         $dry = $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', false);
         self::assertSame(['link', false, ['channel' => null, 'from' => null]], [$dry['result'], $dry['applied'], $dry['before']]);
         self::assertNull(self::$db->value("SELECT channel_id FROM delivery_party WHERE code = 'hayativapes'"), 'a dry run writes nothing');
-        $done = $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester');
+        $done = $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester', $run);
         self::assertSame(['link', true, ['channel' => 'hayativapes', 'from' => '2026-11-01']], [$done['result'], $done['applied'], $done['after']]);
-        self::assertSame('same', $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true)['result'], 'again: nothing to do');
+        self::assertSame('same', $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester', $run)['result'], 'again: nothing to do');
         self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'delivery_party.link' AND entity_id = 'hayativapes'"));
-        // the nightly waits while held (DL90 K2): the kit lets the writes go, then replans
+        // the nightly (and any other writer) waits while held (DL90 K2); A-H2: the hold's OWN run plans the cutover under the hold, another run is refused
         self::assertSame('writes_held', $code(static fn () => self::rm()->replan(self::system(), null, 3650)));
-        $this->hold(false);
-        self::assertGreaterThan(0, self::rm()->replan(self::system(), null, 3650));
+        self::assertSame('not_held', $code(static fn () => $link->cutoverReplan(self::system(), 'another-run-1')));
+        self::assertGreaterThan(0, $link->cutoverReplan(self::system(), $run));
+        self::assertSame(self::RUN, RoyalMailBills::heldBy(self::$db), 'still held: the kit compares before it lets the writes go');
         self::assertSame(['order|' . $this->hy . '|5001||', 'shop|' . $this->hy . '|||', 'shop|' . $this->hy . '|||', 'shop|' . $this->hy . '|||',
             'order|' . $this->hy . '|5007|wpa:50070|', 'held||||ref_differs', 'order|' . $this->vpg . '|1001|odl:10010|'],
             [self::labels($id)['JV000000301GB'], self::labels($id)['JV000000302GB'], self::labels($id)['JV000000303GB'], self::labels($id)['JV000000305GB'],
@@ -229,13 +237,18 @@ final class MoneyChannelsRoyalMailTest extends StockTestCase
         self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM carrier_label WHERE cw_parcel_ref IS NULL AND cw_order_ref IS NOT NULL"), 'a reference is never pinned');
         self::assertSame('wpa:50070', self::$db->value("SELECT cw_parcel_ref FROM carrier_label WHERE tracking_no = 'JV000000307GB'"), 'its parcel\'s label is pinned');
         $this->assertRebuilds();
-        // the way back: unlinked under the hold, the replan moves them back to the party's line (its parcel's label stays on its order: pinned)
-        $this->hold(true);
-        self::assertSame('unlink', $link->link(self::system(), 'hayativapes', null, null, true)['result']);
         $this->hold(false);
-        self::rm()->replan(self::system(), null, 3650);
-        self::assertSame("party|{$h}|||", self::labels($id)['JV000000301GB']);
+        // the way back: unlinked under the hold; A-M5: the shop's pinned labels are unpinned with it, so the cutover replan puts every one of them
+        // back by the party's rules (its parcel's label held again: the parcel's shop is no party the account serves)
+        $this->hold(true);
+        self::assertSame('unlink', $link->link(self::system(), 'hayativapes', null, null, true, 'tester', $run)['result']);
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM carrier_label WHERE cw_channel_id = ?', [$this->hy]), 'its pins taken off');
+        $link->cutoverReplan(self::system(), $run);
+        self::assertSame(["party|{$h}|||", 'held||||other_shop'], [self::labels($id)['JV000000301GB'], self::labels($id)['JV000000307GB']]);
+        self::assertSame($was, self::where($id), 'exactly as before the link');
+        self::assertSame([], RoyalMailBills::drift(self::$db, $this->acct['account']));
         self::assertSame($websites, $this->websites(), 'and back: the websites still did not move');
+        $this->hold(false);
         // (put right for the invariants: a money channel's party linked from its day, or none)
     }
 }

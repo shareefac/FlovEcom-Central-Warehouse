@@ -372,4 +372,139 @@ final class MoneyChannelsTest extends ApiKernelTestCase
         self::$db->exec("UPDATE delivery_party SET channel_from = '2026-11-09' WHERE code = 'hyparty'");
         self::assertSame([], $oo());
     }
+
+    /**
+     * Round 2 (Codex 1, A-H3): the money cutoff holds in the import SERVICE whatever the tool asked (--allow-unreserved passes no boundary) and
+     * again when the money job works a queued snapshot out (the day moved after it was taken: refused, nothing written); the job reads the
+     * switch under a shared lock, so a change of the switch waits for it (a row lock held elsewhere: the order is left for the next run).
+     */
+    public function testTheMoneyCutoffHoldsInTheImportServiceAndAtTheMoneyJob(): void
+    {
+        [$hy, $key] = $this->woo();
+        $ch = (int) $hy->channelId;
+        $this->setting('profit.money_from_hayativapes', '2026-11-01');
+        $a = $this->item('legacy');
+        $b = $this->item('legacy');
+        // the day file of 31 Oct with no boundary from the tool (--allow-unreserved): refused whole by the service
+        $dir = sys_get_temp_dir() . '/cw1230-' . bin2hex(random_bytes(4));
+        mkdir($dir, 0700);
+        $path = "{$dir}/snapshots_hayativapes_2026-10-31.jsonl";
+        $sum = "{$dir}/snapshots_hayativapes_2026-10-31.sum";
+        try {
+            $o = ['ref' => '4999'] + self::body(self::code($a), self::code($b), ['order_no' => '4999', 'placed_at' => '2026-10-31T12:00:00Z', 'paid_at' => '2026-10-31T12:01:00Z']);
+            $text = json_encode($o, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
+            file_put_contents($path, $text);
+            file_put_contents($sum, json_encode(['channel' => 'hayativapes', 'day' => '2026-10-31', 'orders' => 1, 'lines' => 5, 'goods_inc' => 2000, 'delivery_inc' => 399,
+                'file_sha256' => hash('sha256', $text)], JSON_THROW_ON_ERROR));
+            $r = (new SnapshotImport(self::$db))->file('hayativapes', $path, false, static function (string $m): void {
+            }, null);
+            self::assertSame([1, 0], [$r['file_refused'], $r['results']['stored']]);
+            self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM sale_order WHERE channel_id = ?', [$ch]));
+        } finally {
+            foreach ([$path, $sum] as $f) {
+                if (is_file($f)) {
+                    unlink($f);
+                }
+            }
+            rmdir($dir);
+        }
+        // the API takes an order of 2 Nov; the switch is moved to 3 Nov before the money job works it out (it holds none of the shop's orders yet, so
+        // the setting allows it): the job refuses it, nothing written
+        self::assertSame('stored', self::data($this->call('PUT', '/v1/orders/5002/snapshot', $key,
+            self::body(self::code($a), self::code($b), ['order_no' => '5002', 'placed_at' => '2026-11-02T09:00:00Z', 'paid_at' => '2026-11-02T09:01:00Z'])))['result']);
+        (new Settings(self::$db))->checkRule('profit.money_from_hayativapes', '2026-11-03');
+        $this->setting('profit.money_from_hayativapes', '2026-11-03');
+        $r = (new OrderSnapshots(self::$db))->applyQueued();
+        self::assertSame([0, 1], [$r['applied'], $r['refused']]);
+        self::assertStringStartsWith('out_of_range', (string) self::$db->value("SELECT error FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '5002'", [$ch]));
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM sale_order WHERE channel_id = ?', [$ch]));
+        self::$db->exec("DELETE FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '5002'", [$ch]);
+        // serialised with a change of the switch: while another session holds the setting's row (a change being saved), the job waits for it
+        self::assertSame('stored', self::data($this->call('PUT', '/v1/orders/5004/snapshot', $key,
+            self::body(self::code($a), self::code($b), ['order_no' => '5004', 'placed_at' => '2026-11-04T09:00:00Z', 'paid_at' => '2026-11-04T09:01:00Z'])))['result']);
+        $other = \CW\Tests\Support\TestDb::connect();
+        $other->pdo()->beginTransaction();
+        $other->value("SELECT value_json FROM app_setting WHERE setting_key = 'profit.money_from_hayativapes' FOR UPDATE");
+        try {
+            self::$db->exec('SET SESSION innodb_lock_wait_timeout = 1');
+            $r = (new OrderSnapshots(self::$db, null, null, 1))->applyQueued();
+            self::assertSame([0, 1], [$r['applied'], $r['busy']], 'left for the next run, never worked out past a change being saved');
+        } finally {
+            $other->pdo()->rollBack();
+            self::$db->exec('SET SESSION innodb_lock_wait_timeout = 50');
+        }
+        self::assertSame(1, (new OrderSnapshots(self::$db))->applyQueued()['applied']);
+    }
+
+    /** Round 2 (A-M4): a later snapshot that names ANOTHER CW code on a line (the history's code, then the live one) takes that code's item and cost. */
+    public function testALineWhoseCodeChangesTakesTheNewCodesItemAndCost(): void
+    {
+        [$hy] = $this->woo();
+        $ch = (int) $hy->channelId;
+        $this->setting('profit.money_from_hayativapes', '2026-11-01');
+        $a = $this->item('legacy');
+        $b = $this->item('legacy');
+        $c = $this->item('legacy');
+        self::price($a, 20000);
+        self::price($b, 15000);
+        self::price($c, 50000);
+        $s = new OrderSnapshots(self::$db);
+        $s->store($ch, '5001', self::body(self::code($a), self::code($b)), 'api');
+        self::assertSame([$a, 20000], array_map('intval', array_values((array) self::$db->one("SELECT sku_id, unit_cost_e4 FROM sale_line WHERE channel_id = ? AND line_id = '101001'", [$ch]))));
+        // the live snapshot names item C on the first Woo line's units: their item and cost follow; the other lines keep theirs
+        $live = self::body(self::code($c), self::code($b), ['version' => 105]);
+        $s->store($ch, '5001', $live, 'api');
+        self::assertSame([$c, 50000], array_map('intval', array_values((array) self::$db->one("SELECT sku_id, unit_cost_e4 FROM sale_line WHERE channel_id = ? AND line_id = '101001'", [$ch]))));
+        self::assertSame([$b, 15000], array_map('intval', array_values((array) self::$db->one("SELECT sku_id, unit_cost_e4 FROM sale_line WHERE channel_id = ? AND line_id = '102001'", [$ch]))));
+        self::assertSame(3 * 500 + 2 * 150, (int) self::$db->value("SELECT cost FROM sale_order WHERE channel_id = ? AND order_ref = '5001'", [$ch]));
+        self::assertRebuilds($ch, '2026-11-09');
+    }
+
+    /** Round 2 (A-M10): the switch is never moved after the day its Royal Mail party is linked from, nor emptied while the party is linked. */
+    public function testTheSwitchIsNeverMovedPastItsPartysLinkDay(): void
+    {
+        [$hy] = $this->woo();
+        $ch = (int) $hy->channelId;
+        $this->setting('profit.money_from_hayativapes', '2026-11-01');
+        self::$db->exec("INSERT INTO delivery_party (code, name, channel_id, channel_from) VALUES ('hayativapes', 'Hayati Vapes', ?, '2026-11-01')", [$ch]);
+        $s = new Settings(self::$db);
+        self::assertSame('bad_value', self::refused(static fn () => $s->checkRule('profit.money_from_hayativapes', '2026-11-02')));
+        self::assertSame('bad_value', self::refused(static fn () => $s->checkRule('profit.money_from_hayativapes', '')));
+        $s->checkRule('profit.money_from_hayativapes', '2026-11-01');
+        $s->checkRule('profit.money_from_hayativapes', '2026-10-30');
+        self::$db->exec("UPDATE delivery_party SET channel_id = NULL, channel_from = NULL WHERE code = 'hayativapes'");
+        $s->checkRule('profit.money_from_hayativapes', '2026-11-02');
+    }
+
+    /**
+     * Round 2 (A-L11; the report's a and c): no rate and no figure from the shop is "fee not known", never a 0 fee: on the order's row, the order's
+     * page, Real profit and the Dashboard's rows; a money channel's fee line reads "payment fee"; the order page lists a label its reference put on it.
+     */
+    public function testAFeeNotKnownIsSaidAndAMoneyShopsFeeIsAPaymentFee(): void
+    {
+        [$ex] = $this->woo('eluxsalt', 'Elux Salt');
+        $ch = (int) $ex->channelId;
+        $this->setting('profit.money_from_eluxsalt', '2026-12-03');
+        $a = $this->item('legacy');
+        $b = $this->item('legacy');
+        $body = self::body(self::code($a), self::code($b), ['order_no' => '7001', 'gateway' => 'viva', 'placed_at' => '2026-12-05T10:00:00Z', 'paid_at' => '2026-12-05T10:01:00Z']);
+        unset($body['payment_fee_pence']);
+        $s = new OrderSnapshots(self::$db);
+        $s->store($ch, '7001', $body, 'api');
+        self::assertSame(['0', '1'], [(string) self::order($ch, '7001')['pay_fee'], (string) self::order($ch, '7001')['pay_fee_unknown']]);
+        self::assertSame(['state' => 'unknown', 'fee' => 0, 'base' => 2399, 'rate' => null, 'month' => null], (new ProfitViews(self::$db))->order($ch, '7001')['gp']);
+        $this->setting('profit.real_from_eluxsalt', '2026-12-05');
+        $row = array_values(array_filter((new ExpenseViews(self::$db))->realProfit('2026-12-01', '2026-12-31', null, false), static fn (array $r): bool => $r['code'] === 'eluxsalt'))[0];
+        self::assertSame([true, 1, true, 0], [$row['pay'], $row['fee_unknown'], $row['gp_on'], $row['gp']], 'Real profit: a payment fee line, 1 order with its fee not known');
+        // with a rate: known (estimated) everywhere
+        $this->setting('profit.card_rate_eluxsalt', '1.5');
+        MoneyFees::catchUp(self::$db, $s);
+        self::assertSame('0', (string) self::order($ch, '7001')['pay_fee_unknown']);
+        $row = array_values(array_filter((new ExpenseViews(self::$db))->realProfit('2026-12-01', '2026-12-31', null, false), static fn (array $r): bool => $r['code'] === 'eluxsalt'))[0];
+        self::assertSame([0, 36], [$row['fee_unknown'], $row['gp']]);
+        // the words: a money shop's fee is a payment fee, the order's page lists a label by its reference
+        foreach (['real_pay', 'pay_table', 'pay_order_unknown', 'real_fee_unknown', 'by_reference_line'] as $w) {
+            self::assertArrayHasKey($w, \CW\Ui\Words::PROFIT, $w);
+        }
+    }
 }
