@@ -605,6 +605,10 @@ final class RoyalMailBills
         });
     }
 
+    /** CW-1230 round 2 (A-M5): SQL, the allocation (a)'s shop is a party of its label (l)'s account now: only then is the label pinned to its parcel. */
+    private const PARTY_NOW = '(EXISTS (SELECT 1 FROM carrier_account_party ap JOIN delivery_party dp ON dp.id = ap.party_id WHERE ap.account_id = l.account_id '
+        . 'AND dp.channel_id = a.channel_id))';
+
     /** The run that holds every Royal Mail write (HOLD_SETTING), null when none does. */
     public static function heldBy(Db $db): ?string
     {
@@ -1191,10 +1195,12 @@ final class RoyalMailBills
     private function pinCommitted(): void
     {
         $this->drainPins();
-        // (CW-1230, MC10: an order allocation with no parcel, a reference's, is never pinned)
+        // (CW-1230, MC10: an order allocation with no parcel, a reference's, is never pinned; round 2, A-M5: nor one whose shop is no party of the
+        // label's account any more (a money channel's party unlinked: its labels are unpinned and planned again by the party's rules, never
+        // pinned back here before that plan); every allocation of the three shops' is on a shop of a linked party, so theirs are as before)
         $cands = $this->db->all('SELECT a.label_id, MIN(a.channel_id) AS ch, MIN(a.order_ref) AS oref, MIN(a.parcel_ref) AS pref FROM carrier_allocation a '
             . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL "
-            . "WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND a.label_id IS NOT NULL GROUP BY a.label_id");
+            . "WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND a.label_id IS NOT NULL AND " . self::PARTY_NOW . ' GROUP BY a.label_id');
         $this->refusedDue($this->pinChecked($cands));
     }
 
@@ -1215,7 +1221,8 @@ final class RoyalMailBills
             return [];
         }
         $cands = $this->db->all('SELECT a.label_id, MIN(a.channel_id) AS ch, MIN(a.order_ref) AS oref, MIN(a.parcel_ref) AS pref FROM carrier_allocation a '
-            . "JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL WHERE a.invoice_id = ? AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND a.label_id IS NOT NULL "
+            . "JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL WHERE a.invoice_id = ? AND a.dest = 'order' AND a.parcel_ref IS NOT NULL AND a.label_id IS NOT NULL AND "
+            . self::PARTY_NOW . ' '
             . 'AND a.made_at <= ? AND (a.ended_at IS NULL OR a.ended_at > ?) GROUP BY a.label_id', [$invoiceId, $at, $at]);
         $refused = $this->pinChecked($cands);
         // the refused labels' keys made due BEFORE the row goes: a crash after it never leaves one on its order unplanned

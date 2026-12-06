@@ -24014,3 +24014,42 @@ rows out (MC1 refuses it before).
 **MC20. What does not change** (D7): every body, hash and figure of the three shops (the VPG body pinned, MC3; their allocations through the link
 and the replan compared row for row, MoneyChannelsRoyalMailTest; their snapshot, re-cost, pins and GP2 statements byte for byte while no money
 channel is on); the orders_only stock routes, Reservations, the Woo stock module; CW's PayPal reading.
+
+### CW-1230 round 2 (the Codex review 1 of 5c2ca3fe, review1/codex_review1.txt; the lead's decisions of 6 Dec 2026): MC21-MC30
+
+**MC21. The Royal Mail cutover runs WHOLE under the kit's hold (A-H2).** The link, the unlink and a new cutover replan are the hold's OWN run's:
+`PartyLink::link(..., $run)` / `bin/link_delivery_party.php --apply --run=<id>` refuse (409 not_held) unless delivery.rm_writes_held names
+exactly that run (read under the party's row lock); `PartyLink::cutoverReplan($run)` / `--cutover-replan --run=<id>` runs
+`RoyalMailBills::replan(..., $holdRun)`, which checks the hold again under the bills' lock at EVERY step (notHeld($run): the replan's sweep and
+pins, each account, the due days); without a run the nightly is refused while held, as before (DL90 K2); a staff caller is refused. The kit's
+order: hold -> link -> cutover replan -> drift() + the three shops' penny compare -> release; no other writer runs in between. 0095's ALTER at
+the live size (38,292 rows, 6 Dec): 1.96 s on the test box (tests/perf/cw1230_0095_bench.php; runs_a/r2_0095_bench.log); a run again 0.002 s.
+**MC22. The way back unpins (A-M5).** An unlink unpins the shop's pinned labels (`RoyalMailBills::unpinShop`: carrier_label.cw_* cleared, their
+keys made due) in the link's own transaction, so the cutover replan plans every one of them by the party's rules again (a pin is sticky, DL74:
+it would have kept them on the shop's orders).
+**MC23. Only the designated pairs (A-M9).** `PartyLink::PAIRS`: party `hayativapes` to shop `hayativapes`, party `eluxsalt` to shop `eluxsalt`, by
+code; anything else 422 `not_pair` before any other read (an unlink too: only a link this tool makes).
+**MC24. The switch never moves past its party's link day (A-M10).** Settings::checkMoneyFrom refuses a money_from after the day a party is linked
+to the shop from (or one with no day), and emptying it while a party is linked (take the link off first). The tool reads the setting's row
+under a shared lock while it links, the setting's change holds the row: the two never cross (OO6 can not be broken by them).
+**MC25. The money cutoff in the service and at the money job (A-H3).** SnapshotImport::file takes the money day's start as the boundary of a
+money channel's day file whatever the tool asks (--allow-unreserved passes none: refused whole, "placed before the shop's money day"); apply()
+reads the switch's row under a SHARED lock first (Settings::change holds it while it checks its rule: one waits for the other) and refuses
+(409 out_of_range, the queue row marked refused; nothing written) an order placed before the day, so a snapshot queued before the day moved, or
+any other way in, never gets past it.
+**MC26. A changed code is another item (A-M4).** A money channel's line whose snapshot names another CW code than the stored line (the history's
+code, then the shop's own at the sale) is resolved and costed again from the new code at the paid time; a line keeping its code keeps its
+fixed cost (PR as before).
+**MC27. "Fee not known" is said, never a 0 fee (A-L11).** 0094 adds `sale_order.pay_fee_unknown` (1: a money channel's paid first order with no
+figure from the shop and no rate). Real profit's rows carry `pay` (a money shop) and `fee_unknown` (its orders whose fee is not known, one read for
+the money shops only), shown as a chip beside the fee line; the Dashboard's fees card says the same; the order's page says "Fee not known". A
+rate set later works them out again (MC14: stale() finds them).
+**MC28. A money shop's fee is a payment fee (the report's a).** Real profit's fee line reads "Card and payment fees" when a money shop is on the
+page (the Global Payments line otherwise); the Dashboard's card reads the same; an order of a money shop shows "Payment fee".
+**MC29. A label taken by its reference is counted once and shown (the report's b, c).** The delivery estimate reads only the shops' dispatch
+parcels (`odl:`): a money channel's Woo parcel (`wpa:`) is never estimated, so no label is counted twice today; for safety the estimate's
+classification and its order-page test (hasBase) treat an order with a reference label (allocation on the order, no parcel) as having its base
+charge for its Royal Mail parcels (a website's order never has one: the same answers as before). The order's page lists such labels on their
+own line ("by their reference") and does not call the order's Royal Mail parcels "not billed yet".
+**MC30. The contract word with the connector (B):** a money route asked for while the switch is off answers 403 `not_for_this_channel` (HY2's
+word, kept); connector 0.4.25 treats it as "hold, send later".
