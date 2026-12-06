@@ -115,13 +115,32 @@ final class ChannelKind
      */
     public static function moneyIds(Db $db): array
     {
-        if (!self::hasColumn($db)) {
-            return [];
+        return self::moneyRead($db) ?? [];
+    }
+
+    /**
+     * The money channels' ids in ONE statement (the orders_only channels with their switch's value; the day checked here); null: a schema before
+     * 0089 (no channel.kind: every channel is a site). Both columns compare in the schema's one collation (utf8mb4_0900_ai_ci).
+     *
+     * @return list<int>|null
+     */
+    private static function moneyRead(Db $db): ?array
+    {
+        try {
+            $rows = $db->all("SELECT c.id, JSON_UNQUOTE(s.value_json) AS d FROM channel c LEFT JOIN app_setting s ON s.setting_key = CONCAT('" . self::MONEY_FROM . "', c.code) "
+                . "WHERE c.kind = 'orders_only' ORDER BY c.id");
+        } catch (\PDOException $e) {
+            if (Db::driverCode($e) === 1054) {
+                return null; // no channel.kind yet
+            }
+            throw $e;
         }
         $out = [];
-        foreach ($db->all("SELECT id, code FROM channel WHERE kind = 'orders_only' ORDER BY id") as $c) {
-            if (self::moneyDay($db, (string) $c['code']) !== null) {
-                $out[] = (int) $c['id'];
+        foreach ($rows as $r) {
+            $v = $r['d'];
+            $d = is_string($v) && preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D', $v) === 1 ? \DateTimeImmutable::createFromFormat('!Y-m-d', $v, Clock::utc()) : false;
+            if ($d !== false && $d->format('Y-m-d') === $v) {
+                $out[] = (int) $r['id'];
             }
         }
         return $out;
@@ -136,12 +155,16 @@ final class ChannelKind
 
     /**
      * CW-1230 (D6, MC15): the SQL condition "channel <alias> is a shop of CW's profit": a website, or a money channel. On a schema before 0089:
-     * always true (every channel is a site).
+     * always true (every channel is a site). One statement (moneyRead), as many as siteSql() reads.
      */
     public static function profitSql(Db $db, string $alias = ''): string
     {
-        $ids = self::moneyIds($db);
-        return $ids === [] ? self::siteSql($db, $alias) : '(' . self::siteSql($db, $alias) . ' OR ' . self::moneySql($db, $alias) . ')';
+        $ids = self::moneyRead($db);
+        if ($ids === null) {
+            return '1 = 1';
+        }
+        $p = $alias === '' ? '' : $alias . '.';
+        return $ids === [] ? "{$p}kind = 'site'" : "({$p}kind = 'site' OR {$p}id IN (" . implode(', ', $ids) . '))';
     }
 
     /** The UTC moment (Clock::db's form) a UK day starts: a money channel's boundary for the day files (MC4). */
