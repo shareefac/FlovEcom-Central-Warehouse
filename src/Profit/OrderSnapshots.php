@@ -211,7 +211,21 @@ final class OrderSnapshots
                 $wait = (int) $got['wait'];
                 $this->db->exec('SET SESSION innodb_lock_wait_timeout = ' . self::API_ROW_WAIT_SEC);
             }
-            return $this->db->transaction(function (Db $db) use ($channelId, $ref, $body, $hash, $source, $at, $links): array {
+            return $this->db->transaction(function (Db $db) use ($channelId, $ref, $body, $hash, $source, $at, $links, $money, $inRangeOnly): array {
+                // Final review (A5-H1; docs/decisions.md MC38): a money channel's switch read again under a SHARED lock in THIS transaction, before
+                // anything is stored: a change of it being saved (Settings::change holds its row) is waited for (the API's short row wait: then 503
+                // busy, the shop sends again), and the change waits for this intake, whose queue row its rule then sees (never switched off while a
+                // snapshot CW answered `stored` waits). Switched off meanwhile: refused as the kind (HY7); moved: the boundary as it is now.
+                if ($money !== null) {
+                    $day = $db->value('SELECT JSON_UNQUOTE(value_json) FROM app_setting WHERE setting_key = ? FOR SHARE',
+                        [\CW\ChannelKind::MONEY_FROM . (string) $db->value('SELECT code FROM channel WHERE id = ?', [$channelId])]);
+                    if (!is_string($day) || preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D', $day) !== 1) {
+                        \CW\ChannelKind::refuse($db, $channelId, 'given an order snapshot');
+                    }
+                    if ($inRangeOnly && self::beforeMoneyFrom((string) $day, $body['placed_at'])) {
+                        return ['result' => self::OUT_OF_RANGE, 'version' => $body['version'], 'money_from' => (string) $day];
+                    }
+                }
                 // The newest CW holds: the one waiting (its row locked: the job takes it away only at the very end of its transaction), else
                 // the one worked out (read as committed; only the job writes it, from a queue row this read would have found).
                 $q = $db->one("SELECT version, body_hash, JSON_EXTRACT(body, '$.discounts') AS discounts, JSON_EXTRACT(body, '$." . self::LIST_FROM . "') AS list_from, "

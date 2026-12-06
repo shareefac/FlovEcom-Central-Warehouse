@@ -24009,8 +24009,10 @@ off: HY12 as before (OrdersOnlyServicesTest and OrdersOnlyApiTest unchanged and 
 is not in it. With the switches off nothing it reads moves (bin/hayati_check.php --finance unchanged; HayatiCheckTest green).
 **MC19. Migrations 0094 (INSTANT columns, five setting rows with baselines) and 0095 (the check, a table copy).** Both re-runnable from any stop.
 The release before is the swap release (059e5310, migrations to 0093): its rollback source is its code with 0094 and 0095 added, byte for byte
-(RollbackReleaseTest). The way back of the money: undo the party link and replan, set the switches off after the kit's way back takes the shops'
-rows out (MC1 refuses it before).
+(RollbackReleaseTest). The way back of the money (corrected by the lead's decision K-D4, the owner's CW rule "fix forward, never undo"): the
+release rollback (cw-back) only BEFORE any money row exists; after the first money row (a snapshot of a money channel stored), the way back is the
+money sender switched off (connector side) and fixing forward. No tool takes a money channel's rows out; the switch itself can not be emptied
+while CW holds any order or waiting snapshot of the shop (MC1, MC38). The Royal Mail link alone can be taken back (unlink + cutover replan, MC22).
 **MC20. What does not change** (D7): every body, hash and figure of the three shops (the VPG body pinned, MC3; their allocations through the link
 and the replan compared row for row, MoneyChannelsRoyalMailTest; their snapshot, re-cost, pins and GP2 statements byte for byte while no money
 channel is on); the orders_only stock routes, Reservations, the Woo stock module; CW's PayPal reading.
@@ -24082,3 +24084,13 @@ whenever it is known (a 0 the shop reported: a line of 0.00); Real profit's fee 
 every paid order of the days has its fee not known (`fee_all_unknown`), else the amount and "fee not known on N orders".
 **MC37. A reference's label stays at the order's level (A3-L2; MC29 narrowed).** The order's page lists it on its own line; a parcel's "not billed
 yet" is cleared only by its own bill lines or label price; the estimate's code is the base release's again (a Woo parcel is never estimated).
+
+### CW-1230 final review (gpt-6.2-astra, final_review/codex_final.txt, A5-H1): MC38
+
+**MC38. The intake and a change of the money switch never cross (A5-H1).** accept() reads the shop's switch again under a SHARED lock in its own
+transaction before it stores anything (as apply() does, MC25): a change being saved holds the setting's row, so the intake waits (the API's short
+row wait, then 503 busy: the shop sends again; never `stored` past the change), and the change waits for the intake. Settings::checkMoneyFrom refuses
+switching off while CW holds a sale order OR any snapshot of the shop in order_snapshot_queue (waiting, deferred or refused: answered `stored`, and the
+shop will not send it again), reading them with LOCKING reads (the newest committed rows). So a snapshot answered `stored` is never orphaned by a
+switch-off; the builder's choice over deferring such rows: a refusal is simpler, needs no new state, and a switch-off after money is not a way back
+anyway (MC19, K-D4). A moved day is handled by MC31 (deferred, re-applied).

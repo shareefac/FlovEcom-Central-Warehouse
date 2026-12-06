@@ -705,10 +705,10 @@ final class Settings
     }
 
     /**
-     * CW-1230 (0094, docs/decisions.md MC1): a money switch (profit.money_from_<code>). A day (Y-m-d) or empty. Never for a website (its money
-     * comes as the three shops'); and never so that orders CW holds of the shop fall before it: switched off (empty) only while CW holds no sale
-     * of the shop, moved later only while no order CW holds was placed before the new day (the way back of the go-live kit takes the shop's rows
-     * out first). One indexed read of the shop's orders (its key: channel_id, order_ref).
+     * CW-1230 (0094, docs/decisions.md MC1, MC19, MC38): a money switch (profit.money_from_<code>). A day (Y-m-d) or empty. Never for a website (its
+     * money comes as the three shops'); and never so that orders CW holds of the shop fall before it: switched off (empty) only while CW holds no
+     * sale and no waiting snapshot of the shop (after the first money row the way back is the sender off and fixing forward, K-D4), moved later only
+     * while no order CW holds was placed before the new day. Locking reads of the shop's rows by its key (channel_id).
      */
     private function checkMoneyFrom(string $key, string $code, mixed $value): void
     {
@@ -723,10 +723,17 @@ final class Settings
         if (ChannelKind::fromRow($ch) !== ChannelKind::ORDERS_ONLY) {
             throw $bad("{$code} is a website: its money comes as the three shops' do, not by this switch");
         }
-        $first = $this->db->value('SELECT MIN(placed_at) FROM sale_order WHERE channel_id = ?', [(int) $ch['id']]);
-        $any = $first !== null || $this->db->value('SELECT 1 FROM sale_order WHERE channel_id = ? LIMIT 1', [(int) $ch['id']]) !== null;
+        // (final review, A5-H1: LOCKING reads, the newest committed rows whatever this transaction read before: an intake or a money job that held the
+        // switch's row under a shared lock until its commit is seen here once this change has the row)
+        $first = $this->db->value('SELECT MIN(placed_at) FROM sale_order WHERE channel_id = ? FOR SHARE', [(int) $ch['id']]);
+        $any = $first !== null || $this->db->value('SELECT 1 FROM sale_order WHERE channel_id = ? LIMIT 1 FOR SHARE', [(int) $ch['id']]) !== null;
         if (($value === null || $value === '') && $any) {
-            throw $bad('CW holds orders of this shop: it cannot be switched off while they are there (the go-live kit\'s way back takes them out first)');
+            throw $bad('CW holds orders of this shop: it cannot be switched off (MC19, K-D4: after the first money row the way back is the sender off and fixing forward)');
+        }
+        // A5-H1: never switched off while CW holds a snapshot of the shop it answered `stored` and has not worked out (a queue row, waiting, deferred or
+        // refused): the shop will not send it again; it is worked out (or put right) first
+        if (($value === null || $value === '') && $this->db->value('SELECT 1 FROM order_snapshot_queue WHERE channel_id = ? LIMIT 1 FOR SHARE', [(int) $ch['id']]) !== null) {
+            throw $bad('CW holds snapshots of this shop not worked out yet (bin/apply_order_snapshots.php --status): it cannot be switched off while they wait');
         }
         if (is_string($value) && $value !== '' && $first !== null && \CW\Reports\ReportRefresh::ukDay((string) $first) < $value) {
             throw $bad('CW holds orders of this shop placed before ' . $value . ' (the first on ' . \CW\Reports\ReportRefresh::ukDay((string) $first) . '): the day cannot be after them');
@@ -734,7 +741,7 @@ final class Settings
         // round 2 (Codex 1, A-M10): its Royal Mail party (linked by bin/link_delivery_party.php from a day) stays inside the money: never switched off
         // while a party is linked to the shop, never moved after the day a party is linked from (invariant OO6, MC17). The tool reads this setting
         // under a shared lock while it links, and this change holds the row: the two never cross.
-        $party = $this->db->one('SELECT code, channel_from FROM delivery_party WHERE channel_id = ? ORDER BY channel_from IS NULL DESC, channel_from LIMIT 1', [(int) $ch['id']]);
+        $party = $this->db->one('SELECT code, channel_from FROM delivery_party WHERE channel_id = ? ORDER BY channel_from IS NULL DESC, channel_from LIMIT 1 FOR SHARE', [(int) $ch['id']]);
         if ($party !== null && ($value === null || $value === '' || $party['channel_from'] === null || (string) $party['channel_from'] < $value)) {
             throw $bad("the Royal Mail party {$party['code']} is linked to this shop from " . ($party['channel_from'] ?? 'no day') . ': '
                 . ($value === null || $value === '' ? 'take the link off first (bin/link_delivery_party.php --unlink)' : 'the day cannot be after it'));
