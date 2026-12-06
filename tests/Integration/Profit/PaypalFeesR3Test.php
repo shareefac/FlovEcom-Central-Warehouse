@@ -276,7 +276,8 @@ final class PaypalFeesR3Test extends StockTestCase
         $http->set($chain(1));
         // one row a write: each one brings the next on its order, more steps than CW follows in one decision: the run fails, nothing half-decided
         try {
-            self::readPp($http, '2026-10-31', '2026-11-24', self::PP_NOW, 1);
+            // (read at the REAL time: its rows stay due from now, as PP4 measures them; CW-1230 round 4, the fixed test day aged past PP4's 26 hours)
+            self::readPp($http, '2026-10-31', '2026-11-24', gmdate('Y-m-d H:i:s'), 1);
             self::fail('the chain is longer than one decision follows');
         } catch (CwException $e) {
             self::assertSame('paypal_siblings', $e->errorCode);

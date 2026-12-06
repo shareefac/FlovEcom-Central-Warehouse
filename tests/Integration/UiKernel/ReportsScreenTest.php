@@ -154,6 +154,8 @@ final class ReportsScreenTest extends KernelUiTestCase
 
     public function testStockValueAddsUpByProductBrandAndWarehouse(): void
     {
+        // the goods come in TODAY (the report's "not sold in 60 days" is measured from the real date; CW-1230 round 4: the fixed test day aged)
+        $this->now = \CW\Clock::now();
         $a = $this->item('strict', 0, 'Alpha');
         $b = $this->item('strict', 0, 'Beta');
         $c = $this->item('strict', 0, 'Gamma');

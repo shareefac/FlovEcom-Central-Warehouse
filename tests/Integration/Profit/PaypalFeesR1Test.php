@@ -341,7 +341,8 @@ final class PaypalFeesR1Test extends StockTestCase
         // made due long after it was read (a form change): never "due for 26 hours" at once
         self::$db->exec("UPDATE paypal_txn SET changed_at = '2026-10-01 00:00:00' WHERE txn_id = '2A0000000000000V1'");
         $this->setting('profit.paypal_form_electrofag', '"^([0-9]{4,5})-[0-9]{10}$"');
-        self::fees()->rematch('vapeandgo');
+        // (made due NOW, the real time PP4 measures against: CW-1230 round 4, the fixed test day aged past PP4's 26 hours)
+        self::fees(gmdate('Y-m-d H:i:s'))->rematch('vapeandgo');
         self::assertSame(1, (int) self::$db->value('SELECT due FROM paypal_txn WHERE txn_id = ?', ['2A0000000000000V1']));
         self::assertSame([], array_values(array_filter(PaypalInvariants::check(self::$db), static fn (string $l): bool => str_starts_with($l, 'PP4'))));
         self::decideAll();

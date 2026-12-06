@@ -78,6 +78,8 @@ final class PartyLink
                     + $rm->dueHeldOfShop((int) $ch, self::refRegex(LabelDestinations::REF_FORMS[self::PAIRS[$partyCode]] ?? null));
             }
             $db->exec('UPDATE delivery_party SET channel_id = ?, channel_from = ? WHERE code = ?', [$ch, $p['after']['from'], $partyCode]);
+            // the delivery estimate's must-match revision moved on in this write (DE18: delivery_party is one of its inputs), link and unlink alike
+            DeliveryEstimateRevision::bump($db, 'delivery_party.' . $p['result']);
             Audit::write($db, $caller, 'delivery_party.' . $p['result'], 'delivery_party', $partyCode, null, ['party' => $partyCode, 'channel' => $p['after']['channel'],
                 'from' => $p['after']['from'], 'before' => $p['before'], 'held_by' => RoyalMailBills::heldBy($db), 'by' => mb_substr($by, 0, 64)]);
             return $p;
