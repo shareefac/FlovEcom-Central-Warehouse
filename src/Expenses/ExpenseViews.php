@@ -118,6 +118,17 @@ final class ExpenseViews
         return $this->settingsRead[1];
     }
 
+    /** A Real profit shop's code by its id (realShops(), read already in this snapshot). */
+    private function codeOf(int $id): string
+    {
+        foreach ($this->realShops() as $s) {
+            if ($s['id'] === $id) {
+                return $s['code'];
+            }
+        }
+        return '';
+    }
+
     /** Whether channel $id is one of the three shops (the services take no other: the final review of 70ab3d2, astra MEDIUM; EX44). */
     public static function isBusinessShop(Db $db, int $id): bool
     {
@@ -496,7 +507,9 @@ final class ExpenseViews
                 $row = ['shop_id' => $s['id'], 'shop' => $s['name'], 'code' => $s['code'], 'started' => $start !== null && $a <= $to, 'from' => $start,
                     'counted_from' => $start !== null && $start > $from && $start <= $to ? $start : null, 'goods' => null, 'cost' => null, 'delivery' => null,
                     'delivery_cost' => null, 'delivery_est' => null, 'est_on' => false, 'fees' => null, 'fees_other' => null, 'fees_from' => null, 'expenses' => null, 'expenses_count' => 0, 'regular' => null, 'real' => null, 'incomplete' => false,
-                    'no_cost' => 0, 'own' => null, 'gp' => null, 'gp_est' => 0, 'gp_other' => 0, 'gp_on' => false, 'gp_due' => false, 'gp_from' => null];
+                    'no_cost' => 0, 'own' => null, 'gp' => null, 'gp_est' => 0, 'gp_other' => 0, 'gp_on' => false, 'gp_due' => false, 'gp_from' => null,
+                    // CW-1230 round 2 (A-L11, report a): a money shop's fee line is its payment fees; its orders whose fee is not known
+                    'pay' => !in_array($s['code'], self::SHOP_CODES, true), 'fee_unknown' => 0];
                 if ($row['started']) {
                     $ranges[$s['id']] = [$a, $to];
                 }
@@ -506,6 +519,16 @@ final class ExpenseViews
                 return $out;
             }
             $totals = $views->totalsMany($ranges);
+            // CW-1230 round 2 (A-L11): the money shops' paid orders whose payment fee is not known (no figure from the shop, no rate), in one statement
+            // for those shops only (none: no read): "fee not known" beside their fee line, never a silent 0
+            $moneyRanges = array_filter($ranges, fn (int $sid): bool => !in_array($this->codeOf($sid), self::SHOP_CODES, true), ARRAY_FILTER_USE_KEY);
+            $unknown = [];
+            if ($moneyRanges !== []) {
+                [$mw, $mp] = ProfitViews::ranges($moneyRanges, 'day');
+                foreach ($this->db->all("SELECT channel_id, COUNT(*) AS n FROM sale_order WHERE pay_fee_unknown = 1 AND ({$mw}) GROUP BY channel_id", $mp) as $r) {
+                    $unknown[(int) $r['channel_id']] = (int) $r['n'];
+                }
+            }
             $due = self::gpDueMany($this->db, array_intersect_key(array_map(static fn (array $g): string => $g['account'], $gp), $ranges), $ranges);
             $exp = [];
             $reg = [];
@@ -556,6 +579,7 @@ final class ExpenseViews
                 if (!in_array($row['code'], self::SHOP_CODES, true)) {
                     $row['gp_on'] = true;
                     $row['gp_from'] = (string) $row['from'];
+                    $row['fee_unknown'] = $unknown[$sid] ?? 0;
                 }
                 if ($withExpenses) {
                     $e = $exp[$sid] ?? ['net' => 0, 'count' => 0];

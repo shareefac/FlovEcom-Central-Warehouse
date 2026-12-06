@@ -11309,6 +11309,7 @@ final class Words
         'fees' => 'Payment fees',
         'paypal' => 'PayPal fees',
         'card' => 'Card fees',
+        'card_pay' => 'Card and payment fees', // CW-1230 round 2: a WooCommerce shop's payment fees are on the same line
         'fees_pct' => '%s of the real profit\'s sales',
         'ways' => 'Orders by payment way',
         'refunds' => 'Refunds, discounts, re-sends',
@@ -11476,6 +11477,12 @@ final class Words
         'gp_order_actual' => 'its share of the %s invoice from Global Payments (by the %s the card was charged)',
         // CW-1230 (MC12): a WooCommerce shop's own figure of the order's payment fee (Hayati Vapes: what PayPal kept)
         'pay_order_actual' => 'the payment fee the shop reports for this order (what the payment provider kept, less what its refunds gave back)',
+        // CW-1230 round 2 (Codex 1, A-L11; the report's a and c): a WooCommerce shop's payment fee, said as one; a fee not known; a label by its reference
+        'pay_table' => 'Payment fee',
+        'pay_order_unknown' => 'Fee not known: the shop sent no fee for this order and no rate is set for it',
+        'real_pay' => '− Card and payment fees',
+        'real_fee_unknown' => 'fee not known on %s orders',
+        'by_reference_line' => 'Royal Mail labels put on this order by their reference (no parcel of theirs in CW): %s, on %s',
         'gp_how' => 'Every card order (card, Apple Pay, Google Pay) gets an estimated fee: what the card was charged times the account\'s rate. When Global '
             . 'Payments\' invoice for a month comes (early the next month: My Account > Reporting > Statements), enter it here. Its total net charge then '
             . 'replaces that month\'s estimates, shared over the month\'s card orders by amount, and its rate is used for the next estimates.',

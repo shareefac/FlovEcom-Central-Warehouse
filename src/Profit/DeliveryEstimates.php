@@ -725,7 +725,10 @@ final class DeliveryEstimates
                 }
                 $extra = true;
             }
-            if ($c === 'dpd' ? (isset($dpdBase[$k]) || isset($p2gOn[$k])) : (isset($rmOnParcel[$k]) || isset($p2gOn[$k]))) {
+            // (CW-1230 round 2: a Royal Mail label a money channel's order took by its REFERENCE is on the order with no parcel, key "ch|order|": the
+            // order's base charge is there, so none of its Royal Mail parcels is estimated as well; a website's order never has such a key)
+            if ($c === 'dpd' ? (isset($dpdBase[$k]) || isset($p2gOn[$k])) : (isset($rmOnParcel[$k]) || isset($rmOnParcel[$ch . '|' . strtolower((string) $ref) . '|'])
+                || isset($p2gOn[$k]))) {
                 // its base charge is on it: real whatever else (statusOf's rule 1), only its key kept
                 if (!$extra) {
                     $real[$k] = true;
@@ -2017,9 +2020,12 @@ final class DeliveryEstimates
             [$channelId, $ref, $parcelRef]) !== null) {
             return true;
         }
+        // (CW-1230 round 2: or, for a Royal Mail parcel, a label its order took by its reference: no parcel, the order's base charge; a website's order
+        // never has one, so its answer is the one of before)
         return $db->value("SELECT 1 FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' LEFT JOIN p2g_charge c ON c.invoice_id = a.invoice_id "
-            . "AND c.row_no = a.row_no WHERE a.channel_id = ? AND a.order_ref = ? AND a.parcel_ref = ? AND a.dest = 'order' AND a.ended_at IS NULL "
-            . "AND ((i.carrier = 'royal_mail' AND a.kind = 'label') OR (i.carrier = 'parcel2go' AND c.kind = 'price')) LIMIT 1", [$channelId, $ref, $parcelRef]) !== null;
+            . "AND c.row_no = a.row_no WHERE a.channel_id = ? AND a.order_ref = ? AND (a.parcel_ref = ? OR (a.parcel_ref IS NULL AND ? = 'royal_mail')) AND a.dest = 'order' "
+            . "AND a.ended_at IS NULL AND ((i.carrier = 'royal_mail' AND a.kind = 'label') OR (i.carrier = 'parcel2go' AND c.kind = 'price')) LIMIT 1",
+            [$channelId, $ref, $parcelRef, $carrier]) !== null;
     }
 
     /**

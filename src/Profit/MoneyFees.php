@@ -36,24 +36,27 @@ final class MoneyFees
      * The fee columns of an order now (sale_order.pay_fee, pay_fee_est, pay_fee_rate_e4). $code: the money channel's code (null: a website,
      * whose columns stay 0 / 0 / NULL).
      *
+     * Round 2 (Codex 1, A-L11): a money channel's paid first order with neither (no figure from the shop, no rate) is "fee not known"
+     * (pay_fee_unknown 1), never a 0 fee: the pages say so.
+     *
      * @param array<string, mixed> $body the normalised snapshot (SnapshotBody::parse)
-     * @return array{pay_fee: int, pay_fee_est: int, pay_fee_rate_e4: ?int}
+     * @return array{pay_fee: int, pay_fee_est: int, pay_fee_rate_e4: ?int, pay_fee_unknown: int}
      */
     public static function forOrder(Db $db, ?string $code, array $body, int $grandInc, ?string $day, bool $clone): array
     {
-        $none = ['pay_fee' => 0, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null];
+        $none = ['pay_fee' => 0, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null, 'pay_fee_unknown' => 0];
         if ($code === null || $day === null || $clone) {
             return $none;
         }
         if (array_key_exists('payment_fee_pence', $body)) {
-            return ['pay_fee' => (int) $body['payment_fee_pence'], 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null];
+            return ['pay_fee' => (int) $body['payment_fee_pence'], 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null, 'pay_fee_unknown' => 0];
         }
         $rate = self::rate($db, $code);
         if ($rate === null) {
-            return $none;
+            return ['pay_fee_unknown' => 1] + $none;
         }
         $fee = GpFees::estimate($grandInc, $rate);
-        return ['pay_fee' => $fee, 'pay_fee_est' => $fee, 'pay_fee_rate_e4' => $rate];
+        return ['pay_fee' => $fee, 'pay_fee_est' => $fee, 'pay_fee_rate_e4' => $rate, 'pay_fee_unknown' => 0];
     }
 
     /** A money channel's rate in millionths (its setting; empty, missing or not a rate: null). */

@@ -44,7 +44,15 @@ final class SnapshotImport
         }
         // CW-1145 (HY7): an orders_only shop is refused before any file is read ... CW-1230 (MC2, MC4): unless its money switch is on (its own body
         // shapes; the boundary the tool passes is its money day's start)
-        $money = OrderSnapshots::moneyOrRefuse($this->db, (int) $channel) !== null;
+        $moneyDay = OrderSnapshots::moneyOrRefuse($this->db, (int) $channel);
+        $money = $moneyDay !== null;
+        $moneyFloor = null;
+        if ($money) {
+            // round 2 (Codex 1, A-H3): a money channel's cutoff is the SERVICE's, whatever the tool asked: --allow-unreserved (no boundary) or an
+            // earlier one never lets in an order placed before the money switch's day (the money job checks it again when it works the order out)
+            $moneyFloor = \CW\ChannelKind::dayStartUtc($moneyDay);
+            $notBefore = $notBefore === null || $notBefore < $moneyFloor ? $moneyFloor : $notBefore;
+        }
         $base = basename($path);
         if (preg_match('/^snapshots_([a-z][a-z0-9_]*)_(\d{4}-\d{2}-\d{2})\.jsonl$/D', $base, $m) !== 1) {
             throw new \InvalidArgumentException("{$base}: a day file is named snapshots_<store>_<day>.jsonl (the store it is of cannot be told otherwise)");
@@ -59,7 +67,7 @@ final class SnapshotImport
         // second final review's `finally` needed PHP to reach it).
         $copy = $this->privateCopy($path);
         try {
-            return $this->checked($copy, $sum, (int) $channel, $dryRun, $log, $m[2], $notBefore, $money);
+            return $this->checked($copy, $sum, (int) $channel, $dryRun, $log, $m[2], $notBefore, $money, $moneyFloor);
         } finally {
             fclose($copy);
         }
@@ -109,7 +117,8 @@ final class SnapshotImport
      * @param \Closure(string): void $log
      * @return array{lines: int, results: array<string, int>, refused: int, sum: array<string, mixed>, sum_ok: bool, read: array<string, int>}
      */
-    private function checked($path, array $sum, int $channel, bool $dryRun, \Closure $log, string $day, ?string $notBefore, bool $money = false): array
+    private function checked($path, array $sum, int $channel, bool $dryRun, \Closure $log, string $day, ?string $notBefore, bool $money = false,
+        ?string $moneyFloor = null): array
     {
         $now = $this->clock === null ? \CW\Clock::now() : ($this->clock)();
         // Pass 1: every line checked, nothing written.
@@ -129,6 +138,8 @@ final class SnapshotImport
                 $bad[] = "line {$o['line']}: order {$o['ref']} is in the file twice (line {$o['twice']} has it already)";
             } elseif ($o['day'] !== $day) {
                 $bad[] = "line {$o['line']}: order {$o['ref']} was placed on " . ($o['day'] ?? 'no day (no placed_at)') . ", not on the file's day {$day}";
+            } elseif ($moneyFloor !== null && ($o['placed'] === null || $o['placed'] < $notBefore)) {
+                $bad[] = "line {$o['line']}: order {$o['ref']} was placed before the shop's money day ({$notBefore} UTC): not in CW's profit (nothing loads it)";
             } elseif ($notBefore !== null && ($o['placed'] === null || $o['placed'] < $notBefore)) {
                 $bad[] = "line {$o['line']}: order {$o['ref']} was placed before the store's first reservation in CW ({$notBefore} UTC): CW never held it "
                     . '(--allow-unreserved loads it anyway)';

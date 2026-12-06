@@ -731,6 +731,14 @@ final class Settings
         if (is_string($value) && $value !== '' && $first !== null && \CW\Reports\ReportRefresh::ukDay((string) $first) < $value) {
             throw $bad('CW holds orders of this shop placed before ' . $value . ' (the first on ' . \CW\Reports\ReportRefresh::ukDay((string) $first) . '): the day cannot be after them');
         }
+        // round 2 (Codex 1, A-M10): its Royal Mail party (linked by bin/link_delivery_party.php from a day) stays inside the money: never switched off
+        // while a party is linked to the shop, never moved after the day a party is linked from (invariant OO6, MC17). The tool reads this setting
+        // under a shared lock while it links, and this change holds the row: the two never cross.
+        $party = $this->db->one('SELECT code, channel_from FROM delivery_party WHERE channel_id = ? ORDER BY channel_from IS NULL DESC, channel_from LIMIT 1', [(int) $ch['id']]);
+        if ($party !== null && ($value === null || $value === '' || $party['channel_from'] === null || (string) $party['channel_from'] < $value)) {
+            throw $bad("the Royal Mail party {$party['code']} is linked to this shop from " . ($party['channel_from'] ?? 'no day') . ': '
+                . ($value === null || $value === '' ? 'take the link off first (bin/link_delivery_party.php --unlink)' : 'the day cannot be after it'));
+        }
     }
 
     /**

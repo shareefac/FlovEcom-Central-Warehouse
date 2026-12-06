@@ -866,7 +866,28 @@ final class RoyalMailBills
      *
      * @return int the allocations ended or added
      */
-    public function replan(Caller $caller, ?int $accountId = null, int $days = self::REPLAN_DAYS): int
+    public function replan(Caller $caller, ?int $accountId = null, int $days = self::REPLAN_DAYS, ?string $holdRun = null): int
+    {
+        // CW-1230 round 2 (Codex 1, A-H2; docs/decisions.md MC8): the go-live kit's CUTOVER replan, while its own run holds every Royal Mail write: the
+        // hold is checked again under the bills' lock at every step (notHeld($holdRun): exactly that run, else refused, nothing done), so the kit's
+        // link, this replan, its drift and its penny compare all happen before any other writer can run (the hold is let go only after them).
+        // Without $holdRun: the nightly, refused while held, as before.
+        if ($holdRun !== null && $caller->staffUserId !== null) {
+            throw new CwException('forbidden', 'the cutover replan is the go-live kit\'s (a server tool) only', 403);
+        }
+        $this->replanRun = $holdRun;
+        try {
+            return $this->replanAll($caller, $accountId, $days);
+        } finally {
+            $this->replanRun = null;
+        }
+    }
+
+    /** The hold's run a cutover replan runs under (replan(); null: none). */
+    private ?string $replanRun = null;
+
+    /** replan()'s work. */
+    private function replanAll(Caller $caller, ?int $accountId, int $days): int
     {
         $this->bills->authoriseWrite($caller);
         $at = Clock::db(($this->clock)());
@@ -874,7 +895,7 @@ final class RoyalMailBills
         // the allocations of bills that no longer count ended, whatever the accounts' state (the Codex check r1, MEDIUM 8), and every label whose
         // committed price is on an order pinned (a pin a write left undone: DL75)
         $this->bills->inLock(function () use ($at, $edge, $accountId): void {
-            $this->notHeld();
+            $this->notHeld($this->replanRun);
             // FIRST, before the sweep or anything is read: the days about to leave the window made due for every pooled account, in one
             // statement (a run that dies anywhere after never leaves one to age out: the astra re-check of b581e70, F8; DL91); this run's own
             // rows (its `since`) are taken away by replanAccount once every key of the account was planned
@@ -938,8 +959,9 @@ final class RoyalMailBills
     private function replanAccount(Caller $caller, array $account, int $days, string $at): int
     {
         return $this->bills->inLock(function () use ($caller, $account, $days, $at): int {
-            // read again once the lock is held: switched off meanwhile, not planned (the Codex check r3, new MEDIUM 3); held: nothing (DL90 K2)
-            $this->notHeld();
+            // read again once the lock is held: switched off meanwhile, not planned (the Codex check r3, new MEDIUM 3); held: nothing (DL90 K2), but
+            // the hold's own cutover run (A-H2)
+            $this->notHeld($this->replanRun);
             $account = CarrierSettings::account($this->db, $account['id']);
             if ($account['state'] !== 'active') {
                 return 0;
@@ -1263,6 +1285,27 @@ final class RoyalMailBills
         return $refused;
     }
 
+    /**
+     * CW-1230 round 2 (Codex 1, A-M5; docs/decisions.md MC8): the labels pinned to a shop's parcels (carrier_label.cw_*) unpinned and their keys made
+     * due, when the shop's delivery party is unlinked (PartyLink, inside its transaction, under the party's row lock and the kit's hold): a pin
+     * keeps a label on its order whatever the party rules say (sticky, DL74), so without this a money channel's labels would stay on its orders
+     * after the way back. The kit's cutover replan then plans them by the party's rules again. One read of the labels, a write per 500.
+     *
+     * @return int the labels unpinned
+     */
+    public function unpinShop(int $channelId): int
+    {
+        $ids = array_map('intval', $this->db->column('SELECT id FROM carrier_label WHERE cw_channel_id = ? AND cw_parcel_ref IS NOT NULL ORDER BY id', [$channelId]));
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $this->db->exec('UPDATE carrier_label SET cw_channel_id = NULL, cw_order_ref = NULL, cw_parcel_ref = NULL WHERE cw_channel_id = ? AND id IN ('
+                . implode(', ', array_fill(0, count($chunk), '?')) . ')', [$channelId, ...$chunk]);
+        }
+        if ($ids !== []) {
+            $this->refusedDue($ids);
+        }
+        return count($ids);
+    }
+
     /** The keys of labels refused a pin made due, per account (a plan of them holds them: two parcels). @param list<int> $ids */
     private function refusedDue(array $ids): void
     {
@@ -1500,7 +1543,7 @@ final class RoyalMailBills
                 foreach (array_chunk($days, 31) as $chunk) {
                     // read again once the lock is held: switched off meanwhile, its days stay due (DL84 7)
                     $n += $this->bills->inLock(function () use ($caller, $account, $chunk): int {
-                        $this->notHeld();
+                        $this->notHeld($this->replanRun);
                         $now = CarrierSettings::account($this->db, $account['id']);
                         return $now['state'] === 'active' ? $this->replanDays($caller, $now, $chunk) : 0;
                     });

@@ -230,8 +230,12 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
 <?php endif; ?>
 <?php if (($gp ?? null) !== null): ?>
 
-<h2><?= $word('PROFIT', 'gp_table') ?></h2>
+<h2><?= $word('PROFIT', $gp['month'] === null ? 'pay_table' : 'gp_table') ?></h2>
+<?php if ($gp['state'] === 'unknown'): ?>
+<p class="gp-order-fee"><?= $chip('needs', \CW\Ui\Words::PROFIT['pay_order_unknown']) ?></p>
+<?php else: ?>
 <p class="gp-order-fee"><?= $money($gp['fee'] / 100) ?> <?php if ($gp['state'] === 'estimate'): ?><?= $chip('waiting', \CW\Ui\Words::PROFIT['real_gp_estimated']) ?> <span class="muted"><?= $e(\CW\Ui\Words::say('PROFIT', 'gp_order_estimate', (string) $gp['rate'], \CW\Expenses\ExpenseMoney::gbp($gp['base']))) ?></span><?php elseif ($gp['month'] === null): ?><span class="muted"><?= $e(\CW\Ui\Words::PROFIT['pay_order_actual']) ?></span><?php else: ?><span class="muted"><?= $e(\CW\Ui\Words::say('PROFIT', 'gp_order_actual', (string) $gp['month'], \CW\Expenses\ExpenseMoney::gbp($gp['base']))) ?></span><?php endif; ?></p>
+<?php endif; ?>
 <?php endif; ?>
 
 <h2><?= $word('PROFIT', 'lines') ?></h2>
@@ -304,6 +308,10 @@ $sourceWords = ['erp_at_sale' => \CW\Ui\Words::PROFIT['source_erp_at_sale'], 'cw
   </tbody>
 </table>
 </div>
+<?php endif; ?>
+
+<?php if (($delivery['by_reference'] ?? null) !== null): ?>
+<p class="muted by-reference"><?= $say('PROFIT', 'by_reference_line', \CW\Ui\Html::money($delivery['by_reference']['pence'] / 100), implode(', ', $delivery['by_reference']['bills'])) ?></p>
 <?php endif; ?>
 
 <?php if ($delivery['collections'] !== []): ?>

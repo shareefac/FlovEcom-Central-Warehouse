@@ -9,9 +9,10 @@
 --    the three shops' (0079, EX39); the expense shops stay the three (ExpenseViews::SHOP_CODES, EX44).
 --  * app_setting `profit.card_rate_eluxsalt` (a percent; "" = no estimate): Elux Salt's Viva.com card fee estimated at this percent of what the
 --    card was charged (D5; the owner gives the rate at go-live).
---  * sale_order.pay_fee / pay_fee_est / pay_fee_rate_e4: a money channel's payment fee of the order (the shop's own figure, or the estimate and the
---    rate it was worked out at), counted in the day's card fee figures (profit_day.gp_fee, gp_fee_est) on the order's paid day. 0 / 0 / NULL on
---    every other order: the three shops' rows and figures never move (each new column has its default; INSTANT: the table is not copied).
+--  * sale_order.pay_fee / pay_fee_est / pay_fee_rate_e4 / pay_fee_unknown: a money channel's payment fee of the order (the shop's own figure, or
+--    the estimate and the rate it was worked out at; unknown = 1 when neither is there: "fee not known", never a 0 fee), counted in the day's
+--    card fee figures (profit_day.gp_fee, gp_fee_est) on the order's paid day. 0 / 0 / NULL / 0 on every other order: the three shops' rows and
+--    figures never move (each new column has its default; INSTANT: the table is not copied).
 --
 -- Every setting row has its version 1 (baseline) in config_change. The code reads "" while a row is not there, so a release may run a moment
 -- before this file and changes nothing until it has run.
@@ -24,7 +25,7 @@
 
 SET @cw_0094_sale_order = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sale_order'
   AND column_name = 'pay_fee') = 0,
-  'ALTER TABLE sale_order ADD COLUMN pay_fee BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: a money channel''''s payment fee of the order (CW-1230, MC12): counted in the day''''s gp_fee'', ADD COLUMN pay_fee_est BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: of pay_fee, the part estimated (a rate setting)'', ADD COLUMN pay_fee_rate_e4 INT NULL COMMENT ''the rate in millionths an estimate was worked out at (NULL: none, or the shop''''s own figure)'', ALGORITHM = INSTANT',
+  'ALTER TABLE sale_order ADD COLUMN pay_fee BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: a money channel''''s payment fee of the order (CW-1230, MC12): counted in the day''''s gp_fee'', ADD COLUMN pay_fee_est BIGINT NOT NULL DEFAULT 0 COMMENT ''pence: of pay_fee, the part estimated (a rate setting)'', ADD COLUMN pay_fee_rate_e4 INT NULL COMMENT ''the rate in millionths an estimate was worked out at (NULL: none, or the shop''''s own figure)'', ADD COLUMN pay_fee_unknown TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1: a money channel''''s paid order whose fee is not known (no figure from the shop, no rate): never a 0 fee'', ALGORITHM = INSTANT',
   'DO 0');
 PREPARE cw_0094_sale_order FROM @cw_0094_sale_order;
 EXECUTE cw_0094_sale_order;

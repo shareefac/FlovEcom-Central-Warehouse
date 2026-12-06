@@ -152,13 +152,13 @@ final class MoneySnapshotBodyTest extends TestCase
 
     public function testAnEstimateIsTheRateOfWhatWasCharged(): void
     {
-        self::assertSame(['pay_fee' => 0, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null], MoneyFees::forOrder(self::noDb(), null, ['payment_fee_pence' => 5], 2399, '2026-11-09', false),
+        self::assertSame(['pay_fee' => 0, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null, 'pay_fee_unknown' => 0], MoneyFees::forOrder(self::noDb(), null, ['payment_fee_pence' => 5], 2399, '2026-11-09', false),
             'a website: none');
-        self::assertSame(['pay_fee' => 101, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null], MoneyFees::forOrder(self::noDb(), 'hayativapes', ['payment_fee_pence' => 101], 2399,
+        self::assertSame(['pay_fee' => 101, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null, 'pay_fee_unknown' => 0], MoneyFees::forOrder(self::noDb(), 'hayativapes', ['payment_fee_pence' => 101], 2399,
             '2026-11-09', false), 'the shop\'s own figure');
-        self::assertSame(['pay_fee' => 0, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null], MoneyFees::forOrder(self::noDb(), 'hayativapes', ['payment_fee_pence' => 101], 2399,
+        self::assertSame(['pay_fee' => 0, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null, 'pay_fee_unknown' => 0], MoneyFees::forOrder(self::noDb(), 'hayativapes', ['payment_fee_pence' => 101], 2399,
             null, false), 'not paid: none');
-        self::assertSame(['pay_fee' => 0, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null], MoneyFees::forOrder(self::noDb(), 'hayativapes', ['payment_fee_pence' => 101], 2399,
+        self::assertSame(['pay_fee' => 0, 'pay_fee_est' => 0, 'pay_fee_rate_e4' => null, 'pay_fee_unknown' => 0], MoneyFees::forOrder(self::noDb(), 'hayativapes', ['payment_fee_pence' => 101], 2399,
             '2026-11-09', true), 'a re-send: none');
     }
 

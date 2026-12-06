@@ -293,7 +293,8 @@ $sumRows = static function (array $rows, string $k): int {
   <div class="board-head"><h2 id="dash-fees-h" class="board-title"><?= $e($D['fees']) ?></h2></div>
   <dl class="dash-dl">
     <div><dt><?= $e($D['paypal']) ?></dt><dd class="num"><?= $e($gbp($sumRows($d['rows'], 'fees'))) ?></dd></div>
-    <div><dt><?= $e($D['card']) ?><?php if ($gpEst): ?> <span class="chip needs"><?= $e($D['estimated']) ?></span><?php endif; ?></dt><dd class="num"><?= $e($gbp($sumRows($d['rows'], 'gp'))) ?></dd></div>
+<?php $payShops = array_filter($d['rows'], static fn (array $r): bool => ($r['pay'] ?? false) && ($r['started'] ?? false)); $feeUnknown = array_sum(array_map(static fn (array $r): int => (int) ($r['fee_unknown'] ?? 0), $payShops)); ?>
+    <div><dt><?= $e($payShops === [] ? $D['card'] : $D['card_pay']) ?><?php if ($gpEst): ?> <span class="chip needs"><?= $e($D['estimated']) ?></span><?php endif; ?><?php if ($feeUnknown > 0): ?> <span class="chip needs"><?= $e(\CW\Ui\Words::say('PROFIT', 'real_fee_unknown', (string) $feeUnknown)) ?></span><?php endif; ?></dt><dd class="num"><?= $e($gbp($sumRows($d['rows'], 'gp'))) ?></dd></div>
   </dl>
 <?php if ($realNow !== null && $realNow['goods'] > 0): ?>
   <p class="muted"><?= $say('DASH', 'fees_pct', number_format(100 * ($sumRows($d['rows'], 'fees') + $sumRows($d['rows'], 'gp')) / $realNow['goods'], 1) . '%') ?></p>

@@ -62,13 +62,13 @@ $gpOn = array_values(array_filter($shops, static fn (array $s): bool => $s['star
   <tbody>
 <?php foreach ($lines as [$key, $field, $link]): ?>
     <tr<?php if ($key === 'real_profit'): ?> class="rp-total"<?php elseif ((($key === 'real_fees' || $key === 'real_fees_other') && $feesOn === []) || ($key === 'real_gp' && $gpOn === [])): ?> class="off"<?php elseif ($key === 'real_fees_other'): ?> class="muted"<?php endif; ?>>
-      <th scope="row"><?= $word('PROFIT', $key) ?></th>
+      <th scope="row"><?= $word('PROFIT', $key === 'real_gp' && array_filter($shops, static fn (array $s): bool => ($s['pay'] ?? false)) !== [] ? 'real_pay' : $key) ?></th>
 <?php foreach ($shops as $s): ?>
 <?php if (!$s['started']): ?>
       <td class="num muted" data-label="<?= $e($s['shop']) ?>"><?= $e($notStarted($s['from'])) ?></td>
 <?php else: ?>
 <?php $href = $link === null ? null : ($links[$s['shop_id']][$link] ?? null); ?>
-      <td class="num" data-label="<?= $e($s['shop']) ?>"><?php if ($href !== null): ?><a href="<?= $e($href) ?>"><?php endif; ?><?= $e($gbp((int) $s[$field])) ?><?php if ($href !== null): ?></a><?php endif; ?><?php if ($key === 'real_profit' && $s['incomplete']): ?> <?= $chip('needs', \CW\Ui\Words::PROFIT['real_cell_incomplete']) ?><?php endif; ?><?php if ($key === 'real_gp' && ($s['gp_on'] ?? false) && ((int) ($s['gp_est'] ?? 0) > 0 || ($s['gp_due'] ?? false))): ?> <?= $chip('waiting', \CW\Ui\Words::PROFIT['real_gp_estimated']) ?><?php endif; ?><?php if ($key === 'real_delivery_est' && (int) ($s['delivery_est'] ?? 0) > 0): ?> <?= $chip('waiting', \CW\Ui\Words::PROFIT['est_chip']) ?><?php endif; ?><?php if ($key === 'real_gp' && (int) ($s['gp_other'] ?? 0) !== 0): ?> <span class="muted"><?= $e(\CW\Ui\Words::say('PROFIT', 'real_gp_other', $gbp((int) $s['gp_other']))) ?></span><?php endif; ?></td>
+      <td class="num" data-label="<?= $e($s['shop']) ?>"><?php if ($href !== null): ?><a href="<?= $e($href) ?>"><?php endif; ?><?= $e($gbp((int) $s[$field])) ?><?php if ($href !== null): ?></a><?php endif; ?><?php if ($key === 'real_profit' && $s['incomplete']): ?> <?= $chip('needs', \CW\Ui\Words::PROFIT['real_cell_incomplete']) ?><?php endif; ?><?php if ($key === 'real_gp' && ($s['gp_on'] ?? false) && ((int) ($s['gp_est'] ?? 0) > 0 || ($s['gp_due'] ?? false))): ?> <?= $chip('waiting', \CW\Ui\Words::PROFIT['real_gp_estimated']) ?><?php endif; ?><?php if ($key === 'real_delivery_est' && (int) ($s['delivery_est'] ?? 0) > 0): ?> <?= $chip('waiting', \CW\Ui\Words::PROFIT['est_chip']) ?><?php endif; ?><?php if ($key === 'real_gp' && (int) ($s['fee_unknown'] ?? 0) > 0): ?> <?= $chip('needs', \CW\Ui\Words::say('PROFIT', 'real_fee_unknown', (string) $s['fee_unknown'])) ?><?php endif; ?><?php if ($key === 'real_gp' && (int) ($s['gp_other'] ?? 0) !== 0): ?> <span class="muted"><?= $e(\CW\Ui\Words::say('PROFIT', 'real_gp_other', $gbp((int) $s['gp_other']))) ?></span><?php endif; ?></td>
 <?php endif; ?>
 <?php endforeach; ?>
     </tr>

@@ -145,6 +145,9 @@ final class DeliveryViews
         $rm = RoyalMailViews::orderParcels($db, $channelId, $ref);
         $rmRead = $db->value("SELECT 1 FROM carrier_account a JOIN carrier c ON c.code = a.carrier AND c.family = 'pooled' JOIN carrier_account_party ap ON ap.account_id = a.id "
             . "JOIN delivery_party p ON p.id = ap.party_id AND p.channel_id = ? WHERE a.state = 'active' LIMIT 1", [$channelId]) !== null;
+        // CW-1230 round 2: the Royal Mail labels the order took by their REFERENCE (a money channel's; no parcel of theirs in CW: key ''): listed on
+        // their own, and a Royal Mail parcel of the order is then not "not billed yet" (the order's base charge is there: the estimate says the same)
+        $byRef = $rm[''] ?? null;
         foreach ($parcels as $p) {
             $lines = $byParcel[strtolower((string) $p['parcel_ref'])] ?? [];
             $pooled = $rm[strtolower((string) $p['parcel_ref'])] ?? null;
@@ -152,7 +155,7 @@ final class DeliveryViews
             // or in-store one never.
             $carrier = strtolower((string) $p['carrier']);
             $waits = $lines === [] && $pooled === null && $p['removed_at'] === null && (in_array($carrier, DeliveryBills::DPD_PARCELS, true)
-                || ($rmRead && $carrier === 'royal_mail'));
+                || ($rmRead && $carrier === 'royal_mail' && $byRef === null));
             $out[] = $p + ['bill_lines' => $lines, 'bill_cost' => array_sum(array_map(static fn (array $l): int => (int) $l['cost'], $lines)) + ($pooled['pence'] ?? 0),
                 'bills' => array_values(array_unique([...array_map(static fn (array $l): string => (string) $l['invoice_no'], $lines), ...($pooled['bills'] ?? [])])),
                 'pooled' => $pooled, 'not_billed' => $waits];
@@ -193,7 +196,7 @@ final class DeliveryViews
                 [$channelId, ...$resends]) ?? ['n' => 0, 'c' => 0];
             $rc = ['n' => (int) $rc['n'] + (int) $ra['n'], 'c' => (int) $rc['c'] + (int) $ra['c']];
         }
-        return ['cost' => array_sum(array_map(static fn (array $l): int => (int) $l['cost'], $own)) + $pooledCost, 'lines' => count($own) + $pooledN,
+        return ['by_reference' => $byRef, 'cost' => array_sum(array_map(static fn (array $l): int => (int) $l['cost'], $own)) + $pooledCost, 'lines' => count($own) + $pooledN,
             'resend_cost' => (int) $rc['c'], 'resend_lines' => (int) $rc['n'], 'parcels' => $out, 'collections' => $collections, 'not_billed' => $notBilled];
     }
 

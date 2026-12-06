@@ -866,7 +866,8 @@ final class ProfitViews
 
     /**
      * CW-1230 (0094, docs/decisions.md MC12): a money channel's payment fee of the order as the card fee line shows it, from its sale_order row:
-     * the shop's own figure (`actual`) or the estimate at its rate (`estimate`); null when it has none (every order of the three shops).
+     * the shop's own figure (`actual`) or the estimate at its rate (`estimate`), or `unknown` (neither: A-L11); null when it has none (every order of
+     * the three shops).
      *
      * @param array<string, mixed> $o a sale_order row
      * @return array{state: string, fee: int, base: int, rate: ?string, month: null}|null
@@ -875,6 +876,10 @@ final class ProfitViews
     {
         $fee = (int) ($o['pay_fee'] ?? 0);
         $rate = $o['pay_fee_rate_e4'] ?? null;
+        if ((int) ($o['pay_fee_unknown'] ?? 0) === 1) {
+            // round 2 (A-L11): no figure from the shop and no rate: "fee not known", never a 0 fee
+            return ['state' => 'unknown', 'fee' => 0, 'base' => (int) ($o['grand_inc'] ?? 0), 'rate' => null, 'month' => null];
+        }
         if ($fee === 0 && $rate === null) {
             return null;
         }

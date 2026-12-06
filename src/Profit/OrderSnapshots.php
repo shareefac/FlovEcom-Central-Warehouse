@@ -1018,6 +1018,21 @@ final class OrderSnapshots
         // CW-1230 (MC2, MC5, MC12): a money channel's order (its lines' items by their CW code, never a reservation unit or a listing; its
         // payment fee); an orders_only channel whose money was switched off since its snapshot was taken is refused here (HY7). A website: null.
         $money = self::moneyChannel($db, $channelId);
+        if ($money !== null) {
+            // round 2 (Codex 1, A-H3): the money cutoff again where the money is written: the switch's day read under a SHARED lock (a change of it
+            // being saved, Settings::change holds its row, is waited for, and waits for this order: the two never cross, and the setting's rule then
+            // sees this order), and an order placed before it is refused (the API answered out_of_range before; one queued before the day moved,
+            // or a day file, never gets in)
+            $day = $db->value('SELECT JSON_UNQUOTE(value_json) FROM app_setting WHERE setting_key = ? FOR SHARE', [\CW\ChannelKind::MONEY_FROM . $money['code']]);
+            // (the locked read is the newest committed value: a plain read of this transaction could be an older snapshot)
+            if (!is_string($day) || preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D', $day) !== 1) {
+                \CW\ChannelKind::refuse($db, $channelId, 'given an order snapshot'); // switched off meanwhile (HY7)
+            }
+            $money['day'] = (string) $day;
+            if (self::beforeMoneyFrom($money['day'], $body['placed_at'] === null ? null : (string) $body['placed_at'])) {
+                throw new CwException('out_of_range', "the order was placed before the shop's money day {$money['day']}: not in CW's profit", 409);
+            }
+        }
         // A batch tool's costs by line id without case (as the line's key compares).
         $override = array_change_key_case($override, CASE_LOWER);
         // The days it moves (E4: the daily facts' locks first, then the day guards, before any row of the order; the order a rebuild keeps too):
@@ -1150,10 +1165,13 @@ final class OrderSnapshots
         foreach ($body['lines'] as $l) {
             $id = (string) $l['line_id'];
             $prev = $oldLines[strtolower($id)] ?? null;
-            $fixed = $prev !== null && $prev['cost_source'] !== null;
+            // round 2 (Codex 1, A-M4): a money channel's line that now names ANOTHER CW code (the history's code, then the shop's own at the sale)
+            // is another item: it is resolved and costed again from its new code (never the old item's cost on the new code)
+            $recode = $money !== null && $prev !== null && strcasecmp((string) $prev['variant_id'], (string) $l['variant_id']) !== 0;
+            $fixed = !$recode && $prev !== null && $prev['cost_source'] !== null;
             // A line stored on a paid order keeps the item, listing and units it was resolved to then, also while its cost waits for the
             // cost job (the Codex review of 57d98ad, N7).
-            $resolved = $fixed || ($prev !== null && $prev['day'] !== null && $prev['removed_at'] === null);
+            $resolved = $fixed || (!$recode && $prev !== null && $prev['day'] !== null && $prev['removed_at'] === null);
             $u = $units[strtolower($id)] ?? null;
             $li = $listings[strtolower((string) $l['variant_id'])] ?? null;
             if (isset($override[strtolower($id)]['sku'])) {

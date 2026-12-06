@@ -66,7 +66,8 @@ final class Migration0094Test extends IntegrationTestCase
         $before = self::state($db);
         self::assertSame(['0094_money_channels.sql', '0095_order_allocation_by_reference.sql'], MigrationFixture::migrateRest($db, $this->dir));
         $after = self::state($db);
-        self::assertSame(['sale_order.pay_fee:bigint:NO:0', 'sale_order.pay_fee_est:bigint:NO:0', 'sale_order.pay_fee_rate_e4:int:YES:NULL'],
+        self::assertSame(['sale_order.pay_fee:bigint:NO:0', 'sale_order.pay_fee_est:bigint:NO:0', 'sale_order.pay_fee_rate_e4:int:YES:NULL',
+            'sale_order.pay_fee_unknown:tinyint(1):NO:0'],
             array_values(array_diff($after['cols'], $before['cols'])));
         self::assertSame([], array_values(array_diff($before['cols'], $after['cols'])), 'no column changed or gone');
         self::assertSame(['profit.card_rate_eluxsalt', 'profit.money_from_eluxsalt', 'profit.money_from_hayativapes', 'profit.real_from_eluxsalt', 'profit.real_from_hayativapes'],
@@ -74,7 +75,7 @@ final class Migration0094Test extends IntegrationTestCase
         self::assertSame(['""'], array_values(array_unique(array_column($after['settings'], 'v'))), 'each off');
         self::assertSame(5, count($after['baselines']));
         self::assertSame($before['other_settings'], $after['other_settings'], 'no other setting');
-        $strip = static fn (array $rows): array => array_map(static fn (array $r): array => array_diff_key($r, array_flip(['pay_fee', 'pay_fee_est', 'pay_fee_rate_e4'])), $rows);
+        $strip = static fn (array $rows): array => array_map(static fn (array $r): array => array_diff_key($r, array_flip(['pay_fee', 'pay_fee_est', 'pay_fee_rate_e4', 'pay_fee_unknown'])), $rows);
         self::assertSame($before['orders'], $strip($after['orders']), 'no order changed');
         self::assertSame(['0', '0', null], [(string) $after['orders'][0]['pay_fee'], (string) $after['orders'][0]['pay_fee_est'], $after['orders'][0]['pay_fee_rate_e4']]);
         // the check: only the order line lost its "parcel_ref IS NOT NULL"

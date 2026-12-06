@@ -22,11 +22,20 @@ use CW\Db;
  *  - A dry run by default: says what it would change. With $apply: under the party's row lock (FOR UPDATE) every check again, then the row
  *    written, audited `delivery_party.link` / `delivery_party.unlink` {party, channel, from, before, held_by}, and read back (the result says what
  *    the row holds after the commit). The same link again: `same`, nothing written.
- *  - Nothing else moves here: the bills' allocations follow on the next replan (RoyalMailBills::replan, under the kit's hold).
+ *  - Nothing else moves here: the bills' allocations follow on the kit's cutover replan (cutoverReplan(), under its hold).
+ *
+ * Round 2 (Codex 1; docs/decisions.md MC8): A-H2 every write here and the cutover replan run only for the hold's OWN run ($run must be exactly what
+ * delivery.rm_writes_held names, checked under the party's row lock; the replan checks it again under the bills' lock at every step), so the kit's
+ * order is hold -> link -> cutover replan -> drift + the three shops' penny compare -> release, with no other writer in between. A-M9 only the
+ * designated pairs (PAIRS, by code: the party of a shop's code to that shop). A-M5 an unlink unpins the shop's labels (RoyalMailBills::
+ * unpinShop) in the same transaction. The shop's money switch is read under a shared lock (a change of it waits; Settings refuses a switch day
+ * after its party's link day: MC1).
  */
 final class PartyLink
 {
     public const MIGRATION = '0095_order_allocation_by_reference.sql';
+    /** A-M9: the only party -> shop links this tool makes or takes back (party code => shop code). */
+    public const PAIRS = ['hayativapes' => 'hayativapes', 'eluxsalt' => 'eluxsalt'];
 
     public function __construct(private readonly Db $db)
     {
@@ -36,9 +45,12 @@ final class PartyLink
      * @return array{result: string, party: string, before: array{channel: ?string, from: ?string}, after: array{channel: ?string, from: ?string}, applied: bool}
      *         result: link | unlink | same
      */
-    public function link(Caller $caller, string $partyCode, ?string $channelCode, ?string $from, bool $apply, string $by = ''): array
+    public function link(Caller $caller, string $partyCode, ?string $channelCode, ?string $from, bool $apply, string $by = '', ?string $run = null): array
     {
-        $plan = fn (Db $db, bool $lock): array => $this->plan($db, $partyCode, $channelCode, $from, $lock);
+        if ($caller->staffUserId !== null) {
+            throw new CwException('forbidden', 'a delivery party is linked by the go-live kit (a server tool) only', 403);
+        }
+        $plan = fn (Db $db, bool $lock): array => $this->plan($db, $partyCode, $channelCode, $from, $lock, $apply ? ($run ?? '') : null);
         if (!$apply) {
             return $plan($this->db, false) + ['applied' => false];
         }
@@ -48,6 +60,10 @@ final class PartyLink
                 return $p;
             }
             $ch = $p['after']['channel'] === null ? null : (int) $db->value('SELECT id FROM channel WHERE code = ?', [$p['after']['channel']]);
+            if ($p['result'] === 'unlink') {
+                // A-M5: its pinned labels unpinned with the link (their keys due): the cutover replan plans them by the party's rules again
+                $p['unpinned'] = (new RoyalMailBills($db))->unpinShop((int) $db->value('SELECT id FROM channel WHERE code = ?', [(string) $p['before']['channel']]));
+            }
             $db->exec('UPDATE delivery_party SET channel_id = ?, channel_from = ? WHERE code = ?', [$ch, $p['after']['from'], $partyCode]);
             Audit::write($db, $caller, 'delivery_party.' . $p['result'], 'delivery_party', $partyCode, null, ['party' => $partyCode, 'channel' => $p['after']['channel'],
                 'from' => $p['after']['from'], 'before' => $p['before'], 'held_by' => RoyalMailBills::heldBy($db), 'by' => mb_substr($by, 0, 64)]);
@@ -62,16 +78,46 @@ final class PartyLink
         return $r + ['applied' => $r['result'] !== 'same'];
     }
 
+    /**
+     * A-H2: the kit's cutover replan under ITS hold ($run: exactly what delivery.rm_writes_held names; another run or no hold: 409 not_held, nothing
+     * done): every key of the active Royal Mail accounts' window planned again (RoyalMailBills::replan with the run), the hold checked again under
+     * the bills' lock at every step. A server tool only.
+     *
+     * @return int the allocations ended or added
+     */
+    public function cutoverReplan(Caller $caller, string $run, ?int $accountId = null): int
+    {
+        if ($caller->staffUserId !== null) {
+            throw new CwException('forbidden', 'the cutover replan is the go-live kit\'s (a server tool) only', 403);
+        }
+        if ($run === '' || RoyalMailBills::heldBy($this->db) !== $run) {
+            throw new CwException('not_held', 'the Royal Mail writes are not held by this run: nothing was planned', 409);
+        }
+        return (new RoyalMailBills($this->db))->replan($caller, $accountId, RoyalMailBills::REPLAN_DAYS, $run);
+    }
+
     /** @return array{result: string, party: string, before: array{channel: ?string, from: ?string}, after: array{channel: ?string, from: ?string}} */
-    private function plan(Db $db, string $partyCode, ?string $channelCode, ?string $from, bool $lock): array
+    /** @param ?string $run the hold's run an apply needs (null: a dry run, any hold) */
+    private function plan(Db $db, string $partyCode, ?string $channelCode, ?string $from, bool $lock, ?string $run): array
     {
         $bad = static fn (string $code, string $why): CwException => new CwException($code, $why, 422);
+        // A-M9: the designated pairs only, by code, before anything else is read
+        if (!isset(self::PAIRS[$partyCode]) || ($channelCode !== null && self::PAIRS[$partyCode] !== $channelCode)) {
+            throw $bad('not_pair', 'this tool links only ' . implode(', ', array_map(static fn (string $p, string $c): string => "party {$p} to shop {$c}", array_keys(self::PAIRS),
+                self::PAIRS)) . ($channelCode === null ? '' : " (not party {$partyCode} to shop {$channelCode})"));
+        }
         $party = $db->one('SELECT p.id, p.code, p.channel_id, p.channel_from, c.code AS channel_code FROM delivery_party p LEFT JOIN channel c ON c.id = p.channel_id '
             . 'WHERE p.code = ?' . ($lock ? ' FOR UPDATE' : ''), [$partyCode]) ?? throw $bad('no_party', "there is no delivery party {$partyCode}");
         $before = ['channel' => $party['channel_code'] === null ? null : (string) $party['channel_code'],
             'from' => $party['channel_from'] === null ? null : (string) $party['channel_from']];
-        if (RoyalMailBills::heldBy($db) === null) {
-            throw $bad('not_held', 'the Royal Mail writes are not held (' . RoyalMailBills::HOLD_SETTING . '): a party is linked or unlinked only under the go-live kit\'s hold');
+        $held = RoyalMailBills::heldBy($db);
+        if ($held === null || ($run !== null && $held !== $run)) {
+            throw new CwException('not_held', 'the Royal Mail writes are not held' . ($run === null ? '' : ' by this run') . ' (' . RoyalMailBills::HOLD_SETTING
+                . '): a party is linked or unlinked only under the go-live kit\'s own hold', 409);
+        }
+        if ($lock) {
+            // the shop's money switch read under a shared lock: a change of it being saved waits for this link, and this link for it (MC1, A-M10)
+            $db->value('SELECT setting_key FROM app_setting WHERE setting_key = ? FOR SHARE', [ChannelKind::MONEY_FROM . self::PAIRS[$partyCode]]);
         }
         if ($db->value('SELECT 1 FROM schema_migrations WHERE version = ?', [self::MIGRATION]) === null) {
             throw $bad('schema', 'this schema has not got ' . self::MIGRATION . ': a label a reference puts on an order could not be stored');
@@ -81,8 +127,8 @@ final class PartyLink
             if ($before['channel'] === null) {
                 return ['result' => 'same', 'party' => $partyCode, 'before' => $before, 'after' => $before];
             }
-            if (!ChannelKind::isMoney($db, (int) $party['channel_id']) && ChannelKind::of($db, (int) $party['channel_id']) !== ChannelKind::ORDERS_ONLY) {
-                throw $bad('not_money', "{$partyCode} is the party of the website {$before['channel']}: not this tool's");
+            if ($before['channel'] !== self::PAIRS[$partyCode] || ChannelKind::ofCode($db, $before['channel']) !== ChannelKind::ORDERS_ONLY) {
+                throw $bad('not_pair', "{$partyCode} is linked to {$before['channel']}: not this tool's link");
             }
             return ['result' => 'unlink', 'party' => $partyCode, 'before' => $before, 'after' => ['channel' => null, 'from' => null]];
         }
