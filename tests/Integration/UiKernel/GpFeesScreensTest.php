@@ -103,6 +103,13 @@ final class GpFeesScreensTest extends KernelUiTestCase
         self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
         self::assertSame(100, (int) self::$db->value("SELECT SUM(fee_pence) FROM gp_fee_order WHERE state = 'estimate'"),
             'at the rate the invoice set (2%): 60p + 40p');
+        // CW-1230 round 3 (A3-T): the month the delete queued again is taken by the job (every 10 minutes on live) under the test's own clock, so
+        // the nightly checks (GP4: nothing queued for hours) never read a queue left behind against the real time
+        $fees = new \CW\Profit\GpFees(self::$db, \CW\Profit\GpInvoices::$testClock);
+        for ($i = 0; $i < 5 && (int) self::$db->value('SELECT COUNT(*) FROM gp_due') > 0; $i++) {
+            $fees->run(Caller::system('gp_fees'));
+        }
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM gp_due'), 'nothing left queued');
     }
 
     public function testARefusalComesBackWithTheFormAsTyped(): void

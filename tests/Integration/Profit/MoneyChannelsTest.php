@@ -264,7 +264,8 @@ final class MoneyChannelsTest extends ApiKernelTestCase
                 $on[$k][$i]['line_id'] = (string) (900000 + $i); // other Woo line ids than the first order's
             }
         }
-        self::assertSame('out_of_range', self::data($this->call('PUT', '/v1/orders/4999/snapshot', $key, $before))['result']);
+        // round 3 (A3-X, the contract with the connector): the answer names the shop's money day, so the sender sends again only when it moves
+        self::assertSame(['money_from' => '2026-11-01', 'result' => 'out_of_range', 'version' => 1], self::data($this->call('PUT', '/v1/orders/4999/snapshot', $key, $before)));
         self::assertSame('stored', self::data($this->call('PUT', '/v1/orders/5000/snapshot', $key, $on))['result']);
         self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '4999'", [$ch]), 'nothing stored before it');
         // the day files: the boundary is the switch's day start (its first reservation is not read)
@@ -416,9 +417,16 @@ final class MoneyChannelsTest extends ApiKernelTestCase
         $this->setting('profit.money_from_hayativapes', '2026-11-03');
         $r = (new OrderSnapshots(self::$db))->applyQueued();
         self::assertSame([0, 1], [$r['applied'], $r['refused']]);
-        self::assertStringStartsWith('out_of_range', (string) self::$db->value("SELECT error FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '5002'", [$ch]));
+        // round 3 (A3-M1): kept apart as DEFERRED (the cutoff), never lost: the day moved back, the money job takes it again by itself
+        self::assertStringStartsWith('deferred_cutoff', (string) self::$db->value("SELECT error FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '5002'", [$ch]));
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM sale_order WHERE channel_id = ?', [$ch]));
+        self::assertSame(['applied' => 0, 'refused' => 0], array_intersect_key((new OrderSnapshots(self::$db))->applyQueued(), ['applied' => 1, 'refused' => 1]),
+            'still before the day: left deferred, not tried again');
+        $this->setting('profit.money_from_hayativapes', '2026-11-01');
+        self::assertSame(1, (new OrderSnapshots(self::$db))->applyQueued()['applied'], 'the day moved back: worked out');
+        self::assertSame('2026-11-02', (string) self::order($ch, '5002')['day']);
         self::$db->exec("DELETE FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '5002'", [$ch]);
+        $this->setting('profit.money_from_hayativapes', '2026-11-02');
         // serialised with a change of the switch: while another session holds the setting's row (a change being saved), the job waits for it
         self::assertSame('stored', self::data($this->call('PUT', '/v1/orders/5004/snapshot', $key,
             self::body(self::code($a), self::code($b), ['order_no' => '5004', 'placed_at' => '2026-11-04T09:00:00Z', 'paid_at' => '2026-11-04T09:01:00Z'])))['result']);
@@ -496,12 +504,18 @@ final class MoneyChannelsTest extends ApiKernelTestCase
         $this->setting('profit.real_from_eluxsalt', '2026-12-05');
         $row = array_values(array_filter((new ExpenseViews(self::$db))->realProfit('2026-12-01', '2026-12-31', null, false), static fn (array $r): bool => $r['code'] === 'eluxsalt'))[0];
         self::assertSame([true, 1, true, 0], [$row['pay'], $row['fee_unknown'], $row['gp_on'], $row['gp']], 'Real profit: a payment fee line, 1 order with its fee not known');
+        self::assertTrue($row['fee_all_unknown'], 'round 3 (A3-L1): every order of the days with its fee not known: no amount, "Fee not known"');
         // with a rate: known (estimated) everywhere
         $this->setting('profit.card_rate_eluxsalt', '1.5');
         MoneyFees::catchUp(self::$db, $s);
         self::assertSame('0', (string) self::order($ch, '7001')['pay_fee_unknown']);
         $row = array_values(array_filter((new ExpenseViews(self::$db))->realProfit('2026-12-01', '2026-12-31', null, false), static fn (array $r): bool => $r['code'] === 'eluxsalt'))[0];
-        self::assertSame([0, 36], [$row['fee_unknown'], $row['gp']]);
+        self::assertSame([0, 36, false], [$row['fee_unknown'], $row['gp'], $row['fee_all_unknown']]);
+        // round 3 (A3-L1): a fee the shop reports as 0 is a known 0 on the order's page (a row of 0.00), never "none"
+        [$hy] = $this->woo();
+        $this->setting('profit.money_from_hayativapes', '2026-11-01');
+        $s->store((int) $hy->channelId, '5001', ['payment_fee_pence' => 0] + self::body(self::code($a), self::code($b)), 'api');
+        self::assertSame(['state' => 'actual', 'fee' => 0, 'base' => 2399, 'rate' => null, 'month' => null], (new ProfitViews(self::$db))->order((int) $hy->channelId, '5001')['gp']);
         // the words: a money shop's fee is a payment fee, the order's page lists a label by its reference
         foreach (['real_pay', 'pay_table', 'pay_order_unknown', 'real_fee_unknown', 'by_reference_line'] as $w) {
             self::assertArrayHasKey($w, \CW\Ui\Words::PROFIT, $w);

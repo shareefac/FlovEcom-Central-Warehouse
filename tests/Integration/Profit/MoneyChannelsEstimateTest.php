@@ -13,7 +13,8 @@ use CW\Tests\Support\RmFixtures;
 /**
  * CW-1230 round 2 (the builder's own report, b and c; docs/decisions.md MC10): a money channel's order whose Royal Mail label went on it by its
  * REFERENCE (no CW parcel of the label's tracking number) and that has a parcel of another tracking number: the delivery estimate never counts
- * that parcel as well (the order's base charge is on it once), the order's page says so, and lists the reference's label. Made-up rows only.
+ * that parcel as well (a Woo parcel is never estimated), the order's page lists the reference's label at the ORDER's level and a parcel keeps its
+ * "not billed yet" until a label of its own is billed (round 3, A3-L2). Made-up rows only.
  */
 final class MoneyChannelsEstimateTest extends EstTestCase
 {
@@ -50,13 +51,15 @@ final class MoneyChannelsEstimateTest extends EstTestCase
         // (the round-1 report's risk b does not arise today); the order page's own test says the parcel has its base charge (the order's label)
         $ev = self::ev();
         self::assertSame(['not read', 'not read'], [self::st($ev, $hy, '5009', 'wpa:1'), self::st($ev, $hy, '5010', 'wpa:2')]);
-        self::assertSame([true, false], [DeliveryEstimates::hasBase(self::$db, $hy, '5009', 'wpa:1', 'royal_mail'),
+        // round 3 (A3-L2): a reference's charge stays at the order's level: a parcel's base charge is only its OWN evidence
+        self::assertSame([false, false], [DeliveryEstimates::hasBase(self::$db, $hy, '5009', 'wpa:1', 'royal_mail'),
             DeliveryEstimates::hasBase(self::$db, $hy, '5010', 'wpa:2', 'royal_mail')]);
         // the order's page: the reference's label listed (it has no parcel row of its own), the parcel not "not billed yet"
         $parcels = self::$db->all('SELECT * FROM sale_parcel WHERE channel_id = ? AND order_ref = ?', [$hy, '5009']);
         $d = DeliveryViews::order(self::$db, $hy, '5009', $parcels, []);
         self::assertSame([254, ['9070000101']], [$d['by_reference']['pence'] ?? null, $d['by_reference']['bills'] ?? null]);
-        self::assertSame([254, 0, false], [$d['cost'], $d['not_billed'], $d['parcels'][0]['not_billed']]);
+        self::assertSame([254, 1, true], [$d['cost'], $d['not_billed'], $d['parcels'][0]['not_billed']],
+            'A3-L2: the reference\'s label is listed at the order\'s level; the parcel keeps its own "not billed yet" (no label of its own)');
         $d10 = DeliveryViews::order(self::$db, $hy, '5010', self::$db->all('SELECT * FROM sale_parcel WHERE channel_id = ? AND order_ref = ?', [$hy, '5010']), []);
         self::assertSame([null, 1, true], [$d10['by_reference'], $d10['not_billed'], $d10['parcels'][0]['not_billed']], 'no label at all: not billed yet, as ever');
     }

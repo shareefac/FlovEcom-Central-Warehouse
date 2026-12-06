@@ -159,6 +159,76 @@ final class MoneyChannelsRoyalMailTest extends StockTestCase
         self::assertSame([], RoyalMailBills::drift(self::$db, $this->acct['account']), 'the allocations are a plan from scratch');
     }
 
+    /** @return list<string> the account's days due to be planned again */
+    private function dueDays(): array
+    {
+        return array_map('strval', self::$db->column('SELECT day FROM carrier_replan_due WHERE account_id = ? ORDER BY day', [$this->acct['account']]));
+    }
+
+    /** Round 3 (A3-H1): the link, the unlink and the cutover replan run under the delivery bills' lock (the lock the hold is set and cleared under). */
+    public function testTheLinkAndTheCutoverTakeTheBillsLock(): void
+    {
+        $this->hold(true);
+        $other = \CW\Tests\Support\TestDb::connect();
+        $name = 'cw_delivery_bills:' . (string) self::$db->value('SELECT DATABASE()');
+        self::assertSame(1, (int) $other->value('SELECT GET_LOCK(?, 0)', [$name]));
+        $link = new PartyLink(self::$db, 1);
+        $code = static function (callable $fn): string {
+            try {
+                $fn();
+            } catch (CwException $e) {
+                return $e->errorCode;
+            }
+            return 'none';
+        };
+        try {
+            self::assertSame('busy', $code(static fn () => $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester', self::RUN)));
+            self::assertSame('busy', $code(static fn () => $link->cutoverReplan(self::system(), self::RUN)));
+            self::assertNull(self::$db->value("SELECT channel_id FROM delivery_party WHERE code = 'hayativapes'"), 'nothing written while another write holds the lock');
+        } finally {
+            $other->value('SELECT RELEASE_LOCK(?)', [$name]);
+        }
+        self::assertSame('link', $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester', self::RUN)['result']);
+        self::assertSame('unlink', $link->link(self::system(), 'hayativapes', null, null, true, 'tester', self::RUN)['result']);
+        $this->hold(false);
+    }
+
+    /**
+     * Round 3 (A3-M2): with no money channel switched on, the pin statements of the three shops are the base release's (059e5310) byte for byte,
+     * and a website's label whose shop left the account's parties between its write and its pin is pinned and stays on its order, as before.
+     */
+    public function testTheWebsitesPinsAreTheBaseReleasesStatements(): void
+    {
+        $this->setting('profit.money_from_hayativapes', '');
+        self::vpgOrder($this->ef, '2001', '2833', '2026-11-09T09:00:00Z', ['JV000000005GB' => '2026-11-10T10:00:00Z']);
+        $rec = \CW\Tests\Support\TestDb::connect();
+        $rec->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\CW\Tests\Support\RecordingStatement::class, []]);
+        \CW\Tests\Support\RecordingStatement::$sql = [];
+        $rm = new RoyalMailBills($rec);
+        RmFixtures::labels($rm, self::system(), $this->acct['account'], [RmFixtures::label('JV000000005GB', 'TPL48HV', '2026-11-10', '2833')], 'report');
+        $id = $rm->upload(self::system(), $this->acct['account'], RmBill::page([RmBill::line('2026-11-10', 'TPL', 1, 254, '943')]))['invoice_id'];
+        self::assertSame(['order|' . $this->ef . '|2001|odl:20010|'], array_values(self::labels($id)));
+        self::assertSame('odl:20010', self::$db->value("SELECT cw_parcel_ref FROM carrier_label WHERE tracking_no = 'JV000000005GB'"));
+        // the pin taken off and the shop's membership gone before the nightly pins it again: pinned and on its order, as the base release does
+        self::$db->exec("UPDATE carrier_label SET cw_channel_id = NULL, cw_order_ref = NULL, cw_parcel_ref = NULL WHERE tracking_no = 'JV000000005GB'");
+        self::$db->exec('DELETE FROM carrier_account_party WHERE party_id = ?', [$this->acct['ef_party']]);
+        $rm->replan(self::system(), null, 3650);
+        self::assertSame('odl:20010', self::$db->value("SELECT cw_parcel_ref FROM carrier_label WHERE tracking_no = 'JV000000005GB'"));
+        self::assertSame(['order|' . $this->ef . '|2001|odl:20010|'], array_values(self::labels($id)));
+        $sql = array_map(static fn (string $s): string => (string) preg_replace('/\s+/', ' ', $s), \CW\Tests\Support\RecordingStatement::$sql);
+        $base = ["SELECT a.label_id, MIN(a.channel_id) AS ch, MIN(a.order_ref) AS oref, MIN(a.parcel_ref) AS pref FROM carrier_allocation a JOIN carrier_invoice i ON i.id = "
+            . "a.invoice_id AND i.status = 'live' JOIN carrier_label l ON l.id = a.label_id AND l.cw_parcel_ref IS NULL WHERE a.ended_at IS NULL AND a.dest = 'order' "
+            . 'AND a.label_id IS NOT NULL GROUP BY a.label_id',
+            "SELECT a.label_id, MIN(a.channel_id) AS ch, MIN(a.order_ref) AS oref, MIN(a.parcel_ref) AS pref FROM carrier_allocation a JOIN carrier_label l ON l.id = "
+            . "a.label_id AND l.cw_parcel_ref IS NULL WHERE a.invoice_id = ? AND a.dest = 'order' AND a.label_id IS NOT NULL AND a.made_at <= ? AND (a.ended_at IS NULL "
+            . 'OR a.ended_at > ?) GROUP BY a.label_id'];
+        foreach ($base as $b) {
+            self::assertContains($b, $sql, 'the base release\'s statement, byte for byte');
+        }
+        self::assertSame([], array_values(array_filter($sql, static fn (string $s): bool => str_contains($s, 'delivery_party dp') || str_contains($s, 'a.parcel_ref IS NOT NULL'))),
+            'no money channel: none of the money channels\' conditions');
+    }
+
     public function testTheLinkPutsTheShopsLabelsOnItsOrdersByParcelOrReferenceAndTheWebsitesDoNotMove(): void
     {
         $this->hayati('5001', '5001', '2026-11-09T09:00:00Z');
@@ -216,6 +286,8 @@ final class MoneyChannelsRoyalMailTest extends StockTestCase
         self::assertSame(['link', true, ['channel' => 'hayativapes', 'from' => '2026-11-01']], [$done['result'], $done['applied'], $done['after']]);
         self::assertSame('same', $link->link(self::system(), 'hayativapes', 'hayativapes', '2026-11-01', true, 'tester', $run)['result'], 'again: nothing to do');
         self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'delivery_party.link' AND entity_id = 'hayativapes'"));
+        // round 3 (A3-M3): every day of the party's live allocations is due, whatever its age (the cutover replan plans due days beyond its window)
+        self::assertSame(['2026-11-10', '2026-11-23'], $this->dueDays(), 'the link made the party\'s days due');
         // the nightly (and any other writer) waits while held (DL90 K2); A-H2: the hold's OWN run plans the cutover under the hold, another run is refused
         self::assertSame('writes_held', $code(static fn () => self::rm()->replan(self::system(), null, 3650)));
         self::assertSame('not_held', $code(static fn () => $link->cutoverReplan(self::system(), 'another-run-1')));
@@ -243,6 +315,7 @@ final class MoneyChannelsRoyalMailTest extends StockTestCase
         $this->hold(true);
         self::assertSame('unlink', $link->link(self::system(), 'hayativapes', null, null, true, 'tester', $run)['result']);
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM carrier_label WHERE cw_channel_id = ?', [$this->hy]), 'its pins taken off');
+        self::assertSame(['2026-11-10', '2026-11-23'], $this->dueDays(), 'A3-M3: every day of the shop\'s live allocations due (its reference\'s and its "not on an order" too)');
         $link->cutoverReplan(self::system(), $run);
         self::assertSame(["party|{$h}|||", 'held||||other_shop'], [self::labels($id)['JV000000301GB'], self::labels($id)['JV000000307GB']]);
         self::assertSame($was, self::where($id), 'exactly as before the link');
