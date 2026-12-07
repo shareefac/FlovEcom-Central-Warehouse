@@ -349,7 +349,7 @@ final class Words
         'profit_expenses' => 'Expenses',
         'profit_regular' => 'Regular costs',
         'profit_card_fees' => 'Card fees', // CW-1174 (0084, docs/decisions.md GPF12): Global Payments' card fees
-        'profit_paypal' => 'PayPal to look at', // CW-1177 (0094, docs/decisions.md PPF82): the PayPal rows CW flags, closed by a person
+        'profit_paypal' => 'PayPal to look at', // CW-1177 (0096, docs/decisions.md PPF82): the PayPal rows CW flags, closed by a person
     ];
 
     /** A Show choice: Sections::MAP `key` of a page in an entry of two or more pages => its name in the page's Show (RD2). */
@@ -865,7 +865,7 @@ final class Words
         // CW-1174 (0084, docs/decisions.md GPF12)
         'profit_card_fees' => ['Global Payments\' card fees, month by month: estimated on every card order, then the real invoice. All amounts without VAT.', ''],
         'profit_card_fee' => ['One Global Payments invoice: how it was shared over the month\'s card orders, and every change made to it.', ''],
-        // CW-1177 (0094, docs/decisions.md PPF82)
+        // CW-1177 (0096, docs/decisions.md PPF82)
         'profit_paypal' => ['CW could not work out what these PayPal payments are.',
             'A payment that went out with no fee can be closed here as a business cost or not business. The CW team looks at the others.'],
         'expense_types' => ['The types an expense is put under, and the groups of the regular costs.', ''],
@@ -11549,7 +11549,7 @@ final class Words
         'gp_notice_changed' => 'Changed. The month is shared again.',
         'gp_notice_unchanged' => 'Nothing was different: nothing changed.',
         'gp_notice_deleted' => 'Deleted. Its month is back to estimates.',
-        // CW-1177 (0094, docs/decisions.md PPF82): Profit > PayPal to look at
+        // CW-1177 (0096, docs/decisions.md PPF82): Profit > PayPal to look at
         'pp_to_look' => 'To look at',
         'pp_closed' => 'Closed by a person',
         'pp_none' => 'Nothing to look at',

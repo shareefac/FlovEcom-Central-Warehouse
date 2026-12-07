@@ -24095,7 +24095,12 @@ shop will not send it again), reading them with LOCKING reads (the newest commit
 switch-off; the builder's choice over deferring such rows: a refusal is simpler, needs no new state, and a switch-off after money is not a way back
 anyway (MC19, K-D4). A moved day is handled by MC31 (deferred, re-applied).
 
-## The PayPal choice: a person closes a PayPal row that needs a look (CW-1177, branch `paypal-choice`, 4 Dec 2026; PPF82; migration 0094)
+## The PayPal choice: a person closes a PayPal row that needs a look (CW-1177, branch `paypal-choice`, 4 Dec 2026; PPF82; migration 0096)
+
+(r2, 7 Dec 2026: rebased as branch `paypal-choice-r2` onto CW-1230's live dce2530e, whose 0094 and 0095 took the numbers: this release's
+migration is 0096_paypal_choice.sql, its test Migration0096Test; nothing else of it changed. CW-1230 does not touch the PayPal tables or
+PaypalFees: its money channels' payment fees are on their orders' rows and no PayPal row is ever of such a shop (OO5), so the rows a person
+may close and the money a close may move (none) are as below. The release before is dce2530e; its rollback source takes 0096.)
 
 **PPF82. A person may close a PayPal row that needs a look and counts nothing, and open it again (amends PPF12: the row's state only, never its money).**
 The owner, CW chat 4 Dec 2026, about production row 9360 (PayPal Checkout, 353.95 going out, no fee, 3 Dec 22:09; CW keeps no payee): 17:41 "Not
@@ -24109,7 +24114,7 @@ sign or unknown_code, amount below 0 (money going out), fee 0. Such a row counts
 whose fee counts), never a row with a fee, never money received, never PayPal's own doubt (pp_conflict, status, currency, fee_on_ignored) or a
 shop's (form_*, ref_*): those are listed with "The CW team looks at this one." An unknown code's money out in another currency is still
 unknown_code (that check comes first in place()) and closable by the same rule: it counts nothing either way.
-(b) The choice is its own table, 0094 paypal_txn_choice: the row, its account, the choice (business_cost, not_business), the note, the row's
+(b) The choice is its own table, 0096 paypal_txn_choice: the row, its account, the choice (business_cost, not_business), the note, the row's
 reason and money facts at the close (look_reason_at; money_sig = PaypalFees::moneySig(): sha256 of event code, status, currency, amount, fee
 currency, fee, reference id and type; never PayPal's update time, never the forms' captures), state live / void, why void (reopened, changed,
 not_needed), who and when for both; a generated live_row, UNIQUE: at most one live choice a row. Grants: added; only state and the void
@@ -24169,8 +24174,8 @@ profit.view: the plain 403 page, never the lists, nothing written).
 (R6) Self-healing after a code rollback and forward again: rematch() marks due every row with a live choice that is not not_counted (the
 live choices by their unique key: a few rows), so the next decision applies or voids it; a press of Close on such a row never hits the
 unique key: the row is decided again now (it is not due: R1 still holds) and the answer is changed_meanwhile, so the page shows the truth.
-(R7) 0094's CHECK is NULL-safe: live = every void column empty; void = why, who acted and when; void_by (a person) exactly when
-void_reason is 'reopened' (CW's own voids carry the actor only). (R9) 0094 indexes the live choices for the page's list (state, made_at, id)
+(R7) 0096's CHECK is NULL-safe: live = every void column empty; void = why, who acted and when; void_by (a person) exactly when
+void_reason is 'reopened' (CW's own voids carry the actor only). (R9) 0096 indexes the live choices for the page's list (state, made_at, id)
 and PP7 reads them by the unique live_row key: neither reads the void history (EXPLAIN at 2,000 live and 20,000 void choices:
 PaypalChoiceSizeTest). (R8) PP7 on a decided row also asks the shared rule of the row's facts: they give the choice's own reason
 (PaypalFees::factsLook, place()'s first checks, now one function) and closable() (money out, no fee, no doubt); the reason is one of the two.

@@ -228,7 +228,7 @@ final class GrantsTest extends IntegrationTestCase
         $columns = array_map('strval', self::$db->column(
             "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'count_sheet_line' ORDER BY ORDINAL_POSITION"));
         self::assertSame(array_values(array_diff($columns, ['document_id', 'line_no', 'sku_id', 'expected_qty', 'added_at'])), $line, 'every other column is a state column');
-        // 0094 (CW-1177, docs/decisions.md PPF82): a person's choice on a PayPal row is added, and later made void (its state and the void columns:
+        // 0096 (CW-1177, docs/decisions.md PPF82): a person's choice on a PayPal row is added, and later made void (its state and the void columns:
         // why, by whom, when), never rewritten or deleted; who chose what, on which money, when, stays readable.
         self::assertSame(['Select', 'Insert'], Grants::desired('paypal_txn_choice'));
         self::assertContains('paypal_txn_choice', array_keys(Grants::UPDATE_COLUMNS));
@@ -1005,7 +1005,7 @@ CW-" . sprintf('%06d', $b) . ",20
     }
 
     /**
-     * 0094 as the app login (CW-1177, PPF82): the page's close and open again run with exactly these rights (the choice added, made void; the row
+     * 0096 as the app login (CW-1177, PPF82): the page's close and open again run with exactly these rights (the choice added, made void; the row
      * decided again with its history and the audit row), and nothing of a choice but its state and void columns can be changed; none is deleted.
      */
     public function testThePaypalChoiceAsTheAppLogin(): void

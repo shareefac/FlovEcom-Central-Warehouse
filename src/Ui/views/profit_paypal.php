@@ -1,5 +1,5 @@
 <?php
-// Profit › PayPal to look at (CW-1177, 0094; docs/decisions.md PPF82): the PayPal rows CW flags, the newest first (when, PayPal's name of the
+// Profit › PayPal to look at (CW-1177, 0096; docs/decisions.md PPF82): the PayPal rows CW flags, the newest first (when, PayPal's name of the
 // type, money in or out, the fee, why CW flags it, PayPal's whole transaction id). A row of money going out with no fee: a note box and the two
 // buttons, Business cost and Not business, for the Expenses job (both mean not a sale: CW does not count it); every other row: the CW team
 // looks at it. The rows a person can close come first (the final review, row 15). Rows from before PayPal fees counted: one line. Then the rows

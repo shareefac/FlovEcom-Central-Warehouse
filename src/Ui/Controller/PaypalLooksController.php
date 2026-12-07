@@ -20,7 +20,7 @@ use CW\Ui\HtmlResponse;
 use CW\Ui\Words;
 
 /**
- * Profit › PayPal to look at (CW-1177, 0094; docs/decisions.md PPF82): the PayPal rows CW flags ("needs a look"), the newest first, each with
+ * Profit › PayPal to look at (CW-1177, 0096; docs/decisions.md PPF82): the PayPal rows CW flags ("needs a look"), the newest first, each with
  * when, PayPal's own name of its type, money in or out, the fee, why CW flags it and PayPal's whole transaction id (the owner searches PayPal
  * with it). A row of money going out with no fee (PaypalFees::closable) gets a note box and two buttons, Business cost and Not business, for
  * a person with the Expenses job (expenses.edit, checked again by PaypalFees inside its transaction); every other row says the CW team looks

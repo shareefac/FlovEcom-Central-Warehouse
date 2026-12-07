@@ -742,7 +742,7 @@ final class Kernel
         $r->add('GET', GpFeesController::PATH . '/{id}', GpFeesController::PERM_VIEW, $gpf->show(...));
         $r->add('POST', GpFeesController::PATH . '/{id}/change', GpFeesController::PERM_EDIT, $gpf->change(...));
         $r->add('POST', GpFeesController::PATH . '/{id}/delete', GpFeesController::PERM_EDIT, $gpf->delete(...));
-        // CW-1177 (0094; docs/decisions.md PPF82): Profit > PayPal to look at: Finance (and the business owner) look (profit.view); the Expenses job
+        // CW-1177 (0096; docs/decisions.md PPF82): Profit > PayPal to look at: Finance (and the business owner) look (profit.view); the Expenses job
         // closes a PayPal payment out with no fee as a business cost or not business, and opens it again (expenses.edit; checked again by
         // PaypalFees inside its transaction, under the account's lock)
         $ppl = new PaypalLooksController();
