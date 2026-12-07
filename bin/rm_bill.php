@@ -9,11 +9,14 @@ declare(strict_types=1);
  * before it is switched on (bin/carrier_account.php).
  *
  *   php bin/rm_bill.php --file=<saved page or pasted text> --account=<account number> [--upload | --replace=<bill id>] [--hold-sec=<N>]
+ *   php bin/rm_bill.php --undo=<bill id> [--hold-sec=<N>]
  *
  *   --hold-sec  a bill too big for the standard hold of its orders' guards (2.5 s: every Store of it says "an order of this bill is being
- *               stored right now"): its ONE store may hold them up to N whole seconds (5 to 60; DL92, CW\Profit\GuardHold). Only with --upload
- *               or --replace. Meanwhile a snapshot of one of its orders is worked out by the next minute's run (never lost) and other delivery
+ *               stored right now"): its ONE store may hold them up to N whole seconds (5 to 60; DL92, CW\Profit\GuardHold). Only with --upload,
+ *               --replace or --undo. Meanwhile a snapshot of one of its orders is worked out by the next minute's run (never lost) and other delivery
  *               writes wait, then say busy: run it at a quiet hour. Says how long they were held. Without it: the standard hold, as always.
+ *   --undo      "Undo this upload" of a live Royal Mail bill from the server (as system:delivery_cli; RoyalMailBills::undo): its guarded write is
+ *               as big as its store, so a bill stored with --hold-sec is undone with it too (the screen's Undo of it stays busy). Nothing else.
  *
  * Exit codes: 0 done · 1 refused (the reason printed; nothing written) · 2 usage · 3 cannot run.
  */
@@ -27,20 +30,54 @@ use CW\Profit\RoyalMailBills;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-exit(Cli::main('rm_bill', ['file:', 'account:', 'upload', 'replace:', 'hold-sec:'],
-    'usage: php bin/rm_bill.php --file=<path> --account=<account number> [--upload | --replace=<bill id>] [--hold-sec=<5-60>]',
+exit(Cli::main('rm_bill', ['file:', 'account:', 'upload', 'replace:', 'hold-sec:', 'undo:'],
+    "usage: php bin/rm_bill.php --file=<path> --account=<account number> [--upload | --replace=<bill id>] [--hold-sec=<5-60>]\n"
+    . '       php bin/rm_bill.php --undo=<bill id> [--hold-sec=<5-60>]',
     static function (Cli $cli, array $opts): int {
-        // a longer hold of the order guards (DL92): whole seconds in GuardHold's range, for a store only; refused before anything is read
+        // a longer hold of the order guards (DL92): whole seconds in GuardHold's range, for a write only; refused before anything is read
         $hold = null;
         if (array_key_exists('hold-sec', $opts)) {
             $sec = $opts['hold-sec'];
             if (!is_string($sec) || preg_match('/^[1-9][0-9]?$/D', $sec) !== 1 || (int) $sec < GuardHold::LONG_MIN_SEC || (int) $sec > GuardHold::LONG_MAX_SEC) {
                 throw new InvalidArgumentException(sprintf('--hold-sec must be a whole number of seconds from %d to %d', GuardHold::LONG_MIN_SEC, GuardHold::LONG_MAX_SEC));
             }
-            if (!array_key_exists('upload', $opts) && !array_key_exists('replace', $opts)) {
-                throw new InvalidArgumentException('--hold-sec goes with --upload or --replace: a check writes nothing');
+            if (!array_key_exists('upload', $opts) && !array_key_exists('replace', $opts) && !array_key_exists('undo', $opts)) {
+                throw new InvalidArgumentException('--hold-sec goes with --upload, --replace or --undo: a check writes nothing');
             }
             $hold = GuardHold::long(Caller::system('delivery_cli'), (int) $sec);
+        }
+        // the undo of a live bill: no file, no account (the bill names its own); nothing else on the line
+        if (array_key_exists('undo', $opts)) {
+            $undo = $opts['undo'];
+            if (!is_string($undo) || preg_match('/^[1-9][0-9]{0,17}$/D', $undo) !== 1) {
+                throw new InvalidArgumentException('--undo must be a bill id');
+            }
+            foreach (['file', 'account', 'upload', 'replace'] as $other) {
+                if (array_key_exists($other, $opts)) {
+                    throw new InvalidArgumentException("--undo undoes a live bill by its id: --{$other} is not given with it");
+                }
+            }
+            $inv = $cli->db->one("SELECT i.invoice_no, i.account FROM carrier_invoice i JOIN carrier c ON c.code = i.carrier AND c.family = 'pooled' WHERE i.id = ?",
+                [(int) $undo]);
+            if ($inv === null) {
+                $cli->error("there is no Royal Mail bill {$undo}: nothing was changed");
+                return Cli::PROBLEM;
+            }
+            if ($hold !== null) {
+                $cli->log(sprintf('undoing with a longer hold of the order guards: at most %d s (DL92)', (int) $hold->holdSec));
+            }
+            $rm = new RoyalMailBills($cli->db);
+            try {
+                $rm->undo(Caller::system('delivery_cli'), (int) $undo, null, $hold);
+            } catch (CwException $e) {
+                $cli->error($e->getMessage());
+                return Cli::PROBLEM;
+            }
+            $cli->log("Royal Mail account {$inv['account']} bill {$inv['invoice_no']} (bill id {$undo}) undone: it counts nowhere now");
+            if ($hold !== null) {
+                $cli->log(sprintf('the order guards were held %.1f s (at most %d s allowed)', (float) $rm->lastHeldSec(), (int) $hold->holdSec));
+            }
+            return Cli::OK;
         }
         $file = $opts['file'] ?? null;
         if (!is_string($file) || $file === '' || !is_file($file)) {

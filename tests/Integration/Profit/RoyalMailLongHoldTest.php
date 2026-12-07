@@ -370,7 +370,7 @@ final class RoyalMailLongHoldTest extends StockTestCase
             }
             $r = self::script('rm_bill', $f, '--account=0706703000', '--hold-sec=30');
             self::assertSame(2, $r['code'], 'a check writes nothing: no hold: ' . $r['out']);
-            self::assertStringContainsString('--hold-sec goes with --upload or --replace', $r['out']);
+            self::assertStringContainsString('--hold-sec goes with --upload', $r['out']);
             self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM carrier_invoice'), 'nothing written');
 
             // without it: as before
@@ -395,6 +395,54 @@ final class RoyalMailLongHoldTest extends StockTestCase
             self::assertSame(0, $nx['code'], $nx['out']);
             self::assertSame(60, self::audit('delivery_bill.upload')['guard_hold_sec'] ?? null);
             self::assertSame([self::DAY . '|delivery_cost' => 3 * 250, '2026-11-13|delivery_cost' => 3 * 254], self::days($this->vpg));
+            $this->assertRebuilds();
+        } finally {
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
+    }
+
+    /**
+     * bin/rm_bill.php --undo=<bill id> [--hold-sec=N]: the way back of a bill stored with a long hold (its undo is as big as its store). A bill id
+     * only, nothing else on the line (usage 2, nothing changed); a bill that is not Royal Mail's (a DPD bill) or none: refused (1); a live one
+     * undone with the hold (the audit says it, the days are a rebuild's); a bill not live any more: refused (1).
+     */
+    public function testTheToolUndoesALiveBillWithTheSameHold(): void
+    {
+        $dir = sys_get_temp_dir() . '/cw_rm_longhold_' . bin2hex(random_bytes(4));
+        mkdir($dir, 0700);
+        try {
+            file_put_contents("{$dir}/bill.html", $this->bill());
+            $up = self::script('rm_bill', "--file={$dir}/bill.html", '--account=0706703000', '--upload', '--hold-sec=30');
+            self::assertSame(0, $up['code'], $up['out']);
+            $id = (int) self::$db->value("SELECT id FROM carrier_invoice WHERE status = 'live'");
+            $dpd = (new DeliveryBills(self::$db))->upload(self::system(), 'dpd', \CW\Tests\Support\DpdCsv::file([\CW\Tests\Support\DpdCsv::line('12/11/2026',
+                '6599777001/0', 420)], ['invoice' => '62999777']), $this->vpg)['invoice_id'];
+            foreach ([['--undo=abc'], ['--undo=0'], ['--undo=-1'], ["--undo={$id}", "--file={$dir}/bill.html"], ["--undo={$id}", '--account=0706703000'],
+                ["--undo={$id}", '--upload'], ["--undo={$id}", "--replace={$id}"], ["--undo={$id}", '--hold-sec=4'], ["--undo={$id}", '--hold-sec=61']] as $bad) {
+                $r = self::script('rm_bill', ...$bad);
+                self::assertSame(2, $r['code'], implode(' ', $bad) . ': ' . $r['out']);
+            }
+            foreach (['--undo=999999', "--undo={$dpd}"] as $none) {
+                $r = self::script('rm_bill', $none);
+                self::assertSame(1, $r['code'], $none . ': ' . $r['out']);
+                self::assertStringContainsString('there is no Royal Mail bill', $r['out']);
+            }
+            self::assertSame(['live', 'live'], array_map('strval', self::$db->column('SELECT status FROM carrier_invoice WHERE id IN (?, ?) ORDER BY id', [$id, $dpd])),
+                'nothing changed');
+
+            $un = self::script('rm_bill', "--undo={$id}", '--hold-sec=30');
+            self::assertSame(0, $un['code'], $un['out']);
+            self::assertStringContainsString('undoing with a longer hold of the order guards: at most 30 s', $un['out']);
+            self::assertStringContainsString("bill 9077462268 (bill id {$id}) undone", $un['out']);
+            self::assertMatchesRegularExpression('/the order guards were held \d+\.\d s \(at most 30 s allowed\)/', $un['out']);
+            self::assertSame('undone', (string) self::$db->value('SELECT status FROM carrier_invoice WHERE id = ?', [$id]));
+            self::assertSame('system:delivery_cli', (string) self::$db->value('SELECT ended_actor FROM carrier_invoice WHERE id = ?', [$id]));
+            self::assertSame(30, self::audit('delivery_bill.undo')['guard_hold_sec'] ?? null);
+            self::assertSame(0, DeliveryBills::orderCost(self::$db, $this->vpg, '1191'));
+            self::assertSame('live', (string) self::$db->value('SELECT status FROM carrier_invoice WHERE id = ?', [$dpd]), 'the DPD bill as it was');
+            $again = self::script('rm_bill', "--undo={$id}");
+            self::assertSame(1, $again['code'], $again['out']);
+            self::assertStringContainsString('no longer in the profit', $again['out']);
             $this->assertRebuilds();
         } finally {
             exec('rm -rf ' . escapeshellarg($dir));

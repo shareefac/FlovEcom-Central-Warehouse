@@ -24237,8 +24237,8 @@ budget the hold's budget; NOTHING else changes: the guards are still taken witho
 a row wait is still HOLD_WAIT_SEC (1 s) at most, the day rows still NOWAIT, the plan's verify still last. In src/, bin/ and public/ only
 bin/rm_bill.php makes a long hold (a test reads the code for it): the Delivery bills screen (check, Store, Undo), the nightly, DPD, Parcel2Go,
 PayPal and Global Payments keep the standard hold.
-(b) bin/rm_bill.php --hold-sec=N: digits only, 5 to 60, only with --upload or --replace (a check writes nothing), else usage (exit 2) before
-the bill is read; the CLI's rules are as before (no check token: run the tool without --upload first and compare its split). It says
+(b) bin/rm_bill.php --hold-sec=N: digits only, 5 to 60, only with --upload, --replace or --undo (a check writes nothing), else usage (exit 2)
+before the bill is read; the CLI's rules are as before (no check token: run the tool without --upload first and compare its split). It says
 "storing with a longer hold of the order guards: at most N s" and, once stored, how long the guards were really held
 (RoyalMailBills::lastHeldSec(): from the first guard to the commit). The audit row of the store / replacement / undo has guard_hold_sec N
 (none with the standard hold). Without --hold-sec the tool is exactly as before.
@@ -24274,7 +24274,9 @@ the bill is read; the CLI's rules are as before (no check token: run the tool wi
     counted), as before.
 (d) undo() and replace() are the same size as the store (an undo guards every order of the bill: its allocations are its "before" facts;
 a replacement guards the old bill's orders and the new one's): with the standard hold they are busy too for such a bill. replace() takes the
-hold through --replace; undo() takes it as a parameter (RoyalMailBills::undo(..., ?GuardHold)); the screen's Undo of such a bill stays busy.
+hold through --replace; undo() takes it as a parameter (RoyalMailBills::undo(..., ?GuardHold)), and bin/rm_bill.php --undo=<bill id>
+[--hold-sec=N] is the way back of a bill stored with a long hold (a bill id only, nothing else on the line; a bill that is not Royal Mail's,
+or none: refused, nothing changed; as system:delivery_cli); the screen's Undo of such a bill stays busy.
 The nightly replan is not: it plans one day x product key a write (FLAT_PER_WRITE), manifests and sales orders 50 a write and, when such a
 batch is busy, each key on its own (RoyalMailBills::replanKeys), and it guards only the orders whose allocations CHANGE (a key with nothing
 to change guards none): a single key is a day's labels of one product, far smaller than last week's whole bill, which fitted.
@@ -24282,4 +24284,5 @@ to change guards none): a single key is a day's labels of one product, far small
 guards is busy with the standard hold and done with a 5 s hold, and a long hold is still a bound (4.3 s of work: busy within 10 s); a
 Royal Mail store and its undo the same, the bill left "not stored" by the busy store, the days a rebuild's; who may make and use a long hold;
 the tool's option read strictly (bad values and a check with it: exit 2, nothing written; without it as before; with it the audit and the
-words); a snapshot during the hold (above, 1). Red first on 2b0a53f2.
+words); the tool's --undo (usage, a DPD bill or none refused, undone with the hold, then not live); a snapshot during the hold (above, 1).
+Red first on 2b0a53f2 (the --undo test on 8c8a3bfd).
