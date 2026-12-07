@@ -24217,3 +24217,69 @@ choice once a run - a stale choice a release before left on a row it decided oth
 choices re-checked in one run: PaypalChoiceSizeTest. (Row 15) "To look at" lists the payments a person can close FIRST, then the others, each
 group the newest first (PaypalFees::CLOSABLE_SQL, the SQL form of closable(), tested row by row against it), 200 a list with its line; the
 closed list stays the newest 200, with "To open an older one again, ask the CW team.".
+
+## A longer hold of the order guards for one big Royal Mail bill stored from the server (branch `rm-longhold-r3`, 7 Dec 2026; DL92; no migration)
+
+**DL92. A server tool may store (replace, undo) ONE Royal Mail bill with a longer, bounded hold of its orders' guards: bin/rm_bill.php
+--hold-sec=N (5 to 60 whole seconds); everything else keeps DL41's 2.5 s.** The lead, 7 Dec 2026 ~19:05 UK, read only: Royal Mail bill
+9077462268 (account 0706703000, net GBP 26,660.17, 146 rows, 13 Sep to 3 Dec) checks fine (the screen's check and bin/rm_bill.php without
+--upload show the same split), but every Store was "an order of this bill is being stored right now: nothing was saved" (the screen twice,
+bin/rm_bill.php --upload once). Not traffic (snapshots come 1-4 a minute): its ONE guarded write (store(), step B) guards every order an
+allocation of the bill is on (about 10,229 orders, 54 keys, 16,864 labels, 17,167 allocations planned) and must do its guards, the day rows,
+the orders read again, its write and the plan's verify (0.57 s) with no statement starting after 1.5 s of the 2.5 s (DL41: a statement with
+less than 1 s left is not started): it cannot. Last week's bill just fitted.
+(a) CW\Profit\GuardHold, a small value object passed down the store path (no global state, no default changed): standard() is DL41's hold
+(DeliveryBills::HOLD_SEC 2.5 s, GUARD_BUDGET_SEC 5 s) and what every write uses unless given another; long(Caller, N) is N seconds with a
+retry budget of N + 5 s, made ONLY for a server tool (Caller::system: no person, no shop, no shop's job; else 403 long_hold_server_only) and
+bound to it (GuardHold::check(): RoyalMailBills::upload(), replace() and undo() refuse it, before anything is read, with any other caller).
+DeliveryBills::guardedWrite($plan, ?GuardHold) passes it to the one write: Db::waitsUntil's deadline is the hold's seconds and the retry
+budget the hold's budget; NOTHING else changes: the guards are still taken without waiting (GET_LOCK 0) and all let go at once on any wait,
+a row wait is still HOLD_WAIT_SEC (1 s) at most, the day rows still NOWAIT, the plan's verify still last. In src/, bin/ and public/ only
+bin/rm_bill.php makes a long hold (a test reads the code for it): the Delivery bills screen (check, Store, Undo), the nightly, DPD, Parcel2Go,
+PayPal and Global Payments keep the standard hold.
+(b) bin/rm_bill.php --hold-sec=N: digits only, 5 to 60, only with --upload or --replace (a check writes nothing), else usage (exit 2) before
+the bill is read; the CLI's rules are as before (no check token: run the tool without --upload first and compare its split). It says
+"storing with a longer hold of the order guards: at most N s" and, once stored, how long the guards were really held
+(RoyalMailBills::lastHeldSec(): from the first guard to the commit). The audit row of the store / replacement / undo has guard_hold_sec N
+(none with the standard hold). Without --hold-sec the tool is exactly as before.
+(c) What waits while the guards are held longer, and why nothing is lost (checked in the code; tested where marked):
+ 1. A shop's snapshot of a guarded order: the API's intake (PUT /v1/orders/{ref}/snapshot, OrderSnapshots::accept) takes only the order's
+    intake lock and its queue row, never the guards, a day row or the order's rows: it answers "stored" at once (tested: well under 1 s while
+    the bill held the guard). The money job (bin/apply_order_snapshots.php, every minute) waits its own 3 s for the guard (or 3 s for a day
+    row the bill holds: 1205), counts the order busy and leaves its queue row as it is (failed 0, OrderSnapshots::applyOne 'busy'); it goes
+    on with the other orders and works it out on a later run (tested: busy during the hold, applied by the next run, the order's delivery
+    cost moved with its new paid day, the days a rebuild's). A guarded order with a waiting snapshot costs that run 3 s of its 45.
+ 2. The other money writers of an order (recompute / reown: the returns sweep, the pending costs, the payment-fee catch-up, the item owner
+    refresh, the re-cost, the ERP import, the swap rework) wait their own guard wait (10 s; swap rework 3 s), then busy: each catches it and
+    leaves the order for its next run. A day row the bill holds is waited for until the commit (their session's wait), then they go on.
+ 3. PayPal's decisions (the nightly run, CW-1177's close / open again) and Global Payments' fees take guards without waiting and day rows
+    NOWAIT: busy within their own budget, the write rolled back, the rows stay due for the next run; the PayPal page says busy, try again.
+ 4. Every other delivery write (the Delivery bills screen's DPD / Royal Mail / Parcel2Go uploads, checks, Stores and undos, the Click & Drop
+    report, a party link, the nightly bin/match_delivery_bills.php at 03:35, Parcel2Go's pulls every 10 minutes) waits 10 s for the bills'
+    lock and is then "busy, try again" (nothing saved; the pulls and the nightly try again next run). The store already holds that lock for
+    its whole run today (its load and plan take longer than its guards).
+ 5. Reads of the day figures (Profit screens, the dashboard, invariants, the fingerprint, health) are plain reads: they never wait.
+ 6. Checkout: a reservation takes no order guard and no row the bill writes or locks for update (no sale_order, profit_day or carrier_*
+    row, no exclusive lock on a channel row): it does not wait for the hold. One indirect chain exists for EVERY guarded write today (its
+    length is the hold): the write's new allocations hold their foreign key's shared lock on their shop's channel row until the commit; if
+    meanwhile something asks an EXCLUSIVE lock on that row (ERPNext's mode relay POST /v1/relay/modes of that shop, RelayIntake; an admin
+    changing the shop or its warehouse), it waits for the commit, and InnoDB queues a new reservation of that shop (its own foreign key's
+    shared lock on the same row) behind that waiting request (a probe on the test box's MySQL 8.4, 7 Dec: shared after shared 1 ms; shared
+    behind a waiting exclusive request waited until its own 2 s wait ran out, 1205). The shared locks are taken where the write adds
+    allocations (its apply(), after the guards) and held to its commit: the chain needs all three at once, and lasts at most what is left of
+    the real hold. So: run a long hold at a quiet hour, away from the night jobs (03:15-03:55, 05:20, 05:35), and read the time it says it
+    held. (This chain is not new: every guarded delivery write has it for up to its 2.5 s today.)
+ 7. Nothing is lost: every waiter either waits (bounded by the hold) or is refused busy with nothing written and tries again (a person, the
+    next run). A store that does not fit even the long hold is busy within N + 5 s, its loading bill undone as "not stored" (it never
+    counted), as before.
+(d) undo() and replace() are the same size as the store (an undo guards every order of the bill: its allocations are its "before" facts;
+a replacement guards the old bill's orders and the new one's): with the standard hold they are busy too for such a bill. replace() takes the
+hold through --replace; undo() takes it as a parameter (RoyalMailBills::undo(..., ?GuardHold)); the screen's Undo of such a bill stays busy.
+The nightly replan is not: it plans one day x product key a write (FLAT_PER_WRITE), manifests and sales orders 50 a write and, when such a
+batch is busy, each key on its own (RoyalMailBills::replanKeys), and it guards only the orders whose allocations CHANGE (a key with nothing
+to change guards none): a single key is a day's labels of one product, far smaller than last week's whole bill, which fitted.
+(e) Tests (RoyalMailLongHoldTest, the guarded write slowed by a test seam, not a 10,000-order fixture): a write needing 1.7 s inside its
+guards is busy with the standard hold and done with a 5 s hold, and a long hold is still a bound (4.3 s of work: busy within 10 s); a
+Royal Mail store and its undo the same, the bill left "not stored" by the busy store, the days a rebuild's; who may make and use a long hold;
+the tool's option read strictly (bad values and a check with it: exit 2, nothing written; without it as before; with it the audit and the
+words); a snapshot during the hold (above, 1). Red first on 2b0a53f2.

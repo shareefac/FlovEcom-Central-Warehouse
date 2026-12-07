@@ -34,7 +34,8 @@ use CW\Reports\ReportRefresh;
  * Every write is under the delivery bills' lock and through DeliveryBills::guardedWrite (DL13, DL37, DL41): the plan drafted first, then the
  * snapshot guards of every order an allocation is on, the day rows, the plan's label destinations read again (verify), and the allocations
  * that change ended / added with the profit days moved by the difference. A row's live allocations always add up to its net; an allocation
- * is never changed or deleted (ended, and a new row).
+ * is never changed or deleted (ended, and a new row). upload(), replace() and undo() from a server tool may give that write a longer hold of
+ * its order guards (GuardHold::long(): bin/rm_bill.php --hold-sec, DL92), for a bill too big for the standard 2.5 s; never the screen.
  */
 final class RoyalMailBills
 {
@@ -77,6 +78,8 @@ final class RoyalMailBills
     private readonly \Closure $clock;
     /** @var list<string> the keys of this run that could not be planned (busy, a database error): left due, said at the end (DL84 7) */
     private array $failed = [];
+    /** How long the last bill write of this instance (a store, a replace, an undo) held its order guards, in seconds (DL92; lastHeldSec()). */
+    private ?float $heldSec = null;
 
     /** @param (\Closure(): \DateTimeImmutable)|null $clock */
     public function __construct(private readonly Db $db, ?\Closure $clock = null, int $lockWaitSec = DeliveryBills::LOCK_WAIT_SEC)
@@ -89,14 +92,32 @@ final class RoyalMailBills
 
     /**
      * A bill read and stored (DL52-DL55, DL64). The same bytes as the live bill: "same", nothing changes; another file of a live bill: refused.
+     * $hold: a server tool's long hold of the store's order guards (GuardHold::long(), bin/rm_bill.php --hold-sec; DL92), checked to be this
+     * caller's before anything is read; none: the standard hold.
      *
      * @return array{result: string, invoice_id: int, invoice_no: string, uploaded_at: string, rematched: int, rematch_error: ?string}
      */
-    public function upload(Caller $caller, int $accountId, string $bytes): array
+    public function upload(Caller $caller, int $accountId, string $bytes, ?GuardHold $hold = null): array
     {
         $this->bills->authoriseWrite($caller);
+        $hold?->check($caller);
         $account = self::active($this->db, $accountId);
-        return $this->uploadBill($caller, $accountId, self::read($this->db, $account, $bytes), ['file_sha256' => hash('sha256', $bytes)]);
+        return $this->uploadBill($caller, $accountId, self::read($this->db, $account, $bytes), ['file_sha256' => hash('sha256', $bytes)] + self::holdAudit($hold), $hold);
+    }
+
+    /**
+     * How long the last bill write of this instance (upload, replace, undo) held its order guards, from its first guard to its commit, in
+     * seconds; null when none committed (DL92: bin/rm_bill.php prints it beside the hold it allowed).
+     */
+    public function lastHeldSec(): ?float
+    {
+        return $this->heldSec;
+    }
+
+    /** @return array<string, int> what a long hold adds to the write's audit row (DL92): the seconds it allowed; the standard hold: nothing */
+    private static function holdAudit(?GuardHold $hold): array
+    {
+        return $hold !== null && $hold->isLong() ? ['guard_hold_sec' => (int) $hold->holdSec] : [];
     }
 
     /**
@@ -221,10 +242,10 @@ final class RoyalMailBills
      * @param array<string, mixed> $audit what the audit adds (the file's sha256, the check)
      * @return array{result: string, invoice_id: int, invoice_no: string, uploaded_at: string, rematched: int, rematch_error: ?string}
      */
-    private function uploadBill(Caller $caller, int $accountId, array $bill, array $audit): array
+    private function uploadBill(Caller $caller, int $accountId, array $bill, array $audit, ?GuardHold $hold = null): array
     {
         $this->bills->authoriseWrite($caller);
-        return $this->bills->inLock(function () use ($caller, $accountId, $bill, $audit): array {
+        return $this->bills->inLock(function () use ($caller, $accountId, $bill, $audit, $hold): array {
             $this->notHeld();
             // the account read again now the lock is held: its number changed meanwhile, the bill is not its (the Codex check r2, r1 HIGH 4)
             $account = self::active($this->db, $accountId);
@@ -240,22 +261,25 @@ final class RoyalMailBills
                 }
                 throw self::alreadyUploaded($bill, $live);
             }
-            [$id, $at] = $this->store($caller, $account, $bill, null, $audit);
+            [$id, $at] = $this->store($caller, $account, $bill, null, $audit, $hold);
             return ['result' => 'stored', 'invoice_id' => $id, 'invoice_no' => $bill['invoice_no'], 'uploaded_at' => $at, 'rematched' => 0, 'rematch_error' => null];
         });
     }
 
     /**
-     * A corrected file of a live bill (DL65): the old one superseded, its allocations ended, the new one live; the days planned again.
+     * A corrected file of a live bill (DL65): the old one superseded, its allocations ended, the new one live; the days planned again. $hold: as
+     * upload()'s (DL92).
      *
      * @return array{result: string, invoice_id: int, invoice_no: string, uploaded_at: string, rematched: int, rematch_error: ?string}
      */
-    public function replace(Caller $caller, int $invoiceId, string $bytes): array
+    public function replace(Caller $caller, int $invoiceId, string $bytes, ?GuardHold $hold = null): array
     {
         $this->bills->authoriseWrite($caller);
+        $hold?->check($caller);
         $old = $this->db->one('SELECT * FROM carrier_invoice WHERE id = ?', [$invoiceId]) ?? throw new CwException('not_found', 'there is no such bill', 404);
         $account = self::active($this->db, self::accountOf($this->db, $old));
-        return $this->replaceBill($caller, $invoiceId, self::read($this->db, $account, $bytes), ['file_sha256' => hash('sha256', $bytes)]);
+        return $this->replaceBill($caller, $invoiceId, self::read($this->db, $account, $bytes), ['file_sha256' => hash('sha256', $bytes)] + self::holdAudit($hold),
+            $hold);
     }
 
     /**
@@ -263,10 +287,10 @@ final class RoyalMailBills
      * @param array<string, mixed> $audit
      * @return array{result: string, invoice_id: int, invoice_no: string, uploaded_at: string, rematched: int, rematch_error: ?string}
      */
-    private function replaceBill(Caller $caller, int $invoiceId, array $bill, array $audit): array
+    private function replaceBill(Caller $caller, int $invoiceId, array $bill, array $audit, ?GuardHold $hold = null): array
     {
         $this->bills->authoriseWrite($caller);
-        return $this->bills->inLock(function () use ($caller, $invoiceId, $bill, $audit): array {
+        return $this->bills->inLock(function () use ($caller, $invoiceId, $bill, $audit, $hold): array {
             $this->notHeld();
             $old = $this->db->one('SELECT * FROM carrier_invoice WHERE id = ?', [$invoiceId]) ?? throw new CwException('not_found', 'there is no such bill', 404);
             // the account read again now the lock is held (the Codex check r2, r1 HIGH 4)
@@ -276,23 +300,25 @@ final class RoyalMailBills
                 return ['result' => 'same', 'invoice_id' => $invoiceId, 'invoice_no' => $bill['invoice_no'], 'uploaded_at' => (string) $old['uploaded_at'],
                     'rematched' => 0, 'rematch_error' => null];
             }
-            [$id, $at] = $this->store($caller, $account, $bill, $old, $audit);
+            [$id, $at] = $this->store($caller, $account, $bill, $old, $audit, $hold);
             return ['result' => 'stored', 'invoice_id' => $id, 'invoice_no' => $bill['invoice_no'], 'uploaded_at' => $at, 'rematched' => 0, 'rematch_error' => null];
         });
     }
 
     /**
      * "Undo this upload" (DL65): the bill undone (kept with its rows) in one guarded write with the days it touched planned again on the bills
-     * left; its allocations, which count nowhere once it is undone, ended right after (sweep()).
+     * left; its allocations, which count nowhere once it is undone, ended right after (sweep()). Its guarded write is as big as the bill's store
+     * (every order of the bill is guarded): $hold, as upload()'s (DL92), for a bill too big for the standard hold.
      */
-    public function undo(Caller $caller, int $invoiceId, ?string $holdRun = null): void
+    public function undo(Caller $caller, int $invoiceId, ?string $holdRun = null, ?GuardHold $hold = null): void
     {
         $this->bills->authoriseWrite($caller);
-        $this->bills->inLock(function () use ($caller, $invoiceId, $holdRun): void {
+        $hold?->check($caller);
+        $this->bills->inLock(function () use ($caller, $invoiceId, $holdRun, $hold): void {
             // while the kit's undo holds the writes, only its own run undoes (DL90 K2)
             $this->notHeld($holdRun);
             $this->drainPins(); // before the days are planned again (the Codex check r5, MEDIUM 6)
-            $this->bills->guardedWrite(self::drafted(function (Db $db) use ($caller, $invoiceId): array {
+            $this->bills->guardedWrite(self::drafted(function (Db $db) use ($caller, $invoiceId, $hold): array {
                 $inv = $db->one('SELECT * FROM carrier_invoice WHERE id = ?', [$invoiceId]) ?? throw new CwException('not_found', 'there is no such bill', 404);
                 if ($inv['status'] !== 'live') {
                     throw new CwException('not_live', 'this bill is no longer in the profit: nothing to undo.', 409);
@@ -300,7 +326,7 @@ final class RoyalMailBills
                 $account = CarrierSettings::account($db, self::accountOf($db, $inv));
                 $ctx = self::ctx($db, $account) + ['hold_all' => $account['state'] !== 'active'];
                 $s = self::scope($db, $account, $ctx, self::keysOf($db, $account, $ctx, self::billRows($db, [(int) $inv['id']])), [], [(int) $inv['id']], null);
-                return self::guardedPlan($s, function (Db $db) use ($caller, $inv, $s): void {
+                return self::guardedPlan($s, function (Db $db) use ($caller, $inv, $s, $hold): void {
                     $this->bills->authoriseWrite($caller);
                     $now = Clock::db(($this->clock)());
                     $db->exec("UPDATE carrier_invoice SET status = 'undone', ended_by = ?, ended_actor = ?, ended_at = ? WHERE id = ? AND status = 'live'",
@@ -308,10 +334,11 @@ final class RoyalMailBills
                     self::apply($db, $s, $now);
                     Audit::write($db, $caller, 'delivery_bill.undo', 'carrier_invoice', (string) $inv['id'], null, ['carrier' => (string) $inv['carrier'],
                         'account' => (string) $inv['account'], 'invoice' => (string) $inv['invoice_no'], 'net_pence' => (int) $inv['net_pence'],
-                        'allocations_ended' => count($s['end']), 'allocations_added' => count($s['add'])]);
+                        'allocations_ended' => count($s['end']), 'allocations_added' => count($s['add'])] + self::holdAudit($hold));
                     DeliveryEstimateRevision::bump($db, 'rm_bill.undo'); // the estimate's must-match revision, in this write (DE18)
                 });
-            }));
+            }), $hold);
+            $this->heldSec = $this->bills->lastHeldSec(); // this write's own (pinAfter may make small writes after it)
             $this->pinAfter($caller, null);
             $this->sweepLater();
         });
@@ -1145,7 +1172,7 @@ final class RoyalMailBills
      * @param array<string, mixed> $bill
      * @return array{0: int, 1: string} the bill and when it was uploaded
      */
-    private function store(Caller $caller, array $account, array $bill, ?array $old, array $audit = []): array
+    private function store(Caller $caller, array $account, array $bill, ?array $old, array $audit = [], ?GuardHold $hold = null): array
     {
         $this->sweep();
         [$id, $at] = $this->load($caller, $account, $bill, $old);
@@ -1192,11 +1219,12 @@ final class RoyalMailBills
                     DeliveryEstimateRevision::bump($db, $old === null ? 'rm_bill.store' : 'rm_bill.replace'); // made live in this write (DE18)
                     return $id;
                 });
-            }));
+            }), $hold);
         } catch (\Throwable $e) {
             $this->abandon($id);
             throw $e;
         }
+        $this->heldSec = $this->bills->lastHeldSec(); // this write's own (pinAfter may make small writes after it)
         $this->pinAfter($caller, $account);
         $this->sweepLater();
         return [$id, $at]; // read before (the connection may be gone after the write: the Codex check r2, r1 MEDIUM 8)

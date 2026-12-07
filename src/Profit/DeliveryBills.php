@@ -79,6 +79,8 @@ final class DeliveryBills
      * (OrderSnapshots::QUEUE_LOCK_WAIT_SEC; the astra re-checks of a33d184 and ccd149d, item 8; DL41).
      */
     public const HOLD_SEC = OrderSnapshots::QUEUE_LOCK_WAIT_SEC - 0.5;
+    // (DL92: ONE Royal Mail bill stored from the server may hold them longer, GuardHold::long(): bin/rm_bill.php --hold-sec. These defaults
+    // are unchanged and every other write keeps them: GuardHold::standard().)
     /** Snapshot guards taken per statement. */
     public const GUARD_CHUNK = 200;
     /** How many times a write is tried again when an order it counts moved to another day while it read. */
@@ -91,6 +93,8 @@ final class DeliveryBills
     /** @var \Closure(): \DateTimeImmutable */
     private readonly \Closure $clock;
     private readonly ProfitSettings $settings;
+    /** How long the last guarded write that committed held its order guards (seconds; null: none yet): bin/rm_bill.php says it (DL92). */
+    private ?float $lastHeldSec = null;
 
     /**
      * @param (\Closure(): \DateTimeImmutable)|null $clock
@@ -218,14 +222,26 @@ final class DeliveryBills
      * profit days exactly as DPD's lines (state matched: on an order; not_matched: a shop's "not on an order" on its date, in inv_ch). A fact
      * may name the figure it counts in (`field`: PayPal's fee_cost and fee_other, 0080: docs/decisions.md PPF7; the carriers' by default).
      *
+     * $hold: how long its order guards may be held (GuardHold; DL92): the standard hold (DL41) unless a server tool's Royal Mail store gives a
+     * long one (GuardHold::long(), which only a server tool can make; RoyalMailBills checks it is that tool's).
+     *
      * @template T
      * @param \Closure(Db): array{before: list<array<string, mixed>>, after: list<array<string, mixed>>, verify?: \Closure(Db): bool, versions?: array<string, string>,
      *   write: \Closure(Db): T} $plan versions: owner key => the snapshot the plan read the order at (orderVersions())
      * @return T
      */
-    public function guardedWrite(\Closure $plan): mixed
+    public function guardedWrite(\Closure $plan, ?GuardHold $hold = null): mixed
     {
-        return $this->guarded($plan);
+        return $this->guarded($plan, $hold);
+    }
+
+    /**
+     * How long the last guarded write of this service that committed held its order guards, from its first guard to its commit (they are let
+     * go right after), in seconds; null before the first (DL92: bin/rm_bill.php prints it, so a long hold's real length is known).
+     */
+    public function lastHeldSec(): ?float
+    {
+        return $this->lastHeldSec;
     }
 
     /** Only a person holding delivery.upload (the Delivery bills job) or a server job, never admin (DL31): for RoyalMailBills (DL64). */
@@ -777,12 +793,16 @@ final class DeliveryBills
      * this write in a deadlock, the transaction is rolled back, every guard let go, and it is tried again (TRIES times). Else the writes, the
      * day figures by the difference, and the day rows left with nothing to show removed. The caller holds the delivery lock.
      *
+     * The hold (DL41) is GuardHold::standard() unless $hold is given (a server tool's long hold, DL92): HOLD_SEC and GUARD_BUDGET_SEC above are
+     * then its holdSec and budgetSec; nothing else changes.
+     *
      * @template T
      * @param \Closure(Db): array{before: list<array<string, mixed>>, after: list<array<string, mixed>>, verify?: \Closure(Db): bool, write: \Closure(Db): T} $plan
      * @return T
      */
-    private function guarded(\Closure $plan): mixed
+    private function guarded(\Closure $plan, ?GuardHold $hold = null): mixed
     {
+        $hold ??= GuardHold::standard();
         $since = microtime(true);
         // One deadline for the whole write, row waits included (the astra re-check of a33d184, item 8; DL41): a row held elsewhere is waited for
         // HOLD_WAIT_SEC at most (then every guard let go, tried again within GUARD_BUDGET_SEC, then busy).
@@ -797,7 +817,7 @@ final class DeliveryBills
             }
         };
         try {
-            $r = $this->attempts($plan, $since);
+            $r = $this->attempts($plan, $since, $hold);
         } catch (\Throwable $e) {
             $reset();
             throw $e;
@@ -813,7 +833,7 @@ final class DeliveryBills
      * @param \Closure(Db): array<string, mixed> $plan
      * @return T
      */
-    private function attempts(\Closure $plan, float $since): mixed
+    private function attempts(\Closure $plan, float $since, GuardHold $hold): mixed
     {
         // The plan is made fresh on the first try and after it was found old (RETRY); a try given up only because a guard or a row was busy
         // (or no time was left while they were held) passes $fresh = false, so a plan that keeps what it made (RoyalMailBills: a week's plan
@@ -822,10 +842,12 @@ final class DeliveryBills
         // never leaves a busy guard no second try (the final review, H1; DL90). A plan that takes one argument (DPD's) is made every try as before.
         $fresh = true;
         $guardsFrom = null;
+        $holdSec = $hold->holdSec;
         for ($try = 1; ; $try++) {
             $held = [];
+            $heldFrom = null;
             try {
-                return $this->db->transaction(static function (Db $db) use ($plan, &$held, $fresh, &$guardsFrom): mixed {
+                $r = $this->db->transaction(static function (Db $db) use ($plan, &$held, $fresh, &$guardsFrom, &$heldFrom, $holdSec): mixed {
                     $p = $plan($db, $fresh);
                     $facts = [...$p['before'], ...$p['after']];
                     $owners = [];
@@ -849,11 +871,13 @@ final class DeliveryBills
                     sort($names, SORT_STRING);
                     // Every statement while the guards are held waits for a row only within what is left of HOLD_SEC from the moment they are taken
                     // (Db::waitsUntil: a statement with less than 1 s left is not started): any wait for another session, all of them together, stays
-                    // within the 3 s a snapshot waits for its guard (the astra re-check of ccd149d, item 8; DL41).
-                    return $db->waitsUntil(microtime(true) + self::HOLD_SEC, static function () use ($db, $p, $days, $owners, $names, &$held, &$guardsFrom): mixed {
+                    // within the 3 s a snapshot waits for its guard (the astra re-check of ccd149d, item 8; DL41). A server tool's long hold (DL92)
+                    // gives its own seconds here: a snapshot of one of these orders then waits its own 3 s and is left for the next run, never lost.
+                    return $db->waitsUntil(microtime(true) + $holdSec, static function () use ($db, $p, $days, $owners, $names, &$held, &$guardsFrom, &$heldFrom): mixed {
                         // the retry budget counts from the FIRST guard tried (an order's, or a day row's when no order is named): the plan, the
                         // owners and their days read before it never leave a busy first guard no second try (the astra re-check of b581e70, H1)
                         $guardsFrom ??= microtime(true);
+                        $heldFrom = microtime(true); // this try's own first guard (lastHeldSec(), DL92)
                         // GUARD_CHUNK guards a statement, in name order (MySQL works a select list out left to right), none waited for: one held
                         // elsewhere (a snapshot working it out: milliseconds) means every guard is let go at once and the write tried again a moment
                         // later, so this write never waits while it holds any, and its whole wait is GUARD_BUDGET_SEC at most (the Codex check r3;
@@ -938,6 +962,8 @@ final class DeliveryBills
                         });
                     });
                 }, 0); // no retry inside: a deadlock is retried below, once every guard is let go
+                $this->lastHeldSec = $heldFrom === null ? null : microtime(true) - $heldFrom; // committed: the guards are let go just below (finally)
+                return $r;
             } catch (\Throwable $e) {
                 $this->release($held);
                 $held = [];
@@ -945,11 +971,11 @@ final class DeliveryBills
                 // elsewhere (3572: NOWAIT; 1205: a row wait ran out), no time left to wait while the guards are held (out_of_time: HOLD_SEC), the
                 // database's deadlock (1213) or MySQL's named-lock one (3058): every guard
                 // let go at once (above) and the whole write tried again a moment later, within GUARD_BUDGET_SEC from its start, then said
-                // "busy, try again" (the final review, Fable L3: never an error page).
+                // "busy, try again" (the final review, Fable L3: never an error page). (A long hold, DL92: its own budgetSec, hold + 5 s.)
                 $code = Db::driverCode($e);
                 if (($e instanceof CwException && in_array($e->errorCode, [self::GUARD_BUSY, 'out_of_time'], true)) || Db::isDeadlock($e)
                     || in_array($code, [1205, 3058, 3572], true)) {
-                    if (microtime(true) - ($guardsFrom ?? $since) >= self::GUARD_BUDGET_SEC) {
+                    if (microtime(true) - ($guardsFrom ?? $since) >= $hold->budgetSec) {
                         throw new CwException('busy', 'an order of this bill is being stored right now: nothing was saved; try again in a minute', 503);
                     }
                     usleep(random_int(150_000, 300_000));
