@@ -317,6 +317,17 @@ final class RoyalMailBills
         $this->bills->inLock(function () use ($caller, $invoiceId, $holdRun, $hold): void {
             // while the kit's undo holds the writes, only its own run undoes (DL90 K2)
             $this->notHeld($holdRun);
+            // the bill itself checked first, under the lock, before anything is written (the pins drained): a bill that is not a Royal Mail bill
+            // of an account CW knows, or no longer live, changes nothing at all (DL92; the final Astra review, Low); the write checks again
+            $inv = $this->db->one('SELECT i.*, c.family FROM carrier_invoice i JOIN carrier c ON c.code = i.carrier WHERE i.id = ?', [$invoiceId])
+                ?? throw new CwException('not_found', 'there is no such bill', 404);
+            if ((string) $inv['family'] !== 'pooled') {
+                throw new CwException('other_carrier', 'this bill is not a Royal Mail bill of an account CW knows: nothing was changed.', 409);
+            }
+            self::accountOf($this->db, $inv);
+            if ($inv['status'] !== 'live') {
+                throw new CwException('not_live', 'this bill is no longer in the profit: nothing to undo.', 409);
+            }
             $this->drainPins(); // before the days are planned again (the Codex check r5, MEDIUM 6)
             $this->bills->guardedWrite(self::drafted(function (Db $db) use ($caller, $invoiceId, $hold): array {
                 $inv = $db->one('SELECT * FROM carrier_invoice WHERE id = ?', [$invoiceId]) ?? throw new CwException('not_found', 'there is no such bill', 404);

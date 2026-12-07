@@ -88,6 +88,7 @@ final class ReturnsSweep
         }
         $from = Clock::db(Clock::fromDb((string) $mark)->modify('-' . CostEngine::OVERLAP_SECONDS . ' seconds'));
         $orders = [];
+        $first = []; // each order's first return in the window (its created_at): where the mark stays when the order was busy
         $newMark = $cutoff;
         // By the booking time alone (its own index), never from the id of the window's first row: ids are given at insert, so a return committed
         // with an earlier id and a later time is still read (the final review of 6d59eda, c-M3, PR107).
@@ -101,16 +102,22 @@ final class ReturnsSweep
                 break;
             }
             $orders[$k] = [(int) $r['channel_id'], (string) $r['order_ref']];
+            $first[$k] ??= (string) $r['created_at'];
         }
         $snapshots = new OrderSnapshots($this->db, $this->clock);
         $out = ['orders' => 0, 'failed' => 0, 'errors' => []];
-        foreach ($orders as [$ch, $ref]) {
-            // One order whose work fails is counted and named; the next goes on (PR132). The mark still moves on: the nightly check reads every
-            // returned unit again whatever its time.
+        foreach ($orders as $k => [$ch, $ref]) {
+            // One order whose work fails is counted and named; the next goes on (PR132). The mark still moves on for a refusal: the nightly check
+            // reads every returned unit again whatever its time. An order that was only BUSY (another writer held its guards or rows: a Royal Mail
+            // bill's long hold, DL92) keeps the mark at its first return in this window, so the next run reads it again (the final Astra review of
+            // DL92, Medium): never skipped until the night.
             try {
                 $out['orders'] += $snapshots->recompute($ch, $ref) ? 1 : 0;
             } catch (\Throwable $e) {
                 PendingCosts::failed($out, $ch, $ref, $e);
+                if (OrderSnapshots::isBusy($e)) {
+                    $newMark = min($newMark, $first[$k]);
+                }
             }
         }
         $this->db->exec('INSERT INTO profit_job (job, mark_at, ran_at, summary) VALUES (?, ?, ?, ?) AS x ON DUPLICATE KEY UPDATE mark_at = x.mark_at, '

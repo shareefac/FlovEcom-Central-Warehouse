@@ -390,6 +390,7 @@ final class Parcel2Go
             $tx = $line['transaction_id'] === null ? null : (int) $line['transaction_id'];
             $code = null;
             $transient = false;
+            $local = false;
             try {
                 $bytes = null;
                 if ($tx !== null) {
@@ -422,8 +423,19 @@ final class Parcel2Go
                 if ($e->errorCode === 'p2g_deadline') {
                     return;
                 }
-            } catch (\Throwable) {
+                // CW's own lock or guard held elsewhere (the delivery bills' lock, an order's guard or row: another bill being stored, a Royal
+                // Mail long hold, DL92): never Parcel2Go's answer, never a try of the price (the final Astra review of DL92, Medium)
+                $local = $e->errorCode === 'busy';
+            } catch (\Throwable $e) {
                 [$code, $transient] = ['error', true]; // a fault in CW with this one label (its own later try): the run goes on
+                $local = in_array(Db::driverCode($e), [1205, 1213, 3058, 3572], true);
+                $code = $local ? 'busy' : $code;
+            }
+            if ($local) {
+                // left due as it was, its tries as they were (it never becomes refused for CW being busy), tried again by a later pull
+                $this->db->exec("UPDATE p2g_line SET refuse_code = 'busy', next_try_at = ?, updated_at = ? WHERE account_id = ? AND order_line_id = ? AND price_state = 'due'",
+                    [Clock::db(Clock::fromDb($now)->modify('+' . self::RETRY_MIN[0] . ' minutes')), $now, $acct['id'], $id]);
+                continue;
             }
             $tries = (int) $line['price_tries'] + 1;
             $refused = !$transient || $tries > count(self::RETRY_MIN);

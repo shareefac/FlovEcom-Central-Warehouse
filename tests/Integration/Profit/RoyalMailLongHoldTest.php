@@ -64,6 +64,12 @@ final class RoyalMailLongHoldTest extends StockTestCase
         return Caller::system($job);
     }
 
+    /** The only caller that may make and use a long hold: the Royal Mail tool's own job (GuardHold::JOB, asserted below; the final Astra review, Low). */
+    private static function rmLong(): Caller
+    {
+        return Caller::system('rm_bill_long');
+    }
+
     /** @return array<string, mixed> an order's snapshot with one goods line and its Royal Mail parcels (tracking => label time) */
     private static function body(string $no, string $paid, array $parcels, int $version, int $ref): array
     {
@@ -166,7 +172,8 @@ final class RoyalMailLongHoldTest extends StockTestCase
     /**
      * The guarded write itself (DeliveryBills): 1.7 s of work while the guards are held is past the standard hold (no statement starts with less
      * than 1 s of its 2.5 s left): every try is let go, then busy within the budget. The same write with a long hold of 5 s is done, and says how
-     * long it held them. A long hold is still a bound: 4.3 s of work does not fit 5 s, busy within ITS budget (5 + 5 s).
+     * long it held them. A long hold is ONE deadline (the final Astra review, Medium): 4.3 s of work does not fit 5 s and is busy at once, never
+     * tried again in a new window; a plan found old (its verify) and made again keeps the first try's deadline: busy, never a second 5 s.
      */
     public function testAWriteLongerThanTheHoldIsBusyAndALongHoldFitsItAndStillBoundsIt(): void
     {
@@ -195,28 +202,47 @@ final class RoyalMailLongHoldTest extends StockTestCase
         self::assertNull($bills->lastHeldSec(), 'nothing committed');
 
         $tries = 0;
-        self::assertSame('done', $bills->guardedWrite($plan(1700), GuardHold::long(self::system(), 5)));
+        self::assertSame('done', $bills->guardedWrite($plan(1700), GuardHold::long(self::rmLong(), 5)));
         self::assertSame(1, $tries, 'done on its first try');
         self::assertGreaterThanOrEqual(1.7, $bills->lastHeldSec());
         self::assertLessThan(5.0, $bills->lastHeldSec());
 
-        // still a bound: past the long hold, busy within its own budget
+        // ONE deadline: past it, busy at once (no try in a new window)
         $tries = 0;
         $t = microtime(true);
         try {
-            $bills->guardedWrite($plan(4300), GuardHold::long(self::system(), 5));
+            $bills->guardedWrite($plan(4300), GuardHold::long(self::rmLong(), 5));
             self::fail('past the long hold: busy');
         } catch (CwException $e) {
             self::assertSame(['busy', 503], [$e->errorCode, $e->httpStatus]);
         }
         $took = microtime(true) - $t;
-        self::assertGreaterThanOrEqual(2, $tries);
-        self::assertGreaterThanOrEqual(10.0, $took, 'its budget is the hold + GUARD_BUDGET_SEC');
-        self::assertLessThan(10.0 + 5.5, $took);
-        // the standard hold and budget are unchanged (DL41)
+        self::assertSame(1, $tries, 'never tried again past its one deadline');
+        self::assertLessThan(6.0, $took, 'busy by the deadline (5 s) and the statement then running');
+
+        // a plan found old (its verify) is made again within the SAME deadline: 3.2 s + 3.2 s of checking never fit 5 s
+        $checks = 0;
+        $stale = static function (Db $db) use (&$checks): array {
+            return ['before' => [], 'after' => [], 'write' => static fn (Db $db): string => 'done', 'verify' => static function (Db $db) use (&$checks): bool {
+                $checks++;
+                usleep(3_200_000);
+                $db->value('SELECT 1'); // a statement after the work
+                return $checks > 1; // old the first time: made again
+            }];
+        };
+        $t = microtime(true);
+        try {
+            $bills->guardedWrite($stale, GuardHold::long(self::rmLong(), 5));
+            self::fail('a plan made again past the one deadline: busy');
+        } catch (CwException $e) {
+            self::assertSame(['busy', 503], [$e->errorCode, $e->httpStatus]);
+        }
+        self::assertSame(2, $checks, 'made again once, within what was left');
+        self::assertLessThan(8.0, microtime(true) - $t);
+        // the standard hold and budget are unchanged (DL41); a long hold's budget is its deadline
         self::assertSame([2.5, 5.0, null], [GuardHold::standard()->holdSec, GuardHold::standard()->budgetSec, GuardHold::standard()->actor]);
-        self::assertSame([5.0, 10.0, 'system:rm_test'], [GuardHold::long(self::system(), 5)->holdSec, GuardHold::long(self::system(), 5)->budgetSec,
-            GuardHold::long(self::system(), 5)->actor]);
+        self::assertSame([5.0, 5.0, 'system:rm_bill_long'], [GuardHold::long(self::rmLong(), 5)->holdSec, GuardHold::long(self::rmLong(), 5)->budgetSec,
+            GuardHold::long(self::rmLong(), 5)->actor]);
     }
 
     /**
@@ -239,14 +265,14 @@ final class RoyalMailLongHoldTest extends StockTestCase
         self::assertSame(0, DeliveryBills::orderCost(self::$db, $this->vpg, '1191'));
 
         $rm = new RoyalMailBills(self::slowed(self::STORE_WRITE, 1700));
-        $r = $rm->upload(self::system('delivery_cli'), $this->acct['account'], $page, GuardHold::long(self::system('delivery_cli'), 5));
+        $r = $rm->upload(self::rmLong(), $this->acct['account'], $page, GuardHold::long(self::rmLong(), 5));
         self::assertSame('stored', $r['result']);
         self::assertGreaterThanOrEqual(1.7, $rm->lastHeldSec());
         self::assertLessThan(5.0, $rm->lastHeldSec());
         self::assertSame([self::DAY . '|delivery_cost' => 3 * 254], self::days($this->vpg));
         self::assertSame(254, DeliveryBills::orderCost(self::$db, $this->vpg, '1192'));
         self::assertSame(5, self::audit('delivery_bill.upload')['guard_hold_sec'] ?? null, 'the audit says the hold it allowed');
-        self::assertSame('system:delivery_cli', (string) self::$db->value('SELECT uploaded_actor FROM carrier_invoice WHERE id = ?', [$r['invoice_id']]));
+        self::assertSame('system:rm_bill_long', (string) self::$db->value('SELECT uploaded_actor FROM carrier_invoice WHERE id = ?', [$r['invoice_id']]));
         $this->assertRebuilds();
 
         // undo: every order of the bill guarded again, the same size
@@ -259,7 +285,7 @@ final class RoyalMailLongHoldTest extends StockTestCase
         self::assertSame('live', (string) self::$db->value('SELECT status FROM carrier_invoice WHERE id = ?', [$r['invoice_id']]));
         self::assertSame([self::DAY . '|delivery_cost' => 3 * 254], self::days($this->vpg));
         $rm = new RoyalMailBills(self::slowed(self::UNDO_WRITE, 1700));
-        $rm->undo(self::system('delivery_cli'), $r['invoice_id'], null, GuardHold::long(self::system('delivery_cli'), 5));
+        $rm->undo(self::rmLong(), $r['invoice_id'], null, GuardHold::long(self::rmLong(), 5));
         self::assertGreaterThanOrEqual(1.7, $rm->lastHeldSec());
         self::assertSame('undone', (string) self::$db->value('SELECT status FROM carrier_invoice WHERE id = ?', [$r['invoice_id']]));
         self::assertSame(5, self::audit('delivery_bill.undo')['guard_hold_sec'] ?? null);
@@ -279,8 +305,9 @@ final class RoyalMailLongHoldTest extends StockTestCase
         $person = Caller::staff(self::$db->insert('INSERT INTO staff_user (username, email, display_name, password_hash) VALUES (?, ?, ?, \'x\')',
             ['rmlh', 'rmlh@example.com', 'Staff rmlh']));
         self::$db->exec("INSERT INTO staff_role (staff_user_id, role) VALUES (?, 'delivery_bills')", [$person->staffUserId]);
-        foreach (['a person' => $person, 'a shop' => Caller::channel($this->vpg, 'vapeandgo'), 'a shop\'s job' => Caller::channelJob($this->vpg, 'vapeandgo', 'rm_test')]
-            as $who => $caller) {
+        foreach (['a person' => $person, 'a shop' => Caller::channel($this->vpg, 'vapeandgo'), 'a shop\'s job' => Caller::channelJob($this->vpg, 'vapeandgo', 'rm_test'),
+            'the DPD tool' => self::system('delivery_cli'), 'another server job' => self::system('delivery_match'), 'a shop\'s job of that name'
+            => Caller::channelJob($this->vpg, 'vapeandgo', 'rm_bill_long')] as $who => $caller) {
             try {
                 GuardHold::long($caller, 30);
                 self::fail($who);
@@ -290,18 +317,18 @@ final class RoyalMailLongHoldTest extends StockTestCase
         }
         foreach ([0, 4, 61, 600, -5] as $sec) {
             try {
-                GuardHold::long(self::system(), $sec);
+                GuardHold::long(self::rmLong(), $sec);
                 self::fail((string) $sec);
             } catch (\InvalidArgumentException) {
                 self::addToAssertionCount(1);
             }
         }
-        self::assertSame([5.0, 60.0], [GuardHold::long(self::system(), 5)->holdSec, GuardHold::long(self::system(), 60)->holdSec]);
+        self::assertSame([5.0, 60.0], [GuardHold::long(self::rmLong(), 5)->holdSec, GuardHold::long(self::rmLong(), 60)->holdSec]);
 
         $page = $this->bill();
-        $hold = GuardHold::long(self::system('delivery_cli'), 30);
+        $hold = GuardHold::long(self::rmLong(), 30);
         $rm = new RoyalMailBills(self::$db);
-        foreach (['a person' => $person, 'another tool' => self::system('other_tool')] as $who => $caller) {
+        foreach (['a person' => $person, 'another tool' => self::system('other_tool'), 'the DPD tool' => self::system('delivery_cli')] as $who => $caller) {
             try {
                 $rm->upload($caller, $this->acct['account'], $page, $hold);
                 self::fail($who);
@@ -310,7 +337,7 @@ final class RoyalMailLongHoldTest extends StockTestCase
             }
         }
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM carrier_invoice'), 'nothing written');
-        $id = $rm->upload(self::system('delivery_cli'), $this->acct['account'], $page, $hold)['invoice_id'];
+        $id = $rm->upload(self::rmLong(), $this->acct['account'], $page, $hold)['invoice_id'];
         foreach (['a person' => static fn () => $rm->undo($person, $id, null, $hold),
             'a person replacing' => static fn () => $rm->replace($person, $id, RmBill::page([RmBill::line(self::DAY, 'TPL', 3, 3 * 250, '943')],
                 ['invoice' => '9077462268']), $hold)] as $who => $fn) {
@@ -347,6 +374,7 @@ final class RoyalMailLongHoldTest extends StockTestCase
         }
         sort($makers);
         self::assertSame(['bin/rm_bill.php'], $makers, 'only the server tool makes a long hold');
+        self::assertSame('rm_bill_long', GuardHold::JOB);
     }
 
     // ---- (3) the tool's option ----------------------------------------------------------------------------------------------------------
@@ -384,8 +412,9 @@ final class RoyalMailLongHoldTest extends StockTestCase
             file_put_contents("{$dir}/fixed.html", RmBill::page([RmBill::line(self::DAY, 'TPL', 3, 3 * 250, '943')], ['invoice' => '9077462268']));
             $re = self::script('rm_bill', "--file={$dir}/fixed.html", '--account=0706703000', "--replace={$id}", '--hold-sec=30');
             self::assertSame(0, $re['code'], $re['out']);
-            self::assertStringContainsString('storing with a longer hold of the order guards: at most 30 s', $re['out']);
-            self::assertMatchesRegularExpression('/the order guards were held \d+\.\d s \(at most 30 s allowed\)/', $re['out']);
+            self::assertStringContainsString('storing with a longer hold of the order guards: no new statement after 30 s', $re['out']);
+            self::assertMatchesRegularExpression('/the order guards were held \d+\.\d s \(deadline 30 s\)/', $re['out']);
+            self::assertSame('system:rm_bill_long', (string) self::$db->value("SELECT uploaded_actor FROM carrier_invoice WHERE status = 'live'"));
             self::assertSame(30, self::audit('delivery_bill.replace')['guard_hold_sec'] ?? null);
             self::assertSame([self::DAY . '|delivery_cost' => 3 * 250], self::days($this->vpg));
 
@@ -432,11 +461,11 @@ final class RoyalMailLongHoldTest extends StockTestCase
 
             $un = self::script('rm_bill', "--undo={$id}", '--hold-sec=30');
             self::assertSame(0, $un['code'], $un['out']);
-            self::assertStringContainsString('undoing with a longer hold of the order guards: at most 30 s', $un['out']);
+            self::assertStringContainsString('undoing with a longer hold of the order guards: no new statement after 30 s', $un['out']);
             self::assertStringContainsString("bill 9077462268 (bill id {$id}) undone", $un['out']);
-            self::assertMatchesRegularExpression('/the order guards were held \d+\.\d s \(at most 30 s allowed\)/', $un['out']);
+            self::assertMatchesRegularExpression('/the order guards were held \d+\.\d s \(deadline 30 s\)/', $un['out']);
             self::assertSame('undone', (string) self::$db->value('SELECT status FROM carrier_invoice WHERE id = ?', [$id]));
-            self::assertSame('system:delivery_cli', (string) self::$db->value('SELECT ended_actor FROM carrier_invoice WHERE id = ?', [$id]));
+            self::assertSame('system:rm_bill_long', (string) self::$db->value('SELECT ended_actor FROM carrier_invoice WHERE id = ?', [$id]));
             self::assertSame(30, self::audit('delivery_bill.undo')['guard_hold_sec'] ?? null);
             self::assertSame(0, DeliveryBills::orderCost(self::$db, $this->vpg, '1191'));
             self::assertSame('live', (string) self::$db->value('SELECT status FROM carrier_invoice WHERE id = ?', [$dpd]), 'the DPD bill as it was');
@@ -447,6 +476,74 @@ final class RoyalMailLongHoldTest extends StockTestCase
         } finally {
             exec('rm -rf ' . escapeshellarg($dir));
         }
+    }
+
+    /**
+     * The final Astra review of DL92 (Medium): a write asked for by hand (--upload, --replace, --undo) that finds another run of the tool holding
+     * its lock exits 4 (busy) with nothing read or written, never "skipped" with 0; a check keeps its old answer (skipped, 0).
+     */
+    public function testAWriteAskedForWhileTheToolRunsElsewhereExitsBusy(): void
+    {
+        $dir = sys_get_temp_dir() . '/cw_rm_longhold_' . bin2hex(random_bytes(4));
+        mkdir($dir, 0700);
+        try {
+            file_put_contents("{$dir}/bill.html", $this->bill());
+            $id = (new RoyalMailBills(self::$db))->upload(self::system(), $this->acct['account'], (string) file_get_contents("{$dir}/bill.html"))['invoice_id'];
+            file_put_contents("{$dir}/next.html", $this->bill('9077462269', 1201, '2026-11-13'));
+            $other = TestDb::connect();
+            self::assertSame(1, (int) $other->value('SELECT GET_LOCK(?, 0)', ['cw_job:rm_bill:' . TestDb::name()]));
+            try {
+                foreach ([["--file={$dir}/next.html", '--account=0706703000', '--upload'], ["--file={$dir}/next.html", '--account=0706703000', '--upload', '--hold-sec=30'],
+                    ["--file={$dir}/bill.html", '--account=0706703000', "--replace={$id}"], ["--undo={$id}"], ["--undo={$id}", '--hold-sec=30']] as $args) {
+                    $r = self::script('rm_bill', ...$args);
+                    self::assertSame(4, $r['code'], implode(' ', $args) . ': ' . $r['out']);
+                    self::assertStringContainsString('not run: another run of this tool holds its lock', $r['out']);
+                }
+                $check = self::script('rm_bill', "--file={$dir}/next.html", '--account=0706703000');
+                self::assertSame(0, $check['code'], $check['out']);
+                self::assertStringContainsString('skipped', $check['out']);
+            } finally {
+                $other->value('SELECT RELEASE_ALL_LOCKS()');
+            }
+            self::assertSame([[$id, 'live']], array_map(static fn (array $r): array => [(int) $r['id'], (string) $r['status']],
+                self::$db->all('SELECT id, status FROM carrier_invoice ORDER BY id')), 'nothing written');
+            $this->assertRebuilds();
+        } finally {
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
+    }
+
+    /**
+     * The final Astra review of DL92 (Low): an undo checks its bill under the bills' lock BEFORE it writes anything: a bill no longer live, or not
+     * a Royal Mail bill (a DPD one), is refused and the pins another bill's write left due are left for that bill's own catch-up.
+     */
+    public function testAnUndoOfABillNotLiveOrNotRoyalMailsChangesNothing(): void
+    {
+        $id = (new RoyalMailBills(self::$db))->upload(self::system(), $this->acct['account'], $this->bill())['invoice_id'];
+        $dpd = (new DeliveryBills(self::$db))->upload(self::system(), 'dpd', \CW\Tests\Support\DpdCsv::file([\CW\Tests\Support\DpdCsv::line('12/11/2026',
+            '6599777001/0', 420)], ['invoice' => '62999777']), $this->vpg)['invoice_id'];
+        $gone = (new RoyalMailBills(self::$db))->upload(self::system(), $this->acct['account'], $this->bill('9077462269', 1201, '2026-11-13'))['invoice_id'];
+        (new RoyalMailBills(self::$db))->undo(self::system(), $gone);
+        // the first bill's pins left due, as a crash right after its write leaves them
+        self::$db->exec('UPDATE carrier_label SET cw_channel_id = NULL, cw_order_ref = NULL, cw_parcel_ref = NULL');
+        self::$db->exec('INSERT INTO carrier_pin_due (invoice_id, live_at) VALUES (?, UTC_TIMESTAMP(6))', [$id]);
+        $pins = static fn (): array => [(int) self::$db->value('SELECT COUNT(*) FROM carrier_pin_due'),
+            (int) self::$db->value('SELECT COUNT(*) FROM carrier_label WHERE cw_order_ref IS NOT NULL')];
+        self::assertSame([1, 0], $pins());
+        foreach (['not live' => [$gone, 'not_live'], 'a DPD bill' => [$dpd, 'other_carrier'], 'none' => [999999, 'not_found']] as $who => [$bill, $code]) {
+            try {
+                (new RoyalMailBills(self::$db))->undo(self::system(), $bill);
+                self::fail($who);
+            } catch (CwException $e) {
+                self::assertSame($code, $e->errorCode, $who);
+            }
+            self::assertSame([1, 0], $pins(), "{$who}: nothing written, not even the other bill's pins");
+        }
+        self::assertSame('live', (string) self::$db->value('SELECT status FROM carrier_invoice WHERE id = ?', [$dpd]));
+        // the pins are that bill's own catch-up's (the nightly)
+        (new RoyalMailBills(self::$db))->replan(self::system(), $this->acct['account']);
+        self::assertSame([0, 3], $pins());
+        $this->assertRebuilds();
     }
 
     // ---- (4) a snapshot that comes during the long hold ---------------------------------------------------------------------------------
@@ -479,7 +576,7 @@ final class RoyalMailLongHoldTest extends StockTestCase
             $seen = json_decode(trim($out), true);
         }];
         $rm = new RoyalMailBills($conn);
-        $r = $rm->upload(self::system('delivery_cli'), $this->acct['account'], $page, GuardHold::long(self::system('delivery_cli'), 15));
+        $r = $rm->upload(self::rmLong(), $this->acct['account'], $page, GuardHold::long(self::rmLong(), 15));
         HookedStatement::$before = [];
         self::assertSame('stored', $r['result']);
         self::assertIsArray($seen, $err);
