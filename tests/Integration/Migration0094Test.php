@@ -65,7 +65,9 @@ final class Migration0094Test extends IntegrationTestCase
         $db->exec("INSERT INTO sale_order (channel_id, order_ref, vat_bp, snapshot_version, paid_at, day, units, sale_ex, first_at, updated_at) VALUES "
             . "({$ch}, '9300001', 2000, 1, '2026-11-28 10:00:00', '2026-11-28', 1, 833, NOW(6), NOW(6))");
         $before = self::state($db);
-        self::assertSame(['0094_money_channels.sql', '0095_order_allocation_by_reference.sql'], MigrationFixture::migrateRest($db, $this->dir));
+        // (through 0095: CW-1177's 0096 follows; its own test is Migration0096Test)
+        self::assertSame(['0094_money_channels.sql', '0095_order_allocation_by_reference.sql'], MigrationFixture::migrateRest($db, $this->dir,
+            '0095_order_allocation_by_reference.sql'));
         $after = self::state($db);
         self::assertSame(['sale_order.pay_fee:bigint:NO:0', 'sale_order.pay_fee_est:bigint:NO:0', 'sale_order.pay_fee_rate_e4:int:YES:NULL',
             'sale_order.pay_fee_unknown:tinyint(1):NO:0'],
