@@ -18,6 +18,7 @@ use CW\Receiving\Incidents;
 use CW\Receiving\ReceiptMath;
 use CW\Receiving\ReceiptPlan;
 use CW\Receiving\SellingModes;
+use CW\Suppliers\SupplierItems;
 use CW\Ui\Context;
 use CW\Ui\DocGrid;
 use CW\Ui\FormOnce;
@@ -64,7 +65,7 @@ final class ReceivingController
     /**
      * The one page's fields outside its line rows (docs/decisions.md GV7): csrf, version, page, line_count, lines_editable, from, page_count,
      * stamp, bench_was, inv_was, header_present, the 9 header fields, paperwork_ok, bench_note, arrived_now, q, packs, price, action, fine, next,
-     * add_si / add_sku, file_role, with room to spare (a file field, the papers' or a line's photo, is not one of max_input_vars).
+     * add_si / add_sku, file_role, form_key, new_lines, prices_ok (CW-1237), with room to spare (a file field, the papers' or a line's photo, is not one of max_input_vars).
      */
     public const ONE_FIXED_FIELDS = 40;
     /**
@@ -162,8 +163,8 @@ final class ReceivingController
     private const KEYER_HEADER_FIELDS = ['header_present', 'invoice_number', 'invoice_date', 'delivery_note', 'received_at', 'paper_sheet', 'backdate_reason', 'note',
         'supplier_id', 'po_id'];
 
-    /** A line's fields of its keyer: packs, items a pack, price, order line, selling mode, note. */
-    public const ONE_DESK_FIELDS = 6;
+    /** A line's fields of its keyer: packs, items a pack, price, the items a pack its price is for (CW-1237, GP1), order line, selling mode, note. */
+    public const ONE_DESK_FIELDS = 7;
     /** A line's check fields: present, was, checked, fine, duty, code, short, over, over right, damaged, wrong, no stamp, what to do, proof. */
     public const ONE_BENCH_FIELDS = 14;
 
@@ -931,11 +932,16 @@ final class ReceivingController
     private function bookIn(Context $ctx, int $id, int $version, int $from): HtmlResponse
     {
         try {
-            $ctx->goodsReceipts()->post($ctx->caller(), $id, $version);
+            // CW-1237 (GP2): the page's "the prices are right" (its stamp of the price gaps shown; '' when not ticked): the posting checks it.
+            $ctx->goodsReceipts()->post($ctx->caller(), $id, $version, (string) ($ctx->req->field('prices_ok') ?? ''));
         } catch (CwException $e) {
             $now = $ctx->documents()->find($id);
             if ($now !== null && $now->status !== 'draft') {
                 return HtmlResponse::redirect(Html::url('/ui/receiving/' . $id, ['notice' => $now->status === 'posted' ? 'posted' : null]));
+            }
+            if ($e->errorCode === 'prices_unconfirmed') {
+                return $this->page($ctx, $id, $e->httpStatus, self::pricesRefusal($ctx, $e, Words::RECEIPT_ERROR['saved_not_booked_lead']), null, ['from' => $from,
+                    'pricesAsk' => true]);
             }
             $problems = is_array($e->detail['problems'] ?? null) ? count($e->detail['problems']) : 0;
             $message = match (true) {
@@ -1257,12 +1263,23 @@ final class ReceivingController
         return HtmlResponse::redirect(Html::url('/ui/receiving/' . $id, ['notice' => 'attached']));
     }
 
+    /**
+     * POST {id}/post: "Book in" from outside the one page (a draft's one page books in through its own form, GV3). CW-1237 (GP2): it sends the
+     * page's "the prices are right" too (`prices_ok`, none: not ticked), and the posting checks it as the one page's (GoodsReceipts::post).
+     */
     public function post(Context $ctx): HtmlResponse
     {
-        return $this->act($ctx, function (GoodsReceipts $svc, int $id, int $version) use ($ctx): string {
-            $svc->post($ctx->caller(), $id, $version);
-            return 'posted';
-        });
+        try {
+            return $this->act($ctx, function (GoodsReceipts $svc, int $id, int $version) use ($ctx): string {
+                $svc->post($ctx->caller(), $id, $version, (string) ($ctx->req->field('prices_ok') ?? ''));
+                return 'posted';
+            }, true);
+        } catch (CwException $e) {
+            if ($e->errorCode !== 'prices_unconfirmed') {
+                throw $e;
+            }
+            return $this->page($ctx, $ctx->id(), $e->httpStatus, self::pricesRefusal($ctx, $e, Words::RECEIPT_ERROR['not_booked_lead']), null, ['pricesAsk' => true]);
+        }
     }
 
     public function cancel(Context $ctx): HtmlResponse
@@ -1669,8 +1686,11 @@ final class ReceivingController
                 'codes' => implode(' ', array_filter([(string) $l['sku_code'], (string) ($l['supplier_code'] ?? ''), ...($codes[(int) $l['sku_id']] ?? [])])),
                 // The panel opens on the line a refusal names, a line with something to settle, and a line typed in before a refusal.
                 'open' => $open === $no || $l['problems'] !== [] || self::typedProblem($typed, $no),
-            ];
+            ] + self::priceBox($l, $typed, (int) $no);
         }
+        // CW-1237 (docs/decisions.md GP2): the lines whose price an item is more than 10% away from their order line's, said on their line and
+        // asked once over the bar ("the prices are right", its value the stamp of the gaps shown; the posting checks it, GoodsReceipts::post).
+        $gaps = $svc->priceGaps($doc->id);
         $checked = count(array_filter($all, static fn (array $l): bool => $l['checked_at'] !== null));
         $problemLines = count(array_filter($all, static fn (array $l): bool => $l['checked_at'] !== null && self::lineCheck($l, (bool) $l['stamp_req']) === 'problem'));
         $linked = false;
@@ -1788,6 +1808,10 @@ final class ReceivingController
             'maxPacks' => PoMath::MAX_PACKS,
             'gridKeys' => $keyer ? ['tab', 'updown', 'new', 'del', 'undo', 'save'] : ['tab', 'scan', 'save'],
             'pageNotice' => $notice, // also the form's (data-gi-notice): a save without reload says it (GW7)
+            'priceGaps' => self::priceGapWords($gaps, $prices, false),
+            'priceGapLines' => self::priceGapWords($gaps, $prices, true),
+            'pricesStamp' => GoodsReceipts::priceGapsStamp($gaps),
+            'pricesAsk' => (bool) ($extra['pricesAsk'] ?? false),
         ], $status, ['title' => $data['title'], 'active' => 'receiving', 'notice' => $notice]);
     }
 
@@ -1991,7 +2015,7 @@ final class ReceivingController
         return match (true) {
             // The page's own refusals are made in words already.
             in_array($code, ['scan_pending', 'not_found', 'import_refused', 'choose_supplier', 'reason_required', 'fine_needs_stamp', 'fine_no_stamp', 'not_booked',
-                'too_many_files', 'files_too_big', 'grid_packs'], true)
+                'too_many_files', 'files_too_big', 'grid_packs', 'prices_unconfirmed'], true)
                 => $e->getMessage(),
             $code === 'version_conflict' && (($e->detail['said'] ?? false) === true
                 || in_array($e->getMessage(), [Words::RECEIPT_ERROR['version_conflict'], Words::RECEIPT_ERROR['version_conflict_choice']], true)
@@ -2224,7 +2248,7 @@ final class ReceivingController
      *
      * @param \Closure(GoodsReceipts, int, int): string $fn
      */
-    private function act(Context $ctx, \Closure $fn): HtmlResponse
+    private function act(Context $ctx, \Closure $fn, bool $pricesOut = false): HtmlResponse
     {
         $id = $ctx->id();
         $version = UiRequest::id($ctx->req->field('version'));
@@ -2234,6 +2258,9 @@ final class ReceivingController
         try {
             $notice = $fn($ctx->goodsReceipts(), $id, $version);
         } catch (CwException $e) {
+            if ($pricesOut && $e->errorCode === 'prices_unconfirmed') {
+                throw $e; // post(): said in its reader's words
+            }
             if ($e->errorCode === 'version_conflict') {
                 return $this->page($ctx, $id, 409, new CwException('version_conflict', Words::RECEIPT_ERROR['version_conflict_choice'], 409));
             }
@@ -2271,6 +2298,8 @@ final class ReceivingController
                 continue;
             }
             $l['packs'] = $p;
+            $stored = (string) $l['pack_price'];
+            $storedUpp = (int) $l['units_per_pack'];
             $price = $req->field("line_{$n}_price");
             if ($price !== null) {
                 $l['pack_price'] = trim($price) === '' ? null : $price;
@@ -2283,6 +2312,7 @@ final class ReceivingController
                         throw new CwException('bad_line', "line {$n}, units per pack: a whole number of at least 1", 422, ['line' => $n]);
                     }
                     $l['units_per_pack'] = $u;
+                    $l['pack_price'] = self::pricePerPackKept($price, $stored, $storedUpp, $u, $req->field("line_{$n}_price_upp"));
                 }
             }
             $po = $req->field("line_{$n}_po");
@@ -2300,6 +2330,100 @@ final class ReceivingController
             $out[] = $l;
         }
         return $out;
+    }
+
+    /**
+     * CW-1237 (docs/decisions.md GP1): a line's price box in the prices fold as drawn: the price shown (typed, else the line's), the items a pack
+     * it is for (`line_N_price_upp`, typed, else the line's: the script moves both as the items a pack change, and the person's own price
+     * sets it) and "= £2.75 each" beside it (only for packs of more than one item; '' when the figures are not figures).
+     *
+     * @param array<string, mixed> $l
+     * @param array<string, mixed> $typed
+     * @return array{price_shown: string, price_for: string, each: string}
+     */
+    private static function priceBox(array $l, array $typed, int $no): array
+    {
+        $shown = (string) ($typed["line_{$no}_price"] ?? $l['price']);
+        $for = (string) ($typed["line_{$no}_price_upp"] ?? $l['units_per_pack']);
+        $upp = PoLinesFile::wholeNumber((string) ($typed["line_{$no}_upp"] ?? $l['units_per_pack'])) ?? (int) $l['units_per_pack'];
+        $each = '';
+        try {
+            $e4 = PoMath::e4(SupplierItems::packPrice($shown));
+            $forUpp = PoLinesFile::wholeNumber($for) ?? (int) $l['units_per_pack'];
+            if ($forUpp >= 1 && $forUpp <= PoMath::MAX_UNITS_PER_PACK && $upp > 1 && $e4 <= PoMath::MAX_PACK_PRICE_E4) {
+                // The price a pack as the save will take it (pricePerPackKept), over the pack as it is now.
+                $kept = self::pricePerPackKept(array_key_exists("line_{$no}_price", $typed) ? $shown : null, (string) $l['pack_price'], (int) $l['units_per_pack'], $upp,
+                    array_key_exists("line_{$no}_price", $typed) ? $for : null);
+                $each = Words::say('GI', 'each', self::eachPrice(PoMath::e4(SupplierItems::packPrice((string) $kept)), $upp));
+            }
+        } catch (CwException | \InvalidArgumentException | \RangeException) {
+            $each = '';
+        }
+        return ['price_shown' => $shown, 'price_for' => $for, 'each' => $each];
+    }
+
+    /**
+     * CW-1237 (docs/decisions.md GP1): a line's price a pack when its items a pack changed from $storedUpp to $upp, so that its price an item
+     * stays what it was (£2.75 each, now packs of 5: £13.75 a pack). $sent: the price the form sent (null: the price box was not drawn, so the
+     * line's own $stored price is the one to keep); $sentFor: the items a pack the sent price is for (`line_N_price_upp`: the script keeps it as
+     * it moves the price or the person types one; none: the line's $storedUpp, as drawn). A price typed by the person (not the stored one) is
+     * theirs, for the pack as it is now; a price for another pack (the stored one, unmoved) is moved to this pack, half-up to 1/10,000 of a
+     * pound (PoMath's 4 decimals). Anything that is not a price is left as sent (the save refuses it in its words).
+     */
+    public static function pricePerPackKept(?string $sent, string $stored, int $storedUpp, int $upp, ?string $sentFor): ?string
+    {
+        if ($sent !== null && trim($sent) === '') {
+            return null; // an empty box: the save's own price, as before
+        }
+        try {
+            $base = SupplierItems::packPrice($sent ?? $stored);
+        } catch (CwException) {
+            return $sent ?? $stored; // not a price: the save refuses it in its words
+        }
+        $for = $sent === null || $sentFor === null ? $storedUpp : (PoLinesFile::wholeNumber($sentFor) ?? $storedUpp);
+        if ($for < 1 || $for > PoMath::MAX_UNITS_PER_PACK || $for === $upp || PoMath::e4($base) > PoMath::MAX_PACK_PRICE_E4) {
+            return $sent ?? $stored;
+        }
+        if ($sent !== null && PoMath::e4($base) !== PoMath::e4($stored)) {
+            return $sent; // typed by the person: theirs, for the pack as it is now
+        }
+        return PoMath::fromE4(intdiv(2 * PoMath::e4($base) * $upp + $for, 2 * $for));
+    }
+
+    /** "2.75" of a price an item: a pack's price over its items, half-up to 4 decimals, shown as PoMath::price (2 to 4 decimals). */
+    public static function eachPrice(int $packE4, int $upp): string
+    {
+        return PoMath::price(PoMath::fromE4(intdiv(2 * $packE4 + max(1, $upp), 2 * max(1, $upp))));
+    }
+
+    /**
+     * CW-1237 (docs/decisions.md GP2): what the page says of each price gap (GoodsReceipts::priceGaps), in its reader's words: to someone who
+     * reads money "£0.55 each here, the order says £2.75 each." (with "Line 3 (CW-…): " before it when $withLine); to goods in, who never sees
+     * a price (GV6), that it is more than 10% away from the order's, without a figure.
+     *
+     * @param array<int, array<string, mixed>> $gaps
+     * @return array<int, string> line_no => the words
+     */
+    public static function priceGapWords(array $gaps, bool $prices, bool $withLine): array
+    {
+        $out = [];
+        foreach ($gaps as $no => $g) {
+            $words = $prices ? Words::say('GI', 'price_gap', self::eachPrice((int) $g['here_e4'], (int) $g['here_upp']), self::eachPrice((int) $g['order_e4'], (int) $g['order_upp']))
+                : Words::say('GI', 'price_gap_hidden', GoodsReceipts::PRICE_GAP_PCT);
+            $out[(int) $no] = $withLine ? Words::say('GI', 'price_gap_line', (int) $no, (string) $g['sku_code'], $words) : $words;
+        }
+        return $out;
+    }
+
+    /** A refused booking-in because of the prices (prices_unconfirmed) in its reader's words: the gaps, then what to tick. */
+    private static function pricesRefusal(Context $ctx, CwException $e, string $lead): CwException
+    {
+        $gaps = [];
+        foreach (is_array($e->detail['price_gaps'] ?? null) ? $e->detail['price_gaps'] : [] as $g) {
+            $gaps[(int) $g['line_no']] = $g;
+        }
+        return new CwException('prices_unconfirmed', trim($lead . ' ' . implode(' ', self::priceGapWords($gaps, $ctx->me()->can('invoices.view'), true)) . ' '
+            . Words::say('RECEIPT_ERROR', 'prices_unconfirmed', Words::GI['prices_ok'])), $e->httpStatus, $e->detail);
     }
 
     /** @return array{path: string, name: string} the form's `file`, or a CwException (no file, too large, failed) */

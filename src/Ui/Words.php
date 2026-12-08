@@ -9980,6 +9980,15 @@ final class Words
         'prices' => 'Prices and selling (buying desk)',
         'prices_value' => 'Value of this delivery: %s.',
         'col_price' => 'Price a pack (£)',
+        // CW-1237 (docs/decisions.md GP1, GP2): the price an item beside the pack's price (it follows the items a pack as typed); a line's price
+        // far from its order line's, said on its line (the figures only to the buying desk, GV6), and asked once before booking in.
+        'each' => '= £%s each',
+        'price_gap' => '£%s each here, the order says £%s each.',
+        'price_gap_hidden' => 'Its price is more than %s%% away from the order\'s price: ask the buying desk.',
+        'price_gap_line' => 'Line %s (%s): %s',
+        'prices_ask_title' => 'Prices that differ from the order',
+        'prices_ask' => 'These lines are more than %s%% away from the order\'s price an item. Check them against the supplier\'s paper: the paper can differ.',
+        'prices_ok' => 'The prices are right: book it in with them',
         'col_value' => 'Value',
         'col_order_line' => 'Order line',
         'col_selling' => 'Selling mode when booked in',
@@ -10140,6 +10149,9 @@ final class Words
         'saved_not_booked_one' => 'Saved. Not booked in yet: 1 thing to settle first:',
         'saved_not_booked' => 'Saved. Not booked in yet: %s things to settle first:',
         'saved_not_booked_lead' => 'Saved. Not booked in yet:',
+        'not_booked_lead' => 'Not booked in yet:',
+        // CW-1237 (docs/decisions.md GP2): booking in refused until "the prices are right" is ticked for the prices shown.
+        'prices_unconfirmed' => 'Check the price against the supplier\'s paper, then tick "%s" and book it in again.',
         'saved_not_booked_changed' => 'Saved. Not booked in: someone changed this delivery a moment ago. Check it and book it in again.',
         'fine_needs_stamp' => 'Line %s: choose which duty stamp is on the pack, then press All fine. Nothing was saved.',
         'fine_no_stamp' => 'Line %s has no duty stamp, so it is not all fine: press Problem and write how many items have none. Nothing was saved.',

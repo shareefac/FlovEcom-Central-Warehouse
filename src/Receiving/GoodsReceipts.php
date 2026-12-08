@@ -81,6 +81,8 @@ final class GoodsReceipts
     public const INVOICE_MAX = 64;
     public const SEARCH_LIMIT = 20;
     public const OPEN_PO_STATES = ['approved', 'sent', 'part_received'];
+    /** CW-1237 (the owner, 8 Dec 2026: "more than 10% away from the order's price"): a line's price an item this far from its order line's asks first. */
+    public const PRICE_GAP_PCT = 10;
 
     private readonly Settings $settings;
     /** @var \Closure(): \DateTimeImmutable */
@@ -728,18 +730,80 @@ final class GoodsReceipts
         });
     }
 
-    /** Posts a draft receipt (Documents::post; GoodsReceiptHandler books it). */
-    public function post(Caller $caller, int $id, int $version): Document
+    /**
+     * Posts a draft receipt (Documents::post; GoodsReceiptHandler books it).
+     *
+     * CW-1237 (docs/decisions.md GP2): $pricesSeen is the Goods in screen's answer to "a price differs from the order" (priceGaps): null for
+     * every other caller (an invoice's "book as received", the tests), which posts as before; a string (the screen: '' when not ticked) makes
+     * the posting check it under the receipt's lock: while a line's price an item is more than PRICE_GAP_PCT % away from its order line's,
+     * the receipt posts only when $pricesSeen is the stamp of exactly those gaps (priceGapsStamp: what the person was shown), else 422
+     * prices_unconfirmed (the gaps in the detail; nothing written). A confirmed posting writes audit grn.prices_confirmed (the lines, their
+     * prices an item and the order's) in the posting's transaction.
+     */
+    public function post(Caller $caller, int $id, int $version, ?string $pricesSeen = null): Document
     {
-        return $this->db->transaction(function () use ($caller, $id, $version): Document {
+        return $this->db->transaction(function (Db $db) use ($caller, $id, $version, $pricesSeen): Document {
             $this->poster($caller);
             $row = $this->lockGrn($id);
             if ($row['status'] !== 'draft') {
                 throw new CwException('not_draft', $this->label($row) . ' is ' . str_replace('_', ' ', (string) $row['status']) . ': only a draft is posted', 409,
                     ['status' => $row['status']]);
             }
+            if ($pricesSeen !== null) {
+                $gaps = $this->priceGaps($id);
+                if ($gaps !== [] && !hash_equals(self::priceGapsStamp($gaps), $pricesSeen)) {
+                    $first = reset($gaps);
+                    throw new CwException('prices_unconfirmed', 'line ' . $first['line_no'] . ': its price an item is more than ' . self::PRICE_GAP_PCT
+                        . '% away from its order line\'s: confirm the prices to book it in', 422, ['price_gaps' => array_values($gaps)]);
+                }
+                if ($gaps !== []) {
+                    Audit::write($db, $caller, 'grn.prices_confirmed', 'document', (string) $id, null, ['pct' => self::PRICE_GAP_PCT, 'lines' => array_map(
+                        static fn (array $g): array => ['line' => $g['line_no'], 'sku' => $g['sku_code'], 'each' => PoMath::fromE6($g['here_e6']),
+                            'order_each' => PoMath::fromE6($g['order_e6'])], array_values($gaps))]);
+                }
+            }
             return $this->docs->post($caller, $id, $version);
         });
+    }
+
+    /**
+     * CW-1237 (docs/decisions.md GP2): the lines of a receipt received against an order line of the same item whose price an item (pack price /
+     * units per pack, PoMath::unitCostE6) is more than PRICE_GAP_PCT % away from that order line's, either way (an order line at £0: any price
+     * above it). Read only; line_no => the line, its CW code, both prices an item (e6) and the pack prices (e4) with their units per pack.
+     *
+     * @return array<int, array{line_no: int, sku_code: string, here_e6: int, order_e6: int, here_e4: int, here_upp: int, order_e4: int, order_upp: int}>
+     */
+    public function priceGaps(int $id): array
+    {
+        $out = [];
+        foreach ($this->db->all("SELECT g.line_no, g.pack_price, g.units_per_pack, s.code AS sku_code, pl.pack_price AS order_price, pl.units_per_pack AS order_upp "
+            . 'FROM grn_line g JOIN document_line dl ON dl.document_id = g.document_id AND dl.line_no = g.line_no '
+            . 'JOIN goods_receipt gr ON gr.document_id = g.document_id '
+            . "JOIN po_line pl ON pl.document_id = gr.po_document_id AND pl.line_no = g.po_line_no AND pl.kind = 'item' "
+            . 'JOIN document_line pdl ON pdl.document_id = pl.document_id AND pdl.line_no = pl.line_no AND pdl.sku_id = dl.sku_id '
+            . 'LEFT JOIN sku s ON s.id = dl.sku_id WHERE g.document_id = ? ORDER BY g.line_no', [$id]) as $r) {
+            $hereE4 = PoMath::e4((string) $r['pack_price']);
+            $orderE4 = PoMath::e4((string) $r['order_price']);
+            $here = PoMath::unitCostE6($hereE4, max(1, (int) $r['units_per_pack']));
+            $order = PoMath::unitCostE6($orderE4, max(1, (int) $r['order_upp']));
+            if (abs($here - $order) * 100 > self::PRICE_GAP_PCT * $order) {
+                $out[(int) $r['line_no']] = ['line_no' => (int) $r['line_no'], 'sku_code' => (string) ($r['sku_code'] ?? ''), 'here_e6' => $here, 'order_e6' => $order,
+                    'here_e4' => $hereE4, 'here_upp' => max(1, (int) $r['units_per_pack']), 'order_e4' => $orderE4, 'order_upp' => max(1, (int) $r['order_upp'])];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The stamp of a receipt's price gaps as a screen shows them (each line, its price an item and the order's): the Goods in page's "the prices
+     * are right" sends it, and post() books in only while the gaps are still exactly these (another price changed meanwhile: asked again).
+     *
+     * @param array<int, array{line_no: int, here_e6: int, order_e6: int}> $gaps priceGaps()
+     */
+    public static function priceGapsStamp(array $gaps): string
+    {
+        return $gaps === [] ? '' : substr(sha1(json_encode(array_map(static fn (array $g): array => [$g['line_no'], $g['here_e6'], $g['order_e6']], array_values($gaps)),
+            JSON_THROW_ON_ERROR)), 0, 20);
     }
 
     /**

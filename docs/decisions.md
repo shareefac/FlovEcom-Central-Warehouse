@@ -24493,3 +24493,44 @@ corrected price.
 - M4: a receipt with ANY supplier invoice or credit note not cancelled naming it (a draft too) is refused; the receipts are read FOR UPDATE,
   so a new invoice line or receipt link naming one (their foreign key) waits for the run, and the links are read locking.
 - L1: each FIXED line names its fix id. L2: the timing line says the lock's wait, the transaction and the cost job's lock held.
+
+## Goods in: the box price follows the items a pack, and a price far from the order is asked once (CW-1237, branch `cw-grn-pack-price-8dec`, 8 Dec 2026; GP1-GP3; no migration)
+
+The owner, 8 Dec 2026 (CW chat ~19:40 UK): "Yes, build it", for "When the count changes from single items to boxes, the box price moves with it
+automatically (£2.75 each -> £13.75 a box of 5). If a line's price is more than 10% away from the order's price, the screen shows a clear warning
+before booking." What went wrong: GRN-000034 was made from PO-000015 (25 x each at £2.75, an item not set up with the supplier); the keyer
+changed its items a pack to 5 and its packs to 5, the price box kept £2.75, now the price of a pack of 5: £13.75 booked instead of £68.75 (115
+lines of 26 deliveries, 23 Nov - 7 Dec; the correction of those lines is builder G1's tool, not this). Screen only: no change to costs, invoices,
+the posting's money or any other caller.
+
+**GP1. The price a pack follows the items a pack** (a line without a supplier item: its "Items a pack" box, LP11's). When it changes, the line's
+price a pack changes so that its price an item stays (`ReceivingController::pricePerPackKept`, used by `editedLines`; half-up to 4 decimals):
+- without the script, and for goods in (no price box, GV6): the price drawn (or the line's own) is for the pack it was drawn with, so the
+  server moves it; a price the person typed in the same form (another figure than the line's) is theirs, for the pack as it is now;
+- with the script: app.js (`giPriceFollows`, the Goods in block) moves the price box as the box is typed, always from the price it moved from
+  (`data-gi-base`, for `data-gi-base-upp` items: 5 -> 1 -> 6 never drifts by a rounding), and says which pack its figure is for in the hidden
+  `line_N_price_upp` (one more desk field a line: `ONE_DESK_FIELDS` 7), so the server takes it as sent and never moves it twice; a price typed
+  afterwards becomes the new base (it stands, and a later change of the items a pack moves THAT price);
+- the prices fold says "= £2.75 each" under the price box for a pack of more than one item, as typed.
+A line set up with the supplier has no items-a-pack box: unchanged. The order's paper (LP) keeps its own grid: it saves box by box when live
+and its price box is in the same row; not this fix.
+
+**GP2. A price far from the order is said, and asked once before booking in.** `GoodsReceipts::priceGaps`: the lines received against an order
+line of the same item whose price an item (`PoMath::unitCostE6`) is more than `GoodsReceipts::PRICE_GAP_PCT` (10) % away from that order line's,
+either way (exactly 10% is not more; an order line at £0: any price above it). The one page says it on the line (`[data-gi-price-gap]`): to
+someone who reads money "£0.55 each here, the order says £2.75 each."; to goods in, who never sees a price (GV6), "Its price is more than 10%
+away from the order's price: ask the buying desk." And over the bar a card "Prices that differ from the order" lists them (each a link to its
+line, another page's too) with ONE tick, "The prices are right: book it in with them" (`prices_ok`, its value the stamp of the gaps shown:
+`GoodsReceipts::priceGapsStamp`, the lines and both prices an item). Never a hard block (the owner: the paper can differ).
+The server enforces it: `GoodsReceipts::post($caller, $id, $version, $pricesSeen)` with a string (both screen routes: the one page's Book in,
+`bookIn`, and `POST /ui/receiving/{id}/post`) reads the gaps under the receipt's lock and books in only when the stamp sent is the stamp of the
+gaps NOW (not ticked, or another price since: 422 `prices_unconfirmed`, nothing booked, the page says the lines in its reader's words and what
+to tick); a confirmed posting writes audit `grn.prices_confirmed` (pct, each line, its price an item and the order's) in the posting's
+transaction. Every other caller (an invoice's "book as received", Arrivals; the tests) passes null: posted as before.
+The 10% is a constant, not a setting (a setting needs its migration row; the lead's call).
+
+**GP3. Tests.** Red first on the live commit 38a1bdc (6 of 6), then green: `GoodsInPriceCheckScreensTest` (the pack price follows, with and
+without the script's field, typed prices stand, goods in's change keeps the price an item, the rule's cases; the warning on the line in both
+readers' words, the question, both routes refused without the tick or with another stamp, booked with it, the audit; within 10% / exactly 10%
+/ not against the order / no order: nothing asked; the stamp checked under the lock; other callers unchanged). The script: a node harness
+outside the repo (`cw_work/grn_price_fix_8dec/runs/js/run_gp.js`, run_gw.js's page with the new fold), red on 38a1bdc, green on the tip.

@@ -245,6 +245,9 @@ $buttons[] = ['value' => 'post', 'label' => $book, 'primary' => true];
 <?php foreach ($l['problems'] as $p): ?>
             <span class="field-error"><?= $e($p) ?></span>
 <?php endforeach; ?>
+<?php if (isset($priceGaps[$no])): ?>
+            <span class="o-sub gi-price-gap" data-gi-price-gap><?= $e($priceGaps[$no]) ?></span>
+<?php endif; ?>
 <?php if ($bad && $gridBadText !== null): ?>
             <span class="o-sub kg-error"><?= $e($gridBadText) ?></span>
 <?php endif; ?>
@@ -340,7 +343,7 @@ $buttons[] = ['value' => 'post', 'label' => $book, 'primary' => true];
           <tr data-gi-price="<?= $e($no) ?>">
             <td class="c-no" data-label="<?= $word('DOC_GRID', 'no') ?>" data-kg-no><?= $e($no) ?></td>
             <th scope="row" class="c-head c-item"><?= $e($l['sku_name']) ?> <span class="kg-code"><?= $e($l['sku_code']) ?></span></th>
-            <td class="num" data-label="<?= $word('GI', 'col_price') ?>"><?php if ($keyer): ?><input type="text" name="line_<?= $e($no) ?>_price" inputmode="decimal" value="<?= $e($typed['line_' . $no . '_price'] ?? $l['price']) ?>" class="short" data-kg-cell="price" aria-label="<?= $say('GI', 'line_n', $no) ?>: <?= $word('GI', 'col_price') ?>"><?php else: ?>£<?= $e($l['price']) ?><?php endif; ?></td>
+            <td class="num" data-label="<?= $word('GI', 'col_price') ?>"><?php if ($keyer): ?><input type="text" name="line_<?= $e($no) ?>_price" inputmode="decimal" value="<?= $e($l['price_shown']) ?>" class="short" data-kg-cell="price" data-gi-base="<?= $e($l['price_shown']) ?>" data-gi-base-upp="<?= $e($l['price_for']) ?>" aria-label="<?= $say('GI', 'line_n', $no) ?>: <?= $word('GI', 'col_price') ?>"><?php if ($l['supplier_item_id'] === null): ?><input type="hidden" name="line_<?= $e($no) ?>_price_upp" value="<?= $e($l['price_for']) ?>" data-gi-price-upp><?php endif; ?><?php else: ?>£<?= $e($l['price']) ?><?php endif; ?><span class="o-sub gi-each" data-gi-each data-words="<?= $word('GI', 'each') ?>"><?= $e($l['each']) ?></span></td>
             <td class="num" data-label="<?= $word('GI', 'col_value') ?>"><?= $e($l['net']) ?></td>
             <td data-label="<?= $word('GI', 'col_order_line') ?>"><?php if ($keyer && $poLines !== []): ?><select name="line_<?= $e($no) ?>_po" data-kg-cell="po" aria-label="<?= $say('GI', 'line_n', $no) ?>: <?= $word('GI', 'col_order_line') ?>">
                 <option value="0"><?= $word('RECEIPT', 'not_against') ?></option>
@@ -392,6 +395,18 @@ $buttons[] = ['value' => 'post', 'label' => $book, 'primary' => true];
     </section>
   </div>
 
+<?php if ($pricesStamp !== ''): ?>
+  <section class="card gi-price-ask<?php if ($pricesAsk): ?> asked<?php endif; ?>" id="gi-price-ask" aria-labelledby="gi-price-ask-h">
+    <h2 id="gi-price-ask-h"><?= $word('GI', 'prices_ask_title') ?></h2>
+    <p><?= $say('GI', 'prices_ask', \CW\Receiving\GoodsReceipts::PRICE_GAP_PCT) ?></p>
+    <ul class="warnings">
+<?php foreach ($priceGapLines as $gno => $gw): ?>
+      <li><a href="<?php if (isset($rows[$gno])): ?>#line-<?= $e($gno) ?><?php else: ?><?= $u('/ui/receiving/' . $doc->id, ['from' => $gno > 1 ? $gno : null]) ?>#line-<?= $e($gno) ?><?php endif; ?>"><?= $e($gw) ?></a></li>
+<?php endforeach; ?>
+    </ul>
+    <label class="choice"><input type="checkbox" name="prices_ok" value="<?= $e($pricesStamp) ?>"<?php if (($typed['prices_ok'] ?? '') === $pricesStamp && !$pricesAsk): ?> checked<?php endif; ?>> <?= $word('GI', 'prices_ok') ?></label>
+  </section>
+<?php endif; ?>
   <details class="fold gi-ready" id="ready"<?php if ($refusedPost): ?> open<?php endif; ?>>
     <summary><?php if ($plan['problems'] === []): ?><?= $word('RECEIPT', 'ready_tag') ?><?php elseif (count($plan['problems']) === 1): ?><?= $word('RECEIPT', 'to_settle_one') ?><?php else: ?><?= $say('RECEIPT', 'to_settle', count($plan['problems'])) ?><?php endif; ?></summary>
     <h2 class="section-title"><?= $word('RECEIPT', 'ready_title') ?></h2>

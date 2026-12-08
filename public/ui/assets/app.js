@@ -3970,6 +3970,64 @@
     if (scan) { scan.value = ''; }
     return true;
   };
+  // CW-1237 (docs/decisions.md GP1): a line's price a pack follows its items a pack (the line's "Items a pack" box, an item not set up with the
+  // supplier), so its price an item stays what it was: £2.75 each, now packs of 5: £13.75 a pack. A price the person types afterwards is
+  // theirs. The price box keeps the price it moves from (data-gi-base, for data-gi-base-upp items), so going 5 -> 1 -> 6 never drifts by a
+  // rounding; line_N_price_upp tells the server which pack the price sent is for (ReceivingController::pricePerPackKept: without the script
+  // the server moves it itself). "= £2.75 each" beside the box follows both. Figures as the server reads them (4 decimals, half-up).
+  var giE4 = function (v) {
+    var m = /^([0-9]{0,10})(?:\.([0-9]{1,4}))?$/.exec(String(v).replace(/[,£\s\u00a0]/g, ''));
+    if (!m || (m[1] === '' && m[2] === undefined)) { return null; }
+    return parseInt(m[1] || '0', 10) * 10000 + parseInt(((m[2] || '') + '0000').slice(0, 4), 10);
+  };
+  var giPrice4 = function (e4) { // PoMath::price: 2 decimals, or up to 4 when it has them
+    var f = ('000' + (e4 % 10000)).slice(-4).replace(/0+$/, '');
+    while (f.length < 2) { f += '0'; }
+    return Math.floor(e4 / 10000) + '.' + f;
+  };
+  var giUpp = function (v) {
+    var m = /^([0-9]{1,6})$/.exec(String(v).trim());
+    var n = m ? parseInt(m[1], 10) : 0;
+    return n >= 1 && n <= 100000 ? n : null;
+  };
+  var giPriceFollows = function (ptr) {
+    var no = ptr.getAttribute('data-gi-price');
+    var box = ptr.querySelector('input[data-kg-cell="price"]');
+    var forUpp = ptr.querySelector('input[data-gi-price-upp]');
+    var eachEl = ptr.querySelector('[data-gi-each]');
+    var uppBox = document.querySelector('input[name="line_' + no + '_upp"]');
+    var row = document.getElementById('line-' + no);
+    if (!box) { return; }
+    var uppNow = function () {
+      return (uppBox ? giUpp(uppBox.value) : null) || giUpp((row && row.getAttribute('data-kg-upp')) || '1') || 1;
+    };
+    var showEach = function () {
+      if (!eachEl) { return; }
+      var p = giE4(box.value);
+      var u = uppNow();
+      eachEl.textContent = p !== null && u > 1 ? (eachEl.getAttribute('data-words') || '%s').replace('%s', giPrice4(Math.floor((2 * p + u) / (2 * u)))) : '';
+    };
+    if (uppBox && forUpp) {
+      uppBox.addEventListener('input', function () {
+        var u = giUpp(uppBox.value);
+        var raw = box.getAttribute('data-gi-base') || '';
+        var base = giE4(raw);
+        var baseUpp = giUpp(box.getAttribute('data-gi-base-upp') || '');
+        if (u !== null && base !== null && baseUpp !== null && base * u < 1e15) {
+          box.value = u === baseUpp ? raw : giPrice4(Math.floor((2 * base * u + baseUpp) / (2 * baseUpp)));
+          forUpp.value = String(u);
+        }
+        showEach();
+      });
+    }
+    box.addEventListener('input', function () {
+      box.setAttribute('data-gi-base', box.value);
+      box.setAttribute('data-gi-base-upp', String(uppNow()));
+      if (forUpp) { forUpp.value = String(uppNow()); }
+      showEach();
+    });
+    showEach();
+  };
   var giWire = function (root) {
     giLeft = document.querySelector('[data-gi-left]');
     giStart = {};
@@ -4102,6 +4160,7 @@
         if (panel) { giStampOnly(panel.id.replace('gi-p-', '')); }
       });
     });
+    each(root.querySelectorAll('tr[data-gi-price]'), giPriceFollows);
   };
   // The scan box's Enter as before, when the grid's dropdown did not take it (someone who did not key the delivery, or no script for the
   // fetch): a code of a line of this page finds it; another code is added by the keyer (the form's first button, Add), or said not to be
