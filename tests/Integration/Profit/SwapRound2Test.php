@@ -377,6 +377,29 @@ final class SwapRound2Test extends StockTestCase
         self::assertDaysWhole($ch);
     }
 
+    /**
+     * OV18 (the final review of the release, Medium): an original sent in part whose cancelled line A was swapped (B sent on a sub order) has its
+     * rest to follow; with the swap rule switched off, an owner correction of the original (reown) settles it again and the swap ends (A's
+     * swap_kept 0): its rest is refunded now, and its daily facts say so (the correction passes its lines before and after, with its parcels).
+     */
+    public function testAnOwnerCorrectionThatEndsASwapMovesSentInPartRestRefunded(): void
+    {
+        $ch = $this->shop('vapebig');
+        $part = ['parcel_ref' => 'odl:71', 'tracking_no' => null, 'carrier' => 'royal_mail', 'service_code' => 'TPL48HV', 'service' => 'Royal Mail Tracked 48 (2-4 Working Days)',
+            'status' => 'generated', 'label_at' => '2026-11-28T12:00:00Z', 'shipped_at' => null, 'manual' => false, 'partial' => true];
+        self::store($ch, '9300001', self::body('9300001', [self::sl('9400001', '9200001', 1000, ['cancelled' => true]), self::sl('9400009', '9200003', 500)], ['parcels' => [$part]]));
+        self::store($ch, '9300002', self::sub('9300002', '9300001', '9400002', '9400001'));
+        $facts = static fn (): array => self::row('SELECT part_orders, part_refunded FROM owner_day_fact WHERE channel_id = ? AND day = ?', [$ch, self::DAY]);
+        self::assertSame(['1'], self::row("SELECT swap_kept FROM sale_line WHERE channel_id = ? AND line_id = '9400001'", [$ch]));
+        self::assertSame(['1', '0'], $facts(), 'the replacement was sent: rest to follow');
+        self::rule('off');
+        self::own($this->c, $ch); // the original's ordinary line C turns out to be Vape Big's own goods: its owners are put right
+        self::assertTrue(self::svc()->reown($ch, '9300001'));
+        self::assertSame(['0'], self::row("SELECT swap_kept FROM sale_line WHERE channel_id = ? AND line_id = '9400001'", [$ch]), 'the swap ended (the rule is off)');
+        self::assertSame(['1', '1'], $facts(), 'rest refunded now');
+        self::assertSame([], OwnerDayFacts::differences(self::$db, $ch, self::DAY, OwnerDayFacts::FIELDS), 'the daily facts are what the orders say, part_refunded too');
+    }
+
     public function testAFirstOrderWhoseReSentUnitWasSwappedCarriesItsReSendsCostAndSplit(): void
     {
         $ch = $this->shop('vapebig');

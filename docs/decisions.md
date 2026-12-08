@@ -23203,14 +23203,24 @@ never packed, then cancelled and refunded, which staff see as "one item refunded
 in seperate coloum"; migration 0097):** "Sent in part, rest refunded" and "Sent in part, rest to follow" replace "Orders sent in part"; they add
 up to it (part_orders stays the total). Rest refunded (owner_day_fact.part_refunded, OwnerDayFacts::restRefunded() and compute()'s SQL) = an
 order the facts count as sent in part that has a live line the shop cancelled which is no swap (sale_line.cancelled = 1, swap_kept = 0,
-removed_at NULL; the websites send ordi_iscancelled, which a refund of a unit sets; the Woo shops a unit taken off) AND whose part parcel is its
-only live parcel that sends goods (a return label orl: is none); every other part order is rest to follow. The shops do not send which line went
-in which parcel: an order with a line cancelled BEFORE packing whose missing item still waits shows as rest refunded until that item's parcel is
-made. Stored, not worked out when the page is built: measured on the test box (1,800 paid orders a day) the page-time read took 1.2-1.4 s for 31
+removed_at NULL; the websites send ordi_iscancelled, which a refund of a unit sets; the Woo shops a unit taken off) AND whose ONLY live parcel
+that sends goods (a return label orl: is none) is itself the part parcel; every other part order is rest to follow. The shops do not send which
+line went in which parcel: an order with a line cancelled BEFORE packing whose missing item still waits shows as rest refunded until that item's
+parcel is made; the page's note says it is worked out from the order, not proof that nothing is owed (check the order's dispatch record).
+Stored, not worked out when the page is built: measured on the test box (1,800 paid orders a day) the page-time read took 1.2-1.4 s for 31
 days and 3.6-4.0 s for 93 (MySQL's own faster-looking plan read every parcel of the shop's history), so the figure is kept with the others (the
-order snapshots with the order's lines before and now, the swaps' rework, ProfitDays::rebuild, the nightly --days=3) and checked by OV17's
-invariant; 0097 adds the column (INSTANT); the backfill is bin/rebuild_profit_days.php --owner-facts --from=2026-11-01 --apply. The rollback
-release (branch cw-partial-split-rollback) is 38a1bdc0's code with 0097 added: it names its columns in every write and never reads the new one.
+order snapshots, the owner corrections and the swaps' rework with the order's lines before and now and its parcels, ProfitDays::rebuild, the
+nightly --days=3); 0097 adds the column (INSTANT).
+The final review of the release (8 Dec 2026): (a) the column is 0 on the days before the release until its OWN backfill verifies it, so a
+readiness mark (profit_job 'owner_day_fact_part', OwnerDayFacts::PART_JOB): until it is set the Dashboard shows the one column "Orders sent in
+part" as before and OV17 does not compare part_refunded; once set, OV17 compares it like every figure. (b) The backfill is its own mode,
+bin/rebuild_profit_days.php --part-refunded: --apply writes ONLY part_refunded, store-day by store-day under the day's facts lock, after the row's
+other figures are found to be what its orders say (else nothing written, the day named, the run stops: OV17's drift is repaired by --owner-facts
+with the owner's word), never a row made or deleted, from OwnerDayFacts::firstDay() to today in runs of --max-days (31) that go on where the last
+stopped (the progress: the mark's summary); --check compares part_refunded day by day the same way and MARKS it whole only when every day to
+today is right; --unmark forgets the mark and the progress. (c) The way back: the release before rebuilds rows with the column 0 and never
+reads the mark, so the undo runs --part-refunded --unmark (with this release's code, before its switch) and EVERY apply runs it too (a forward
+again backfills again). The rollback release (branch cw-partial-split-rollback) is 38a1bdc0's code with 0097 added.
 
 ## Hayati Vapes' orders hold and take stock in CW (CW-1145, branch `hayati-stock`, 1 Dec 2026; HY1-HY20; migration 0089)
 

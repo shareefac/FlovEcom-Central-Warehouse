@@ -12,6 +12,7 @@ declare(strict_types=1);
  *   --check  (also without --apply) compare only: every figure of a day or an item whose kept summary differs from what its orders add up
  *            to, printed with both values; nothing written (the go-live check; the final review of 6d59eda, c-LOW4 / a-M8, PR104)
  *   --apply  write: each day's summaries replaced by what its orders add up to (cron, nightly)
+ *   --part-refunded  (OV18, 0097) owner_day_fact.part_refunded ALONE (the release's backfill): see partRefunded() below
  *   --owner-facts  (CW-1198, 0088, docs/decisions.md OV17) the Dashboard's daily facts ALONE (Profit\OwnerDayFacts), each store-day under the
  *            facts' own lock (owner_day_lock) in a transaction of its own; the range from --days / --from / --to, by default from the first day
  *            the facts hold anything (a paid day, or a follow-up's label day) to today. Without --apply a dry run; --check prints what differs
@@ -36,10 +37,20 @@ use CW\Reports\ReportRefresh;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-exit(Cli::main('rebuild_profit_days', ['from:', 'to:', 'days:', 'channel:', 'check', 'apply', 'owner-facts', 'unmark', 'wait:'],
-    'usage: php bin/rebuild_profit_days.php [--from=YYYY-MM-DD] [--to=YYYY-MM-DD] [--days=N] [--channel=<store code>] [--check | --apply] [--owner-facts [--unmark [--wait=<seconds>]]]',
+exit(Cli::main('rebuild_profit_days', ['from:', 'to:', 'days:', 'channel:', 'check', 'apply', 'owner-facts', 'unmark', 'wait:', 'part-refunded', 'restart', 'max-days:'],
+    'usage: php bin/rebuild_profit_days.php [--from=YYYY-MM-DD] [--to=YYYY-MM-DD] [--days=N] [--channel=<store code>] [--check | --apply] [--owner-facts [--unmark [--wait=<seconds>]]]'
+        . ' | --part-refunded [--apply [--restart] | --check | --unmark [--wait=<seconds>]] [--max-days=N]',
     static function (Cli $cli, array $opts): int {
         $today = ReportRefresh::ukDay(\CW\Clock::db(\CW\Clock::now()));
+        if (array_key_exists('part-refunded', $opts)) {
+            if (array_key_exists('owner-facts', $opts)) {
+                throw new InvalidArgumentException('--part-refunded and --owner-facts are two jobs: give one of them');
+            }
+            return partRefunded($cli, $opts, $today);
+        }
+        if (array_key_exists('restart', $opts) || isset($opts['max-days'])) {
+            throw new InvalidArgumentException('--restart and --max-days are --part-refunded options');
+        }
         if (array_key_exists('owner-facts', $opts)) {
             return ownerFacts($cli, $opts, $today);
         }
@@ -217,4 +228,135 @@ function ownerFacts(Cli $cli, array $opts, string $today): int
     $cli->log(sprintf('rebuilt the daily facts of %d store-days from %s to %s in %.1f s%s%s', $n, $from, $to, $took, $failed > 0 ? "; {$failed} failed (named above)" : '',
         $whole ? '; MARKED WHOLE (the Dashboard shows its order cards)' : '; not marked whole (not the whole history of every store, or a day failed)'));
     return $failed > 0 ? Cli::PROBLEM : Cli::OK;
+}
+
+/**
+ * --part-refunded (OV18, 0097; the final review of the release): owner_day_fact.part_refunded ("sent in part, rest refunded") backfilled ALONE,
+ * from the first day the facts hold anything (OwnerDayFacts::firstDay()) to today, every store, in bounded runs that go on where the last one
+ * stopped (the progress is profit_job 'owner_day_fact_part''s summary). Nothing else of the facts is written, no row made or deleted.
+ *   --apply [--restart] [--max-days=N]: at most N days a run (default 31), each store-day under its facts lock (OwnerDayFacts::backfillPart):
+ *            part_refunded set to what its orders say once every OTHER figure of the row is found to be what they say; when one is not, nothing
+ *            is written for it, it is named and the run stops there (exit 1: OV17's drift, repaired by --owner-facts with the owner's word).
+ *            The progress (applied_to) moves day by day; --restart starts again from the first day. Prints "PART APPLY DONE <day>" when every
+ *            day to today is written, else "PART APPLY MORE <next day>" (run it again).
+ *   --check [--max-days=N]: part_refunded compared with what the orders say, day by day from the first day (or where the last check stopped:
+ *            checked_to) to today, nothing written but the progress; a day that differs stops it (exit 1, named; then --apply --restart). Once
+ *            every day to today is checked with none differing it MARKS part_refunded whole ("PART CHECK MARKED <day>"): only then does the
+ *            Dashboard show the two columns and OV17 compare part_refunded. Else "PART CHECK MORE <next day>".
+ *   --unmark [--wait=s]: not whole, the progress forgotten (the undo, before its switch; every apply: the release before rebuilds the rows with
+ *            the column 0, so a forward again must backfill again).
+ *   neither: a dry run (the range, the progress, the mark).
+ * --apply and --check take this job's lock (the nightly's): when another run holds it, nothing is done (exit 4).
+ *
+ * @param array<string, mixed> $opts
+ */
+function partRefunded(Cli $cli, array $opts, string $today): int
+{
+    foreach (['from', 'to', 'days', 'channel'] as $k) {
+        if (isset($opts[$k])) {
+            throw new InvalidArgumentException("--part-refunded takes no --{$k}: it covers every store from the first day the facts hold anything to today");
+        }
+    }
+    $apply = array_key_exists('apply', $opts);
+    $check = array_key_exists('check', $opts);
+    if ($apply && $check) {
+        throw new InvalidArgumentException('--check compares only and --apply writes: give one of them');
+    }
+    if (array_key_exists('restart', $opts) && !$apply) {
+        throw new InvalidArgumentException('--restart is an --apply option');
+    }
+    if (array_key_exists('unmark', $opts)) {
+        if ($apply || $check || isset($opts['max-days'])) {
+            throw new InvalidArgumentException('--unmark takes no other option');
+        }
+        if (!$cli->tryLock(Cli::intOpt($opts, 'wait', 600, 0, 7200))) {
+            $cli->error('not run: a run of this job (a backfill or the nightly) holds its lock past the wait; the mark is unchanged');
+            return Cli::BUSY;
+        }
+        OwnerDayFacts::partUnmark($cli->db);
+        if (OwnerDayFacts::partReady($cli->db) !== null) {
+            $cli->error('the part_refunded mark still reads whole after it was emptied');
+            return Cli::PROBLEM;
+        }
+        $cli->log('PART UNMARKED: part_refunded is no longer marked whole, its progress forgotten, read back (the Dashboard shows the one column "Orders sent in part" until --part-refunded --apply, then --check)');
+        return Cli::OK;
+    }
+    if (isset($opts['wait'])) {
+        throw new InvalidArgumentException('--wait is an --unmark option');
+    }
+    $max = Cli::intOpt($opts, 'max-days', 31, 1, 3660);
+    $first = OwnerDayFacts::firstDay($cli->db) ?? $today;
+    $progress = OwnerDayFacts::partProgress($cli->db);
+    // a progress made from another first day (an older order stored since) is no progress of this range: start again
+    if ($progress['from'] !== $first || array_key_exists('restart', $opts)) {
+        $progress = ['from' => $first, 'applied_to' => null, 'checked_to' => null];
+    }
+    $channels = $cli->db->column('SELECT id FROM channel ORDER BY id');
+    $marked = OwnerDayFacts::partReady($cli->db);
+    if (!$apply && !$check) {
+        $cli->log(sprintf('DRY RUN: part_refunded from %s to %s, %d stores; written to %s, checked to %s; %s', $first, $today, count($channels),
+            $progress['applied_to'] ?? '-', $progress['checked_to'] ?? '-', $marked === null ? 'NOT marked whole' : "marked whole at {$marked}"));
+        return Cli::OK;
+    }
+    if (!$cli->tryLock()) {
+        $cli->error('not run: another run of this job holds its lock; nothing written');
+        return Cli::BUSY;
+    }
+    if ($marked !== null) {
+        $cli->log("PART ALREADY MARKED {$marked}: nothing to do (--unmark first to do it again)");
+        return Cli::OK;
+    }
+    $cli->db->exec('SET SESSION innodb_lock_wait_timeout = ' . ProfitDays::REBUILD_LOCK_WAIT_SEC);
+    $now = static fn (): string => \CW\Clock::db(\CW\Clock::now());
+    $key = $apply ? 'applied_to' : 'checked_to';
+    $start = $progress[$key] === null ? $first : ReportRefresh::nextDay($progress[$key]);
+    $t0 = microtime(true);
+    $days = 0;
+    $changed = 0;
+    for ($d = $start; $d <= $today && $days < $max; $d = ReportRefresh::nextDay($d)) {
+        foreach ($channels as $ch) {
+            try {
+                if ($apply) {
+                    $r = OwnerDayFacts::backfillPart($cli->db, (int) $ch, $d);
+                    if ($r['other'] !== []) {
+                        $cli->error("PART APPLY STOPPED {$d} store {$ch}: its other figures are not what its orders say (" . implode('; ', array_slice($r['other'], 0, 5))
+                            . '): nothing written for it; written to ' . ($progress['applied_to'] ?? '-') . '. Repair the day first (--owner-facts --from=' . $d . ' --to=' . $d
+                            . ' --apply, with the owner\'s word), then run this again');
+                        OwnerDayFacts::partRecord($cli->db, $progress, null, $now());
+                        return Cli::PROBLEM;
+                    }
+                    $changed += $r['changed'] ? 1 : 0;
+                    continue;
+                }
+                $diff = OwnerDayFacts::differences($cli->db, (int) $ch, $d, ['part_refunded']);
+                if ($diff !== []) {
+                    $cli->error('PART CHECK FAILED ' . $diff[0] . '; checked to ' . ($progress['checked_to'] ?? '-') . ': run --part-refunded --apply --restart, then --check');
+                    OwnerDayFacts::partRecord($cli->db, $progress, null, $now());
+                    return Cli::PROBLEM;
+                }
+            } catch (Throwable $e) {
+                $cli->error("PART " . ($apply ? 'APPLY' : 'CHECK') . " STOPPED {$d} store {$ch}: " . Cli::describe($e) . '; run it again (it goes on from there)');
+                OwnerDayFacts::partRecord($cli->db, $progress, null, $now());
+                return Cli::PROBLEM;
+            }
+        }
+        $progress[$key] = $d;
+        OwnerDayFacts::partRecord($cli->db, $progress, null, $now());
+        $days++;
+    }
+    $took = microtime(true) - $t0;
+    $done = $progress[$key] !== null && $progress[$key] >= $today;
+    if ($apply) {
+        $cli->log(sprintf('%s: %d days x %d stores written in %.1f s (%d store-days changed); written %s to %s', $done ? 'PART APPLY DONE ' . $today
+            : 'PART APPLY MORE ' . ($progress[$key] === null ? $first : ReportRefresh::nextDay($progress[$key])), $days, count($channels), $took, $changed, $first, $progress[$key] ?? '-')
+            . ($done ? '. NEXT: --part-refunded --check' : '. Run it again'));
+        return Cli::OK;
+    }
+    if ($done) {
+        OwnerDayFacts::partRecord($cli->db, $progress, $now(), $now());
+    }
+    $cli->log(sprintf('%s: %d days x %d stores checked in %.1f s, none differs; checked %s to %s', $done ? 'PART CHECK MARKED ' . $today
+        : 'PART CHECK MORE ' . ($progress[$key] === null ? $first : ReportRefresh::nextDay($progress[$key])), $days, count($channels), $took, $first, $progress[$key] ?? '-')
+        . ($done ? ' (part_refunded marked whole: the Dashboard shows "rest refunded" and "rest to follow", OV17 compares it)' : '. Run it again'));
+    return Cli::OK;
 }

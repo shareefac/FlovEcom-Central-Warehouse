@@ -396,7 +396,9 @@ final class OwnerDashboard
                 $glance[] = ['key' => $k, 'from' => $a, 'to' => $b, 'sales' => $sum($a, $b)['goods'], 'real' => $this->withExpenses ? $realOn($a, $b) : null];
             }
             // the order cards from the daily facts (OwnerDayFacts, OV17: one row per shop and day, whatever the days), once they are whole
-            $facts = OwnerDayFacts::ready($this->db) !== null ? OwnerDayFacts::read($this->db, $from, $to, $ids) : null;
+            // (OV18: both marks in one read: part_refunded shown apart only once its backfill verified it, else the one column as before)
+            [$factsReady, $partReady] = OwnerDayFacts::marks($this->db);
+            $facts = $factsReady !== null ? OwnerDayFacts::read($this->db, $from, $to, $ids, $partReady !== null) : null;
             return $out + [
                 'glance' => $glance, 'products' => RegularCostMath::days($from, $to) <= self::PRODUCT_MAX_DAYS ? [$by => $sv->topAndBottom($from, $to, $shop, $by)] : null,
                 'today' => $this->todaySoFar($today, $nowUtc, $ids),

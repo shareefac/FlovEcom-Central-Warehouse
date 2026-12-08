@@ -968,9 +968,12 @@ final class OrderSnapshots
                 }
                 ProfitDays::change($db, $channelId, ProfitDays::orderShare($old, $p['lines'], $delivery, $fee, $gp),
                     ProfitDays::orderShare($newO, $newL, $delivery, $fee, $gp));
-                // (its parcels and their part / refunded figures do not move here: none counted, OV18 too)
-                OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, [], [], OwnerDayFacts::atLoss($db, $channelId, $old, $p['lines'])),
-                    OwnerDayFacts::ofOrder($newO, [], [], OwnerDayFacts::atLoss($db, $channelId, $newO, $newL)));
+                // (OV18, the final review of the release: the settle above can re-resolve a swap and move a line's swap_kept, so "sent in part, rest
+                // refunded" moves too: its lines before and now with its parcels as stored - written only under the order's guards, held here - the
+                // same on both sides, so only its paid day's figures can move, under that day's facts lock)
+                $parcels = $db->all('SELECT parcel_ref, label_at, is_partial, removed_at FROM sale_parcel WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+                OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $parcels, $p['lines'], OwnerDayFacts::atLoss($db, $channelId, $old, $p['lines'])),
+                    OwnerDayFacts::ofOrder($newO, $parcels, $newL, OwnerDayFacts::atLoss($db, $channelId, $newO, $newL)));
                 // ... and its first order's facts from the re-send figures before to those after (M1), and the swap partners' chains' (A4)
                 if ($root !== null) {
                     self::refreshParent($db, $channelId, $root, $factLocked, $rsSeen[strtolower($root)] ?? $rsBefore);
