@@ -22890,6 +22890,30 @@ refusal is tried again by its next try (24 h), never by updated_at. pdftotext al
 the shop's start is placed again too (its order may be another shop's). The kit takes the window pins from the command line at the switch
 and after (a pins-only change needs no new apply), proves the export is the key's account before the switch, prints the export's service
 and parcels against the invoice in the probe, and lets an upgrade go over quick-stopped accounts with their live bills kept.
+**PGL15. A label's tracking number read from its label** (CW-1234; the owner's "Yes, build it", 8 Dec 2026). Since 27 Nov 2026 Parcel2Go's
+tracking feed (GET /api/tracking, events' ParcelNumber) names no number for most ROYAL MAIL labels (Vape Big: 141 of 189 since then), so their
+money waited on the main shop's "not on an order" (no_tracking); its DPD numbers come as "<14 digits>*<digits>", which CW refused. Parcel2Go's
+documented "Get labels" call gives a line's label PDFs, and the courier's number is printed on them (the lead's read-only probe of 8 Dec: 6
+Royal Mail lines, one PDF and exactly one number each). So: (a) CW makes one more call, exactly
+GET /api/labels/{P2G number}?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=<the line's Hash, URL-encoded>
+(P2gApi::CALLS; the Hash kept as p2g_line.doc_hash; 404 / 408: not ready yet), read ONLY for the number: the answer's form checked strictly
+(Base64EncodedLabels a list of at most 50 base64 PDFs of at most 2 MB each; null or empty: no label), each PDF's text read by pdftotext as
+for the invoices (PdftotextText: on its standard input, as nobody, nothing written to disk), and each label must print exactly ONE number of
+its courier's shape (Royal Mail [A-Z]{2} + 9 digits + GB on one line once spaces and hyphens are out; DPD 14 digits standing alone, in groups
+split by single spaces at most), else NOTHING of the line is taken. The PDFs and their text (the customer's name and address) are never
+stored, logged, printed or put in a refusal. (b) In the job's tracking step, a line whose feed ANSWERED (also a 404, a refusal or an answer of
+another form; not Parcel2Go out of reach, not a fault in CW) without putting a number, of a courier whose label CW reads (courier_slug
+royal-mail or dpd), with its Hash, paid at least 30 minutes ago, within the 60 days the step reads: its label is read and its numbers put by
+the SAME rule as the feed's (fillTracking: exactly as many new numbers as parcels without one, never over a number; source tracking_api: it is
+Parcel2Go's API, and the export may still correct it on a parcel no order took, F8). At most 20 label calls a run (Parcel2Go::LABELS_PER_RUN),
+within the run's deadline; a line whose label gave nothing is asked again (its feed and its label) 6 hours later (LABEL_AGAIN_MIN), not every
+hour. Each line given a number from its label has an audit row p2g.label_tracking (the account, the P2G number, the parcels filled, the
+numbers): the exact list a data undo needs (no column changes: no migration). (c) Nothing else moves: the same run's replan places again
+every live bill whose money is not all on orders (held, before CW start, the shop's line: PGL4), so a label already on "not on an order"
+moves onto the order its number is on in that run; Evri / UPS lines, the feed's other numbers, the invoices, the money rules, the lock and
+the deadline are as they were. (d) P2gApi::trackingNo takes the DPD feed's "<14 digits>*<digits>" (that shape only) as its 14 digits (the
+export's numbers go through it too); a DPD number still reaches an order only when the shop's own DPD parcel carries it (SnapshotBody: a
+hand-typed DPD number is not kept). The old lines catch up by themselves: at most 20 labels a run, one run every 10 minutes.
 
 ## Delivery not billed yet (estimated) (CW-1197, branch `est-delivery`, 30 Nov 2026; DE1-DE12; migration 0087)
 

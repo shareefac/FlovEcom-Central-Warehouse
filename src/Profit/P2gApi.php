@@ -15,6 +15,10 @@ use CW\CwException;
  *   GET  {base}/api/tracking/{P2G number}     the courier's tracking number (ParcelNumber), once the courier scanned it
  *   GET  {base}/api/invoices/{n}              ?referenceType=OrderId (n: the basket, TransactionId) or OrderLineId (n: a P2G number)[&hash=]:
  *                                             the basket's invoice, a PDF (one per checkout: every label's price, TX-<transaction id>)
+ *   GET  {base}/api/labels/{P2G number}       ?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=<the line's Hash>
+ *                                             (exactly so): the line's label PDFs, read ONLY for the courier tracking number printed on them
+ *                                             when the tracking feed names none (CW-1234, PGL15: Royal Mail since 27 Nov 2026); the PDFs and
+ *                                             their text (the customer's name and address) are never kept, logged or shown
  * Each answer is reduced at once to the fields CW keeps (keep*()): no name, address, postcode, e-mail, phone, contents or text reaches the
  * caller. A request that fails (no answer, 429, 5xx) is tried TRIES times (2, 4, 8 s apart, Retry-After honoured up to 30 s, never past the
  * deadline); a 401 asks for a new token once. A refusal says the call and the HTTP status, never Parcel2Go's text, the key or the token.
@@ -28,7 +32,9 @@ final class P2gApi
     /** method => path patterns (the only calls CW makes). */
     public const CALLS = [
         'POST' => ['#^/auth/connect/token$#D'],
-        'GET' => ['#^/api/me/orders/detail$#D', '#^/api/tracking/[0-9]{1,12}$#D', '#^/api/invoices/[0-9]{1,12}\?referenceType=(OrderId|OrderLineId)(&hash=[A-Za-z0-9%._~-]{8,400})?$#D'],
+        'GET' => ['#^/api/me/orders/detail$#D', '#^/api/tracking/[0-9]{1,12}$#D', '#^/api/invoices/[0-9]{1,12}\?referenceType=(OrderId|OrderLineId)(&hash=[A-Za-z0-9%._~-]{8,400})?$#D',
+            // the label (PGL15): its parameters exactly these, in this order; the hash as rawurlencode() writes a kept Hash (keepLine: A-Z a-z 0-9 + / = _ -)
+            '#^/api/labels/[0-9]{1,12}\?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=(?:[A-Za-z0-9_-]|%2B|%2F|%3D){8,384}$#D'],
     ];
     /** Parcel2Go's Source words (OrderDetailResponse.Source); any other is kept as "other". */
     public const SOURCES = ['OrderProcess', 'BulkUpload', 'Api', 'Reorder', 'Return', 'SoapApi', 'AutoTopup', 'RetailerReturn', 'AutoSend', 'Kiosk', 'QuickSend'];
@@ -38,6 +44,13 @@ final class P2gApi
     public const MAX_PDF_BYTES = 2_000_000;
     /** The most order lines a recent list may hold (the reference: 25). */
     public const MAX_LINES = 200;
+    /** A line's label answer (PGL15): at most this many label PDFs (a line has at most 50 parcels) in at most this many bytes. */
+    public const MAX_LABELS = 50;
+    public const MAX_LABEL_JSON_BYTES = 8_000_000;
+    /** Label answers that mean "not ready yet, ask later" (Parcel2Go's docs: straight after payment the label is sometimes not ready). */
+    public const LABEL_LATER = [404, 408];
+    /** The couriers whose label CW reads a tracking number from, by the shape it looks for (PGL15). */
+    public const LABEL_SHAPES = ['royal_mail', 'dpd'];
 
     private ?string $token = null;
     private int $calls = 0;
@@ -118,7 +131,8 @@ final class P2gApi
                 $out[$n] = true;
             }
         }
-        $out = array_keys($out);
+        // strings (a DPD number is all digits: as an array key PHP made it an int; the lessons checklist 44)
+        $out = array_map('strval', array_keys($out));
         sort($out, SORT_STRING);
         return $out;
     }
@@ -140,6 +154,91 @@ final class P2gApi
             throw new CwException('p2g_no_invoice', 'Parcel2Go\'s invoice for this label is not a PDF CW can read', 502);
         }
         return $pdf;
+    }
+
+    /**
+     * The courier tracking numbers printed on a line's labels (PGL15), in CW's form: ONE call (GET /api/labels, CALLS), [] when Parcel2Go says
+     * the label is not ready yet (LABEL_LATER) or gives none. Each label PDF of the answer must yield exactly ONE number of the courier's shape
+     * ($shape: royal_mail XX123456789GB, dpd 14 digits; labelNumbers()), else NO number of the line is given ([]: never a part, never a guess).
+     * The PDFs and their text hold the customer's name and address: they live only in this call (never stored, logged, printed or put in a
+     * refusal; the text is read through $pdf, PdftotextText: the PDF on the converter's standard input, nothing written to disk).
+     *
+     * @param string $hash the line's Hash as kept (p2g_line.doc_hash; keepLine's shape)
+     * @return list<string>
+     */
+    public function labelTracking(int $orderLineId, #[\SensitiveParameter] string $hash, P2gPdfText $pdf, string $shape): array
+    {
+        if (!in_array($shape, self::LABEL_SHAPES, true)) {
+            throw new \InvalidArgumentException('a label is read for a Royal Mail or a DPD tracking number only');
+        }
+        if (preg_match('/^[A-Za-z0-9+\/=_-]{8,128}$/D', $hash) !== 1) {
+            throw new \InvalidArgumentException('a label is asked for with its line\'s hash as Parcel2Go gave it');
+        }
+        $path = '/api/labels/' . self::id($orderLineId) . '?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=' . rawurlencode($hash);
+        $r = $this->send('GET', $path, null, self::MAX_LABEL_JSON_BYTES, self::LABEL_LATER);
+        if ($r['status'] !== 200) {
+            return []; // not ready yet (404 / 408): asked again later
+        }
+        $j = self::decode($r['body'], 'its labels');
+        unset($r);
+        $labels = is_array($j) && array_key_exists('Base64EncodedLabels', $j) ? $j['Base64EncodedLabels'] : false;
+        if ($labels === null) {
+            return [];
+        }
+        if (!is_array($labels) || !array_is_list($labels) || count($labels) > self::MAX_LABELS) {
+            throw new CwException('p2g_shape', 'Parcel2Go\'s labels of a line are not in the form CW knows', 502);
+        }
+        $out = [];
+        foreach ($labels as $b64) {
+            if ($this->deadline !== null && microtime(true) >= $this->deadline) {
+                throw new CwException('p2g_deadline', 'this run\'s time was up before a label could be read: the next run goes on', 503);
+            }
+            $bytes = is_string($b64) && $b64 !== '' && strlen($b64) <= (int) ceil(self::MAX_PDF_BYTES / 3) * 4 + 4 ? base64_decode($b64, true) : false;
+            if (!is_string($bytes) || strlen($bytes) > self::MAX_PDF_BYTES || !str_starts_with($bytes, '%PDF-')) {
+                throw new CwException('p2g_shape', 'a label Parcel2Go gave for a line is not a PDF CW can read', 502);
+            }
+            $text = $pdf->text($bytes);
+            unset($bytes);
+            $found = self::labelNumbers($text, $shape);
+            unset($text);
+            if (count($found) !== 1) {
+                return []; // none, or more than one: this line's numbers are not read from its labels
+            }
+            $out[$found[0]] = true;
+        }
+        $out = array_keys($out);
+        sort($out, SORT_STRING);
+        return array_map('strval', $out);
+    }
+
+    /**
+     * The tracking numbers of the courier's shape a label's text prints (distinct, sorted; PGL15), in CW's form (SnapshotBody::tracking):
+     *   royal_mail: [A-Z]{2} + 9 digits + GB, on one line once its spaces and hyphens are taken out (as printed: "AB 1234 5678 9GB");
+     *   dpd: 14 digits standing alone on a line (in groups split by single spaces at most; never part of a longer run of letters or digits).
+     *
+     * @return list<string>
+     */
+    public static function labelNumbers(string $text, string $shape): array
+    {
+        $found = [];
+        foreach (preg_split('/\r\n|\r|\n|\f/', $text) ?: [] as $line) {
+            if ($shape === 'royal_mail') {
+                preg_match_all('/[A-Z]{2}[0-9]{9}GB/', strtoupper((string) preg_replace('/[\s-]+/', '', $line)), $m);
+                foreach ($m[0] as $n) {
+                    $found[$n] = true;
+                }
+            } elseif ($shape === 'dpd') {
+                preg_match_all('/(?<![0-9A-Za-z])[0-9](?: ?[0-9]){13}(?![0-9A-Za-z])/', $line, $m);
+                foreach ($m[0] as $n) {
+                    $found[str_replace(' ', '', $n)] = true;
+                }
+            } else {
+                throw new \InvalidArgumentException('a label is read for a Royal Mail or a DPD tracking number only');
+            }
+        }
+        $out = array_map('strval', array_keys($found));
+        sort($out, SORT_STRING);
+        return $out;
     }
 
     /**
@@ -187,10 +286,17 @@ final class P2gApi
         return $t->setTimezone(Clock::utc())->format('Y-m-d H:i:s.u');
     }
 
-    /** A courier tracking number in the form CW's parcels keep it (upper case, no spaces or hyphens: SnapshotBody::tracking), or null. */
+    /**
+     * A courier tracking number in the form CW's parcels keep it (upper case, no spaces or hyphens: SnapshotBody::tracking), or null. A DPD
+     * number as Parcel2Go's tracking feed names it, "<the 14-digit parcel number>*<digits>" (the lead's probe of 7 Dec 2026), is its 14 digits
+     * (PGL15; only that exact shape).
+     */
     public static function trackingNo(string $t): ?string
     {
         $n = strtoupper((string) preg_replace('/[\s-]+/', '', $t));
+        if (preg_match('/^([0-9]{14})\*[0-9]{1,10}$/D', $n, $m) === 1) {
+            return $m[1];
+        }
         return preg_match('/^[A-Z0-9]{8,32}$/D', $n) === 1 ? $n : null;
     }
 
