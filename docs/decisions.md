@@ -23221,6 +23221,19 @@ stopped (the progress: the mark's summary); --check compares part_refunded day b
 today is right; --unmark forgets the mark and the progress. (c) The way back: the release before rebuilds rows with the column 0 and never
 reads the mark, so the undo runs --part-refunded --unmark (with this release's code, before its switch) and EVERY apply runs it too (a forward
 again backfills again). The rollback release (branch cw-partial-split-rollback) is 38a1bdc0's code with 0097 added.
+Round 3 (the Codex re-check of the release, 8 Dec 2026): (d) the check no longer publishes: once every day to today is checked with none
+differing it records the progress as VERIFIED (verified_to) and prints "PART CHECK VERIFIED <today>"; a separate --part-refunded --publish sets
+the readiness mark (mark_at, what the Dashboard and OV17 read) only when the progress is verified to today (UK) from the current first day
+("PART PUBLISHED <mark_at>"; else "PART PUBLISH REFUSED: <why>", exit 1, nothing written), so the go-live kit publishes only after its own gates
+(P4, the payment ways, H4) passed; --apply / --check / --publish on a published job say "PART ALREADY PUBLISHED <mark_at>" and do nothing;
+--unmark forgets the mark and the verified progress. (e) --check --save=<file>: one line {"ch","day","pr"} per store-day it compares, the kept
+value read in the same snapshot as the compare, written before the progress records the day; a run that goes on appends (keeping only the days
+the progress has checked; a check from the first day starts the file again); 0600, a symlink / not a plain file / a file others can read / a
+foreign line refused. (f) Every writing call (--apply, --check, --publish) takes the job's lock BEFORE it reads the progress, the mark and the
+range, so an --unmark never lands between those reads and their writes. (g) An install stopped after 0097 ran but before it was recorded: the
+undo's --part-refunded --unmark (that command alone: --wait, --db, --admin, nothing else) runs when 0097 is the ONLY pending migration and its
+column is there as 0097 makes it (Cli::main's $pendingOk; it touches profit_job only); every other command and any other pending or unknown
+migration is refused as before.
 
 ## Hayati Vapes' orders hold and take stock in CW (CW-1145, branch `hayati-stock`, 1 Dec 2026; HY1-HY20; migration 0089)
 

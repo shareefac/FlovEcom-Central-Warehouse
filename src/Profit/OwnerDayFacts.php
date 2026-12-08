@@ -38,10 +38,14 @@ final class OwnerDayFacts
     /**
      * OV18 (the final review of the release, High): profit_job's row that says part_refunded is whole for every day (its backfill,
      * bin/rebuild_profit_days.php --part-refunded, verified it): mark_at; null: not yet - the page shows the one column "Orders sent in part" as
-     * before and OV17 does not compare part_refunded. Its summary is the backfill's progress (from, applied_to, checked_to) so a run can stop and
-     * go on. Emptied by --part-refunded --unmark (the undo before its switch, and every apply: the release before rebuilds rows with the column 0).
+     * before and OV17 does not compare part_refunded. Its summary is the backfill's progress (from, applied_to, checked_to, verified_to) so a run
+     * can stop and go on. Round 3 (the Codex re-check): the check only VERIFIES (verified_to: every day to that day checked, none differing); the
+     * mark is set by --part-refunded --publish alone, once the go-live's own gates passed. Emptied by --part-refunded --unmark (the undo before its
+     * switch, and every apply: the release before rebuilds rows with the column 0).
      */
     public const PART_JOB = 'owner_day_fact_part';
+    /** OV18 round 3: the migration that adds part_refunded (Cli: --part-refunded --unmark alone runs while it is the only one pending and its column is there). */
+    public const PART_MIGRATION = '0097_part_refunded.sql';
     /** The invariant checks this many last days of every shop (the nightly run's). */
     public const CHECK_DAYS = 3;
 
@@ -375,12 +379,14 @@ final class OwnerDayFacts
      * from the worked-out one, in one consistent snapshot. [] when the rows are exactly what the orders and parcels say.
      *
      * OV18: part_refunded is compared only once it is marked whole (partReady(), read in the same snapshot): until its backfill it is 0 on the
-     * days before the release. $fields: compare only these (the backfill's --check: ['part_refunded']), no payment ways.
+     * days before the release. $fields: compare only these (the backfill's --check: ['part_refunded']), no payment ways. $keptRow (OV18 round 3,
+     * the check's --save): the kept row's figures as compared, read in the same snapshot (all 0 when the day has no row).
      *
      * @param list<string>|null $fields
+     * @param array<string, int>|null $keptRow
      * @return list<string>
      */
-    public static function differences(Db $db, int $channelId, string $day, ?array $fields = null): array
+    public static function differences(Db $db, int $channelId, string $day, ?array $fields = null, ?array &$keptRow = null): array
     {
         [$c, $kept, $keptWays, $fields] = ProfitDays::snapshot($db, static function (Db $db) use ($channelId, $day, $fields): array {
             $k = $db->one('SELECT ' . implode(', ', self::FIELDS) . ' FROM owner_day_fact WHERE day = ? AND channel_id = ?', [$day, $channelId]);
@@ -393,6 +399,7 @@ final class OwnerDayFacts
             $compare = $fields ?? (self::partReady($db) === null ? array_values(array_diff(self::FIELDS, ['part_refunded'])) : self::FIELDS);
             return [self::compute($db, $channelId, $day), $k === null ? array_fill_keys(self::FIELDS, 0) : array_map('intval', $k), $fields === null ? $w : null, $compare];
         });
+        $keptRow = $kept;
         $out = [];
         foreach ($fields as $f) {
             if ($kept[$f] !== $c['day'][$f]) {
@@ -424,25 +431,50 @@ final class OwnerDayFacts
         return [$m[self::JOB], $m[self::PART_JOB]];
     }
 
-    /** OV18: the part_refunded backfill's progress (PART_JOB's summary): from, applied_to, checked_to (null each until set). @return array{from: ?string, applied_to: ?string, checked_to: ?string} */
+    /**
+     * OV18: the part_refunded backfill's progress (PART_JOB's summary): from, applied_to, checked_to, verified_to (round 3: the UK day the check
+     * reached with every day from `from` checked and none differing; --publish needs it to be today). Null each until set.
+     *
+     * @return array{from: ?string, applied_to: ?string, checked_to: ?string, verified_to: ?string}
+     */
     public static function partProgress(Db $db): array
     {
         $j = $db->value('SELECT CAST(summary AS CHAR) FROM profit_job WHERE job = ?', [self::PART_JOB]);
         $a = is_string($j) ? json_decode($j, true) : null;
         $a = is_array($a) ? $a : [];
         $day = static fn (mixed $v): ?string => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $v) === 1 ? $v : null;
-        return ['from' => $day($a['from'] ?? null), 'applied_to' => $day($a['applied_to'] ?? null), 'checked_to' => $day($a['checked_to'] ?? null)];
+        return ['from' => $day($a['from'] ?? null), 'applied_to' => $day($a['applied_to'] ?? null), 'checked_to' => $day($a['checked_to'] ?? null),
+            'verified_to' => $day($a['verified_to'] ?? null)];
     }
 
     /**
      * OV18: the backfill's progress written (and the mark, when $markAt is given; else the mark emptied), under the job's lock the CLI holds.
      *
-     * @param array{from: ?string, applied_to: ?string, checked_to: ?string} $progress
+     * @param array{from: ?string, applied_to: ?string, checked_to: ?string, verified_to: ?string} $progress
      */
     public static function partRecord(Db $db, array $progress, ?string $markAt, string $now): void
     {
         $db->exec('INSERT INTO profit_job (job, mark_at, ran_at, summary) VALUES (?, ?, ?, ?) AS n ON DUPLICATE KEY UPDATE mark_at = n.mark_at, ran_at = n.ran_at, summary = n.summary',
             [self::PART_JOB, $markAt, $now, json_encode($progress, JSON_THROW_ON_ERROR)]);
+    }
+
+    /**
+     * OV18 round 3: the readiness mark SET, the progress kept (bin/rebuild_profit_days.php --part-refunded --publish, under the job's lock the CLI
+     * holds, once the progress is verified to today from the current first day and the go-live's gates passed). Only when not set already.
+     */
+    public static function partPublish(Db $db, string $now): void
+    {
+        $db->exec('UPDATE profit_job SET mark_at = ?, ran_at = ? WHERE job = ? AND mark_at IS NULL', [$now, $now, self::PART_JOB]);
+    }
+
+    /**
+     * OV18 round 3: owner_day_fact.part_refunded is there as 0097 makes it (INT NOT NULL DEFAULT 0): with PART_MIGRATION the only pending one, an
+     * install stopped after 0097 ran and before it was recorded (Cli lets --part-refunded --unmark alone run then: the undo).
+     */
+    public static function partColumn(Db $db): bool
+    {
+        return (int) $db->value("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'owner_day_fact' "
+            . "AND COLUMN_NAME = 'part_refunded' AND DATA_TYPE = 'int' AND IS_NULLABLE = 'NO' AND COLUMN_DEFAULT = '0'") === 1;
     }
 
     /** OV18: part_refunded no longer whole, the progress forgotten (the undo before its switch; every apply): the page shows the one column again. */
