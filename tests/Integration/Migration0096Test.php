@@ -58,7 +58,8 @@ final class Migration0096Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
-        self::assertSame(self::FILE, end($files), 'the newest migration');
+        // (OV18's 0097 follows it: the newest-migration check is Migration0097Test's)
+        self::assertSame('0097_part_refunded.sql', $files[$at + 1] ?? null, 'followed by OV18\'s 0097');
         self::assertSame('0095_order_allocation_by_reference.sql', $files[$at - 1], 'on top of the live release\'s 0095 (dce2530e: CW-1230\'s 0094 and 0095)');
 
         /** @var Db $db */
@@ -71,7 +72,7 @@ final class Migration0096Test extends IntegrationTestCase
             . "kind, count_state, look_reason, due, first_run, last_run, read_at, changed_at) VALUES ('vapeandgo', ?, '9TESTMADEUP0001', 'T0006', 'S', '2026-12-03 22:09:11', "
             . "'2026-12-03', 'GBP', -35395, 0, 'none', 'none', 'sale', 'look', 'sign', 0, ?, ?, NOW(6), NOW(6))", [$ch, $run, $run]);
         $before = self::state($db);
-        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir));
+        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $after = self::state($db);
         self::assertSame(['paypal_txn_choice'], array_values(array_diff($after['tables'], $before['tables'])), 'one new table');
         self::assertSame([], array_values(array_filter(array_diff($after['cols'], $before['cols']), static fn (string $c): bool => !str_starts_with($c, 'paypal_txn_choice.'))),

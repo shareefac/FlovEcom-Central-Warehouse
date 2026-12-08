@@ -23200,14 +23200,17 @@ need each item's sums over the days, not a day's). The invariant compares the la
 sampled days of every store, days with follow-ups labelled later among them.
 **OV18. "Sent in part" in two columns (the owner, 8 Dec 2026, after the table counted Vape and Go order 1406347 - 11 of 12 items sent, the 12th
 never packed, then cancelled and refunded, which staff see as "one item refunded" - as sent in part: "then you have to fix that tab. i need those
-in seperate coloum"):** "Sent in part, rest refunded" and "Sent in part, rest to follow" replace "Orders sent in part"; they add up to it
-(owner_day_fact.part_orders stays the total). Rest refunded = an order the facts count as sent in part that has a live line the shop cancelled
-which is no swap (sale_line.cancelled = 1, swap_kept = 0, removed_at NULL; the websites send ordi_iscancelled, which a refund of a unit sets;
-the Woo shops a unit taken off) AND whose part parcel is its only live parcel that sends goods (a return label orl: is none); every other part
-order is rest to follow. The shops do not send which line went in which parcel: an order with a line cancelled BEFORE packing whose missing
-item still waits shows as rest refunded until that item's parcel is made. Worked out when the page is built (OwnerDayFacts::partRefunded(),
-one read in the page's snapshot, from the stored snapshot rows: no migration, no backfill, nothing new from the shops), up to SPLIT_MAX_DAYS
-days; over that the one column of all of them and a note to choose fewer days (page speed, as the discounts' split, PC7).
+in seperate coloum"; migration 0097):** "Sent in part, rest refunded" and "Sent in part, rest to follow" replace "Orders sent in part"; they add
+up to it (part_orders stays the total). Rest refunded (owner_day_fact.part_refunded, OwnerDayFacts::restRefunded() and compute()'s SQL) = an
+order the facts count as sent in part that has a live line the shop cancelled which is no swap (sale_line.cancelled = 1, swap_kept = 0,
+removed_at NULL; the websites send ordi_iscancelled, which a refund of a unit sets; the Woo shops a unit taken off) AND whose part parcel is its
+only live parcel that sends goods (a return label orl: is none); every other part order is rest to follow. The shops do not send which line went
+in which parcel: an order with a line cancelled BEFORE packing whose missing item still waits shows as rest refunded until that item's parcel is
+made. Stored, not worked out when the page is built: measured on the test box (1,800 paid orders a day) the page-time read took 1.2-1.4 s for 31
+days and 3.6-4.0 s for 93 (MySQL's own faster-looking plan read every parcel of the shop's history), so the figure is kept with the others (the
+order snapshots with the order's lines before and now, the swaps' rework, ProfitDays::rebuild, the nightly --days=3) and checked by OV17's
+invariant; 0097 adds the column (INSTANT); the backfill is bin/rebuild_profit_days.php --owner-facts --from=2026-11-01 --apply. The rollback
+release (branch cw-partial-split-rollback) is 38a1bdc0's code with 0097 added: it names its columns in every write and never reads the new one.
 
 ## Hayati Vapes' orders hold and take stock in CW (CW-1145, branch `hayati-stock`, 1 Dec 2026; HY1-HY20; migration 0089)
 

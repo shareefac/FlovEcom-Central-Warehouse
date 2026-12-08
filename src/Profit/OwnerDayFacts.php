@@ -15,7 +15,8 @@ use CW\Reports\ReportRefresh;
  *  - owner_day_fact (channel, day): of the orders PAID that day that are not re-sends (the cards' definition): how many; with units left
  *    (the Orders tile's); with nothing left; refunded; the goods' and delivery refunds; discounts; goods; their re-sends, re-sent orders and
  *    the re-sends' cost; sold at a loss; with a discount; sent in part (a part parcel); in two or more parcels; and the FOLLOW-UP parcels
- *    LABELLED that UK day (every live labelled parcel of an order not a re-send after its first live labelled parcel, by label time then key).
+ *    LABELLED that UK day (every live labelled parcel of an order not a re-send after its first live labelled parcel, by label time then key);
+ *    of the orders sent in part, those whose REST WAS REFUNDED (0097, OV18: restRefunded()).
  *  - owner_day_way (channel, day, gateway): the orders with units left by payment way.
  *
  * Every writer takes the facts' own lock of each store-day it writes first (lock(), owner_day_lock; the lead's D1). Kept by:
@@ -30,13 +31,11 @@ final class OwnerDayFacts
 {
     /** The day's figures, in owner_day_fact's column order. */
     public const FIELDS = ['paid', 'counted', 'nothing_left', 'refunded', 'goods_refund_inc', 'delivery_refund_inc', 'discount_inc', 'goods_inc', 'resends',
-        'resent_orders', 'resend_cost', 'at_loss', 'with_discount', 'part_orders', 'multi_orders', 'follow_parcels'];
+        'resent_orders', 'resend_cost', 'at_loss', 'with_discount', 'part_orders', 'multi_orders', 'follow_parcels', 'part_refunded'];
     /** profit_job's row that says the rows are whole (the go-live backfill done): its mark_at; null: not ready, the page says "being prepared". */
     public const JOB = 'owner_day_fact';
     /** The invariant checks this many last days of every shop (the nightly run's). */
     public const CHECK_DAYS = 3;
-    /** OV18: the orders sent in part are split (rest refunded / rest to follow, partRefunded()) over at most this many days (page speed). */
-    public const SPLIT_MAX_DAYS = 93;
 
     /**
      * One order's facts (OrderSnapshots: as stored before, and now): its paid day's (when paid and not a re-send) and the follow-ups among its
@@ -44,11 +43,13 @@ final class OwnerDayFacts
      *
      * @param array<string, mixed>|null $order a sale_order row (or the row being written)
      * @param list<array<string, mixed>> $parcels its sale_parcel rows (parcel_ref, label_at, is_partial, removed_at)
+     * @param iterable<array<string, mixed>> $lines its sale_line rows (cancelled, swap_kept, removed_at: restRefunded()); a caller that passes no
+     *        parcels (its parcels are not what moves) may pass none
      * @param bool|null $atLoss whether it was sold at a loss as Profit by order shows it (atLoss(): its waiting lines and its re-sends' split;
      *        null: from the row alone, no line waiting and no re-send)
      * @return array{days: array<string, array<string, int>>, ways: array<string, int>} ways keyed "day|gateway"
      */
-    public static function ofOrder(?array $order, array $parcels, ?bool $atLoss = null): array
+    public static function ofOrder(?array $order, array $parcels, iterable $lines, ?bool $atLoss = null): array
     {
         $out = ['days' => [], 'ways' => []];
         // the swap release (SW4): a sub order that is only a swap is no order, as a re-send (nothing of it is a card's figure)
@@ -77,6 +78,7 @@ final class OwnerDayFacts
             $f['at_loss'] = ($atLoss ?? ProfitViews::soldAtLoss($order, 0, 0, null)) ? 1 : 0;
             $f['with_discount'] = (int) $order['discount_inc'] > 0 ? 1 : 0;
             $f['part_orders'] = array_filter($live, static fn (array $p): bool => (int) $p['is_partial'] === 1) !== [] ? 1 : 0;
+            $f['part_refunded'] = $f['part_orders'] === 1 && self::restRefunded($live, $lines) ? 1 : 0;
             $f['multi_orders'] = count($live) >= 2 ? 1 : 0;
             $out['days'][$d] = $f;
             if ($counts) {
@@ -89,6 +91,34 @@ final class OwnerDayFacts
             $out['days'][$ld]['follow_parcels']++;
         }
         return $out;
+    }
+
+    /**
+     * OV18 (0097; the owner, 8 Dec 2026, after the Dashboard counted Vape and Go order 1406347 as sent in part - 11 of its 12 items went, the 12th
+     * was never packed and was cancelled and refunded, which staff see as "one item refunded": "then you have to fix that tab. i need those in
+     * seperate coloum"): whether an order SENT IN PART had its REST REFUNDED (nothing left to send), from what CW keeps of its snapshot:
+     *  - it has a live line the shop cancelled that is not a swapped one (sale_line.cancelled = 1, swap_kept = 0, removed_at NULL): Vape and Go,
+     *    Electrofag and Vape Big send orders_items.ordi_iscancelled (a refunded unit is cancelled there), the Woo shops a unit taken off the order;
+     *    a swapped line's replacement WAS sent (on its sub order);
+     *  - and its part parcel is its only live parcel that sends goods (a return label, orl:, sends none): nothing went after it.
+     * Every other order sent in part is "rest to follow" (no line cancelled: the rest waits; or a later parcel took some or all of it). The shops
+     * do not send which line went in which parcel, so an order with a line cancelled BEFORE packing whose missing item still waits counts as rest
+     * refunded until that item's parcel is made. compute() says the same in SQL.
+     *
+     * @param list<array<string, mixed>> $live the order's live parcels
+     * @param iterable<array<string, mixed>> $lines
+     */
+    private static function restRefunded(array $live, iterable $lines): bool
+    {
+        if (count(array_filter($live, static fn (array $p): bool => stripos((string) $p['parcel_ref'], 'orl:') !== 0)) !== 1) {
+            return false;
+        }
+        foreach ($lines as $l) {
+            if ((int) ($l['cancelled'] ?? 0) === 1 && (int) ($l['swap_kept'] ?? 0) === 0 && ($l['removed_at'] ?? null) === null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Tests only: run inside backfillDay() right after its lock is taken (proves a writer of the same day waits for it). */
@@ -284,13 +314,17 @@ final class OwnerDayFacts
                 ? OrderSnapshots::resendFigures($db, $channelId, (string) $o['order_ref']) : null;
             $f['at_loss'] += ProfitViews::soldAtLoss($o, (int) $o['w_ours'], (int) $o['w_own'], $rs) ? 1 : 0;
         }
-        $pm = $db->one('SELECT COALESCE(SUM(n >= 2), 0) AS multi, COALESCE(SUM(part = 1), 0) AS part FROM (SELECT COUNT(*) AS n, MAX(p.is_partial) AS part '
+        // (OV18, 0097: of the part orders, the rest refunded: restRefunded()'s rule; a return label orl: sends no goods)
+        $pm = $db->one('SELECT COALESCE(SUM(n >= 2), 0) AS multi, COALESCE(SUM(part = 1), 0) AS part, COALESCE(SUM(part = 1 AND sending = 1 AND EXISTS (SELECT 1 '
+            . 'FROM sale_line l WHERE l.channel_id = x.channel_id AND l.order_ref = x.order_ref AND l.cancelled = 1 AND l.swap_kept = 0 AND l.removed_at IS NULL)), 0) '
+            . 'AS part_refunded FROM (SELECT o.channel_id, o.order_ref, COUNT(*) AS n, MAX(p.is_partial) AS part, SUM(p.parcel_ref NOT LIKE \'orl:%\') AS sending '
             . 'FROM sale_order o JOIN sale_parcel p ON p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL '
-            . 'WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.swap_only = 0 GROUP BY o.order_ref '
+            . 'WHERE o.day = ? AND o.channel_id = ? AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.swap_only = 0 GROUP BY o.channel_id, o.order_ref '
             . 'HAVING COUNT(*) >= 2 OR MAX(p.is_partial) = 1) x',
             [$day, $channelId]) ?? [];
         $f['multi_orders'] = (int) ($pm['multi'] ?? 0);
         $f['part_orders'] = (int) ($pm['part'] ?? 0);
+        $f['part_refunded'] = (int) ($pm['part_refunded'] ?? 0);
         [$lo, $hi] = ReportRefresh::bounds($day);
         $f['follow_parcels'] = (int) $db->value('SELECT COUNT(*) FROM sale_parcel p FORCE INDEX (ix_sale_parcel_label) JOIN sale_order o ON o.channel_id = p.channel_id '
             . 'AND o.order_ref = p.order_ref AND o.parent_ref IS NULL AND o.swap_only = 0 WHERE p.channel_id = ? AND p.label_at >= ? AND p.label_at < ? AND p.removed_at IS NULL '
@@ -375,13 +409,12 @@ final class OwnerDayFacts
      * up (orderFacts()' "all"), the payment ways (most first), the discounts per day, and the days of part / two-parcel orders (paid day),
      * follow-up parcels (label day) and re-sent orders (paid day).
      *
-     * The orders sent in part are split (OV18, partRefunded()): 'split' holds, per day and in total, those whose rest was refunded and those
-     * whose rest is to follow (the two add up to 'part'); null over SPLIT_MAX_DAYS days (the page then shows the one column of all of them).
+     * The orders sent in part (part) come in two (OV18): rest refunded (refunded, part_refunded) and rest to follow (to_follow, the others).
      *
      * @param list<int> $ids
      * @return array{all: array<string, int>, ways: array<string, int>, discounts: array<string, array{inc: int, orders: int}>, resent: array<string, int>,
-     *   partial: array{days: array<string, array{part: int, multi: int, follow: int, resent: int}>, total: array{part: int, multi: int, follow: int, resent: int},
-     *   split: array{days: array<string, array{refunded: int, to_follow: int}>, total: array{refunded: int, to_follow: int}}|null}}
+     *   partial: array{days: array<string, array{part: int, refunded: int, to_follow: int, multi: int, follow: int, resent: int}>,
+     *   total: array{part: int, refunded: int, to_follow: int, multi: int, follow: int, resent: int}}}
      */
     public static function read(Db $db, string $from, string $to, array $ids): array
     {
@@ -390,7 +423,7 @@ final class OwnerDayFacts
         $all = array_fill_keys($keys, 0);
         $discounts = [];
         $resent = [];
-        $blank = ['part' => 0, 'multi' => 0, 'follow' => 0, 'resent' => 0];
+        $blank = ['part' => 0, 'refunded' => 0, 'to_follow' => 0, 'multi' => 0, 'follow' => 0, 'resent' => 0];
         $days = [];
         foreach ($db->all('SELECT day, ' . implode(', ', array_map(static fn (string $f): string => "SUM({$f}) AS {$f}", self::FIELDS))
             . " FROM owner_day_fact WHERE day BETWEEN ? AND ? AND channel_id IN ({$in}) GROUP BY day ORDER BY day", [$from, $to, ...$ids]) as $r) {
@@ -404,7 +437,8 @@ final class OwnerDayFacts
             if ((int) $r['resent_orders'] > 0) {
                 $resent[$d] = (int) $r['resent_orders'];
             }
-            $p = ['part' => (int) $r['part_orders'], 'multi' => (int) $r['multi_orders'], 'follow' => (int) $r['follow_parcels'], 'resent' => (int) $r['resent_orders']];
+            $p = ['part' => (int) $r['part_orders'], 'refunded' => (int) $r['part_refunded'], 'to_follow' => (int) $r['part_orders'] - (int) $r['part_refunded'],
+                'multi' => (int) $r['multi_orders'], 'follow' => (int) $r['follow_parcels'], 'resent' => (int) $r['resent_orders']];
             if (array_filter($p) !== []) {
                 $days[$d] = $p;
             }
@@ -423,56 +457,7 @@ final class OwnerDayFacts
         }
         // the most used way first, then by name (as the cards always had it)
         uksort($ways, static fn (string $a, string $b): int => [$ways[$b], $a] <=> [$ways[$a], $b]);
-        // OV18: the orders sent in part split in two, worked out now (the same snapshot as the rows), only over a few weeks of days
-        $split = null;
-        if ($ids !== [] && \CW\Expenses\RegularCostMath::days($from, $to) <= self::SPLIT_MAX_DAYS) {
-            $refunded = self::partRefunded($db, $from, $to, $ids);
-            $split = ['days' => [], 'total' => ['refunded' => 0, 'to_follow' => 0]];
-            foreach ($days as $d => $p) {
-                // (never more than the day's orders sent in part: both are read in one snapshot, so it is never cut, but a figure is never below 0)
-                $r = min($refunded[$d] ?? 0, $p['part']);
-                $split['days'][$d] = ['refunded' => $r, 'to_follow' => $p['part'] - $r];
-                $split['total']['refunded'] += $r;
-                $split['total']['to_follow'] += $p['part'] - $r;
-            }
-        }
-        return ['all' => $all, 'ways' => $ways, 'discounts' => $discounts, 'resent' => $resent, 'partial' => ['days' => $days, 'total' => $total, 'split' => $split]];
-    }
-
-    /**
-     * OV18 (the owner, 8 Dec 2026, after the table counted Vape and Go order 1406347 as sent in part - 11 of its 12 items went, the 12th was
-     * never packed and was cancelled and refunded, which staff see as "one item refunded": "then you have to fix that tab. i need those in
-     * seperate coloum"): of the orders the facts count as sent in part (part_orders: paid, not a re-send, not a swap-only sub order, with a live
-     * parcel marked part of the order), those whose REST WAS REFUNDED, per paid day of $from..$to and the shops $ids. Worked out when the page
-     * is built from what CW already keeps of each order's snapshot (nothing stored, no new data from the shops). Such an order:
-     *  - has a live line the shop cancelled that is not a swapped one (sale_line.cancelled = 1, swap_kept = 0, removed_at IS NULL): Vape and Go,
-     *    Electrofag and Vape Big send orders_items.ordi_iscancelled (a refunded unit is cancelled there), the Woo shops a unit taken off the
-     *    order; a swapped line's replacement WAS sent (on its sub order), so it is no refund of the rest;
-     *  - and its part parcel is its only live parcel that sends goods (sale_parcel.removed_at IS NULL, a parcel_ref that is not a return label
-     *    orl:): nothing was sent after it.
-     * Every other order sent in part is "rest to follow": no line cancelled (the rest still waits), or a later parcel took some or all of it.
-     * The shops do not send which line went in which parcel, so an order with a line cancelled BEFORE packing whose missing item still waits
-     * counts as "rest refunded" until that item's parcel is made (it then moves to "rest to follow").
-     *
-     * @param list<int> $ids
-     * @return array<string, int> paid day => orders
-     */
-    public static function partRefunded(Db $db, string $from, string $to, array $ids): array
-    {
-        if ($ids === []) {
-            return [];
-        }
-        $in = implode(', ', array_fill(0, count($ids), '?'));
-        $out = [];
-        foreach ($db->all('SELECT o.day, COUNT(*) AS n FROM sale_order o '
-            . "WHERE o.day BETWEEN ? AND ? AND o.channel_id IN ({$in}) AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.swap_only = 0 "
-            . 'AND EXISTS (SELECT 1 FROM sale_parcel p WHERE p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL AND p.is_partial = 1) '
-            . "AND (SELECT COUNT(*) FROM sale_parcel q WHERE q.channel_id = o.channel_id AND q.order_ref = o.order_ref AND q.removed_at IS NULL AND q.parcel_ref NOT LIKE 'orl:%') = 1 "
-            . 'AND EXISTS (SELECT 1 FROM sale_line l WHERE l.channel_id = o.channel_id AND l.order_ref = o.order_ref AND l.removed_at IS NULL AND l.cancelled = 1 AND l.swap_kept = 0) '
-            . 'GROUP BY o.day ORDER BY o.day', [$from, $to, ...$ids]) as $r) {
-            $out[(string) $r['day']] = (int) $r['n'];
-        }
-        return $out;
+        return ['all' => $all, 'ways' => $ways, 'discounts' => $discounts, 'resent' => $resent, 'partial' => ['days' => $days, 'total' => $total]];
     }
 
     /**

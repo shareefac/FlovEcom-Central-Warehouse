@@ -11327,13 +11327,11 @@ final class Words
         'resend_cost' => 'Their cost',
         'paid_day' => 'Counted on the day the order was paid.',
         'partial' => 'Sent in part and follow-ups',
-        'part_orders' => 'Orders sent in part',
-        // OV18 (the owner, 8 Dec 2026: "i need those in seperate coloum"): the orders sent in part in two columns (OwnerDayFacts::partRefunded())
+        // OV18 (0097; the owner, 8 Dec 2026: "i need those in seperate coloum"): the orders sent in part in two columns (was one, "Orders sent in part")
         'part_refunded' => 'Sent in part, rest refunded',
         'part_to_follow' => 'Sent in part, rest to follow',
         'part_split_note' => 'Sent in part, rest refunded: the parcel went without some items, and those items were cancelled and refunded, so nothing more '
             . 'will be sent. Sent in part, rest to follow: the rest is still to be sent, or went in a later parcel.',
-        'part_split_over' => 'Orders sent in part are split into rest refunded and rest to follow for %s days or fewer: choose fewer days to see them apart.',
         'multi_orders' => 'Orders with 2+ parcels',
         'follow_parcels' => 'Follow-up parcels (by label day)',
         'resent_orders' => 'Re-sent orders',

@@ -338,27 +338,17 @@ $sumRows = static function (array $rows, string $k): int {
 <?php else: ?>
   <div class="table-wrap">
   <table class="stack rp-table dash-partial-table" data-sortable="1">
-<?php
-// OV18 (the owner, 8 Dec 2026: "i need those in seperate coloum"): the orders sent in part in two columns, rest refunded and rest to follow
-// (OwnerDayFacts::partRefunded(); the two add up to the orders sent in part); over SPLIT_MAX_DAYS days the one column of all of them, as before
-$ps = $d['partial']['split'] ?? null;
-$partCols = $ps === null ? ['part_orders' => static fn (array $p, string $k): int => $p['part']]
-    : ['part_refunded' => static fn (array $p, string $k): int => $ps['days'][$k]['refunded'] ?? 0, 'part_to_follow' => static fn (array $p, string $k): int => $ps['days'][$k]['to_follow'] ?? 0];
-?>
-    <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><?php foreach ($partCols as $w => $_): ?><th scope="col" class="num"><?= $e($D[$w]) ?></th><?php endforeach; ?><th scope="col" class="num"><?= $e($D['multi_orders']) ?></th><th scope="col" class="num"><?= $e($D['follow_parcels']) ?></th><th scope="col" class="num"><?= $e($D['resent_orders']) ?></th></tr></thead>
+<?php // OV18 (0097; the owner, 8 Dec 2026: "i need those in seperate coloum"): the orders sent in part in two columns, rest refunded and rest to follow ?>
+    <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><th scope="col" class="num"><?= $e($D['part_refunded']) ?></th><th scope="col" class="num"><?= $e($D['part_to_follow']) ?></th><th scope="col" class="num"><?= $e($D['multi_orders']) ?></th><th scope="col" class="num"><?= $e($D['follow_parcels']) ?></th><th scope="col" class="num"><?= $e($D['resent_orders']) ?></th></tr></thead>
     <tbody>
 <?php foreach ($d['partial']['days'] as $dayKey => $p): ?>
-      <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e(\CW\Ui\Html::day($dayKey)) ?></td><?php foreach ($partCols as $w => $v): ?><td class="num" data-label="<?= $e($D[$w]) ?>"><?= $n($v($p, (string) $dayKey)) ?></td><?php endforeach; ?><td class="num" data-label="<?= $e($D['multi_orders']) ?>"><?= $n($p['multi']) ?></td><td class="num" data-label="<?= $e($D['follow_parcels']) ?>"><?= $n($p['follow']) ?></td><td class="num" data-label="<?= $e($D['resent_orders']) ?>"><?= $n($p['resent']) ?></td></tr>
+      <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e(\CW\Ui\Html::day($dayKey)) ?></td><td class="num" data-label="<?= $e($D['part_refunded']) ?>"><?= $n($p['refunded']) ?></td><td class="num" data-label="<?= $e($D['part_to_follow']) ?>"><?= $n($p['to_follow']) ?></td><td class="num" data-label="<?= $e($D['multi_orders']) ?>"><?= $n($p['multi']) ?></td><td class="num" data-label="<?= $e($D['follow_parcels']) ?>"><?= $n($p['follow']) ?></td><td class="num" data-label="<?= $e($D['resent_orders']) ?>"><?= $n($p['resent']) ?></td></tr>
 <?php endforeach; ?>
     </tbody>
-    <tfoot><tr><th scope="row"><?= $e($D['total']) ?></th><?php foreach ($ps === null ? ['part_orders' => $d['partial']['total']['part']] : ['part_refunded' => $ps['total']['refunded'], 'part_to_follow' => $ps['total']['to_follow']] as $w => $v): ?><td class="num" data-label="<?= $e($D[$w]) ?>"><?= $n($v) ?></td><?php endforeach; ?><td class="num" data-label="<?= $e($D['multi_orders']) ?>"><?= $n($d['partial']['total']['multi']) ?></td><td class="num" data-label="<?= $e($D['follow_parcels']) ?>"><?= $n($d['partial']['total']['follow']) ?></td><td class="num" data-label="<?= $e($D['resent_orders']) ?>"><?= $n($d['partial']['total']['resent']) ?></td></tr></tfoot>
+    <tfoot><tr><th scope="row"><?= $e($D['total']) ?></th><td class="num" data-label="<?= $e($D['part_refunded']) ?>"><?= $n($d['partial']['total']['refunded']) ?></td><td class="num" data-label="<?= $e($D['part_to_follow']) ?>"><?= $n($d['partial']['total']['to_follow']) ?></td><td class="num" data-label="<?= $e($D['multi_orders']) ?>"><?= $n($d['partial']['total']['multi']) ?></td><td class="num" data-label="<?= $e($D['follow_parcels']) ?>"><?= $n($d['partial']['total']['follow']) ?></td><td class="num" data-label="<?= $e($D['resent_orders']) ?>"><?= $n($d['partial']['total']['resent']) ?></td></tr></tfoot>
   </table>
   </div>
-<?php if ($ps === null): ?>
-  <p class="note"><?= $say('DASH', 'part_split_over', \CW\Profit\OwnerDayFacts::SPLIT_MAX_DAYS) ?></p>
-<?php else: ?>
   <p class="muted"><?= $e($D['part_split_note']) ?></p>
-<?php endif; ?>
   <p class="muted"><?= $e($D['partial_note']) ?></p>
 <?php endif; ?>
 </section>
