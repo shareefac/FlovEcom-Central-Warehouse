@@ -15,7 +15,7 @@ use CW\Tests\Support\TestDb;
 /**
  * RCF1-RCF6 (builder G1, 8 Dec 2026; tools/grn_price_fix/DESIGN.md): under-priced Goods In lines get their order line's price for the
  * buying prices (the owner: "The order prices"), through CW's own cost engine, run as the lead runs the tools (their own php process,
- * --db --admin, GRNFIX_ROOT = this tree), on made-up items ordered alike (15 at £2.75 an item):
+ * --db --admin, GRNFIX_ROOT = this tree), on made-up items ordered alike (3 packs of 5 at £13.75: 15 at £2.75 an item):
  *  - X keyed with the slip (a pack of 5 at "£2.75 a pack": 55p an item), its twin Y keyed right (a pack of 5 at £13.75): sales before and
  *    after, a later delivery of both at £3.00; the fix makes X's whole price history, its price now and (after bin/recost_sales.php) its
  *    sales exactly Y's; the dry run writes nothing; the forecast is what the re-cost writes; a later rebuild of X keeps the fix (the reason
@@ -129,10 +129,10 @@ final class GrnPriceFixTest extends ArrivalsTestCase
     }
 
     /**
-     * The made-up world: X, Y, Z and W each ordered 15 at £2.75 an item, started at £2.00 with 10 on hand. X received 3 packs of 5 keyed with
+     * The made-up world: X, Y, Z and W each ordered 3 packs of 5 at £13.75 a pack (15 at £2.75 an item), started at £2.00 with 10 on hand. X received 3 packs of 5 keyed with
      * the slip ("£2.75 a pack": 55p an item), Y the same keyed right (£13.75 a pack); Z 3 packs of 5 at £2.00 a pack (another mistake: 40p,
      * x 5 is not the order's £2.75); W keyed with the slip. Sales of X and Y on 20 Nov, after the receipts and after a later delivery of both
-     * (10 at £3.00, no order).
+     * (2 packs of 5 at £15.00: 10 at £3.00, no order).
      *
      * @return array<string, mixed>
      */
@@ -143,7 +143,7 @@ final class GrnPriceFixTest extends ArrivalsTestCase
         $sid = (int) $s['id'];
         $o = [];
         foreach (['X', 'Y', 'Z', 'W'] as $k) {
-            $o[$k] = $this->approvedPoFor($buyer, $sid, 15, 1, '2.7500');
+            $o[$k] = $this->approvedPoFor($buyer, $sid, 3, 5, '13.7500'); // 3 packs of 5 at £13.75 a pack: £2.75 an item
         }
         $sku = array_map(static fn (array $a): int => (int) $a['sku'], $o);
         $this->listing($site, self::VARIANT['X'], $sku['X']);
@@ -164,7 +164,7 @@ final class GrnPriceFixTest extends ArrivalsTestCase
         $this->gEngine()->run();
         $b = $this->gOrder($ch, '9102', Clock::db(Clock::now()), ['X' => 1, 'Y' => 1]);
         foreach (['X', 'Y'] as $k) {
-            $this->delivered($desk, $sid, [['sku_id' => $sku[$k], 'supplier_item_id' => (int) $o[$k]['si']['id'], 'packs' => 10, 'units_per_pack' => 1, 'pack_price' => '3.00']]);
+            $this->delivered($desk, $sid, [['sku_id' => $sku[$k], 'supplier_item_id' => (int) $o[$k]['si']['id'], 'packs' => 2, 'units_per_pack' => 5, 'pack_price' => '15.00']]);
         }
         usleep(1_100_000);
         $this->gEngine()->run();
