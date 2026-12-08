@@ -24436,3 +24436,41 @@ same order as today's 2.5 s bound that every guarded delivery write already has)
 runs once, by hand, at a quiet hour with --hold-sec=30, the tool prints the real hold, and a shop's checkout never depends on CW (the owner,
 2 Dec 2026): a slow reservation is never a lost sale. Making those channel writes NOWAIT, or moving the allocations' foreign-key writes out of
 the guarded transaction, would change every delivery write and the relay: not for this fix.
+
+## Under-priced Goods In lines: their order price for the buying prices (branch `cw-grn-price-fix-8dec`, builder G1, 8 Dec 2026; RCF1-RCF6; migration 0098)
+
+**RCF1. The problem and the owner's word.** 115 lines (112 items) of 26 posted receipts (23 Nov - 7 Dec; BH DISTRIBUTION LTD, ANGEL,
+UNIVERSAL; each against a purchase order, none with a supplier invoice in CW) were keyed with ONE item's price as the price of a pack of N
+(N > 1): e.g. a pack of 5, 3 packs, "£2.75 a pack" booked 15 items at 55p where the order says £2.75 an item. The cost engine took the
+receipt's price, so those items looked too cheap and their sales since showed too much profit. The owner (CW chat, 8 Dec ~19:25 UK): "The
+order prices".
+
+**RCF2. A correction is a row of its own (0098 receipt_cost_fix), never a change of the posted receipt.** A posted receipt's price lives in
+its stock rows (stock_ledger: append-only, D23), its lines (under the write-once grn_posting anchor, G3) and must agree between them (G4);
+CW has no revaluation path (stock_value_ledger's cost_adjust belongs to IM8's Valuation.php, never built). One row per corrected line: the
+receipt, line and item, the price it was posted with, the corrected price, the order line it came from, the run, the reason, who. Append-only
+(the app login: SELECT, INSERT); the NEWEST row of a line is in force: a `fix` gives its price, an `undo` (naming its fix) the posted one again.
+
+**RCF3. Only the cost engine reads it** (CostEngine::receiptUnitCost), in the three places it takes a receipt line's own price: a delivery's
+event (ledgerEvent; a reversal's rows by the receipt it takes back), receiptBasis' fallback and an invoice's "booked" price of a line it has no
+receipt event of (documentEvents). Every later rebuild of the item reads it again, so a late event never loses it (a hand-written history
+would). The receipt event's note says "its unit price corrected: receipt_cost_fix <id>". Nothing else changes: the receipt pages, the stock
+value reports, CW's stock average (report_item, ReportViews, CostHints) and an invoice made from the receipt keep the posted price (RCF6).
+
+**RCF4. The tool (tools/grn_price_fix/fix_grn_prices.php, outside the release; DESIGN.md).** The lead's list "GRN number, CW code, posted
+unit cost, order unit cost" read strictly (the whole list refused, nothing written, naming line and column); under the cost job's lock
+(busy: exit 4), the receipts FOR SHARE and the items' item_cost rows FOR UPDATE, in ONE transaction: each line a posted receipt against an
+order, with no supplier invoice or credit note naming it, the item on exactly one of its lines at exactly the list's posted price (stale
+guard) as are its stock rows, the order line's price exactly the list's, the slip proven (pack of N > 1, posted x N = order within a penny),
+no correction in force, every stock row read by the job; then a fix row and an audit row (receipt_cost.fixed) per line and
+CostEngine::rebuild() of each item, checked: the same sources exactly, each corrected line's receipt events at the order price. The dry run
+does all of it and rolls back; --apply needs --forecast (what bin/recost_sales.php will write, made before the commit); a budget is checked
+before the commit. The sales: bin/recost_sales.php --items --source=cw_cost --from=<the first corrected delivery's UK day> --to=<today>.
+
+**RCF5. The way back (undo_grn_prices.php).** On the owner's word: every fix of one apply run (--of-run, --expect-n from the lead's own
+record) still in force gets an `undo` row and an audit row (receipt_cost.fix_undone), then each item is rebuilt (the posted prices, every later
+event kept); refused whole when one is not in force any more. Then the sales are re-costed again.
+
+**RCF6. Left as posted (for the lead / owner).** The receipts still show the keyed price; the stock value reports and CW's stock average use
+it; a supplier invoice made "from the receipt" starts from it. When the real invoice is posted, "invoice price wins" works on top of the
+corrected price.

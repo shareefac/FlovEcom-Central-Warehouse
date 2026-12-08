@@ -20,7 +20,8 @@ use CW\StockOps\CostHints;
  * last order price), else none. Each item gets one `start` event at the start time (profit.cost_start, midnight UK).
  *
  * THEN, in time order (run(), bin/refresh_item_cost.php every 10 minutes; the seed runs it from the start):
- *  - a delivery (a goods receipt's goods_in row, its own unit price ex VAT) moves the average with its units; a receipt made for a final
+ *  - a delivery (a goods receipt's goods_in row, its own unit price ex VAT, or the correction of it in force: receipt_cost_fix, RCF3) moves
+ *    the average with its units; a receipt made for a final
  *    invoice whose goods were on their way takes that invoice's landed price; a delivery taken back takes its units out at the price
  *    they came in at;
  *  - a supplier invoice made final: each goods line's landed price (its amount, plus the invoice's carriage, duty and other charges spread
@@ -652,10 +653,12 @@ final class CostEngine
     {
         $sku = (int) $r['sku_id'];
         $qty = (int) $r['qty_delta'];
-        $own = ProfitMath::e4((string) $r['unit_cost']) ?? 0;
-        $onHand = $this->onHandBefore($sku, (int) $r['id']);
         $doc = (int) $r['document_id'];
         $line = $r['document_line'] === null ? null : (int) $r['document_line'];
+        // The line's own price: as posted, unless a correction of it is in force (RCF3: a reversal's rows by the receipt it takes back).
+        [$cost, $fix] = $this->receiptUnitCost($r['reverses_id'] !== null && $qty < 0 ? (int) $r['reverses_id'] : $doc, $line, $sku, (string) $r['unit_cost']);
+        $own = ProfitMath::e4($cost) ?? 0;
+        $onHand = $this->onHandBefore($sku, (int) $r['id']);
         // Its time is when its units were on hand: when its operation was made final (its place in the item's commit order, stock_value_seq),
         // the clock "units on hand at a moment" reads too (the Codex check of 3f1b54e, M1; the booking's own time is kept in the ledger).
         $at = (string) ($r['seq_at'] ?? $r['created_at']);
@@ -701,9 +704,31 @@ final class CostEngine
                 $note = 'a delivery of an invoice\'s goods on their way, at the invoice\'s landed price' . ($credited ? ', less its credits' : '');
             }
         }
+        if ($fix !== null) {
+            $note .= " (its unit price corrected: receipt_cost_fix {$fix})";
+        }
         return [$this->write(['sku_id' => $sku, 'source_at' => $at, 'kind' => 'receipt', 'source_key' => 'ledger:' . (int) $r['id'], 'document_id' => $doc,
             'document_line' => $line, 'doc_ref' => (string) $r['doc_ref'], 'ref_document_id' => $refDoc, 'ref_line' => $refLine, 'units' => $qty, 'on_hand' => $onHand,
             'price_e4' => $price, 'booked_e4' => null, 'note' => $note])];
+    }
+
+    /**
+     * The unit price the buying prices take for a receipt line (docs/decisions.md RCF3): the price it was posted with ($posted: its stock rows'
+     * and its document line's), unless a correction of it is in force: the NEWEST receipt_cost_fix row of the line (and item) is a `fix`
+     * (its unit_cost); an `undo` puts the posted price back. The posted receipt and its stock rows are never changed (append-only, G3, G4);
+     * only this job reads the correction (tools/grn_price_fix writes it and rebuilds the item: every receipt line the way a twin keyed right
+     * gives it).
+     *
+     * @return array{0: string, 1: ?int} the unit price (GBP, as the ledger writes it) and the correction in force (its id; null: as posted)
+     */
+    private function receiptUnitCost(int $grn, ?int $line, int $sku, string $posted): array
+    {
+        if ($line === null) {
+            return [$posted, null];
+        }
+        $r = $this->db->one('SELECT id, kind, CAST(unit_cost AS CHAR) AS unit_cost FROM receipt_cost_fix WHERE document_id = ? AND document_line = ? AND sku_id = ? '
+            . 'ORDER BY id DESC LIMIT 1', [$grn, $line, $sku]);
+        return $r !== null && $r['kind'] === 'fix' && $r['unit_cost'] !== null ? [(string) $r['unit_cost'], (int) $r['id']] : [$posted, null];
     }
 
     /**
@@ -777,8 +802,9 @@ final class CostEngine
             $came = (int) $this->db->value("SELECT COALESCE(SUM(qty_delta), 0) FROM stock_ledger WHERE document_id = ? AND document_line = ? AND sku_id = ? "
                 . "AND movement_type = 'goods_in' AND bucket = 'on_hand' AND qty_delta > 0", [$grn, $line, $sku]);
         }
-        $own ??= ProfitMath::e4((string) ($this->db->value("SELECT CAST(unit_cost AS CHAR) FROM stock_ledger WHERE document_id = ? AND document_line = ? AND sku_id = ? "
-            . "AND movement_type = 'goods_in' AND bucket = 'on_hand' AND qty_delta > 0 AND unit_cost IS NOT NULL ORDER BY id LIMIT 1", [$grn, $line, $sku]) ?? '0')) ?? 0;
+        $own ??= ProfitMath::e4($this->receiptUnitCost($grn, $line, $sku, (string) ($this->db->value("SELECT CAST(unit_cost AS CHAR) FROM stock_ledger WHERE document_id = ? "
+            . "AND document_line = ? AND sku_id = ? AND movement_type = 'goods_in' AND bucket = 'on_hand' AND qty_delta > 0 AND unit_cost IS NOT NULL ORDER BY id LIMIT 1",
+            [$grn, $line, $sku]) ?? '0'))[0]) ?? 0;
         $landed = [];
         foreach ($this->landed($inv[0]) as $g) {
             if (in_array($g['line_no'], $inv[1], true) && $g['price_e4'] !== null && $g['units'] > 0) {
@@ -936,7 +962,8 @@ final class CostEngine
                 $b = $this->db->value("SELECT price_e4 FROM item_cost_event WHERE kind = 'receipt' AND document_id = ? AND document_line = ? AND sku_id = ? AND timeline = ? "
                     . 'ORDER BY id LIMIT 1', [$gd, $gl, $sku, $this->tl($sku)]);
                 $booked = $b !== null ? (int) $b
-                    : ProfitMath::e4((string) ($this->db->value('SELECT CAST(unit_cost AS CHAR) FROM document_line WHERE document_id = ? AND line_no = ?', [$gd, $gl]) ?? '0'));
+                    : ProfitMath::e4($this->receiptUnitCost($gd, $gl, $sku, (string) ($this->db->value('SELECT CAST(unit_cost AS CHAR) FROM document_line WHERE document_id = ? '
+                        . 'AND line_no = ?', [$gd, $gl]) ?? '0'))[0]);
             }
             // The units it bills that are still on hand, never more than the units of the billed delivery that can still be here: the fewest on
             // hand since that delivery came, in the item's commit order (the final review of 6d59eda, c-HIGH2 / a-M6, PR100: a delivery sold out
