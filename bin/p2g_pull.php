@@ -20,8 +20,13 @@ declare(strict_types=1);
  *   php bin/p2g_pull.php --label-undo [--apply] [--account=...]   the label fallback's way back (PGL16; THIS release's code, before a switch to
  *                                                                 a release without its label guard): every account (or the one named), a dry
  *                                                                 run unless --apply; clears each parcel number a label put that placed nothing
- *                                                                 on an order (unpinned); last line EXACTLY "LABEL UNDO DRY: <n> numbers on <m>
+ *                                                                 on an order (unpinned); each pinned one it keeps named: "kept <account>
+ *                                                                 P2G<line> parcel <n>: <number> pinned to CW <order ref> / <parcel ref> (<shop>)"
+ *                                                                 (PGL17); last line EXACTLY "LABEL UNDO DRY: <n> numbers on <m>
  *                                                                 lines would be cleared" / "LABEL UNDO DONE: <n> numbers cleared on <m> lines"
+ * The 10-minute job (PGL17): run from a release folder that is no longer the live release (a rollback switched /opt/cw-prod meanwhile): "<account>:
+ * not the live release any more: nothing done (...)", exit 0, nothing written; a run that fails after it started prints its job line, "failed", before
+ * its error.
  *
  * Options are read strictly (a misspelt one is a usage error, never the pull). Exit codes: 0 done (also: switched off; the 10-minute job when
  * another run holds the lock) · 1 a problem (Parcel2Go not read, an invoice refused: the run is recorded as failed, what was read stays, its
@@ -33,6 +38,7 @@ use CW\Caller;
 use CW\Config;
 use CW\CwException;
 use CW\Ops\Cli;
+use CW\Ops\LiveRelease;
 use CW\Profit\CurlP2gHttp;
 use CW\Profit\P2gApi;
 use CW\Profit\P2gKey;
@@ -68,6 +74,11 @@ exit(Cli::main('p2g_pull', ['account:', 'import:', 'switch-on', 'switch-off', 'u
             foreach ($r['parcels'] as $p) {
                 $say(sprintf('%s P2G%d parcel %d: %s - no order placed through it: %s', $p['account'], $p['line'], $p['parcel'], $p['tracking'],
                     $apply ? 'cleared' : 'would be cleared'));
+            }
+            // PGL17: each pinned label number it keeps, named with the CW order / parcel (and shop) it is pinned to, for a person to check
+            foreach ($r['kept_pins'] as $p) {
+                $say(sprintf('kept %s P2G%d parcel %d: %s pinned to CW %s / %s (%s)', $p['account'], $p['line'], $p['parcel'], $p['tracking'], $p['order_ref'],
+                    $p['parcel_ref'], $p['channel']));
             }
             $say("kept: {$r['kept']} label numbers pinned to their order (a Royal Mail CW parcel)");
             $say($apply ? "LABEL UNDO DONE: {$r['numbers']} numbers cleared on {$r['lines']} lines" : "LABEL UNDO DRY: {$r['numbers']} numbers on {$r['lines']} lines would be cleared");
@@ -141,7 +152,24 @@ exit(Cli::main('p2g_pull', ['account:', 'import:', 'switch-on', 'switch-off', 'u
             }
             $deadline = microtime(true) + P2G_DEADLINE_SEC;
             $api = new P2gApi(P2gKey::load(P2gKey::path($keyDir, $account), $account), new CurlP2gHttp(), null, $deadline);
-            $r = $p2g->run($caller, $account, $api, new PdftotextText(), $deadline);
+            try {
+                // PGL17 (previous #5): under the Parcel2Go lock, before it reads or writes anything, the run asks whether THIS code is still the
+                // live release (its own folder's REVISION against the live link's, LiveRelease): a rollback may have switched the link while this
+                // pull waited for the lock or proved a key
+                $r = $p2g->run($caller, $account, $api, new PdftotextText(), $deadline, static fn (): ?string => LiveRelease::gone(dirname(__DIR__)));
+            } catch (Throwable $e) {
+                // PGL17 (previous #13): a run that failed after it started says its counts first, "failed" (e.g. its replan failed after a label
+                // read failed): the morning gate sees its label failures
+                $failed = $p2g->failedRun();
+                if ($failed !== null) {
+                    $say(Parcel2Go::jobLine($account, $failed));
+                }
+                throw $e; // then its error line, as before
+            }
+            if ($r['result'] === 'not_live') {
+                $say("{$account}: not the live release any more: nothing done ({$r['why']})");
+                return Cli::OK;
+            }
             // the label fallback's counts (PGL16), CW's own words only: "labels: N read, M numbers, E empty, U unavailable (404/408), F failed"
             // (Parcel2Go::jobLine: PDFs read, numbers put, answers with no label, not ready, failed): the go-live kit parses it
             $say(Parcel2Go::jobLine($account, $r));

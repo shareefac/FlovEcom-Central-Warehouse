@@ -107,6 +107,8 @@ final class Parcel2Go
     private array $starts = [];
     /** @var array<string, array<int, string>> "account:P2G number" => its parcels' numbers read from its label (labelNumbers()), once per run */
     private array $fromLabel = [];
+    /** @var array<string, int|string|null>|null what the last run() counted when it failed after it started (failedRun(); PGL17) */
+    private ?array $failed = null;
 
     /** @param (\Closure(): \DateTimeImmutable)|null $clock */
     public function __construct(private readonly Db $db, ?\Closure $clock = null, int $lockWaitSec = DeliveryBills::LOCK_WAIT_SEC)
@@ -161,12 +163,22 @@ final class Parcel2Go
 
     /**
      * One run of the 10-minute job for one account (see the class). Nothing when the account is switched off.
+     * $live (PGL17, the Codex re-check's previous #5): asked FIRST under the Parcel2Go lock, before anything is read or written: a reason (bin/
+     * p2g_pull.php: LiveRelease::gone of its own folder) = this code is no longer the live release (a rollback switched the live link while
+     * this pull waited for the lock or proved a key): nothing is done, ['result' => 'not_live', 'why' => reason]. A run that fails after it
+     * started keeps what it counted for failedRun().
      *
+     * @param (\Closure(): ?string)|null $live
      * @return array<string, int|string|null>
      */
-    public function run(Caller $caller, string $key, P2gApi $api, P2gPdfText $pdf, ?float $deadline = null): array
+    public function run(Caller $caller, string $key, P2gApi $api, P2gPdfText $pdf, ?float $deadline = null, ?\Closure $live = null): array
     {
-        return $this->locked(function () use ($caller, $key, $api, $pdf, $deadline): array {
+        $this->failed = null;
+        return $this->locked(function () use ($caller, $key, $api, $pdf, $deadline, $live): array {
+            $gone = $live === null ? null : $live();
+            if ($gone !== null) {
+                return ['result' => 'not_live', 'why' => $gone];
+            }
             $acct = self::account($this->db, $key);
             if (!$acct['on']) {
                 return ['result' => 'off'];
@@ -188,11 +200,24 @@ final class Parcel2Go
                 $this->replan($caller, $acct, $run, $deadline, $sum);
                 $this->endRun($run, 'ok', $sum, $api->calls(), null);
             } catch (\Throwable $e) {
+                $this->failed = ['result' => 'failed', 'run' => $run, 'calls' => $api->calls()] + $sum; // first: the job prints it (PGL17)
                 $this->endRun($run, 'failed', $sum, $api->calls(), self::why($e));
                 throw $e;
             }
             return ['result' => 'ok', 'run' => $run, 'calls' => $api->calls()] + $sum;
         });
+    }
+
+    /**
+     * What the last run() counted when it FAILED after it started (result 'failed'; e.g. a label read failed and the replan then threw), else
+     * null (PGL17, the Codex re-check's previous #13): bin/p2g_pull.php prints its jobLine() before the error, so the morning gate sees the
+     * run's label failures.
+     *
+     * @return array<string, int|string|null>|null
+     */
+    public function failedRun(): ?array
+    {
+        return $this->failed;
     }
 
     /**
@@ -1320,8 +1345,12 @@ final class Parcel2Go
      * number the feed put there since is the feed's). Under the Parcel2Go lock (busy: nothing done); one transaction with ONE audit row a run
      * (p2g.label_undo: lines, numbers, the parcels cleared) and the estimate's revision moved on (DE18: a parcel's number is its input);
      * $apply false: what it would do, nothing written. A second run clears nothing. An audit row it cannot read refuses the whole run.
+     * PGL17 (the Codex re-check's ten findings #2): every label number it KEEPS because it is pinned is named (kept_pins: the account, the line,
+     * the parcel, the number and the CW shop, order and parcel it is pinned to; in the audit row too), for a person to check; none is cleared.
      *
-     * @return array{lines: int, numbers: int, kept: int, parcels: list<array{account_id: int, account: string, line: int, parcel: int, tracking: string}>}
+     * @return array{lines: int, numbers: int, kept: int, parcels: list<array{account_id: int, account: string, line: int, parcel: int, tracking: string}>,
+     *   kept_pins: list<array{account_id: int, account: string, line: int, parcel: int, tracking: string, channel_id: int, channel: string, order_ref: string,
+     *   parcel_ref: string}>}
      */
     public function labelUndo(Caller $caller, bool $apply, ?string $key = null, int $waitSec = self::LOCK_WAIT_SEC): array
     {
@@ -1364,29 +1393,37 @@ final class Parcel2Go
             $want = array_filter($filled, static fn (array $f, string $k): bool => ($cleared[$k] ?? 0) < $f[0] && ($only === null || $f[1] === $only), ARRAY_FILTER_USE_BOTH);
             return $this->db->transaction(function (Db $db) use ($caller, $apply, $key, $want, $names): array {
                 $out = [];
-                $kept = 0;
+                $pins = [];
                 foreach (array_chunk($want, 200, true) as $chunk) {
                     $params = [];
                     foreach ($chunk as $f) {
                         array_push($params, $f[1], $f[2], $f[3]);
                     }
-                    foreach ($db->all('SELECT account_id, order_line_id, parcel_no, tracking_no, tracking_source, cw_parcel_ref FROM p2g_parcel WHERE '
+                    foreach ($db->all('SELECT account_id, order_line_id, parcel_no, tracking_no, tracking_source, cw_channel_id, cw_order_ref, cw_parcel_ref, '
+                        . '(SELECT c.code FROM channel c WHERE c.id = p2g_parcel.cw_channel_id) AS cw_channel FROM p2g_parcel WHERE '
                         . implode(' OR ', array_fill(0, count($chunk), '(account_id = ? AND order_line_id = ? AND parcel_no = ?)')) . ($apply ? ' FOR UPDATE' : ''), $params) as $r) {
                         $f = $chunk[(int) $r['account_id'] . ':' . (int) $r['order_line_id'] . ':' . (int) $r['parcel_no']];
                         if ($r['tracking_no'] === null || (string) $r['tracking_no'] !== $f[4] || $r['tracking_source'] !== 'tracking_api') {
                             continue; // no longer the label's number
                         }
+                        $p = ['account_id' => $f[1], 'account' => $names[$f[1]] ?? (string) $f[1], 'line' => $f[2], 'parcel' => $f[3], 'tracking' => $f[4]];
                         if ($r['cw_parcel_ref'] !== null) {
-                            $kept++; // pinned: its money is on that order through it
+                            // pinned: its money is on that order through it: kept, and NAMED with the CW order and parcel it is pinned to, for a
+                            // person to check (PGL17, the Codex re-check's ten findings #2)
+                            $pins[] = $p + ['channel_id' => (int) $r['cw_channel_id'], 'channel' => (string) ($r['cw_channel'] ?? $r['cw_channel_id']),
+                                'order_ref' => (string) $r['cw_order_ref'], 'parcel_ref' => (string) $r['cw_parcel_ref']];
                             continue;
                         }
-                        $out[] = ['account_id' => $f[1], 'account' => $names[$f[1]] ?? (string) $f[1], 'line' => $f[2], 'parcel' => $f[3], 'tracking' => $f[4]];
+                        $out[] = $p;
                     }
                 }
-                usort($out, static fn (array $a, array $b): int => [$a['account_id'], $a['line'], $a['parcel']] <=> [$b['account_id'], $b['line'], $b['parcel']]);
+                $order = static fn (array $a, array $b): int => [$a['account_id'], $a['line'], $a['parcel']] <=> [$b['account_id'], $b['line'], $b['parcel']];
+                usort($out, $order);
+                usort($pins, $order);
+                $kept = count($pins);
                 $lines = count(array_unique(array_map(static fn (array $p): string => $p['account_id'] . ':' . $p['line'], $out)));
                 if (!$apply) {
-                    return ['lines' => $lines, 'numbers' => count($out), 'kept' => $kept, 'parcels' => $out];
+                    return ['lines' => $lines, 'numbers' => count($out), 'kept' => $kept, 'parcels' => $out, 'kept_pins' => $pins];
                 }
                 foreach ($out as $p) {
                     $db->exec('UPDATE p2g_parcel SET tracking_no = NULL, tracking_source = NULL WHERE account_id = ? AND order_line_id = ? AND parcel_no = ? AND tracking_no = ? '
@@ -1394,11 +1431,11 @@ final class Parcel2Go
                         || throw new CwException('busy', 'a Parcel2Go parcel changed while its label number was cleared: nothing was done, run it again', 503);
                 }
                 Audit::write($db, $caller, self::LABEL_UNDO_AUDIT, 'parcel2go', $key ?? 'all', null, ['lines' => $lines, 'numbers' => count($out), 'kept' => $kept,
-                    'parcels' => $out]);
+                    'parcels' => $out, 'kept_pins' => $pins]);
                 if ($out !== []) {
                     DeliveryEstimateRevision::bump($db, 'p2g.label_undo'); // DE18: a parcel's number is the estimate's input; the last statement
                 }
-                return ['lines' => $lines, 'numbers' => count($out), 'kept' => $kept, 'parcels' => $out];
+                return ['lines' => $lines, 'numbers' => count($out), 'kept' => $kept, 'parcels' => $out, 'kept_pins' => $pins];
             });
         }, $waitSec);
     }

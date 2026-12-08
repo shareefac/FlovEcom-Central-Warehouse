@@ -201,9 +201,10 @@ final class P2gApi
      *  - an answer that does not add up: REFUSED, p2g_label_mismatch (the caller counts it failed): it says labels failed (FailedLabels above 0),
      *    its SuccessfulLabels is not the labels it holds, its labels are not one for each of the line's $parcels, a label names a Parcel2Go
      *    line that is not this one (LABEL_P2G_REF), or two labels print the same number;
-     *  - else each label PDF is read (labelPdfs() counts it): its number is the ONE Royal Mail number of its text printed at least
-     *    LABEL_RM_PRINTED times (labelTokens(): whole tokens); a label without such a number gives NO number of the line (state 'read', [] : never
-     *    a part, never a guess); else state 'read' with one number a label.
+     *  - else EACH label PDF is read (labelPdfs() counts it) and checked before the line is classed (PGL17): its number is the ONE Royal Mail
+     *    number of its text printed at least LABEL_RM_PRINTED times (labelTokens(): whole tokens); any label naming another line or printing a
+     *    number another label of the line prints refuses the line (p2g_label_mismatch, above); then a label without such a number gives NO number
+     *    of the line (state 'read', [] : never a part, never a guess); else state 'read' with one number a label.
      * The PDFs and their text hold the customer's name and address: they live only in this call (never stored, logged, printed or put in a
      * refusal; the text is read through $pdf, PdftotextText: the PDF on the converter's standard input, nothing written to disk).
      *
@@ -262,7 +263,10 @@ final class P2gApi
         if (count($labels) !== $parcels) {
             throw $mismatch('not one label for each of its parcels');
         }
+        // EVERY label is read and checked (its references, its number) before the line is classed (PGL17, the second re-check: a first label with
+        // no usable number ended the read, so a later one naming another line, or repeating another's number, went unseen)
         $out = [];
+        $unusable = false;
         foreach ($labels as $b64) {
             $left = $this->labelLeft($until);
             if ($left !== null && $left <= 0) {
@@ -282,13 +286,17 @@ final class P2gApi
                 throw $mismatch('a label names another Parcel2Go line');
             }
             if (count($found) !== 1 || reset($found) < self::LABEL_RM_PRINTED) {
-                return ['state' => self::LABEL_READ_STATE, 'numbers' => []]; // none, more than one, or printed once: no number of this line from its labels
+                $unusable = true; // none, more than one, or printed once: no number of this line from its labels (the others still checked)
+                continue;
             }
             $n = (string) array_key_first($found);
             if (isset($out[$n])) {
                 throw $mismatch('two of its labels print the same number');
             }
             $out[$n] = true;
+        }
+        if ($unusable) {
+            return ['state' => self::LABEL_READ_STATE, 'numbers' => []]; // every label checked, one gives no number: none of the line's (never a part)
         }
         $out = array_map('strval', array_keys($out));
         sort($out, SORT_STRING);

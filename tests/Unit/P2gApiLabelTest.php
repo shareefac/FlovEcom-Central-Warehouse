@@ -307,6 +307,38 @@ final class P2gApiLabelTest extends TestCase
             'every Parcel2Go reference (6 digits or more), each once');
     }
 
+    public function testEveryLabelIsCheckedBeforeTheLineIsClassed(): void
+    {
+        // PGL17 (the second re-check, new Medium): a first label with no usable number ended the read at once ("read", 0 numbers), so a later
+        // label naming another Parcel2Go line, or two later labels printing one number, were never looked at (a read, no failure). Every label
+        // PDF is now read and checked (its references, its number) before the line is classed: any of them naming another line, or printing a
+        // number another label of the line prints, refuses the whole line (p2g_label_mismatch, counted failed); only then does a label with no
+        // usable number make the line "read" with 0 numbers
+        $p = ['%PDF-1.4 a', '%PDF-1.4 b', '%PDF-1.4 c'];
+        $other = str_replace('P2G150000401', 'P2G150000402', self::labelText('YD000000402GB'));
+        foreach (['no number on the first, another line on the second' => [[$p[0], $p[1]], [$p[0] => self::labelText(), $p[1] => $other]],
+            'a number printed once on the first, another line on the second' => [[$p[0], $p[1]], [$p[0] => "  ROYAL MAIL\n  Tracking No: YD000000401GB\n", $p[1] => $other]],
+            'two numbers on the first, another line on the second' => [[$p[0], $p[1]], [$p[0] => self::labelText('YD000000401GB', 'YD000000499GB'), $p[1] => $other]],
+            'no number on the first, one number on the two others' => [$p, [$p[0] => self::labelText(), $p[1] => self::labelText('YD000000402GB'),
+                $p[2] => self::labelText('YD000000402GB')]]] as $why => [$pdfs, $texts]) {
+            $api = self::api(self::served(self::labels(...$pdfs)));
+            try {
+                $api->labelTracking(150000401, self::HASH, new FakePdfText($texts), count($pdfs));
+                self::fail("{$why}: refused");
+            } catch (CwException $e) {
+                self::assertSame('p2g_label_mismatch', $e->errorCode, $why);
+                self::assertStringNotContainsString('150000402', $e->getMessage(), $why);
+                self::assertStringNotContainsString(P2gFixtures::PERSON, $e->getMessage(), $why);
+            }
+            self::assertSame(count($pdfs), $api->labelPdfs(), "{$why}: every label PDF was read");
+        }
+        // no usable number on the first, the second fine: read, 0 numbers (never a part of the line), the second read and checked too
+        $api = self::api(self::served(self::labels($p[0], $p[1])));
+        self::assertSame(['state' => 'read', 'numbers' => []], $api->labelTracking(150000401, self::HASH, new FakePdfText([$p[0] => self::labelText(),
+            $p[1] => self::labelText('YD000000402GB')]), 2));
+        self::assertSame(2, $api->labelPdfs());
+    }
+
     public function testAnAnswerWithNoLabelIsEmptyNotRead(): void
     {
         // PGL16 (the re-check, previous #13): HTTP 200 with Base64EncodedLabels null or [] is not a label read

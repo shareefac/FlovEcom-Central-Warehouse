@@ -22950,6 +22950,26 @@ earlier run cleared is the label's again only when a later p2g.label_tracking ro
 (p2g.label_undo: lines, numbers, kept, the parcels cleared), the estimate's revision moved on (DE18); a dry run without --apply; a second run
 clears 0. Last line EXACTLY "LABEL UNDO DRY: <n> numbers on <m> lines would be cleared" / "LABEL UNDO DONE: <n> numbers cleared on <m> lines".
 
+**PGL17. The second focused re-check** (CW-1234, 8 Dec 2026; the lead's brief BRIEF_C4_code.md on findings2.md). (a) EVERY label PDF of an
+answer is read and checked (its Parcel2Go references, its number) before the line is classed: a label naming another line, or printing a number
+another label of the line prints, refuses the whole line (p2g_label_mismatch, counted failed) even when an earlier label had no usable number;
+only then does a label without a usable number make the line "read" with 0 numbers (it used to end the read at the first such label, so a
+conflicting later label was never seen). (b) `--label-undo` NAMES every label number it keeps because it is pinned, one line each before the
+"kept: N" line: "kept <account> P2G<line> parcel <n>: <number> pinned to CW <order ref> / <parcel ref> (<shop code>)", and the same in the
+p2g.label_undo audit row (kept_pins: account, line, parcel, number, the shop's id and code, the order and parcel refs), for a person to check
+each pin before pulls come back; what it clears is unchanged. (c) A pull that fails after it started (e.g. a label read failed, then the replan
+threw) prints its job line with result "failed" and its label counts (Parcel2Go::failedRun) BEFORE its error line, so the morning gate sees the
+failure. (d) Under the Parcel2Go lock, before it reads or writes anything, a pull asks whether its own code is still the live release
+(CW\Ops\LiveRelease::gone of its own folder): production's installer builds each release in <P>-releases/<commit> with its REVISION and points
+the live link <P> at the live one (/opt/cw-prod-releases/<commit>, /opt/cw-prod; PHP runs a script with its links resolved, so a pull keeps its
+release folder after a switch); its folder's REVISION not the live link's (or either unreadable): "<account>: not the live release any more:
+nothing done (...)", exit 0, nothing written, no call to Parcel2Go. Code not run from such a folder (a checkout, staging's copy, a test box slot,
+the kit's trial folders /opt/cw-pk/releases/...) has nothing to compare with and runs as before. The key-page paste (P2gKeyDrop, before the
+lock) is not covered: it is the same in either release. (e) ACCEPTED by the lead, not built (findings2 previous #3, High): a label's number is
+its ONE Royal Mail number printed at least twice (PGL16 a); with an image-only barcode a customer reference printing another order's Royal Mail
+number twice could still pass the label rule, but the real labels print their own number twice (the probe), and dest() (a label's number only on
+a Royal Mail CW parcel, the window, one CW parcel) and tracking_twice (another Parcel2Go label with the same number) guard where its money goes.
+
 ## Delivery not billed yet (estimated) (CW-1197, branch `est-delivery`, 30 Nov 2026; DE1-DE12; migration 0087)
 
 Design: `cw_work/cw1197_estimated_delivery/PLAN.md` v3 (two Codex rounds of the plan; the owner's answers of 30 Nov 2026: Q1 yes, its own line

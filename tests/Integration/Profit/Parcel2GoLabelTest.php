@@ -65,7 +65,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
      * @return array{0: array<string, mixed>, 1: FakeP2gHttp}
      */
     private function pullLabels(array $lines, array $invoices = [], array $feed = [], array $labels = [], string $key = 'p2g_vapebig', ?float $deadline = null,
-        ?\Closure $slowFeed = null, ?\Closure $slowLabel = null): array
+        ?\Closure $slowFeed = null, ?\Closure $slowLabel = null, ?Parcel2Go $p2g = null): array
     {
         $pdf = new FakePdfText();
         foreach ($invoices as $tx => $text) {
@@ -113,7 +113,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
         });
         $api = new P2gApi(P2gFixtures::key($key), $http, static function (int $s): void {
         });
-        return [$this->p2g()->run(self::sys(), $key, $api, $pdf, $deadline), $http];
+        return [($p2g ?? $this->p2g())->run(self::sys(), $key, $api, $pdf, $deadline), $http];
     }
 
     /** @return list<int> the P2G numbers whose label was asked for */
@@ -438,8 +438,13 @@ final class Parcel2GoLabelTest extends P2gTestCase
         self::assertSame('LABEL UNDO DRY: 2 numbers on 2 lines would be cleared', end($out));
         self::assertStringContainsString('P2G150000491 parcel 1: YD000000491GB', $dry['out']);
         self::assertStringContainsString('P2G150000496 parcel 1: YD000000496GB', $dry['out']);
-        self::assertStringNotContainsString('YD000000492GB', $dry['out'], 'a pinned one is only counted as kept');
+        // PGL17 (the second re-check, ten findings #2): each pinned label number it keeps is NAMED, with the CW order and parcel it is pinned to,
+        // for a person to check (never cleared: its money is on that order); the feed's numbers are not the label's (not named)
+        $kept = 'kept p2g_vapebig P2G150000492 parcel 1: YD000000492GB pinned to CW 1570492 / odl:15704920 (vapeandgo)';
+        self::assertSame([$kept, 'kept: 1 label numbers pinned to their order (a Royal Mail CW parcel)'], array_slice($out, -3, 2));
+        self::assertSame(1, substr_count($dry['out'], 'YD000000492GB'), 'a pinned one is only named as kept');
         self::assertStringNotContainsString('YD000000495GB', $dry['out']);
+        self::assertStringNotContainsString('YD000000493GB', $dry['out'], 'the feed\'s number (pinned) is not the label\'s');
         self::assertSame([$before, 0, $rev0], [$pins(), (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'p2g.label_undo'"), $rev()], 'nothing done');
         // busy: another run holds the Parcel2Go lock: nothing done
         $other = TestDb::connect();
@@ -464,6 +469,15 @@ final class Parcel2GoLabelTest extends P2gTestCase
         $d = json_decode((string) $audit[0]['detail'], true);
         self::assertSame([2, 2, ['150000491:1:YD000000491GB', '150000496:1:YD000000496GB']], [$d['lines'], $d['numbers'], array_map(static fn (array $p): string =>
             $p['line'] . ':' . $p['parcel'] . ':' . $p['tracking'], $d['parcels'])]);
+        self::assertSame(1, $d['kept']);
+        $want = ['account_id' => (int) Parcel2Go::account(self::$db, 'p2g_vapebig')['id'], 'account' => 'p2g_vapebig', 'line' => 150000492, 'parcel' => 1,
+            'tracking' => 'YD000000492GB', 'channel_id' => $this->vpg, 'channel' => 'vapeandgo', 'order_ref' => '1570492', 'parcel_ref' => 'odl:15704920'];
+        ksort($want);
+        self::assertSame([$want], array_map(static function (array $p): array {
+            ksort($p);
+            return $p;
+        }, $d['kept_pins']), 'the audit row names each pin it kept (PGL17)');
+        self::assertContains($kept, $out, 'the apply names it too');
         self::assertGreaterThan($rev0, $rev(), 'the estimate\'s revision moved on (a parcel\'s number is its input)');
         // again: nothing (one audit row a run)
         self::assertSame(['lines' => 0, 'numbers' => 0, 'kept' => 1], array_intersect_key($this->p2g()->labelUndo(self::sys(), true), array_flip(['lines', 'numbers', 'kept'])));
@@ -473,6 +487,82 @@ final class Parcel2GoLabelTest extends P2gTestCase
         self::assertSame(0, $this->p2g()->labelUndo(self::sys(), true)['numbers']);
         self::assertSame('150000491:YD000000491GB:-', $pins()[0]);
         $this->assertClean();
+    }
+
+    public function testARunThatFailsAfterItsLabelsStillSaysTheirCounts(): void
+    {
+        // PGL17 (the second re-check): a line of two parcels whose first label has no usable number and whose second names another Parcel2Go
+        // line is FAILED (new Medium: every label checked before the line is classed; it was "read", 0 failed); the same run's replan then
+        // fails (made to here): the run throws, recorded failed, and what it counted stays readable (Parcel2Go::failedRun, previous #13) so
+        // the job prints its line, "failed", before its error: the morning gate sees the label failure
+        $this->on('p2g_vapebig');
+        $p2g = $this->p2g();
+        self::$db->exec("CREATE TRIGGER p2g_pgl17_fail BEFORE UPDATE ON p2g_run FOR EACH ROW BEGIN IF NOT (NEW.replan_after <=> OLD.replan_after) THEN "
+            . "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a made-up failure of the replan'; END IF; END");
+        try {
+            try {
+                $this->pullLabels([self::rmLine(150000531, 96000531, '2026-11-24T10:00:00Z', 2)], [], [], [150000531 => ["  ROYAL MAIL\n  " . P2gFixtures::PERSON . "\n",
+                    self::labelText('YD000000532GB') . "  Ref: P2G150000599\n"]], 'p2g_vapebig', null, null, null, $p2g);
+                self::fail('the replan failed: the run fails');
+            } catch (CwException $e) {
+                self::fail('not a CwException: ' . $e->getMessage());
+            } catch (\Throwable) {
+                self::addToAssertionCount(1);
+            }
+        } finally {
+            self::$db->exec('DROP TRIGGER IF EXISTS p2g_pgl17_fail');
+        }
+        self::assertSame('failed', (string) self::$db->value("SELECT state FROM p2g_run WHERE kind = 'pull' ORDER BY id DESC LIMIT 1"));
+        self::assertSame([null, null], self::numbers(150000531), 'nothing put');
+        $f = $p2g->failedRun();
+        self::assertNotNull($f);
+        self::assertSame(['failed', 1, 2, 0, 0, 0, 1], [$f['result'], $f['label_gets'], $f['labels_read'], $f['label_found'], $f['labels_empty'], $f['labels_unavailable'],
+            $f['labels_failed']], 'one GET, both label PDFs read, the line failed');
+        $line = Parcel2Go::jobLine('p2g_vapebig', $f);
+        self::assertStringStartsWith('p2g_vapebig: failed; 1 listed, 1 new, 0 tracking numbers, 0 invoices stored, 0 refused, 0 placed, ', $line);
+        self::assertStringEndsWith('; labels: 2 read, 0 numbers, 0 empty, 0 unavailable (404/408), 1 failed', $line);
+        // a run that ends well: nothing failed to say
+        $this->clockAt = '2026-11-25 18:05:00';
+        [$r] = $this->pullLabels([], [], [], [], 'p2g_vapebig', null, null, null, $p2g);
+        self::assertSame('ok', $r['result']);
+        self::assertNull($p2g->failedRun());
+        // the job prints it before its error line (bin/p2g_pull.php; its pull needs a key and Parcel2Go: read here)
+        $bin = (string) file_get_contents(dirname(__DIR__, 3) . '/bin/p2g_pull.php');
+        $at = static fn (string $s): int => (int) strpos($bin, $s);
+        self::assertGreaterThan(0, $at('$failed = $p2g->failedRun();'));
+        self::assertTrue($at('$failed = $p2g->failedRun();') < $at('$say(Parcel2Go::jobLine($account, $failed));') && $at('$say(Parcel2Go::jobLine($account, $failed));')
+            < $at('throw $e; // then its error line, as before'), 'its counts, then its error');
+    }
+
+    public function testARunWhoseCodeIsNoLongerTheLiveReleaseDoesNothing(): void
+    {
+        // PGL17 (the second re-check, previous #5): a pull started from the tip while a rollback switched the live link away (the drain saw no
+        // pull; the cron had dispatched it, or a person ran it) asks UNDER the Parcel2Go lock, before it reads or writes anything, whether its
+        // code is still the live release (bin/p2g_pull.php: LiveRelease::gone of its own folder): not = nothing done, no call to Parcel2Go
+        $this->on('p2g_vapebig');
+        $runs = static fn (): int => (int) self::$db->value('SELECT COUNT(*) FROM p2g_run');
+        $n = $runs();
+        $asked = [];
+        $live = static function () use (&$asked): ?string {
+            $asked[] = (int) self::$db->value('SELECT IS_USED_LOCK(?) = CONNECTION_ID()', [Parcel2Go::LOCK . TestDb::name()]);
+            return 'this code is release aaaaaaaaaaaa, the live one bbbbbbbbbbbb';
+        };
+        $http = new FakeP2gHttp(static fn (string $m, string $p): array => $p === '/api/me/orders/detail' ? [200, ['Orders' => [self::rmLine(150000541, 96000541,
+            '2026-11-24T10:00:00Z')]]] : [404, '']);
+        $api = new P2gApi(P2gFixtures::key('p2g_vapebig'), $http, static function (int $s): void {
+        });
+        self::assertSame(['result' => 'not_live', 'why' => 'this code is release aaaaaaaaaaaa, the live one bbbbbbbbbbbb'],
+            $this->p2g()->run(self::sys(), 'p2g_vapebig', $api, new FakePdfText(), null, $live));
+        self::assertSame([1], $asked, 'asked once, holding the Parcel2Go lock');
+        self::assertSame([], $http->requests, 'nothing asked of Parcel2Go (not even a token)');
+        self::assertSame([$n, 0], [$runs(), (int) self::$db->value('SELECT COUNT(*) FROM p2g_line WHERE order_line_id = 150000541')], 'nothing written');
+        // still the live release: the run as before
+        $r = $this->p2g()->run(self::sys(), 'p2g_vapebig', $api, new FakePdfText(), null, static fn (): ?string => null);
+        self::assertSame('ok', $r['result']);
+        self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM p2g_line WHERE order_line_id = 150000541'));
+        $bin = (string) file_get_contents(dirname(__DIR__, 3) . '/bin/p2g_pull.php');
+        self::assertStringContainsString('static fn (): ?string => LiveRelease::gone(dirname(__DIR__))', $bin, 'the job asks about its own folder');
+        self::assertStringContainsString('not the live release any more: nothing done', $bin);
     }
 
     /** @return array{code: int, out: string, err: string} bin/p2g_pull.php on the test schema */
