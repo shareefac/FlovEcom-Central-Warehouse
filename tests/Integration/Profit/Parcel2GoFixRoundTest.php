@@ -147,7 +147,7 @@ final class Parcel2GoFixRoundTest extends P2gTestCase
             {
             }
 
-            public function text(string $pdf): string
+            public function text(string $pdf, ?float $maxSec = null): string
             {
                 return $pdf === P2gFixtures::pdf(95000140) ? $this->text : throw new \RuntimeException('a fault in CW while reading this label');
             }

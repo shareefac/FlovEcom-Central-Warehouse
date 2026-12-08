@@ -36,8 +36,12 @@ final class PdftotextText implements P2gPdfText
         return is_file(self::BIN) && is_executable(self::BIN);
     }
 
-    public function text(string $pdf): string
+    public function text(string $pdf, ?float $maxSec = null): string
     {
+        // the caller's shorter time when given (a label read: what is left of the labels' time, PGL16), never longer than this reader's own
+        $sec = $maxSec === null ? (float) $this->timeoutSec : max(0.1, min((float) $this->timeoutSec, $maxSec));
+        $whole = (int) ceil($sec);
+        $said = $maxSec === null ? (string) $this->timeoutSec : rtrim(rtrim(sprintf('%.1f', $sec), '0'), '.');
         if (!is_file($this->bin) || !is_executable($this->bin)) {
             throw new CwException('p2g_pdf_text', 'this server has no PDF reader for Parcel2Go\'s invoices (poppler-utils): tell the CW team', 503);
         }
@@ -48,7 +52,7 @@ final class PdftotextText implements P2gPdfText
         }
         // the converter's own clock as well (G9: should runuser ever give it a session of its own, the group kill would miss it): killed 2 s
         // after this one's timeout by its direct parent; --foreground keeps it in the group below
-        $cmd = [self::TIMEOUT, '--foreground', '-s', 'KILL', (string) ($this->timeoutSec + 2), $this->bin, '-layout', '-enc', 'UTF-8', '-q', '-', '-'];
+        $cmd = [self::TIMEOUT, '--foreground', '-s', 'KILL', (string) ($whole + 2), $this->bin, '-layout', '-enc', 'UTF-8', '-q', '-', '-'];
         if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
             if (!is_executable(self::RUNUSER)) {
                 throw new CwException('p2g_pdf_text', 'the PDF reader is never run as root and runuser is missing: tell the CW team', 503);
@@ -56,7 +60,7 @@ final class PdftotextText implements P2gPdfText
             $cmd = [self::RUNUSER, '-u', 'nobody', '--', ...$cmd];
         }
         // its own session and process group (the group's id is its pid: killed whole), under the memory and CPU caps
-        $cmd = [self::SETSID, self::PRLIMIT, '--as=' . self::MAX_MEMORY, '--cpu=' . ($this->timeoutSec + 5), '--', ...$cmd];
+        $cmd = [self::SETSID, self::PRLIMIT, '--as=' . self::MAX_MEMORY, '--cpu=' . ($whole + 5), '--', ...$cmd];
         $p = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', []);
         if (!is_resource($p)) {
             throw new CwException('p2g_pdf_text', 'the PDF reader could not start', 503);
@@ -67,13 +71,13 @@ final class PdftotextText implements P2gPdfText
         }
         $out = '';
         $in = $pdf;
-        $until = microtime(true) + $this->timeoutSec;
+        $until = microtime(true) + $sec;
         $why = null;
         $open = [1 => true, 2 => true];
         while (true) {
             $left = $until - microtime(true);
             if ($left <= 0) {
-                $why = 'it took more than ' . $this->timeoutSec . ' s';
+                $why = 'it took more than ' . $said . ' s';
                 break;
             }
             $read = [];
@@ -121,7 +125,7 @@ final class PdftotextText implements P2gPdfText
                 break;
             }
             if (microtime(true) >= $until) {
-                $why = 'it took more than ' . $this->timeoutSec . ' s';
+                $why = 'it took more than ' . $said . ' s';
                 break;
             }
             usleep(10_000);

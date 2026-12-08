@@ -6,6 +6,7 @@ namespace CW\Tests\Unit;
 
 use CW\CwException;
 use CW\Profit\P2gApi;
+use CW\Profit\P2gHttp;
 use CW\Profit\P2gPdfText;
 use CW\Tests\Support\FakeP2gHttp;
 use CW\Tests\Support\FakePdfText;
@@ -18,6 +19,10 @@ use PHPUnit\Framework\TestCase;
  * null), its GETs (every try) and its time capped by the caller; the answer's form checked strictly; each label PDF must print exactly ONE Royal
  * Mail number as a WHOLE token (printed twice is once), else nothing of the line; the PDF and its text (the customer's name and address) are
  * never in a result or a refusal. Parcel2Go is never called: its answers are scripted (FakeP2gHttp), the PDFs' text given (FakePdfText).
+ * PGL16 (the focused re-check of 8 Dec 2026): a label's number counts only when it is the ONE Royal Mail number of its text and printed at least
+ * TWICE (the real labels: the barcode's caption and the tracking field); a label naming another Parcel2Go line, an answer reporting failed labels,
+ * or one whose labels are not one for each of the line's parcels gives nothing and is refused (p2g_label_mismatch: counted failed); an answer
+ * with no label is "empty", never "read"; the labels' time reaches the HTTP timeout, a 401's token renewal and the PDF reader.
  */
 final class P2gApiLabelTest extends TestCase
 {
@@ -84,35 +89,37 @@ final class P2gApiLabelTest extends TestCase
         $http = self::served(self::labels($pdf));
         $text = new FakePdfText([$pdf => self::labelText('YD 0000 0040 1GB')]);
         $api = self::api($http);
-        self::assertSame(['YD000000401GB'], $api->labelTracking(150000401, self::HASH, $text));
+        self::assertSame(['state' => 'read', 'numbers' => ['YD000000401GB']], $api->labelTracking(150000401, self::HASH, $text, 1));
+        self::assertSame(1, $api->labelPdfs(), 'one PDF read');
         self::assertSame(['POST', '/auth/connect/token'], [$http->requests[0]['method'], $http->requests[0]['path']]);
         self::assertSame(['GET', self::PATH, true], [$http->requests[1]['method'], $http->requests[1]['path'], $http->requests[1]['auth']], 'the exact call, the hash URL-encoded');
         self::assertCount(2, $http->requests, 'one call');
         // the same number printed twice (a copy on the page) is one number; a line of two labels gives both
         $two = ['%PDF-1.4 a', '%PDF-1.4 b'];
         $text = new FakePdfText([$two[0] => self::labelText('YD000000401GB', 'YD-0000-0040-1GB'), $two[1] => self::labelText('YD000000402GB')]);
-        self::assertSame(['YD000000401GB', 'YD000000402GB'], self::api(self::served(self::labels(...$two)))->labelTracking(150000401, self::HASH, $text));
+        $api = self::api(self::served(self::labels(...$two)));
+        self::assertSame(['state' => 'read', 'numbers' => ['YD000000401GB', 'YD000000402GB']], $api->labelTracking(150000401, self::HASH, $text, 2));
+        self::assertSame(2, $api->labelPdfs());
     }
 
     public function testNotReadyOrNotOneNumberGivesNothing(): void
     {
         foreach ([404, 408] as $status) {
             $http = self::served(['Message' => 'not ready for ' . P2gFixtures::PERSON], $status);
-            self::assertNull(self::api($http)->labelTracking(150000401, self::HASH, new FakePdfText()), "{$status}: not ready yet");
+            self::assertSame(['state' => 'later', 'numbers' => []], self::api($http)->labelTracking(150000401, self::HASH, new FakePdfText(), 1), "{$status}: not ready yet");
             self::assertCount(2, $http->requests, "{$status}: asked once (the next try is a later run's)");
         }
         $p = ['%PDF-1.4 a', '%PDF-1.4 b'];
         foreach (['no number' => [[$p[0]], [$p[0] => self::labelText()]], 'two numbers' => [[$p[0]], [$p[0] => self::labelText('YD000000401GB', 'YD000000499GB')]],
             'a second label with none' => [$p, [$p[0] => self::labelText('YD000000401GB'), $p[1] => self::labelText()]],
             'a second label with two' => [$p, [$p[0] => self::labelText('YD000000401GB'), $p[1] => self::labelText('YD000000402GB', 'YD000000403GB')]],
-            'no labels' => [[], []], 'a DPD shape on a Royal Mail label' => [[$p[0]], [$p[0] => self::labelText('15501234567890')]],
+            'a DPD shape on a Royal Mail label' => [[$p[0]], [$p[0] => self::labelText('15501234567890')]],
             'only inside a longer reference' => [[$p[0]], [$p[0] => "Ref REFYD000000401GB\nYD000000401GBX2\n9YD000000401GB\n"]],
             'a whole token and a different one inside a reference' => [[$p[0]], [$p[0] => self::labelText('YD000000401GB') . "ZYD000000499GB\nYD000000499GB\n"]]]
             as $why => [$pdfs, $texts]) {
-            self::assertSame([], self::api(self::served(self::labels(...$pdfs)))->labelTracking(150000401, self::HASH, new FakePdfText($texts)), $why);
+            self::assertSame(['state' => 'read', 'numbers' => []], self::api(self::served(self::labels(...$pdfs)))->labelTracking(150000401, self::HASH,
+                new FakePdfText($texts), count($pdfs)), $why);
         }
-        self::assertSame([], self::api(self::served(['SuccessfulLabels' => 0, 'FailedLabels' => 1, 'Base64EncodedLabels' => null]))->labelTracking(150000401, self::HASH,
-            new FakePdfText()), 'Parcel2Go gave no label');
     }
 
     public function testTheAnswersFormIsCheckedStrictlyAndNeverQuoted(): void
@@ -122,9 +129,11 @@ final class P2gApiLabelTest extends TestCase
         foreach (['no labels field' => ['SuccessfulLabels' => 1], 'labels not a list' => ['Base64EncodedLabels' => ['a' => base64_encode($pdf)]],
             'labels a string' => ['Base64EncodedLabels' => base64_encode($pdf)], 'not base64' => ['Base64EncodedLabels' => ['%%' . P2gFixtures::PERSON . '%%']],
             'not a PDF' => ['Base64EncodedLabels' => [base64_encode('<html>' . P2gFixtures::PERSON . '</html>')]], 'an empty label' => ['Base64EncodedLabels' => ['']],
-            'a number' => ['Base64EncodedLabels' => [12]], 'too many' => ['Base64EncodedLabels' => $tooMany], 'a list' => [P2gFixtures::PERSON]] as $why => $answer) {
+            'a number' => ['Base64EncodedLabels' => [12]], 'too many' => ['Base64EncodedLabels' => $tooMany], 'a list' => [P2gFixtures::PERSON],
+            'failed labels not a number' => ['FailedLabels' => '1', 'Base64EncodedLabels' => [base64_encode($pdf)]],
+            'a count below 0' => ['SuccessfulLabels' => -1, 'Base64EncodedLabels' => [base64_encode($pdf)]]] as $why => $answer) {
             try {
-                self::api(self::served($answer))->labelTracking(150000401, self::HASH, new FakePdfText([$pdf => self::labelText('YD000000401GB')]));
+                self::api(self::served($answer))->labelTracking(150000401, self::HASH, new FakePdfText([$pdf => self::labelText('YD000000401GB')]), 1);
                 self::fail("{$why}: refused");
             } catch (CwException $e) {
                 self::assertSame('p2g_shape', $e->errorCode, $why);
@@ -132,14 +141,14 @@ final class P2gApiLabelTest extends TestCase
             }
         }
         try {
-            self::api(self::served('not json ' . P2gFixtures::PERSON))->labelTracking(150000401, self::HASH, new FakePdfText());
+            self::api(self::served('not json ' . P2gFixtures::PERSON))->labelTracking(150000401, self::HASH, new FakePdfText(), 1);
             self::fail('not JSON: refused');
         } catch (CwException $e) {
             self::assertSame('p2g_shape', $e->errorCode);
         }
         // a refusal names the call, never the hash, the token or Parcel2Go's text
         try {
-            self::api(self::served(['Message' => 'Forbidden ' . P2gFixtures::PERSON], 403))->labelTracking(150000401, self::HASH, new FakePdfText());
+            self::api(self::served(['Message' => 'Forbidden ' . P2gFixtures::PERSON], 403))->labelTracking(150000401, self::HASH, new FakePdfText(), 1);
             self::fail('403');
         } catch (CwException $e) {
             self::assertSame(['p2g_refused', 403], [$e->errorCode, $e->detail['status']]);
@@ -147,13 +156,13 @@ final class P2gApiLabelTest extends TestCase
         }
         // a PDF the reader cannot read: its words, never the PDF's
         $failing = new class implements P2gPdfText {
-            public function text(string $pdf): string
+            public function text(string $pdf, ?float $maxSec = null): string
             {
                 throw new CwException('p2g_pdf_text', 'the invoice\'s text could not be read: it could not read the PDF (exit 1)', 422);
             }
         };
         try {
-            self::api(self::served(self::labels($pdf)))->labelTracking(150000401, self::HASH, $failing);
+            self::api(self::served(self::labels($pdf)))->labelTracking(150000401, self::HASH, $failing, 1);
             self::fail('unreadable');
         } catch (CwException $e) {
             self::assertSame('p2g_pdf_text', $e->errorCode);
@@ -162,7 +171,7 @@ final class P2gApiLabelTest extends TestCase
         foreach (['bad hash!', 'short'] as $hash) {
             $http = self::served(self::labels($pdf));
             try {
-                self::api($http)->labelTracking(150000401, $hash, new FakePdfText());
+                self::api($http)->labelTracking(150000401, $hash, new FakePdfText(), 1);
                 self::fail('refused');
             } catch (\InvalidArgumentException) {
                 self::assertSame([], $http->requests, 'nothing sent');
@@ -181,7 +190,7 @@ final class P2gApiLabelTest extends TestCase
         $text = new class implements P2gPdfText {
             public int $reads = 0;
 
-            public function text(string $pdf): string
+            public function text(string $pdf, ?float $maxSec = null): string
             {
                 $this->reads++;
                 return 'YD000000401GB';
@@ -190,7 +199,7 @@ final class P2gApiLabelTest extends TestCase
         $api = new P2gApi(P2gFixtures::key('p2g_vapebig'), $http, static function (int $s): void {
         }, microtime(true) + 0.3);
         try {
-            $api->labelTracking(150000401, self::HASH, $text);
+            $api->labelTracking(150000401, self::HASH, $text, 2);
             self::fail('past the deadline');
         } catch (CwException $e) {
             self::assertSame('p2g_label_budget', $e->errorCode);
@@ -206,14 +215,14 @@ final class P2gApiLabelTest extends TestCase
         $http = self::served(['Message' => 'slow down'], 429);
         $api = self::api($http);
         try {
-            $api->labelTracking(150000401, self::HASH, new FakePdfText(), 2);
+            $api->labelTracking(150000401, self::HASH, new FakePdfText(), 1, 2);
             self::fail('two GETs only');
         } catch (CwException $e) {
             self::assertSame('p2g_label_budget', $e->errorCode);
         }
         self::assertSame([2, 2], [count(array_filter($http->requests, $label)), $api->labelCalls()]);
         try {
-            $api->labelTracking(150000401, self::HASH, new FakePdfText());
+            $api->labelTracking(150000401, self::HASH, new FakePdfText(), 1);
             self::fail('429 four times');
         } catch (CwException $e) {
             self::assertSame('p2g_unreachable', $e->errorCode);
@@ -222,7 +231,7 @@ final class P2gApiLabelTest extends TestCase
         foreach ([[0, null], [4, microtime(true) - 1.0]] as [$gets, $until]) {
             $http = self::served(self::labels('%PDF-1.4 x'));
             try {
-                self::api($http)->labelTracking(150000401, self::HASH, new FakePdfText(), $gets, $until);
+                self::api($http)->labelTracking(150000401, self::HASH, new FakePdfText(), 1, $gets, $until);
                 self::fail('nothing left');
             } catch (CwException $e) {
                 self::assertSame('p2g_label_budget', $e->errorCode);
@@ -236,12 +245,123 @@ final class P2gApiLabelTest extends TestCase
             $slept[] = $s;
         });
         try {
-            $api->labelTracking(150000401, self::HASH, new FakePdfText(), 4, microtime(true) + 1.5);
+            $api->labelTracking(150000401, self::HASH, new FakePdfText(), 1, 4, microtime(true) + 1.5);
             self::fail('no time to wait');
         } catch (CwException $e) {
             self::assertSame('p2g_label_budget', $e->errorCode);
         }
         self::assertSame([[], 1], [$slept, $api->labelCalls()]);
+    }
+
+    public function testANumberPrintedOnceIsNotTheLabels(): void
+    {
+        // PGL16 (the re-check, previous #3): with an image-only barcode, another parcel's whole number printed ONCE (the customer's reference)
+        // must not win: a label's number is the ONE Royal Mail number of its text, printed at least twice (the real labels: barcode caption and
+        // tracking field); else the line gives no number (read, 0 numbers)
+        $pdf = '%PDF-1.4 a';
+        $own = self::labelText('YD000000401GB');
+        foreach (['another parcel\'s number printed once' => ["  ROYAL MAIL   Tracked 48\n  " . P2gFixtures::PERSON . "\n  Your ref: YD000000499GB\n", []],
+            'its own twice, another once' => [$own . "  Your ref: YD000000499GB\n", []],
+            'its own printed once' => ["  ROYAL MAIL\n  Tracking No: YD000000401GB\n  " . P2gFixtures::ADDRESS . "\n", []],
+            'its own twice' => [$own, ['YD000000401GB']], 'its own once in each form' => ["YD 0000 0040 1GB\nTracking: YD000000401GB\n", ['YD000000401GB']]]
+            as $why => [$text, $want]) {
+            $api = self::api(self::served(self::labels($pdf)));
+            self::assertSame(['state' => 'read', 'numbers' => $want], $api->labelTracking(150000401, self::HASH, new FakePdfText([$pdf => $text]), 1), $why);
+            self::assertSame(1, $api->labelPdfs(), "{$why}: its PDF was read");
+        }
+        self::assertSame(['YD000000401GB' => 2, 'YD000000499GB' => 1], P2gApi::labelTokens($own . "  Your ref: YD-0000-0049-9GB\n"), 'each whole number and how often');
+        self::assertSame(['YD000000401GB', 'YD000000499GB'], P2gApi::labelNumbers($own . "  Your ref: YD000000499GB\n"));
+    }
+
+    public function testAnotherLinesLabelOrAnAnswerThatDoesNotAddUpIsRefused(): void
+    {
+        // PGL16 (the re-check, previous #4): a one-parcel answer for line A naming another Parcel2Go line ("P2G" + its number); an answer saying
+        // labels failed; a count of labels that is not the labels it holds or not one for each of the line's parcels; two labels with one number:
+        // nothing of the line, refused in CW's words (p2g_label_mismatch, counted failed), never the label's text
+        $p = ['%PDF-1.4 a', '%PDF-1.4 b'];
+        $own = self::labelText('YD000000401GB');
+        $other = str_replace('P2G150000401', 'P2G150000402', $own);
+        foreach (['another line\'s reference' => [self::labels($p[0]), [$p[0] => $other], 1],
+            'another line\'s reference, spaced, beside its own' => [self::labels($p[0]), [$p[0] => $own . "  Ref p2g 150000402\n"], 1],
+            'another line\'s reference on its second label' => [self::labels(...$p), [$p[0] => $own, $p[1] => str_replace('401', '402', $other)], 2],
+            'failed labels' => [['SuccessfulLabels' => 1, 'FailedLabels' => 1, 'Base64EncodedLabels' => [base64_encode($p[0])]], [$p[0] => $own], 1],
+            'failed labels and none given' => [['SuccessfulLabels' => 0, 'FailedLabels' => 1, 'Base64EncodedLabels' => null], [], 1],
+            'a count that is not the labels it holds' => [['SuccessfulLabels' => 2, 'FailedLabels' => 0, 'Base64EncodedLabels' => [base64_encode($p[0])]], [$p[0] => $own], 1],
+            'a count of labels and none given' => [['SuccessfulLabels' => 1, 'FailedLabels' => 0, 'Base64EncodedLabels' => []], [], 1],
+            'one label for two parcels' => [self::labels($p[0]), [$p[0] => $own], 2],
+            'two labels for one parcel' => [self::labels(...$p), [$p[0] => $own, $p[1] => self::labelText('YD000000402GB')], 1],
+            'two labels with one number' => [self::labels(...$p), [$p[0] => $own, $p[1] => $own], 2]] as $why => [$answer, $texts, $parcels]) {
+            try {
+                self::api(self::served($answer))->labelTracking(150000401, self::HASH, new FakePdfText($texts), $parcels);
+                self::fail("{$why}: refused");
+            } catch (CwException $e) {
+                self::assertSame('p2g_label_mismatch', $e->errorCode, $why);
+                self::assertStringNotContainsString('150000402', $e->getMessage(), $why);
+                self::assertStringNotContainsString(P2gFixtures::PERSON, $e->getMessage(), $why);
+            }
+        }
+        // its own reference (also as printed with a hyphen and a leading 0): read
+        self::assertSame(['state' => 'read', 'numbers' => ['YD000000401GB']], self::api(self::served(self::labels($p[0])))->labelTracking(150000401, self::HASH,
+            new FakePdfText([$p[0] => $own . "  P2G-0150000401\n"]), 1));
+        self::assertSame(['150000401', '150000402', '99150000401'], P2gApi::labelRefs("Ref: P2G150000401\nref p2g 150000402 and P2G-150000402\nXP2G99150000401\nP2G 2026 P2G1234\n"),
+            'every Parcel2Go reference (6 digits or more), each once');
+    }
+
+    public function testAnAnswerWithNoLabelIsEmptyNotRead(): void
+    {
+        // PGL16 (the re-check, previous #13): HTTP 200 with Base64EncodedLabels null or [] is not a label read
+        foreach (['null' => ['SuccessfulLabels' => 0, 'FailedLabels' => 0, 'Base64EncodedLabels' => null],
+            'none' => ['SuccessfulLabels' => 0, 'FailedLabels' => 0, 'Base64EncodedLabels' => []], 'no counts' => ['Base64EncodedLabels' => null]] as $why => $answer) {
+            $api = self::api(self::served($answer));
+            self::assertSame(['state' => 'empty', 'numbers' => []], $api->labelTracking(150000401, self::HASH, new FakePdfText(), 1), $why);
+            self::assertSame(0, $api->labelPdfs(), "{$why}: no PDF read");
+        }
+    }
+
+    public function testTheLabelsTimeReachesTheHttpTheTokenAndThePdfReader(): void
+    {
+        // PGL16 (the re-check, previous #11): a label GET started with 1.6 s left waits 2 s at most (not TIMEOUT_SEC); the token it needs too; the
+        // PDF reader is given what is left
+        $pdf = '%PDF-1.4 a';
+        $http = self::served(self::labels($pdf));
+        $text = new FakePdfText([$pdf => self::labelText('YD000000401GB')]);
+        self::assertSame(['YD000000401GB'], self::api($http)->labelTracking(150000401, self::HASH, $text, 1, 4, microtime(true) + 1.6)['numbers']);
+        self::assertSame([['POST', 2], ['GET', 2]], array_map(static fn (array $q): array => [$q['method'], $q['timeout']], $http->requests));
+        self::assertCount(1, $text->given);
+        self::assertTrue($text->given[0] !== null && $text->given[0] > 0.5 && $text->given[0] <= 1.6, 'the reader is given what is left of the labels\' time');
+        // no time given: the full timeout, the reader its own
+        $http = self::served(self::labels($pdf));
+        $text = new FakePdfText([$pdf => self::labelText('YD000000401GB')]);
+        self::api($http)->labelTracking(150000401, self::HASH, $text, 1);
+        self::assertSame([P2gApi::TIMEOUT_SEC, P2gApi::TIMEOUT_SEC], array_column($http->requests, 'timeout'));
+        self::assertSame([null], $text->given);
+        // a 401: the new token is asked within the label's time, and its 503 is not waited for past it (was: 4 token tries outside it, 60 s each)
+        $http = new class implements P2gHttp {
+            /** @var list<array{0: string, 1: int}> */
+            public array $requests = [];
+
+            public function request(string $method, string $url, array $headers, ?string $body, int $timeoutSec, int $maxBytes): array
+            {
+                $this->requests[] = [$method, $timeoutSec];
+                if ($method === 'POST') {
+                    return count($this->requests) === 1 ? ['status' => 200, 'body' => (string) json_encode(['access_token' => 'test.token.abcdefghij', 'token_type' => 'Bearer']),
+                        'headers' => []] : ['status' => 503, 'body' => 'down', 'headers' => []];
+                }
+                return ['status' => 401, 'body' => '', 'headers' => []];
+            }
+        };
+        $slept = [];
+        $api = new P2gApi(P2gFixtures::key('p2g_vapebig'), $http, static function (int $s) use (&$slept): void {
+            $slept[] = $s;
+        });
+        try {
+            $api->labelTracking(150000401, self::HASH, new FakePdfText(), 1, 4, microtime(true) + 1.5);
+            self::fail('the renewal has no time left to wait');
+        } catch (CwException $e) {
+            self::assertSame('p2g_label_budget', $e->errorCode);
+        }
+        self::assertSame([['POST', 2], ['GET', 2], ['POST', 2]], $http->requests, 'one renewal, within the label\'s time');
+        self::assertSame([], $slept);
     }
 
     public function testOnlyWholeRoyalMailTokens(): void

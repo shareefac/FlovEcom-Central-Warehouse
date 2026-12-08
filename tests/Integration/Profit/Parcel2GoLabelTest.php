@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace CW\Tests\Integration\Profit;
 
+use CW\CwException;
 use CW\Profit\P2gApi;
 use CW\Profit\Parcel2Go;
 use CW\Tests\Support\FakeP2gHttp;
 use CW\Tests\Support\FakePdfText;
 use CW\Tests\Support\P2gFixtures;
 use CW\Tests\Support\P2gTestCase;
+use CW\Tests\Support\TestDb;
 
 /**
  * CW-1234 (docs/decisions.md PGL15), end to end with Parcel2Go's answers scripted (never a request to Parcel2Go): since 27 Nov 2026 the
@@ -19,6 +21,10 @@ use CW\Tests\Support\P2gTestCase;
  * label names one number for each of the line's parcels and every number it holds (never over a number); such a number goes only on a Royal
  * Mail CW parcel; the same run's replan moves the money onto the order. A DPD line's feed "<14 digits>*<digits>" is its 14 digits (no other
  * line's). The label's PDF and text (the customer's name and address) are kept nowhere. After each, the days are what a rebuild works out.
+ * PGL16 (the focused re-check of 8 Dec 2026): a label's number is its ONE Royal Mail number printed at least twice; a label naming another line,
+ * an answer reporting failed labels or not one label a parcel: nothing, counted failed; an answer with no label: empty, never read; the job's
+ * line "labels: N read, M numbers, E empty, U unavailable (404/408), F failed"; the way back (--label-undo) clears the numbers labels put that
+ * placed nothing on an order, under the Parcel2Go lock, before a rollback release (no label guard) could pin one.
  */
 final class Parcel2GoLabelTest extends P2gTestCase
 {
@@ -31,12 +37,13 @@ final class Parcel2GoLabelTest extends P2gTestCase
         return ['Courier' => $courier] + P2gFixtures::apiLine($olid, $tx, $paid, $parcels, 'OrderProcess', $service);
     }
 
-    /** A label's text as pdftotext gives one: the customer's name and address around the number. */
+    /** A label's text as pdftotext gives one: the customer's name and address around the number, printed twice (the barcode's caption, the tracking field). */
     private static function labelText(string ...$numbers): string
     {
         $out = ['  ROYAL MAIL                     Tracked 48', '', '  ' . P2gFixtures::PERSON, '  ' . P2gFixtures::ADDRESS, ''];
         foreach ($numbers as $n) {
             $out[] = '  ' . $n . '            Ref: P2G';
+            $out[] = '  Tracking number: ' . $n;
         }
         return implode("\n", $out) . "\n\f";
     }
@@ -53,7 +60,8 @@ final class Parcel2GoLabelTest extends P2gTestCase
      * @param list<array<string, mixed>> $lines
      * @param array<int, string> $invoices
      * @param array<int, list<?string>> $feed numbers of the line's events (null: an event with no number), 404 when not named
-     * @param array<int, int|list<string>> $labels each label's text, or a status
+     * @param array<int, int|list<string>|array{texts: list<string>, extra: array<string, mixed>}> $labels each label's text, or a status, or the texts
+     *   with fields of the answer replaced (extra: 'FailedLabels', 'Base64EncodedLabels' ...)
      * @return array{0: array<string, mixed>, 1: FakeP2gHttp}
      */
     private function pullLabels(array $lines, array $invoices = [], array $feed = [], array $labels = [], string $key = 'p2g_vapebig', ?float $deadline = null,
@@ -64,7 +72,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
             $pdf->texts[P2gFixtures::pdf($tx)] = $text;
         }
         foreach ($labels as $olid => $texts) {
-            foreach (is_array($texts) ? $texts : [] as $i => $text) {
+            foreach (is_array($texts) ? (array_is_list($texts) ? $texts : $texts['texts']) : [] as $i => $text) {
                 $pdf->texts[self::labelPdf($olid, $i + 1)] = $text;
             }
         }
@@ -96,8 +104,10 @@ final class Parcel2GoLabelTest extends P2gTestCase
                     return [$l, ''];
                 }
                 $olid = (int) $x[1];
-                return [200, ['SuccessfulLabels' => count($l), 'FailedLabels' => 0, 'Base64EncodedLabels' => array_map(static fn (int $i): string => base64_encode(self::labelPdf($olid,
-                    $i + 1)), array_keys($l))]];
+                $texts = array_is_list($l) ? $l : $l['texts'];
+                $answer = ['SuccessfulLabels' => count($texts), 'FailedLabels' => 0, 'Base64EncodedLabels' => array_map(static fn (int $i): string => base64_encode(
+                    self::labelPdf($olid, $i + 1)), array_keys($texts))];
+                return [200, array_is_list($l) ? $answer : array_replace($answer, $l['extra'])];
             }
             return [404, ''];
         });
@@ -350,6 +360,133 @@ final class Parcel2GoLabelTest extends P2gTestCase
         self::assertSame([], self::labelCalls($http));
         self::assertSame([0, 'ok'], [$r['label_gets'], $r['result']]);
         self::assertSame('2026-11-25 13:00:00', substr((string) self::p2gLine(150000481)['track_next_at'], 0, 19));
+    }
+
+    public function testEmptyAndInconsistentAnswersAreCountedApartAndPutNothing(): void
+    {
+        // PGL16 (the re-check, previous #4 and #13): an answer with no label is empty (not read); one saying labels failed, one label for a line of
+        // two parcels, a label naming another line: nothing put, counted failed (each number has a CW Royal Mail parcel it would have gone to); a
+        // label printing its number once: read, 0 numbers; labels_read counts the PDFs read
+        $this->on('p2g_vapebig');
+        foreach ([522, 523, 524, 525] as $k) {
+            self::order($this->vpg, (string) (1570000 + $k), '2026-11-23T09:00:00Z', [sprintf('YD%09dGB', $k) => '2026-11-24T09:30:00Z'], 'royal_mail');
+        }
+        $lines = [];
+        foreach ([521, 522, 524, 525, 526] as $k) {
+            $lines[] = self::rmLine(150000000 + $k, 96000000 + $k, '2026-11-24T10:00:00Z');
+        }
+        $lines[] = self::rmLine(150000523, 96000523, '2026-11-24T10:00:00Z', 2);
+        [$r, $http] = $this->pullLabels($lines, [], [], [
+            150000521 => ['texts' => [], 'extra' => ['Base64EncodedLabels' => null]],
+            150000522 => ['texts' => [self::labelText('YD000000522GB')], 'extra' => ['SuccessfulLabels' => 1, 'FailedLabels' => 1]],
+            150000523 => [self::labelText('YD000000523GB')],
+            150000524 => [self::labelText('YD000000524GB') . "  Ref: P2G150000599\n"],
+            150000525 => ["  ROYAL MAIL\n  " . P2gFixtures::PERSON . "\n  YD000000525GB\n"],
+            150000526 => [self::labelText('YD000000526GB')]]);
+        self::assertSame(range(150000521, 150000526), self::labelCalls($http), 'each asked once (paid at the same time: by number)');
+        self::assertSame(['label_gets' => 6, 'labels_read' => 3, 'label_found' => 1, 'labels_empty' => 1, 'labels_unavailable' => 0, 'labels_failed' => 3],
+            array_intersect_key($r, array_flip(['label_gets', 'labels_read', 'label_found', 'labels_empty', 'labels_unavailable', 'labels_failed'])));
+        self::assertSame([[null], [null], [null, null], [null], [null], ['YD000000526GB']], array_map(self::numbers(...), [150000521, 150000522, 150000523, 150000524,
+            150000525, 150000526]));
+        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'p2g.label_tracking'"));
+        $this->assertNothingOfTheLabelKept();
+    }
+
+    public function testTheJobLineSaysEachCountAsTheKitReadsIt(): void
+    {
+        // PGL16: EXACTLY this (the go-live kit parses it)
+        self::assertSame('p2g_vapebig: ok; 25 listed, 3 new, 4 tracking numbers, 2 invoices stored, 0 refused, 1 placed, 30 calls; labels: 6 read, 2 numbers, 1 empty, '
+            . '3 unavailable (404/408), 5 failed', Parcel2Go::jobLine('p2g_vapebig', ['result' => 'ok', 'listed' => 25, 'lines_new' => 3, 'tracking_found' => 4,
+            'priced' => 2, 'refused' => 0, 'placed' => 1, 'calls' => 30, 'labels_read' => 6, 'label_found' => 2, 'labels_empty' => 1, 'labels_unavailable' => 3,
+            'labels_failed' => 5, 'gap_seen' => 0]));
+        self::assertSame('p2g_vapeandgo: ok; 0 listed, 0 new, 0 tracking numbers, 0 invoices stored, 0 refused, 0 placed, 0 calls; labels: 0 read, 0 numbers, 0 empty, '
+            . '0 unavailable (404/408), 0 failed; LINES MAY BE MISSING: import the export', Parcel2Go::jobLine('p2g_vapeandgo', ['result' => 'ok', 'gap_seen' => 1]));
+        self::assertStringContainsString('Parcel2Go::jobLine(', (string) file_get_contents(dirname(__DIR__, 3) . '/bin/p2g_pull.php'), 'the job says it so');
+    }
+
+    public function testTheLabelUndoClearsTheLabelsNumbersThatPlacedNothingOnAnOrder(): void
+    {
+        // PGL16 (the re-check, new High): a number the tip read from a label and left UNPINNED (its CW parcel a UPS one: other_carrier; or no CW
+        // parcel yet) would survive an undo, and the rollback release (no label guard) could pin it. --label-undo (this release's code, before the
+        // switch) clears such numbers under the Parcel2Go lock; a number pinned to a Royal Mail CW parcel stays; the feed's numbers are never
+        // touched; one audit row a run; a second run clears nothing
+        $this->on('p2g_vapebig');
+        self::order($this->vpg, '1570491', '2026-11-23T09:00:00Z', ['YD000000491GB' => '2026-11-24T09:30:00Z'], 'ups');
+        self::order($this->vpg, '1570492', '2026-11-23T09:00:00Z', ['YD000000492GB' => '2026-11-24T09:30:00Z'], 'royal_mail');
+        self::order($this->vpg, '1570493', '2026-11-23T09:00:00Z', ['YD000000493GB' => '2026-11-24T09:30:00Z'], 'ups');
+        $lines = [];
+        $inv = [];
+        foreach ([491, 492, 493, 495, 496] as $k) {
+            $lines[] = self::rmLine(150000000 + $k, 96000000 + $k, '2026-11-24T10:00:00Z');
+            $inv[96000000 + $k] = P2gFixtures::invoiceText(96000000 + $k, '24/11/2026', [[150000000 + $k, self::RM, 1, $k, 0]]);
+        }
+        [, $http] = $this->pullLabels($lines, $inv, [150000493 => ['YD000000493GB'], 150000495 => ['YD000000495GB']], [150000491 => [self::labelText('YD000000491GB')],
+            150000492 => [self::labelText('YD000000492GB')], 150000496 => [self::labelText('YD000000496GB')]]);
+        self::assertSame([150000491, 150000492, 150000496], self::labelCalls($http));
+        self::assertSame(['order|vpg|label' => 492 + 493, 'shop|vb|no_parcel' => 495 + 496, 'shop|vb|other_carrier' => 491], $this->where());
+        $pins = static fn (): array => self::$db->column('SELECT CONCAT(order_line_id, \':\', COALESCE(tracking_no, \'-\'), \':\', COALESCE(cw_order_ref, \'-\')) FROM p2g_parcel '
+            . 'WHERE order_line_id BETWEEN 150000491 AND 150000496 ORDER BY order_line_id');
+        self::assertSame(['150000491:YD000000491GB:-', '150000492:YD000000492GB:1570492', '150000493:YD000000493GB:1570493', '150000495:YD000000495GB:-',
+            '150000496:YD000000496GB:-'], $pins());
+        $rev = static fn (): int => (int) self::$db->value('SELECT rev FROM delivery_est_revision WHERE id = 1');
+        $rev0 = $rev();
+        $before = $pins();
+        // the dry run: what it would do, nothing done
+        $dry = self::cli('--label-undo');
+        self::assertSame(0, $dry['code'], $dry['err']);
+        $out = explode("\n", trim($dry['out']));
+        self::assertSame('LABEL UNDO DRY: 2 numbers on 2 lines would be cleared', end($out));
+        self::assertStringContainsString('P2G150000491 parcel 1: YD000000491GB', $dry['out']);
+        self::assertStringContainsString('P2G150000496 parcel 1: YD000000496GB', $dry['out']);
+        self::assertStringNotContainsString('YD000000492GB', $dry['out'], 'a pinned one is only counted as kept');
+        self::assertStringNotContainsString('YD000000495GB', $dry['out']);
+        self::assertSame([$before, 0, $rev0], [$pins(), (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'p2g.label_undo'"), $rev()], 'nothing done');
+        // busy: another run holds the Parcel2Go lock: nothing done
+        $other = TestDb::connect();
+        self::assertSame(1, (int) $other->value('SELECT GET_LOCK(?, 0)', [Parcel2Go::LOCK . TestDb::name()]));
+        try {
+            $this->p2g()->labelUndo(self::sys(), true, null, 1);
+            self::fail('busy');
+        } catch (CwException $e) {
+            self::assertSame('busy', $e->errorCode);
+        } finally {
+            $other->value('SELECT RELEASE_LOCK(?)', [Parcel2Go::LOCK . TestDb::name()]);
+        }
+        self::assertSame([$before, 0], [$pins(), (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'p2g.label_undo'")], 'nothing done while busy');
+        // done: the two unpinned label numbers cleared; the pinned one, the feed's two (one pinned, one not) as they were
+        $done = self::cli('--label-undo', '--apply');
+        self::assertSame(0, $done['code'], $done['err']);
+        $out = explode("\n", trim($done['out']));
+        self::assertSame('LABEL UNDO DONE: 2 numbers cleared on 2 lines', end($out));
+        self::assertSame(['150000491:-:-', '150000492:YD000000492GB:1570492', '150000493:YD000000493GB:1570493', '150000495:YD000000495GB:-', '150000496:-:-'], $pins());
+        $audit = self::$db->all("SELECT entity_type, entity_id, detail FROM audit_log WHERE action = 'p2g.label_undo'");
+        self::assertCount(1, $audit);
+        $d = json_decode((string) $audit[0]['detail'], true);
+        self::assertSame([2, 2, ['150000491:1:YD000000491GB', '150000496:1:YD000000496GB']], [$d['lines'], $d['numbers'], array_map(static fn (array $p): string =>
+            $p['line'] . ':' . $p['parcel'] . ':' . $p['tracking'], $d['parcels'])]);
+        self::assertGreaterThan($rev0, $rev(), 'the estimate\'s revision moved on (a parcel\'s number is its input)');
+        // again: nothing (one audit row a run)
+        self::assertSame(['lines' => 0, 'numbers' => 0, 'kept' => 1], array_intersect_key($this->p2g()->labelUndo(self::sys(), true), array_flip(['lines', 'numbers', 'kept'])));
+        self::assertSame(2, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'p2g.label_undo'"));
+        // a number the feed puts later on a parcel the undo cleared is the feed's, not the label's: never touched
+        self::$db->exec("UPDATE p2g_parcel SET tracking_no = 'YD000000491GB', tracking_source = 'tracking_api' WHERE order_line_id = 150000491");
+        self::assertSame(0, $this->p2g()->labelUndo(self::sys(), true)['numbers']);
+        self::assertSame('150000491:YD000000491GB:-', $pins()[0]);
+        $this->assertClean();
+    }
+
+    /** @return array{code: int, out: string, err: string} bin/p2g_pull.php on the test schema */
+    private static function cli(string ...$args): array
+    {
+        $root = dirname(__DIR__, 3);
+        $p = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', "{$root}/bin/p2g_pull.php", '--db=' . TestDb::name(), '--admin', ...$args], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes, $root);
+        self::assertIsResource($p);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return ['code' => proc_close($p), 'out' => $out, 'err' => $err];
     }
 
     /** Nothing of a label's PDF or text (the customer's name and address) is kept: the Parcel2Go tables, the runs, the audit. */

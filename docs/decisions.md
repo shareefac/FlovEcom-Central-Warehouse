@@ -22922,6 +22922,34 @@ carries it (SnapshotBody: a hand-typed DPD number is not kept). (f) The job's li
 F failed" (failed: a refusal, out of reach, a label CW cannot read, the labels' time out mid-read), so a gate tells those from a label with no
 number. The old lines catch up by themselves: at most 20 label GETs a run, one run every 10 minutes.
 
+**PGL16. The label fallback's focused re-check** (CW-1234, 8 Dec 2026; the lead's brief BRIEF_P2_labels.md on the Codex re-check of PGL15).
+(a) A label's number is the ONE distinct Royal Mail number of its text AND printed at least twice in it (P2gApi::LABEL_RM_PRINTED: the lead's
+probe of 7 real labels shows it as a whole token twice, the barcode's caption and the tracking field), whole tokens as PGL15; else that line
+gives no number (read, 0 numbers): with an image-only barcode, another parcel's whole number printed once (a customer's reference) never wins.
+(b) An answer that does not add up gives nothing and is refused (p2g_label_mismatch, counted failed): it says labels failed (FailedLabels
+above 0), its SuccessfulLabels is not the labels it holds, its labels are not one for each of the line's parcels (p2g_parcel rows), two of
+its labels print the same number, or a label names a Parcel2Go line that is not this one ("P2G", a space or hyphen at most, 6 or more digits,
+any case, even inside a longer run: P2gApi::LABEL_P2G_REF; real Royal Mail labels print no P2G number, the probe). The line's own number
+printed is fine. (c) The labels' time (the caller's until and the job's deadline, the sooner) bounds each label GET's HTTP timeout
+(min(TIMEOUT_SEC, the seconds left, rounded up; none left: p2g_label_budget), the token a label GET needs (a first one or a 401's renewal:
+its timeout, its tries and its waits) and each PDF's reading (P2gPdfText::text's $maxSec; PdftotextText never longer than its own 10 s).
+(d) labels_read counts the label PDFs read (their text taken), not answers: an answer with Base64EncodedLabels null or [] (and no failed label
+said) is "empty". The job's line (Parcel2Go::jobLine) is EXACTLY "labels: N read, M numbers, E empty, U unavailable (404/408), F failed": N
+PDFs read, M parcels filled, E answers with no label, U 404 / 408, F a refusal, out of reach, a label CW cannot read, the time out, or an
+answer that does not add up (b). A label read whose text has no usable number stays read with 0 numbers. (e) The way back: `php bin/p2g_pull.php
+--label-undo [--apply] [--account=...]` (Parcel2Go::labelUndo), run with THIS release's code BEFORE a switch to a release without PGL15's
+guard (which would pin an unpinned label number, e.g. a UPS parcel's, at its next replan). Under the Parcel2Go lock (busy: exit 4, nothing
+done), every parcel number a label put (the audit rows p2g.label_tracking: account, line, parcel, number) that is still that number on that
+parcel as the label wrote it (tracking_source tracking_api) and placed nothing on an order through it is cleared (tracking_no and its source
+NULL). "Placed on an order through that number" in CW's tables = the p2g_parcel row is PINNED (cw_parcel_ref set): Parcel2Go money goes on an
+order only through a pinned parcel (destOf gives an unpinned parcel an order only by its number; place() and store() pin it in the same write;
+a pin never moves; the nightly DB16: every live Parcel2Go order allocation is on a parcel pinned to that CW parcel). So the tip's pins stay
+(made only on Royal Mail CW parcels); an unpinned label number holds money only on a shop line, held or before start (it stays there until the
+older release's replan places the bill again: no number, no_tracking). The feed's and the export's numbers are never touched (a parcel an
+earlier run cleared is the label's again only when a later p2g.label_tracking row names it). One transaction, ONE audit row a run
+(p2g.label_undo: lines, numbers, kept, the parcels cleared), the estimate's revision moved on (DE18); a dry run without --apply; a second run
+clears 0. Last line EXACTLY "LABEL UNDO DRY: <n> numbers on <m> lines would be cleared" / "LABEL UNDO DONE: <n> numbers cleared on <m> lines".
+
 ## Delivery not billed yet (estimated) (CW-1197, branch `est-delivery`, 30 Nov 2026; DE1-DE12; migration 0087)
 
 Design: `cw_work/cw1197_estimated_delivery/PLAN.md` v3 (two Codex rounds of the plan; the owner's answers of 30 Nov 2026: Q1 yes, its own line

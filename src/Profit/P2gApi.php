@@ -19,7 +19,8 @@ use CW\CwException;
  *                                             (exactly so): a Royal Mail line's label PDFs, read ONLY for the Royal Mail number printed on them
  *                                             when the tracking feed names none (CW-1234, PGL15: since 27 Nov 2026); the PDFs and their text
  *                                             (the customer's name and address) are never kept, logged or shown; at most the GETs and the time
- *                                             the caller gives (labelTracking: 429 tries count)
+ *                                             the caller gives (labelTracking: 429 tries count; PGL16: the time bounds the HTTP timeout, a
+ *                                             401's token renewal and the PDF reader too)
  * Each answer is reduced at once to the fields CW keeps (keep*()): no name, address, postcode, e-mail, phone, contents or text reaches the
  * caller. A request that fails (no answer, 429, 5xx) is tried TRIES times (2, 4, 8 s apart, Retry-After honoured up to 30 s, never past the
  * deadline); a 401 asks for a new token once. A refusal says the call and the HTTP status, never Parcel2Go's text, the key or the token.
@@ -55,6 +56,17 @@ final class P2gApi
      * hyphens between its parts at most as printed, never touching another letter or digit (never a piece of a longer reference).
      */
     public const LABEL_RM_TOKEN = '/(?<![A-Za-z0-9])[A-Z]{2}(?:[ -]?[0-9]){9}[ -]?GB(?![A-Za-z0-9])/';
+    /** A label's number is printed at least this many times (PGL16; the lead's probe of 7 real labels, 8 Dec: the barcode's caption and the tracking field). */
+    public const LABEL_RM_PRINTED = 2;
+    /**
+     * A Parcel2Go line's reference as a label may print it (PGL16): "P2G", a space or hyphen at most, then 6 or more digits (any case, even inside a
+     * longer run: a reference that is not the line's own is never let through).
+     */
+    public const LABEL_P2G_REF = '/P2G[ -]?([0-9]{6,})/i';
+    /** labelTracking's answers: not ready yet (404 / 408), an answer with no label, the labels read. */
+    public const LABEL_LATER_STATE = 'later';
+    public const LABEL_EMPTY_STATE = 'empty';
+    public const LABEL_READ_STATE = 'read';
 
     private ?string $token = null;
     private int $calls = 0;
@@ -62,6 +74,10 @@ final class P2gApi
     private int $labelCalls = 0;
     private ?int $labelGetsLeft = null;
     private ?float $labelUntil = null;
+    /** labelTracking's request is under way (its GETs and the token it may need keep to its time: PGL16). */
+    private bool $inLabel = false;
+    /** Label PDFs read so far (their text taken: PGL16's "read"). */
+    private int $labelPdfs = 0;
     /** @var \Closure(int): void */
     private readonly \Closure $sleep;
 
@@ -91,6 +107,12 @@ final class P2gApi
     public function labelCalls(): int
     {
         return $this->labelCalls;
+    }
+
+    /** Label PDFs read so far (PGL16: an answer with no label, or a PDF the reader could not read, is not one). */
+    public function labelPdfs(): int
+    {
+        return $this->labelPdfs;
     }
 
     /** A new token asked for with this key (a pasted key is set only once this works: P2gKeyDrop::take). */
@@ -171,63 +193,113 @@ final class P2gApi
     }
 
     /**
-     * The Royal Mail numbers printed on a Royal Mail line's labels (PGL15), in CW's form, or null when Parcel2Go says its label is not ready
-     * yet (LABEL_LATER: 404 / 408). ONE request, tried at most $maxGets times (429 and 5xx tries count) and never started, tried again or waited
-     * for after $until (p2g_label_budget). Each label PDF of the answer must print exactly ONE Royal Mail number (labelNumbers(): whole tokens;
-     * printed twice is once), else NO number of the line is given ([]: never a part, never a guess); [] also when Parcel2Go gives no label.
+     * The Royal Mail numbers printed on a Royal Mail line's labels (PGL15, PGL16). ONE request, tried at most $maxGets times (429 and 5xx tries
+     * count) and never started, tried again or waited for after $until (p2g_label_budget); the time left bounds the request's HTTP timeout, a
+     * 401's token renewal and each PDF's reading too (PGL16). The answer:
+     *  - 404 / 408 (LABEL_LATER): state 'later' (not ready yet: asked again later);
+     *  - no label (Base64EncodedLabels null or [], no failed label said): state 'empty' (never a read);
+     *  - an answer that does not add up: REFUSED, p2g_label_mismatch (the caller counts it failed): it says labels failed (FailedLabels above 0),
+     *    its SuccessfulLabels is not the labels it holds, its labels are not one for each of the line's $parcels, a label names a Parcel2Go
+     *    line that is not this one (LABEL_P2G_REF), or two labels print the same number;
+     *  - else each label PDF is read (labelPdfs() counts it): its number is the ONE Royal Mail number of its text printed at least
+     *    LABEL_RM_PRINTED times (labelTokens(): whole tokens); a label without such a number gives NO number of the line (state 'read', [] : never
+     *    a part, never a guess); else state 'read' with one number a label.
      * The PDFs and their text hold the customer's name and address: they live only in this call (never stored, logged, printed or put in a
      * refusal; the text is read through $pdf, PdftotextText: the PDF on the converter's standard input, nothing written to disk).
      *
      * @param string $hash the line's Hash as kept (p2g_line.doc_hash; keepLine's shape)
-     * @return list<string>|null
+     * @param int $parcels the line's parcels (p2g_parcel rows): its labels must be one for each
+     * @return array{state: 'later'|'empty'|'read', numbers: list<string>}
      */
-    public function labelTracking(int $orderLineId, #[\SensitiveParameter] string $hash, P2gPdfText $pdf, int $maxGets = self::TRIES, ?float $until = null): ?array
+    public function labelTracking(int $orderLineId, #[\SensitiveParameter] string $hash, P2gPdfText $pdf, int $parcels, int $maxGets = self::TRIES,
+        ?float $until = null): array
     {
         if (preg_match('/^[A-Za-z0-9+\/=_-]{8,128}$/D', $hash) !== 1) {
             throw new \InvalidArgumentException('a label is asked for with its line\'s hash as Parcel2Go gave it');
         }
+        if ($parcels < 1 || $parcels > self::MAX_LABELS) {
+            throw new \InvalidArgumentException('a line has 1 to ' . self::MAX_LABELS . ' parcels');
+        }
         $path = '/api/labels/' . self::id($orderLineId) . '?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=' . rawurlencode($hash);
         $this->labelGetsLeft = max(0, min(self::TRIES, $maxGets));
         $this->labelUntil = $until;
+        $this->inLabel = true;
         try {
             $r = $this->send('GET', $path, null, self::MAX_LABEL_JSON_BYTES, self::LABEL_LATER);
         } finally {
             $this->labelGetsLeft = null;
             $this->labelUntil = null;
+            $this->inLabel = false;
         }
         if ($r['status'] !== 200) {
-            return null; // not ready yet (404 / 408): asked again later
+            return ['state' => self::LABEL_LATER_STATE, 'numbers' => []]; // not ready yet (404 / 408): asked again later
         }
         $j = self::decode($r['body'], 'its labels');
         unset($r);
-        $labels = is_array($j) && array_key_exists('Base64EncodedLabels', $j) ? $j['Base64EncodedLabels'] : false;
-        if ($labels === null) {
-            return [];
-        }
-        if (!is_array($labels) || !array_is_list($labels) || count($labels) > self::MAX_LABELS) {
+        if (!is_array($j) || !array_key_exists('Base64EncodedLabels', $j)) {
             throw new CwException('p2g_shape', 'Parcel2Go\'s labels of a line are not in the form CW knows', 502);
+        }
+        $labels = $j['Base64EncodedLabels'] ?? [];
+        $failed = $j['FailedLabels'] ?? null;
+        $made = $j['SuccessfulLabels'] ?? null;
+        if (!is_array($labels) || !array_is_list($labels) || count($labels) > self::MAX_LABELS || ($failed !== null && (!is_int($failed) || $failed < 0))
+            || ($made !== null && (!is_int($made) || $made < 0))) {
+            throw new CwException('p2g_shape', 'Parcel2Go\'s labels of a line are not in the form CW knows', 502);
+        }
+        unset($j);
+        // an answer that does not add up gives nothing of the line, and says so (PGL16): never a number from it
+        $mismatch = static fn (string $why): CwException => new CwException('p2g_label_mismatch', 'Parcel2Go\'s labels of this line do not add up (' . $why
+            . '): no number was read from them', 502);
+        if (is_int($failed) && $failed > 0) {
+            throw $mismatch('it says labels failed');
+        }
+        if ($made !== null && $made !== count($labels)) {
+            throw $mismatch('its count of labels is not the labels it holds');
+        }
+        if ($labels === []) {
+            return ['state' => self::LABEL_EMPTY_STATE, 'numbers' => []]; // no label: not a read
+        }
+        if (count($labels) !== $parcels) {
+            throw $mismatch('not one label for each of its parcels');
         }
         $out = [];
         foreach ($labels as $b64) {
-            if (($this->deadline !== null && microtime(true) >= $this->deadline) || ($until !== null && microtime(true) >= $until)) {
+            $left = $this->labelLeft($until);
+            if ($left !== null && $left <= 0) {
                 throw new CwException('p2g_label_budget', 'this run\'s time for labels was up before a label could be read: the next run goes on', 503);
             }
             $bytes = is_string($b64) && $b64 !== '' && strlen($b64) <= (int) ceil(self::MAX_PDF_BYTES / 3) * 4 + 4 ? base64_decode($b64, true) : false;
             if (!is_string($bytes) || strlen($bytes) > self::MAX_PDF_BYTES || !str_starts_with($bytes, '%PDF-')) {
                 throw new CwException('p2g_shape', 'a label Parcel2Go gave for a line is not a PDF CW can read', 502);
             }
-            $text = $pdf->text($bytes);
+            $text = $pdf->text($bytes, $left);
             unset($bytes);
-            $found = self::labelNumbers($text);
+            $this->labelPdfs++;
+            $refs = self::labelRefs($text);
+            $found = self::labelTokens($text);
             unset($text);
-            if (count($found) !== 1) {
-                return []; // none, or more than one: this line's numbers are not read from its labels
+            if (array_diff($refs, [(string) $orderLineId]) !== []) {
+                throw $mismatch('a label names another Parcel2Go line');
             }
-            $out[$found[0]] = true;
+            if (count($found) !== 1 || reset($found) < self::LABEL_RM_PRINTED) {
+                return ['state' => self::LABEL_READ_STATE, 'numbers' => []]; // none, more than one, or printed once: no number of this line from its labels
+            }
+            $n = (string) array_key_first($found);
+            if (isset($out[$n])) {
+                throw $mismatch('two of its labels print the same number');
+            }
+            $out[$n] = true;
         }
         $out = array_map('strval', array_keys($out));
         sort($out, SORT_STRING);
-        return $out;
+        return ['state' => self::LABEL_READ_STATE, 'numbers' => $out];
+    }
+
+    /** What is left of a label call's time: the caller's $until and the job's deadline, whichever comes first; null: no limit. */
+    private function labelLeft(?float $until): ?float
+    {
+        $ends = array_filter([$until, $this->deadline], static fn (?float $t): bool => $t !== null);
+        return $ends === [] ? null : min($ends) - microtime(true);
     }
 
     /**
@@ -238,14 +310,40 @@ final class P2gApi
      */
     public static function labelNumbers(string $text): array
     {
+        $out = array_map('strval', array_keys(self::labelTokens($text)));
+        sort($out, SORT_STRING);
+        return $out;
+    }
+
+    /**
+     * Each Royal Mail number a label's text prints, in CW's form, and how many times (PGL16): WHOLE tokens only (LABEL_RM_TOKEN, line by line,
+     * never across lines); "YD 0000 0040 1GB" and "YD000000401GB" are the same number.
+     *
+     * @return array<string, int>
+     */
+    public static function labelTokens(string $text): array
+    {
         $found = [];
         foreach (preg_split('/\r\n|\r|\n|\f/', $text) ?: [] as $line) {
             preg_match_all(self::LABEL_RM_TOKEN, $line, $m);
             foreach ($m[0] as $n) {
-                $found[str_replace([' ', '-'], '', $n)] = true;
+                $k = str_replace([' ', '-'], '', $n);
+                $found[$k] = ($found[$k] ?? 0) + 1;
             }
         }
-        $out = array_map('strval', array_keys($found));
+        ksort($found, SORT_STRING);
+        return $found;
+    }
+
+    /**
+     * The Parcel2Go line references a label's text prints (LABEL_P2G_REF; PGL16), each once, its digits without leading zeros, sorted.
+     *
+     * @return list<string>
+     */
+    public static function labelRefs(string $text): array
+    {
+        preg_match_all(self::LABEL_P2G_REF, $text, $m);
+        $out = array_values(array_unique(array_map(static fn (string $d): string => ltrim($d, '0') === '' ? '0' : ltrim($d, '0'), $m[1])));
         sort($out, SORT_STRING);
         return $out;
     }
@@ -363,20 +461,32 @@ final class P2gApi
         self::allowed($method, $path);
         $isToken = $path === self::TOKEN_PATH;
         $isLabel = str_starts_with($path, '/api/labels/');
+        // a label call's GETs and the token they may need (a first one, or a 401's renewal) keep to the label call's time (PGL16)
+        $timed = $this->inLabel && ($isLabel || $isToken);
+        $budget = static fn (): CwException => new CwException('p2g_label_budget', 'this run\'s label reads or their time were used up: the next run goes on', 503);
         $renewed = false;
         for ($try = 1; ; $try++) {
             if ($this->deadline !== null && microtime(true) >= $this->deadline) {
                 throw new CwException('p2g_deadline', 'this run\'s time was up before Parcel2Go could be asked again: the next run goes on', 503);
             }
             // a label: never more GETs than the caller gives (every try counts, a 429 too), never after its time (PGL15, the final review)
-            if ($isLabel && (($this->labelGetsLeft !== null && $this->labelGetsLeft <= 0) || ($this->labelUntil !== null && microtime(true) >= $this->labelUntil))) {
-                throw new CwException('p2g_label_budget', 'this run\'s label reads or their time were used up: the next run goes on', 503);
+            if (($isLabel && $this->labelGetsLeft !== null && $this->labelGetsLeft <= 0) || ($timed && $this->labelUntil !== null && microtime(true) >= $this->labelUntil)) {
+                throw $budget();
             }
             $headers = ['Accept: application/json'];
             if ($isToken) {
                 $headers[] = 'Content-Type: application/x-www-form-urlencoded';
             } else {
                 $headers[] = 'Authorization: Bearer ' . $this->token();
+            }
+            // the HTTP timeout: what is left of the label call's time when that is shorter (a GET started with 1 s left never waits 60 s; PGL16)
+            $timeout = self::TIMEOUT_SEC;
+            $left = $timed ? $this->labelLeft($this->labelUntil) : null;
+            if ($left !== null) {
+                if ($left <= 0) {
+                    throw $budget();
+                }
+                $timeout = max(1, min(self::TIMEOUT_SEC, (int) ceil($left)));
             }
             $this->calls++;
             if ($isLabel) {
@@ -385,7 +495,7 @@ final class P2gApi
             }
             $wait = null;
             try {
-                $r = $this->http->request($method, $this->key->apiBase . $path, $headers, $body, self::TIMEOUT_SEC, $maxBytes);
+                $r = $this->http->request($method, $this->key->apiBase . $path, $headers, $body, $timeout, $maxBytes);
             } catch (P2gHttpFailed $e) {
                 $r = null;
                 $why = $e->getMessage();
@@ -413,8 +523,8 @@ final class P2gApi
                     $why, self::TRIES), 503);
             }
             $wait ??= 2 ** $try;
-            if ($isLabel && (($this->labelGetsLeft !== null && $this->labelGetsLeft <= 0) || ($this->labelUntil !== null && microtime(true) + $wait >= $this->labelUntil))) {
-                throw new CwException('p2g_label_budget', 'this run\'s label reads or their time were used up: the next run goes on', 503);
+            if (($isLabel && $this->labelGetsLeft !== null && $this->labelGetsLeft <= 0) || ($timed && $this->labelUntil !== null && microtime(true) + $wait >= $this->labelUntil)) {
+                throw $budget();
             }
             ($this->sleep)($wait);
         }

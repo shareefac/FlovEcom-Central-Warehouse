@@ -75,6 +75,8 @@ final class Parcel2Go
     public const LABEL_COURIERS = ['royal-mail'];
     /** The audit action of a line given numbers from its label (its parcels and numbers: dest() and a data undo read them). */
     public const LABEL_AUDIT = 'p2g.label_tracking';
+    /** The audit action of a run of the label fallback's way back (labelUndo(): the numbers it cleared; PGL16). */
+    public const LABEL_UNDO_AUDIT = 'p2g.label_undo';
     /** The waits after a failed read of a line's invoice, in minutes (then refused). */
     public const RETRY_MIN = [10, 30, 120, 360, 720, 1440];
     /** The recent list's length (P2gApi): a full list of only new lines means lines may have been missed. */
@@ -176,7 +178,7 @@ final class Parcel2Go
             $this->fromLabel = [];
             $run = $this->startRun($acct, 'pull', $caller);
             $sum = ['listed' => 0, 'lines_new' => 0, 'tracking_found' => 0, 'priced' => 0, 'refused' => 0, 'placed' => 0, 'gap_seen' => 0, 'label_gets' => 0,
-                'labels_read' => 0, 'label_found' => 0, 'labels_unavailable' => 0, 'labels_failed' => 0];
+                'labels_read' => 0, 'label_found' => 0, 'labels_empty' => 0, 'labels_unavailable' => 0, 'labels_failed' => 0];
             try {
                 $lines = $api->recent();
                 $sum = $this->takeLines($acct, $lines, $sum, $run);
@@ -191,6 +193,22 @@ final class Parcel2Go
             }
             return ['result' => 'ok', 'run' => $run, 'calls' => $api->calls()] + $sum;
         });
+    }
+
+    /**
+     * The 10-minute job's line of a run (bin/p2g_pull.php; CW's own words only). Its labels part is EXACTLY "labels: N read, M numbers, E empty,
+     * U unavailable (404/408), F failed" (PGL16: the go-live kit parses it): N label PDFs read, M parcels filled from them, E answers with no
+     * label, U not ready (404 / 408), F failed (a refusal, out of reach, a label CW cannot read, the time out, an answer that does not add up).
+     *
+     * @param array<string, int|string|null> $r what run() gave
+     */
+    public static function jobLine(string $account, array $r): string
+    {
+        $n = static fn (string $k): int => (int) ($r[$k] ?? 0);
+        return sprintf('%s: %s; %d listed, %d new, %d tracking numbers, %d invoices stored, %d refused, %d placed, %d calls; labels: %d read, %d numbers, %d empty, '
+            . '%d unavailable (404/408), %d failed%s', $account, (string) ($r['result'] ?? ''), $n('listed'), $n('lines_new'), $n('tracking_found'), $n('priced'),
+            $n('refused'), $n('placed'), $n('calls'), $n('labels_read'), $n('label_found'), $n('labels_empty'), $n('labels_unavailable'), $n('labels_failed'),
+            $n('gap_seen') === 1 ? '; LINES MAY BE MISSING: import the export' : '');
     }
 
     /**
@@ -306,9 +324,11 @@ final class Parcel2Go
      * next try is put LABEL_AGAIN_MIN away FIRST, then its label is read (P2gApi::labelTracking: each label exactly one Royal Mail number) and
      * its numbers taken only when the label names one for EACH of the line's parcels and every number the line already holds (else nothing),
      * then put by fillTracking's rule; the parcels filled said in the audit (p2g.label_tracking: dest() reads it, a label's number goes only on
-     * a Royal Mail CW parcel). At most LABELS_PER_RUN label GETs a run, within LABEL_SECONDS and LABEL_RESERVE_SEC before the deadline. Counted:
-     * label_gets (every GET), labels_read (answers read), label_found (parcels filled), labels_unavailable (404 / 408), labels_failed (a
-     * refusal, out of reach, a label CW cannot read, the time out mid-read). The replan of the same run then moves the money (PGL4).
+     * a Royal Mail CW parcel). At most LABELS_PER_RUN label GETs a run, within LABEL_SECONDS and LABEL_RESERVE_SEC before the deadline. Counted
+     * (PGL16): label_gets (every GET), labels_read (label PDFs read: P2gApi::labelPdfs), label_found (parcels filled), labels_empty (an answer
+     * with no label), labels_unavailable (404 / 408), labels_failed (a refusal, out of reach, a label CW cannot read, the time out, an answer that
+     * does not add up: P2gApi p2g_label_mismatch, i.e. failed labels, not one label a parcel, another line named). A label read whose text has no
+     * usable number stays read with 0 numbers. The replan of the same run then moves the money (PGL4).
      *
      * @param array<string, int> $sum
      */
@@ -316,7 +336,8 @@ final class Parcel2Go
     {
         $now = $this->now();
         $since = self::addDays(ReportRefresh::ukDay($now), -self::REPLAN_DAYS);
-        $todo = $this->db->all("SELECT l.order_line_id, l.courier_slug, l.doc_hash, l.paid_at FROM p2g_line l WHERE l.account_id = ? AND l.paid_day >= ? "
+        $todo = $this->db->all("SELECT l.order_line_id, l.courier_slug, l.doc_hash, l.paid_at, (SELECT COUNT(*) FROM p2g_parcel q WHERE q.account_id = l.account_id "
+            . "AND q.order_line_id = l.order_line_id) AS parcel_rows FROM p2g_line l WHERE l.account_id = ? AND l.paid_day >= ? "
             . "AND (l.track_next_at IS NULL OR l.track_next_at <= ?) "
             . "AND (l.price_state IN ('due', 'priced', 'refused') OR EXISTS (SELECT 1 FROM p2g_charge c JOIN carrier_invoice i ON i.id = c.invoice_id AND i.status = 'live' "
             . 'WHERE c.account_id = l.account_id AND c.order_line_id = l.order_line_id)) AND EXISTS (SELECT 1 FROM p2g_parcel p WHERE p.account_id = l.account_id '
@@ -327,6 +348,7 @@ final class Parcel2Go
             $labelUntil = min($labelUntil, $deadline - self::LABEL_RESERVE_SEC);
         }
         $gets0 = $api->labelCalls();
+        $pdfs0 = $api->labelPdfs();
         $next = Clock::db(Clock::fromDb($now)->modify('+' . self::TRACK_EVERY_MIN . ' minutes'));
         $again = Clock::db(Clock::fromDb($now)->modify('+' . self::LABEL_AGAIN_MIN . ' minutes'));
         foreach ($todo as $t) {
@@ -361,28 +383,34 @@ final class Parcel2Go
             if (!$ask) {
                 continue;
             }
-            $failed = false;
-            $found = null;
+            $answer = null;
             try {
-                $found = $api->labelTracking($id, (string) $t['doc_hash'], $pdf, self::LABELS_PER_RUN - $gets, $labelUntil);
+                $answer = $api->labelTracking($id, (string) $t['doc_hash'], $pdf, max(1, (int) $t['parcel_rows']), self::LABELS_PER_RUN - $gets, $labelUntil);
             } catch (CwException $e) {
-                $failed = true; // refused, out of reach, not a label CW can read, its time out: never its content in CW's words
+                // refused, out of reach, not a label CW can read, its time out, an answer that does not add up: never its content in CW's words
                 if ($e->errorCode === 'p2g_deadline') {
                     $sum['labels_failed']++;
                     $sum['label_gets'] = $api->labelCalls() - $gets0;
+                    $sum['labels_read'] = $api->labelPdfs() - $pdfs0;
                     return;
                 }
             } catch (\Throwable) {
-                $failed = true; // a fault in CW with this label: asked again later, the run goes on
+                // a fault in CW with this label: asked again later, the run goes on
             }
             $sum['label_gets'] = $api->labelCalls() - $gets0;
-            if ($failed || $found === null) {
-                $sum[$failed ? 'labels_failed' : 'labels_unavailable']++;
+            $sum['labels_read'] = $api->labelPdfs() - $pdfs0; // the PDFs read (PGL16): an answer with no label is not one
+            $state = $answer['state'] ?? null;
+            if ($state !== P2gApi::LABEL_READ_STATE) {
+                $sum[match ($state) {
+                    P2gApi::LABEL_LATER_STATE => 'labels_unavailable',
+                    P2gApi::LABEL_EMPTY_STATE => 'labels_empty',
+                    default => 'labels_failed',
+                }]++;
                 continue;
             }
-            $sum['labels_read']++;
+            $found = $answer['numbers'];
             if ($found === []) {
-                continue;
+                continue; // read, no usable number: read with 0 numbers
             }
             $got = $this->db->transaction(function (Db $db) use ($caller, $acct, $id, $found): int {
                 // the label must name one number for EACH of the line's parcels and every number the line already holds (the final review: never
@@ -1275,6 +1303,104 @@ final class Parcel2Go
             Audit::write($this->db, $caller, 'p2g.undo_all', 'carrier_account', (string) $acct['id'], null, ['account' => $key, 'bills' => $n, 'pence' => $pence]);
             return ['bills' => $n, 'pence' => $pence];
         });
+    }
+
+    /**
+     * The label fallback's way back (CW-1234, PGL16; the focused re-check's new High), run with THIS release's code before a switch to a release
+     * without PGL15's label guard: every parcel number a LABEL put (the audit rows p2g.label_tracking name account, line, parcel and number) that
+     * is still that number on that parcel as the label wrote it (tracking_source 'tracking_api') and placed nothing on an order through it is
+     * cleared (tracking_no and its source NULL): the older release would pin such a number (a UPS parcel's, say) at its next replan.
+     * "Placed on an order through that number", in CW's tables: the p2g_parcel row is PINNED (cw_parcel_ref set). Parcel2Go money goes on an
+     * order only through a pinned parcel: destOf() gives an unpinned parcel an order only by its number, and each write that then places money
+     * there (place(), store()) pins that parcel in the same transaction (pin(): only from NULL, only with a number; a pin never moves); the
+     * nightly DB16 checks every live Parcel2Go order allocation is on a parcel pinned to that CW parcel. So a pinned label number stays (PGL15
+     * pinned one only to a Royal Mail CW parcel: right under every release); an unpinned one has its money on a shop line, held or before
+     * start, never on an order (that money stays as it is until the next replan places the bill again: no number, its no_tracking place).
+     * The feed's numbers are never touched: a parcel an earlier run cleared is the label's again only when a LATER label row names it (a
+     * number the feed put there since is the feed's). Under the Parcel2Go lock (busy: nothing done); one transaction with ONE audit row a run
+     * (p2g.label_undo: lines, numbers, the parcels cleared) and the estimate's revision moved on (DE18: a parcel's number is its input);
+     * $apply false: what it would do, nothing written. A second run clears nothing. An audit row it cannot read refuses the whole run.
+     *
+     * @return array{lines: int, numbers: int, kept: int, parcels: list<array{account_id: int, account: string, line: int, parcel: int, tracking: string}>}
+     */
+    public function labelUndo(Caller $caller, bool $apply, ?string $key = null, int $waitSec = self::LOCK_WAIT_SEC): array
+    {
+        if ($apply) {
+            $this->bills->authoriseWrite($caller);
+        }
+        return $this->locked(function () use ($caller, $apply, $key): array {
+            $names = [];
+            foreach (self::accounts($this->db) as $a) {
+                $names[$a['id']] = $a['key'];
+            }
+            $only = $key === null ? null : self::account($this->db, $key)['id'];
+            $unread = static fn (int $id): CwException => new CwException('p2g_label_undo_audit', "audit row {$id} of the label fallback cannot be read: nothing was done", 500);
+            // each parcel's newest label number, and the parcels earlier runs of this cleared (the newest run naming each)
+            $filled = [];
+            $cleared = [];
+            foreach ($this->db->all('SELECT id, action, entity_id, detail FROM audit_log WHERE action IN (?, ?) ORDER BY id', [self::LABEL_AUDIT, self::LABEL_UNDO_AUDIT]) as $a) {
+                $id = (int) $a['id'];
+                $d = json_decode((string) $a['detail'], true);
+                $ps = is_array($d) && is_array($d['parcels'] ?? null) && array_is_list($d['parcels']) ? $d['parcels'] : throw $unread($id);
+                if ($a['action'] === self::LABEL_AUDIT) {
+                    if (preg_match('/^([1-9][0-9]{0,9}):([1-9][0-9]{0,11})$/D', (string) $a['entity_id'], $m) !== 1 || ($d['line'] ?? null) !== (int) $m[2]) {
+                        throw $unread($id);
+                    }
+                    foreach ($ps as $p) {
+                        if (!is_array($p) || !is_int($p['parcel'] ?? null) || !is_string($p['tracking'] ?? null)) {
+                            throw $unread($id);
+                        }
+                        $filled[(int) $m[1] . ':' . (int) $m[2] . ':' . $p['parcel']] = [$id, (int) $m[1], (int) $m[2], $p['parcel'], $p['tracking']];
+                    }
+                    continue;
+                }
+                foreach ($ps as $p) {
+                    if (!is_array($p) || !is_int($p['account_id'] ?? null) || !is_int($p['line'] ?? null) || !is_int($p['parcel'] ?? null)) {
+                        throw $unread($id);
+                    }
+                    $cleared[$p['account_id'] . ':' . $p['line'] . ':' . $p['parcel']] = $id;
+                }
+            }
+            $want = array_filter($filled, static fn (array $f, string $k): bool => ($cleared[$k] ?? 0) < $f[0] && ($only === null || $f[1] === $only), ARRAY_FILTER_USE_BOTH);
+            return $this->db->transaction(function (Db $db) use ($caller, $apply, $key, $want, $names): array {
+                $out = [];
+                $kept = 0;
+                foreach (array_chunk($want, 200, true) as $chunk) {
+                    $params = [];
+                    foreach ($chunk as $f) {
+                        array_push($params, $f[1], $f[2], $f[3]);
+                    }
+                    foreach ($db->all('SELECT account_id, order_line_id, parcel_no, tracking_no, tracking_source, cw_parcel_ref FROM p2g_parcel WHERE '
+                        . implode(' OR ', array_fill(0, count($chunk), '(account_id = ? AND order_line_id = ? AND parcel_no = ?)')) . ($apply ? ' FOR UPDATE' : ''), $params) as $r) {
+                        $f = $chunk[(int) $r['account_id'] . ':' . (int) $r['order_line_id'] . ':' . (int) $r['parcel_no']];
+                        if ($r['tracking_no'] === null || (string) $r['tracking_no'] !== $f[4] || $r['tracking_source'] !== 'tracking_api') {
+                            continue; // no longer the label's number
+                        }
+                        if ($r['cw_parcel_ref'] !== null) {
+                            $kept++; // pinned: its money is on that order through it
+                            continue;
+                        }
+                        $out[] = ['account_id' => $f[1], 'account' => $names[$f[1]] ?? (string) $f[1], 'line' => $f[2], 'parcel' => $f[3], 'tracking' => $f[4]];
+                    }
+                }
+                usort($out, static fn (array $a, array $b): int => [$a['account_id'], $a['line'], $a['parcel']] <=> [$b['account_id'], $b['line'], $b['parcel']]);
+                $lines = count(array_unique(array_map(static fn (array $p): string => $p['account_id'] . ':' . $p['line'], $out)));
+                if (!$apply) {
+                    return ['lines' => $lines, 'numbers' => count($out), 'kept' => $kept, 'parcels' => $out];
+                }
+                foreach ($out as $p) {
+                    $db->exec('UPDATE p2g_parcel SET tracking_no = NULL, tracking_source = NULL WHERE account_id = ? AND order_line_id = ? AND parcel_no = ? AND tracking_no = ? '
+                        . "AND tracking_source = 'tracking_api' AND cw_parcel_ref IS NULL", [$p['account_id'], $p['line'], $p['parcel'], $p['tracking']]) === 1
+                        || throw new CwException('busy', 'a Parcel2Go parcel changed while its label number was cleared: nothing was done, run it again', 503);
+                }
+                Audit::write($db, $caller, self::LABEL_UNDO_AUDIT, 'parcel2go', $key ?? 'all', null, ['lines' => $lines, 'numbers' => count($out), 'kept' => $kept,
+                    'parcels' => $out]);
+                if ($out !== []) {
+                    DeliveryEstimateRevision::bump($db, 'p2g.label_undo'); // DE18: a parcel's number is the estimate's input; the last statement
+                }
+                return ['lines' => $lines, 'numbers' => count($out), 'kept' => $kept, 'parcels' => $out];
+            });
+        }, $waitSec);
     }
 
     /** Refused lines (e.g. after the reader was corrected to the real layout) due again, audited. @return int how many */
