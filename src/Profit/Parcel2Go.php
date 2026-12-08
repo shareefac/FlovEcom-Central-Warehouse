@@ -17,7 +17,7 @@ use CW\Settings;
  * the 10-minute job (bin/p2g_pull.php), the export import, the go-live kit's switch and undo, the screens and the health alert.
  *
  *  run()       the account's recent lines read (P2gApi::recent), new ones stored DUE before anything else is asked (a run that stops leaves
- *              them due), their tracking numbers asked for (a Royal Mail or DPD line the feed names none for: read from its label, PGL15),
+ *              them due), their tracking numbers asked for (a Royal Mail line the feed names none for: read from its label, PGL15),
  *              each due line's BASKET invoice read (P2gInvoice: one per checkout, a row per label,
  *              an "Extra Payment" row a later charge of an earlier label) and stored as ONE Parcel2Go bill with its money placed, and every bill of
  *              the last REPLAN_DAYS whose money is not all on orders placed again (a CW parcel or a tracking number may have come).
@@ -58,15 +58,23 @@ final class Parcel2Go
     /** A line's tracking number is asked for again at most once in this many minutes. */
     public const TRACK_EVERY_MIN = 60;
     /**
-     * The label fallback (CW-1234, PGL15): at most this many label calls a run (within the run's deadline) ...
+     * The label fallback (CW-1234, PGL15): at most this many label GETs a run (every try counts, a 429 tried again too) ...
      */
     public const LABELS_PER_RUN = 20;
+    /** ... within this many seconds of the tracking step's start, and never later than LABEL_RESERVE_SEC before the run's deadline (the invoices
+     * and the replan keep their time; the final review) ... */
+    public const LABEL_SECONDS = 60;
+    public const LABEL_RESERVE_SEC = 150;
     /** ... of lines paid at least this many minutes ago (Parcel2Go: straight after payment the label is sometimes not ready) ... */
     public const LABEL_AFTER_MIN = 30;
-    /** ... and a line whose label gave no number is asked again (its tracking and its label) no sooner than this many minutes later. */
+    /** ... and a line whose label is asked for is asked again (its tracking and its label) no sooner than this many minutes later (written
+     * BEFORE the label is asked for). */
     public const LABEL_AGAIN_MIN = 360;
-    /** The couriers (p2g_line.courier_slug, Parcel2Go's Courier word as a slug) whose label is read, by the shape looked for (P2gApi::labelTracking). */
-    public const LABEL_COURIERS = ['royal-mail' => 'royal_mail', 'dpd' => 'dpd'];
+    /** The couriers (p2g_line.courier_slug, Parcel2Go's Courier word as a slug) whose label is read: Royal Mail only (the lead's probe of 8 Dec:
+     * a DPD label through Parcel2Go prints no number CW can read). */
+    public const LABEL_COURIERS = ['royal-mail'];
+    /** The audit action of a line given numbers from its label (its parcels and numbers: dest() and a data undo read them). */
+    public const LABEL_AUDIT = 'p2g.label_tracking';
     /** The waits after a failed read of a line's invoice, in minutes (then refused). */
     public const RETRY_MIN = [10, 30, 120, 360, 720, 1440];
     /** The recent list's length (P2gApi): a full list of only new lines means lines may have been missed. */
@@ -87,13 +95,16 @@ final class Parcel2Go
         'label' => 'on its order', 'no_parcel' => 'no CW order has this tracking number', 'before_start' => 'before the shop was in CW',
         'no_tracking' => 'its tracking number is not known yet', 'two_parcels' => 'two CW parcels have this tracking number',
         'other_shop' => 'its CW order is of a shop this account does not serve', 'costed_twice' => 'its CW parcel already has another carrier\'s cost',
-        'tracking_twice' => 'another Parcel2Go label has the same tracking number', 'refund_cap' => 'a discount larger than the price'];
+        'tracking_twice' => 'another Parcel2Go label has the same tracking number', 'refund_cap' => 'a discount larger than the price',
+        'other_carrier' => 'its number was read from the label and its CW parcel is not a Royal Mail one'];
 
     /** @var \Closure(): \DateTimeImmutable */
     private readonly \Closure $clock;
     private readonly DeliveryBills $bills;
     /** @var array<int, ?string> the shops' first days, read once per run (F11) */
     private array $starts = [];
+    /** @var array<string, array<int, string>> "account:P2G number" => its parcels' numbers read from its label (labelNumbers()), once per run */
+    private array $fromLabel = [];
 
     /** @param (\Closure(): \DateTimeImmutable)|null $clock */
     public function __construct(private readonly Db $db, ?\Closure $clock = null, int $lockWaitSec = DeliveryBills::LOCK_WAIT_SEC)
@@ -162,9 +173,10 @@ final class Parcel2Go
                 throw new CwException('p2g_key_refused', 'the Parcel2Go key is for another account: nothing was read', 403);
             }
             $this->starts = [];
+            $this->fromLabel = [];
             $run = $this->startRun($acct, 'pull', $caller);
-            $sum = ['listed' => 0, 'lines_new' => 0, 'tracking_found' => 0, 'priced' => 0, 'refused' => 0, 'placed' => 0, 'gap_seen' => 0, 'labels_asked' => 0,
-                'label_found' => 0];
+            $sum = ['listed' => 0, 'lines_new' => 0, 'tracking_found' => 0, 'priced' => 0, 'refused' => 0, 'placed' => 0, 'gap_seen' => 0, 'label_gets' => 0,
+                'labels_read' => 0, 'label_found' => 0, 'labels_unavailable' => 0, 'labels_failed' => 0];
             try {
                 $lines = $api->recent();
                 $sum = $this->takeLines($acct, $lines, $sum, $run);
@@ -289,11 +301,14 @@ final class Parcel2Go
      * The tracking numbers asked for: lines due, priced or refused in the last REPLAN_DAYS, and lines a live bill charges (an Extra Payment of an
      * older label), with a parcel whose number is not known, at most once an hour each. A number is taken only when Parcel2Go names as many new
      * numbers as the line has parcels without one (never a guess).
-     * The label fallback (CW-1234, PGL15): a line whose tracking answer (an answer: not Parcel2Go out of reach) put no number, of a courier whose
-     * label CW reads (LABEL_COURIERS: Royal Mail, DPD), with its Hash, paid at least LABEL_AFTER_MIN ago: its label is read (P2gApi::labelTracking)
-     * and its numbers put by the same rule (fillTracking: as many new numbers as parcels without one; never over a number), the label's
-     * line said in the audit (p2g.label_tracking). At most LABELS_PER_RUN label calls a run; a line whose label gave nothing is asked again
-     * LABEL_AGAIN_MIN later. The replan of the same run then moves its money onto the order the number is on (PGL4).
+     * The label fallback (CW-1234, PGL15; its final review): a Royal Mail line (LABEL_COURIERS) whose feed ANSWERED (not Parcel2Go out of reach)
+     * with NO number at all (a feed naming numbers is never second-guessed by a label), with its Hash, paid at least LABEL_AFTER_MIN ago: its
+     * next try is put LABEL_AGAIN_MIN away FIRST, then its label is read (P2gApi::labelTracking: each label exactly one Royal Mail number) and
+     * its numbers taken only when the label names one for EACH of the line's parcels and every number the line already holds (else nothing),
+     * then put by fillTracking's rule; the parcels filled said in the audit (p2g.label_tracking: dest() reads it, a label's number goes only on
+     * a Royal Mail CW parcel). At most LABELS_PER_RUN label GETs a run, within LABEL_SECONDS and LABEL_RESERVE_SEC before the deadline. Counted:
+     * label_gets (every GET), labels_read (answers read), label_found (parcels filled), labels_unavailable (404 / 408), labels_failed (a
+     * refusal, out of reach, a label CW cannot read, the time out mid-read). The replan of the same run then moves the money (PGL4).
      *
      * @param array<string, int> $sum
      */
@@ -307,6 +322,13 @@ final class Parcel2Go
             . 'WHERE c.account_id = l.account_id AND c.order_line_id = l.order_line_id)) AND EXISTS (SELECT 1 FROM p2g_parcel p WHERE p.account_id = l.account_id '
             . 'AND p.order_line_id = l.order_line_id AND p.tracking_no IS NULL) ORDER BY l.paid_at, l.order_line_id LIMIT ' . self::TRACK_PER_RUN, [$acct['id'], $since, $now]);
         $labelPaidBy = Clock::fromDb($now)->modify('-' . self::LABEL_AFTER_MIN . ' minutes')->getTimestamp();
+        $labelUntil = microtime(true) + self::LABEL_SECONDS;
+        if ($deadline !== null) {
+            $labelUntil = min($labelUntil, $deadline - self::LABEL_RESERVE_SEC);
+        }
+        $gets0 = $api->labelCalls();
+        $next = Clock::db(Clock::fromDb($now)->modify('+' . self::TRACK_EVERY_MIN . ' minutes'));
+        $again = Clock::db(Clock::fromDb($now)->modify('+' . self::LABEL_AGAIN_MIN . ' minutes'));
         foreach ($todo as $t) {
             if ($deadline !== null && microtime(true) >= $deadline - 20) {
                 return;
@@ -314,7 +336,7 @@ final class Parcel2Go
             $id = (int) $t['order_line_id'];
             $answered = true;
             try {
-                $numbers = $api->tracking($id);
+                $numbers = $api->tracking($id, (string) $t['courier_slug'] === 'dpd');
             } catch (CwException $e) {
                 if ($e->errorCode === 'p2g_deadline') {
                     return;
@@ -326,54 +348,92 @@ final class Parcel2Go
                 $numbers = []; // a fault in CW with this label's answer: asked again in an hour, the run goes on
                 $answered = false;
             }
-            $next = Clock::db(Clock::fromDb($now)->modify('+' . self::TRACK_EVERY_MIN . ' minutes'));
-            $put = $this->db->transaction(function (Db $db) use ($acct, $id, $numbers, $next): int {
+            $gets = $api->labelCalls() - $gets0;
+            $ask = $answered && $numbers === [] && in_array((string) $t['courier_slug'], self::LABEL_COURIERS, true) && $t['doc_hash'] !== null && $t['paid_at'] !== null
+                && Clock::fromDb((string) $t['paid_at'])->getTimestamp() <= $labelPaidBy && $gets < self::LABELS_PER_RUN && microtime(true) < $labelUntil;
+            // its next try: in an hour; a line whose label is asked for now, LABEL_AGAIN_MIN away, written BEFORE the label is asked for
+            $put = $this->db->transaction(function (Db $db) use ($acct, $id, $numbers, $ask, $next, $again): int {
                 $n = self::fillTracking($db, $acct['id'], $id, $numbers, 'tracking_api');
-                $db->exec('UPDATE p2g_line SET track_next_at = ? WHERE account_id = ? AND order_line_id = ?', [$next, $acct['id'], $id]);
+                $db->exec('UPDATE p2g_line SET track_next_at = ? WHERE account_id = ? AND order_line_id = ?', [$ask ? $again : $next, $acct['id'], $id]);
                 return $n;
             });
             $sum['tracking_found'] += $put;
-            $shape = self::LABEL_COURIERS[(string) $t['courier_slug']] ?? null;
-            if ($put > 0 || !$answered || $shape === null || $t['doc_hash'] === null || $t['paid_at'] === null || $sum['labels_asked'] >= self::LABELS_PER_RUN
-                || Clock::fromDb((string) $t['paid_at'])->getTimestamp() > $labelPaidBy) {
+            if (!$ask) {
                 continue;
             }
-            if ($deadline !== null && microtime(true) >= $deadline - 20) {
-                return;
-            }
-            $sum['labels_asked']++;
+            $failed = false;
+            $found = null;
             try {
-                $found = $api->labelTracking($id, (string) $t['doc_hash'], $pdf, $shape);
+                $found = $api->labelTracking($id, (string) $t['doc_hash'], $pdf, self::LABELS_PER_RUN - $gets, $labelUntil);
             } catch (CwException $e) {
+                $failed = true; // refused, out of reach, not a label CW can read, its time out: never its content in CW's words
                 if ($e->errorCode === 'p2g_deadline') {
+                    $sum['labels_failed']++;
+                    $sum['label_gets'] = $api->labelCalls() - $gets0;
                     return;
                 }
-                $found = []; // refused, out of reach, not a label CW can read: asked again later (never its content in CW's words)
             } catch (\Throwable) {
-                $found = []; // a fault in CW with this label: asked again later, the run goes on
+                $failed = true; // a fault in CW with this label: asked again later, the run goes on
             }
-            $again = Clock::db(Clock::fromDb($now)->modify('+' . self::LABEL_AGAIN_MIN . ' minutes'));
-            $got = $this->db->transaction(function (Db $db) use ($caller, $acct, $id, $found, $again): int {
-                $n = 0;
-                if ($found !== []) {
-                    $empty = array_map('intval', $db->column('SELECT parcel_no FROM p2g_parcel WHERE account_id = ? AND order_line_id = ? AND tracking_no IS NULL '
-                        . 'ORDER BY parcel_no FOR UPDATE', [$acct['id'], $id]));
-                    $n = self::fillTracking($db, $acct['id'], $id, $found, 'tracking_api');
+            $sum['label_gets'] = $api->labelCalls() - $gets0;
+            if ($failed || $found === null) {
+                $sum[$failed ? 'labels_failed' : 'labels_unavailable']++;
+                continue;
+            }
+            $sum['labels_read']++;
+            if ($found === []) {
+                continue;
+            }
+            $got = $this->db->transaction(function (Db $db) use ($caller, $acct, $id, $found): int {
+                // the label must name one number for EACH of the line's parcels and every number the line already holds (the final review: never
+                // a part of an answer, never a number beside the line's own); then only the parcels without one are filled
+                $ps = $db->all('SELECT parcel_no, tracking_no FROM p2g_parcel WHERE account_id = ? AND order_line_id = ? ORDER BY parcel_no FOR UPDATE', [$acct['id'], $id]);
+                $have = array_values(array_filter(array_map(static fn (array $p): ?string => $p['tracking_no'] === null ? null : (string) $p['tracking_no'], $ps)));
+                if (count($found) !== count($ps) || array_diff($have, $found) !== []) {
+                    return 0;
                 }
-                if ($n > 0) {
-                    // the parcels this label filled and their numbers: what a data undo of the label fallback names exactly (PGL15)
+                $empty = array_map(static fn (array $p): int => (int) $p['parcel_no'], array_values(array_filter($ps, static fn (array $p): bool => $p['tracking_no'] === null)));
+                $n = self::fillTracking($db, $acct['id'], $id, $found, 'tracking_api');
+                if ($n > 0 && $empty !== []) {
+                    // the parcels this label filled and their numbers: dest() reads them (a label's number goes only on a Royal Mail CW parcel), and
+                    // they are what a data undo of the label fallback names exactly (PGL15)
                     $put = array_map(static fn (array $p): array => ['parcel' => (int) $p['parcel_no'], 'tracking' => (string) $p['tracking_no']], $db->all(
                         'SELECT parcel_no, tracking_no FROM p2g_parcel WHERE account_id = ? AND order_line_id = ? AND parcel_no IN ('
                         . implode(', ', array_fill(0, count($empty), '?')) . ') ORDER BY parcel_no', [$acct['id'], $id, ...$empty]));
-                    Audit::write($db, $caller, 'p2g.label_tracking', 'p2g_line', $acct['id'] . ':' . $id, null, ['account' => $acct['key'], 'line' => $id, 'parcels' => $put]);
-                } else {
-                    $db->exec('UPDATE p2g_line SET track_next_at = ? WHERE account_id = ? AND order_line_id = ?', [$again, $acct['id'], $id]);
+                    Audit::write($db, $caller, self::LABEL_AUDIT, 'p2g_line', $acct['id'] . ':' . $id, null, ['account' => $acct['key'], 'line' => $id, 'parcels' => $put]);
                 }
                 return $n;
             });
+            if ($got > 0) {
+                unset($this->fromLabel[$acct['id'] . ':' . $id]); // its label's numbers read again by dest()
+            }
             $sum['label_found'] += $got;
             $sum['tracking_found'] += $got;
         }
+    }
+
+    /**
+     * The numbers of a line's parcels that were read from its label (the audit rows p2g.label_tracking) and are still on them: "parcel no" =>
+     * number (PGL15: dest() puts such a number only on a Royal Mail CW parcel). Read once per line and run.
+     *
+     * @return array<int, string>
+     */
+    private function labelNumbers(Db $db, array $acct, int $id): array
+    {
+        $k = $acct['id'] . ':' . $id;
+        if (!array_key_exists($k, $this->fromLabel)) {
+            $out = [];
+            foreach ($db->column("SELECT detail FROM audit_log WHERE entity_type = 'p2g_line' AND entity_id = ? AND action = ? ORDER BY id", [$k, self::LABEL_AUDIT]) as $d) {
+                $j = json_decode((string) $d, true);
+                foreach (is_array($j) && is_array($j['parcels'] ?? null) ? $j['parcels'] : [] as $p) {
+                    if (is_array($p) && is_int($p['parcel'] ?? null) && is_string($p['tracking'] ?? null)) {
+                        $out[$p['parcel']] = $p['tracking'];
+                    }
+                }
+            }
+            $this->fromLabel[$k] = $out;
+        }
+        return $this->fromLabel[$k];
     }
 
     /**
@@ -762,6 +822,7 @@ final class Parcel2Go
                 throw new CwException('p2g_key_refused', 'the Parcel2Go key is for another account: nothing was read', 403);
             }
             $this->starts = [];
+            $this->fromLabel = [];
             $inv = P2gInvoice::read($pdf->text($api->invoice($transactionId, 'OrderId', null)), null, $transactionId);
             $r = $this->store($caller, $acct, $inv);
             Audit::write($this->db, $caller, 'p2g.refresh_invoice', 'carrier_account', (string) $acct['id'], null, ['account' => $key, 'invoice' => $inv['invoice_no'], 'result' => $r]);
@@ -955,6 +1016,16 @@ final class Parcel2Go
             $ch = (int) $c['channel_id'];
             if (!self::serves($db, $acct['id'], $ch, $day)) {
                 return self::shop($acct, 'other_shop');
+            }
+            // a number read from the LABEL (PGL15, the final review) goes only on a Royal Mail CW parcel: carrier royal_mail, or made by hand
+            // (manual, or none given with the manual flag) with a Royal Mail number, as Royal Mail's own matcher (LabelDestinations); never on
+            // another carrier's parcel that has the number typed on it
+            if (($this->labelNumbers($db, $acct, (int) $line['order_line_id'])[(int) $p['parcel_no']] ?? null) === $tracking) {
+                $word = strtolower((string) $c['carrier']);
+                if (!($word === 'royal_mail' || (($word === 'manual' || ($word === '' && (int) $c['is_manual'] === 1))
+                    && preg_match(LabelDestinations::RM_TRACKING, $tracking) === 1))) {
+                    return self::shop($acct, 'other_carrier');
+                }
             }
             // the same number on another Parcel2Go label (of any account): never two prices on one parcel
             if ($db->value('SELECT 1 FROM p2g_parcel WHERE tracking_no = ? AND NOT (account_id = ? AND order_line_id = ?) LIMIT 1',

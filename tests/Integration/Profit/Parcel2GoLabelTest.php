@@ -14,10 +14,11 @@ use CW\Tests\Support\P2gTestCase;
 /**
  * CW-1234 (docs/decisions.md PGL15), end to end with Parcel2Go's answers scripted (never a request to Parcel2Go): since 27 Nov 2026 the
  * tracking feed names no number for most Royal Mail labels, so their money waited on the shop's "not on an order" line. Now the job reads the
- * number printed on the label (one label call a line, of a Royal Mail or DPD line with its hash, paid 30 minutes ago at least, at most 20 a
- * run, a line whose label gave nothing again 6 hours later) and puts it by the same rule as the feed's (as many new numbers as parcels without
- * one, never over a number); the same run's replan moves the money onto the order. The DPD feed's "<14 digits>*<digits>" is its 14 digits.
- * The label's PDF and text (the customer's name and address) are kept nowhere. After each, the days are what a rebuild works out.
+ * number printed on the label (a Royal Mail line whose feed named NO number, with its hash, paid 30 minutes ago at least; at most 20 label GETs
+ * a run, every try counted, within the labels' time; its next try 6 hours away written before the label is asked for) and puts it only when the
+ * label names one number for each of the line's parcels and every number it holds (never over a number); such a number goes only on a Royal
+ * Mail CW parcel; the same run's replan moves the money onto the order. A DPD line's feed "<14 digits>*<digits>" is its 14 digits (no other
+ * line's). The label's PDF and text (the customer's name and address) are kept nowhere. After each, the days are what a rebuild works out.
  */
 final class Parcel2GoLabelTest extends P2gTestCase
 {
@@ -56,7 +57,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
      * @return array{0: array<string, mixed>, 1: FakeP2gHttp}
      */
     private function pullLabels(array $lines, array $invoices = [], array $feed = [], array $labels = [], string $key = 'p2g_vapebig', ?float $deadline = null,
-        ?\Closure $slowFeed = null): array
+        ?\Closure $slowFeed = null, ?\Closure $slowLabel = null): array
     {
         $pdf = new FakePdfText();
         foreach ($invoices as $tx => $text) {
@@ -67,7 +68,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
                 $pdf->texts[self::labelPdf($olid, $i + 1)] = $text;
             }
         }
-        $http = new FakeP2gHttp(static function (string $m, string $p) use ($lines, $invoices, $feed, $labels, $slowFeed): array {
+        $http = new FakeP2gHttp(static function (string $m, string $p) use ($lines, $invoices, $feed, $labels, $slowFeed, $slowLabel): array {
             if ($p === '/api/me/orders/detail') {
                 return [200, ['Orders' => $lines]];
             }
@@ -87,6 +88,9 @@ final class Parcel2GoLabelTest extends P2gTestCase
                 return [200, ['OrderId' => (int) $x[1], 'Base64EncodedInvoice' => base64_encode(P2gFixtures::pdf((int) $x[1]))]];
             }
             if (preg_match('#^/api/labels/([0-9]+)\?#', $p, $x) === 1) {
+                if ($slowLabel !== null) {
+                    $slowLabel();
+                }
                 $l = $labels[(int) $x[1]] ?? 404;
                 if (is_int($l)) {
                     return [$l, ''];
@@ -127,7 +131,8 @@ final class Parcel2GoLabelTest extends P2gTestCase
         self::order($this->vpg, '1570401', '2026-11-23T09:00:00Z', ['YD000000401GB' => '2026-11-24T09:30:00Z']);
         [$r, $http] = $this->pullLabels([self::rmLine(150000401, 96000401, '2026-11-24T10:00:00Z')], [96000401 => P2gFixtures::invoiceText(96000401, '24/11/2026',
             [[150000401, self::RM, 1, 319, 64]])], [150000401 => [null, null]], [150000401 => [self::labelText('YD 0000 0040 1GB')]]);
-        self::assertSame(['ok', 1, 1, 1, 1], [$r['result'], $r['labels_asked'], $r['label_found'], $r['tracking_found'], $r['priced']]);
+        self::assertSame(['ok', 1, 1, 1, 1, 1, 0, 0], [$r['result'], $r['label_gets'], $r['labels_read'], $r['label_found'], $r['tracking_found'], $r['priced'],
+            $r['labels_unavailable'], $r['labels_failed']]);
         self::assertSame([150000401], self::labelCalls($http), 'one label call; the feed was asked first');
         self::assertSame('/api/labels/150000401?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=hashOf150000401abc%3D',
             array_values(array_filter(array_column($http->requests, 'path'), static fn (string $p): bool => str_starts_with($p, '/api/labels/')))[0]);
@@ -155,7 +160,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
         $inv = [96000402 => P2gFixtures::invoiceText(96000402, '20/11/2026', [[150000402, self::RM, 1, 324, 65]])];
         [$r, $http] = $this->pullLabels($line, $inv, [150000402 => [null]], [150000402 => 404]);
         self::assertSame([150000402], self::labelCalls($http));
-        self::assertSame([1, 0], [$r['labels_asked'], $r['label_found']]);
+        self::assertSame([1, 0, 0, 1, 0], [$r['label_gets'], $r['labels_read'], $r['label_found'], $r['labels_unavailable'], $r['labels_failed']]);
         self::assertSame(['shop|vb|no_tracking' => 324], $this->where(), 'no number after the wait: the main shop\'s line');
         self::assertSame(['2026-11-20|delivery_other' => 324], self::days($this->vb));
         self::assertSame('2026-11-25 18:00:00', substr((string) self::p2gLine(150000402)['track_next_at'], 0, 19), 'nothing from its label: asked again 6 hours later');
@@ -176,9 +181,9 @@ final class Parcel2GoLabelTest extends P2gTestCase
 
     public function testOnlyTheLinesTheFeedLeftEmptyOfTheReadCouriersAreAsked(): void
     {
-        // asked: Royal Mail with no number from the feed (404, or events with none, or the feed refusing); DPD alike. Never: Evri; a Royal Mail
-        // line the feed gave its number; one paid less than 30 minutes ago; one with no hash; one the feed could not be reached for; one older
-        // than the 60 days the tracking step reads
+        // asked: Royal Mail with no number from the feed (404, or events with none, or the feed refusing). Never: Evri; DPD (its label prints no
+        // number CW reads: the lead's probe); a Royal Mail line the feed gave its number; one paid less than 30 minutes ago; one with no hash; one
+        // the feed could not be reached for; one older than the 60 days the tracking step reads
         $this->on('p2g_vapebig', '2026-09-01');
         $evri = self::rmLine(150000411, 96000411, '2026-11-24T10:00:00Z', 1, 'Evri', self::EVRI);
         $fed = self::rmLine(150000412, 96000412, '2026-11-24T10:00:00Z');
@@ -197,11 +202,79 @@ final class Parcel2GoLabelTest extends P2gTestCase
         $labels[150000419] = ["DPD\nParcel No. 1550 1234 5678 19\n" . P2gFixtures::PERSON . "\n"];
         [$r, $http] = $this->pullLabels([$evri, $fed, $fresh, $noHash, $down, $old, $notFound, $refused, $dpd], [], [150000411 => [null], 150000412 => ['YD 0000 0041 2GB'],
             150000413 => [null], 150000414 => [null], 150000415 => ['503'], 150000416 => [null], 150000418 => ['403'], 150000419 => [null]], $labels);
-        self::assertSame([150000417, 150000418, 150000419], self::labelCalls($http));
-        self::assertSame([[null], ['YD000000412GB'], [null], [null], [null], [null], ['YD000000417GB'], ['YD000000418GB'], ['15501234567819']],
+        self::assertSame([150000417, 150000418], self::labelCalls($http));
+        self::assertSame([[null], ['YD000000412GB'], [null], [null], [null], [null], ['YD000000417GB'], ['YD000000418GB'], [null]],
             array_map(self::numbers(...), range(150000411, 150000419)));
         self::assertSame(0, count(array_filter($http->requests, static fn (array $q): bool => $q['path'] === '/api/tracking/150000416')), 'older than 60 days: not read');
-        self::assertSame([3, 3], [$r['labels_asked'], $r['label_found']]);
+        self::assertSame([2, 2, 2], [$r['label_gets'], $r['labels_read'], $r['label_found']]);
+    }
+
+    public function testAFeedNamingNumbersIsNeverSecondGuessedByTheLabel(): void
+    {
+        // the final review: the feed names two numbers for a line of one parcel (nothing put: never a guess); its label is NOT asked (a third
+        // number from it could otherwise win)
+        $this->on('p2g_vapebig');
+        [$r, $http] = $this->pullLabels([self::rmLine(150000421, 96000421, '2026-11-24T10:00:00Z')], [], [150000421 => ['YD000000421GB', 'YD000000422GB']],
+            [150000421 => [self::labelText('YD000000423GB')]]);
+        self::assertSame([], self::labelCalls($http));
+        self::assertSame([[null], 0, 0], [self::numbers(150000421), $r['label_gets'], $r['tracking_found']]);
+        self::assertSame('2026-11-25 13:00:00', substr((string) self::p2gLine(150000421)['track_next_at'], 0, 19), 'the feed again in an hour');
+    }
+
+    public function testEveryLabelGetCounts(): void
+    {
+        // the final review: 429s tried again count (6 lines x 4 tries were 24 GETs: now 20); the next test: a label read cut by the labels' time
+        // leaves its line 6 hours away (written BEFORE the label was asked for) and nothing put
+        $this->on('p2g_vapebig');
+        $lines = [];
+        $labels = [];
+        for ($i = 0; $i < 6; $i++) {
+            $lines[] = self::rmLine(150000501 + $i, 96000501 + $i, '2026-11-24T10:0' . $i . ':00Z');
+            $labels[150000501 + $i] = 429;
+        }
+        [$r, $http] = $this->pullLabels($lines, [], [], $labels);
+        self::assertSame(Parcel2Go::LABELS_PER_RUN, count(self::labelCalls($http)), 'every GET counted, a 429 tried again too');
+        self::assertSame([20, 0, 0, 5], [$r['label_gets'], $r['labels_read'], $r['labels_unavailable'], $r['labels_failed']]);
+        self::assertSame('2026-11-25 13:00:00', substr((string) self::p2gLine(150000506)['track_next_at'], 0, 19), 'not asked: the feed again in an hour');
+        self::assertSame('2026-11-25 18:00:00', substr((string) self::p2gLine(150000505)['track_next_at'], 0, 19));
+    }
+
+    public function testALabelCutByTheLabelsTimeLeavesItsLineSixHoursAway(): void
+    {
+        $this->on('p2g_vapebig');
+        $this->clockAt = '2026-11-26 12:00:00';
+        $deadline = microtime(true) + Parcel2Go::LABEL_RESERVE_SEC + 2.0;
+        [$r, $http] = $this->pullLabels([self::rmLine(150000511, 96000511, '2026-11-24T10:00:00Z')], [], [], [150000511 => [self::labelText('YD000000511GB')]],
+            'p2g_vapebig', $deadline, null, static function (): void {
+                usleep(2_500_000);
+            });
+        self::assertSame([150000511], self::labelCalls($http));
+        self::assertSame([1, 0, 1], [$r['label_gets'], $r['label_found'], $r['labels_failed']], 'the answer came after the labels\' time: not read');
+        self::assertSame([null], self::numbers(150000511));
+        self::assertSame('2026-11-26 18:00:00', substr((string) self::p2gLine(150000511)['track_next_at'], 0, 19), 'its 6 hours written before the label was asked for');
+    }
+
+    public function testALabelsNumberGoesOnlyOnARoyalMailParcel(): void
+    {
+        // the final review: a Royal Mail number typed on a UPS parcel is not where a label's number goes (the main shop's "not on an order",
+        // other_carrier); a Royal Mail parcel or one made by hand takes it; the feed's numbers as before (whatever the carrier word)
+        $this->on('p2g_vapebig');
+        self::order($this->vpg, '1570491', '2026-11-23T09:00:00Z', ['YD000000491GB' => '2026-11-24T09:30:00Z'], 'ups');
+        self::order($this->vpg, '1570492', '2026-11-23T09:00:00Z', ['YD000000492GB' => '2026-11-24T09:30:00Z'], 'royal_mail');
+        self::order($this->vpg, '1570493', '2026-11-23T09:00:00Z', ['YD000000493GB' => '2026-11-24T09:30:00Z'], 'ups');
+        self::order($this->vpg, '1570494', '2026-11-23T09:00:00Z', ['YD000000494GB' => '2026-11-24T09:30:00Z']);
+        $lines = [];
+        $inv = [];
+        foreach ([491, 492, 493, 494] as $k) {
+            $lines[] = self::rmLine(150000000 + $k, 96000000 + $k, '2026-11-24T10:00:00Z');
+            $inv[96000000 + $k] = P2gFixtures::invoiceText(96000000 + $k, '24/11/2026', [[150000000 + $k, self::RM, 1, $k, 0]]);
+        }
+        [$r, $http] = $this->pullLabels($lines, $inv, [150000493 => ['YD000000493GB']], [150000491 => [self::labelText('YD000000491GB')],
+            150000492 => [self::labelText('YD000000492GB')], 150000494 => [self::labelText('YD000000494GB')]]);
+        self::assertSame([150000491, 150000492, 150000494], self::labelCalls($http));
+        self::assertSame(['order|vpg|label' => 492 + 493 + 494, 'shop|vb|other_carrier' => 491], $this->where());
+        self::assertNull(self::$db->value('SELECT cw_parcel_ref FROM p2g_parcel WHERE order_line_id = 150000491'), 'never pinned to the UPS parcel');
+        $this->assertClean();
     }
 
     public function testAtMostTwentyLabelsARunTheOldestFirst(): void
@@ -216,7 +289,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
         }
         [$r, $http] = $this->pullLabels($lines, [], [], $labels);
         self::assertSame(range(150000430, 150000449), self::labelCalls($http), 'the 20 paid first, once each');
-        self::assertSame([Parcel2Go::LABELS_PER_RUN, 20], [$r['labels_asked'], $r['label_found']]);
+        self::assertSame([Parcel2Go::LABELS_PER_RUN, 20, 20], [$r['label_gets'], $r['labels_read'], $r['label_found']]);
         self::assertSame([null], self::numbers(150000450), 'the 21st waits for a later run');
         self::assertSame(['YD000000449GB'], self::numbers(150000449));
     }
@@ -253,27 +326,30 @@ final class Parcel2GoLabelTest extends P2gTestCase
     {
         $this->on();
         self::order($this->vpg, '1570471', '2026-11-23T09:00:00Z', ['15501234567871' => '2026-11-24T09:30:00Z'], 'dpd');
-        [$r, $http] = $this->pullLabels([self::rmLine(150000471, 95000471, '2026-11-24T10:00:00Z', 1, 'DPD', 'DPD Next Day')], [95000471 => P2gFixtures::invoiceText(95000471,
-            '24/11/2026', [[150000471, 'DPD Next Day', 1, 600, 120]])], [150000471 => ['15501234567871*12345']], [], 'p2g_vapeandgo');
+        [$r, $http] = $this->pullLabels([self::rmLine(150000471, 95000471, '2026-11-24T10:00:00Z', 1, 'DPD', 'DPD Next Day'),
+            self::rmLine(150000472, 95000472, '2026-11-24T10:00:00Z', 1, 'Evri', 'Evri Europe Standard Parcelshop')], [95000471 => P2gFixtures::invoiceText(95000471,
+            '24/11/2026', [[150000471, 'DPD Next Day', 1, 600, 120]])], [150000471 => ['15501234567871*12345'], 150000472 => ['15501234567872*12345']], [], 'p2g_vapeandgo');
         self::assertSame([], self::labelCalls($http), 'the feed gave it: no label read');
-        self::assertSame([1, 0], [$r['tracking_found'], $r['labels_asked']]);
-        self::assertSame(['15501234567871'], self::numbers(150000471));
+        self::assertSame([1, 0], [$r['tracking_found'], $r['label_gets']]);
+        self::assertSame([['15501234567871'], [null]], [self::numbers(150000471), self::numbers(150000472)], 'only a DPD line\'s feed value is read so');
         self::assertSame(['order|vpg|label' => 600], $this->where());
         $this->assertClean();
     }
 
     public function testTheRunsDeadlineStopsTheLabels(): void
     {
-        // the feed took the run to within 20 s of its deadline: no label is asked (the next run goes on)
+        // the feed took the labels' time (they keep LABEL_RESERVE_SEC of the run for the invoices and the replan): no label is asked, the line's
+        // feed again in an hour (the next run goes on)
         $this->on('p2g_vapebig');
-        $deadline = microtime(true) + 23.0;
+        $deadline = microtime(true) + Parcel2Go::LABEL_RESERVE_SEC + 3.0;
         [$r, $http] = $this->pullLabels([self::rmLine(150000481, 96000481, '2026-11-24T10:00:00Z')], [], [150000481 => [null]], [150000481 => [self::labelText('YD000000481GB')]],
             'p2g_vapebig', $deadline, static function (): void {
                 usleep(3_500_000);
             });
         self::assertSame(1, count(array_filter($http->requests, static fn (array $q): bool => $q['path'] === '/api/tracking/150000481')), 'the feed was asked');
         self::assertSame([], self::labelCalls($http));
-        self::assertSame([0, 'ok'], [$r['labels_asked'], $r['result']]);
+        self::assertSame([0, 'ok'], [$r['label_gets'], $r['result']]);
+        self::assertSame('2026-11-25 13:00:00', substr((string) self::p2gLine(150000481)['track_next_at'], 0, 19));
     }
 
     /** Nothing of a label's PDF or text (the customer's name and address) is kept: the Parcel2Go tables, the runs, the audit. */

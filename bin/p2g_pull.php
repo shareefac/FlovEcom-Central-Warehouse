@@ -114,9 +114,12 @@ exit(Cli::main('p2g_pull', ['account:', 'import:', 'switch-on', 'switch-off', 'u
             $deadline = microtime(true) + P2G_DEADLINE_SEC;
             $api = new P2gApi(P2gKey::load(P2gKey::path($keyDir, $account), $account), new CurlP2gHttp(), null, $deadline);
             $r = $p2g->run($caller, $account, $api, new PdftotextText(), $deadline);
-            $say(sprintf('%s: %s; %d listed, %d new, %d tracking numbers, %d invoices stored, %d refused, %d placed, %d calls, %d labels read (%d numbers)%s', $account,
-                (string) $r['result'], (int) ($r['listed'] ?? 0), (int) ($r['lines_new'] ?? 0), (int) ($r['tracking_found'] ?? 0), (int) ($r['priced'] ?? 0),
-                (int) ($r['refused'] ?? 0), (int) ($r['placed'] ?? 0), (int) ($r['calls'] ?? 0), (int) ($r['labels_asked'] ?? 0), (int) ($r['label_found'] ?? 0),
+            // the label fallback's counts (PGL15), CW's own words only: answers read, numbers put, not ready (404 / 408), failed (a refusal, out
+            // of reach, a label CW cannot read, its time out): a gate tells a refusal or a reader fault from a label with no number
+            $say(sprintf('%s: %s; %d listed, %d new, %d tracking numbers, %d invoices stored, %d refused, %d placed, %d calls; labels: %d read, %d numbers, '
+                . '%d unavailable (404/408), %d failed%s', $account, (string) $r['result'], (int) ($r['listed'] ?? 0), (int) ($r['lines_new'] ?? 0),
+                (int) ($r['tracking_found'] ?? 0), (int) ($r['priced'] ?? 0), (int) ($r['refused'] ?? 0), (int) ($r['placed'] ?? 0), (int) ($r['calls'] ?? 0),
+                (int) ($r['labels_read'] ?? 0), (int) ($r['label_found'] ?? 0), (int) ($r['labels_unavailable'] ?? 0), (int) ($r['labels_failed'] ?? 0),
                 ((int) ($r['gap_seen'] ?? 0)) === 1 ? '; LINES MAY BE MISSING: import the export' : ''));
             return Cli::OK;
         } catch (CwException $e) {
