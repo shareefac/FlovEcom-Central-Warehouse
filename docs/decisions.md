@@ -24474,3 +24474,22 @@ event kept); refused whole when one is not in force any more. Then the sales are
 **RCF6. Left as posted (for the lead / owner).** The receipts still show the keyed price; the stock value reports and CW's stock average use
 it; a supplier invoice made "from the receipt" starts from it. When the real invoice is posted, "invoice price wins" works on top of the
 corrected price.
+
+**RCF7. Round 2: the final review of 6739287c (codex/findings_final.md), each shown failing first on 6739287c's tools (GRNFIX_OLD=1).**
+- H1: the tool writes no items file any more (the re-cost goes by the run: H3); no two of a run's files on one path (the forecast's rename
+  would replace the log); every FIXED / ITEM line is in the log before the commit (a line that cannot be written rolls the run back, exit 3);
+  after the commit an unwritten log line is said, exit 5 (fix and undo).
+- H2: a run id is used once: a fix or an undo run whose id has a receipt_cost_fix row is refused, read under the cost job's lock.
+- H3: tools/grn_price_fix/recost_grn_prices.php --run: bin/recost_sales.php's RecostSales over the run's own HISTORICAL item ids (an item
+  merged since keeps its sales under its own id; an items file refuses a merged code); check_grn_prices.php --run says COMPLETE only when
+  every row of the run is in force, every stock row the cost job reads of each line has its event in the history in force at the run's
+  price (a LEFT JOIN from the expected rows; ProfitMath::e4, half-up to 4 decimals) and the re-cost of the run's items finds nothing left.
+  The plan runs it before any code switch.
+- M1: --apply needs --expect-sha, the approved dry run's list sha256, compared with the bytes read.
+- M2: no --from: the forecast's range starts at the first corrected delivery's UK day, worked out by the tool, to --to; the printed re-cost
+  is that range, the forecast's sources and the run's items.
+- M3: the forecast counts apart the orders the re-cost would leave (a newer snapshot waiting in order_snapshot_queue, or no snapshot); the
+  check's --forecast reconciles every forecast line with what it holds after the re-cost.
+- M4: a receipt with ANY supplier invoice or credit note not cancelled naming it (a draft too) is refused; the receipts are read FOR UPDATE,
+  so a new invoice line or receipt link naming one (their foreign key) waits for the run, and the links are read locking.
+- L1: each FIXED line names its fix id. L2: the timing line says the lock's wait, the transaction and the cost job's lock held.

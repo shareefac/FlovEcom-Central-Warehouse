@@ -7,13 +7,18 @@
 //      per line (receipt_cost.fixed); the posted receipt, its lines and its stock rows are never changed; no supplier invoice, nothing owed;
 //   2. CostEngine::rebuild() of each item: its whole history written again from its start, every later event kept, the corrected receipt
 //      lines at the order price (CostEngine::receiptUnitCost reads the row): exactly what a receipt keyed right gives;
-//   3. with --forecast: what bin/recost_sales.php --items --source --from --to will then give every sale line of these items (a file, made
-//      whole before the commit); the lead re-costs with it after the apply (--items-out: the items' CW codes, one a line, for --items).
+//   3. with --forecast: what the re-cost will then give every sale line of these items (a file, made whole before the commit), over ONE range
+//      the tool works out (from the first corrected delivery's UK day to --to) and --source; the orders the re-cost would leave for now (a
+//      newer snapshot waiting) counted apart; the tool prints that re-cost: recost_grn_prices.php --run=<this run> (the run's own item ids,
+//      merged ones too) with the same range and sources (round 2 of 8 Dec, the final review of 6739287c: M2, M3, H3).
 // ONE transaction for the whole list, the cost job's lock (CostEngine::JOB) held for the whole run (busy: exit 4, nothing done). The WHOLE
-// list is refused, nothing written (exit 2), naming each problem, unless, all under the receipts' document rows (FOR SHARE: a reversal of one
-// waits for this run) and the items' item_cost rows (FOR UPDATE):
+// list is refused, nothing written (exit 2), naming each problem, unless, all under the receipts' document rows (FOR UPDATE: a reversal of
+// one, and any supplier invoice line or receipt link naming one, wait for this run) and the items' item_cost rows (FOR UPDATE):
+//   - the run id was never used (by a fix or an undo run: H2, round 2); with --apply the list is the one the dry run was approved on
+//     (--expect-sha = its sha256, checked on the bytes read: M1, round 2);
 //   - every line is understood (GrnFix::parse); its receipt is a POSTED goods receipt (not reversed) made against a purchase order, with no
-//     supplier invoice or credit note in CW (goods_receipt_invoice, or a final sinv_line naming it): invoice price wins there, not this tool;
+//     supplier invoice or credit note in CW that is not cancelled, a DRAFT too (goods_receipt_invoice, or a sinv_line naming it: M4, round 2):
+//     invoice price wins there, not this tool;
 //   - its CW code names an item that is not merged, on EXACTLY ONE line of the receipt, whose unit cost is EXACTLY the list's posted one (the
 //     stale guard), as are all its stock rows (goods_in), and no correction of it is in force already;
 //   - the order's unit cost is EXACTLY the order line's (grn_line.po_line_no's line of the same item; with none, the order's only line of the
@@ -22,15 +27,18 @@
 //   - the cost job has read every stock row of the line (its item's history in force holds it);
 //   - each rebuilt history holds EXACTLY the old one's sources, and each corrected receipt line's events are at the order's price.
 // The run is refused (exit 1, nothing written) when it passed its budget (--budget-seconds, --budget-mb), checked immediately before the
-// commit. --apply needs --forecast. The dry run (no --apply) does ALL of it and ROLLS IT BACK. Left behind by design: the moved
-// auto-increment counters, its log and its forecast file.
+// commit. --apply needs --forecast and --expect-sha. The dry run (no --apply) does ALL of it and ROLLS IT BACK. H1 (round 2): no two of the
+// run's files on one path (refused before anything); every FIXED / ITEM line (with its fix id: L1) is in the log BEFORE the commit, and a line
+// that cannot be written rolls the run back (exit 3); a log line after the commit that cannot be written is said, exit 5. The timing line
+// says the lock's wait, the transaction and how long the cost job's lock was held (L2). Left behind by design: the moved auto-increment
+// counters, its log and its forecast file.
 //
-//   php fix_grn_prices.php --file=<tsv> --reason=<text> --run-id=<id> [--log=<new file>] [--items-out=<new file>]
-//       [--forecast=<new file> --from=YYYY-MM-DD --to=YYYY-MM-DD --source=<list>] [--lock-wait=<0-600 s, 120>]
-//       [--budget-seconds=<0-7200, 600>] [--budget-mb=<1-8192, 1536>] [--apply] [--db=<schema>] [--admin]
+//   php fix_grn_prices.php --file=<tsv> --reason=<text> --run-id=<new id> [--log=<new file>] [--forecast=<new file> --to=YYYY-MM-DD --source=<list>]
+//       [--lock-wait=<0-600 s, 120>] [--budget-seconds=<0-7200, 600>] [--budget-mb=<1-8192, 1536>] [--expect-sha=<sha256> --apply] [--db] [--admin]
 //
 // CW's code: $GRNFIX_ROOT (default /opt/cw-prod). Exit: 0 done (or dry run done) · 1 over budget (nothing written) · 2 usage / refused (nothing
-// written) · 3 cannot run (nothing written unless "APPLIED" was printed or receipt_cost_fix rows of the run id are there) · 4 busy.
+// written) · 3 cannot run (nothing written unless "APPLIED" was printed or receipt_cost_fix rows of the run id are there) · 4 busy · 5 APPLIED
+// (committed), but its log could not be written whole.
 declare(strict_types=1);
 
 use CW\Audit;
@@ -62,10 +70,10 @@ final class GrnFixRefused extends \RuntimeException
 }
 
 // $singleRun false: Cli::main's own lock would return 0 ("skipped") when the cost job holds it; this tool waits for it itself and says busy, 4.
-exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:', 'items-out:', 'forecast:', 'from:', 'to:', 'source:', 'lock-wait:', 'budget-seconds:',
+exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:', 'forecast:', 'from:', 'to:', 'source:', 'expect-sha:', 'lock-wait:', 'budget-seconds:',
     'budget-mb:'],
-    'usage: php fix_grn_prices.php --file=<tsv> --reason=<text> --run-id=<id> [--log=<new file>] [--items-out=<new file>] '
-    . '[--forecast=<new file> --from=YYYY-MM-DD --to=YYYY-MM-DD --source=<list>] [--lock-wait=<s>] [--budget-seconds=<s>] [--budget-mb=<MB>] [--apply]',
+    'usage: php fix_grn_prices.php --file=<tsv> --reason=<text> --run-id=<id> [--log=<new file>] [--forecast=<new file> --to=YYYY-MM-DD --source=<list>] '
+    . '[--lock-wait=<s>] [--budget-seconds=<s>] [--budget-mb=<MB>] [--expect-sha=<the approved dry run\'s list sha256> --apply]',
     static function (Cli $cli, array $opts): int {
         $db = $cli->db;
         $apply = array_key_exists('apply', $opts);
@@ -75,44 +83,63 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
         $wait = Cli::intOpt($opts, 'lock-wait', 120, 0, 600);
         $budgetS = Cli::intOpt($opts, 'budget-seconds', 600, 0, 7200);
         $budgetMb = Cli::intOpt($opts, 'budget-mb', 1536, 1, 8192);
-        $newFile = static function (mixed $p, string $name): ?string {
-            if ($p === null) {
-                return null;
-            }
-            if (!is_string($p) || $p === '' || file_exists($p) || file_exists($p . '.part') || !is_dir(dirname($p)) || !is_writable(dirname($p))) {
-                throw new \InvalidArgumentException("--{$name} must be a new file in a folder that can be written");
-            }
-            return $p;
-        };
-        $forecastPath = $newFile($opts['forecast'] ?? null, 'forecast');
-        $itemsOut = $newFile($opts['items-out'] ?? null, 'items-out');
-        $fc = null;
-        if ($forecastPath !== null) {
-            $fc = ['from' => GrnFix::day($opts['from'] ?? null, 'from'), 'to' => GrnFix::day($opts['to'] ?? null, 'to'),
-                'sources' => GrnFix::sources(is_string($opts['source'] ?? null) ? $opts['source'] : '')];
-            if ($fc['from'] > $fc['to']) {
-                throw new \InvalidArgumentException('--from must not be after --to');
-            }
-        } elseif (isset($opts['from']) || isset($opts['to']) || isset($opts['source'])) {
-            throw new \InvalidArgumentException('--from, --to and --source go with --forecast');
+        if (isset($opts['from'])) {
+            // M2 (round 2): ONE range for the forecast and the re-cost, from the first corrected delivery's UK day, worked out by the tool.
+            throw new \InvalidArgumentException('--from is not taken: the forecast and the re-cost it prints start at the first corrected delivery\'s UK day, worked out by '
+                . 'the tool (give --to and --source)');
         }
-        if ($apply && $fc === null) {
-            throw new \InvalidArgumentException('--apply needs --forecast --from --to --source (what the re-cost of the sales will write, made before the commit)');
-        }
+        $logPath = is_string($opts['log'] ?? null) ? $opts['log'] : null;
+        $forecastPath = is_string($opts['forecast'] ?? null) ? $opts['forecast'] : null;
         if (!is_file($file) || !is_readable($file) || filesize($file) > GrnFix::MAX_BYTES) {
             throw new \InvalidArgumentException('the list cannot be read (or is over 1 MB)');
         }
-        $log = new GrnFixLog(is_string($opts['log'] ?? null) ? $opts['log'] : null);
-        $say = static function (string $m) use ($cli, $log): void {
-            $log->line($m);
+        GrnFix::distinctFiles($file, ['log' => $logPath, 'forecast' => $forecastPath]); // H1 (round 2): no two files of the run on one path
+        $fc = null;
+        if ($forecastPath !== null) {
+            $fc = ['to' => GrnFix::day($opts['to'] ?? null, 'to'), 'sources' => GrnFix::sources(is_string($opts['source'] ?? null) ? $opts['source'] : '')];
+        } elseif (isset($opts['to']) || isset($opts['source'])) {
+            throw new \InvalidArgumentException('--to and --source go with --forecast');
+        }
+        if ($apply && $fc === null) {
+            throw new \InvalidArgumentException('--apply needs --forecast --to --source (what the re-cost of the sales will write, made before the commit)');
+        }
+        $expectSha = $opts['expect-sha'] ?? null;
+        if ($apply && (!is_string($expectSha) || preg_match('/^[0-9a-f]{64}$/D', $expectSha) !== 1)) {
+            throw new \InvalidArgumentException('--apply needs --expect-sha=<the sha256 of the list the dry run was approved on> (M1)');
+        }
+        if (!$apply && $expectSha !== null) {
+            throw new \InvalidArgumentException('--expect-sha goes with --apply');
+        }
+        $log = new GrnFixLog($logPath, GrnFixLog::testFailOn($cli->schema));
+        $logFailed = null; // after the commit: a log line that could not be written (the run says so, exit 5)
+        $committed = false;
+        $say = static function (string $m) use ($cli, $log, &$logFailed, &$committed): void {
             $cli->log($m);
+            if ($committed) {
+                try {
+                    $log->line($m);
+                } catch (\Throwable $e) {
+                    $logFailed ??= $e->getMessage();
+                }
+                return;
+            }
+            $log->line($m); // before the commit: throws (nothing written, exit 3)
         };
-        $err = static function (string $m) use ($cli, $log): void {
-            $log->line('ERROR ' . $m);
+        $err = static function (string $m) use ($cli, $log, &$logFailed): void {
             $cli->error($m);
+            try {
+                $log->line('ERROR ' . $m);
+            } catch (\Throwable $e) {
+                $logFailed ??= $e->getMessage();
+            }
         };
         $text = (string) file_get_contents($file);
         $sha = hash('sha256', $text);
+        if ($apply && $sha !== $expectSha) {
+            $cli->error('refused whole, nothing written: the list (sha256 ' . substr($sha, 0, 12) . '...) is not the list the dry run was approved on (--expect-sha '
+                . substr((string) $expectSha, 0, 12) . '...)');
+            return Cli::USAGE;
+        }
         $p = GrnFix::parse($text);
         $say(GrnFix::header($run, $cli->schema, $sha, count($p['lines']), $apply ? 'apply' : 'dry', 'file=' . basename($file)));
         if ($p['bad'] !== []) {
@@ -138,10 +165,11 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
         $ff = null;
         $committing = false;
         $t = hrtime(true);
+        $tEnd = null;
         $deadline = $t + $budgetS * 1_000_000_000;
         $left = static fn (): int => max(1, intdiv($deadline - hrtime(true), 1_000_000_000));
         try {
-            $db->transaction(function () use ($db, $p, $apply, $reason, $run, $fc, $forecastPath, $budgetS, $budgetMb, $say, $t, $deadline, $left,
+            $db->transaction(function () use ($db, $p, $apply, $reason, $run, $fc, $forecastPath, $budgetS, $budgetMb, $log, $t, $deadline, $left,
                 &$out, &$fixIds, &$skus, &$fromDay, &$fcSum, &$ff, &$committing): void {
                 $db->exec('SET SESSION innodb_lock_wait_timeout = ' . $left());
                 $out = [];
@@ -153,26 +181,33 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
                 $ff = null;
                 $why = [];
                 $in = static fn (array $ids): string => implode(', ', array_fill(0, count($ids), '?'));
-                // 1. The receipts, FOR SHARE to the commit (a reversal of one waits), and their orders and invoices.
+                // 0. H2 (round 2): a run id is used once (a fix run or an undo run), read under the cost job's lock held now.
+                if ($db->value('SELECT 1 FROM receipt_cost_fix WHERE run_id = ? LIMIT 1 FOR SHARE', [$run]) !== null) {
+                    throw new GrnFixRefused(["the run id {$run} was used before (a committed fix or undo run): give a new one"]);
+                }
+                // 1. The receipts, FOR UPDATE to the commit: a reversal of one, and any supplier invoice line or receipt link naming one (their
+                //    foreign key takes the receipt's row), wait for this run (M4, round 2); then their orders and invoices, read locking (the newest).
                 $grnNos = array_values(array_unique(array_column($p['lines'], 'grn')));
                 $grns = [];
                 foreach (array_chunk($grnNos, 500) as $chunk) {
                     foreach ($db->all("SELECT d.id, d.number, d.status, g.po_document_id, po.doc_type AS po_type, po.number AS po_number FROM document d "
                         . 'LEFT JOIN goods_receipt g ON g.document_id = d.id LEFT JOIN document po ON po.id = g.po_document_id '
-                        . "WHERE d.doc_type = 'GRN' AND d.number IN (" . $in($chunk) . ') ORDER BY d.id FOR SHARE OF d', $chunk) as $r) {
+                        . "WHERE d.doc_type = 'GRN' AND d.number IN (" . $in($chunk) . ') ORDER BY d.id FOR UPDATE OF d', $chunk) as $r) {
                         $grns[(string) $r['number']] = $r;
                     }
                 }
                 $invoiced = [];
                 $grnIds = array_map(static fn (array $g): int => (int) $g['id'], array_values($grns));
                 foreach (array_chunk($grnIds, 500) as $chunk) {
-                    foreach ($db->all('SELECT r.grn_document_id AS grn, d.number FROM goods_receipt_invoice r JOIN document d ON d.id = r.sinv_document_id '
-                        . 'WHERE r.grn_document_id IN (' . $in($chunk) . ')', $chunk) as $r) {
-                        $invoiced[(int) $r['grn']][] = (string) $r['number'];
+                    foreach ($db->all('SELECT r.grn_document_id AS grn, d.id, d.number FROM goods_receipt_invoice r JOIN document d ON d.id = r.sinv_document_id '
+                        . 'WHERE r.grn_document_id IN (' . $in($chunk) . ') FOR SHARE', $chunk) as $r) {
+                        $invoiced[(int) $r['grn']][] = (string) ($r['number'] ?? ('draft #' . $r['id']));
                     }
-                    foreach ($db->all("SELECT DISTINCT s.grn_document_id AS grn, d.number FROM sinv_line s JOIN document d ON d.id = s.document_id "
-                        . "WHERE s.grn_document_id IN (" . $in($chunk) . ") AND d.status IN ('awaiting_approval', 'posted', 'reversed')", $chunk) as $r) {
-                        $invoiced[(int) $r['grn']][] = (string) $r['number'];
+                    // ANY supplier invoice or credit note naming the receipt that is not cancelled: a DRAFT too (M4, round 2: posted later at the
+                    // price it copied, it would move the units still on hand back down).
+                    foreach ($db->all("SELECT s.grn_document_id AS grn, d.id, d.number FROM sinv_line s JOIN document d ON d.id = s.document_id "
+                        . "WHERE s.grn_document_id IN (" . $in($chunk) . ") AND d.status <> 'cancelled' FOR SHARE", $chunk) as $r) {
+                        $invoiced[(int) $r['grn']][] = (string) ($r['number'] ?? ('draft #' . $r['id']));
                     }
                 }
                 // 2. The items.
@@ -289,6 +324,9 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
                     $bySku[$l['sku']][] = $l;
                 }
                 ksort($bySku);
+                if ($fc !== null && $fromDay !== null && $fc['to'] < $fromDay) {
+                    $why[] = "--to {$fc['to']} is before the first corrected delivery's UK day {$fromDay}";
+                }
                 $ic = [];
                 foreach (array_chunk(array_keys($bySku), 500) as $chunk) {
                     foreach ($db->all('SELECT sku_id, timeline, last_event_id, unit_cost_e4 FROM item_cost WHERE sku_id IN (' . $in($chunk) . ') ORDER BY sku_id FOR UPDATE', $chunk) as $r) {
@@ -325,6 +363,11 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
                     $lines[$i]['fix'] = (int) $id;
                     $fixIds[] = (int) $id;
                 }
+                $bySku = []; // L1 (round 2): from the lines WITH their fix ids
+                foreach ($lines as $l) {
+                    $bySku[$l['sku']][] = $l;
+                }
+                ksort($bySku);
                 $engine = new CostEngine($db);
                 foreach ($bySku as $sku => $ls) {
                     $old = $ic[$sku];
@@ -367,9 +410,9 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
                 // 6. The forecast, streamed to its file and made whole inside this transaction.
                 if ($fc !== null) {
                     $ff = new GrnFixForecastFile((string) $forecastPath);
-                    $ff->put('head', ['made' => gmdate('Y-m-d\TH:i:s\Z'), 'run_id' => $run, 'applied' => $apply, 'from' => $fc['from'], 'to' => $fc['to'], 'sources' => $fc['sources'],
+                    $ff->put('head', ['made' => gmdate('Y-m-d\TH:i:s\Z'), 'run_id' => $run, 'applied' => $apply, 'from' => $fromDay, 'to' => $fc['to'], 'sources' => $fc['sources'],
                         'items' => array_keys($skus)]);
-                    $fcSum = GrnFix::forecast($db, array_keys($skus), $fc['from'], $fc['to'], $fc['sources'], static function (array $row) use ($ff): void {
+                    $fcSum = GrnFix::forecast($db, array_keys($skus), (string) $fromDay, $fc['to'], $fc['sources'], static function (array $row) use ($ff): void {
                         $ff->put('l', $row);
                     });
                     $ff->finish($fcSum);
@@ -392,11 +435,17 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
                 if (hrtime(true) > $deadline || $mb > $budgetMb) {
                     throw new GrnFixOverBudget(sprintf('over budget: the transaction took %d ms (budget %d s) and %d MB (budget %d MB): nothing written', $ms, $budgetS, $mb, $budgetMb));
                 }
+                // H1 (round 2): what this run commits is in its log BEFORE the commit; a line that cannot be written rolls the run back.
+                foreach ($out as $o) {
+                    $log->line($o);
+                }
                 if (!$apply) {
                     throw new GrnFixDryRun('dry run');
                 }
+                $log->line('COMMITTING ' . count($fixIds) . ' lines, run ' . $run);
                 $committing = true;
             });
+            $tEnd = hrtime(true);
         } catch (GrnFixRefused $e) {
             $ff?->discard();
             $err('refused whole, nothing written: ' . count($e->why) . ' problem(s)');
@@ -413,6 +462,7 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
             return Cli::PROBLEM;
         } catch (GrnFixDryRun) {
             // rolled back: nothing written (the forecast file stays: it is the dry run's figures)
+            $tEnd = hrtime(true);
         } catch (\Throwable $e) {
             if (!$committing) {
                 $ff?->discard();
@@ -421,34 +471,42 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:',
             throw $e;
         }
         if ($apply) {
-            $log->line('COMMITTED ' . count($fixIds) . ' lines, run ' . $run . ' at ' . gmdate('Y-m-d\TH:i:s\Z'));
-        }
-        foreach ($out as $o) {
-            $say($o);
-        }
-        if ($itemsOut !== null) {
-            $codes = array_column($skus, 'code');
-            sort($codes, SORT_STRING);
-            if (@file_put_contents($itemsOut, implode("\n", $codes) . "\n", LOCK_EX) === false) {
-                $err('the items file could not be written (the run itself ' . ($apply ? 'IS committed' : 'wrote nothing') . ')');
+            $committed = true; // from here a log line that cannot be written is said, never thrown (the run IS committed)
+            try {
+                $log->line('COMMITTED ' . count($fixIds) . ' lines, run ' . $run . ' at ' . gmdate('Y-m-d\TH:i:s\Z'));
+            } catch (\Throwable $e) {
+                $logFailed ??= $e->getMessage();
             }
         }
+        foreach ($out as $o) {
+            $cli->log($o); // in the log already, before the commit
+        }
+        $to = $fc['to'] ?? '<today UK>';
+        $src = implode(',', $fc['sources'] ?? ['cw_cost']);
         $up = count(array_filter($skus, static fn (array $s): bool => ($s['after'] ?? -1) > ($s['before'] ?? -1)));
-        $say(sprintf('items: %d, %d now dearer, %d the same or cheaper; re-cost the sales from %s (the first corrected delivery\'s UK day): bin/recost_sales.php '
-            . '--items=<the items> --source=cw_cost --from=%s --to=<today UK> --apply --fail-deferred', count($skus), $up, count($skus) - $up, (string) $fromDay, (string) $fromDay));
+        $say(sprintf('items: %d, %d now dearer, %d the same or cheaper; the first corrected delivery\'s UK day: %s', count($skus), $up, count($skus) - $up, (string) $fromDay));
+        // M2, H3 (round 2): the re-cost is of THIS run's own item ids (merged ones too), over the forecast's own range and sources.
+        $say(sprintf('RECOST: php %s/recost_grn_prices.php --run=%s --from=%s --to=%s --source=%s --apply --fail-deferred', __DIR__, $run, (string) $fromDay, $to, $src));
         if ($fcSum !== null) {
             foreach ($fcSum['moves'] as $k => $v) {
                 $say("forecast {$k}: {$v} lines");
             }
-            $say(sprintf('forecast: %d orders, %d lines would be re-costed (cost %s -> %s GBP), %d lines pending (left for the cost job); written to %s', $fcSum['orders'],
-                $fcSum['lines'], number_format($fcSum['cost_before'] / 100, 2, '.', ''), number_format($fcSum['cost_after'] / 100, 2, '.', ''), $fcSum['pending'],
-                basename((string) $forecastPath)));
+            $say(sprintf('forecast: %d orders, %d lines would be re-costed (cost %s -> %s GBP), %d lines pending (left for the cost job); %d orders deferred (a newer '
+                . 'snapshot waits for the money job, or none to work from: %d lines; re-cost again after it); from %s to %s; written to %s', $fcSum['orders'], $fcSum['lines'],
+                number_format($fcSum['cost_before'] / 100, 2, '.', ''), number_format($fcSum['cost_after'] / 100, 2, '.', ''), $fcSum['pending'], $fcSum['deferred'],
+                $fcSum['deferred_lines'], (string) $fromDay, $to, basename((string) $forecastPath)));
         }
-        $say(sprintf('timing: lock waited %d ms; peak memory %d MB; budget %d s / %d MB', intdiv($tLock - $t0, 1_000_000), intdiv(memory_get_peak_usage(true), 1_048_576),
-            $budgetS, $budgetMb));
+        // L2 (round 2): how long the cost job was held off, not only the wait for its lock.
+        $now = hrtime(true);
+        $say(sprintf('timing: lock waited %d ms; transaction %d ms; the cost job\'s lock held %d ms; peak memory %d MB; budget %d s / %d MB', intdiv($tLock - $t0, 1_000_000),
+            intdiv(($tEnd ?? $now) - $t, 1_000_000), intdiv($now - $tLock, 1_000_000), intdiv(memory_get_peak_usage(true), 1_048_576), $budgetS, $budgetMb));
         if ($apply) {
             $say('FIX_IDS ' . implode(',', $fixIds));
             $say('APPLIED: ' . count($fixIds) . ' lines, run ' . $run);
+            if ($logFailed !== null) {
+                $cli->error("COMMITTED, but the log could not be written whole ({$logFailed}): the receipt_cost_fix rows of run {$run} are the record (exit 5)");
+                return 5;
+            }
             return Cli::OK;
         }
         $say('DRY RUN: ' . count($p['lines']) . ' lines worked out, everything ROLLED BACK (nothing written)');

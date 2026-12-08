@@ -16,8 +16,11 @@ engine READS, not in its output.
   the posted price back. CostEngine reads it in the three places above (`receiptUnitCost()`), nothing else does.
 - The tool (`fix_grn_prices.php`) checks every line strictly, writes the rows and one audit row per line, then `CostEngine::rebuild()` of each
   item: its whole history written again from its start, every later event kept, the corrected receipts at the order price: exactly what the
-  engine gives a twin receipt keyed right (the test proves it). Then `bin/recost_sales.php` re-costs the sales (the tool's forecast says what
-  it will write). Way back: `undo_grn_prices.php` adds an `undo` row per line and rebuilds again (the posted price, every later event kept).
+  engine gives a twin receipt keyed right (the test proves it). Then `recost_grn_prices.php --run=<the run>` re-costs the sales of the run's
+  own item ids (bin/recost_sales.php's RecostSales; a merged item too), over the range the tool printed (its forecast says what it will
+  write), and `check_grn_prices.php --run=<the run>` says COMPLETE (every stock row's event at the run's price, nothing left to re-cost).
+  Way back: `undo_grn_prices.php` adds an `undo` row per line and rebuilds again (the posted price, every later event kept), then the same
+  re-cost and check of the undo run. Round 2 (the final review of 6739287c): docs/decisions.md RCF7.
 
 ## Why not the other ways
 - Correct the receipt's own rows (stock_ledger, document_line, grn_line): CW's design forbids it. `stock_ledger` is append-only (the app

@@ -199,6 +199,35 @@ final class GrnFix
         return sprintf('settings: profit.cost_start %s (from %s UTC)', $s->costStartDay(), $s->costStartAt());
     }
 
+    /**
+     * Round 2 (the final review of 6739287c, H1): each output file a NEW file in a folder that can be written, and no two of the run's files
+     * (the list, the log, the forecast and its .part) on one path (the forecast's rename would replace the log). Refused before anything.
+     *
+     * @param array<string, ?string> $outputs option name => path (null: not given)
+     */
+    public static function distinctFiles(string $list, array $outputs): void
+    {
+        $norm = static function (string $p): string {
+            $dir = realpath(dirname($p));
+            return ($dir === false ? dirname($p) : $dir) . '/' . basename($p);
+        };
+        $seen = [$norm($list) => '--file'];
+        foreach ($outputs as $name => $p) {
+            if ($p === null) {
+                continue;
+            }
+            if ($p === '' || file_exists($p) || file_exists($p . '.part') || !is_dir(dirname($p)) || !is_writable(dirname($p))) {
+                throw new \InvalidArgumentException("--{$name} must be a new file in a folder that can be written");
+            }
+            foreach ([$norm($p), $norm($p . '.part')] as $k) {
+                if (isset($seen[$k])) {
+                    throw new \InvalidArgumentException("--{$name} and {$seen[$k]} name the same file: give each its own");
+                }
+                $seen[$k] = "--{$name}";
+            }
+        }
+    }
+
     /** The run's header line (the log binds to it). */
     public static function header(string $runId, string $schema, string $sha, int $lines, string $mode, string $extra = ''): string
     {
@@ -233,11 +262,15 @@ final class GrnFix
      * at the paid time, ItemCosts::at; a line the cost job has not reached is left, `pending`; a line re-costed to that very cost before is
      * left), OrderSnapshots::apply()'s scoped re-cost (ProfitMath::lineCost of the stored units, its owner from the periods at the paid time).
      * Each line is given to $emit as it is worked out (nothing kept). The copy of CW-1191's Cw1191::forecast, without its start-price check.
+     * Round 2 (the final review of 6739287c, M3): an order the re-cost would leave (`deferred`: a newer snapshot of it waits in the queue for the
+     * money job, or it has no snapshot to work from: OrderSnapshots::recompute) is counted apart, its lines emitted with deferred = true and
+     * never in `lines` or the costs: run the re-cost again after the money job.
      *
      * @param list<int> $skuIds
      * @param list<string> $sources
      * @param callable(array<string, mixed>): void $emit
-     * @return array{orders: int, moves: array<string, int>, pending: int, lines: int, cost_before: int, cost_after: int, ms: int}
+     * @return array{orders: int, moves: array<string, int>, pending: int, lines: int, cost_before: int, cost_after: int, deferred: int,
+     *         deferred_lines: int, ms: int}
      */
     public static function forecast(Db $db, array $skuIds, string $from, string $to, array $sources, callable $emit): array
     {
@@ -247,7 +280,7 @@ final class GrnFix
         $costs = new ItemCosts($db, new ProfitSettings($db));
         $owners = ItemOwners::periods($db, $skuIds);
         $skuIn = implode(', ', array_fill(0, count($skuIds), '?'));
-        $out = ['orders' => 0, 'moves' => [], 'pending' => 0, 'lines' => 0, 'cost_before' => 0, 'cost_after' => 0, 'ms' => 0];
+        $out = ['orders' => 0, 'moves' => [], 'pending' => 0, 'lines' => 0, 'cost_before' => 0, 'cost_after' => 0, 'deferred' => 0, 'deferred_lines' => 0, 'ms' => 0];
         $in = implode(', ', array_fill(0, count($sources), '?'));
         foreach (array_chunk(self::orders($db, $skuIds, $from, $to, $sources), self::BATCH) as $batch) {
             $pairs = implode(', ', array_fill(0, count($batch), '(?, ?)'));
@@ -258,7 +291,20 @@ final class GrnFix
             $os = [];
             foreach ($db->all("SELECT channel_id, order_ref, paid_at, day FROM sale_order WHERE (channel_id, order_ref) IN ({$pairs})", $params) as $o) {
                 $os[(int) $o['channel_id'] . "\t" . strtolower((string) $o['order_ref'])] = ['ch' => (int) $o['channel_id'], 'ref' => (string) $o['order_ref'],
-                    'paid' => $o['paid_at'] === null ? null : (string) $o['paid_at'], 'day' => $o['day'] === null ? null : (string) $o['day'], 'lines' => []];
+                    'paid' => $o['paid_at'] === null ? null : (string) $o['paid_at'], 'day' => $o['day'] === null ? null : (string) $o['day'], 'lines' => [],
+                    'snapshot' => false, 'queued' => false];
+            }
+            foreach ($db->all("SELECT channel_id, order_ref FROM order_snapshot WHERE (channel_id, order_ref) IN ({$pairs})", $params) as $o) {
+                $k = (int) $o['channel_id'] . "\t" . strtolower((string) $o['order_ref']);
+                if (isset($os[$k])) {
+                    $os[$k]['snapshot'] = true;
+                }
+            }
+            foreach ($db->all("SELECT channel_id, order_ref FROM order_snapshot_queue WHERE failed = 0 AND (channel_id, order_ref) IN ({$pairs})", $params) as $o) {
+                $k = (int) $o['channel_id'] . "\t" . strtolower((string) $o['order_ref']);
+                if (isset($os[$k])) {
+                    $os[$k]['queued'] = true;
+                }
             }
             foreach ($db->all('SELECT channel_id, order_ref, line_id, sku_id, units, cancelled, restocked, unit_cost_e4, cost_source, costed_by, cost FROM sale_line '
                 . "WHERE (channel_id, order_ref) IN ({$pairs}) AND removed_at IS NULL AND cost_source IN ({$in}) AND sku_id IN ({$skuIn}) "
@@ -275,6 +321,8 @@ final class GrnFix
                 $paid = $o['paid'];
                 $at = $costs->at(array_values(array_unique(array_map(static fn (array $l): int => (int) $l['sku_id'], $o['lines']))), $paid);
                 $moved = false;
+                $deferred = $o['queued'] || !$o['snapshot'];
+                $out['deferred'] += $deferred ? 1 : 0;
                 foreach ($o['lines'] as $l) {
                     $sku = (int) $l['sku_id'];
                     $c = $at[$sku] ?? ['e4' => null, 'source' => 'none'];
@@ -293,7 +341,13 @@ final class GrnFix
                     $e4 = $source === 'none' ? null : $c['e4'];
                     $cost = ProfitMath::lineCost((int) $l['cancelled'] === 0, (int) $l['units'], $e4, (int) $l['restocked'] === 1);
                     $owner = ItemOwners::ownerAt($owners, $sku, $paid) === $o['ch'] ? $o['ch'] : null;
-                    $emit($row + ['pending' => false, 'new_e4' => $e4, 'new_source' => $source, 'new_cost' => $cost, 'new_owner' => $owner]);
+                    if ($deferred) {
+                        // the re-cost leaves the whole order for now (a newer snapshot waits, or none to work from): apart, never counted as done
+                        $out['deferred_lines']++;
+                        $emit($row + ['pending' => false, 'deferred' => true, 'queued' => $o['queued'], 'new_e4' => $e4, 'new_source' => $source, 'new_cost' => $cost]);
+                        continue;
+                    }
+                    $emit($row + ['pending' => false, 'deferred' => false, 'new_e4' => $e4, 'new_source' => $source, 'new_cost' => $cost, 'new_owner' => $owner]);
                     $out['lines']++;
                     $out['cost_before'] += (int) $l['cost'];
                     $out['cost_after'] += $cost;
@@ -310,13 +364,17 @@ final class GrnFix
     }
 }
 
-/** A tool's own log on the box: a NEW file (0600), one line at a time, flushed. */
+/**
+ * A tool's own log on the box: a NEW file (0600), one line at a time, flushed. Round 2 (H1): a line that cannot be written whole THROWS
+ * (before the commit the run is rolled back; after it the tool says so and exits 5). $failOn (tests only, a cw_test_ schema): the first line
+ * holding it fails.
+ */
 final class GrnFixLog
 {
     /** @var resource|null */
     private $fh = null;
 
-    public function __construct(?string $path)
+    public function __construct(?string $path, private ?string $failOn = null)
     {
         if ($path === null) {
             return;
@@ -334,10 +392,24 @@ final class GrnFixLog
 
     public function line(string $s): void
     {
-        if ($this->fh !== null) {
-            fwrite($this->fh, gmdate('Y-m-d\TH:i:s\Z') . ' ' . $s . "\n");
-            fflush($this->fh);
+        if ($this->fh === null) {
+            return;
         }
+        $row = gmdate('Y-m-d\TH:i:s\Z') . ' ' . $s . "\n";
+        if ($this->failOn !== null && $this->failOn !== '' && str_contains($s, $this->failOn)) {
+            $this->failOn = null;
+            throw new \RuntimeException('the log could not be written [test]');
+        }
+        if (@fwrite($this->fh, $row) !== strlen($row) || !@fflush($this->fh)) {
+            throw new \RuntimeException('the log could not be written');
+        }
+    }
+
+    /** The test hook's value from the environment, only on a test schema. */
+    public static function testFailOn(string $schema): ?string
+    {
+        $v = getenv('GRNFIX_TEST_LOG_FAIL');
+        return str_starts_with($schema, 'cw_test_') && is_string($v) && $v !== '' ? $v : null;
     }
 }
 
