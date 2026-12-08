@@ -42,16 +42,6 @@ final class Migration0098Test extends IntegrationTestCase
         ];
     }
 
-    private static function mysqlError(callable $fn): int
-    {
-        try {
-            $fn();
-        } catch (\PDOException $e) {
-            return (int) ($e->errorInfo[1] ?? 0);
-        }
-        return 0;
-    }
-
     public function testOneNewEmptyAppendOnlyTableAndItRunsAgainCleanly(): void
     {
         $sql = (string) file_get_contents(dirname(__DIR__, 2) . '/migrations/' . self::FILE);
