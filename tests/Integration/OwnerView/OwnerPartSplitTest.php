@@ -159,7 +159,7 @@ final class OwnerPartSplitTest extends OwnerViewTestCase
         self::assertSame([Words::DASH['day_col'], Words::DASH['part_orders'], Words::DASH['multi_orders'], Words::DASH['follow_parcels'], Words::DASH['resent_orders']], $head);
         self::assertSame('5', $row3[1] ?? null);
         self::assertSame([Words::DASH['total'], '6'], array_slice($foot, 0, 2));
-        self::assertStringNotContainsString(htmlspecialchars(Words::DASH['part_split_note'], ENT_QUOTES), $page->body);
+        self::assertStringNotContainsString(\CW\Ui\Html::e(Words::DASH['part_split_note']), $page->body);
         // ... its check marks it whole (every day already right: the writers kept it), then the two columns and the note in plain words
         $c = self::cli('--part-refunded', '--check', '--max-days=400');
         self::assertSame(0, $c['code'], $c['out']);
@@ -170,7 +170,7 @@ final class OwnerPartSplitTest extends OwnerViewTestCase
             Words::DASH['follow_parcels'], Words::DASH['resent_orders']], $head);
         self::assertSame(['2', '3'], array_slice($row3, 1, 2), '3 Nov: rest refunded 2 (A, D), rest to follow 3 (B, C, H)');
         self::assertSame([Words::DASH['total'], '3', '3'], array_slice($foot, 0, 3));
-        self::assertStringContainsString(htmlspecialchars(Words::DASH['part_split_note'], ENT_QUOTES), $page->body);
+        self::assertStringContainsString(\CW\Ui\Html::e(Words::DASH['part_split_note']), $page->body);
         self::assertStringContainsString('not proof', Words::DASH['part_split_note']);
     }
 
