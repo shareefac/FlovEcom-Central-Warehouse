@@ -35,6 +35,8 @@ final class OwnerDayFacts
     public const JOB = 'owner_day_fact';
     /** The invariant checks this many last days of every shop (the nightly run's). */
     public const CHECK_DAYS = 3;
+    /** OV18: the orders sent in part are split (rest refunded / rest to follow, partRefunded()) over at most this many days (page speed). */
+    public const SPLIT_MAX_DAYS = 93;
 
     /**
      * One order's facts (OrderSnapshots: as stored before, and now): its paid day's (when paid and not a re-send) and the follow-ups among its
@@ -373,9 +375,13 @@ final class OwnerDayFacts
      * up (orderFacts()' "all"), the payment ways (most first), the discounts per day, and the days of part / two-parcel orders (paid day),
      * follow-up parcels (label day) and re-sent orders (paid day).
      *
+     * The orders sent in part are split (OV18, partRefunded()): 'split' holds, per day and in total, those whose rest was refunded and those
+     * whose rest is to follow (the two add up to 'part'); null over SPLIT_MAX_DAYS days (the page then shows the one column of all of them).
+     *
      * @param list<int> $ids
      * @return array{all: array<string, int>, ways: array<string, int>, discounts: array<string, array{inc: int, orders: int}>, resent: array<string, int>,
-     *   partial: array{days: array<string, array{part: int, multi: int, follow: int, resent: int}>, total: array{part: int, multi: int, follow: int, resent: int}}}
+     *   partial: array{days: array<string, array{part: int, multi: int, follow: int, resent: int}>, total: array{part: int, multi: int, follow: int, resent: int},
+     *   split: array{days: array<string, array{refunded: int, to_follow: int}>, total: array{refunded: int, to_follow: int}}|null}}
      */
     public static function read(Db $db, string $from, string $to, array $ids): array
     {
@@ -417,7 +423,56 @@ final class OwnerDayFacts
         }
         // the most used way first, then by name (as the cards always had it)
         uksort($ways, static fn (string $a, string $b): int => [$ways[$b], $a] <=> [$ways[$a], $b]);
-        return ['all' => $all, 'ways' => $ways, 'discounts' => $discounts, 'resent' => $resent, 'partial' => ['days' => $days, 'total' => $total]];
+        // OV18: the orders sent in part split in two, worked out now (the same snapshot as the rows), only over a few weeks of days
+        $split = null;
+        if ($ids !== [] && \CW\Expenses\RegularCostMath::days($from, $to) <= self::SPLIT_MAX_DAYS) {
+            $refunded = self::partRefunded($db, $from, $to, $ids);
+            $split = ['days' => [], 'total' => ['refunded' => 0, 'to_follow' => 0]];
+            foreach ($days as $d => $p) {
+                // (never more than the day's orders sent in part: both are read in one snapshot, so it is never cut, but a figure is never below 0)
+                $r = min($refunded[$d] ?? 0, $p['part']);
+                $split['days'][$d] = ['refunded' => $r, 'to_follow' => $p['part'] - $r];
+                $split['total']['refunded'] += $r;
+                $split['total']['to_follow'] += $p['part'] - $r;
+            }
+        }
+        return ['all' => $all, 'ways' => $ways, 'discounts' => $discounts, 'resent' => $resent, 'partial' => ['days' => $days, 'total' => $total, 'split' => $split]];
+    }
+
+    /**
+     * OV18 (the owner, 8 Dec 2026, after the table counted Vape and Go order 1406347 as sent in part - 11 of its 12 items went, the 12th was
+     * never packed and was cancelled and refunded, which staff see as "one item refunded": "then you have to fix that tab. i need those in
+     * seperate coloum"): of the orders the facts count as sent in part (part_orders: paid, not a re-send, not a swap-only sub order, with a live
+     * parcel marked part of the order), those whose REST WAS REFUNDED, per paid day of $from..$to and the shops $ids. Worked out when the page
+     * is built from what CW already keeps of each order's snapshot (nothing stored, no new data from the shops). Such an order:
+     *  - has a live line the shop cancelled that is not a swapped one (sale_line.cancelled = 1, swap_kept = 0, removed_at IS NULL): Vape and Go,
+     *    Electrofag and Vape Big send orders_items.ordi_iscancelled (a refunded unit is cancelled there), the Woo shops a unit taken off the
+     *    order; a swapped line's replacement WAS sent (on its sub order), so it is no refund of the rest;
+     *  - and its part parcel is its only live parcel that sends goods (sale_parcel.removed_at IS NULL, a parcel_ref that is not a return label
+     *    orl:): nothing was sent after it.
+     * Every other order sent in part is "rest to follow": no line cancelled (the rest still waits), or a later parcel took some or all of it.
+     * The shops do not send which line went in which parcel, so an order with a line cancelled BEFORE packing whose missing item still waits
+     * counts as "rest refunded" until that item's parcel is made (it then moves to "rest to follow").
+     *
+     * @param list<int> $ids
+     * @return array<string, int> paid day => orders
+     */
+    public static function partRefunded(Db $db, string $from, string $to, array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $in = implode(', ', array_fill(0, count($ids), '?'));
+        $out = [];
+        foreach ($db->all('SELECT o.day, COUNT(*) AS n FROM sale_order o '
+            . "WHERE o.day BETWEEN ? AND ? AND o.channel_id IN ({$in}) AND o.paid_at IS NOT NULL AND o.parent_ref IS NULL AND o.swap_only = 0 "
+            . 'AND EXISTS (SELECT 1 FROM sale_parcel p WHERE p.channel_id = o.channel_id AND p.order_ref = o.order_ref AND p.removed_at IS NULL AND p.is_partial = 1) '
+            . "AND (SELECT COUNT(*) FROM sale_parcel q WHERE q.channel_id = o.channel_id AND q.order_ref = o.order_ref AND q.removed_at IS NULL AND q.parcel_ref NOT LIKE 'orl:%') = 1 "
+            . 'AND EXISTS (SELECT 1 FROM sale_line l WHERE l.channel_id = o.channel_id AND l.order_ref = o.order_ref AND l.removed_at IS NULL AND l.cancelled = 1 AND l.swap_kept = 0) '
+            . 'GROUP BY o.day ORDER BY o.day', [$from, $to, ...$ids]) as $r) {
+            $out[(string) $r['day']] = (int) $r['n'];
+        }
+        return $out;
     }
 
     /**
