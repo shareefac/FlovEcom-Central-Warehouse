@@ -338,15 +338,24 @@ $sumRows = static function (array $rows, string $k): int {
 <?php else: ?>
   <div class="table-wrap">
   <table class="stack rp-table dash-partial-table" data-sortable="1">
-    <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><th scope="col" class="num"><?= $e($D['part_orders']) ?></th><th scope="col" class="num"><?= $e($D['multi_orders']) ?></th><th scope="col" class="num"><?= $e($D['follow_parcels']) ?></th><th scope="col" class="num"><?= $e($D['resent_orders']) ?></th></tr></thead>
+<?php
+// OV18 (0097; the owner, 8 Dec 2026: "i need those in seperate coloum"): the orders sent in part in two columns, rest refunded and rest to follow,
+// once part_refunded's backfill verified it (OwnerDayFacts::partReady); before that the one column as before
+$partSplit = (bool) ($d['partial']['split'] ?? false);
+$partCols = $partSplit ? ['part_refunded' => 'refunded', 'part_to_follow' => 'to_follow'] : ['part_orders' => 'part'];
+?>
+    <thead><tr><th scope="col"><?= $e($D['day_col']) ?></th><?php foreach ($partCols as $w => $k): ?><th scope="col" class="num"><?= $e($D[$w]) ?></th><?php endforeach; ?><th scope="col" class="num"><?= $e($D['multi_orders']) ?></th><th scope="col" class="num"><?= $e($D['follow_parcels']) ?></th><th scope="col" class="num"><?= $e($D['resent_orders']) ?></th></tr></thead>
     <tbody>
 <?php foreach ($d['partial']['days'] as $dayKey => $p): ?>
-      <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e(\CW\Ui\Html::day($dayKey)) ?></td><td class="num" data-label="<?= $e($D['part_orders']) ?>"><?= $n($p['part']) ?></td><td class="num" data-label="<?= $e($D['multi_orders']) ?>"><?= $n($p['multi']) ?></td><td class="num" data-label="<?= $e($D['follow_parcels']) ?>"><?= $n($p['follow']) ?></td><td class="num" data-label="<?= $e($D['resent_orders']) ?>"><?= $n($p['resent']) ?></td></tr>
+      <tr><td data-label="<?= $e($D['day_col']) ?>"><?= $e(\CW\Ui\Html::day($dayKey)) ?></td><?php foreach ($partCols as $w => $k): ?><td class="num" data-label="<?= $e($D[$w]) ?>"><?= $n($p[$k]) ?></td><?php endforeach; ?><td class="num" data-label="<?= $e($D['multi_orders']) ?>"><?= $n($p['multi']) ?></td><td class="num" data-label="<?= $e($D['follow_parcels']) ?>"><?= $n($p['follow']) ?></td><td class="num" data-label="<?= $e($D['resent_orders']) ?>"><?= $n($p['resent']) ?></td></tr>
 <?php endforeach; ?>
     </tbody>
-    <tfoot><tr><th scope="row"><?= $e($D['total']) ?></th><td class="num" data-label="<?= $e($D['part_orders']) ?>"><?= $n($d['partial']['total']['part']) ?></td><td class="num" data-label="<?= $e($D['multi_orders']) ?>"><?= $n($d['partial']['total']['multi']) ?></td><td class="num" data-label="<?= $e($D['follow_parcels']) ?>"><?= $n($d['partial']['total']['follow']) ?></td><td class="num" data-label="<?= $e($D['resent_orders']) ?>"><?= $n($d['partial']['total']['resent']) ?></td></tr></tfoot>
+    <tfoot><tr><th scope="row"><?= $e($D['total']) ?></th><?php foreach ($partCols as $w => $k): ?><td class="num" data-label="<?= $e($D[$w]) ?>"><?= $n($d['partial']['total'][$k]) ?></td><?php endforeach; ?><td class="num" data-label="<?= $e($D['multi_orders']) ?>"><?= $n($d['partial']['total']['multi']) ?></td><td class="num" data-label="<?= $e($D['follow_parcels']) ?>"><?= $n($d['partial']['total']['follow']) ?></td><td class="num" data-label="<?= $e($D['resent_orders']) ?>"><?= $n($d['partial']['total']['resent']) ?></td></tr></tfoot>
   </table>
   </div>
+<?php if ($partSplit): ?>
+  <p class="muted"><?= $e($D['part_split_note']) ?></p>
+<?php endif; ?>
   <p class="muted"><?= $e($D['partial_note']) ?></p>
 <?php endif; ?>
 </section>

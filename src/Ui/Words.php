@@ -11328,6 +11328,12 @@ final class Words
         'paid_day' => 'Counted on the day the order was paid.',
         'partial' => 'Sent in part and follow-ups',
         'part_orders' => 'Orders sent in part',
+        // OV18 (0097; the owner, 8 Dec 2026: "i need those in seperate coloum"): the orders sent in part in two columns, once part_refunded's backfill
+        // verified it (before that, the one column above); the note says how the split is worked out (the final review: an inference, not proof)
+        'part_refunded' => 'Sent in part, rest refunded',
+        'part_to_follow' => 'Sent in part, rest to follow',
+        'part_split_note' => 'Sent in part, rest refunded: worked out from the order - an item on it was cancelled and it went in one parcel. It is not proof '
+            . 'that nothing is still owed: check the order\'s dispatch record. Sent in part, rest to follow: the rest is still to be sent, or went in a later parcel.',
         'multi_orders' => 'Orders with 2+ parcels',
         'follow_parcels' => 'Follow-up parcels (by label day)',
         'resent_orders' => 'Re-sent orders',

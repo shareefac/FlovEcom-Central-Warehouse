@@ -968,8 +968,12 @@ final class OrderSnapshots
                 }
                 ProfitDays::change($db, $channelId, ProfitDays::orderShare($old, $p['lines'], $delivery, $fee, $gp),
                     ProfitDays::orderShare($newO, $newL, $delivery, $fee, $gp));
-                OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, [], OwnerDayFacts::atLoss($db, $channelId, $old, $p['lines'])),
-                    OwnerDayFacts::ofOrder($newO, [], OwnerDayFacts::atLoss($db, $channelId, $newO, $newL)));
+                // (OV18, the final review of the release: the settle above can re-resolve a swap and move a line's swap_kept, so "sent in part, rest
+                // refunded" moves too: its lines before and now with its parcels as stored - written only under the order's guards, held here - the
+                // same on both sides, so only its paid day's figures can move, under that day's facts lock)
+                $parcels = $db->all('SELECT parcel_ref, label_at, is_partial, removed_at FROM sale_parcel WHERE channel_id = ? AND order_ref = ?', [$channelId, $ref]);
+                OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $parcels, $p['lines'], OwnerDayFacts::atLoss($db, $channelId, $old, $p['lines'])),
+                    OwnerDayFacts::ofOrder($newO, $parcels, $newL, OwnerDayFacts::atLoss($db, $channelId, $newO, $newL)));
                 // ... and its first order's facts from the re-send figures before to those after (M1), and the swap partners' chains' (A4)
                 if ($root !== null) {
                     self::refreshParent($db, $channelId, $root, $factLocked, $rsSeen[strtolower($root)] ?? $rsBefore);
@@ -1427,8 +1431,9 @@ final class OrderSnapshots
             ProfitDays::orderShare($order, $newLines, $delivery, $fee, $gpNew));
         // CW-1198 (OV17): the Dashboard's daily facts the same way: what the order and its parcels count now less before
         // (round 1, Codex 3: before, with the re-send figures its facts were written with: a swap partner's work may have moved them since)
-        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $oldParcels, OwnerDayFacts::atLoss($db, $channelId, $old, $oldLines, $rsSeenOwn)),
-            OwnerDayFacts::ofOrder($order, $newParcels, OwnerDayFacts::atLoss($db, $channelId, $order, $newLines)));
+        // (OV18, 0097: with its lines before and now, for "sent in part, rest refunded")
+        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($old, $oldParcels, $oldLines, OwnerDayFacts::atLoss($db, $channelId, $old, $oldLines, $rsSeenOwn)),
+            OwnerDayFacts::ofOrder($order, $newParcels, $newLines, OwnerDayFacts::atLoss($db, $channelId, $order, $newLines)));
         // Its PayPal chargebacks (0080, docs/decisions.md PPF54, PPF59): whether each counts rests on this order's refunds and payment, so when it
         // has any the order is queued in THIS transaction (paypal_order_due: durable with the snapshot; no PayPal row written or locked, so this
         // snapshot never waits for one a PayPal read holds while it holds the order's guard and its days) and they are decided again right after
@@ -1689,8 +1694,8 @@ final class OrderSnapshots
         // under its paid day's guard (apply() took it)
         $lines = $db->all('SELECT cost_source, removed_at, units, restocked, item_owner FROM sale_line WHERE channel_id = ? AND order_ref = ?', [$channelId, $parent]);
         $now = ['resends' => (int) $rs['n'], 'resend_cost' => (int) $rs['c'], 'margin_bp' => $margin] + $p;
-        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($p, [], OwnerDayFacts::atLoss($db, $channelId, $p, $lines, $rsBefore ?? $rs)),
-            OwnerDayFacts::ofOrder($now, [], OwnerDayFacts::atLoss($db, $channelId, $now, $lines, $rs)));
+        OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($p, [], [], OwnerDayFacts::atLoss($db, $channelId, $p, $lines, $rsBefore ?? $rs)),
+            OwnerDayFacts::ofOrder($now, [], [], OwnerDayFacts::atLoss($db, $channelId, $now, $lines, $rs)));
     }
 
     /**

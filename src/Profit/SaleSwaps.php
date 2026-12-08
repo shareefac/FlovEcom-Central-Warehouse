@@ -193,8 +193,9 @@ final class SaleSwaps
             // its daily facts from what they counted (its re-send figures as its facts were last written: $rsSeen) to what it counts now
             $rsNow = ($newO['parent_ref'] ?? null) === null && (isset($rsSeen[$k]) || OrderSnapshots::hasChain($db, $channelId, $newO))
                 ? OrderSnapshots::resendFigures($db, $channelId, (string) $newO['order_ref']) : null;
-            OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($oldO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $oldO, $oldL, $rsSeen[$k] ?? $rsNow)),
-                OwnerDayFacts::ofOrder($newO, $parcels, OwnerDayFacts::atLoss($db, $channelId, $newO, $newL, $rsNow)));
+            // (OV18, 0097: its lines before and now: a swap resolved or ended moves "sent in part, rest refunded")
+            OwnerDayFacts::change($db, $channelId, OwnerDayFacts::ofOrder($oldO, $parcels, $oldL, OwnerDayFacts::atLoss($db, $channelId, $oldO, $oldL, $rsSeen[$k] ?? $rsNow)),
+                OwnerDayFacts::ofOrder($newO, $parcels, $newL, OwnerDayFacts::atLoss($db, $channelId, $newO, $newL, $rsNow)));
             if ($rsNow !== null) {
                 $rsSeen[$k] = $rsNow;
             }

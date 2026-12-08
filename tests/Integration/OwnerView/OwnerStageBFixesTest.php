@@ -225,7 +225,8 @@ final class OwnerStageBFixesTest extends OwnerViewTestCase
         self::assertSame(['part' => 0, 'multi' => 1], array_intersect_key($all['partial']['days']['2026-11-01'] ?? [], ['part' => 0, 'multi' => 0]), 'two parcels: one order on its paid day');
         self::assertSame(0, $all['partial']['days']['2026-11-02']['follow'] ?? 0, 'the first labelled parcel is no follow-up');
         self::assertSame(['part' => 1, 'multi' => 0], array_intersect_key($all['partial']['days']['2026-11-03'] ?? [], ['part' => 0, 'multi' => 0]), 'one part parcel: sent in part');
-        self::assertSame(['part' => 1, 'multi' => 1, 'follow' => 1, 'resent' => 0], $all['partial']['total']);
+        // (OV18, 0097: the order sent in part has nothing cancelled: its rest is to follow)
+        self::assertSame(['part' => 1, 'refunded' => 0, 'to_follow' => 1, 'multi' => 1, 'follow' => 1, 'resent' => 0], $all['partial']['total']);
     }
 
     public function testF11TheDaysBeforeRealProfitFromCountedShopDays(): void

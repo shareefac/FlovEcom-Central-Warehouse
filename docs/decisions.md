@@ -23277,6 +23277,51 @@ them alone over the history and marks them whole (profit_job 'owner_day_fact'): 
 prepared". The page reads one row per store and day (any range: no 93-day limit for the order cards; the products' lists keep theirs: they
 need each item's sums over the days, not a day's). The invariant compares the last 3 days of every store with a recomputation; the kit's G9
 sampled days of every store, days with follow-ups labelled later among them.
+**OV18. "Sent in part" in two columns (the owner, 8 Dec 2026, after the table counted Vape and Go order 1406347 - 11 of 12 items sent, the 12th
+never packed, then cancelled and refunded, which staff see as "one item refunded" - as sent in part: "then you have to fix that tab. i need those
+in seperate coloum"; migration 0097):** "Sent in part, rest refunded" and "Sent in part, rest to follow" replace "Orders sent in part"; they add
+up to it (part_orders stays the total). Rest refunded (owner_day_fact.part_refunded, OwnerDayFacts::restRefunded() and compute()'s SQL) = an
+order the facts count as sent in part that has a live line the shop cancelled which is no swap (sale_line.cancelled = 1, swap_kept = 0,
+removed_at NULL; the websites send ordi_iscancelled, which a refund of a unit sets; the Woo shops a unit taken off) AND whose ONLY live parcel
+that sends goods (a return label orl: is none) is itself the part parcel; every other part order is rest to follow. The shops do not send which
+line went in which parcel: an order with a line cancelled BEFORE packing whose missing item still waits shows as rest refunded until that item's
+parcel is made; the page's note says it is worked out from the order, not proof that nothing is owed (check the order's dispatch record).
+Stored, not worked out when the page is built: measured on the test box (1,800 paid orders a day) the page-time read took 1.2-1.4 s for 31
+days and 3.6-4.0 s for 93 (MySQL's own faster-looking plan read every parcel of the shop's history), so the figure is kept with the others (the
+order snapshots, the owner corrections and the swaps' rework with the order's lines before and now and its parcels, ProfitDays::rebuild, the
+nightly --days=3); 0097 adds the column (INSTANT).
+The final review of the release (8 Dec 2026): (a) the column is 0 on the days before the release until its OWN backfill verifies it, so a
+readiness mark (profit_job 'owner_day_fact_part', OwnerDayFacts::PART_JOB): until it is set the Dashboard shows the one column "Orders sent in
+part" as before and OV17 does not compare part_refunded; once set, OV17 compares it like every figure. (b) The backfill is its own mode,
+bin/rebuild_profit_days.php --part-refunded: --apply writes ONLY part_refunded, store-day by store-day under the day's facts lock, after the row's
+other figures are found to be what its orders say (else nothing written, the day named, the run stops: OV17's drift is repaired by --owner-facts
+with the owner's word), never a row made or deleted, from OwnerDayFacts::firstDay() to today in runs of --max-days (31) that go on where the last
+stopped (the progress: the mark's summary); --check compares part_refunded day by day the same way and MARKS it whole only when every day to
+today is right; --unmark forgets the mark and the progress. (c) The way back: the release before rebuilds rows with the column 0 and never
+reads the mark, so the undo runs --part-refunded --unmark (with this release's code, before its switch) and EVERY apply runs it too (a forward
+again backfills again). The rollback release (branch cw-partial-split-rollback) is 38a1bdc0's code with 0097 added.
+Round 3 (the Codex re-check of the release, 8 Dec 2026): (d) the check no longer publishes: once every day to today is checked with none
+differing it records the progress as VERIFIED (verified_to) and prints "PART CHECK VERIFIED <today>"; a separate --part-refunded --publish sets
+the readiness mark (mark_at, what the Dashboard and OV17 read) only when the progress is verified to today (UK) from the current first day
+("PART PUBLISHED <mark_at>"; else "PART PUBLISH REFUSED: <why>", exit 1, nothing written), so the go-live kit publishes only after its own gates
+(P4, the payment ways, H4) passed; --apply / --check / --publish on a published job say "PART ALREADY PUBLISHED <mark_at>" and do nothing;
+--unmark forgets the mark and the verified progress. (e) --check --save=<file>: one line {"ch","day","pr"} per store-day it compares, the kept
+value read in the same snapshot as the compare, written before the progress records the day; a run that goes on appends (keeping only the days
+the progress has checked; a check from the first day starts the file again); 0600, a symlink / not a plain file / a file others can read / a
+foreign line refused. (f) Every writing call (--apply, --check, --publish) takes the job's lock BEFORE it reads the progress, the mark and the
+range, so an --unmark never lands between those reads and their writes. (g) An install stopped after 0097 ran but before it was recorded: the
+undo's --part-refunded --unmark (that command alone: --wait, --db, --admin, nothing else) runs when 0097 is the ONLY pending migration and its
+column is there as 0097 makes it (Cli::main's $pendingOk; it touches profit_job only); every other command and any other pending or unknown
+migration is refused as before.
+Round 4 (the second Codex re-check, 8 Dec 2026): (h) the --save file and the progress always agree: a --check --save whose file had to be MADE
+while the progress says days were checked, or whose file does not hold EXACTLY one line for each store (the channel table now) on each day from
+the progress's first day to checked_to (a day or a store missing, a store twice, another day), says "PART CHECK NOTE: the --save file does not
+hold every store-day checked to <day>: the check starts again from the first day <first>", forgets checked_to and verified_to (recorded at once),
+starts the file again and checks from the first day (a lost file used to make the check go on after the saved day, so every retry failed the
+kit's coverage gate). (i) The file holds a line for EVERY store-day the check compares, a store-day with no owner_day_fact row included, as
+"pr":0 (the kept value of a missing row is 0, as compute() works out 0 for a day with no row): a comparator against the morning's facts must use
+the same store-day set and zero semantics (a store-day without a row there is 0, so a saved 0 matches it; a saved value above 0 whose row is
+gone, or a row whose value moved, is a difference).
 
 ## Hayati Vapes' orders hold and take stock in CW (CW-1145, branch `hayati-stock`, 1 Dec 2026; HY1-HY20; migration 0089)
 

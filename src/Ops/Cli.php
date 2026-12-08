@@ -43,10 +43,15 @@ final class Cli
      * With $strict the command line is read whole or not at all: a word unreadable() names ends the job with the usage and exit 2
      * before anything is connected to or read (a job that writes on `--apply` asks for it: bin/check_arrivals.php).
      *
+     * $pendingOk (OV18 round 3; only bin/rebuild_profit_days.php --part-refunded --unmark gives one): asked when migrations are pending, with the
+     * options, the pending versions and the connection; true lets THIS run go on with them pending (a log line names them). Migrations the code
+     * does not have are refused all the same.
+     *
      * @param list<string> $longopts the job's own getopt() long options
      * @param callable(self, array<string, mixed>): int $fn returns the exit code
+     * @param (callable(array<string, mixed>, list<string>, Db): bool)|null $pendingOk
      */
-    public static function main(string $job, array $longopts, string $usage, callable $fn, bool $singleRun = true, bool $strict = false): int
+    public static function main(string $job, array $longopts, string $usage, callable $fn, bool $singleRun = true, bool $strict = false, ?callable $pendingOk = null): int
     {
         $all = array_merge(['db:', 'admin', 'help'], $longopts);
         if ($strict) {
@@ -75,7 +80,10 @@ final class Cli
             return self::CANNOT_RUN;
         }
         try {
-            $cli->requireCurrentSchema();
+            $pending = $cli->requireCurrentSchema($pendingOk === null ? null : static fn (array $p): bool => $pendingOk($opts, $p, $cli->db) === true);
+            if ($pending !== []) {
+                $cli->log('NOTE: schema ' . $cli->schema . ' has pending: ' . implode(', ', $pending) . '; only this command runs with it pending (run bin/migrate.php)');
+            }
             if ($singleRun && !$cli->tryLock()) {
                 $cli->log('skipped: another run of this job holds its lock');
                 return self::OK;
@@ -145,9 +153,13 @@ final class Cli
     /**
      * Refuses to run this code against a schema that is behind it (pending migrations) or ahead
      * of it (migrations this code does not have). Reads schema_migrations only (the app login
-     * has SELECT on it and nothing more).
+     * has SELECT on it and nothing more). $pendingOk (main()'s): pending migrations it accepts are
+     * let through and returned (else []); a schema ahead of the code is refused all the same.
+     *
+     * @param (callable(list<string>): bool)|null $pendingOk
+     * @return list<string> the pending migrations let through
      */
-    public function requireCurrentSchema(): void
+    public function requireCurrentSchema(?callable $pendingOk = null): array
     {
         $files = array_keys((new Migrator($this->db, Migrator::defaultDir()))->files());
         try {
@@ -156,13 +168,14 @@ final class Cli
             throw new \RuntimeException("schema {$this->schema} has no readable schema_migrations table: " . self::describe($e), 0, $e);
         }
         $pending = array_values(array_diff($files, $applied));
-        if ($pending !== []) {
+        $unknown = array_values(array_diff($applied, $files));
+        if ($pending !== [] && ($unknown !== [] || $pendingOk === null || $pendingOk($pending) !== true)) {
             throw new \RuntimeException("schema {$this->schema} is not migrated (pending: " . implode(', ', $pending) . '); run bin/migrate.php first');
         }
-        $unknown = array_values(array_diff($applied, $files));
         if ($unknown !== []) {
             throw new \RuntimeException("schema {$this->schema} has migrations this code does not have (" . implode(', ', $unknown) . '); deploy the matching code');
         }
+        return $pending;
     }
 
     /** One run of this job per schema at a time: a server-wide named lock, freed on disconnect; waits up to $waitSec for it. */
