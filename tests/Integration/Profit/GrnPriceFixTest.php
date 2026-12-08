@@ -50,11 +50,11 @@ final class GrnPriceFixTest extends ArrivalsTestCase
     }
 
     /** @return array{0: int, 1: string} the exit code and output of one run of a kit tool (tools/grn_price_fix) or a CW bin/ tool */
-    private function gCli(string $script, array $args): array
+    private function gCli(string $script, array $args, string $env = ''): array
     {
         $root = dirname(__DIR__, 3);
         $path = str_starts_with($script, 'bin/') ? $root . '/' . $script : $root . '/tools/grn_price_fix/' . $script;
-        $cmd = 'cd ' . escapeshellarg($root) . ' && GRNFIX_ROOT=' . escapeshellarg($root) . ' timeout 300 php -d memory_limit=512M ' . escapeshellarg($path) . ' --db='
+        $cmd = 'cd ' . escapeshellarg($root) . ' && ' . $env . ' GRNFIX_ROOT=' . escapeshellarg($root) . ' timeout 300 php -d memory_limit=512M ' . escapeshellarg($path) . ' --db='
             . TestDb::name() . ' --admin ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1';
         $out = [];
         exec($cmd, $out, $rc);
@@ -177,14 +177,28 @@ final class GrnPriceFixTest extends ArrivalsTestCase
             'items' => $this->gFile('items.txt', self::gCode($sku['X']) . "\n"), 'days' => ['2026-11-20', $today]];
     }
 
-    /** @return list<string> the fix tool's arguments */
-    private function gFix(array $w, bool $apply, ?string $list = null, ?string $forecast = null, int $wait = 5): array
+    /** @return list<string> the fix tool's arguments (an apply: its forecast, and the list's own digest as the approved dry run's, unless given) */
+    private function gFix(array $w, bool $apply, ?string $list = null, ?string $forecast = null, int $wait = 5, ?string $run = null, ?string $sha = null): array
     {
         if ($apply && $forecast === null) {
             $forecast = $this->gTmp . '/f_' . bin2hex(random_bytes(4)) . '.jsonl';
         }
-        return ['--file=' . ($list ?? $w['list']), '--reason=RCF test: the order prices', '--lock-wait=' . $wait, '--run-id=test_fix_' . bin2hex(random_bytes(4)),
-            ...($forecast === null ? [] : ['--forecast=' . $forecast, '--from=' . $w['today'], '--to=' . $w['today'], '--source=cw_cost']), ...($apply ? ['--apply'] : [])];
+        $list ??= $w['list'];
+        return ['--file=' . $list, '--reason=RCF test: the order prices', '--lock-wait=' . $wait, '--run-id=' . ($run ?? 'test_fix_' . bin2hex(random_bytes(4))),
+            ...($forecast === null ? [] : ['--forecast=' . $forecast, '--to=' . $w['today'], '--source=cw_cost']),
+            ...($apply ? ['--expect-sha=' . ($sha ?? hash_file('sha256', $list)), '--apply'] : [])];
+    }
+
+    /** @return array{0: int, 1: string} the re-cost of one run's items (tools/grn_price_fix/recost_grn_prices.php, by the run's own item ids) */
+    private function gRecostRun(array $w, string $run, bool $apply = true): array
+    {
+        return $this->gCli('recost_grn_prices.php', ['--run=' . $run, '--from=' . $w['today'], '--to=' . $w['today'], '--source=cw_cost', ...($apply ? ['--apply', '--fail-deferred'] : [])]);
+    }
+
+    /** @return array{0: int, 1: string} the read-only check of one run (its rows in force, every stock row's event at its price, the re-cost done) */
+    private function gCheck(array $w, string $run, array $extra = []): array
+    {
+        return $this->gCli('check_grn_prices.php', ['--run=' . $run, '--from=' . $w['today'], '--to=' . $w['today'], '--source=cw_cost', ...$extra]);
     }
 
     /** @return string the run id an apply's output names */
@@ -194,10 +208,6 @@ final class GrnPriceFixTest extends ArrivalsTestCase
         return $m[1];
     }
 
-    private function gRecost(array $w): array
-    {
-        return $this->gCli('bin/recost_sales.php', ['--items=' . $w['items'], '--source=cw_cost', '--from=' . $w['today'], '--to=' . $w['today'], '--apply', '--fail-deferred']);
-    }
 
     public function testTheFixGivesTheCostOfATwinKeyedRightAndTheSalesFollow(): void
     {
@@ -226,11 +236,9 @@ final class GrnPriceFixTest extends ArrivalsTestCase
 
         // The apply: X's whole history, step by step, and its price now are Y's.
         $fc = $this->gTmp . '/forecast.jsonl';
-        $itemsOut = $this->gTmp . '/items_out.txt';
-        [$rc, $out] = $this->gCli('fix_grn_prices.php', [...$this->gFix($w, true, null, $fc), '--items-out=' . $itemsOut]);
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true, null, $fc));
         self::assertSame(0, $rc, $out);
         $run = self::gRunOf($out);
-        self::assertSame(self::gCode($x) . "\n", (string) file_get_contents($itemsOut));
         self::assertSame(self::gHistory($y), self::gHistory($x), 'X\'s history in force is its twin\'s keyed right');
         self::assertSame(26071, self::gNow($x));
         // Nothing posted changed: the receipt's line and stock rows still say 55p; no supplier invoice; one correction row and one audit row.
@@ -242,7 +250,7 @@ final class GrnPriceFixTest extends ArrivalsTestCase
         self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'receipt_cost.fixed' AND entity_id = ?", [(string) $w['grn']['X']->id]));
         // The sales: unchanged until the re-cost; then X's are Y's; the 20 Nov sale (before the receipt) is untouched.
         self::assertSame(['11300', 'cw_cost', '113'], self::gSl($w['b']['X']));
-        [$rc, $out] = $this->gRecost($w);
+        [$rc, $out] = $this->gRecostRun($w, $run);
         self::assertSame(0, $rc, $out);
         foreach (['b', 'c'] as $o) {
             self::assertSame(self::gSl($w[$o]['Y']), self::gSl($w[$o]['X']), "order {$o}: X costs what its twin costs");
@@ -383,5 +391,160 @@ final class GrnPriceFixTest extends ArrivalsTestCase
         [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true));
         self::assertSame(0, $rc, $out);
         self::assertSame(self::gHistory($w['sku']['Y']), self::gHistory($x));
+    }
+
+    // ---- Round 2: the final review of 6739287c (codex/findings_final.md H1-H3, M1-M4, L1-L2), each shown failing first on 6739287c ------
+
+    /** H2, M1, M2, H1 (paths), L1, L2: a run id is used once (fix and undo); the apply needs the approved list's digest; the forecast's range
+     *  is the tool's own; output files never share a path; the log names each fix; the timing says how long the lock was held. */
+    public function testR2RunIdsOnceTheApprovedDigestOneRangeDistinctFilesAndTheLogSaysAll(): void
+    {
+        $w = $this->gWorld();
+        $sums = self::gSums();
+        // M1: no digest, or another list's digest: refused before anything.
+        $args = array_values(array_filter($this->gFix($w, true), static fn (string $a): bool => !str_starts_with($a, '--expect-sha=')));
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $args);
+        self::assertSame(2, $rc, $out);
+        self::assertStringContainsString('--expect-sha', $out);
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true, null, null, 5, null, str_repeat('a', 64)));
+        self::assertSame(2, $rc, $out);
+        self::assertStringContainsString('not the list the dry run was approved on', $out);
+        // M2: the range starts at the first corrected delivery's UK day, worked out by the tool: a --from is refused.
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', [...$this->gFix($w, true), '--from=' . $w['today']]);
+        self::assertSame(2, $rc, $out);
+        self::assertStringContainsString('--from', $out);
+        // H1: the log and the forecast on one path (or the list): refused before anything.
+        $same = $this->gTmp . '/same.out';
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', [...$this->gFix($w, true, null, $same), '--log=' . $same]);
+        self::assertSame(2, $rc, $out);
+        self::assertStringContainsString('the same file', $out);
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', [...$this->gFix($w, false), '--log=' . $w['list']]);
+        self::assertSame(2, $rc, $out);
+        self::assertSame($sums, self::gSums(), 'nothing written by any of them');
+        // The apply: each FIXED line names its fix (L1); the timing says the transaction and the lock's hold (L2); the forecast's range and the
+        // printed re-cost are one (M2).
+        $fc = $this->gTmp . '/fc_r2.jsonl';
+        $run = 'test_fix_r2run001';
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', [...$this->gFix($w, true, null, $fc, 5, $run), '--log=' . $this->gTmp . '/apply.log']);
+        self::assertSame(0, $rc, $out);
+        $fix = (int) self::$db->value('SELECT id FROM receipt_cost_fix WHERE run_id = ?', [$run]);
+        self::assertStringContainsString("; fix={$fix}", $out);
+        self::assertStringContainsString("; fix={$fix}", (string) file_get_contents($this->gTmp . '/apply.log'));
+        self::assertMatchesRegularExpression('/timing: lock waited [0-9]+ ms; transaction [0-9]+ ms; the cost job\'s lock held [0-9]+ ms/', $out);
+        $head = json_decode(explode("\n", (string) file_get_contents($fc))[0], true, 64, JSON_THROW_ON_ERROR)['head'];
+        self::assertSame([$w['today'], $w['today'], ['cw_cost']], [$head['from'], $head['to'], $head['sources']]);
+        self::assertStringContainsString("recost_grn_prices.php --run={$run} --from={$w['today']} --to={$w['today']} --source=cw_cost", $out);
+        // H2: the run id again (after an undo of it): refused; an undo's own run id once; an undo with a fix run's id: refused.
+        $undo = static fn (string $of, string $id): array => ['--of-run=' . $of, '--expect-n=1', '--reason=RCF test: the way back', '--run-id=' . $id, '--lock-wait=5', '--apply'];
+        [$rc, $out] = $this->gCli('undo_grn_prices.php', $undo($run, $run));
+        self::assertSame(2, $rc, $out);
+        self::assertStringContainsString('used before', $out);
+        [$rc, $out] = $this->gCli('undo_grn_prices.php', $undo($run, 'test_undo_r2und001'));
+        self::assertSame(0, $rc, $out);
+        $sums = self::gSums();
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true, null, null, 5, $run));
+        self::assertSame(2, $rc, $out);
+        self::assertStringContainsString('used before', $out);
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true, null, null, 5, 'test_undo_r2und001'));
+        self::assertSame(2, $rc, $out);
+        self::assertSame($sums, self::gSums());
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true, null, null, 5, 'test_fix_r2run002'));
+        self::assertSame(0, $rc, $out);
+        [$rc, $out] = $this->gCli('undo_grn_prices.php', $undo('test_fix_r2run002', 'test_undo_r2und001'));
+        self::assertSame(2, $rc, $out);
+        self::assertStringContainsString('used before', $out);
+    }
+
+    /** H3, M6: the re-cost goes by the run's own item ids (a merged item included); the check finds every stock row's event at its price and
+     *  says the re-cost is complete only when it is. */
+    public function testR2TheReCostGoesByTheRunsItemsEvenMergedAndTheCheckSaysComplete(): void
+    {
+        $w = $this->gWorld();
+        ['X' => $x, 'Y' => $y] = $w['sku'];
+        $before = [self::gSl($w['b']['X']), self::gSl($w['c']['X'])];
+        $run = 'test_fix_r2merge01';
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true, null, null, 5, $run));
+        self::assertSame(0, $rc, $out);
+        [$rc, $out] = $this->gCheck($w, $run);
+        self::assertSame(1, $rc, $out);
+        self::assertStringContainsString('EVENTS OK: 1 stock rows', $out);
+        self::assertStringContainsString('RE-COST NOT DONE', $out);
+        // X merged into Y before its sales are re-costed: a list of codes refuses it; the run's own ids re-cost its sales.
+        self::$db->exec('UPDATE sku SET merged_into_sku_id = ? WHERE id = ?', [$y, $x]);
+        [$rc, $out] = $this->gCli('bin/recost_sales.php', ['--items=' . $w['items'], '--source=cw_cost', '--from=' . $w['today'], '--to=' . $w['today'], '--apply']);
+        self::assertNotSame(0, $rc, 'a merged code in an items file is refused: ' . $out);
+        [$rc, $out] = $this->gRecostRun($w, $run);
+        self::assertSame(0, $rc, $out);
+        self::assertSame([self::gSl($w['b']['Y']), self::gSl($w['c']['Y'])], [self::gSl($w['b']['X']), self::gSl($w['c']['X'])]);
+        [$rc, $out] = $this->gCheck($w, $run);
+        self::assertSame(0, $rc, $out);
+        self::assertStringContainsString('COMPLETE', $out);
+        // The way back, by the undo run's own ids: the posted price again, the sales back where they were, the check complete for it.
+        [$rc, $out] = $this->gCli('undo_grn_prices.php', ['--of-run=' . $run, '--expect-n=1', '--reason=RCF test: the way back', '--run-id=test_undo_r2merge1', '--lock-wait=5',
+            '--apply']);
+        self::assertSame(0, $rc, $out);
+        [$rc, $out] = $this->gCheck($w, $run);
+        self::assertSame(1, $rc, $out);
+        self::assertStringContainsString('not in force', $out);
+        [$rc, $out] = $this->gRecostRun($w, 'test_undo_r2merge1');
+        self::assertSame(0, $rc, $out);
+        self::assertSame($before, [self::gSl($w['b']['X']), self::gSl($w['c']['X'])]);
+        [$rc, $out] = $this->gCheck($w, 'test_undo_r2merge1');
+        self::assertSame(0, $rc, $out);
+        // A stock row whose event is missing from the history in force is named (never dropped by a join).
+        $tl = (int) self::$db->value('SELECT timeline FROM item_cost WHERE sku_id = ?', [$x]);
+        self::$db->exec("UPDATE item_cost SET timeline = ? WHERE sku_id = ?", [$tl + 100, $x]);
+        [$rc, $out] = $this->gCheck($w, 'test_undo_r2merge1');
+        self::assertSame(1, $rc, $out);
+        self::assertStringContainsString('no event in the history in force', $out);
+        self::$db->exec("UPDATE item_cost SET timeline = ? WHERE sku_id = ?", [$tl, $x]);
+    }
+
+    /** M3, M4: the forecast says the orders a newer snapshot holds back apart; a receipt with a live supplier invoice DRAFT is refused. */
+    public function testR2DeferredOrdersApartAndALiveInvoiceDraftRefuses(): void
+    {
+        $w = $this->gWorld();
+        // A newer snapshot of order c waits for the money job.
+        self::$db->exec("INSERT INTO order_snapshot_queue (channel_id, order_ref, version, body_hash, body, source, first_at, queued_at) SELECT channel_id, order_ref, version + 1, "
+            . "body_hash, body, 'api', first_at, NOW(6) FROM order_snapshot WHERE channel_id = ? AND order_ref = '9103'", [$w['ch']]);
+        $fc = $this->gTmp . '/fc_deferred.jsonl';
+        $run = 'test_fix_r2defer01';
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true, null, $fc, 5, $run));
+        self::assertSame(0, $rc, $out);
+        self::assertStringContainsString('forecast: 1 orders, 1 lines would be re-costed', $out);
+        self::assertStringContainsString('1 orders deferred (a newer snapshot waits', $out);
+        $deferred = array_values(array_filter(array_map(static fn (string $r): array => json_decode($r, true, 64, JSON_THROW_ON_ERROR), explode("\n", trim((string) file_get_contents($fc)))),
+            static fn (array $d): bool => ($d['l']['deferred'] ?? false) === true));
+        self::assertCount(1, $deferred);
+        self::assertSame($w['c']['X'], (string) $deferred[0]['l']['line']);
+        [$rc, $out] = $this->gRecostRun($w, $run);
+        self::assertSame(1, $rc, 'deferred: ' . $out);
+        self::$db->exec("DELETE FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '9103'", [$w['ch']]);
+        [$rc, $out] = $this->gRecostRun($w, $run);
+        self::assertSame(0, $rc, $out);
+        [$rc, $out] = $this->gCheck($w, $run);
+        self::assertSame(0, $rc, $out);
+        // W's receipt with a DRAFT invoice made from it (not posted): refused whole.
+        $this->invoices->createFromReceipt($w['desk'], $w['grn']['W']->id);
+        $sums = self::gSums();
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', $this->gFix($w, true, $this->gFile('w.tsv', $w['line']('W', '0.550000', '2.750000'))));
+        self::assertSame(2, $rc, $out);
+        self::assertStringContainsString('has a supplier invoice or credit note in CW', $out);
+        self::assertSame($sums, self::gSums());
+    }
+
+    /** H1: a log line that cannot be written before the commit rolls the run back (exit 3); after it, the run says so (exit 5). */
+    public function testR2ALogThatCannotBeWrittenIsNeverAQuietSuccess(): void
+    {
+        $w = $this->gWorld();
+        $sums = self::gSums();
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', [...$this->gFix($w, true), '--log=' . $this->gTmp . '/l1.log'], 'GRNFIX_TEST_LOG_FAIL=FIXED');
+        self::assertSame(3, $rc, $out);
+        self::assertSame($sums, self::gSums(), 'rolled back: nothing written');
+        [$rc, $out] = $this->gCli('fix_grn_prices.php', [...$this->gFix($w, true, null, null, 5, 'test_fix_r2log0001'), '--log=' . $this->gTmp . '/l2.log'],
+            'GRNFIX_TEST_LOG_FAIL=COMMITTED');
+        self::assertSame(5, $rc, $out);
+        self::assertStringContainsString('COMMITTED, but the log could not be written', $out);
+        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM receipt_cost_fix WHERE run_id = 'test_fix_r2log0001'"));
     }
 }
