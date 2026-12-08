@@ -465,6 +465,93 @@ final class OwnerPartSplitTest extends OwnerViewTestCase
     }
 
     /**
+     * Round 4 (the second Codex re-check, new Medium "losing the save file can make backfill retries futile"): a --check --save that has to MAKE
+     * its file, or finds in it fewer store-days than the progress says were checked, checks again from the first day (checked_to and verified_to
+     * forgotten, a NOTE line says so): the file and the progress always agree. And (new Medium "an inactive shop-day"): the file holds a line for
+     * EVERY store-day the check compares, "pr":0 on a store-day with no fact row (the kit compares with zero semantics).
+     */
+    public function testALostOrShortSaveFileStartsTheCheckAgainFromTheFirstDay(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        $this->listing($site, '9400009', $this->item('legacy'));
+        $s = new OrderSnapshots(self::$db);
+        self::order($s, $ch, '9450001', '2026-11-03T09:00:00Z', [self::sl('9450101', 500), self::sl('9450102', 500, true)], [self::parcel('odl:61', '2026-11-03T12:00:00Z', true)]);
+        self::order($s, $ch, '9450002', '2026-11-05T09:00:00Z', [self::sl('9450201', 500), self::sl('9450202', 500, true)], [self::parcel('odl:62', '2026-11-05T12:00:00Z', true)]);
+        $today = self::today();
+        $chs = array_map('intval', self::$db->column('SELECT id FROM channel ORDER BY id'));
+        $want = static function (string $from, string $to) use ($chs): string {
+            $w = '';
+            for ($d = $from; $d <= $to; $d = \CW\Reports\ReportRefresh::nextDay($d)) {
+                foreach ($chs as $c) {
+                    $w .= json_encode(['ch' => $c, 'day' => $d, 'pr' => self::fact($c, $d, 'part_refunded')], JSON_THROW_ON_ERROR) . "\n";
+                }
+            }
+            return $w;
+        };
+        $progress = static fn (): array => array_intersect_key(OwnerDayFacts::partProgress(self::$db), ['checked_to' => 0, 'verified_to' => 0]);
+        $note = static fn (string $to): string => "PART CHECK NOTE: the --save file does not hold every store-day checked to {$to}: the check starts again from the first day 2026-11-03";
+        $dir = self::tmpDir();
+        $f = "{$dir}/save.jsonl";
+        try {
+            // a MORE run: 3 and 4 Nov checked, a line for every store-day; 4 Nov of this shop (no order) has no fact row: "pr":0
+            $r = self::cli('--part-refunded', '--check', '--max-days=2', "--save={$f}");
+            self::assertSame(0, $r['code'], $r['out']);
+            self::assertStringContainsString('PART CHECK MORE 2026-11-05', $r['out']);
+            self::assertStringNotContainsString('PART CHECK NOTE', $r['out'], 'a check from the first day makes its file: nothing to say');
+            self::assertSame($want('2026-11-03', '2026-11-04'), file_get_contents($f));
+            self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM owner_day_fact WHERE channel_id = ? AND day = '2026-11-04'", [$ch]));
+            self::assertStringContainsString(json_encode(['ch' => $ch, 'day' => '2026-11-04', 'pr' => 0]) . "\n", (string) file_get_contents($f), 'a store-day with no row: pr 0');
+            self::assertSame(2 * count($chs), substr_count((string) file_get_contents($f), "\n"), 'one line per store-day compared');
+            // the file lost: the next run checks again from the FIRST day (it went on at 5 Nov, so the file never held 3-4 Nov: the coverage
+            // gate failed on every retry)
+            unlink($f);
+            $r = self::cli('--part-refunded', '--check', '--max-days=1', "--save={$f}");
+            self::assertSame(0, $r['code'], $r['out']);
+            self::assertStringContainsString($note('2026-11-04'), $r['out']);
+            self::assertStringContainsString('PART CHECK MORE 2026-11-04', $r['out']);
+            self::assertSame(['checked_to' => '2026-11-03', 'verified_to' => null], $progress());
+            self::assertSame($want('2026-11-03', '2026-11-03'), file_get_contents($f));
+            clearstatcache();
+            self::assertSame(0600, fileperms($f) & 0777);
+            // it goes on (the file holds every day checked): no note
+            $r = self::cli('--part-refunded', '--check', '--max-days=1', "--save={$f}");
+            self::assertStringNotContainsString('PART CHECK NOTE', $r['out']);
+            self::assertStringContainsString('PART CHECK MORE 2026-11-05', $r['out']);
+            // fewer days than the progress (4 Nov's lines lost): again from the first day, then on to today: verified, the file whole
+            file_put_contents($f, $want('2026-11-03', '2026-11-03'));
+            $r = self::cli('--part-refunded', '--check', '--max-days=400', "--save={$f}");
+            self::assertSame(0, $r['code'], $r['out']);
+            self::assertStringContainsString($note('2026-11-04'), $r['out']);
+            self::assertMatchesRegularExpression('/\] PART CHECK VERIFIED ' . $today . '$/m', $r['out']);
+            self::assertSame($want('2026-11-03', $today), file_get_contents($f));
+            // one store's line of one day lost: again from the first day
+            file_put_contents($f, str_replace(json_encode(['ch' => $ch, 'day' => '2026-11-04', 'pr' => 0]) . "\n", '', $want('2026-11-03', $today)));
+            $r = self::cli('--part-refunded', '--check', '--max-days=1', "--save={$f}");
+            self::assertStringContainsString($note($today), $r['out']);
+            self::assertSame(['checked_to' => '2026-11-03', 'verified_to' => null], $progress(), 'no longer verified');
+            self::assertSame($want('2026-11-03', '2026-11-03'), file_get_contents($f));
+            $r = self::cli('--part-refunded', '--check', '--max-days=400', "--save={$f}");
+            self::assertMatchesRegularExpression('/\] PART CHECK VERIFIED ' . $today . '$/m', $r['out']);
+            // verified and whole: a check again compares nothing, says nothing, appends nothing
+            $r = self::cli('--part-refunded', '--check', '--max-days=400', "--save={$f}");
+            self::assertSame(0, $r['code'], $r['out']);
+            self::assertStringNotContainsString('PART CHECK NOTE', $r['out']);
+            self::assertSame($want('2026-11-03', $today), file_get_contents($f));
+            // verified, then the file lost: no longer verified until every day is checked again (--publish refuses meanwhile)
+            unlink($f);
+            $r = self::cli('--part-refunded', '--check', '--max-days=1', "--save={$f}");
+            self::assertStringContainsString($note($today), $r['out']);
+            self::assertSame(['checked_to' => '2026-11-03', 'verified_to' => null], $progress());
+            $p = self::cli('--part-refunded', '--publish');
+            self::assertSame(1, $p['code'], $p['out']);
+            self::assertStringContainsString('PART PUBLISH REFUSED', $p['out']);
+        } finally {
+            self::rmTree($dir, ['save.jsonl']);
+        }
+    }
+
+    /**
      * Round 3 (the Codex re-check, Medium: a concurrent check could restore readiness after unmark): a check (or a publish) takes the job's lock
      * BEFORE it reads the progress, the mark and the range. Here it waits on a read of the shops (the test holds the table) while the undo's
      * --unmark runs: before the fix the check had read "checked to today" first and, the unmark done, marked the stale range whole again.

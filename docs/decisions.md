@@ -23234,6 +23234,15 @@ range, so an --unmark never lands between those reads and their writes. (g) An i
 undo's --part-refunded --unmark (that command alone: --wait, --db, --admin, nothing else) runs when 0097 is the ONLY pending migration and its
 column is there as 0097 makes it (Cli::main's $pendingOk; it touches profit_job only); every other command and any other pending or unknown
 migration is refused as before.
+Round 4 (the second Codex re-check, 8 Dec 2026): (h) the --save file and the progress always agree: a --check --save whose file had to be MADE
+while the progress says days were checked, or whose file does not hold EXACTLY one line for each store (the channel table now) on each day from
+the progress's first day to checked_to (a day or a store missing, a store twice, another day), says "PART CHECK NOTE: the --save file does not
+hold every store-day checked to <day>: the check starts again from the first day <first>", forgets checked_to and verified_to (recorded at once),
+starts the file again and checks from the first day (a lost file used to make the check go on after the saved day, so every retry failed the
+kit's coverage gate). (i) The file holds a line for EVERY store-day the check compares, a store-day with no owner_day_fact row included, as
+"pr":0 (the kept value of a missing row is 0, as compute() works out 0 for a day with no row): a comparator against the morning's facts must use
+the same store-day set and zero semantics (a store-day without a row there is 0, so a saved 0 matches it; a saved value above 0 whose row is
+gone, or a row whose value moved, is a difference).
 
 ## Hayati Vapes' orders hold and take stock in CW (CW-1145, branch `hayati-stock`, 1 Dec 2026; HY1-HY20; migration 0089)
 

@@ -379,7 +379,18 @@ function partRefunded(Cli $cli, array $opts, string $today): int
     if ($progress['from'] !== $first || array_key_exists('restart', $opts)) {
         $progress = ['from' => $first, 'applied_to' => null, 'checked_to' => null, 'verified_to' => null];
     }
-    $out = is_string($save) ? partSaveOpen($save, $progress['checked_to']) : null;
+    $out = null;
+    if (is_string($save)) {
+        // round 4 (the second Codex re-check, new Medium): the file and the progress always agree - a file the check has to MAKE, or one holding
+        // fewer store-days than the progress says were checked, starts the check again from the first day (checked_to and verified_to forgotten)
+        [$out, $agree] = partSaveOpen($save, $progress['from'], $progress['checked_to'], array_map('intval', $channels));
+        if (!$agree) {
+            $cli->log("PART CHECK NOTE: the --save file does not hold every store-day checked to {$progress['checked_to']}: the check starts again from the first day {$first}");
+            $progress['checked_to'] = null;
+            $progress['verified_to'] = null;
+            OwnerDayFacts::partRecord($cli->db, $progress, null, $now());
+        }
+    }
     $cli->db->exec('SET SESSION innodb_lock_wait_timeout = ' . ProfitDays::REBUILD_LOCK_WAIT_SEC);
     $key = $apply ? 'applied_to' : 'checked_to';
     $start = $progress[$key] === null ? $first : ReportRefresh::nextDay($progress[$key]);
@@ -475,9 +486,15 @@ function partSavePath(string $path): void
 /**
  * The --save file opened under the job's lock: made 0600 when not there; else the same checks again on what was opened (no symlink swapped in),
  * every whole line checked to be one of the check's own (else refused whole: exit 2, the file untouched), and the file cut back to the lines of
- * the days the progress has checked (none when the check starts from the first day). @return resource positioned at its end
+ * the days the progress has checked (none when the check starts from the first day).
+ * Round 4 (the second Codex re-check, new Medium: a lost file made every retry fail the coverage gate): the file must then hold EXACTLY one line
+ * for each store of $channels on each day from $from to $checkedTo (and no other day): a file it had to make, or one holding fewer (or other)
+ * store-days, does not agree - it is cut to nothing and the caller checks again from the first day.
+ *
+ * @param list<int> $channels
+ * @return array{0: resource, 1: bool} the file positioned at its end; whether it agrees with the progress
  */
-function partSaveOpen(string $path, ?string $checkedTo)
+function partSaveOpen(string $path, ?string $from, ?string $checkedTo, array $channels): array
 {
     $old = umask(0077);
     try {
@@ -500,6 +517,7 @@ function partSaveOpen(string $path, ?string $checkedTo)
         throw new InvalidArgumentException('--save refuses it: not a plain 0600 file of at most 64 MB (or it changed while it was opened)');
     }
     $keep = 0;
+    $held = []; // "day" => the stores of its lines kept, in file order
     if (!$made) {
         $data = stream_get_contents($fh, -1, 0);
         if (!is_string($data)) {
@@ -511,13 +529,16 @@ function partSaveOpen(string $path, ?string $checkedTo)
         $n = 0;
         while (($nl = strpos($data, "\n", $at)) !== false) {
             $n++;
-            if (preg_match('/^\{"ch":[1-9][0-9]{0,9},"day":"(\d{4}-\d{2}-\d{2})","pr":[0-9]{1,10}\}$/D', substr($data, $at, $nl - $at), $m) !== 1) {
+            if (preg_match('/^\{"ch":([1-9][0-9]{0,9}),"day":"(\d{4}-\d{2}-\d{2})","pr":[0-9]{1,10}\}$/D', substr($data, $at, $nl - $at), $m) !== 1) {
                 fclose($fh);
                 throw new InvalidArgumentException("--save refuses it: its line {$n} is not one of the check's own (nothing written)");
             }
-            $going = $going && $m[1] <= $checkedTo;
+            $going = $going && $m[2] <= $checkedTo;
             $at = $nl + 1;
-            $keep = $going ? $at : $keep;
+            if ($going) {
+                $keep = $at;
+                $held[$m[2]][] = (int) $m[1];
+            }
         }
         // what follows the last whole line may only be the start of one of ours (a write a stopped run left half done): dropped
         $rest = substr($data, $at);
@@ -526,11 +547,29 @@ function partSaveOpen(string $path, ?string $checkedTo)
             throw new InvalidArgumentException('--save refuses it: it ends with something that is not one of the check\'s lines (nothing written)');
         }
     }
+    // the lines kept must be every store-day the progress says was checked, each once, and nothing else
+    $agree = $checkedTo === null;
+    if (!$agree && $from !== null && $from <= $checkedTo) {
+        $agree = true;
+        $stores = $channels;
+        sort($stores);
+        $days = 0;
+        for ($d = $from; $d <= $checkedTo && $agree; $d = ReportRefresh::nextDay($d)) {
+            $got = $held[$d] ?? [];
+            sort($got);
+            $agree = $got === $stores;
+            $days++;
+        }
+        $agree = $agree && count($held) === $days;
+    }
+    if (!$agree) {
+        $keep = 0;
+    }
     if (!ftruncate($fh, $keep) || fseek($fh, $keep) !== 0) {
         fclose($fh);
         throw new RuntimeException('--save: the file could not be cut back to the days checked');
     }
-    return $fh;
+    return [$fh, $agree];
 }
 
 /** One day's lines appended and flushed to the disk. @param resource $fh */
