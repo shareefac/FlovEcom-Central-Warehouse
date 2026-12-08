@@ -11,6 +11,7 @@ use CW\Documents\DocumentHandlers;
 use CW\Documents\Documents;
 use CW\PurchaseOrders\PurchaseOrders;
 use CW\Receiving\GoodsReceipts;
+use CW\Settings;
 use CW\Suppliers\Suppliers;
 use CW\Tests\Support\KernelBrowser;
 use CW\Tests\Support\KernelUiTestCase;
@@ -19,7 +20,7 @@ use CW\Ui\Controller\ReceivingController;
 use CW\Ui\Words;
 
 /**
- * CW-1237 (docs/decisions.md GP1-GP3; the owner, 8 Dec 2026: "Yes, build it"): a Goods in line received against its order, the item not set up
+ * CW-1237 (docs/decisions.md GIP1-GIP5; the owner, 8 Dec 2026: "Yes, build it"): a Goods in line received against its order, the item not set up
  * with the supplier, keyed as 25 x each at £2.75, then changed on the paper to 5 packs of 5 kept £2.75 as the price of a pack of 5 (GRN-000034,
  * and 115 lines of 26 deliveries). Now the price a pack follows the items a pack (the price an item stays £2.75: £13.75 a pack), with or
  * without the script and for goods in, who never sees a price; a price the person types stands. A line whose price an item is more than 10%
@@ -144,7 +145,7 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
     }
 
     // ------------------------------------------------------------------------------------------
-    // GP1: the price a pack follows the items a pack
+    // GIP1: the price a pack follows the items a pack
     // ------------------------------------------------------------------------------------------
 
     /**
@@ -232,7 +233,7 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
     }
 
     // ------------------------------------------------------------------------------------------
-    // GP2: a price far from the order's: said on its line, asked once before booking in
+    // GIP2: a price far from the order's: said on its line, asked once before booking in
     // ------------------------------------------------------------------------------------------
 
     /**
@@ -369,5 +370,101 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
         $svc->post($c2, $id2, self::docVersion($id2));
         self::assertSame('posted', self::$db->value('SELECT status FROM document WHERE id = ?', [$id2]));
         self::assertSame(0, self::confirmed($id2));
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // GIP4: the 10% is a CW setting; GIP5: no price from someone who does not read money
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * The owner's 10% is the setting receiving.price_gap_pct (0099): changed on the Settings page's way (a reason, its history), the delivery's
+     * line and question follow it and so does the posting's own check; its rule takes a whole percent from 0 to 100.
+     */
+    public function testThePriceGapIsACwSetting(): void
+    {
+        $settings = new Settings(self::$db);
+        self::assertSame(10, $settings->get(GoodsReceipts::PRICE_GAP_SETTING), 'seeded at the owner\'s 10');
+        self::assertSame('Price far from the order (%)', Words::SETTING[GoodsReceipts::PRICE_GAP_SETTING]);
+        self::assertSame(Words::SETTING_TOPIC['receiving'], Words::settingTopic(GoodsReceipts::PRICE_GAP_SETTING), 'listed under the deliveries\' settings');
+        foreach (['101', '-1', '7.5', 'ten', ''] as $bad) {
+            try {
+                $settings->set(Caller::system('kernel_test'), GoodsReceipts::PRICE_GAP_SETTING, $bad, 'the test: a value it refuses');
+                self::fail("{$bad} is not a whole percent from 0 to 100");
+            } catch (CwException $e) {
+                self::assertSame(400, $e->httpStatus, $bad);
+            }
+        }
+        $o = $this->fromTheOrder('Setting Gap Ltd');
+        $id = $o['grn'];
+        // £3.10 against £2.75: 12.7% away.
+        $this->receipts()->saveDraft(Caller::staff($o['desk']['id']), $id, self::docVersion($id), [], [['sku_id' => $o['sku'], 'packs' => 25, 'units_per_pack' => 1,
+            'pack_price' => '3.10', 'po_line_no' => 1]]);
+        $gi = $this->signIn($this->uiUser('goods_in'));
+        $page = $this->ready($gi, $id);
+        self::assertSame(Words::say('GI', 'price_gap_hidden', 10), self::textOf($page, '//tr[@id="line-1"]//*[@data-gi-price-gap]'));
+        self::assertSame(Words::say('GI', 'prices_ask', 10), self::textOf($page, '//section[@id="gi-price-ask"]/p'));
+        // Set to 20 (the Settings page's way: a reason, a new version of its history): 12.7% is no longer asked, on the page or at the posting.
+        $r = (new Settings(self::$db))->set(Caller::system('kernel_test'), GoodsReceipts::PRICE_GAP_SETTING, '20', 'the test: a wider gap');
+        self::assertTrue($r['changed']);
+        self::assertSame([[1, 'baseline'], [2, 'change']], array_map(static fn (array $h): array => [(int) $h['version'], (string) $h['action']],
+            self::$db->all("SELECT version, action FROM config_change WHERE subject_type = 'setting' AND subject_key = ? ORDER BY version", [GoodsReceipts::PRICE_GAP_SETTING])),
+            'its history: the baseline, then this change');
+        $page = $gi->get("/ui/receiving/{$id}");
+        self::assertSame(0, (new \DOMXPath($page->dom()))->query('//*[@data-gi-price-gap] | //input[@name="prices_ok"]')->length, '12.7% is within 20%');
+        // Set to 5: asked again, in its words.
+        (new Settings(self::$db))->set(Caller::system('kernel_test'), GoodsReceipts::PRICE_GAP_SETTING, '5', 'the test: a narrower gap');
+        $page = $gi->get("/ui/receiving/{$id}");
+        self::assertSame(Words::say('GI', 'price_gap_hidden', 5), self::textOf($page, '//tr[@id="line-1"]//*[@data-gi-price-gap]'));
+        $no = $gi->post("/ui/receiving/{$id}/lines", ['action' => 'post'] + self::onePage($page, $id));
+        self::assertSame(422, $no->status, $no->describe());
+        self::assertStringContainsString(Words::say('GI', 'price_gap_line', 1, $o['code'], Words::say('GI', 'price_gap_hidden', 5)), $no->text());
+        // Within the setting at the posting (20 again): booked in with no question, nothing recorded.
+        (new Settings(self::$db))->set(Caller::system('kernel_test'), GoodsReceipts::PRICE_GAP_SETTING, '20', 'the test: a wider gap again');
+        $r = $gi->post("/ui/receiving/{$id}/lines", ['action' => 'post'] + self::onePage($gi->get("/ui/receiving/{$id}"), $id));
+        self::assertSame("/ui/receiving/{$id}?notice=posted", $r->location(), $r->describe());
+        self::assertSame(0, self::confirmed($id));
+        (new Settings(self::$db))->set(Caller::system('kernel_test'), GoodsReceipts::PRICE_GAP_SETTING, '10', 'the test: back to the owner\'s 10');
+    }
+
+    /**
+     * GV6 (GIP5): a price is taken only from someone who reads money, whose page draws its boxes. Goods in's form made by hand with a line's price
+     * (and the pack it is for), the scan box's price with an Add, or a new line's price: none of them is read, the line keeps its price (an
+     * items-a-pack change still moves the line's own price an item, GIP1).
+     */
+    public function testSomeoneWhoDoesNotReadMoneySetsNoPrice(): void
+    {
+        $o = $this->fromTheOrder('Hand Price Ltd');
+        $id = $o['grn'];
+        $gi = $this->signIn($this->uiUser('goods_in'));
+        $f = self::onePage($gi->get("/ui/receiving/{$id}"), $id);
+        self::assertArrayNotHasKey('line_1_price', $f, 'its page draws no price box');
+        $r = $gi->post("/ui/receiving/{$id}/lines", ['line_1_price' => '0.01', 'line_1_price_upp' => '1', 'action' => 'save'] + $f);
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame(['2.7500', 1], self::saved($id), 'a line\'s price sent by hand: not read');
+        $f = self::onePage($gi->follow($r), $id);
+        $r = $gi->post("/ui/receiving/{$id}/lines", ['line_1_upp' => '5', 'line_1_packs' => '5', 'line_1_price' => '0.05', 'line_1_price_upp' => '5', 'action' => 'save'] + $f);
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame(['13.7500', 5], self::saved($id), 'packs of 5: the line\'s own £2.75 an item moved; the price sent by hand not read');
+        // The scan box's price with an Add (the same item and pack: added to line 1, as Add does).
+        $f = self::onePage($gi->follow($r), $id);
+        $r = $gi->post("/ui/receiving/{$id}/lines", ['line_1_upp' => '1', 'line_1_packs' => '25', 'action' => 'save'] + $f);
+        self::assertSame(['2.7500', 1], self::saved($id));
+        $f = self::onePage($gi->follow($r), $id);
+        $r = $gi->post("/ui/receiving/{$id}/lines", ['add_sku' => (string) $o['sku'], 'packs' => '1', 'price' => '0.01'] + $f);
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame([26, '2.7500'], [(int) self::$db->value('SELECT packs FROM grn_line WHERE document_id = ? AND line_no = 1', [$id]), self::saved($id)[0]],
+            'one more pack; the scan box\'s price sent by hand: not read');
+        // A new line's price (the grid's one field), the same item and pack: added to line 1, its price not read.
+        $f = self::onePage($gi->follow($r), $id);
+        $r = $gi->post("/ui/receiving/{$id}/lines", ['new_lines' => json_encode([['sku' => $o['sku'], 'q' => '1', 'p' => '0.01']], JSON_THROW_ON_ERROR), 'action' => 'save'] + $f);
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame([27, '2.7500'], [(int) self::$db->value('SELECT packs FROM grn_line WHERE document_id = ? AND line_no = 1', [$id]), self::saved($id)[0]],
+            'a new line\'s price sent by hand: not read');
+        // The buying desk's own price box is read as before.
+        $desk = $this->signIn($o['desk']);
+        $f = self::onePage($desk->get("/ui/receiving/{$id}"), $id);
+        $r = $desk->post("/ui/receiving/{$id}/lines", ['line_1_price' => '2.60', 'action' => 'save'] + $f);
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame(['2.6000', 1], self::saved($id), 'someone who reads money: their price');
     }
 }

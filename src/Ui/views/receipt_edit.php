@@ -398,7 +398,7 @@ $buttons[] = ['value' => 'post', 'label' => $book, 'primary' => true];
 <?php if ($pricesStamp !== ''): ?>
   <section class="card gi-price-ask<?php if ($pricesAsk): ?> asked<?php endif; ?>" id="gi-price-ask" aria-labelledby="gi-price-ask-h">
     <h2 id="gi-price-ask-h"><?= $word('GI', 'prices_ask_title') ?></h2>
-    <p><?= $say('GI', 'prices_ask', \CW\Receiving\GoodsReceipts::PRICE_GAP_PCT) ?></p>
+    <p><?= $say('GI', 'prices_ask', $priceGapPct) ?></p>
     <ul class="warnings">
 <?php foreach ($priceGapLines as $gno => $gw): ?>
       <li><a href="<?php if (isset($rows[$gno])): ?>#line-<?= $e($gno) ?><?php else: ?><?= $u('/ui/receiving/' . $doc->id, ['from' => $gno > 1 ? $gno : null]) ?>#line-<?= $e($gno) ?><?php endif; ?>"><?= $e($gw) ?></a></li>

@@ -134,6 +134,8 @@ final class Settings
         'receiving.duty_pence_per_ml' => ['min' => 1, 'max' => 1000],
         'receiving.backdate_max_days' => ['min' => 0, 'max' => 120],
         'receiving.mode_after_out_of_stock' => ['in' => ['In-Stock', 'From-Warehouse']],
+        // 0099 (CW-1237, GIP4): how far a Goods in line's price an item may be from its order line's before booking in asks first (the owner's 10%)
+        'receiving.price_gap_pct' => ['min' => 0, 'max' => 100, 'required' => true],
         // The site stock writer (IM10, 0018; I148-I166): the sites a receipt's selling mode lands on, as channel codes.
         'site_writer.receipt_mode_sites' => ['pattern' => '/^[a-z][a-z0-9_]{0,31}(,[a-z][a-z0-9_]{0,31})*$/D',
             'pattern_says' => 'channel codes separated by commas, like vapeandgo,electrofag (empty: none)'],

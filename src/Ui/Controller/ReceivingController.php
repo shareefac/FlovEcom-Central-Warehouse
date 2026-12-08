@@ -163,7 +163,7 @@ final class ReceivingController
     private const KEYER_HEADER_FIELDS = ['header_present', 'invoice_number', 'invoice_date', 'delivery_note', 'received_at', 'paper_sheet', 'backdate_reason', 'note',
         'supplier_id', 'po_id'];
 
-    /** A line's fields of its keyer: packs, items a pack, price, the items a pack its price is for (CW-1237, GP1), order line, selling mode, note. */
+    /** A line's fields of its keyer: packs, items a pack, price, the items a pack its price is for (CW-1237, GIP1), order line, selling mode, note. */
     public const ONE_DESK_FIELDS = 7;
     /** A line's check fields: present, was, checked, fine, duty, code, short, over, over right, damaged, wrong, no stamp, what to do, proof. */
     public const ONE_BENCH_FIELDS = 14;
@@ -542,7 +542,10 @@ final class ReceivingController
         $typed = $req->post;
         $q = trim($req->field('q') ?? '');
         $packs = PoLinesFile::wholeNumber($req->field('packs') ?? '1') ?? 0;
-        $price = trim($req->field('price') ?? '');
+        // CW-1237 (GIP5; GV6): a price is taken only from someone who reads money (invoices.view), whose page draws its boxes: the scan box's
+        // price, a new line's and a line's (editedLines) sent by anyone else (a form made by hand) is not read, so the line keeps its price.
+        $readsMoney = $ctx->me()->can('invoices.view');
+        $price = $readsMoney ? trim($req->field('price') ?? '') : '';
         $price = $price === '' ? null : $price;
         $addSku = UiRequest::id($req->field('add_sku'));
         $addSi = UiRequest::id($req->field('add_si'));
@@ -557,6 +560,9 @@ final class ReceivingController
             $new = DocGrid::read($req->field(DocGrid::FIELD), GoodsReceipts::MAX_LINES);
         } catch (CwException $e) {
             return $ctx->error(400, $e->errorCode, $e->getMessage());
+        }
+        if (!$readsMoney) {
+            $new = array_map(static fn (array $n): array => ['p' => ''] + $n, $new); // GIP5: no price of someone who does not read money
         }
         // The keyer's part: the header and the lines, sent by anyone on the one page (DA1: not only the person who keyed it). A form without
         // them (made by hand) sends the supplier invoice through setInvoice instead (I172).
@@ -803,7 +809,7 @@ final class ReceivingController
             if (isset($header['received_at']) && $storedAt !== null && $header['received_at'] === self::local((string) $storedAt)) {
                 unset($header['received_at']);
             }
-            $lines = $editable ? self::editedLines($ctx->req, $current, $count, $from, $to) : $current;
+            $lines = $editable ? self::editedLines($ctx->req, $current, $count, $from, $to, $ctx->me()->can('invoices.view')) : $current;
             $keys = [];
             foreach ($lines as $l) {
                 $keys[] = 'line:' . (int) $l['line_no'];
@@ -932,7 +938,7 @@ final class ReceivingController
     private function bookIn(Context $ctx, int $id, int $version, int $from): HtmlResponse
     {
         try {
-            // CW-1237 (GP2): the page's "the prices are right" (its stamp of the price gaps shown; '' when not ticked): the posting checks it.
+            // CW-1237 (GIP2): the page's "the prices are right" (its stamp of the price gaps shown; '' when not ticked): the posting checks it.
             $ctx->goodsReceipts()->post($ctx->caller(), $id, $version, (string) ($ctx->req->field('prices_ok') ?? ''));
         } catch (CwException $e) {
             $now = $ctx->documents()->find($id);
@@ -1264,7 +1270,7 @@ final class ReceivingController
     }
 
     /**
-     * POST {id}/post: "Book in" from outside the one page (a draft's one page books in through its own form, GV3). CW-1237 (GP2): it sends the
+     * POST {id}/post: "Book in" from outside the one page (a draft's one page books in through its own form, GV3). CW-1237 (GIP2): it sends the
      * page's "the prices are right" too (`prices_ok`, none: not ticked), and the posting checks it as the one page's (GoodsReceipts::post).
      */
     public function post(Context $ctx): HtmlResponse
@@ -1688,9 +1694,10 @@ final class ReceivingController
                 'open' => $open === $no || $l['problems'] !== [] || self::typedProblem($typed, $no),
             ] + self::priceBox($l, $typed, (int) $no);
         }
-        // CW-1237 (docs/decisions.md GP2): the lines whose price an item is more than 10% away from their order line's, said on their line and
+        // CW-1237 (docs/decisions.md GIP2): the lines whose price an item is more than 10% away from their order line's, said on their line and
         // asked once over the bar ("the prices are right", its value the stamp of the gaps shown; the posting checks it, GoodsReceipts::post).
-        $gaps = $svc->priceGaps($doc->id);
+        $gapPct = $svc->priceGapPct();
+        $gaps = $svc->priceGaps($doc->id, $gapPct);
         $checked = count(array_filter($all, static fn (array $l): bool => $l['checked_at'] !== null));
         $problemLines = count(array_filter($all, static fn (array $l): bool => $l['checked_at'] !== null && self::lineCheck($l, (bool) $l['stamp_req']) === 'problem'));
         $linked = false;
@@ -1808,8 +1815,9 @@ final class ReceivingController
             'maxPacks' => PoMath::MAX_PACKS,
             'gridKeys' => $keyer ? ['tab', 'updown', 'new', 'del', 'undo', 'save'] : ['tab', 'scan', 'save'],
             'pageNotice' => $notice, // also the form's (data-gi-notice): a save without reload says it (GW7)
-            'priceGaps' => self::priceGapWords($gaps, $prices, false),
-            'priceGapLines' => self::priceGapWords($gaps, $prices, true),
+            'priceGaps' => self::priceGapWords($gaps, $prices, false, $gapPct),
+            'priceGapLines' => self::priceGapWords($gaps, $prices, true, $gapPct),
+            'priceGapPct' => $gapPct,
             'pricesStamp' => GoodsReceipts::priceGapsStamp($gaps),
             'pricesAsk' => (bool) ($extra['pricesAsk'] ?? false),
         ], $status, ['title' => $data['title'], 'active' => 'receiving', 'notice' => $notice]);
@@ -2272,12 +2280,13 @@ final class ReceivingController
     /**
      * The delivery's lines with the edits of the page's rows applied (rows $from..$to; the other pages' lines as they are, GV7): packs (0
      * removes the line), pack price, units per pack (a line without a supplier item), PO line, selling mode, note. A field the page did
-     * not draw (the prices, for someone who does not see them) keeps the line's value.
+     * not draw (the prices, for someone who does not see them) keeps the line's value: CW-1237 (GIP5) the prices ($prices false: the person
+     * does not read money, invoices.view) are not read even when a form made by hand sends them.
      *
      * @param list<array<string, mixed>> $current
      * @return list<array<string, mixed>>
      */
-    private static function editedLines(UiRequest $req, array $current, int $count, int $from = 1, ?int $to = null): array
+    private static function editedLines(UiRequest $req, array $current, int $count, int $from = 1, ?int $to = null, bool $prices = false): array
     {
         if ($count !== count($current)) {
             throw new CwException('version_conflict', 'the lines changed since this page was drawn', 409);
@@ -2300,7 +2309,7 @@ final class ReceivingController
             $l['packs'] = $p;
             $stored = (string) $l['pack_price'];
             $storedUpp = (int) $l['units_per_pack'];
-            $price = $req->field("line_{$n}_price");
+            $price = $prices ? $req->field("line_{$n}_price") : null;
             if ($price !== null) {
                 $l['pack_price'] = trim($price) === '' ? null : $price;
             }
@@ -2312,7 +2321,7 @@ final class ReceivingController
                         throw new CwException('bad_line', "line {$n}, units per pack: a whole number of at least 1", 422, ['line' => $n]);
                     }
                     $l['units_per_pack'] = $u;
-                    $l['pack_price'] = self::pricePerPackKept($price, $stored, $storedUpp, $u, $req->field("line_{$n}_price_upp"));
+                    $l['pack_price'] = self::pricePerPackKept($price, $stored, $storedUpp, $u, $prices ? $req->field("line_{$n}_price_upp") : null);
                 }
             }
             $po = $req->field("line_{$n}_po");
@@ -2333,7 +2342,7 @@ final class ReceivingController
     }
 
     /**
-     * CW-1237 (docs/decisions.md GP1): a line's price box in the prices fold as drawn: the price shown (typed, else the line's), the items a pack
+     * CW-1237 (docs/decisions.md GIP1): a line's price box in the prices fold as drawn: the price shown (typed, else the line's), the items a pack
      * it is for (`line_N_price_upp`, typed, else the line's: the script moves both as the items a pack change, and the person's own price
      * sets it) and "= £2.75 each" beside it (only for packs of more than one item; '' when the figures are not figures).
      *
@@ -2363,7 +2372,7 @@ final class ReceivingController
     }
 
     /**
-     * CW-1237 (docs/decisions.md GP1): a line's price a pack when its items a pack changed from $storedUpp to $upp, so that its price an item
+     * CW-1237 (docs/decisions.md GIP1): a line's price a pack when its items a pack changed from $storedUpp to $upp, so that its price an item
      * stays what it was (£2.75 each, now packs of 5: £13.75 a pack). $sent: the price the form sent (null: the price box was not drawn, so the
      * line's own $stored price is the one to keep); $sentFor: the items a pack the sent price is for (`line_N_price_upp`: the script keeps it as
      * it moves the price or the person types one; none: the line's $storedUpp, as drawn). A price typed by the person (not the stored one) is
@@ -2397,19 +2406,19 @@ final class ReceivingController
     }
 
     /**
-     * CW-1237 (docs/decisions.md GP2): what the page says of each price gap (GoodsReceipts::priceGaps), in its reader's words: to someone who
+     * CW-1237 (docs/decisions.md GIP2): what the page says of each price gap (GoodsReceipts::priceGaps), in its reader's words: to someone who
      * reads money "£0.55 each here, the order says £2.75 each." (with "Line 3 (CW-…): " before it when $withLine); to goods in, who never sees
      * a price (GV6), that it is more than 10% away from the order's, without a figure.
      *
      * @param array<int, array<string, mixed>> $gaps
      * @return array<int, string> line_no => the words
      */
-    public static function priceGapWords(array $gaps, bool $prices, bool $withLine): array
+    public static function priceGapWords(array $gaps, bool $prices, bool $withLine, int $pct = GoodsReceipts::PRICE_GAP_DEFAULT_PCT): array
     {
         $out = [];
         foreach ($gaps as $no => $g) {
             $words = $prices ? Words::say('GI', 'price_gap', self::eachPrice((int) $g['here_e4'], (int) $g['here_upp']), self::eachPrice((int) $g['order_e4'], (int) $g['order_upp']))
-                : Words::say('GI', 'price_gap_hidden', GoodsReceipts::PRICE_GAP_PCT);
+                : Words::say('GI', 'price_gap_hidden', $pct);
             $out[(int) $no] = $withLine ? Words::say('GI', 'price_gap_line', (int) $no, (string) $g['sku_code'], $words) : $words;
         }
         return $out;
@@ -2422,7 +2431,8 @@ final class ReceivingController
         foreach (is_array($e->detail['price_gaps'] ?? null) ? $e->detail['price_gaps'] : [] as $g) {
             $gaps[(int) $g['line_no']] = $g;
         }
-        return new CwException('prices_unconfirmed', trim($lead . ' ' . implode(' ', self::priceGapWords($gaps, $ctx->me()->can('invoices.view'), true)) . ' '
+        $pct = (int) ($e->detail['pct'] ?? GoodsReceipts::PRICE_GAP_DEFAULT_PCT);
+        return new CwException('prices_unconfirmed', trim($lead . ' ' . implode(' ', self::priceGapWords($gaps, $ctx->me()->can('invoices.view'), true, $pct)) . ' '
             . Words::say('RECEIPT_ERROR', 'prices_unconfirmed', Words::GI['prices_ok'])), $e->httpStatus, $e->detail);
     }
 

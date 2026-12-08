@@ -3970,7 +3970,7 @@
     if (scan) { scan.value = ''; }
     return true;
   };
-  // CW-1237 (docs/decisions.md GP1): a line's price a pack follows its items a pack (the line's "Items a pack" box, an item not set up with the
+  // CW-1237 (docs/decisions.md GIP1): a line's price a pack follows its items a pack (the line's "Items a pack" box, an item not set up with the
   // supplier), so its price an item stays what it was: £2.75 each, now packs of 5: £13.75 a pack. A price the person types afterwards is
   // theirs. The price box keeps the price it moves from (data-gi-base, for data-gi-base-upp items), so going 5 -> 1 -> 6 never drifts by a
   // rounding; line_N_price_upp tells the server which pack the price sent is for (ReceivingController::pricePerPackKept: without the script

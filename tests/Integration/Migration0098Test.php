@@ -53,14 +53,15 @@ final class Migration0098Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
-        self::assertSame(self::FILE, end($files), 'the newest migration');
+        // (CW-1237's 0099 follows it: the newest-migration check is Migration0099Test's)
+        self::assertSame('0099_receiving_price_gap.sql', $files[$at + 1] ?? null, 'followed by CW-1237\'s 0099');
         self::assertSame('0097_part_refunded.sql', $files[$at - 1], 'on top of the 8 Dec release r4\'s 0097 (7a1ce235)');
         self::assertSame(['Select', 'Insert'], Grants::desired('receipt_cost_fix'), 'append-only for the app login');
 
         /** @var Db $db */
         [$db, $this->dir] = MigrationFixture::upTo('m98', $files[$at - 1]);
         $before = self::state($db);
-        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir));
+        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE)); // through 0098 only (0099 follows it)
         $after = self::state($db);
         self::assertSame(['receipt_cost_fix'], array_values(array_diff($after['tables'], $before['tables'])), 'one new table');
         $mine = static fn (array $l): array => array_values(array_filter($l, static fn (string $c): bool => !str_starts_with($c, 'receipt_cost_fix.')));

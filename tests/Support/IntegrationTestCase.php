@@ -32,6 +32,8 @@ abstract class IntegrationTestCase extends TestCase
         // tests of the way before (VERIFY, D37) set "verify" themselves (notRestockable()).
         self::notRestockable('write_off');
         // The swap release (0093, SW13): the cancel reason's rule starts back at its seeded "on" (a schema before 0093 has no row: nothing changes).
+        // CW-1237 (0099, GIP4): the Goods in price gap starts back at its seeded 10 (a schema before 0099 has no row: nothing changes).
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('10' AS JSON) WHERE setting_key = 'receiving.price_gap_pct'");
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('on') WHERE setting_key IN ('stock.cancel_reason_rule', 'profit.swap_rule')");
         // Global Payments' card fees (0084, GPF2) start back at their seeded settings: no account switched on, no merchant number, the rates and
         // shops as seeded (a schema before 0084 has none of these rows: nothing changes).

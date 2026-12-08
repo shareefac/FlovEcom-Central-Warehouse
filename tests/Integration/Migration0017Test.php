@@ -28,6 +28,7 @@ final class Migration0017Test extends IntegrationTestCase
             'receiving.backdate_max_days' => ['int', '30', 1, '11'],
             'receiving.duty_pence_per_ml' => ['int', '22', 0, null],
             'receiving.mode_after_out_of_stock' => ['string', '"From-Warehouse"', 1, null],
+            'receiving.price_gap_pct' => ['int', '10', 1, 'GIP2'], // 0099 (CW-1237, GIP4: Migration0099Test)
             'receiving.unstamped_refusal_from' => ['date', '"2027-01-01"', 0, '8'],
         ], $rows);
     }
@@ -97,6 +98,8 @@ final class Migration0017Test extends IntegrationTestCase
         foreach (SqlSplitter::split($sql) as $statement) {
             self::$db->pdo()->exec($statement);
         }
-        self::assertSame(4, (int) self::$db->value("SELECT COUNT(*) FROM app_setting WHERE setting_key LIKE 'receiving.%'"));
+        // 0017's own four settings, once each (0099 adds a fifth receiving.* setting, receiving.price_gap_pct: Migration0099Test)
+        self::assertSame(4, (int) self::$db->value("SELECT COUNT(*) FROM app_setting WHERE setting_key IN ('receiving.backdate_max_days', 'receiving.duty_pence_per_ml', "
+            . "'receiving.mode_after_out_of_stock', 'receiving.unstamped_refusal_from')"));
     }
 }

@@ -81,8 +81,12 @@ final class GoodsReceipts
     public const INVOICE_MAX = 64;
     public const SEARCH_LIMIT = 20;
     public const OPEN_PO_STATES = ['approved', 'sent', 'part_received'];
-    /** CW-1237 (the owner, 8 Dec 2026: "more than 10% away from the order's price"): a line's price an item this far from its order line's asks first. */
-    public const PRICE_GAP_PCT = 10;
+    /**
+     * CW-1237 (the owner, 8 Dec 2026: "more than 10% away from the order's price"; docs/decisions.md GIP4): the setting of how far a line's price an
+     * item may be from its order line's before booking in asks first (0099), and what the code reads while its row is not there.
+     */
+    public const PRICE_GAP_SETTING = 'receiving.price_gap_pct';
+    public const PRICE_GAP_DEFAULT_PCT = 10;
 
     private readonly Settings $settings;
     /** @var \Closure(): \DateTimeImmutable */
@@ -733,9 +737,9 @@ final class GoodsReceipts
     /**
      * Posts a draft receipt (Documents::post; GoodsReceiptHandler books it).
      *
-     * CW-1237 (docs/decisions.md GP2): $pricesSeen is the Goods in screen's answer to "a price differs from the order" (priceGaps): null for
+     * CW-1237 (docs/decisions.md GIP2): $pricesSeen is the Goods in screen's answer to "a price differs from the order" (priceGaps): null for
      * every other caller (an invoice's "book as received", the tests), which posts as before; a string (the screen: '' when not ticked) makes
-     * the posting check it under the receipt's lock: while a line's price an item is more than PRICE_GAP_PCT % away from its order line's,
+     * the posting check it under the receipt's lock: while a line's price an item is more than receiving.price_gap_pct % away from its order line's,
      * the receipt posts only when $pricesSeen is the stamp of exactly those gaps (priceGapsStamp: what the person was shown), else 422
      * prices_unconfirmed (the gaps in the detail; nothing written). A confirmed posting writes audit grn.prices_confirmed (the lines, their
      * prices an item and the order's) in the posting's transaction.
@@ -750,14 +754,15 @@ final class GoodsReceipts
                     ['status' => $row['status']]);
             }
             if ($pricesSeen !== null) {
-                $gaps = $this->priceGaps($id);
+                $pct = $this->priceGapPct();
+                $gaps = $this->priceGaps($id, $pct);
                 if ($gaps !== [] && !hash_equals(self::priceGapsStamp($gaps), $pricesSeen)) {
                     $first = reset($gaps);
-                    throw new CwException('prices_unconfirmed', 'line ' . $first['line_no'] . ': its price an item is more than ' . self::PRICE_GAP_PCT
-                        . '% away from its order line\'s: confirm the prices to book it in', 422, ['price_gaps' => array_values($gaps)]);
+                    throw new CwException('prices_unconfirmed', 'line ' . $first['line_no'] . ': its price an item is more than ' . $pct
+                        . '% away from its order line\'s: confirm the prices to book it in', 422, ['price_gaps' => array_values($gaps), 'pct' => $pct]);
                 }
                 if ($gaps !== []) {
-                    Audit::write($db, $caller, 'grn.prices_confirmed', 'document', (string) $id, null, ['pct' => self::PRICE_GAP_PCT, 'lines' => array_map(
+                    Audit::write($db, $caller, 'grn.prices_confirmed', 'document', (string) $id, null, ['pct' => $pct, 'lines' => array_map(
                         static fn (array $g): array => ['line' => $g['line_no'], 'sku' => $g['sku_code'], 'each' => PoMath::fromE6($g['here_e6']),
                             'order_each' => PoMath::fromE6($g['order_e6'])], array_values($gaps))]);
                 }
@@ -767,14 +772,16 @@ final class GoodsReceipts
     }
 
     /**
-     * CW-1237 (docs/decisions.md GP2): the lines of a receipt received against an order line of the same item whose price an item (pack price /
-     * units per pack, PoMath::unitCostE6) is more than PRICE_GAP_PCT % away from that order line's, either way (an order line at £0: any price
-     * above it). Read only; line_no => the line, its CW code, both prices an item (e6) and the pack prices (e4) with their units per pack.
+     * CW-1237 (docs/decisions.md GIP2): the lines of a receipt received against an order line of the same item whose price an item (pack price /
+     * units per pack, PoMath::unitCostE6) is more than $pct % (null: the setting, priceGapPct()) away from that order line's, either way (an order
+     * line at £0: any price above it). Read only; line_no => the line, its CW code, both prices an item (e6) and the pack prices (e4) with their
+     * units per pack.
      *
      * @return array<int, array{line_no: int, sku_code: string, here_e6: int, order_e6: int, here_e4: int, here_upp: int, order_e4: int, order_upp: int}>
      */
-    public function priceGaps(int $id): array
+    public function priceGaps(int $id, ?int $pct = null): array
     {
+        $pct ??= $this->priceGapPct();
         $out = [];
         foreach ($this->db->all("SELECT g.line_no, g.pack_price, g.units_per_pack, s.code AS sku_code, pl.pack_price AS order_price, pl.units_per_pack AS order_upp "
             . 'FROM grn_line g JOIN document_line dl ON dl.document_id = g.document_id AND dl.line_no = g.line_no '
@@ -786,12 +793,22 @@ final class GoodsReceipts
             $orderE4 = PoMath::e4((string) $r['order_price']);
             $here = PoMath::unitCostE6($hereE4, max(1, (int) $r['units_per_pack']));
             $order = PoMath::unitCostE6($orderE4, max(1, (int) $r['order_upp']));
-            if (abs($here - $order) * 100 > self::PRICE_GAP_PCT * $order) {
+            if (abs($here - $order) * 100 > $pct * $order) {
                 $out[(int) $r['line_no']] = ['line_no' => (int) $r['line_no'], 'sku_code' => (string) ($r['sku_code'] ?? ''), 'here_e6' => $here, 'order_e6' => $order,
                     'here_e4' => $hereE4, 'here_upp' => max(1, (int) $r['units_per_pack']), 'order_e4' => $orderE4, 'order_upp' => max(1, (int) $r['order_upp'])];
             }
         }
         return $out;
+    }
+
+    /**
+     * The setting receiving.price_gap_pct (0099, GIP4: a whole number 0-100, set on the Settings page with its history), read now (not a copy kept
+     * since this object was made: the posting reads it under its lock); PRICE_GAP_DEFAULT_PCT while its row is not there.
+     */
+    public function priceGapPct(): int
+    {
+        $s = new Settings($this->db);
+        return $s->has(self::PRICE_GAP_SETTING) ? max(0, (int) ($s->get(self::PRICE_GAP_SETTING) ?? self::PRICE_GAP_DEFAULT_PCT)) : self::PRICE_GAP_DEFAULT_PCT;
     }
 
     /**

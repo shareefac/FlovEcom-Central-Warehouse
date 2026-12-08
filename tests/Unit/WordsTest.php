@@ -435,6 +435,7 @@ final class WordsTest extends TestCase
             '0070_live_presence.sql', // who is here on a draft order (LV9)
             '0081_cancel_not_restockable.sql', // CW-1180: a cancelled item the store marked "don't restock" (NR1)
             '0093_cancel_reason.sql', // the swap release: a cancel the store says is not on the shelf (SW13)
+            '0099_receiving_price_gap.sql', // CW-1237: a Goods in price far from the order's (GIP4)
         ] as $file) {
             preg_match_all("/^ \\('([a-z_]+\.[a-z_.]+)','/m", $sql($file), $m);
             $keys = [...$keys, ...$m[1]];

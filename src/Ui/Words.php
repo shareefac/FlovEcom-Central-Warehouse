@@ -2964,6 +2964,7 @@ final class Words
         'receiving.duty_pence_per_ml' => 'Vaping duty (pence per ml)',
         'receiving.backdate_max_days' => 'Days back a delivery may be dated',
         'receiving.mode_after_out_of_stock' => 'Selling mode after Out-Of-Stock',
+        'receiving.price_gap_pct' => 'Price far from the order (%)', // 0099 (CW-1237, GIP4)
         'site_writer.receipt_mode_sites' => 'Websites where a delivery sets the selling mode',
         'approvals.supplier_activation' => 'New suppliers need a reviewer\'s OK',
         'approvals.match_multiple' => 'Matches where 1 sale is not 1 product need a second OK',
@@ -4526,6 +4527,8 @@ final class Words
             . 'system was down. A reason is always needed.',
         'receiving.mode_after_out_of_stock' => 'The selling mode a delivery gives a product that was Out-Of-Stock (or had no mode) when its earlier mode is not '
             . 'known: In-Stock or From-Warehouse.',
+        'receiving.price_gap_pct' => 'A delivery line received against its order whose price an item is more than this far from the order\'s price (either way) '
+            . 'is shown on its line, and booking in asks once whether the prices are right.',
         'site_writer.receipt_mode_sites' => 'The websites on which a booked-in delivery sets the product\'s selling mode (empty: none). Only for products whose '
             . 'stock is not counted yet: counted products follow their stock rule.',
         'costs.site_writeback' => 'Write the warehouse average cost into the websites\' cost field (not available yet).',
@@ -9980,7 +9983,7 @@ final class Words
         'prices' => 'Prices and selling (buying desk)',
         'prices_value' => 'Value of this delivery: %s.',
         'col_price' => 'Price a pack (£)',
-        // CW-1237 (docs/decisions.md GP1, GP2): the price an item beside the pack's price (it follows the items a pack as typed); a line's price
+        // CW-1237 (docs/decisions.md GIP1, GIP2): the price an item beside the pack's price (it follows the items a pack as typed); a line's price
         // far from its order line's, said on its line (the figures only to the buying desk, GV6), and asked once before booking in.
         'each' => '= £%s each',
         'price_gap' => '£%s each here, the order says £%s each.',
@@ -10150,7 +10153,7 @@ final class Words
         'saved_not_booked' => 'Saved. Not booked in yet: %s things to settle first:',
         'saved_not_booked_lead' => 'Saved. Not booked in yet:',
         'not_booked_lead' => 'Not booked in yet:',
-        // CW-1237 (docs/decisions.md GP2): booking in refused until "the prices are right" is ticked for the prices shown.
+        // CW-1237 (docs/decisions.md GIP2): booking in refused until "the prices are right" is ticked for the prices shown.
         'prices_unconfirmed' => 'Check the price against the supplier\'s paper, then tick "%s" and book it in again.',
         'saved_not_booked_changed' => 'Saved. Not booked in: someone changed this delivery a moment ago. Check it and book it in again.',
         'fine_needs_stamp' => 'Line %s: choose which duty stamp is on the pack, then press All fine. Nothing was saved.',

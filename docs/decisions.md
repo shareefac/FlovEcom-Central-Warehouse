@@ -24494,7 +24494,7 @@ corrected price.
   so a new invoice line or receipt link naming one (their foreign key) waits for the run, and the links are read locking.
 - L1: each FIXED line names its fix id. L2: the timing line says the lock's wait, the transaction and the cost job's lock held.
 
-## Goods in: the box price follows the items a pack, and a price far from the order is asked once (CW-1237, branch `cw-grn-pack-price-8dec`, 8 Dec 2026; GP1-GP3; no migration)
+## Goods in: the box price follows the items a pack, and a price far from the order is asked once (CW-1237, branch `cw-grn-pack-price-8dec-r2`, 8 Dec 2026; GIP1-GIP5; migration 0099)
 
 The owner, 8 Dec 2026 (CW chat ~19:40 UK): "Yes, build it", for "When the count changes from single items to boxes, the box price moves with it
 automatically (£2.75 each -> £13.75 a box of 5). If a line's price is more than 10% away from the order's price, the screen shows a clear warning
@@ -24503,7 +24503,7 @@ changed its items a pack to 5 and its packs to 5, the price box kept £2.75, now
 lines of 26 deliveries, 23 Nov - 7 Dec; the correction of those lines is builder G1's tool, not this). Screen only: no change to costs, invoices,
 the posting's money or any other caller.
 
-**GP1. The price a pack follows the items a pack** (a line without a supplier item: its "Items a pack" box, LP11's). When it changes, the line's
+**GIP1. The price a pack follows the items a pack** (a line without a supplier item: its "Items a pack" box, LP11's). When it changes, the line's
 price a pack changes so that its price an item stays (`ReceivingController::pricePerPackKept`, used by `editedLines`; half-up to 4 decimals):
 - without the script, and for goods in (no price box, GV6): the price drawn (or the line's own) is for the pack it was drawn with, so the
   server moves it; a price the person typed in the same form (another figure than the line's) is theirs, for the pack as it is now;
@@ -24515,8 +24515,8 @@ price a pack changes so that its price an item stays (`ReceivingController::pric
 A line set up with the supplier has no items-a-pack box: unchanged. The order's paper (LP) keeps its own grid: it saves box by box when live
 and its price box is in the same row; not this fix.
 
-**GP2. A price far from the order is said, and asked once before booking in.** `GoodsReceipts::priceGaps`: the lines received against an order
-line of the same item whose price an item (`PoMath::unitCostE6`) is more than `GoodsReceipts::PRICE_GAP_PCT` (10) % away from that order line's,
+**GIP2. A price far from the order is said, and asked once before booking in.** `GoodsReceipts::priceGaps`: the lines received against an order
+line of the same item whose price an item (`PoMath::unitCostE6`) is more than the setting `receiving.price_gap_pct` (10, GIP4) % away from that order line's,
 either way (exactly 10% is not more; an order line at £0: any price above it). The one page says it on the line (`[data-gi-price-gap]`): to
 someone who reads money "£0.55 each here, the order says £2.75 each."; to goods in, who never sees a price (GV6), "Its price is more than 10%
 away from the order's price: ask the buying desk." And over the bar a card "Prices that differ from the order" lists them (each a link to its
@@ -24527,9 +24527,20 @@ The server enforces it: `GoodsReceipts::post($caller, $id, $version, $pricesSeen
 gaps NOW (not ticked, or another price since: 422 `prices_unconfirmed`, nothing booked, the page says the lines in its reader's words and what
 to tick); a confirmed posting writes audit `grn.prices_confirmed` (pct, each line, its price an item and the order's) in the posting's
 transaction. Every other caller (an invoice's "book as received", Arrivals; the tests) passes null: posted as before.
-The 10% is a constant, not a setting (a setting needs its migration row; the lead's call).
 
-**GP3. Tests.** Red first on the live commit 38a1bdc (6 of 6), then green: `GoodsInPriceCheckScreensTest` (the pack price follows, with and
+**GIP4. The 10% is a CW setting** (the lead, 8 Dec 2026: every number the owner named is settable in CW, with its history). 0099 adds
+`receiving.price_gap_pct` (int 10, provisional, decision GIP2) with its baseline in config_change; its rule a whole percent 0-100, always set
+(`Settings::RULES`); its words under Deliveries ("Price far from the order (%)"). `GoodsReceipts::priceGapPct()` reads it fresh each time (the
+posting under its lock too), 10 (`PRICE_GAP_DEFAULT_PCT`) while the row is not there; the page's words and the question say its figure, the
+refusal and the audit row (pct) the figure the posting used. 0099 comes after builder G1's 0098 (RCF) on the 8 Dec release r4's 0097
+(Migration0098Test: followed by 0099; Migration0099Test: the newest); Migration0017Test lists it with the other `receiving.*` settings.
+
+**GIP5. No price from someone who does not read money** (GV6 said the price fields are sent only when drawn; a form made by hand still set
+them). The one page's save reads a line's price and the pack it is for (`editedLines`), the scan box's price and a new line's price
+(`new_lines` p) only from someone with `invoices.view`; anyone else's are not read (the line keeps its price; an items-a-pack change still moves
+the line's own price an item, GIP1).
+
+**GIP3. Tests.** Red first on the live commit 38a1bdc (6 of 6), then green (GIP4 and GIP5: red on 4940b7a0, the r2 branch before them): `GoodsInPriceCheckScreensTest` (the pack price follows, with and
 without the script's field, typed prices stand, goods in's change keeps the price an item, the rule's cases; the warning on the line in both
 readers' words, the question, both routes refused without the tick or with another stamp, booked with it, the audit; within 10% / exactly 10%
 / not against the order / no order: nothing asked; the stamp checked under the lock; other callers unchanged). The script: a node harness
