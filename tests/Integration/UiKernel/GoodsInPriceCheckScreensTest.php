@@ -9,6 +9,7 @@ use CW\Catalogue\ItemCards;
 use CW\CwException;
 use CW\Documents\DocumentHandlers;
 use CW\Documents\Documents;
+use CW\PurchaseOrders\PoMath;
 use CW\PurchaseOrders\PurchaseOrders;
 use CW\Receiving\GoodsReceipts;
 use CW\Settings;
@@ -85,11 +86,12 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
 
     /**
      * GRN-000034's shape: an approved order of 25 x each at £2.75 of a coil NOT set up with the supplier (no supplier item), and a delivery
-     * made from it by the purchasing desk (its lines copied: 25 x each at £2.75, against order line 1).
+     * made from it by the purchasing desk (its lines copied: 25 x each at £2.75, against order line 1). Another price, or packs of
+     * $orderUpp items (25 packs of them), when given.
      *
      * @return array{s: array<string, mixed>, sku: int, code: string, po: int, grn: int, desk: array<string, mixed>}
      */
-    private function fromTheOrder(string $name, string $orderPrice = '2.75'): array
+    private function fromTheOrder(string $name, string $orderPrice = '2.75', int $orderUpp = 1): array
     {
         $buyer = $this->uiUser('buyer');
         $s = $this->supplier($buyer['id'], $name);
@@ -97,12 +99,12 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
         (new ItemCards(self::$db))->save(Caller::staff($this->uiUser('stock_controller')['id']), $sku, 0, ['product_type' => 'coil', 'duty_liable' => 'no']);
         $pos = new PurchaseOrders(self::$db, new Documents(self::$db, DocumentHandlers::all(self::$db)));
         $po = $pos->createDraft(Caller::staff($buyer['id']), (int) $s['id'], []);
-        $po = $pos->saveDraft(Caller::staff($buyer['id']), $po->id, $po->version, [], [['sku_id' => $sku, 'packs' => 25, 'units_per_pack' => 1, 'pack_price' => $orderPrice]]);
+        $po = $pos->saveDraft(Caller::staff($buyer['id']), $po->id, $po->version, [], [['sku_id' => $sku, 'packs' => 25, 'units_per_pack' => $orderUpp, 'pack_price' => $orderPrice]]);
         $po = $pos->approve(Caller::staff($buyer['id']), $po->id, $po->version);
         self::assertNull(self::$db->value('SELECT supplier_item_id FROM po_line WHERE document_id = ? AND line_no = 1', [$po->id]), 'not set up with the supplier');
         $desk = $this->uiUser('purchasing_desk');
         $grn = $this->receipts()->createDraft(Caller::staff($desk['id']), (int) $s['id'], ['invoice_number' => strtoupper(substr($name, 0, 3)) . '-' . $sku], $po->id, true);
-        self::assertSame([[null, 1, 25, '2.7500', 1]], array_map(static fn (array $r): array => [$r['supplier_item_id'] === null ? null : (int) $r['supplier_item_id'],
+        self::assertSame([[null, $orderUpp, 25, PoMath::fromE4(PoMath::e4($orderPrice)), 1]], array_map(static fn (array $r): array => [$r['supplier_item_id'] === null ? null : (int) $r['supplier_item_id'],
             (int) $r['units_per_pack'], (int) $r['packs'], (string) $r['pack_price'], (int) $r['po_line_no']],
             self::$db->all('SELECT supplier_item_id, units_per_pack, packs, pack_price, po_line_no FROM grn_line WHERE document_id = ?', [$grn->id])), 'the order\'s line copied');
         return ['s' => $s, 'sku' => $sku, 'code' => (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$sku]), 'po' => $po->id, 'grn' => $grn->id, 'desk' => $desk];
@@ -128,10 +130,14 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
         return [(string) ($r['pack_price'] ?? ''), (int) ($r['units_per_pack'] ?? 0)];
     }
 
-    /** The delivery made ready to book in on its page (Paperwork, the line checked "All fine", the invoice copy): one save. */
-    private function ready(KernelBrowser $web, int $id): UiResponse
+    /** The delivery made ready to book in on its page (Paperwork, the line checked "All fine" (its $lines lines), the invoice copy): one save. */
+    private function ready(KernelBrowser $web, int $id, int $lines = 1): UiResponse
     {
-        $saved = $web->postMultipart("/ui/receiving/{$id}/lines", ['paperwork_ok' => '1', 'fine' => '1', 'file_role' => 'supplier_invoice']
+        $fine = [];
+        for ($n = 2; $n <= $lines; $n++) {
+            $fine["b_{$n}_fine"] = '1'; // the script's "All fine" of line n
+        }
+        $saved = $web->postMultipart("/ui/receiving/{$id}/lines", ['paperwork_ok' => '1', 'fine' => '1', 'file_role' => 'supplier_invoice'] + $fine
             + self::onePage($web->get("/ui/receiving/{$id}"), $id), ['file' => ['path' => $this->pdf(), 'name' => 'invoice.pdf']]);
         self::assertSame(303, $saved->status, $saved->describe());
         $page = $web->follow($saved);
@@ -466,5 +472,235 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
         $r = $desk->post("/ui/receiving/{$id}/lines", ['line_1_price' => '2.60', 'action' => 'save'] + $f);
         self::assertSame(303, $r->status, $r->describe());
         self::assertSame(['2.6000', 1], self::saved($id), 'someone who reads money: their price');
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // The final review of 4cc9ae48 (round 4): the script's word, the stamp's item, the bounds, the rounding base, the exact gap, the setting's range
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Review #1 and #2 (GIP1): with the script (`gi_script` 1, set as it wires the page) the pack a price sent is for (`line_N_price_upp`) is the
+     * truth, and the price is moved to the line's FINAL items a pack. Ctrl+D filled 5 into a line the script had at £5.50 for 2 without moving
+     * its price box: £13.75 a pack of 5, not £5.50. The "Items a pack" box cleared after the script moved £2.75 to £13.75 for 5: the line keeps
+     * its single items at £2.75, not £13.75 each. "5.0" in the box is 5, as the server reads it. Without the script, the rule as before.
+     */
+    public function testTheScriptsWordIsThePackItsPriceIsFor(): void
+    {
+        $o = $this->fromTheOrder('Script Word Ltd');
+        $id = $o['grn'];
+        $desk = $this->signIn($o['desk']);
+        $post = function (array $fields) use ($desk, $id): void {
+            $r = $desk->post("/ui/receiving/{$id}/lines", $fields + ['action' => 'save'] + self::onePage($desk->get("/ui/receiving/{$id}"), $id));
+            self::assertSame(303, $r->status, $r->describe());
+        };
+        // Ctrl+D: 5 in the box, the price box still the script's £5.50 for 2.
+        $post(['line_1_upp' => '5', 'line_1_packs' => '5', 'line_1_price' => '5.50', 'line_1_price_upp' => '2', 'gi_script' => '1']);
+        self::assertSame(['13.7500', 5], self::saved($id), '£5.50 for 2 is £2.75 an item: £13.75 a pack of 5');
+        $post(['line_1_upp' => '1', 'line_1_packs' => '25', 'line_1_price' => '2.75', 'line_1_price_upp' => '1', 'gi_script' => '1']);
+        self::assertSame(['2.7500', 1], self::saved($id), 'the same pack: as sent');
+        // The box cleared after the script moved the price to £13.75 for 5: the line keeps its stored single items, at £2.75.
+        $post(['line_1_upp' => '', 'line_1_packs' => '25', 'line_1_price' => '13.75', 'line_1_price_upp' => '5', 'gi_script' => '1']);
+        self::assertSame(['2.7500', 1], self::saved($id), '£13.75 for 5 on a line of single items: £2.75, never £13.75 each');
+        // "5.0" pasted after the script had £5.50 for 2: packs of 5, £13.75.
+        $post(['line_1_upp' => '5.0', 'line_1_packs' => '5', 'line_1_price' => '5.50', 'line_1_price_upp' => '2', 'gi_script' => '1']);
+        self::assertSame(['13.7500', 5], self::saved($id), '"5.0" is 5');
+        // A price the person typed for the pack as it is now (the script says so): as sent.
+        $post(['line_1_upp' => '10', 'line_1_packs' => '2', 'line_1_price' => '26.00', 'line_1_price_upp' => '10', 'gi_script' => '1']);
+        self::assertSame(['26.0000', 10], self::saved($id));
+        // Without the script: as before (GIP1): another figure than the line's own is the person's, for the pack as it is now.
+        $post(['line_1_upp' => '1', 'line_1_packs' => '25', 'line_1_price' => '2.75', 'line_1_price_upp' => '1', 'gi_script' => '1']);
+        $post(['line_1_upp' => '5', 'line_1_packs' => '5', 'line_1_price' => '5.50', 'line_1_price_upp' => '2']);
+        self::assertSame(['5.5000', 5], self::saved($id), 'no script: the figure typed is for the pack as it is now');
+        $f = self::onePage($desk->get("/ui/receiving/{$id}"), $id);
+        self::assertSame('', $f['gi_script'] ?? null, 'drawn empty: the script sets it as it wires the page');
+    }
+
+    /** The rule itself with the script's word and its bounds (review #1, #2, #5). */
+    public function testThePriceKeptRuleWithTheScriptsWordAndItsBounds(): void
+    {
+        $k = static fn (?string $sent, string $stored, int $was, int $now, ?string $for, bool $script): ?string
+            => ReceivingController::pricePerPackKept($sent, $stored, $was, $now, $for, $script);
+        self::assertSame('13.7500', $k('5.50', '2.7500', 1, 5, '2', true), 'the script: £5.50 is for 2, moved to 5');
+        self::assertSame('2.7500', $k('13.75', '2.7500', 1, 1, '5', true), 'the script: £13.75 is for 5, moved to the line\'s 1');
+        self::assertSame('2.75', $k('2.75', '2.7500', 1, 5, '5', true), 'the script: for 5, the pack is 5: as sent');
+        self::assertSame('3.3333', $k('10.00', '1.0000', 1, 1, '3', true), 'half-up to 4 decimals');
+        self::assertSame('13.7500', $k('2.75', '2.7500', 1, 5, null, true), 'no pack said: as drawn, the line\'s own figure moved');
+        self::assertSame('12.00', $k('12.00', '2.7500', 1, 5, null, true), 'no pack said: another figure is the person\'s');
+        self::assertSame('5.50', $k('5.50', '2.7500', 1, 5, '2', false), 'no script: another figure is the person\'s (GIP1, as before)');
+        // No arithmetic past the bounds (review #5): the figures as sent, the save refuses them in its words.
+        self::assertSame('5000.00', $k('5000.00', '5000.0000', 1, 501234567890, '1', false), 'a barcode as items a pack');
+        self::assertSame('5000.0000', $k(null, '5000.0000', 1, 501234567890, null, false));
+        self::assertSame('5000.00', $k('5000.00', '5000.0000', 1, 5, '501234567890', true), 'a pack said past the largest');
+        self::assertSame('5000.00', $k('5000.00', '5000.0000', 1, 0, '1', true), 'no items a pack');
+        self::assertSame('9999999999.00', $k('9999999999.00', '2.7500', 1, 5, '1', true), 'a price past the largest');
+        self::assertSame('100.0000', $k(null, '9999999.9999', 100000, 1, null, false), 'the largest price, a pack of 100,000 to singles');
+        self::assertSame('999999999990.0000', $k(null, '9999999.9999', 1, 100000, null, false), '... and singles to 100,000: whole numbers all the way (the save refuses it)');
+    }
+
+    /**
+     * Review #4 (GIP2): the tick is for the items shown. Line 1 (item A) is £0.55 an item against the order's £2.75 and ticked; one Book in
+     * removes line 1 and gives line 2 (item B, its own order line at £2.75 too) the same £0.55: line 2 is line 1 now, with the same two prices
+     * an item, and the tick given for item A does not book it in. Its own tick does.
+     */
+    public function testATickForOneItemNeverBooksAnother(): void
+    {
+        $buyer = $this->uiUser('buyer');
+        $s = $this->supplier($buyer['id'], 'Two Items Ltd');
+        $a = self::makeSku('Two Items coil A');
+        $b = self::makeSku('Two Items coil B');
+        foreach ([$a, $b] as $sku) {
+            (new ItemCards(self::$db))->save(Caller::staff($this->uiUser('stock_controller')['id']), $sku, 0, ['product_type' => 'coil', 'duty_liable' => 'no']);
+        }
+        $pos = new PurchaseOrders(self::$db, new Documents(self::$db, DocumentHandlers::all(self::$db)));
+        $po = $pos->createDraft(Caller::staff($buyer['id']), (int) $s['id'], []);
+        $po = $pos->saveDraft(Caller::staff($buyer['id']), $po->id, $po->version, [], [['sku_id' => $a, 'packs' => 25, 'units_per_pack' => 1, 'pack_price' => '2.75'],
+            ['sku_id' => $b, 'packs' => 25, 'units_per_pack' => 1, 'pack_price' => '2.75']]);
+        $po = $pos->approve(Caller::staff($buyer['id']), $po->id, $po->version);
+        $deskUser = $this->uiUser('purchasing_desk');
+        $c = Caller::staff($deskUser['id']);
+        $svc = $this->receipts();
+        $id = $svc->createDraft($c, (int) $s['id'], ['invoice_number' => 'TWO-' . $a], $po->id, true)->id;
+        $svc->saveDraft($c, $id, self::docVersion($id), [], [['line_no' => 1, 'sku_id' => $a, 'packs' => 25, 'units_per_pack' => 1, 'pack_price' => '0.55', 'po_line_no' => 1],
+            ['line_no' => 2, 'sku_id' => $b, 'packs' => 25, 'units_per_pack' => 1, 'pack_price' => '2.75', 'po_line_no' => 2]]);
+        $codeA = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$a]);
+        $codeB = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$b]);
+        $desk = $this->signIn($deskUser);
+        $page = $this->ready($desk, $id, 2);
+        $said = Words::say('GI', 'price_gap', '0.55', '2.75');
+        self::assertSame(Words::say('GI', 'price_gap_line', 1, $codeA, $said), self::textOf($page, '//section[@id="gi-price-ask"]//ul/li'), 'item A asked');
+        $stamp = (string) (new \DOMXPath($page->dom()))->evaluate('string(//input[@name="prices_ok"]/@value)');
+        self::assertNotSame('', $stamp);
+
+        // One Book in: line 1 removed, line 2 given £0.55, the tick of item A's line sent.
+        $no = $desk->post("/ui/receiving/{$id}/lines", ['action' => 'post', 'prices_ok' => $stamp, 'line_1_packs' => '0', 'line_2_price' => '0.55'] + self::onePage($page, $id));
+        self::assertSame(422, $no->status, $no->describe());
+        self::assertSame('draft', self::$db->value('SELECT status FROM document WHERE id = ?', [$id]));
+        self::assertSame(0, self::confirmed($id));
+        self::assertStringContainsString(Words::say('GI', 'price_gap_line', 1, $codeB, $said), $no->text(), 'asked again, for item B');
+        $gaps = $svc->priceGaps($id);
+        self::assertSame([[1, $codeB, 2, 550000, 2750000]], array_map(static fn (array $g): array => [$g['line_no'], $g['sku_code'], $g['po_line_no'], $g['here_e6'],
+            $g['order_e6']], array_values($gaps)), 'item B is line 1 now (order line 2), at the same two prices an item');
+        self::assertNotSame($stamp, GoodsReceipts::priceGapsStamp($gaps), 'the stamp names the item and its order line');
+
+        // Item B's own tick books it in.
+        $yes = $desk->post("/ui/receiving/{$id}/lines", ['action' => 'post', 'prices_ok' => GoodsReceipts::priceGapsStamp($gaps)] + self::onePage($no, $id));
+        self::assertSame("/ui/receiving/{$id}?notice=posted", $yes->location(), $yes->describe());
+        self::assertSame(1, self::confirmed($id));
+    }
+
+    /**
+     * Review #5: a scanner's 12-digit code in the "Items a pack" box of a £5,000 line, then Save or Add: refused in the save's own words (422),
+     * never a 500 (no arithmetic with an items a pack past 100,000, in the save nor in the page drawn again with it); nothing changed.
+     */
+    public function testAnItemsAPackPastTheLargestIsRefusedInWords(): void
+    {
+        $o = $this->fromTheOrder('Barcode Pack Ltd');
+        $id = $o['grn'];
+        $this->receipts()->saveDraft(Caller::staff($o['desk']['id']), $id, self::docVersion($id), [], [['sku_id' => $o['sku'], 'packs' => 25, 'units_per_pack' => 1,
+            'pack_price' => '5000.00', 'po_line_no' => 1]]);
+        $desk = $this->signIn($o['desk']);
+        $f = self::onePage($desk->get("/ui/receiving/{$id}"), $id);
+        self::assertSame('5000.00', $f['line_1_price']);
+        foreach ([['action' => 'save'], ['action' => 'save', 'gi_script' => '1'], ['action' => 'save', 'gi_script' => '1', 'line_1_price_upp' => '501234567890'],
+            ['action' => 'add', 'q' => $o['code']]] as $how) {
+            $r = $desk->post("/ui/receiving/{$id}/lines", ['line_1_upp' => '501234567890'] + $how + $f);
+            self::assertSame(422, $r->status, json_encode($how) . ' ' . $r->describe());
+            self::assertStringContainsString('units per pack: a whole number from 1 to 100,000', $r->text(), json_encode($how));
+            self::assertSame('', self::textOf($r, '//tr[@data-gi-price="1"]//*[@data-gi-each]'), 'no "each" worked out from it');
+            self::assertSame(['5000.0000', 1], self::saved($id), 'nothing changed');
+            $f = self::onePage($r, $id);
+        }
+    }
+
+    /**
+     * Review #6 (GIP1): a refused save keeps the rounding base. £1.00 a pack of 3 moved by the script to singles (£0.3333 for 1), the save
+     * refused (the packs not a number): drawn again with the typed figures, the price box's base is still the STORED £1.00 for 3, so the
+     * script going back to 3 gives £1.00, not £0.9999. A price the person typed (not the stored one moved) is its own base, as before.
+     */
+    public function testARefusedSaveKeepsTheRoundingBase(): void
+    {
+        $o = $this->fromTheOrder('Rounding Base Ltd', '1.00', 3);
+        $id = $o['grn'];
+        $desk = $this->signIn($o['desk']);
+        $f = self::onePage($desk->get("/ui/receiving/{$id}"), $id);
+        self::assertSame(['3', '1.00', '3'], [$f['line_1_upp'], $f['line_1_price'], $f['line_1_price_upp']]);
+        $drawn = static function (UiResponse $r): array {
+            $x = new \DOMXPath($r->dom());
+            return [(string) $x->evaluate('string(//input[@name="line_1_price"]/@value)'), (string) $x->evaluate('string(//input[@name="line_1_price_upp"]/@value)'),
+                (string) $x->evaluate('string(//input[@name="line_1_price"]/@data-gi-base)'), (string) $x->evaluate('string(//input[@name="line_1_price"]/@data-gi-base-upp)')];
+        };
+        $r = $desk->post("/ui/receiving/{$id}/lines", ['line_1_upp' => '1', 'line_1_packs' => 'seventy-five', 'line_1_price' => '0.3333', 'line_1_price_upp' => '1',
+            'gi_script' => '1', 'action' => 'save'] + $f);
+        self::assertSame(422, $r->status, $r->describe());
+        self::assertSame(['0.3333', '1', '1.00', '3'], $drawn($r), 'the typed figures shown, the stored £1.00 for 3 their base');
+        self::assertSame(['1.0000', 3], self::saved($id));
+        // Typed by the person: its own base.
+        $r = $desk->post("/ui/receiving/{$id}/lines", ['line_1_upp' => '1', 'line_1_packs' => 'seventy-five', 'line_1_price' => '0.40', 'line_1_price_upp' => '1',
+            'gi_script' => '1', 'action' => 'save'] + self::onePage($r, $id));
+        self::assertSame(422, $r->status, $r->describe());
+        self::assertSame(['0.40', '1', '0.40', '1'], $drawn($r));
+        // Back to 3 from the stored base, as the script sends it: £1.00 for 3, exactly.
+        $r = $desk->post("/ui/receiving/{$id}/lines", ['line_1_upp' => '3', 'line_1_packs' => '25', 'line_1_price' => '1.00', 'line_1_price_upp' => '3', 'gi_script' => '1',
+            'action' => 'save'] + self::onePage($r, $id));
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame(['1.0000', 3], self::saved($id));
+    }
+
+    /**
+     * Review #10 (GIP2): the gap is compared exactly (the pack prices and items a pack cross-multiplied, no rounded price an item): £1.10
+     * against £1.00, both a pack of 3, is exactly 10% (not more); a hair over is; a positive price under £0.000001 an item against an order
+     * line at £0 is a gap (its prices an item still kept for the words and the audit).
+     */
+    public function testThePriceGapIsComparedExactly(): void
+    {
+        $o = $this->fromTheOrder('Exact Gap Ltd', '1.00', 3);
+        $id = $o['grn'];
+        $svc = $this->receipts();
+        $c = Caller::staff($o['desk']['id']);
+        $at = function (string $price, int $upp, int $packs) use ($svc, $c, $id, $o): array {
+            $svc->saveDraft($c, $id, self::docVersion($id), [], [['sku_id' => $o['sku'], 'packs' => $packs, 'units_per_pack' => $upp, 'pack_price' => $price, 'po_line_no' => 1]]);
+            return array_keys($svc->priceGaps($id, 10));
+        };
+        self::assertSame([], $at('1.10', 3, 25), '£1.10 against £1.00, both per 3: exactly 10%');
+        self::assertSame([1], $at('1.1001', 3, 25), 'a hair over 10%');
+        self::assertSame([], $at('0.90', 3, 25), 'exactly 10% under');
+        self::assertSame([1], $at('0.8999', 3, 25), 'a hair under 10% under');
+        self::assertSame([], $at('0.3666', 1, 75), '£0.3666 each against £1.00 for 3: 9.98%');
+        self::assertSame([1], $at('0.3667', 1, 75), '£0.3667 each: 10.01%');
+
+        $o2 = $this->fromTheOrder('Free Order Ltd', '0.00', 1000);
+        $id2 = $o2['grn'];
+        $svc->saveDraft($c, $id2, self::docVersion($id2), [], [['sku_id' => $o2['sku'], 'packs' => 25, 'units_per_pack' => 1000, 'pack_price' => '0.0001', 'po_line_no' => 1]]);
+        $gaps = $svc->priceGaps($id2, 10);
+        self::assertSame([1], array_keys($gaps), '£0.0001 for 1,000 items against an order line at £0: a gap');
+        self::assertSame([0, 0, 1, 1000, 0, 1000], [$gaps[1]['here_e6'], $gaps[1]['order_e6'], $gaps[1]['here_e4'], $gaps[1]['here_upp'], $gaps[1]['order_e4'],
+            $gaps[1]['order_upp']], 'the prices an item kept for the words and the audit');
+        self::assertSame([1], array_keys($svc->priceGaps($id2, 100)), 'even at 100%');
+        $svc->saveDraft($c, $id2, self::docVersion($id2), [], [['sku_id' => $o2['sku'], 'packs' => 25, 'units_per_pack' => 1000, 'pack_price' => '0.00', 'po_line_no' => 1]]);
+        self::assertSame([], $svc->priceGaps($id2, 0), '£0 against £0: none, at 0% too');
+        self::assertLessThan(PHP_INT_MAX, PoMath::MAX_PACK_PRICE_E4 * PoMath::MAX_UNITS_PER_PACK * 100, 'the products at the maxima stay whole numbers');
+        self::assertIsInt(PoMath::MAX_PACK_PRICE_E4 * PoMath::MAX_UNITS_PER_PACK * 100);
+    }
+
+    /**
+     * Review #11 (GIP4): what the setting holds is read within 0 to 100 (the way back's Settings page takes any whole number): a stored 1000 is
+     * 100, below 0 is 0, a figure with decimals its whole part; not a number is the default 10.
+     */
+    public function testTheGapSettingIsReadWithinItsRange(): void
+    {
+        $svc = $this->receipts();
+        $set = static function (string $json): void {
+            self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = ?', [$json, GoodsReceipts::PRICE_GAP_SETTING]);
+        };
+        try {
+            foreach ([['1000', 100], ['100', 100], ['101', 100], ['-5', 0], ['0', 0], ['25', 25], ['7.5', 7], ['"40"', 40], ['"1000"', 100], ['"ten"', 10], ['""', 10],
+                ['null', 10], ['true', 10], ['[5]', 10], ['99999999999999999999999', 100]] as [$json, $want]) {
+                $set($json);
+                self::assertSame($want, $svc->priceGapPct(), $json);
+            }
+        } finally {
+            $set('10');
+        }
+        self::assertSame(10, $svc->priceGapPct());
     }
 }

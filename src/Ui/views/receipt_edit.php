@@ -90,6 +90,7 @@ $buttons[] = ['value' => 'post', 'label' => $book, 'primary' => true];
   <input type="hidden" name="page_count" value="<?= $e(count($rows)) ?>">
   <input type="hidden" name="stamp" value="<?= $e($stamp) ?>">
   <input type="hidden" name="bench_was" value="<?= $e($benchWas) ?>">
+  <input type="hidden" name="gi_script" value="" data-gi-script>
 <?php if ($invWas !== null): ?>
   <input type="hidden" name="inv_was" value="<?= $e($invWas) ?>">
 <?php endif; ?>
@@ -343,7 +344,7 @@ $buttons[] = ['value' => 'post', 'label' => $book, 'primary' => true];
           <tr data-gi-price="<?= $e($no) ?>">
             <td class="c-no" data-label="<?= $word('DOC_GRID', 'no') ?>" data-kg-no><?= $e($no) ?></td>
             <th scope="row" class="c-head c-item"><?= $e($l['sku_name']) ?> <span class="kg-code"><?= $e($l['sku_code']) ?></span></th>
-            <td class="num" data-label="<?= $word('GI', 'col_price') ?>"><?php if ($keyer): ?><input type="text" name="line_<?= $e($no) ?>_price" inputmode="decimal" value="<?= $e($l['price_shown']) ?>" class="short" data-kg-cell="price" data-gi-base="<?= $e($l['price_shown']) ?>" data-gi-base-upp="<?= $e($l['price_for']) ?>" aria-label="<?= $say('GI', 'line_n', $no) ?>: <?= $word('GI', 'col_price') ?>"><?php if ($l['supplier_item_id'] === null): ?><input type="hidden" name="line_<?= $e($no) ?>_price_upp" value="<?= $e($l['price_for']) ?>" data-gi-price-upp><?php endif; ?><?php else: ?>£<?= $e($l['price']) ?><?php endif; ?><span class="o-sub gi-each" data-gi-each data-words="<?= $word('GI', 'each') ?>"><?= $e($l['each']) ?></span></td>
+            <td class="num" data-label="<?= $word('GI', 'col_price') ?>"><?php if ($keyer): ?><input type="text" name="line_<?= $e($no) ?>_price" inputmode="decimal" value="<?= $e($l['price_shown']) ?>" class="short" data-kg-cell="price" data-gi-base="<?= $e($l['price_base']) ?>" data-gi-base-upp="<?= $e($l['price_base_for']) ?>" aria-label="<?= $say('GI', 'line_n', $no) ?>: <?= $word('GI', 'col_price') ?>"><?php if ($l['supplier_item_id'] === null): ?><input type="hidden" name="line_<?= $e($no) ?>_price_upp" value="<?= $e($l['price_for']) ?>" data-gi-price-upp><?php endif; ?><?php else: ?>£<?= $e($l['price']) ?><?php endif; ?><span class="o-sub gi-each" data-gi-each data-words="<?= $word('GI', 'each') ?>"><?= $e($l['each']) ?></span></td>
             <td class="num" data-label="<?= $word('GI', 'col_value') ?>"><?= $e($l['net']) ?></td>
             <td data-label="<?= $word('GI', 'col_order_line') ?>"><?php if ($keyer && $poLines !== []): ?><select name="line_<?= $e($no) ?>_po" data-kg-cell="po" aria-label="<?= $say('GI', 'line_n', $no) ?>: <?= $word('GI', 'col_order_line') ?>">
                 <option value="0"><?= $word('RECEIPT', 'not_against') ?></option>

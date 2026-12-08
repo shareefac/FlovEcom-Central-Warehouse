@@ -774,16 +774,22 @@ final class GoodsReceipts
     /**
      * CW-1237 (docs/decisions.md GIP2): the lines of a receipt received against an order line of the same item whose price an item (pack price /
      * units per pack, PoMath::unitCostE6) is more than $pct % (null: the setting, priceGapPct()) away from that order line's, either way (an order
-     * line at £0: any price above it). Read only; line_no => the line, its CW code, both prices an item (e6) and the pack prices (e4) with their
-     * units per pack.
+     * line at £0: any price above it). Read only; line_no => the line, its CW code, its order line, both prices an item (e6: the words and the
+     * audit) and the pack prices (e4) with their units per pack.
      *
-     * @return array<int, array{line_no: int, sku_code: string, here_e6: int, order_e6: int, here_e4: int, here_upp: int, order_e4: int, order_upp: int}>
+     * Compared exactly (the final review of 4cc9ae48, #10): the pack prices (e4) and items a pack cross-multiplied in whole numbers, never two
+     * rounded prices an item: a gap when |here_e4 x order_upp - order_e4 x here_upp| x 100 > pct x order_e4 x here_upp (£1.10 against £1.00, both
+     * per 3, is exactly 10%: not more; a positive price under £0.000001 an item against an order line at £0: a gap). unitCostE6 bounds both
+     * first (a pack price 0 to MAX_PACK_PRICE_E4, 1 to MAX_UNITS_PER_PACK items a pack; the pct 0 to 100), so at the maxima each product is at
+     * most 99,999,999,999 x 100,000 x 100 < PHP_INT_MAX.
+     *
+     * @return array<int, array{line_no: int, sku_code: string, po_line_no: int, here_e6: int, order_e6: int, here_e4: int, here_upp: int, order_e4: int, order_upp: int}>
      */
     public function priceGaps(int $id, ?int $pct = null): array
     {
-        $pct ??= $this->priceGapPct();
+        $pct = max(0, min(100, $pct ?? $this->priceGapPct()));
         $out = [];
-        foreach ($this->db->all("SELECT g.line_no, g.pack_price, g.units_per_pack, s.code AS sku_code, pl.pack_price AS order_price, pl.units_per_pack AS order_upp "
+        foreach ($this->db->all("SELECT g.line_no, g.po_line_no, g.pack_price, g.units_per_pack, s.code AS sku_code, pl.pack_price AS order_price, pl.units_per_pack AS order_upp "
             . 'FROM grn_line g JOIN document_line dl ON dl.document_id = g.document_id AND dl.line_no = g.line_no '
             . 'JOIN goods_receipt gr ON gr.document_id = g.document_id '
             . "JOIN po_line pl ON pl.document_id = gr.po_document_id AND pl.line_no = g.po_line_no AND pl.kind = 'item' "
@@ -791,11 +797,13 @@ final class GoodsReceipts
             . 'LEFT JOIN sku s ON s.id = dl.sku_id WHERE g.document_id = ? ORDER BY g.line_no', [$id]) as $r) {
             $hereE4 = PoMath::e4((string) $r['pack_price']);
             $orderE4 = PoMath::e4((string) $r['order_price']);
-            $here = PoMath::unitCostE6($hereE4, max(1, (int) $r['units_per_pack']));
-            $order = PoMath::unitCostE6($orderE4, max(1, (int) $r['order_upp']));
-            if (abs($here - $order) * 100 > $pct * $order) {
-                $out[(int) $r['line_no']] = ['line_no' => (int) $r['line_no'], 'sku_code' => (string) ($r['sku_code'] ?? ''), 'here_e6' => $here, 'order_e6' => $order,
-                    'here_e4' => $hereE4, 'here_upp' => max(1, (int) $r['units_per_pack']), 'order_e4' => $orderE4, 'order_upp' => max(1, (int) $r['order_upp'])];
+            $hereUpp = max(1, (int) $r['units_per_pack']);
+            $orderUpp = max(1, (int) $r['order_upp']);
+            $here = PoMath::unitCostE6($hereE4, $hereUpp);
+            $order = PoMath::unitCostE6($orderE4, $orderUpp);
+            if (abs($hereE4 * $orderUpp - $orderE4 * $hereUpp) * 100 > $pct * $orderE4 * $hereUpp) {
+                $out[(int) $r['line_no']] = ['line_no' => (int) $r['line_no'], 'sku_code' => (string) ($r['sku_code'] ?? ''), 'po_line_no' => (int) $r['po_line_no'],
+                    'here_e6' => $here, 'order_e6' => $order, 'here_e4' => $hereE4, 'here_upp' => $hereUpp, 'order_e4' => $orderE4, 'order_upp' => $orderUpp];
             }
         }
         return $out;
@@ -803,24 +811,45 @@ final class GoodsReceipts
 
     /**
      * The setting receiving.price_gap_pct (0099, GIP4: a whole number 0-100, set on the Settings page with its history), read now (not a copy kept
-     * since this object was made: the posting reads it under its lock); PRICE_GAP_DEFAULT_PCT while its row is not there.
+     * since this object was made: the posting reads it under its lock); PRICE_GAP_DEFAULT_PCT while its row is not there. What it reads is held to
+     * 0-100 (the final review of 4cc9ae48, #11: the way back's Settings page takes any whole number, so a stored 1000 is read as 100, below 0 as 0);
+     * a value that is not a number (empty, a word, true) is the default.
      */
     public function priceGapPct(): int
     {
-        $s = new Settings($this->db);
-        return $s->has(self::PRICE_GAP_SETTING) ? max(0, (int) ($s->get(self::PRICE_GAP_SETTING) ?? self::PRICE_GAP_DEFAULT_PCT)) : self::PRICE_GAP_DEFAULT_PCT;
+        $raw = (new Settings($this->db))->raw(self::PRICE_GAP_SETTING);
+        if ($raw === null) {
+            return self::PRICE_GAP_DEFAULT_PCT;
+        }
+        try {
+            $v = json_decode($raw, false, 4, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+        } catch (\JsonException) {
+            return self::PRICE_GAP_DEFAULT_PCT;
+        }
+        if (is_string($v) && preg_match('/^(-?)0*(\d{1,40})$/D', trim($v), $m) === 1) {
+            return $m[1] === '-' ? 0 : (strlen($m[2]) > 3 ? 100 : min(100, (int) $m[2])); // a whole number written as text (a big one too)
+        }
+        if (is_int($v)) {
+            return max(0, min(100, $v));
+        }
+        if (is_float($v) && is_finite($v)) {
+            return (int) max(0.0, min(100.0, $v));
+        }
+        return self::PRICE_GAP_DEFAULT_PCT;
     }
 
     /**
-     * The stamp of a receipt's price gaps as a screen shows them (each line, its price an item and the order's): the Goods in page's "the prices
-     * are right" sends it, and post() books in only while the gaps are still exactly these (another price changed meanwhile: asked again).
+     * The stamp of a receipt's price gaps as a screen shows them (each line, its CW code and its order line, its price an item and the order's):
+     * the Goods in page's "the prices are right" sends it, and post() books in only while the gaps are still exactly these (another price changed
+     * meanwhile: asked again). The CW code and the order line are in it (the final review of 4cc9ae48, #4): a tick given for one item never books
+     * another that took its line number in the same save (line 1 removed, line 2 given the same two prices).
      *
-     * @param array<int, array{line_no: int, here_e6: int, order_e6: int}> $gaps priceGaps()
+     * @param array<int, array{line_no: int, sku_code: string, po_line_no: int, here_e6: int, order_e6: int}> $gaps priceGaps()
      */
     public static function priceGapsStamp(array $gaps): string
     {
-        return $gaps === [] ? '' : substr(sha1(json_encode(array_map(static fn (array $g): array => [$g['line_no'], $g['here_e6'], $g['order_e6']], array_values($gaps)),
-            JSON_THROW_ON_ERROR)), 0, 20);
+        return $gaps === [] ? '' : substr(sha1(json_encode(array_map(static fn (array $g): array => [$g['line_no'], (string) $g['sku_code'], (int) $g['po_line_no'],
+            $g['here_e6'], $g['order_e6']], array_values($gaps)), JSON_THROW_ON_ERROR)), 0, 20);
     }
 
     /**

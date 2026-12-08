@@ -65,7 +65,8 @@ final class ReceivingController
     /**
      * The one page's fields outside its line rows (docs/decisions.md GV7): csrf, version, page, line_count, lines_editable, from, page_count,
      * stamp, bench_was, inv_was, header_present, the 9 header fields, paperwork_ok, bench_note, arrived_now, q, packs, price, action, fine, next,
-     * add_si / add_sku, file_role, form_key, new_lines, prices_ok (CW-1237), with room to spare (a file field, the papers' or a line's photo, is not one of max_input_vars).
+     * add_si / add_sku, file_role, form_key, new_lines, prices_ok and gi_script (CW-1237): 36, with room to spare (a file field, the papers' or a
+     * line's photo, is not one of max_input_vars).
      */
     public const ONE_FIXED_FIELDS = 40;
     /**
@@ -2292,6 +2293,9 @@ final class ReceivingController
             throw new CwException('version_conflict', 'the lines changed since this page was drawn', 409);
         }
         $to ??= $count;
+        // CW-1237 (GIP1; the final review of 4cc9ae48, #1 and #2): the page's script says it drew the page (`gi_script` 1, set as it wires it):
+        // then a line's `line_N_price_upp` is the pack the price sent is for, and that price is moved to the line's final items a pack.
+        $script = $req->field('gi_script') === '1';
         $out = [];
         foreach ($current as $i => $l) {
             $n = $i + 1;
@@ -2315,14 +2319,15 @@ final class ReceivingController
             }
             if ($l['supplier_item_id'] === null) {
                 $upp = $req->field("line_{$n}_upp");
+                $u = null; // the "Items a pack" box empty (or not drawn): the line keeps its stored items a pack
                 if ($upp !== null && trim($upp) !== '') {
                     $u = PoLinesFile::wholeNumber($upp);
                     if ($u === null || $u < 1) {
                         throw new CwException('bad_line', "line {$n}, units per pack: a whole number of at least 1", 422, ['line' => $n]);
                     }
                     $l['units_per_pack'] = $u;
-                    $l['pack_price'] = self::pricePerPackKept($price, $stored, $storedUpp, $u, $prices ? $req->field("line_{$n}_price_upp") : null);
                 }
+                $l['pack_price'] = self::priceSaved($price, $stored, $storedUpp, $u, $prices ? $req->field("line_{$n}_price_upp") : null, $script);
             }
             $po = $req->field("line_{$n}_po");
             if ($po !== null) {
@@ -2344,42 +2349,88 @@ final class ReceivingController
     /**
      * CW-1237 (docs/decisions.md GIP1): a line's price box in the prices fold as drawn: the price shown (typed, else the line's), the items a pack
      * it is for (`line_N_price_upp`, typed, else the line's: the script moves both as the items a pack change, and the person's own price
-     * sets it) and "= £2.75 each" beside it (only for packs of more than one item; '' when the figures are not figures).
+     * sets it), the price the script moves from (`data-gi-base`, for `data-gi-base-upp` items) and "= £2.75 each" beside it (only for packs of
+     * more than one item, the price as the save will take it: priceSaved; '' when the figures are not figures, or are past the largest an items
+     * a pack or a price can be: no arithmetic with them, the final review of 4cc9ae48, #5).
+     * The rounding base kept across a refused save (#6): drawn again with the typed figures, a typed price that is just the line's stored price
+     * moved to the typed pack (£1.00 per 3 moved to singles: £0.3333) keeps the STORED price and pack as its base, so going back to the stored
+     * pack gives the stored price exactly (£1.00, never £0.9999).
      *
      * @param array<string, mixed> $l
      * @param array<string, mixed> $typed
-     * @return array{price_shown: string, price_for: string, each: string}
+     * @return array{price_shown: string, price_for: string, price_base: string, price_base_for: string, each: string}
      */
     private static function priceBox(array $l, array $typed, int $no): array
     {
-        $shown = (string) ($typed["line_{$no}_price"] ?? $l['price']);
-        $for = (string) ($typed["line_{$no}_price_upp"] ?? $l['units_per_pack']);
-        $upp = PoLinesFile::wholeNumber((string) ($typed["line_{$no}_upp"] ?? $l['units_per_pack'])) ?? (int) $l['units_per_pack'];
+        $t = static fn (string $k): ?string => is_string($typed[$k] ?? null) ? $typed[$k] : null;
+        $storedUpp = (int) $l['units_per_pack'];
+        $sent = $t("line_{$no}_price");
+        $sentFor = $t("line_{$no}_price_upp");
+        $shown = $sent ?? (string) $l['price'];
+        $for = $sentFor ?? (string) $storedUpp;
+        $box = trim($t("line_{$no}_upp") ?? '');
+        $typedUpp = $l['supplier_item_id'] === null && $box !== '' ? PoLinesFile::wholeNumber($box) : null;
+        $upp = $typedUpp ?? $storedUpp;
+        $base = $shown;
+        $baseFor = $for;
         $each = '';
         try {
             $e4 = PoMath::e4(SupplierItems::packPrice($shown));
-            $forUpp = PoLinesFile::wholeNumber($for) ?? (int) $l['units_per_pack'];
-            if ($forUpp >= 1 && $forUpp <= PoMath::MAX_UNITS_PER_PACK && $upp > 1 && $e4 <= PoMath::MAX_PACK_PRICE_E4) {
-                // The price a pack as the save will take it (pricePerPackKept), over the pack as it is now.
-                $kept = self::pricePerPackKept(array_key_exists("line_{$no}_price", $typed) ? $shown : null, (string) $l['pack_price'], (int) $l['units_per_pack'], $upp,
-                    array_key_exists("line_{$no}_price", $typed) ? $for : null);
-                $each = Words::say('GI', 'each', self::eachPrice(PoMath::e4(SupplierItems::packPrice((string) $kept)), $upp));
+            $forUpp = PoLinesFile::wholeNumber($for) ?? $storedUpp;
+            if ($e4 <= PoMath::MAX_PACK_PRICE_E4 && self::uppInRange($forUpp)) {
+                if ($sent !== null && $sentFor !== null && $forUpp !== $storedUpp
+                    && PoMath::e4(SupplierItems::packPrice((string) self::pricePerPackKept(null, (string) $l['pack_price'], $storedUpp, $forUpp, null))) === $e4) {
+                    $base = (string) $l['price'];
+                    $baseFor = (string) $storedUpp;
+                }
+                if ($upp > 1 && self::uppInRange($upp)) {
+                    $kept = $l['supplier_item_id'] === null
+                        ? self::priceSaved($sent, (string) $l['pack_price'], $storedUpp, $typedUpp, $sent === null ? null : $sentFor, $t('gi_script') === '1')
+                        : ($sent ?? (string) $l['pack_price']);
+                    $each = Words::say('GI', 'each', self::eachPrice(PoMath::e4(SupplierItems::packPrice((string) $kept)), $upp));
+                }
             }
         } catch (CwException | \InvalidArgumentException | \RangeException) {
             $each = '';
         }
-        return ['price_shown' => $shown, 'price_for' => $for, 'each' => $each];
+        return ['price_shown' => $shown, 'price_for' => $for, 'price_base' => $base, 'price_base_for' => $baseFor, 'each' => $each];
     }
 
     /**
-     * CW-1237 (docs/decisions.md GIP1): a line's price a pack when its items a pack changed from $storedUpp to $upp, so that its price an item
-     * stays what it was (£2.75 each, now packs of 5: £13.75 a pack). $sent: the price the form sent (null: the price box was not drawn, so the
-     * line's own $stored price is the one to keep); $sentFor: the items a pack the sent price is for (`line_N_price_upp`: the script keeps it as
-     * it moves the price or the person types one; none: the line's $storedUpp, as drawn). A price typed by the person (not the stored one) is
-     * theirs, for the pack as it is now; a price for another pack (the stored one, unmoved) is moved to this pack, half-up to 1/10,000 of a
-     * pound (PoMath's 4 decimals). Anything that is not a price is left as sent (the save refuses it in its words).
+     * CW-1237 (docs/decisions.md GIP1): the price a pack a save takes for a line without a supplier item (editedLines; priceBox says it as
+     * "= £x each"). $sent: the price box as sent (null: not drawn, or not read: GIP5); $typedUpp: the "Items a pack" box's whole number (null:
+     * the box empty, the line keeps its $storedUpp); $sentFor: `line_N_price_upp`; $script: the form says the script drew it (`gi_script` 1).
+     * The items a pack changed, or the script says the price is for another pack than the final one: pricePerPackKept; else the price as sent.
      */
-    public static function pricePerPackKept(?string $sent, string $stored, int $storedUpp, int $upp, ?string $sentFor): ?string
+    private static function priceSaved(?string $sent, string $stored, int $storedUpp, ?int $typedUpp, ?string $sentFor, bool $script): ?string
+    {
+        if ($typedUpp !== null || ($script && $sent !== null && $sentFor !== null)) {
+            return self::pricePerPackKept($sent, $stored, $storedUpp, $typedUpp ?? $storedUpp, $sentFor, $script);
+        }
+        return $sent === null ? $stored : (trim($sent) === '' ? null : $sent);
+    }
+
+    /** An items a pack the arithmetic takes: 1 to PoMath::MAX_UNITS_PER_PACK (100,000), as the save does. */
+    private static function uppInRange(int $u): bool
+    {
+        return $u >= 1 && $u <= PoMath::MAX_UNITS_PER_PACK;
+    }
+
+    /**
+     * CW-1237 (docs/decisions.md GIP1): a line's price a pack when its items a pack is $upp (it was $storedUpp), so that its price an item stays
+     * what it was (£2.75 each, now packs of 5: £13.75 a pack). $sent: the price the form sent (null: the price box was not drawn, so the line's
+     * own $stored price is the one to keep); $sentFor: the items a pack the sent price is for (`line_N_price_upp`).
+     * - With the script ($script: `gi_script` 1, the final review of 4cc9ae48, #1 and #2) and a whole number in $sentFor: the script's word is the
+     *   truth: the price sent is for $sentFor items, moved to $upp (the line's final items a pack: the box's, or the stored one when the box is
+     *   empty); for the same pack, as sent.
+     * - Without it (no script, or no $sentFor): the price as drawn is for the pack it was drawn with ($sentFor, else $storedUpp): a price equal to
+     *   the line's own is moved; another figure is the person's, for the pack as it is now (a known limit, GIP1: retyping the line's own figure as
+     *   the new pack's price reads as the old pack's).
+     * Moved half-up to 1/10,000 of a pound (PoMath's 4 decimals). Anything that is not a price, an items a pack outside 1 to
+     * PoMath::MAX_UNITS_PER_PACK or a price above PoMath::MAX_PACK_PRICE_E4 is left as sent, with no arithmetic (#5: the save refuses it in its
+     * words, never a 500).
+     */
+    public static function pricePerPackKept(?string $sent, string $stored, int $storedUpp, int $upp, ?string $sentFor, bool $script = false): ?string
     {
         if ($sent !== null && trim($sent) === '') {
             return null; // an empty box: the save's own price, as before
@@ -2389,12 +2440,13 @@ final class ReceivingController
         } catch (CwException) {
             return $sent ?? $stored; // not a price: the save refuses it in its words
         }
-        $for = $sent === null || $sentFor === null ? $storedUpp : (PoLinesFile::wholeNumber($sentFor) ?? $storedUpp);
-        if ($for < 1 || $for > PoMath::MAX_UNITS_PER_PACK || $for === $upp || PoMath::e4($base) > PoMath::MAX_PACK_PRICE_E4) {
+        $said = $sent === null || $sentFor === null ? null : PoLinesFile::wholeNumber($sentFor);
+        $for = $said ?? $storedUpp;
+        if (!self::uppInRange($for) || !self::uppInRange($upp) || $for === $upp || PoMath::e4($base) > PoMath::MAX_PACK_PRICE_E4) {
             return $sent ?? $stored;
         }
-        if ($sent !== null && PoMath::e4($base) !== PoMath::e4($stored)) {
-            return $sent; // typed by the person: theirs, for the pack as it is now
+        if ($sent !== null && !($script && $said !== null) && PoMath::e4($base) !== PoMath::e4($stored)) {
+            return $sent; // no script: typed by the person, theirs, for the pack as it is now
         }
         return PoMath::fromE4(intdiv(2 * PoMath::e4($base) * $upp + $for, 2 * $for));
     }

@@ -3985,8 +3985,9 @@
     while (f.length < 2) { f += '0'; }
     return Math.floor(e4 / 10000) + '.' + f;
   };
+  // An items a pack as the server reads it (PoLinesFile::wholeNumber: "5", "5.0", "1,000"; the final review of 4cc9ae48, #2), 1 to 100,000.
   var giUpp = function (v) {
-    var m = /^([0-9]{1,6})$/.exec(String(v).trim());
+    var m = /^([0-9]{1,12})(?:\.0+)?$/.exec(String(v).replace(/,/g, '').replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, ''));
     var n = m ? parseInt(m[1], 10) : 0;
     return n >= 1 && n <= 100000 ? n : null;
   };
@@ -4029,6 +4030,9 @@
     showEach();
   };
   var giWire = function (root) {
+    // The form says the script drew it (docs/decisions.md GIP1): the server then takes line_N_price_upp as the pack each price sent is for.
+    var drawn = root.querySelector('input[name="gi_script"]');
+    if (drawn) { drawn.value = '1'; }
     giLeft = document.querySelector('[data-gi-left]');
     giStart = {};
     each(root.querySelectorAll('tr.gi-row[data-gi-line]'), function (row) {
@@ -4546,6 +4550,7 @@
             var pbox = form.querySelector('input[name="line_' + (row.getAttribute('data-kg-line') || '') + '_price"]');
             if (pbox && !pbox.disabled) {
               pbox.value = price; // the saved line's own price box: Save sends it (Add sets the price typed with it)
+              pbox.dispatchEvent(new Event('input', { bubbles: true })); // as typed: the pack it is for and the base follow (GIP1)
             }
           }
         }
@@ -4873,6 +4878,7 @@
         var i = all.indexOf(from);
         if (i > 0) {
           from.value = all[i - 1].value;
+          from.dispatchEvent(new Event('input', { bubbles: true })); // as typed: an items a pack moves its line's price (GIP1)
           dirty();
         }
         return true;

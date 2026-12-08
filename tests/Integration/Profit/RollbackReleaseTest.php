@@ -32,8 +32,10 @@ final class RollbackReleaseTest extends IntegrationTestCase
      */
     // CW-1230 (docs/decisions.md MC19): the release before was the swap release, live as 059e5310, its files up to 0093
     // the PayPal choice (CW-1177, docs/decisions.md PPF82): the release before was dce2530e (CW-1230, live 6 Dec 2026), its files up to 0095
-    // "Sent in part" in two columns (docs/decisions.md OV18): the release before is 38a1bdc0 (the PayPal choice + DL92, live), its files up to 0096
-    public const BEFORE_LAST = '0096_paypal_choice.sql';
+    // "Sent in part" in two columns (docs/decisions.md OV18): the release before was 38a1bdc0 (the PayPal choice + DL92, live), its files up to 0096
+    // the Goods in price check (CW-1237, docs/decisions.md GIP1-GIP5): the release before is 8327fd3d (the receipt cost fix, RCF, live 8 Dec 2026
+    // with 0098 on "Sent in part"'s 0097), its files up to 0098
+    public const BEFORE_LAST = '0098_receipt_cost_fix.sql';
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -66,9 +68,11 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * PPF82; the final review's row 4 for the kit) goes live on top of CW-1230's live commit dce2530e, whose migrations stop at 0095; its rollback
      * source is that commit's code with 0096 added, byte for byte (and 0096's grants class: the kit's rollback build). "Sent in part" in two
      * columns (docs/decisions.md OV18) goes live on top of the PayPal choice's live commit 38a1bdc0, whose migrations stop at 0096; its rollback
-     * source (branch cw-partial-split-rollback) is that commit's code with 0097 added, byte for byte (one column: no grant changes). */
-    public const ROLLBACK_FILES = ['0097_part_refunded.sql'];
-    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18. */
+     * source (branch cw-partial-split-rollback) is that commit's code with 0097 added, byte for byte (one column: no grant changes). The Goods in
+     * price check (CW-1237, docs/decisions.md GIP3) goes live on top of the receipt cost fix's live commit 8327fd3d, whose migrations stop at 0098;
+     * its way back (branch cw-grn-pack-price-rollback-8dec) is that commit's code with 0099 added, byte for byte (a setting row: no grant changes). */
+    public const ROLLBACK_FILES = ['0099_receiving_price_gap.sql'];
+    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, none for CW-1237. */
     public const BEFORE_ALSO = [];
 
     private ?string $dir = null;

@@ -24514,14 +24514,42 @@ price a pack changes so that its price an item stays (`ReceivingController::pric
 - the prices fold says "= £2.75 each" under the price box for a pack of more than one item, as typed.
 A line set up with the supplier has no items-a-pack box: unchanged. The order's paper (LP) keeps its own grid: it saves box by box when live
 and its price box is in the same row; not this fix.
+Round 4 (the final review of 4cc9ae48, its #1, #2, #5 and #6):
+- **The script's word is the truth.** The form has one more hidden field, `gi_script` (drawn empty; app.js sets it to 1 as it wires the Goods in
+  page, `giWire`; one of `ONE_FIXED_FIELDS`, 36 named of 40). With it, `line_N_price_upp` says which pack the price sent is for, and the server
+  moves that price to the line's FINAL items a pack: the "Items a pack" box's whole number, or the line's stored items a pack when the box is
+  empty (`priceSaved`, `pricePerPackKept`; half-up to 4 decimals; the same pack: as sent). So a price the script did not move (Ctrl+D filled 5
+  into a line at £5.50 for 2: £13.75 saved, not £5.50 for 5) and a box cleared after the script moved £2.75 to £13.75 for 5 (the line keeps
+  its single items at £2.75, never £13.75 each) are right. Without `gi_script` (no script) the rule above stays.
+- **Code sets a box as typing does.** The scan's price put in a saved line's price box (Add's price, GW13) and Ctrl+D in an items-a-pack box
+  (fillDown) fire the same `input` event as typing, so `data-gi-base` / `data-gi-base-upp` / `line_N_price_upp` follow (a scan of £3.00 over a
+  £2.75 single, then packs of 5: £15.00, not £13.75). `giUpp` takes what the server's `PoLinesFile::wholeNumber` takes ("5", "5.0", "1,000",
+  spaces around), 1 to 100,000.
+- **No arithmetic past the bounds.** An items a pack outside 1 to 100,000 (a scanner's 12-digit code in the box) or a price above the largest
+  a pack (`PoMath::MAX_PACK_PRICE_E4`) is left as sent, in the save (`pricePerPackKept`) and in the page drawn again with it (`priceBox`): the
+  save refuses it in its own words (422 "units per pack: a whole number from 1 to 100,000"), never a 500.
+- **A refused save keeps the rounding base.** Drawn again with the typed figures, a typed price that is just the line's stored price moved to
+  the typed pack (`pricePerPackKept(null, stored, storedUpp, typedFor)`: £1.00 per 3 moved to singles, £0.3333) is drawn with the STORED price
+  and pack as its base (`data-gi-base` £1.00, `data-gi-base-upp` 3), so going back to 3 gives £1.00, not £0.9999. A price the person typed is
+  its own base, as before.
+- **A known limit of the no-script form** (review #3, the lead's decision: not fixed): without the script, a person who changes a line to packs
+  of 5 and retypes the line's own figure (£2.75) as the price of the NEW pack gets £13.75, because a figure equal to the line's own is read as
+  the old pack's price (the form cannot tell the two apart); and as £13.75 is the order's price an item again, no warning shows. The script path
+  is exact (its `line_N_price_upp` says the pack), and the warning still compares every line with its order (GIP2).
 
 **GIP2. A price far from the order is said, and asked once before booking in.** `GoodsReceipts::priceGaps`: the lines received against an order
 line of the same item whose price an item (`PoMath::unitCostE6`) is more than the setting `receiving.price_gap_pct` (10, GIP4) % away from that order line's,
-either way (exactly 10% is not more; an order line at £0: any price above it). The one page says it on the line (`[data-gi-price-gap]`): to
+either way (exactly 10% is not more; an order line at £0: any price above it). Compared exactly (round 4, the final review's #10): the pack
+prices (e4) and items a pack cross-multiplied in whole numbers, never two rounded prices an item: a gap when |here_e4 x order_upp - order_e4 x
+here_upp| x 100 > pct x order_e4 x here_upp (£1.10 against £1.00, both per 3: exactly 10%, no gap; a positive price under £0.000001 an item
+against an order line at £0: a gap); at the maxima each product is at most 99,999,999,999 x 100,000 x 100, inside PHP's int; the prices an item
+(e6) are kept in the result for the words and the audit. The one page says it on the line (`[data-gi-price-gap]`): to
 someone who reads money "£0.55 each here, the order says £2.75 each."; to goods in, who never sees a price (GV6), "Its price is more than 10%
 away from the order's price: ask the buying desk." And over the bar a card "Prices that differ from the order" lists them (each a link to its
 line, another page's too) with ONE tick, "The prices are right: book it in with them" (`prices_ok`, its value the stamp of the gaps shown:
-`GoodsReceipts::priceGapsStamp`, the lines and both prices an item). Never a hard block (the owner: the paper can differ).
+`GoodsReceipts::priceGapsStamp`, the lines and both prices an item; since round 4, the final review's #4, also each line's CW code and its order
+line, so a tick given for one item never books another that took its line number in the same save: line 1 removed and line 2 given the same
+two prices is asked again). Never a hard block (the owner: the paper can differ).
 The server enforces it: `GoodsReceipts::post($caller, $id, $version, $pricesSeen)` with a string (both screen routes: the one page's Book in,
 `bookIn`, and `POST /ui/receiving/{id}/post`) reads the gaps under the receipt's lock and books in only when the stamp sent is the stamp of the
 gaps NOW (not ticked, or another price since: 422 `prices_unconfirmed`, nothing booked, the page says the lines in its reader's words and what
@@ -24531,7 +24559,9 @@ transaction. Every other caller (an invoice's "book as received", Arrivals; the 
 **GIP4. The 10% is a CW setting** (the lead, 8 Dec 2026: every number the owner named is settable in CW, with its history). 0099 adds
 `receiving.price_gap_pct` (int 10, provisional, decision GIP2) with its baseline in config_change; its rule a whole percent 0-100, always set
 (`Settings::RULES`); its words under Deliveries ("Price far from the order (%)"). `GoodsReceipts::priceGapPct()` reads it fresh each time (the
-posting under its lock too), 10 (`PRICE_GAP_DEFAULT_PCT`) while the row is not there; the page's words and the question say its figure, the
+posting under its lock too), 10 (`PRICE_GAP_DEFAULT_PCT`) while the row is not there; what it reads is held to 0-100 (round 4, the final
+review's #11: the way back's Settings page takes any whole number, so a stored 1000 is read as 100, below 0 as 0; a value that is not a number
+is 10); the page's words and the question say its figure, the
 refusal and the audit row (pct) the figure the posting used. 0099 comes after builder G1's 0098 (RCF) on the 8 Dec release r4's 0097
 (Migration0098Test: followed by 0099; Migration0099Test: the newest); Migration0017Test lists it with the other `receiving.*` settings.
 
@@ -24545,3 +24575,9 @@ without the script's field, typed prices stand, goods in's change keeps the pric
 readers' words, the question, both routes refused without the tick or with another stamp, booked with it, the audit; within 10% / exactly 10%
 / not against the order / no order: nothing asked; the stamp checked under the lock; other callers unchanged). The script: a node harness
 outside the repo (`cw_work/grn_price_fix_8dec/runs/js/run_gp.js`, run_gw.js's page with the new fold), red on 38a1bdc, green on the tip.
+Round 4 (the final review of 4cc9ae48; red on 4cc9ae48, green on the r4 branch `cw-grn-pack-price-8dec-r4`): `testTheScriptsWordIsThePackItsPriceIsFor`
+(Ctrl+D's £5.50 for 2 into packs of 5: £13.75; the box cleared after 5: £2.75 for 1; "5.0" is 5; no script: as before),
+`testThePriceKeptRuleWithTheScriptsWordAndItsBounds`, `testATickForOneItemNeverBooksAnother`, `testAnItemsAPackPastTheLargestIsRefusedInWords`
+(Save and Add, 422 in words), `testARefusedSaveKeepsTheRoundingBase` (the drawn base), `testThePriceGapIsComparedExactly`,
+`testTheGapSettingIsReadWithinItsRange`; `Profit/RollbackReleaseTest` moved on to this release (BEFORE_LAST 0098, ROLLBACK_FILES [0099]). The
+script: the r4 copy of the harness (`runs/js_r4/run_gp.js`: gi_script set, the server's spellings, Ctrl+D and the scan through the handlers).
