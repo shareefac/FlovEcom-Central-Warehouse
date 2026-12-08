@@ -24532,6 +24532,14 @@ Round 4 (the final review of 4cc9ae48, its #1, #2, #5 and #6):
   the typed pack (`pricePerPackKept(null, stored, storedUpp, typedFor)`: £1.00 per 3 moved to singles, £0.3333) is drawn with the STORED price
   and pack as its base (`data-gi-base` £1.00, `data-gi-base-upp` 3), so going back to 3 gives £1.00, not £0.9999. A price the person typed is
   its own base, as before.
+- **Back on the stored pack, no round trip** (round 5, Codex's re-check of 0e88438e): when the line's final items a pack is its stored one and
+  the price sent for `line_N_price_upp` items is exactly the stored price moved to that pack (`pricePerPackKept(null, stored, storedUpp, sentFor)`),
+  the line keeps its STORED price: £1.00 per 3, the box to 1 (£0.3333 for 1), the box cleared and saved: £1.00 per 3, never £0.9999. Another
+  figure (£0.40 typed for 1) is moved as before (£1.20 per 3).
+- **A known limit of a refused save** (Codex's re-check of 0e88438e, the rest of #6; the lead's decision: not fixed): a price the person TYPED
+  over the stored one (£1.00 over £0.90 per 3), moved by the script to another pack (singles, £0.3333), then a save refused elsewhere, then back
+  to 3, can come back £0.0001 off (£0.9999): the page drawn again knows the stored price, not the typed base (carrying that base through a
+  refusal would cost two more fields a line). The person sees the figure in the box before saving.
 - **A known limit of the no-script form** (review #3, the lead's decision: not fixed): without the script, a person who changes a line to packs
   of 5 and retypes the line's own figure (£2.75) as the price of the NEW pack gets £13.75, because a figure equal to the line's own is read as
   the old pack's price (the form cannot tell the two apart); and as £13.75 is the order's price an item again, no warning shows. The script path
@@ -24547,9 +24555,10 @@ against an order line at £0: a gap); at the maxima each product is at most 99,9
 someone who reads money "£0.55 each here, the order says £2.75 each."; to goods in, who never sees a price (GV6), "Its price is more than 10%
 away from the order's price: ask the buying desk." And over the bar a card "Prices that differ from the order" lists them (each a link to its
 line, another page's too) with ONE tick, "The prices are right: book it in with them" (`prices_ok`, its value the stamp of the gaps shown:
-`GoodsReceipts::priceGapsStamp`, the lines and both prices an item; since round 4, the final review's #4, also each line's CW code and its order
-line, so a tick given for one item never books another that took its line number in the same save: line 1 removed and line 2 given the same
-two prices is asked again). Never a hard block (the owner: the paper can differ).
+`GoodsReceipts::priceGapsStamp`: each line, its CW code and its order line (round 4, the final review's #4: a tick given for one item never
+books another that took its line number in the same save; line 1 removed and line 2 given the same two prices is asked again), and the EXACT
+figures, its pack price and items a pack and the order line's (round 5, Codex's re-check of 0e88438e: never the rounded prices an item; against
+an order line at £0, £0.0001 changed to £0.0004 a pack of 1,000, both £0 an item when rounded, is asked again)). Never a hard block (the owner: the paper can differ).
 The server enforces it: `GoodsReceipts::post($caller, $id, $version, $pricesSeen)` with a string (both screen routes: the one page's Book in,
 `bookIn`, and `POST /ui/receiving/{id}/post`) reads the gaps under the receipt's lock and books in only when the stamp sent is the stamp of the
 gaps NOW (not ticked, or another price since: 422 `prices_unconfirmed`, nothing booked, the page says the lines in its reader's words and what
@@ -24581,3 +24590,6 @@ Round 4 (the final review of 4cc9ae48; red on 4cc9ae48, green on the r4 branch `
 (Save and Add, 422 in words), `testARefusedSaveKeepsTheRoundingBase` (the drawn base), `testThePriceGapIsComparedExactly`,
 `testTheGapSettingIsReadWithinItsRange`; `Profit/RollbackReleaseTest` moved on to this release (BEFORE_LAST 0098, ROLLBACK_FILES [0099]). The
 script: the r4 copy of the harness (`runs/js_r4/run_gp.js`: gi_script set, the server's spellings, Ctrl+D and the scan through the handlers).
+Round 5 (Codex's re-check of 0e88438e; red on 0e88438e, green on the r4 branch): `testBackOnItsStoredPackKeepsTheStoredPrice` (£1.00 per 3 -> 1 ->
+the box cleared: £1.00; £0.40 typed for 1: £1.20 per 3), `testTheStampIsOfTheExactFigures` (£0.0001 -> £0.0004 a pack of 1,000 against £0:
+another stamp, the earlier tick refused). app.js unchanged.

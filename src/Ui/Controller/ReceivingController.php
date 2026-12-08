@@ -2429,6 +2429,9 @@ final class ReceivingController
      * Moved half-up to 1/10,000 of a pound (PoMath's 4 decimals). Anything that is not a price, an items a pack outside 1 to
      * PoMath::MAX_UNITS_PER_PACK or a price above PoMath::MAX_PACK_PRICE_E4 is left as sent, with no arithmetic (#5: the save refuses it in its
      * words, never a 500).
+     * Back on its stored pack (round 5, Codex's re-check of 0e88438e: £1.00 per 3, the box to 1 (£0.3333 for 1), the box cleared): when $upp is the
+     * line's stored items a pack and the price sent for $sentFor items is exactly the stored price moved to $sentFor, the line keeps its STORED
+     * price (£1.00 per 3, never £0.9999 by a round trip); another figure is moved as above.
      */
     public static function pricePerPackKept(?string $sent, string $stored, int $storedUpp, int $upp, ?string $sentFor, bool $script = false): ?string
     {
@@ -2444,6 +2447,9 @@ final class ReceivingController
         $for = $said ?? $storedUpp;
         if (!self::uppInRange($for) || !self::uppInRange($upp) || $for === $upp || PoMath::e4($base) > PoMath::MAX_PACK_PRICE_E4) {
             return $sent ?? $stored;
+        }
+        if ($said !== null && $upp === $storedUpp && PoMath::e4($base) === PoMath::e4((string) self::pricePerPackKept(null, $stored, $storedUpp, $for, null))) {
+            return $stored; // the stored price moved to the pack sent, and the line back on its stored pack: the stored price, no round trip
         }
         if ($sent !== null && !($script && $said !== null) && PoMath::e4($base) !== PoMath::e4($stored)) {
             return $sent; // no script: typed by the person, theirs, for the pack as it is now

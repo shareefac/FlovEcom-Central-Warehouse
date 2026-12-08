@@ -703,4 +703,65 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
         }
         self::assertSame(10, $svc->priceGapPct());
     }
+
+    // ------------------------------------------------------------------------------------------
+    // Round 5 (Codex's re-check of 0e88438e): back on the stored pack, no round trip; the stamp of the exact figures
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Round 5, R5-1 (GIP1): £1.00 a pack of 3, the box changed to 1 (the script: £0.3333 for 1), then the box CLEARED and saved: the line is back
+     * on its stored pack of 3 and the price sent is just its stored price moved to 1, so it keeps £1.00 (never £0.9999 by the round trip). A price
+     * the person typed for 1 (£0.40) is still moved to the pack of 3 (£1.20), as before.
+     */
+    public function testBackOnItsStoredPackKeepsTheStoredPrice(): void
+    {
+        $k = static fn (?string $sent, string $stored, int $was, int $now, ?string $for, bool $script): ?string
+            => ReceivingController::pricePerPackKept($sent, $stored, $was, $now, $for, $script);
+        self::assertSame('1.0000', $k('0.3333', '1.0000', 3, 3, '1', true), 'the stored price moved to 1, back on 3: the stored price');
+        self::assertSame('1.0000', $k('0.3333', '1.0000', 3, 3, '1', false), 'without the script too');
+        self::assertSame('1.2000', $k('0.40', '1.0000', 3, 3, '1', true), 'another figure: moved, as before');
+        self::assertSame('0.6666', $k('0.3333', '1.0000', 3, 2, '1', true), 'another pack than the stored one: moved, as before');
+
+        $o = $this->fromTheOrder('Stored Pack Ltd', '1.00', 3);
+        $id = $o['grn'];
+        $desk = $this->signIn($o['desk']);
+        $post = function (array $fields) use ($desk, $id): void {
+            $r = $desk->post("/ui/receiving/{$id}/lines", $fields + ['action' => 'save'] + self::onePage($desk->get("/ui/receiving/{$id}"), $id));
+            self::assertSame(303, $r->status, $r->describe());
+        };
+        $post(['line_1_upp' => '', 'line_1_price' => '0.3333', 'line_1_price_upp' => '1', 'gi_script' => '1']);
+        self::assertSame(['1.0000', 3], self::saved($id), '£1.00 per 3 -> singles -> the box cleared: £1.00 per 3, not £0.9999');
+        $post(['line_1_upp' => '', 'line_1_price' => '0.40', 'line_1_price_upp' => '1', 'gi_script' => '1']);
+        self::assertSame(['1.2000', 3], self::saved($id), '£0.40 typed for 1, the box cleared: £1.20 per 3');
+    }
+
+    /**
+     * Round 5, R5-2 (GIP2): the stamp is of the exact figures (the pack prices and items a pack), never of the rounded prices an item. Against an
+     * order line at £0, £0.0001 a pack of 1,000 changed to £0.0004 (both £0.000000 an item when rounded) is another stamp: the tick given for the
+     * first price does not book the second.
+     */
+    public function testTheStampIsOfTheExactFigures(): void
+    {
+        $o = $this->fromTheOrder('Free Stamp Ltd', '0.00', 1000);
+        $id = $o['grn'];
+        $svc = $this->receipts();
+        $c = Caller::staff($o['desk']['id']);
+        $svc->saveDraft($c, $id, self::docVersion($id), [], [['line_no' => 1, 'sku_id' => $o['sku'], 'packs' => 25, 'units_per_pack' => 1000, 'pack_price' => '0.0001',
+            'po_line_no' => 1]]);
+        $first = $svc->priceGaps($id);
+        $seen = GoodsReceipts::priceGapsStamp($first);
+        $svc->saveDraft($c, $id, self::docVersion($id), [], [['line_no' => 1, 'sku_id' => $o['sku'], 'packs' => 25, 'units_per_pack' => 1000, 'pack_price' => '0.0004',
+            'po_line_no' => 1]]);
+        $now = $svc->priceGaps($id);
+        self::assertSame([[0, 0], [0, 0]], [[$first[1]['here_e6'], $first[1]['order_e6']], [$now[1]['here_e6'], $now[1]['order_e6']]], 'both round to £0 an item');
+        self::assertNotSame($seen, GoodsReceipts::priceGapsStamp($now), 'another pack price: another stamp');
+        try {
+            $svc->post($c, $id, self::docVersion($id), $seen);
+            self::fail('the tick of £0.0001 does not book £0.0004');
+        } catch (CwException $e) {
+            self::assertSame(['prices_unconfirmed', 422], [$e->errorCode, $e->httpStatus]);
+        }
+        self::assertSame('draft', self::$db->value('SELECT status FROM document WHERE id = ?', [$id]));
+        self::assertSame(0, self::confirmed($id));
+    }
 }

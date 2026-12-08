@@ -839,17 +839,19 @@ final class GoodsReceipts
     }
 
     /**
-     * The stamp of a receipt's price gaps as a screen shows them (each line, its CW code and its order line, its price an item and the order's):
-     * the Goods in page's "the prices are right" sends it, and post() books in only while the gaps are still exactly these (another price changed
-     * meanwhile: asked again). The CW code and the order line are in it (the final review of 4cc9ae48, #4): a tick given for one item never books
-     * another that took its line number in the same save (line 1 removed, line 2 given the same two prices).
+     * The stamp of a receipt's price gaps as a screen shows them (each line, its CW code and its order line, its pack price and items a pack and
+     * the order line's): the Goods in page's "the prices are right" sends it, and post() books in only while the gaps are still exactly these
+     * (another price changed meanwhile: asked again). The CW code and the order line are in it (the final review of 4cc9ae48, #4): a tick given for
+     * one item never books another that took its line number in the same save (line 1 removed, line 2 given the same two prices). The EXACT
+     * figures, never the rounded prices an item (round 5, Codex's re-check of 0e88438e): against an order line at £0, £0.0001 changed to £0.0004 a
+     * pack of 1,000 is another stamp (both round to £0.000000 an item).
      *
-     * @param array<int, array{line_no: int, sku_code: string, po_line_no: int, here_e6: int, order_e6: int}> $gaps priceGaps()
+     * @param array<int, array{line_no: int, sku_code: string, po_line_no: int, here_e4: int, here_upp: int, order_e4: int, order_upp: int}> $gaps priceGaps()
      */
     public static function priceGapsStamp(array $gaps): string
     {
         return $gaps === [] ? '' : substr(sha1(json_encode(array_map(static fn (array $g): array => [$g['line_no'], (string) $g['sku_code'], (int) $g['po_line_no'],
-            $g['here_e6'], $g['order_e6']], array_values($gaps)), JSON_THROW_ON_ERROR)), 0, 20);
+            (int) $g['here_e4'], (int) $g['here_upp'], (int) $g['order_e4'], (int) $g['order_upp']], array_values($gaps)), JSON_THROW_ON_ERROR)), 0, 20);
     }
 
     /**
