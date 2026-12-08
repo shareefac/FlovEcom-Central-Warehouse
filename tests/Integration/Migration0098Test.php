@@ -11,7 +11,7 @@ use CW\Tests\Support\MigrationFixture;
 
 /**
  * 0098 (RCF2, builder G1, 8 Dec 2026; tools/grn_price_fix/DESIGN.md): ONE new, empty table, receipt_cost_fix (a posted receipt line's
- * unit price corrected for the buying prices only, and its undo), on top of the live release's 0096; nothing else changes; a second run
+ * unit price corrected for the buying prices only, and its undo), on top of the 8 Dec release r4's 0097; nothing else changes; a second run
  * does nothing; the app login may only add rows to it (append-only); its rules refuse a fix without a price and an undo without its fix.
  */
 final class Migration0098Test extends IntegrationTestCase
@@ -54,7 +54,7 @@ final class Migration0098Test extends IntegrationTestCase
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
         self::assertSame(self::FILE, end($files), 'the newest migration');
-        self::assertSame('0096_paypal_choice.sql', $files[$at - 1], 'on top of the live release\'s 0096 (38a1bdc0)');
+        self::assertSame('0097_part_refunded.sql', $files[$at - 1], 'on top of the 8 Dec release r4\'s 0097 (7a1ce235)');
         self::assertSame(['Select', 'Insert'], Grants::desired('receipt_cost_fix'), 'append-only for the app login');
 
         /** @var Db $db */
