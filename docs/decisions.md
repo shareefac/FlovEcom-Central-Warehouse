@@ -22890,6 +22890,85 @@ refusal is tried again by its next try (24 h), never by updated_at. pdftotext al
 the shop's start is placed again too (its order may be another shop's). The kit takes the window pins from the command line at the switch
 and after (a pins-only change needs no new apply), proves the export is the key's account before the switch, prints the export's service
 and parcels against the invoice in the probe, and lets an upgrade go over quick-stopped accounts with their live bills kept.
+**PGL15. A label's tracking number read from its label** (CW-1234; the owner's "Yes, build it", 8 Dec 2026). Since 27 Nov 2026 Parcel2Go's
+tracking feed (GET /api/tracking, events' ParcelNumber) names no number for most ROYAL MAIL labels (Vape Big: 141 of 189 since then), so their
+money waited on the main shop's "not on an order" (no_tracking); its DPD numbers come as "<14 digits>*<digits>", which CW refused. Parcel2Go's
+documented "Get labels" call gives a line's label PDFs, and the Royal Mail number is printed on them (the lead's read-only probes of 8 Dec: on
+Royal Mail labels the number is a WHOLE token, printed twice, the same; the line's P2G number is not printed, another 9-digit number sometimes
+is; a DPD label through Parcel2Go prints no Royal Mail number and no 14-digit token). So: (a) CW makes one more call, exactly
+GET /api/labels/{P2G number}?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=<the line's Hash, URL-encoded>
+(P2gApi::CALLS; the Hash kept as p2g_line.doc_hash; 404 / 408: not ready yet), read ONLY for the number: the answer's form checked strictly
+(Base64EncodedLabels a list of at most 50 base64 PDFs of at most 2 MB each; null or empty: no label), each PDF's text read by pdftotext as
+for the invoices (PdftotextText: on its standard input, as nobody, nothing written to disk), and each label must print exactly ONE Royal Mail
+number as a whole token (P2gApi::LABEL_RM_TOKEN: two capitals, 9 digits, GB, single spaces or hyphens inside at most, never touching another
+letter or digit; every match the same number), else NOTHING of the line is taken. The PDFs and their text (the customer's name and address)
+are never stored, logged, printed or put in a refusal. (b) In the job's tracking step, a ROYAL MAIL line (courier_slug royal-mail) whose feed
+ANSWERED (also a 404, a refusal or an answer of another form; not Parcel2Go out of reach, not a fault in CW) with NO number at all (a feed
+naming numbers is never second-guessed: the final review), with its Hash, paid at least 30 minutes ago, within the 60 days the step reads:
+its next try is written 6 hours away (LABEL_AGAIN_MIN) BEFORE its label is asked for; the label's numbers are taken only when they are one for
+EACH of the line's parcels and include every number the line already holds, then put by the feed's rule (fillTracking: as many new numbers as
+parcels without one, never over a number; source tracking_api: the export may still correct it on a parcel no order took, F8). At most 20
+label GETs a run, every try counted (a 429 or 5xx tried again too; Parcel2Go::LABELS_PER_RUN), within 60 s of the step's start and never
+later than 150 s before the run's deadline (the invoices and the replan keep their time); no try or wait after that. Each line given numbers
+from its label has an audit row p2g.label_tracking naming the parcels filled and their numbers (no column changes: no migration). (c) Such a
+number goes only on a ROYAL MAIL CW parcel (carrier royal_mail, or made by hand - manual, or none given with the manual flag - with a Royal
+Mail number: Royal Mail's own matcher's rule, LabelDestinations), read from that audit while the number is still the parcel's; on any other
+parcel the money is the main shop's "not on an order" (how other_carrier). The feed's and the export's numbers are placed as before. (d) The
+same run's replan places again every live bill whose money is not all on orders (held, before CW start, the shop's line: PGL4), so a label
+already on "not on an order" moves onto its order in that run; Evri / UPS lines, the invoices, the money rules, the lock and the deadline are
+as they were. (e) P2gApi::trackingNo takes "<14 digits>*<digits>" (that shape only) as its 14 digits for a DPD line's feed only (courier_slug
+dpd); any other line's or the export's such value stays refused. A DPD number still reaches an order only when the shop's own DPD parcel
+carries it (SnapshotBody: a hand-typed DPD number is not kept). (f) The job's line ends "labels: N read, M numbers, U unavailable (404/408),
+F failed" (failed: a refusal, out of reach, a label CW cannot read, the labels' time out mid-read), so a gate tells those from a label with no
+number. The old lines catch up by themselves: at most 20 label GETs a run, one run every 10 minutes.
+
+**PGL16. The label fallback's focused re-check** (CW-1234, 8 Dec 2026; the lead's brief BRIEF_P2_labels.md on the Codex re-check of PGL15).
+(a) A label's number is the ONE distinct Royal Mail number of its text AND printed at least twice in it (P2gApi::LABEL_RM_PRINTED: the lead's
+probe of 7 real labels shows it as a whole token twice, the barcode's caption and the tracking field), whole tokens as PGL15; else that line
+gives no number (read, 0 numbers): with an image-only barcode, another parcel's whole number printed once (a customer's reference) never wins.
+(b) An answer that does not add up gives nothing and is refused (p2g_label_mismatch, counted failed): it says labels failed (FailedLabels
+above 0), its SuccessfulLabels is not the labels it holds, its labels are not one for each of the line's parcels (p2g_parcel rows), two of
+its labels print the same number, or a label names a Parcel2Go line that is not this one ("P2G", a space or hyphen at most, 6 or more digits,
+any case, even inside a longer run: P2gApi::LABEL_P2G_REF; real Royal Mail labels print no P2G number, the probe). The line's own number
+printed is fine. (c) The labels' time (the caller's until and the job's deadline, the sooner) bounds each label GET's HTTP timeout
+(min(TIMEOUT_SEC, the seconds left, rounded up; none left: p2g_label_budget), the token a label GET needs (a first one or a 401's renewal:
+its timeout, its tries and its waits) and each PDF's reading (P2gPdfText::text's $maxSec; PdftotextText never longer than its own 10 s).
+(d) labels_read counts the label PDFs read (their text taken), not answers: an answer with Base64EncodedLabels null or [] (and no failed label
+said) is "empty". The job's line (Parcel2Go::jobLine) is EXACTLY "labels: N read, M numbers, E empty, U unavailable (404/408), F failed": N
+PDFs read, M parcels filled, E answers with no label, U 404 / 408, F a refusal, out of reach, a label CW cannot read, the time out, or an
+answer that does not add up (b). A label read whose text has no usable number stays read with 0 numbers. (e) The way back: `php bin/p2g_pull.php
+--label-undo [--apply] [--account=...]` (Parcel2Go::labelUndo), run with THIS release's code BEFORE a switch to a release without PGL15's
+guard (which would pin an unpinned label number, e.g. a UPS parcel's, at its next replan). Under the Parcel2Go lock (busy: exit 4, nothing
+done), every parcel number a label put (the audit rows p2g.label_tracking: account, line, parcel, number) that is still that number on that
+parcel as the label wrote it (tracking_source tracking_api) and placed nothing on an order through it is cleared (tracking_no and its source
+NULL). "Placed on an order through that number" in CW's tables = the p2g_parcel row is PINNED (cw_parcel_ref set): Parcel2Go money goes on an
+order only through a pinned parcel (destOf gives an unpinned parcel an order only by its number; place() and store() pin it in the same write;
+a pin never moves; the nightly DB16: every live Parcel2Go order allocation is on a parcel pinned to that CW parcel). So the tip's pins stay
+(made only on Royal Mail CW parcels); an unpinned label number holds money only on a shop line, held or before start (it stays there until the
+older release's replan places the bill again: no number, no_tracking). The feed's and the export's numbers are never touched (a parcel an
+earlier run cleared is the label's again only when a later p2g.label_tracking row names it). One transaction, ONE audit row a run
+(p2g.label_undo: lines, numbers, kept, the parcels cleared), the estimate's revision moved on (DE18); a dry run without --apply; a second run
+clears 0. Last line EXACTLY "LABEL UNDO DRY: <n> numbers on <m> lines would be cleared" / "LABEL UNDO DONE: <n> numbers cleared on <m> lines".
+
+**PGL17. The second focused re-check** (CW-1234, 8 Dec 2026; the lead's brief BRIEF_C4_code.md on findings2.md). (a) EVERY label PDF of an
+answer is read and checked (its Parcel2Go references, its number) before the line is classed: a label naming another line, or printing a number
+another label of the line prints, refuses the whole line (p2g_label_mismatch, counted failed) even when an earlier label had no usable number;
+only then does a label without a usable number make the line "read" with 0 numbers (it used to end the read at the first such label, so a
+conflicting later label was never seen). (b) `--label-undo` NAMES every label number it keeps because it is pinned, one line each before the
+"kept: N" line: "kept <account> P2G<line> parcel <n>: <number> pinned to CW <order ref> / <parcel ref> (<shop code>)", and the same in the
+p2g.label_undo audit row (kept_pins: account, line, parcel, number, the shop's id and code, the order and parcel refs), for a person to check
+each pin before pulls come back; what it clears is unchanged. (c) A pull that fails after it started (e.g. a label read failed, then the replan
+threw) prints its job line with result "failed" and its label counts (Parcel2Go::failedRun) BEFORE its error line, so the morning gate sees the
+failure. (d) Under the Parcel2Go lock, before it reads or writes anything, a pull asks whether its own code is still the live release
+(CW\Ops\LiveRelease::gone of its own folder): production's installer builds each release in <P>-releases/<commit> with its REVISION and points
+the live link <P> at the live one (/opt/cw-prod-releases/<commit>, /opt/cw-prod; PHP runs a script with its links resolved, so a pull keeps its
+release folder after a switch); its folder's REVISION not the live link's (or either unreadable): "<account>: not the live release any more:
+nothing done (...)", exit 0, nothing written, no call to Parcel2Go. Code not run from such a folder (a checkout, staging's copy, a test box slot,
+the kit's trial folders /opt/cw-pk/releases/...) has nothing to compare with and runs as before. The key-page paste (P2gKeyDrop, before the
+lock) is not covered: it is the same in either release. (e) ACCEPTED by the lead, not built (findings2 previous #3, High): a label's number is
+its ONE Royal Mail number printed at least twice (PGL16 a); with an image-only barcode a customer reference printing another order's Royal Mail
+number twice could still pass the label rule, but the real labels print their own number twice (the probe), and dest() (a label's number only on
+a Royal Mail CW parcel, the window, one CW parcel) and tracking_twice (another Parcel2Go label with the same number) guard where its money goes.
 
 ## Delivery not billed yet (estimated) (CW-1197, branch `est-delivery`, 30 Nov 2026; DE1-DE12; migration 0087)
 

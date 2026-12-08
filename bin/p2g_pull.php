@@ -17,10 +17,20 @@ declare(strict_types=1);
  *   php bin/p2g_pull.php --account=p2g_vapeandgo --refresh-invoice=<transaction>   a basket's invoice read again (a corrected invoice: the
  *                                                                 bill there stays live until the new one is read and stored)
  *   php bin/p2g_pull.php --account=p2g_vapeandgo --status [--from=YYYY-MM-DD] [--to=YYYY-MM-DD]   read only
+ *   php bin/p2g_pull.php --label-undo [--apply] [--account=...]   the label fallback's way back (PGL16; THIS release's code, before a switch to
+ *                                                                 a release without its label guard): every account (or the one named), a dry
+ *                                                                 run unless --apply; clears each parcel number a label put that placed nothing
+ *                                                                 on an order (unpinned); each pinned one it keeps named: "kept <account>
+ *                                                                 P2G<line> parcel <n>: <number> pinned to CW <order ref> / <parcel ref> (<shop>)"
+ *                                                                 (PGL17); last line EXACTLY "LABEL UNDO DRY: <n> numbers on <m>
+ *                                                                 lines would be cleared" / "LABEL UNDO DONE: <n> numbers cleared on <m> lines"
+ * The 10-minute job (PGL17): run from a release folder that is no longer the live release (a rollback switched /opt/cw-prod meanwhile): "<account>:
+ * not the live release any more: nothing done (...)", exit 0, nothing written; a run that fails after it started prints its job line, "failed", before
+ * its error.
  *
  * Options are read strictly (a misspelt one is a usage error, never the pull). Exit codes: 0 done (also: switched off; the 10-minute job when
  * another run holds the lock) · 1 a problem (Parcel2Go not read, an invoice refused: the run is recorded as failed, what was read stays, its
- * labels due) · 2 usage · 3 cannot run (no key, a refused key, no schema) · 4 busy: a CONTROL mode (import, switch, undo, retry, refresh) found
+ * labels due) · 2 usage · 3 cannot run (no key, a refused key, no schema) · 4 busy: a CONTROL mode (import, switch, undo, label undo, retry, refresh) found
  * another run holding the Parcel2Go lock (the quick stop waits up to 300 s first): NOTHING was done, run it again.
  */
 
@@ -28,6 +38,7 @@ use CW\Caller;
 use CW\Config;
 use CW\CwException;
 use CW\Ops\Cli;
+use CW\Ops\LiveRelease;
 use CW\Profit\CurlP2gHttp;
 use CW\Profit\P2gApi;
 use CW\Profit\P2gKey;
@@ -40,11 +51,40 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 const P2G_DEADLINE_SEC = 240;
 
 $usage = 'usage: php bin/p2g_pull.php --account=<p2g_vapeandgo|p2g_vapebig> [--import=<csv> | --switch-on --from=YYYY-MM-DD | --switch-off | --undo-all '
-    . '| --retry-refused | --refresh-invoice=<transaction> | --status [--from=YYYY-MM-DD] [--to=YYYY-MM-DD]]';
-exit(Cli::main('p2g_pull', ['account:', 'import:', 'switch-on', 'switch-off', 'undo-all', 'retry-refused', 'refresh-invoice:', 'status', 'from:', 'to:'], $usage,
+    . '| --retry-refused | --refresh-invoice=<transaction> | --status [--from=YYYY-MM-DD] [--to=YYYY-MM-DD]] | php bin/p2g_pull.php --label-undo [--apply] '
+    . '[--account=<p2g_vapeandgo|p2g_vapebig>]';
+exit(Cli::main('p2g_pull', ['account:', 'import:', 'switch-on', 'switch-off', 'undo-all', 'retry-refused', 'refresh-invoice:', 'status', 'from:', 'to:', 'label-undo',
+    'apply'], $usage,
     static function (Cli $cli, array $opts) use ($usage): int {
         $account = is_string($opts['account'] ?? null) ? $opts['account'] : '';
-        if (!in_array($account, P2gKey::ACCOUNTS, true)) {
+        $say = static fn (string $s) => fwrite(STDOUT, $s . "\n");
+        if (isset($opts['label-undo'])) {
+            // the label fallback's way back (PGL16): every account, or the one named; a dry run unless --apply; under the Parcel2Go lock (busy: 4)
+            if (array_diff(array_keys($opts), ['label-undo', 'apply', 'account', 'db', 'admin']) !== [] || (isset($opts['account'])
+                && !in_array($account, P2gKey::ACCOUNTS, true))) {
+                throw new InvalidArgumentException($usage);
+            }
+            $apply = isset($opts['apply']);
+            try {
+                $r = (new Parcel2Go($cli->db))->labelUndo(Caller::system('p2g_pull'), $apply, $account === '' ? null : $account);
+            } catch (CwException $e) {
+                fwrite(STDERR, 'p2g_pull: label undo: ' . Parcel2Go::why($e) . "\n");
+                return $e->errorCode === 'busy' ? Cli::BUSY : Cli::PROBLEM; // busy: NOTHING was done, run it again
+            }
+            foreach ($r['parcels'] as $p) {
+                $say(sprintf('%s P2G%d parcel %d: %s - no order placed through it: %s', $p['account'], $p['line'], $p['parcel'], $p['tracking'],
+                    $apply ? 'cleared' : 'would be cleared'));
+            }
+            // PGL17: each pinned label number it keeps, named with the CW order / parcel (and shop) it is pinned to, for a person to check
+            foreach ($r['kept_pins'] as $p) {
+                $say(sprintf('kept %s P2G%d parcel %d: %s pinned to CW %s / %s (%s)', $p['account'], $p['line'], $p['parcel'], $p['tracking'], $p['order_ref'],
+                    $p['parcel_ref'], $p['channel']));
+            }
+            $say("kept: {$r['kept']} label numbers pinned to their order (a Royal Mail CW parcel)");
+            $say($apply ? "LABEL UNDO DONE: {$r['numbers']} numbers cleared on {$r['lines']} lines" : "LABEL UNDO DRY: {$r['numbers']} numbers on {$r['lines']} lines would be cleared");
+            return Cli::OK;
+        }
+        if (!in_array($account, P2gKey::ACCOUNTS, true) || isset($opts['apply'])) {
             throw new InvalidArgumentException("--account=<p2g_vapeandgo|p2g_vapebig> is needed\n{$usage}");
         }
         $modes = array_values(array_filter(['import', 'switch-on', 'switch-off', 'undo-all', 'retry-refused', 'refresh-invoice', 'status'],
@@ -57,7 +97,6 @@ exit(Cli::main('p2g_pull', ['account:', 'import:', 'switch-on', 'switch-off', 'u
         $p2g = new Parcel2Go($cli->db);
         $caller = Caller::system('p2g_pull');
         $mode = $modes[0] ?? 'pull';
-        $say = static fn (string $s) => fwrite(STDOUT, $s . "\n");
         try {
             switch ($mode) {
                 case 'status':
@@ -113,10 +152,27 @@ exit(Cli::main('p2g_pull', ['account:', 'import:', 'switch-on', 'switch-off', 'u
             }
             $deadline = microtime(true) + P2G_DEADLINE_SEC;
             $api = new P2gApi(P2gKey::load(P2gKey::path($keyDir, $account), $account), new CurlP2gHttp(), null, $deadline);
-            $r = $p2g->run($caller, $account, $api, new PdftotextText(), $deadline);
-            $say(sprintf('%s: %s; %d listed, %d new, %d tracking numbers, %d invoices stored, %d refused, %d placed, %d calls%s', $account, (string) $r['result'],
-                (int) ($r['listed'] ?? 0), (int) ($r['lines_new'] ?? 0), (int) ($r['tracking_found'] ?? 0), (int) ($r['priced'] ?? 0), (int) ($r['refused'] ?? 0),
-                (int) ($r['placed'] ?? 0), (int) ($r['calls'] ?? 0), ((int) ($r['gap_seen'] ?? 0)) === 1 ? '; LINES MAY BE MISSING: import the export' : ''));
+            try {
+                // PGL17 (previous #5): under the Parcel2Go lock, before it reads or writes anything, the run asks whether THIS code is still the
+                // live release (its own folder's REVISION against the live link's, LiveRelease): a rollback may have switched the link while this
+                // pull waited for the lock or proved a key
+                $r = $p2g->run($caller, $account, $api, new PdftotextText(), $deadline, static fn (): ?string => LiveRelease::gone(dirname(__DIR__)));
+            } catch (Throwable $e) {
+                // PGL17 (previous #13): a run that failed after it started says its counts first, "failed" (e.g. its replan failed after a label
+                // read failed): the morning gate sees its label failures
+                $failed = $p2g->failedRun();
+                if ($failed !== null) {
+                    $say(Parcel2Go::jobLine($account, $failed));
+                }
+                throw $e; // then its error line, as before
+            }
+            if ($r['result'] === 'not_live') {
+                $say("{$account}: not the live release any more: nothing done ({$r['why']})");
+                return Cli::OK;
+            }
+            // the label fallback's counts (PGL16), CW's own words only: "labels: N read, M numbers, E empty, U unavailable (404/408), F failed"
+            // (Parcel2Go::jobLine: PDFs read, numbers put, answers with no label, not ready, failed): the go-live kit parses it
+            $say(Parcel2Go::jobLine($account, $r));
             return Cli::OK;
         } catch (CwException $e) {
             fwrite(STDERR, "p2g_pull: {$account}: " . Parcel2Go::why($e) . "\n");

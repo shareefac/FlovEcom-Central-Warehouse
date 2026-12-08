@@ -63,6 +63,28 @@ final class PdftotextTextTest extends TestCase
         self::assertSame([], $left, 'its whole process group is gone (the sleep too)');
     }
 
+    public function testTheCallersShorterTimeIsKept(): void
+    {
+        // PGL16 (the re-check, previous #11): a label read is given what is left of the labels' time; a reader of 10 s stops at that, its group
+        // killed as at its own timeout
+        $bin = $this->script("sleep 4042 & wait\n");
+        $t = microtime(true);
+        try {
+            (new PdftotextText($bin, 10))->text('%PDF-1.4 x', 1.0);
+            self::fail('a converter that never ends is refused');
+        } catch (CwException $e) {
+            self::assertSame('p2g_pdf_text', $e->errorCode);
+        }
+        self::assertLessThan(4.0, microtime(true) - $t, 'stopped at the caller\'s 1 s, not the reader\'s 10 s');
+        for ($i = 0, $left = ['?']; $i < 20 && $left !== []; $i++) {
+            usleep(100_000);
+            $left = [];
+            exec("pgrep -f 'sleep 404[2]'", $left);
+        }
+        self::assertSame([], $left, 'its whole process group is gone (the sleep too)');
+        self::assertSame('ok', trim((new PdftotextText($this->script('echo ok'), 10))->text('%PDF-1.4 x', 25.0)), 'never longer than its own');
+    }
+
     public function testALargeInputIsReadWhole(): void
     {
         $bin = $this->script('wc -c');

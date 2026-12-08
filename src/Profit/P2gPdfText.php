@@ -11,5 +11,9 @@ namespace CW\Profit;
  */
 interface P2gPdfText
 {
-    public function text(string $pdf): string;
+    /**
+     * @param float|null $maxSec at most this many seconds when given (a label read: what is left of the labels' time, PGL16), never longer than
+     *   the reader's own timeout
+     */
+    public function text(string $pdf, ?float $maxSec = null): string;
 }
