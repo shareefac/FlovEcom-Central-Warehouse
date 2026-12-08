@@ -61,7 +61,8 @@ final class Migration0097Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
-        self::assertSame(self::FILE, end($files), 'the newest migration');
+        // (RCF's 0098 follows it: the newest-migration check is Migration0098Test's)
+        self::assertSame('0098_receipt_cost_fix.sql', $files[$at + 1] ?? null, 'followed by RCF\'s 0098');
         self::assertSame('0096_paypal_choice.sql', $files[$at - 1], 'on top of the live release\'s 0096 (38a1bdc0)');
 
         /** @var Db $db */
@@ -72,7 +73,7 @@ final class Migration0097Test extends IntegrationTestCase
         $db->exec('INSERT INTO owner_day_fact (channel_id, day, ' . implode(', ', self::OLD_FIELDS) . ") VALUES (?, '2026-12-07', {$marks})",
             [$ch, ...range(1, count(self::OLD_FIELDS))]);
         $before = self::state($db);
-        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir));
+        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $after = self::state($db);
         self::assertSame(['owner_day_fact.part_refunded:int:NO:0:'], array_values(array_diff($after['cols'], $before['cols'])), 'one new column');
         self::assertSame([], array_values(array_diff($before['cols'], $after['cols'])), 'no column changed or gone');
