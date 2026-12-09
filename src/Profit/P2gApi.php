@@ -380,7 +380,11 @@ final class P2gApi
         $parcels = is_array($o['Parcels'] ?? null) ? count($o['Parcels']) : 1;
         $country = is_array($o['DeliveryAddress'] ?? null) && is_string($o['DeliveryAddress']['CountryIsoCode'] ?? null)
             && preg_match('/^[A-Z]{3}$/D', $o['DeliveryAddress']['CountryIsoCode']) === 1 ? $o['DeliveryAddress']['CountryIsoCode'] : null;
-        $hash = is_string($o['Hash'] ?? null) && preg_match(self::KEPT_HASH, $o['Hash']) === 1 ? $o['Hash'] : self::labelLinkHash($o['Links'] ?? null, $olid);
+        // the line's hash (PGL18): its label links' when they give one; Hash alone only when no label link gives one; both, but different: none
+        // (a Hash that is not the label's, e.g. the basket's, is never kept: a kept hash is never replaced by a later list)
+        $given = is_string($o['Hash'] ?? null) && preg_match(self::KEPT_HASH, $o['Hash']) === 1 ? $o['Hash'] : null;
+        $linked = self::labelLinkHash($o['Links'] ?? null, $olid);
+        $hash = $given === null || $linked === null ? $given ?? $linked : ($given === $linked ? $given : null);
         return ['order_line_id' => $olid, 'transaction_id' => is_int($tx) && $tx > 0 ? $tx : null,
             'paid_at' => $paid === null ? null : (is_string($paid) ? self::utc($paid, $n) : throw new CwException('p2g_shape', "line {$n} of Parcel2Go's list has a paid date CW cannot read", 502)),
             // the service as its NAME's slug, as the invoice prints it (a price row must be the label's own service: Parcel2Go::store); no name: unknown
@@ -394,7 +398,8 @@ final class P2gApi
      * the line's Hash empty (null on 25 of 25 lines) and gives it in the line's label links instead,
      * www.parcel2go.com/label/orderline?media=<n>&orderlineid=<the line>&hash=<it> (three of them a line, one hash). Taken only when EVERY label
      * link of the line names this very line and the same hash, in KEPT_HASH's shape, each parameter once; else null (never a guess: the label
-     * is then not read, as before). Only that one value of a link is kept.
+     * is then not read, as before). Only that one value of a link is kept. A link holding a space or a control character makes none
+     * (parse_url would turn it into "_": the final review of 9 Dec).
      */
     public static function labelLinkHash(mixed $links, int $olid): ?string
     {
@@ -404,6 +409,9 @@ final class P2gApi
         $found = null;
         foreach ($links as $l) {
             $url = is_array($l) && is_string($l['Link'] ?? null) ? $l['Link'] : null;
+            if ($url !== null && preg_match('/[\x00-\x20\x7f]/', $url) === 1) {
+                return null; // not a link as Parcel2Go writes one
+            }
             $path = $url === null ? null : parse_url($url, PHP_URL_PATH);
             if (!is_string($path) || strcasecmp(rtrim($path, '/'), self::LABEL_LINK_PATH) !== 0) {
                 continue; // not a label link (the invoice, the order's page, its tracking page)

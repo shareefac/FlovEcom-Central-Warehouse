@@ -46,11 +46,29 @@ final class P2gApiLabelLinkTest extends TestCase
             self::label(3, (string) self::OLID, $real)]), 1)['doc_hash']);
     }
 
-    public function testAHashGivenAsHashIsKeptAsBefore(): void
+    public function testAHashGivenAsHashCountsOnlyWhenTheLinksDoNotSayOtherwise(): void
     {
-        self::assertSame('given1234', P2gApi::keepLine(self::line(P2gFixtures::links(self::OLID, 95000501), 'given1234'), 1)['doc_hash'], 'the documented field first');
-        self::assertSame(P2gFixtures::labelHash(self::OLID), P2gApi::keepLine(self::line(P2gFixtures::links(self::OLID, 95000501), 'bad hash!'), 1)['doc_hash'],
+        // the final review of 9 Dec: a Hash that is not the label links' (e.g. the basket's) is never kept - a kept hash is never replaced
+        $links = P2gFixtures::links(self::OLID, 95000501);
+        self::assertSame('given1234', P2gApi::keepLine(self::line(self::pages(), 'given1234'), 1)['doc_hash'], 'no label link: the documented field');
+        self::assertNull(P2gApi::keepLine(self::line($links, 'given1234'), 1)['doc_hash'], 'Hash and the label links differ: none');
+        self::assertSame(P2gFixtures::labelHash(self::OLID), P2gApi::keepLine(self::line($links, P2gFixtures::labelHash(self::OLID)), 1)['doc_hash'], 'the same: kept');
+        self::assertSame(P2gFixtures::labelHash(self::OLID), P2gApi::keepLine(self::line($links, 'bad hash!'), 1)['doc_hash'],
             'a Hash of another form: the label links\'');
+    }
+
+    public function testALinkWithASpaceOrAControlCharacterGivesNone(): void
+    {
+        // the final review of 9 Dec: parse_url turns a tab of a query into "_" ("abcd\tefgh" would be kept as "abcd_efgh")
+        $h = 'LinkHash0001';
+        foreach (['a tab in the hash' => [self::label(1, (string) self::OLID, "abcd\tefgh12")], 'a space in the hash' => [self::label(1, (string) self::OLID, 'abcd efgh12')],
+            'a new line after it' => [self::label(1, (string) self::OLID, $h . "\n")], 'a NUL in the path' => [['Name' => 'Label1',
+                'Link' => "https://www.parcel2go.com/label/order\0line?media=1&orderlineid=" . self::OLID . '&hash=' . $h]],
+            'a tab in another link' => [self::label(1, (string) self::OLID, $h), ['Name' => 'Invoice', 'Link' => "https://www.parcel2go.com/order/invoice?id=1&hash=a\tb"]]]
+            as $why => $links) {
+            self::assertNull(P2gApi::keepLine(self::line([...self::pages(), ...$links]), 1)['doc_hash'], $why);
+        }
+        self::assertSame($h, P2gApi::keepLine(self::line([...self::pages(), self::label(1, (string) self::OLID, $h)]), 1)['doc_hash'], 'the same link without it: kept');
     }
 
     public function testNoGuessWhenTheLinksDoNotAgreeOrNameAnotherLine(): void
