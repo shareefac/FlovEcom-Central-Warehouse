@@ -144,7 +144,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
         self::assertSame(['ok', 1, 1, 1, 1, 1, 0, 0], [$r['result'], $r['label_gets'], $r['labels_read'], $r['label_found'], $r['tracking_found'], $r['priced'],
             $r['labels_unavailable'], $r['labels_failed']]);
         self::assertSame([150000401], self::labelCalls($http), 'one label call; the feed was asked first');
-        self::assertSame('/api/labels/150000401?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=hashOf150000401abc%3D',
+        self::assertSame('/api/labels/150000401?referenceType=OrderLineId&detailLevel=Labels&labelMedia=A4&labelFormat=PDF&hash=' . P2gFixtures::labelHash(150000401),
             array_values(array_filter(array_column($http->requests, 'path'), static fn (string $p): bool => str_starts_with($p, '/api/labels/')))[0]);
         self::assertSame(['YD000000401GB'], self::numbers(150000401));
         self::assertSame('tracking_api', (string) self::$db->value('SELECT tracking_source FROM p2g_parcel WHERE order_line_id = 150000401'), 'Parcel2Go\'s API (its label)');

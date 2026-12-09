@@ -311,6 +311,42 @@ final class Parcel2GoFixRoundTest extends P2gTestCase
         self::assertSame('due', self::p2gLine(150000201)['price_state'], 'a day later: due again (listed every run meanwhile)');
     }
 
+    public function testTheLineKeepsItsLabelHashAndItsInvoiceIsStillAskedWithoutOne(): void
+    {
+        // PGL17: the line keeps the hash of its label links (the real list's Hash is empty); the invoice by the line's own number is asked
+        // WITHOUT a hash, as every such call since 27 Nov 2026 (the label's hash is not the invoice's: the invoice link carries another)
+        $this->on();
+        $this->clockAt = '2026-11-24 12:00:00';
+        $lines = [P2gFixtures::apiLine(150000220, 95000220, '2026-11-24T10:00:00Z')];
+        [, $http] = $this->pullRoute(static fn (string $m, string $p): array => match (true) {
+            $p === '/api/me/orders/detail' => [200, ['Orders' => $lines]],
+            str_starts_with($p, '/api/invoices/') => [403, ''],
+            default => [404, ''],
+        }, new FakePdfText());
+        self::assertSame(P2gFixtures::labelHash(150000220), self::p2gLine(150000220)['doc_hash']);
+        $asked = array_values(array_filter(array_column($http->requests, 'path'), static fn (string $p): bool => str_starts_with($p, '/api/invoices/')));
+        self::assertSame(['/api/invoices/95000220?referenceType=OrderId', '/api/invoices/150000220?referenceType=OrderLineId'], $asked);
+    }
+
+    public function testALineKeptWithoutAHashTakesItWhenListedAgain(): void
+    {
+        // PGL17: every line live kept before this release has no hash (790 of 790 on 9 Dec 2026); one still in the list takes its label
+        // links' hash on the next run (fill only what is empty), and a hash once kept is never changed by a later list
+        $this->on();
+        $this->clockAt = '2026-11-24 12:00:00';
+        $before = ['Links' => array_slice(P2gFixtures::links(150000230, 95000230), 0, 3)] + P2gFixtures::apiLine(150000230, 95000230, '2026-11-24T10:00:00Z');
+        $this->pull([$before]);
+        self::assertNull(self::p2gLine(150000230)['doc_hash'], 'kept as before this release: no hash');
+        $this->clockAt = '2026-11-24 12:10:00';
+        $this->pull([P2gFixtures::apiLine(150000230, 95000230, '2026-11-24T10:00:00Z')]);
+        self::assertSame(P2gFixtures::labelHash(150000230), self::p2gLine(150000230)['doc_hash'], 'listed again: its label links\' hash');
+        $this->clockAt = '2026-11-24 12:20:00';
+        $other = ['Links' => [['Name' => 'Label1', 'Link' => 'https://www.parcel2go.com/label/orderline?media=1&orderlineid=150000230&hash=OtherHash99']]]
+            + P2gFixtures::apiLine(150000230, 95000230, '2026-11-24T10:00:00Z');
+        $this->pull([$other]);
+        self::assertSame(P2gFixtures::labelHash(150000230), self::p2gLine(150000230)['doc_hash'], 'a kept hash is never changed');
+    }
+
     public function testAnExportNumberReplacesAnApiNumberOnAnUnpinnedParcel(): void
     {
         // F8: the tracking API's number on a parcel no order took is replaced by the export's; a pinned parcel's never

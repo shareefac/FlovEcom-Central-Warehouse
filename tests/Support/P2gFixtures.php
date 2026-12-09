@@ -57,7 +57,32 @@ final class P2gFixtures
             'OrderLineId' => $olid, 'TransactionId' => $tx, 'PaidDate' => $paid, 'Parcels' => $ps, 'ValueOfContents' => 41.25,
             'DeliveryAddress' => ['ContactName' => self::PERSON, 'Email' => 'test.person@example.com', 'Phone' => '07700 900123', 'Property' => '1', 'Street' => 'Test Street',
                 'Town' => 'Testtown', 'Postcode' => 'TT1 1TT', 'CountryIsoCode' => 'DEU', 'Country' => 'Germany'],
-            'Hash' => 'hashOf' . $olid . 'abc=', 'Links' => [['Name' => 'invoice', 'Link' => 'https://www.parcel2go.com/doc/' . $olid]], 'Extras' => []];
+            // as the REAL list gives it (the lead's read-only probe of 9 Dec 2026, PGL17): Hash empty; the line's hash in its three label links
+            'Hash' => null, 'Links' => self::links($olid, $tx), 'Extras' => []];
+    }
+
+    /** A line's hash as its label links give it (PGL17; made up: letters and digits, as the real ones). */
+    public static function labelHash(int $olid): string
+    {
+        return 'LblHash' . $olid . 'Zq9';
+    }
+
+    /**
+     * A line's Links as the real list gives them (PGL17, the probe of 9 Dec 2026; made-up values): the basket's invoice and complete pages
+     * (their own hash), the tracking page, and three label links (media 1-3) naming the line and its label hash.
+     *
+     * @return list<array{Name: string, Link: string}>
+     */
+    public static function links(int $olid, ?int $tx): array
+    {
+        $order = (string) ($tx ?? 0);
+        $out = [['Name' => 'Invoice', 'Link' => 'https://www.parcel2go.com/order/invoice?id=' . $order . '&hash=InvHash' . $order . 'Kk2'],
+            ['Name' => 'OrderComplete', 'Link' => 'https://www.parcel2go.com/order/complete?id=' . $order . '&hash=InvHash' . $order . 'Kk2'],
+            ['Name' => 'TrackingPage', 'Link' => 'https://www.parcel2go.com/tracking?tk=TK' . $olid]];
+        foreach (['LabelA4', 'Label4x6', 'LabelThermal'] as $i => $name) {
+            $out[] = ['Name' => $name, 'Link' => 'https://www.parcel2go.com/label/orderline?media=' . ($i + 1) . '&orderlineid=' . $olid . '&hash=' . self::labelHash($olid)];
+        }
+        return $out;
     }
 
     /**

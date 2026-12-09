@@ -71,7 +71,8 @@ final class P2gApiTest extends TestCase
                 $lines[0]['kind'], $lines[0]['country_iso3'], $lines[0]['parcels']]);
         self::assertSame(['topup', null, 2], [$lines[1]['kind'], $lines[1]['paid_at'], $lines[1]['parcels']], 'a top-up is known as one');
         $json = (string) json_encode($lines);
-        foreach ([P2gFixtures::PERSON, 'example.com', '07700', 'TT1 1TT', 'Test Street', 'Test contents', 'doc/'] as $personal) {
+        self::assertSame(P2gFixtures::labelHash(150000001), $lines[0]['doc_hash'], 'the hash from the label links (PGL17): the real list\'s Hash is empty');
+        foreach ([P2gFixtures::PERSON, 'example.com', '07700', 'TT1 1TT', 'Test Street', 'Test contents', 'parcel2go.com', 'InvHash', 'TK150000001'] as $personal) {
             self::assertStringNotContainsString($personal, $json, "{$personal} is never kept");
         }
     }
