@@ -4298,6 +4298,7 @@ section.expense-figs .doc-step-big { font-variant-numeric: tabular-nums; }
 .dash-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .dash-grid > .dash-days { grid-column: 1 / -1; }
 .dash-grid > .dash-discounts { grid-column: 1 / -1; } /* CW-1204: the discounts card's day table has 8 columns: the full row */
+.dash-grid > .dash-partial { grid-column: 1 / -1; } /* DL9 (owner 9 Dec 2026): "Sent in part" has 6 columns since the 8 Dec split: the full row */
 .dash-card { padding: 16px; margin: 0 0 16px; }
 .dash-grid > .dash-card { margin: 0; }
 .dash-card .board-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }

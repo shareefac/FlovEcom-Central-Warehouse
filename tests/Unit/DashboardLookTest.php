@@ -142,6 +142,19 @@ final class DashboardLookTest extends TestCase
         }
     }
 
+    /**
+     * DL9 (the owner, 9 Dec 2026, a screenshot of "Sent in part and follow-ups": "make it full width"): a card whose day table has 5 or more
+     * columns takes the dashboard grid's full row. In half a row the table scrolls sideways and its sticky Day column sits over the scrolled
+     * headings, and a day wraps onto three lines (the 8 Dec split gave "Sent in part" its 6th column; the Discounts card had the full row
+     * since CW-1204, leaving it alone in half a row).
+     */
+    public function testTheCardsWithAWideDayTableTakeTheFullRow(): void
+    {
+        foreach (['.dash-grid > .dash-days', '.dash-grid > .dash-discounts', '.dash-grid > .dash-partial'] as $card) {
+            self::assertStringContainsString('grid-column: 1 / -1;', self::rule($card), "{$card}: the full row of the dashboard grid");
+        }
+    }
+
     public function testTheRealProfitChipsAreOneListForTheTileAndTheWaterfall(): void
     {
         self::assertTrue(method_exists(ProfitController::class, 'realMarks'), 'ProfitController::realMarks: the one list of the Real profit chips');
