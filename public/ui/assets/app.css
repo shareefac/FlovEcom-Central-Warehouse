@@ -3218,6 +3218,9 @@ table.rp-table th, table.rp-table td { padding: 10px 16px; text-align: left; ver
 /* DL10: a red row of a report table (a Royal Mail bill's "Needs a look"): the red tint on every cell, the first one too. It was class="error",
    the alert box's class: the row became a grid box in the Day column, its Detail column empty (seen 9 Dec on bill 193, 51 rows). */
 table.rp-table tr.rp-red > * { background: var(--sf-red); }
+/* DL11 (owner 9 Dec 2026, "Yes do it"): Profit by day's 13 columns scroll sideways even on a wide screen and squeezed its Day column until a
+   date wrapped onto three lines: its row headings (the day, a month, Total) stay on one line */
+table.profit-periods tr > th[scope="row"] { white-space: nowrap; }
 @container (max-width: 640px) { /* a phone's card per row: the whole card red, its cells clear */
   table.stack.rp-table tr.rp-red { background: var(--sf-red); }
   table.stack.rp-table tr.rp-red > * { background: none; }

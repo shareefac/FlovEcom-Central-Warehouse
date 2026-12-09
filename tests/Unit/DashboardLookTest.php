@@ -190,6 +190,19 @@ final class DashboardLookTest extends TestCase
         }
     }
 
+    /**
+     * DL11 (the owner, 9 Dec 2026: "Yes do it", to keeping Profit by day's dates on one line): its 13 columns scroll sideways even on a wide
+     * screen, and its Day column was squeezed until "9 Dec 2026" wrapped onto three lines. The row headings (the day, a month's name,
+     * "Total") stay on one line.
+     */
+    public function testProfitByDaysDatesStayOnOneLine(): void
+    {
+        self::assertStringContainsString('white-space: nowrap;', self::rule('table.profit-periods tr > th[scope="row"]'));
+        $view = (string) file_get_contents(__DIR__ . '/../../src/Ui/views/profit_periods.php');
+        self::assertStringContainsString('<table class="stack rp-table profit-periods">', $view, 'the class the rule names');
+        self::assertSame(2, substr_count($view, '<th scope="row">'), 'the day (or month) and the Total are the row headings');
+    }
+
     public function testTheRealProfitChipsAreOneListForTheTileAndTheWaterfall(): void
     {
         self::assertTrue(method_exists(ProfitController::class, 'realMarks'), 'ProfitController::realMarks: the one list of the Real profit chips');
