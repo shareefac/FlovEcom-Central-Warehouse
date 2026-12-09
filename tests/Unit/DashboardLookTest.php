@@ -155,6 +155,32 @@ final class DashboardLookTest extends TestCase
         }
     }
 
+    /**
+     * DL10 (CW-1245; the owner, 9 Dec 2026, the same screenshot: the headings ran into each other): a report table that scrolls sideways
+     * keeps its first column in place (tr > :first-child is sticky), but 'table.rp-table th, td { background: none }' made that column
+     * see-through, so the other columns slid through it ("resDayfunded"). In a table's box the first column gets the box's colour again (the
+     * heading row's and a group row's own grey), at the rp-table rule's own weight (0,1,2) and AFTER it, so the row hover (0,1,3) and
+     * every stronger row colour still win.
+     */
+    public function testAReportTablesStickyFirstColumnIsNotSeeThrough(): void
+    {
+        $css = (string) file_get_contents(self::CSS);
+        $wants = [
+            ':where(.table-wrap, .scroll) > table.rp-table tr > :where(:first-child)' => 'background: var(--card);',
+            ':where(.table-wrap, .scroll) > table.rp-table tr:where(.rp-group) > :where(:first-child)' => 'background: var(--page-alt);',
+            ':where(.table-wrap, .scroll) > table.rp-table thead tr > :where(:first-child)' => 'background: var(--page-alt);',
+        ];
+        $none = strpos($css, "\ntable.rp-table th, table.rp-table td {");
+        self::assertNotFalse($none, 'the rp-table rule that clears the cells\' background');
+        $at = $none;
+        foreach ($wants as $selector => $bg) {
+            self::assertStringContainsString($bg, self::rule($selector), "{$selector}: {$bg}");
+            $p = strpos($css, "\n{$selector} {");
+            self::assertGreaterThan($at, $p, "{$selector} comes after the rule before it (the same weight: the later one wins)");
+            $at = $p;
+        }
+    }
+
     public function testTheRealProfitChipsAreOneListForTheTileAndTheWaterfall(): void
     {
         self::assertTrue(method_exists(ProfitController::class, 'realMarks'), 'ProfitController::realMarks: the one list of the Real profit chips');

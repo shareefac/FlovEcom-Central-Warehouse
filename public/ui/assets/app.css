@@ -3208,6 +3208,12 @@ table.rp-table + table.rp-table, .rp-paper > .table-wrap + .table-wrap { border-
 .rp-paper > .table-wrap { border: 0; border-radius: 0; box-shadow: none; }
 table.rp-table thead tr { background: var(--page-alt); }
 table.rp-table th, table.rp-table td { padding: 10px 16px; text-align: left; vertical-align: top; border: 0; background: none; }
+/* DL10 (CW-1245, owner 9 Dec 2026): the rule above made the sticky first column (tr > :first-child) see-through, so a report table that scrolls
+   sideways slid its columns through it. In its box (.table-wrap / .scroll, the card's colour) the first column is opaque again: the card, or the
+   heading row's and a group row's grey. Same weight as the rule above (0,1,2) and after it: the row hover (0,1,3) and stronger rules still win. */
+:where(.table-wrap, .scroll) > table.rp-table tr > :where(:first-child) { background: var(--card); }
+:where(.table-wrap, .scroll) > table.rp-table tr:where(.rp-group) > :where(:first-child) { background: var(--page-alt); }
+:where(.table-wrap, .scroll) > table.rp-table thead tr > :where(:first-child) { background: var(--page-alt); }
 table.rp-table thead th { color: var(--ink-muted); font-size: 12px; font-weight: 600; }
 table.rp-table tbody th { color: var(--ink); font-weight: 400; }
 table.rp-table tbody tr { border-top: 1px solid var(--divider); }
