@@ -67,6 +67,10 @@ final class P2gApi
     public const LABEL_LATER_STATE = 'later';
     public const LABEL_EMPTY_STATE = 'empty';
     public const LABEL_READ_STATE = 'read';
+    /** A line's hash as CW keeps it (p2g_line.doc_hash; labelTracking asks with nothing else). */
+    public const KEPT_HASH = '/^[A-Za-z0-9+\/=_-]{8,128}$/D';
+    /** The path of a line's label link in Parcel2Go's list (PGL17: www.parcel2go.com/label/orderline?media=..&orderlineid=..&hash=..). */
+    public const LABEL_LINK_PATH = '/label/orderline';
 
     private ?string $token = null;
     private int $calls = 0;
@@ -357,7 +361,8 @@ final class P2gApi
     }
 
     /**
-     * One line of the recent list as CW keeps it: the rest of the answer (addresses, names, contents, links) is never read.
+     * One line of the recent list as CW keeps it: the rest of the answer (addresses, names, contents, links) is never read, but for the
+     * line's hash from its label links when its Hash is empty (labelLinkHash, PGL17).
      *
      * @param array<mixed> $o
      * @return array{order_line_id: int, transaction_id: ?int, paid_at: ?string, service_slug: ?string, courier_slug: ?string, p2g_source: ?string,
@@ -375,13 +380,50 @@ final class P2gApi
         $parcels = is_array($o['Parcels'] ?? null) ? count($o['Parcels']) : 1;
         $country = is_array($o['DeliveryAddress'] ?? null) && is_string($o['DeliveryAddress']['CountryIsoCode'] ?? null)
             && preg_match('/^[A-Z]{3}$/D', $o['DeliveryAddress']['CountryIsoCode']) === 1 ? $o['DeliveryAddress']['CountryIsoCode'] : null;
-        $hash = is_string($o['Hash'] ?? null) && preg_match('/^[A-Za-z0-9+\/=_-]{8,128}$/D', $o['Hash']) === 1 ? $o['Hash'] : null;
+        $hash = is_string($o['Hash'] ?? null) && preg_match(self::KEPT_HASH, $o['Hash']) === 1 ? $o['Hash'] : self::labelLinkHash($o['Links'] ?? null, $olid);
         return ['order_line_id' => $olid, 'transaction_id' => is_int($tx) && $tx > 0 ? $tx : null,
             'paid_at' => $paid === null ? null : (is_string($paid) ? self::utc($paid, $n) : throw new CwException('p2g_shape', "line {$n} of Parcel2Go's list has a paid date CW cannot read", 502)),
             // the service as its NAME's slug, as the invoice prints it (a price row must be the label's own service: Parcel2Go::store); no name: unknown
             'service_slug' => is_string($o['Service'] ?? null) ? self::slug($o['Service'], 64) : null,
             'courier_slug' => is_string($o['Courier'] ?? null) ? self::slug($o['Courier'], 40) : null, 'p2g_source' => $source,
             'kind' => $source === 'AutoTopup' ? 'topup' : 'parcel', 'country_iso3' => $country, 'parcels' => max(1, min(50, $parcels)), 'doc_hash' => $hash];
+    }
+
+    /**
+     * A line's hash from its label links (PGL17, CW-1234; the lead's read-only probe of the real list, 9 Dec 2026): Parcel2Go's list leaves
+     * the line's Hash empty (null on 25 of 25 lines) and gives it in the line's label links instead,
+     * www.parcel2go.com/label/orderline?media=<n>&orderlineid=<the line>&hash=<it> (three of them a line, one hash). Taken only when EVERY label
+     * link of the line names this very line and the same hash, in KEPT_HASH's shape, each parameter once; else null (never a guess: the label
+     * is then not read, as before). Only that one value of a link is kept.
+     */
+    public static function labelLinkHash(mixed $links, int $olid): ?string
+    {
+        if (!is_array($links)) {
+            return null;
+        }
+        $found = null;
+        foreach ($links as $l) {
+            $url = is_array($l) && is_string($l['Link'] ?? null) ? $l['Link'] : null;
+            $path = $url === null ? null : parse_url($url, PHP_URL_PATH);
+            if (!is_string($path) || strcasecmp(rtrim($path, '/'), self::LABEL_LINK_PATH) !== 0) {
+                continue; // not a label link (the invoice, the order's page, its tracking page)
+            }
+            $q = [];
+            foreach (explode('&', (string) parse_url((string) $url, PHP_URL_QUERY)) as $part) {
+                [$k, $v] = array_pad(explode('=', $part, 2), 2, '');
+                $k = strtolower(rawurldecode($k));
+                if (array_key_exists($k, $q)) {
+                    return null; // a parameter twice: not a link CW reads
+                }
+                $q[$k] = rawurldecode($v);
+            }
+            $h = $q['hash'] ?? null;
+            if (($q['orderlineid'] ?? null) !== (string) $olid || !is_string($h) || preg_match(self::KEPT_HASH, $h) !== 1 || ($found !== null && $found !== $h)) {
+                return null; // another line's label, no hash, a hash of another form, or two hashes: none
+            }
+            $found = $h;
+        }
+        return $found;
     }
 
     /**
