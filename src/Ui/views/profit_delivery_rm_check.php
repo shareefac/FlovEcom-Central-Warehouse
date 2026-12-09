@@ -132,7 +132,7 @@ $lookRed = count(array_filter($look ?? [], static fn (array $i): bool => $i['red
   </thead>
   <tbody>
 <?php foreach ($look as $i): ?>
-    <tr<?php if ($i['red']): ?> class="error"<?php endif; ?>>
+    <tr<?php if ($i['red']): ?> class="rp-red"<?php endif; ?>>
       <th scope="row"><?= $day((string) $i['day']) ?><?php if ($i['red']): ?> <?= $chip('needs', $W['rm_look']) ?><?php endif; ?></th>
       <td data-label="<?= $word('DELIVERY', 'rm_look_detail') ?>"><?= $e($lookText($i)) ?></td>
     </tr>

@@ -179,6 +179,15 @@ final class DashboardLookTest extends TestCase
             self::assertGreaterThan($at, $p, "{$selector} comes after the rule before it (the same weight: the later one wins)");
             $at = $p;
         }
+        // the Codex review of DL10 (Medium): a Royal Mail bill's red "Needs a look" row was class="error" (the alert box's class: a grid box in
+        // the Day column, the Detail column empty); now class="rp-red", the red tint on every cell (the first one too), a red card on a phone
+        self::assertStringContainsString('background: var(--sf-red);', self::rule('table.rp-table tr.rp-red > *'));
+        self::assertGreaterThan($at, strpos($css, "\ntable.rp-table tr.rp-red > * {"), 'after the first-column rules');
+        foreach (['profit_delivery_rm', 'profit_delivery_rm_check'] as $v) {
+            $html = (string) file_get_contents(__DIR__ . "/../../src/Ui/views/{$v}.php");
+            self::assertSame(1, substr_count($html, "<tr<?php if (\$i['red']): ?> class=\"rp-red\"<?php endif; ?>>"), "{$v}: the red row's class");
+            self::assertStringNotContainsString('<tr<?php if ($i[\'red\']): ?> class="error"', $html, "{$v}: no row with the alert box's class");
+        }
     }
 
     public function testTheRealProfitChipsAreOneListForTheTileAndTheWaterfall(): void
