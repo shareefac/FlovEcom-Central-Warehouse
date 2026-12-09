@@ -200,6 +200,7 @@ final class Parcel2GoLabelTest extends P2gTestCase
         $fresh = self::rmLine(150000413, 96000413, '2026-11-25T11:40:00Z');
         $noHash = self::rmLine(150000414, 96000414, '2026-11-24T10:00:00Z');
         unset($noHash['Hash']);
+        $noHash['Links'] = array_slice(P2gFixtures::links(150000414, 96000414), 0, 3); // PGL18: nor a label link (the basket's pages only)
         $down = self::rmLine(150000415, 96000415, '2026-11-24T10:00:00Z');
         $old = self::rmLine(150000416, 96000416, '2026-09-20T10:00:00Z');
         $notFound = self::rmLine(150000417, 96000417, '2026-11-24T10:00:00Z');
