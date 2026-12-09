@@ -69,7 +69,7 @@ final class P2gApi
     public const LABEL_READ_STATE = 'read';
     /** A line's hash as CW keeps it (p2g_line.doc_hash; labelTracking asks with nothing else). */
     public const KEPT_HASH = '/^[A-Za-z0-9+\/=_-]{8,128}$/D';
-    /** The path of a line's label link in Parcel2Go's list (PGL17: www.parcel2go.com/label/orderline?media=..&orderlineid=..&hash=..). */
+    /** The path of a line's label link in Parcel2Go's list (PGL18: www.parcel2go.com/label/orderline?media=..&orderlineid=..&hash=..). */
     public const LABEL_LINK_PATH = '/label/orderline';
 
     private ?string $token = null;
@@ -362,7 +362,7 @@ final class P2gApi
 
     /**
      * One line of the recent list as CW keeps it: the rest of the answer (addresses, names, contents, links) is never read, but for the
-     * line's hash from its label links when its Hash is empty (labelLinkHash, PGL17).
+     * line's hash from its label links when its Hash is empty (labelLinkHash, PGL18).
      *
      * @param array<mixed> $o
      * @return array{order_line_id: int, transaction_id: ?int, paid_at: ?string, service_slug: ?string, courier_slug: ?string, p2g_source: ?string,
@@ -390,7 +390,7 @@ final class P2gApi
     }
 
     /**
-     * A line's hash from its label links (PGL17, CW-1234; the lead's read-only probe of the real list, 9 Dec 2026): Parcel2Go's list leaves
+     * A line's hash from its label links (PGL18, CW-1234; the lead's read-only probe of the real list, 9 Dec 2026): Parcel2Go's list leaves
      * the line's Hash empty (null on 25 of 25 lines) and gives it in the line's label links instead,
      * www.parcel2go.com/label/orderline?media=<n>&orderlineid=<the line>&hash=<it> (three of them a line, one hash). Taken only when EVERY label
      * link of the line names this very line and the same hash, in KEPT_HASH's shape, each parameter once; else null (never a guess: the label

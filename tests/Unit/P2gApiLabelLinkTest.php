@@ -9,7 +9,7 @@ use CW\Tests\Support\P2gFixtures;
 use PHPUnit\Framework\TestCase;
 
 /**
- * CW-1234 fix 2 (docs/decisions.md PGL17): Parcel2Go's recent list leaves a line's Hash EMPTY (the lead's read-only probe of the real list,
+ * CW-1234 fix 2 (docs/decisions.md PGL18): Parcel2Go's recent list leaves a line's Hash EMPTY (the lead's read-only probe of the real list,
  * 9 Dec 2026: null on 25 of 25 lines) and gives it in the line's three label links instead
  * (www.parcel2go.com/label/orderline?media=<n>&orderlineid=<the line>&hash=<74 letters and digits>), so no line kept a hash and no label was
  * read live. keepLine now takes the hash from the label links when Hash is empty: only when every label link names this very line and the

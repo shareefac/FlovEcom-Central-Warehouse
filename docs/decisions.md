@@ -22970,6 +22970,22 @@ its ONE Royal Mail number printed at least twice (PGL16 a); with an image-only b
 number twice could still pass the label rule, but the real labels print their own number twice (the probe), and dest() (a label's number only on
 a Royal Mail CW parcel, the window, one CW parcel) and tracking_twice (another Parcel2Go label with the same number) guard where its money goes.
 
+**PGL18. The line's hash from its label links** (CW-1234 fix 2; the owner's "Yes build it", 9 Dec 2026). PGL15 went live on 8 Dec 20:40 and read
+NO label in its first 12 hours (all 144 job lines "labels: 0 read"): no Parcel2Go line kept a hash (p2g_line.doc_hash NULL on 790 of 790), so
+tracking() never asked. The lead's read-only probes of the REAL list (9 Dec, GET /api/me/orders/detail, shapes only): `Hash` is null on 25 of 25
+lines; the line's hash is in its three label links, www.parcel2go.com/label/orderline?media=<1-3>&orderlineid=<the line>&hash=<74 letters and
+digits> (the same in all three; the basket's invoice and complete links carry ANOTHER hash, the basket's); and one label asked with that hash
+(CW's own labelTracking, one GET) gave state read with one Royal Mail number. The tests had passed because the fixture filled `Hash` (lessons
+checklist 60). So: (a) P2gApi::keepLine keeps `Hash` when it has the kept shape (as before), else labelLinkHash(): the hash of the line's label
+links, taken only when EVERY label link (path /label/orderline, any case) names this very line (orderlineid, exactly its digits) and the same
+hash in KEPT_HASH's shape, each parameter once; anything else gives none (never a guess: the label is not read, as before). Only that value
+is kept. (b) A kept line takes the hash when it is listed again (doc_hash = COALESCE(doc_hash, ?), as written): the 25 newest at the release
+get it on the first run; the 124 Royal Mail lines without a number on 9 Dec are older than the 25-line list (no paging, P2G_STATE.md) and
+never will - their numbers come from the My Orders export import. (c) The invoice by the line's own number (Parcel2Go::price, the fallback
+after the basket's) is asked WITHOUT a hash, as every such call since 27 Nov (doc_hash was always empty): the label's hash is not the
+invoice's. Tests: P2gApiLabelLinkTest (new), the fixture's list in the real shape (Hash null, the six links), Parcel2GoFixRoundTest
+testTheLineKeepsItsLabelHashAndItsInvoiceIsStillAskedWithoutOne and testALineKeptWithoutAHashTakesItWhenListedAgain. Code only, no migration.
+
 ## Delivery not billed yet (estimated) (CW-1197, branch `est-delivery`, 30 Nov 2026; DE1-DE12; migration 0087)
 
 Design: `cw_work/cw1197_estimated_delivery/PLAN.md` v3 (two Codex rounds of the plan; the owner's answers of 30 Nov 2026: Q1 yes, its own line

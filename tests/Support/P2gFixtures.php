@@ -57,18 +57,18 @@ final class P2gFixtures
             'OrderLineId' => $olid, 'TransactionId' => $tx, 'PaidDate' => $paid, 'Parcels' => $ps, 'ValueOfContents' => 41.25,
             'DeliveryAddress' => ['ContactName' => self::PERSON, 'Email' => 'test.person@example.com', 'Phone' => '07700 900123', 'Property' => '1', 'Street' => 'Test Street',
                 'Town' => 'Testtown', 'Postcode' => 'TT1 1TT', 'CountryIsoCode' => 'DEU', 'Country' => 'Germany'],
-            // as the REAL list gives it (the lead's read-only probe of 9 Dec 2026, PGL17): Hash empty; the line's hash in its three label links
+            // as the REAL list gives it (the lead's read-only probe of 9 Dec 2026, PGL18): Hash empty; the line's hash in its three label links
             'Hash' => null, 'Links' => self::links($olid, $tx), 'Extras' => []];
     }
 
-    /** A line's hash as its label links give it (PGL17; made up: letters and digits, as the real ones). */
+    /** A line's hash as its label links give it (PGL18; made up: letters and digits, as the real ones). */
     public static function labelHash(int $olid): string
     {
         return 'LblHash' . $olid . 'Zq9';
     }
 
     /**
-     * A line's Links as the real list gives them (PGL17, the probe of 9 Dec 2026; made-up values): the basket's invoice and complete pages
+     * A line's Links as the real list gives them (PGL18, the probe of 9 Dec 2026; made-up values): the basket's invoice and complete pages
      * (their own hash), the tracking page, and three label links (media 1-3) naming the line and its label hash.
      *
      * @return list<array{Name: string, Link: string}>

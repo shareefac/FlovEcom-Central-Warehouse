@@ -313,7 +313,7 @@ final class Parcel2GoFixRoundTest extends P2gTestCase
 
     public function testTheLineKeepsItsLabelHashAndItsInvoiceIsStillAskedWithoutOne(): void
     {
-        // PGL17: the line keeps the hash of its label links (the real list's Hash is empty); the invoice by the line's own number is asked
+        // PGL18: the line keeps the hash of its label links (the real list's Hash is empty); the invoice by the line's own number is asked
         // WITHOUT a hash, as every such call since 27 Nov 2026 (the label's hash is not the invoice's: the invoice link carries another)
         $this->on();
         $this->clockAt = '2026-11-24 12:00:00';
@@ -330,7 +330,7 @@ final class Parcel2GoFixRoundTest extends P2gTestCase
 
     public function testALineKeptWithoutAHashTakesItWhenListedAgain(): void
     {
-        // PGL17: every line live kept before this release has no hash (790 of 790 on 9 Dec 2026); one still in the list takes its label
+        // PGL18: every line live kept before this release has no hash (790 of 790 on 9 Dec 2026); one still in the list takes its label
         // links' hash on the next run (fill only what is empty), and a hash once kept is never changed by a later list
         $this->on();
         $this->clockAt = '2026-11-24 12:00:00';

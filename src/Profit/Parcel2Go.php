@@ -581,7 +581,7 @@ final class Parcel2Go
                     }
                 }
                 // without a hash, as every call since the start (27 Nov 2026: doc_hash was never filled): the hash CW keeps is the LABEL's
-                // (PGL17, from the label link); the invoice link carries another one
+                // (PGL18, from the label link); the invoice link carries another one
                 $bytes ??= $api->invoice($id, 'OrderLineId', null);
                 $inv = P2gInvoice::read($pdf->text($bytes), $id, $tx);
                 $r = $this->store($caller, $acct, $inv);
