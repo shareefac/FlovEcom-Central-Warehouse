@@ -22985,6 +22985,10 @@ never will - their numbers come from the My Orders export import. (c) The invoic
 after the basket's) is asked WITHOUT a hash, as every such call since 27 Nov (doc_hash was always empty): the label's hash is not the
 invoice's. Tests: P2gApiLabelLinkTest (new), the fixture's list in the real shape (Hash null, the six links), Parcel2GoFixRoundTest
 testTheLineKeepsItsLabelHashAndItsInvoiceIsStillAskedWithoutOne and testALineKeptWithoutAHashTakesItWhenListedAgain. Code only, no migration.
+The final review (Codex, 9 Dec): (d) a well-shaped `Hash` that differs from the label links' hash gives NONE (it could be the basket's, and
+a kept hash is never replaced); `Hash` alone counts only when no label link gives one; (e) a link holding a space or a control character
+gives none (parse_url turns a tab of a query into "_"). The go-live kit installs WITHOUT --migrate and checks fresh ok pulls and the job's
+log since its mark (golive_f2). Kept for later (lead): the tracking loop's 20-second stop vs LABEL_RESERVE_SEC (pre-existing, not worse).
 
 ## Delivery not billed yet (estimated) (CW-1197, branch `est-delivery`, 30 Nov 2026; DE1-DE12; migration 0087)
 
