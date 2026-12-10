@@ -12,7 +12,8 @@ use CW\Settings;
  * of every row is allocated by PooledPlanner whatever is on this list). Of the days covered by a report after the main shop's CW start:
  *  parcel_missing  a CW Royal Mail parcel (a manual one with a Royal Mail number too), outbound, labelled that day (UK), in no report of the
  *                  account: it gets no cost, the unit billed for it is in the day's billed-more line (DL86 3; the Codex check r10 #10); not
- *                  one sent through Parcel2Go whose price Parcel2Go's bill already put on that order: left off and counted (CW-1246)
+ *                  one sent through Parcel2Go whose price Parcel2Go's bill already put on that order (and no other carrier's money):
+ *                  left off and counted (CW-1246)
  *  odd_service     a label of that day with no service, a service CW does not map, or another than its CW parcel's: it got no price (DL86 4)
  *  billed_more     a day x Tracked product billed more units (every live bill) than its priced labels by MORE than the setting: red (DL86 7)
  *  manifest        a Special Delivery manifest billed more units than its labels by more than the setting (one with no label at all): red
@@ -360,10 +361,11 @@ final class RoyalMailLook
         }
         // CW Royal Mail parcels of the days in no report of the account (DL86 3): royal_mail, or made by hand with a Royal Mail number (check d,
         // DL57); outbound (a return's service is no label of the account); of a shop the account serves. One sent through Parcel2Go (staff typed
-        // its Royal Mail number in by hand) is left off and counted when Parcel2Go's bill already has its price on THAT order: a live Parcel2Go
-        // bill's money on that CW parcel, from a Parcel2Go label of that number pinned to it, adding up to more than 0 (CW-1246; the owner,
-        // 10 Dec 2026: Royal Mail never billed them, Parcel2Go's price is their cost). Its money on no order (two CW parcels with the number, a
-        // bill undone, a label refunded): still listed.
+        // its Royal Mail number in by hand) is left off and counted when Parcel2Go's bill already has its price on THAT order: live Parcel2Go
+        // bills' money on that CW parcel, from a Parcel2Go label of that number pinned to it, holding the label's PRICE row (an Extra Payment
+        // alone is not its price) and adding up to more than 0, and no other carrier's live money on that parcel (a parcel another account billed
+        // too stays listed) (CW-1246; the owner, 10 Dec 2026: Royal Mail never billed them, Parcel2Go's price is their cost; the Codex final
+        // review M1, M2). Its money on no order (two CW parcels with the number, a bill undone, a label refunded): still listed.
         $shops = array_values(array_filter(array_map(static fn (array $p): ?int => $p['channel_id'], CarrierSettings::parties($db, (int) $account['id']))));
         $returns = array_map('strval', array_keys(array_filter($products, static fn (array $p): bool => $p['kind'] === 'return')));
         if ($shops !== [] && !$redOnly) {
@@ -374,18 +376,21 @@ final class RoyalMailLook
                 $hi = (new \DateTimeImmutable(end($chunk) . ' 00:00:00', $uk))->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
                 $set = array_flip($chunk);
                 foreach ($db->all('SELECT p.channel_id, p.order_ref, p.parcel_ref, p.tracking_no, p.service_code, p.label_at, c.name AS shop, '
-                    . '(SELECT COALESCE(SUM(a.pence), 0) FROM p2g_parcel x JOIN p2g_charge g ON g.account_id = x.account_id AND g.order_line_id = x.order_line_id '
-                    . "JOIN carrier_invoice i ON i.id = g.invoice_id AND i.status = 'live' AND i.carrier = ? JOIN carrier_allocation a ON a.invoice_id = g.invoice_id "
-                    . "AND a.row_no = g.row_no AND a.ended_at IS NULL AND a.dest = 'order' AND a.channel_id = p.channel_id AND a.order_ref = p.order_ref "
-                    . 'AND a.parcel_ref = p.parcel_ref WHERE x.cw_channel_id = p.channel_id AND x.cw_order_ref = p.order_ref AND x.cw_parcel_ref = p.parcel_ref '
-                    . 'AND x.tracking_no = p.tracking_no) AS p2g_pence FROM sale_parcel p '
+                    . '(SELECT COALESCE(SUM(a.pence), 0) > 0 AND COALESCE(SUM(g.kind = \'price\'), 0) > 0 FROM p2g_parcel x JOIN p2g_charge g '
+                    . "ON g.account_id = x.account_id AND g.order_line_id = x.order_line_id JOIN carrier_invoice i ON i.id = g.invoice_id AND i.status = 'live' "
+                    . "AND i.carrier = ? JOIN carrier_allocation a ON a.invoice_id = g.invoice_id AND a.row_no = g.row_no AND a.ended_at IS NULL AND a.dest = 'order' "
+                    . 'AND a.channel_id = p.channel_id AND a.order_ref = p.order_ref AND a.parcel_ref = p.parcel_ref WHERE x.cw_channel_id = p.channel_id '
+                    . 'AND x.cw_order_ref = p.order_ref AND x.cw_parcel_ref = p.parcel_ref AND x.tracking_no = p.tracking_no) '
+                    . 'AND NOT EXISTS (SELECT 1 FROM carrier_allocation o JOIN carrier_invoice oi ON oi.id = o.invoice_id AND oi.status = \'live\' AND oi.carrier <> ? '
+                    . "WHERE o.ended_at IS NULL AND o.dest = 'order' AND o.channel_id = p.channel_id AND o.order_ref = p.order_ref AND o.parcel_ref = p.parcel_ref) "
+                    . 'AS p2g_costed FROM sale_parcel p '
                     . 'JOIN channel c ON c.id = p.channel_id LEFT JOIN carrier_label l ON l.account_id = ? AND l.tracking_no = p.tracking_no '
                     . "WHERE (p.carrier = 'royal_mail' OR ((p.carrier = 'manual' OR (p.carrier = '' AND p.is_manual = 1)) AND REGEXP_LIKE(UPPER(p.tracking_no), "
                     . "'^[A-Z]{2}[0-9]{9}GB$', 'c'))) AND p.removed_at IS NULL AND p.tracking_no IS NOT NULL AND p.tracking_no <> '' AND p.label_at >= ? AND p.label_at < ? "
                     . 'AND p.channel_id IN (' . $marks(count($shops)) . ')' . ($returns === [] ? '' : ' AND p.service_code NOT IN (' . $marks(count($returns)) . ')')
-                    . ' AND l.id IS NULL ORDER BY p.tracking_no', [Parcel2Go::CARRIER, $account['id'], $lo, $hi, ...$shops, ...$returns]) as $p) {
+                    . ' AND l.id IS NULL ORDER BY p.tracking_no', [Parcel2Go::CARRIER, Parcel2Go::CARRIER, $account['id'], $lo, $hi, ...$shops, ...$returns]) as $p) {
                     $d = RoyalMailBills::ukDay((string) $p['label_at']);
-                    if (isset($set[$d]) && (int) $p['p2g_pence'] > 0) {
+                    if (isset($set[$d]) && (int) $p['p2g_costed'] === 1) {
                         $parcel2go++;
                     } elseif (isset($set[$d])) {
                         $product = $flat[(string) $p['service_code']] ?? null;

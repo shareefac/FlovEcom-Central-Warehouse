@@ -79,6 +79,71 @@ final class RoyalMailLookParcel2GoTest extends P2gTestCase
         $this->assertClean();
     }
 
+    /** @return list<string> the "in no report" parcels of DAY by their order */
+    private function missingOrders(?int &$left = null): array
+    {
+        return array_column(array_values(array_filter(RoyalMailLook::forDays(self::$db, $this->rmAccount, [self::DAY], [], [], false, $left),
+            static fn (array $i): bool => $i['kind'] === 'parcel_missing')), 'order_ref');
+    }
+
+    public function testAnExtraPaymentAloneDoesNotLeaveAParcelOff(): void
+    {
+        // the Codex final review M1: the label's own basket cannot be read (its price is on no order), a later basket's Extra Payment of it is on
+        // its parcel: Parcel2Go's PRICE is not on the order, so the parcel stays listed
+        self::order($this->vpg, '1570401', '2026-11-19T09:00:00Z', ['YD000000401GB' => self::DAY . 'T10:00:00Z']);
+        $this->on();
+        $this->clockAt = '2026-11-21 12:00:00';
+        $this->pull([P2gFixtures::apiLine(150000401, 96000401, self::DAY . 'T09:00:00Z', 1, 'OrderProcess', self::RM)], [], [150000401 => ['YD000000401GB']]);
+        $this->clockAt = '2026-11-23 12:00:00';
+        $this->pull([P2gFixtures::apiLine(150000410, 96000410, '2026-11-22T09:00:00Z', 1, 'OrderProcess', self::RM),
+            P2gFixtures::apiLine(150000401, 96000401, self::DAY . 'T09:00:00Z', 1, 'OrderProcess', self::RM)],
+            [96000410 => P2gFixtures::invoiceText(96000410, '22/11/2026', [[150000401, 'Extra Payment', 1, 293, 0], [150000410, self::RM, 1, 319, 64]])],
+            [150000410 => ['YD000000410GB']]);
+        self::assertSame(293, (int) self::$db->value("SELECT COALESCE(SUM(a.pence), 0) FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
+            . "AND i.status = 'live' AND i.carrier = 'parcel2go' WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.order_ref = '1570401'"),
+            'only the Extra Payment is on its order');
+        $left = -1;
+        self::assertSame(['YD000000401GB'], $this->missing($left), 'its price is on no order: listed');
+        self::assertSame(0, $left);
+    }
+
+    public function testAParcelAnotherCarrierAccountAlsoCostsStaysListed(): void
+    {
+        // the Codex final review M2: Parcel2Go priced the parcel, then ANOTHER Royal Mail account's report and bill put a price on it too: it
+        // is costed twice, so it stays on this account's list
+        self::order($this->vpg, '1570401', '2026-11-19T09:00:00Z', ['YD000000401GB' => self::DAY . 'T10:00:00Z']);
+        $this->on();
+        $this->clockAt = '2026-11-25 12:00:00';
+        $this->p2gLabels([150000401 => [96000401, 'YD000000401GB', 319]]);
+        $left = -1;
+        self::assertSame([], $this->missing($left));
+        self::assertSame(1, $left);
+        $other = RmFixtures::account(self::$db, $this->vpg, null, 'active', '0739190000', true)['account'];
+        $rm = new RoyalMailBills(self::$db);
+        RmFixtures::report($rm, Caller::system('rm_test'), $other, [RmFixtures::label('YD000000401GB', 'TPL48HV', self::DAY, '1570401')], self::DAY, self::DAY);
+        $rm->upload(Caller::system('rm_test'), $other, RmBill::page([RmBill::line(self::DAY, 'TPL', 1, 254, '943')], ['invoice' => '9070002246',
+            'date' => 'Nov 23, 2026', 'account' => '0739190000']));
+        self::assertSame(254, (int) self::$db->value("SELECT COALESCE(SUM(a.pence), 0) FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id "
+            . "AND i.status = 'live' AND i.carrier = 'royal_mail' WHERE a.ended_at IS NULL AND a.dest = 'order' AND a.order_ref = '1570401'"),
+            'the other account\'s price is on the same parcel');
+        self::assertSame(['YD000000401GB'], $this->missing($left), 'costed twice: listed');
+        self::assertSame(0, $left);
+    }
+
+    public function testASecondParcelWithTheSameNumberAfterThePinStaysListed(): void
+    {
+        // the Codex final review L4: Parcel2Go's price is pinned to the first parcel; a second CW parcel typed later with the same number is
+        // not left off by the number alone
+        self::order($this->vpg, '1570401', '2026-11-19T09:00:00Z', ['YD000000401GB' => self::DAY . 'T10:00:00Z']);
+        $this->on();
+        $this->clockAt = '2026-11-25 12:00:00';
+        $this->p2gLabels([150000401 => [96000401, 'YD000000401GB', 319]]);
+        self::order($this->vpg, '1570405', '2026-11-19T09:00:00Z', ['YD000000401GB' => self::DAY . 'T11:00:00Z']);
+        $left = -1;
+        self::assertSame(['1570405'], $this->missingOrders($left), 'the second parcel is listed, the first left off');
+        self::assertSame(1, $left);
+    }
+
     public function testAParcelIsListedAgainWhenItsParcel2GoBillIsUndone(): void
     {
         $this->threeParcels();
