@@ -74,7 +74,8 @@ final class RoyalMailViews
             . 'WHERE invoice_id = ? ORDER BY row_no', [$id]);
         $rowsNet = array_sum(array_map(static fn (array $r): int => (int) $r['net_pence'], $rows));
         // what to look at on its days (DL86): a live bill's (a bill no longer in the profit has none)
-        $look = $live && $account !== null ? RoyalMailLook::forBill($this->db, $id) : [];
+        $lookP2g = 0;
+        $look = $live && $account !== null ? RoyalMailLook::forBill($this->db, $id, $lookP2g) : [];
         $red = [];
         foreach ($look as $i) {
             if ($i['kind'] === 'billed_more') {
@@ -92,6 +93,8 @@ final class RoyalMailViews
             'adds_up' => $sum === (int) $b['net_pence'] && $rowsNet === (int) $b['net_pence'] && count($rows) === (int) $b['line_count'],
             'days' => $days,
             'look' => $look,
+            // the CW parcels its list leaves out as sent through Parcel2Go (their price on their order: CW-1246)
+            'look_p2g' => $lookP2g,
             // the days whose money waits, each with why (DL84: a day moves money only when a report covers it and its labels tie)
             'waiting' => $live ? $this->db->all("SELECT day, held_reason AS reason, COUNT(*) AS n, SUM(pence) AS pence FROM carrier_allocation WHERE invoice_id = ? "
                 . "AND ended_at IS NULL AND how = 'waiting' GROUP BY day, held_reason ORDER BY day, held_reason", [$id]) : [],

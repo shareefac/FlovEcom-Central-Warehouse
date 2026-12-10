@@ -12531,6 +12531,7 @@ final class Words
         'rm_look_title' => 'Needs a look',
         'rm_look_hint' => 'Nothing here holds money: every penny is already on an order or a "not on an order" line. Red: billed more than the labels by more than %s%% (a setting).',
         'rm_look_none' => 'Nothing to look at on this bill\'s days.',
+        'rm_look_parcel2go' => 'Parcel2Go parcels not listed: %s (sent through Parcel2Go; Parcel2Go\'s bill already has their price on their order).',
         'rm_look_red' => '%s red',
         'rm_look_what' => 'What',
         'rm_look_detail' => 'Detail',

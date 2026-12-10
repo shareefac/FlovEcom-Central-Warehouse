@@ -258,6 +258,7 @@ final class DeliveryBillsController
             'days' => $p['days'],
             'waitingDays' => $p['waiting'] ?? [],
             'look' => $p['look'] ?? [],
+            'look_p2g' => (int) ($p['look_p2g'] ?? 0),
             'lookPct' => RoyalMailLook::pctText(RoyalMailLook::alarmBp($ctx->db)),
             'rows' => $p['bill_rows'],
             'minutes' => RoyalMailBills::CHECK_MINUTES,

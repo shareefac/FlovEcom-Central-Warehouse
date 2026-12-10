@@ -472,8 +472,9 @@ final class RoyalMailBills
         ksort($days);
         // the "needs a look" list of the bill's days with it (DL86 7): red when a day or a manifest is billed more than its labels by more than
         // the setting; the parcels in no report, the odd services, the money of no label (never money: every penny is in the split above)
+        $lookP2g = 0;
         $look = RoyalMailLook::forDays($this->db, (int) $account['id'], array_values(array_unique(array_map(static fn (array $r): string => (string) $r['service_date'],
-            [...$rows, ...($replaces === null ? [] : self::billRows($this->db, [$replaces]))]))), $rows, $gone);
+            [...$rows, ...($replaces === null ? [] : self::billRows($this->db, [$replaces]))]))), $rows, $gone, false, $lookP2g);
         $red = [];
         foreach ($look as $i) {
             if ($i['kind'] === 'billed_more') {
@@ -489,6 +490,7 @@ final class RoyalMailBills
             'rows' => count($bill['rows']), 'sha256' => $bill['sha256'], 'live_id' => $live === null ? null : (int) $live['id'],
             'same_file' => $live !== null && $live['file_sha256'] === $bill['sha256'], 'where' => $split['where'], 'others' => $split['others'], 'gone' => $split['gone'],
             'plan_sha256' => self::planSha($split), 'days' => array_values($days), 'waiting' => self::waitingOf($s['desired'], 0), 'state' => $account['state'], 'look' => $look,
+            'look_p2g' => $lookP2g,
             'bill_rows' => array_map(static fn (array $r): array => ['row_no' => (int) $r['row_no'], 'service_date' => (string) $r['service_date'],
                 'product_code' => (string) $r['product_code'], 'qty' => (int) $r['qty'], 'net' => (int) $r['net'], 'ref_kind' => (string) $r['ref_kind'],
                 'ref_no' => $r['ref_no'] === null ? null : (string) $r['ref_no'], 'sales_order' => $r['sales_order'] === null ? null : (string) $r['sales_order']], $rows)];

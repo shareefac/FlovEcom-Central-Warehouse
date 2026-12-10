@@ -127,6 +127,9 @@ $lookRed = count(array_filter($look ?? [], static fn (array $i): bool => $i['red
 ?>
 <h2><?= $word('DELIVERY', 'rm_look_title') ?><?php if ($lookRed > 0): ?> <?= $chip('needs', \CW\Ui\Words::say('DELIVERY', 'rm_look_red', $lookRed)) ?><?php endif; ?></h2>
 <p class="hint"><?= $say('DELIVERY', 'rm_look_hint', $lookPct) ?></p>
+<?php if ((int) ($look_p2g ?? 0) > 0): ?>
+<p class="muted delivery-rm-look-p2g"><?= $say('DELIVERY', 'rm_look_parcel2go', \CW\Ui\Html::int((int) $look_p2g)) ?></p>
+<?php endif; ?>
 <?php if (($look ?? []) === []): ?>
 <p class="muted"><?= $word('DELIVERY', 'rm_look_none') ?></p>
 <?php else: ?>

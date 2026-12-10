@@ -11,7 +11,8 @@ use CW\Settings;
  * The "needs a look" list of a Royal Mail (pooled) account (docs/decisions.md DL86 3-7): what staff should look at, NEVER money (every penny
  * of every row is allocated by PooledPlanner whatever is on this list). Of the days covered by a report after the main shop's CW start:
  *  parcel_missing  a CW Royal Mail parcel (a manual one with a Royal Mail number too), outbound, labelled that day (UK), in no report of the
- *                  account: it gets no cost, the unit billed for it is in the day's billed-more line (DL86 3; the Codex check r10 #10)
+ *                  account: it gets no cost, the unit billed for it is in the day's billed-more line (DL86 3; the Codex check r10 #10); not
+ *                  one sent through Parcel2Go whose price Parcel2Go's bill already put on that order: left off and counted (CW-1246)
  *  odd_service     a label of that day with no service, a service CW does not map, or another than its CW parcel's: it got no price (DL86 4)
  *  billed_more     a day x Tracked product billed more units (every live bill) than its priced labels by MORE than the setting: red (DL86 7)
  *  manifest        a Special Delivery manifest billed more units than its labels by more than the setting (one with no label at all): red
@@ -45,23 +46,32 @@ final class RoyalMailLook
         return $billed > $labels && ($billed - $labels) * 10000 > $bp * $labels;
     }
 
-    /** The list for a stored bill: its rows' days (with every live bill of them). @return list<array<string, mixed>> */
-    public static function forBill(Db $db, int $invoiceId): array
+    /**
+     * The list for a stored bill: its rows' days (with every live bill of them).
+     *
+     * @param ?int $parcel2go set to how many CW parcels the list leaves out as sent through Parcel2Go (forDays)
+     * @return list<array<string, mixed>>
+     */
+    public static function forBill(Db $db, int $invoiceId, ?int &$parcel2go = null): array
     {
+        $parcel2go = 0;
         $inv = $db->one('SELECT carrier, account FROM carrier_invoice WHERE id = ?', [$invoiceId]);
         $id = $inv === null ? null : $db->value('SELECT id FROM carrier_account WHERE carrier = ? AND account_no = ?', [(string) $inv['carrier'], (string) $inv['account']]);
         if ($id === null) {
             return [];
         }
-        return self::forDays($db, (int) $id, array_map('strval', $db->column('SELECT DISTINCT service_date FROM carrier_bill_row WHERE invoice_id = ?', [$invoiceId])));
+        return self::forDays($db, (int) $id, array_map('strval', $db->column('SELECT DISTINCT service_date FROM carrier_bill_row WHERE invoice_id = ?', [$invoiceId])), [], [],
+            false, $parcel2go);
     }
 
     /**
      * The list for the days of an account's live bills within the nightly's days (Profit > Delivery bills, the health alert).
      *
+     * @param ?int $parcel2go set to how many CW parcels the list leaves out as sent through Parcel2Go (forDays)
      * @return list<array<string, mixed>>
      */
-    public static function recent(Db $db, int $accountId, \DateTimeImmutable $now, int $days = RoyalMailBills::REPLAN_DAYS, bool $redOnly = false): array
+    public static function recent(Db $db, int $accountId, \DateTimeImmutable $now, int $days = RoyalMailBills::REPLAN_DAYS, bool $redOnly = false,
+        ?int &$parcel2go = null): array
     {
         $a = CarrierSettings::account($db, $accountId);
         $since = $now->setTimezone(new \DateTimeZone('Europe/London'))->modify("-{$days} days")->format('Y-m-d');
@@ -70,7 +80,7 @@ final class RoyalMailLook
         return self::forDays($db, $accountId, array_values(array_unique(array_map('strval', [...$db->column("SELECT DISTINCT r.service_date FROM carrier_bill_row r "
             . "JOIN carrier_invoice i ON i.id = r.invoice_id AND i.status = 'live' AND i.carrier = ? AND i.account = ? WHERE r.service_date >= ?",
             [$a['carrier'], $a['account_no'], $since]), ...$db->column('SELECT DISTINCT day FROM carrier_day_cover WHERE account_id = ? AND day >= ?',
-            [$a['id'], $since])]))), [], [], $redOnly);
+            [$a['id'], $since])]))), [], [], $redOnly, $parcel2go);
     }
 
     /**
@@ -80,10 +90,14 @@ final class RoyalMailLook
      * @param list<array<string, mixed>> $newRows the rows of a bill being checked (invoice 0), counted with the live bills
      * @param list<int> $gone bills that stop counting with it (a corrected file's old bill)
      * @param bool $redOnly only what can be red (the health alert, every 2 minutes: the parcels in no report and the odd labels are not read)
+     * @param ?int $parcel2go set to how many CW parcels in no report the list leaves out because Parcel2Go's price is on their order (CW-1246;
+     *                        0 with $redOnly, which reads no parcel)
      * @return list<array<string, mixed>> each with kind, day, red and its own fields, by day, then kind
      */
-    public static function forDays(Db $db, int $accountId, array $days, array $newRows = [], array $gone = [], bool $redOnly = false): array
+    public static function forDays(Db $db, int $accountId, array $days, array $newRows = [], array $gone = [], bool $redOnly = false,
+        ?int &$parcel2go = null): array
     {
+        $parcel2go = 0;
         $account = CarrierSettings::account($db, $accountId);
         $start = DeliveryBills::startDay($db, (int) $account['main_channel']);
         $marks = static fn (int $n): string => implode(', ', array_fill(0, $n, '?'));
@@ -345,7 +359,11 @@ final class RoyalMailLook
             }
         }
         // CW Royal Mail parcels of the days in no report of the account (DL86 3): royal_mail, or made by hand with a Royal Mail number (check d,
-        // DL57); outbound (a return's service is no label of the account); of a shop the account serves
+        // DL57); outbound (a return's service is no label of the account); of a shop the account serves. One sent through Parcel2Go (staff typed
+        // its Royal Mail number in by hand) is left off and counted when Parcel2Go's bill already has its price on THAT order: a live Parcel2Go
+        // bill's money on that CW parcel, from a Parcel2Go label of that number pinned to it, adding up to more than 0 (CW-1246; the owner,
+        // 10 Dec 2026: Royal Mail never billed them, Parcel2Go's price is their cost). Its money on no order (two CW parcels with the number, a
+        // bill undone, a label refunded): still listed.
         $shops = array_values(array_filter(array_map(static fn (array $p): ?int => $p['channel_id'], CarrierSettings::parties($db, (int) $account['id']))));
         $returns = array_map('strval', array_keys(array_filter($products, static fn (array $p): bool => $p['kind'] === 'return')));
         if ($shops !== [] && !$redOnly) {
@@ -355,14 +373,21 @@ final class RoyalMailLook
                 $lo = (new \DateTimeImmutable($chunk[0] . ' 00:00:00', $uk))->setTimezone($utc)->format('Y-m-d H:i:s');
                 $hi = (new \DateTimeImmutable(end($chunk) . ' 00:00:00', $uk))->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
                 $set = array_flip($chunk);
-                foreach ($db->all('SELECT p.channel_id, p.order_ref, p.parcel_ref, p.tracking_no, p.service_code, p.label_at, c.name AS shop FROM sale_parcel p '
+                foreach ($db->all('SELECT p.channel_id, p.order_ref, p.parcel_ref, p.tracking_no, p.service_code, p.label_at, c.name AS shop, '
+                    . '(SELECT COALESCE(SUM(a.pence), 0) FROM p2g_parcel x JOIN p2g_charge g ON g.account_id = x.account_id AND g.order_line_id = x.order_line_id '
+                    . "JOIN carrier_invoice i ON i.id = g.invoice_id AND i.status = 'live' AND i.carrier = ? JOIN carrier_allocation a ON a.invoice_id = g.invoice_id "
+                    . "AND a.row_no = g.row_no AND a.ended_at IS NULL AND a.dest = 'order' AND a.channel_id = p.channel_id AND a.order_ref = p.order_ref "
+                    . 'AND a.parcel_ref = p.parcel_ref WHERE x.cw_channel_id = p.channel_id AND x.cw_order_ref = p.order_ref AND x.cw_parcel_ref = p.parcel_ref '
+                    . 'AND x.tracking_no = p.tracking_no) AS p2g_pence FROM sale_parcel p '
                     . 'JOIN channel c ON c.id = p.channel_id LEFT JOIN carrier_label l ON l.account_id = ? AND l.tracking_no = p.tracking_no '
                     . "WHERE (p.carrier = 'royal_mail' OR ((p.carrier = 'manual' OR (p.carrier = '' AND p.is_manual = 1)) AND REGEXP_LIKE(UPPER(p.tracking_no), "
                     . "'^[A-Z]{2}[0-9]{9}GB$', 'c'))) AND p.removed_at IS NULL AND p.tracking_no IS NOT NULL AND p.tracking_no <> '' AND p.label_at >= ? AND p.label_at < ? "
                     . 'AND p.channel_id IN (' . $marks(count($shops)) . ')' . ($returns === [] ? '' : ' AND p.service_code NOT IN (' . $marks(count($returns)) . ')')
-                    . ' AND l.id IS NULL ORDER BY p.tracking_no', [$account['id'], $lo, $hi, ...$shops, ...$returns]) as $p) {
+                    . ' AND l.id IS NULL ORDER BY p.tracking_no', [Parcel2Go::CARRIER, $account['id'], $lo, $hi, ...$shops, ...$returns]) as $p) {
                     $d = RoyalMailBills::ukDay((string) $p['label_at']);
-                    if (isset($set[$d])) {
+                    if (isset($set[$d]) && (int) $p['p2g_pence'] > 0) {
+                        $parcel2go++;
+                    } elseif (isset($set[$d])) {
                         $product = $flat[(string) $p['service_code']] ?? null;
                         $out[] = ['kind' => 'parcel_missing', 'day' => $d, 'red' => false, 'channel_id' => (int) $p['channel_id'], 'shop' => (string) $p['shop'],
                             'order_ref' => (string) $p['order_ref'], 'parcel_ref' => (string) $p['parcel_ref'], 'tracking_no' => strtoupper((string) $p['tracking_no']),
