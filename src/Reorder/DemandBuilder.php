@@ -642,7 +642,14 @@ final class DemandBuilder
                     $q[$day] = $n;
                     $w[$day] = [$central, $n];
                 }
-                $r = $math->listing($c['end'], $c['start'], $q, $anomaly, $promoDays, $snapshot, $uns, false, $gap);
+                // a listing whose biggest day in the long window is not above the cap's floor is never capped: no run needed (most listings)
+                $peak = 0;
+                foreach ($q as $day => $n) {
+                    if ($day >= $longFrom && $n > $peak) {
+                        $peak = $n;
+                    }
+                }
+                $r = $peak > $math->capFloor ? $math->listing($c['end'], $c['start'], $q, $anomaly, $promoDays, $snapshot, $uns, false, $gap) : null;
                 $cap = $r === null ? null : $r['cap'];
                 foreach ($w as $day => [$wu, $n]) {
                     $raw[$day] = ($raw[$day] ?? 0) + $wu;
@@ -659,9 +666,11 @@ final class DemandBuilder
             if ($r === null) {
                 continue;
             }
-            $rc = $noCap->listing($c['end'], $c['start'], $capped, $anomaly, $promoDays, $snapshot, $uns, false, $gap);
-            foreach (['r_short_e4', 'r_long_e4', 'rate_e4', 'method', 'valid_short'] as $k) {
-                $r[$k] = $rc[$k];
+            if ($cappedDays !== []) { // the rates from the capped days (no day capped: the same days)
+                $rc = $noCap->listing($c['end'], $c['start'], $capped, $anomaly, $promoDays, $snapshot, $uns, false, $gap);
+                foreach (['r_short_e4', 'r_long_e4', 'rate_e4', 'method', 'valid_short'] as $k) {
+                    $r[$k] = $rc[$k];
+                }
             }
             $r['cap'] = null;
             // the capped days the rate counts (a day with a sale is valid unless before the first sale, no data, an anomaly or a promotion)
