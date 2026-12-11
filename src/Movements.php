@@ -9,7 +9,8 @@ use CW\Relay\RelayLines;
 /**
  * Stock movements that are not sales (plan §3 POST /v1/movements, §8.2, §9):
  *
- *   goods_in, transfer_in, return                on_hand + |qty| x u
+ *   goods_in, transfer_in, return,
+ *   trade_buyback (documents only)               on_hand + |qty| x u
  *   supplier_return, erp_sale, write_off,
  *   transfer_out, trade_sale, stock_out
  *   (the last two: documents only)               on_hand - |qty| x u   (the type sets the sign)
@@ -48,7 +49,8 @@ use CW\Relay\RelayLines;
 final class Movements
 {
     public const TYPES = ['goods_in', 'supplier_return', 'erp_sale', 'adjustment', 'count', 'write_off', 'transfer_out', 'transfer_in', 'return'];
-    private const PLUS = ['goods_in', 'transfer_in', 'return'];
+    /** CW-1259 (docs/decisions.md PH24): `trade_buyback`, a take-back's stock (TRB) coming in from one of our shops, no cost. */
+    private const PLUS = ['goods_in', 'transfer_in', 'return', 'trade_buyback'];
     private const MINUS = ['supplier_return', 'erp_sale', 'write_off', 'transfer_out', 'trade_sale', 'stock_out'];
     private const SUSPENSE = ['goods_in', 'supplier_return', 'erp_sale'];
     /** The only types a site may be granted (the ERP relay, §9). */
@@ -61,10 +63,11 @@ final class Movements
      * Types a document posting books (bookForDocument, I7). `trade_sale` (stock issued on a trade or
      * inter-site document, IM11) and `stock_out` (a stock out record: samples, staff use, a trade sale, goods sent for repair;
      * pack A1, docs/decisions.md SO2) are document-only: record() refuses them with 400 bad_type (I8). Neither carries a cost: what
-     * goes out is valued at the average cost (IM8).
+     * goes out is valued at the average cost (IM8). `trade_buyback` (CW-1259, docs/decisions.md PH24: a take-back, the hand-over the other way
+     * round) is document-only too and carries no cost either: the units come in at the buying price of the moment (no buying price moves).
      */
     public const DOCUMENT_TYPES = ['goods_in', 'supplier_return', 'adjustment', 'count', 'write_off', 'transfer_out', 'transfer_in', 'trade_sale', 'stock_out',
-        'incoming', 'arrive'];
+        'incoming', 'arrive', 'trade_buyback'];
     /**
      * Pack J (0041; docs/decisions.md PJ1): the document types that move the `incoming` bucket instead of on_hand, with their sign: a
      * final supplier invoice's units on their way (`incoming`, its posting), taken out by the receipt against it (`arrive`). Never a

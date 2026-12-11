@@ -3,6 +3,7 @@
 // strip (what the customers owe us in all, what was handed over this month, how many owe something), one board of every customer (what it
 // owes, this month, its last payment; the total under it; a name leads to its part below), then each customer's part at its own address
 // (#customer-<id>, where a payment lands): record a payment received (a fold), and every entry as a board, a payment reversed with a reason.
+// CW-1259: a take-back's entry takes its total off (below nothing: a credit, we owe the customer) and links to the take-back.
 ?>
 <?= $head(\CW\Ui\Words::SEGMENT['handover_balances'], intro: 'handover_balances', look: $lookOnly) ?>
 <?php if ($error !== null): ?>
@@ -33,7 +34,7 @@
     <tr>
       <th scope="row" class="c-head c-item"><a class="o-name" href="#customer-<?= $e($a['id']) ?>"><?= $e($a['name']) ?></a><span class="o-sub"><?= $word('CUSTOMER_KIND', $a['kind']) ?><?php if (!$a['active']): ?> · <?= $word('CUSTOMER', 'off') ?><?php endif; ?></span></th>
       <td class="num" data-label="<?= $word('BALANCE', 'tile_balance') ?>"><?= $money($a['balance']) ?><?php if (str_starts_with($a['balance'], '-')): ?><span class="o-sub"><?= $word('BALANCE', 'credit') ?></span><?php endif; ?></td>
-      <td class="num" data-label="<?= $word('BALANCE', 'tile_month') ?>"><?= $money($a['month_amount']) ?><span class="o-sub"><?= $say('BALANCE', 'handovers_sub', $a['handovers']) ?></span></td>
+      <td class="num" data-label="<?= $word('BALANCE', 'tile_month') ?>"><?= $money($a['month_amount']) ?><span class="o-sub"><?= $say('BALANCE', 'handovers_sub', $a['handovers']) ?><?php if ($a['takebacks'] > 0): ?> · <?= $say('BALANCE', 'takebacks_sub', $a['takebacks']) ?><?php endif; ?></span></td>
       <td data-label="<?= $word('BALANCE', 'last_col') ?>"><?php if ($a['last_payment'] !== null): ?><?= $money($a['last_payment']['amount']) ?><span class="o-sub"><?= $day($a['last_payment']['paid_on']) ?> · <?= $e($a['last_payment']['reference']) ?></span><?php endif; ?></td>
     </tr>
 <?php endforeach; ?>
@@ -87,7 +88,7 @@
     <tbody>
 <?php foreach ($a['entries'] as $x): ?>
       <tr<?php if ($x['reversed_by'] !== null): ?> class="off"<?php endif; ?>>
-        <th scope="row" class="c-head c-item"><?php if ($x['document_id'] !== null): ?><a href="<?= $u('/ui/stock/handovers/' . $x['document_id']) ?>"><?= $say('BALANCE_KIND', $x['kind'], (string) ($x['number'] ?? '')) ?></a><?php else: ?><?= $say('BALANCE_KIND', $x['kind'], '') ?><?php endif; ?><?php if ($x['reversed_by'] !== null): ?> <?= $chip('off', \CW\Ui\Words::BALANCE['reversed_mark']) ?><?php endif; ?><?php if ($x['note'] !== null): ?><span class="o-sub"><?= $e($x['note']) ?></span><?php endif; ?></th>
+        <th scope="row" class="c-head c-item"><?php if ($x['document_id'] !== null): ?><a href="<?= $u((in_array($x['kind'], ['takeback', 'takeback_reversal'], true) ? '/ui/stock/handovers/takeback/' : '/ui/stock/handovers/') . $x['document_id']) ?>"><?= $say('BALANCE_KIND', $x['kind'], (string) ($x['number'] ?? '')) ?></a><?php else: ?><?= $say('BALANCE_KIND', $x['kind'], '') ?><?php endif; ?><?php if ($x['reversed_by'] !== null): ?> <?= $chip('off', \CW\Ui\Words::BALANCE['reversed_mark']) ?><?php endif; ?><?php if ($x['note'] !== null): ?><span class="o-sub"><?= $e($x['note']) ?></span><?php endif; ?></th>
         <td data-label="<?= $word('BALANCE', 'when') ?>"><?php if ($x['paid_on'] !== null): ?><?= $day($x['paid_on']) ?><?php else: ?><?= $when($x['at']) ?><?php endif; ?></td>
         <td data-label="<?= $word('BALANCE', 'amount_col') ?>" class="num chg <?= $e(str_starts_with($x['amount'], '-') ? 'down' : 'up') ?>"><?= $money($x['amount']) ?></td>
         <td data-label="<?= $word('BALANCE', 'ref_col') ?>"><?php if ($x['reference'] !== null): ?><?= $e($x['reference']) ?><?php endif; ?></td>

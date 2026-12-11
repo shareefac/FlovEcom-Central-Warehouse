@@ -190,8 +190,13 @@ final class Sections
                 '/ui/stock/sales/{id}']]]],
             'sales_dispatch' => ['keep' => ['channel'], 'pages' => [['perm' => 'sales.view', 'path' => '/ui/stock/sales/dispatch', 'match' => ['/ui/stock/sales/dispatch*']]]],
             'sales_returns' => ['keep' => ['channel'], 'pages' => [['perm' => 'sales.view', 'path' => '/ui/stock/sales/returns', 'match' => ['/ui/stock/sales/returns*']]]],
-            'handovers' => ['pages' => [['perm' => 'documents.view', 'path' => '/ui/stock/handovers', 'match' => ['/ui/stock/handovers', '/ui/stock/handovers.csv',
-                '/ui/stock/handovers/{id}*'], 'new' => ['perm' => 'doc.TRD.post', 'href' => '/ui/stock/handovers#new', 'label' => 'handovers']]]],
+            // CW-1259 (0101, docs/decisions.md PH22): Trade sales' second Show choice, Take back (stock bought back from one of our shops).
+            'handovers' => ['pages' => [
+                ['key' => 'handovers', 'perm' => 'documents.view', 'path' => '/ui/stock/handovers', 'match' => ['/ui/stock/handovers', '/ui/stock/handovers.csv',
+                    '/ui/stock/handovers/{id}*'], 'new' => ['perm' => 'doc.TRD.post', 'href' => '/ui/stock/handovers#new', 'label' => 'handovers']],
+                ['key' => 'takebacks', 'perm' => 'documents.view', 'path' => '/ui/stock/handovers/takeback', 'match' => ['/ui/stock/handovers/takeback*'],
+                    'new' => ['perm' => 'doc.TRB.post', 'href' => '/ui/stock/handovers/takeback#new', 'label' => 'takebacks']],
+            ]],
             'customers' => ['pages' => [
                 ['key' => 'handover_customers', 'perm' => 'documents.view', 'path' => '/ui/stock/handovers/customers', 'match' => ['/ui/stock/handovers/customers*'],
                     'new' => ['perm' => 'handovers.customers', 'href' => '/ui/stock/handovers/customers#new', 'label' => 'handover_customers']],

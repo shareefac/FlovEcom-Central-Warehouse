@@ -153,10 +153,10 @@ final class DocumentsController
         if (($no = self::poRefusal($ctx, $data['doc'])) !== null) {
             return $no;
         }
-        if ($data['doc']->docType === \CW\Handovers\Handovers::TYPE) {
+        if (in_array($data['doc']->docType, [\CW\Handovers\Handovers::TYPE, \CW\Handovers\Handovers::TAKEBACK], true)) {
             // Pack H (review finding 3 of 14 Oct): a hand-over prints only as its invoice, under the same rule (the company details
-            // confirmed, docs/decisions.md PH8): never as this generic record PDF with its prices.
-            return (new HandoversController())->pdf($ctx);
+            // confirmed, docs/decisions.md PH8): never as this generic record PDF with its prices. CW-1259: a take-back only as its credit note.
+            return (new HandoversController($data['doc']->docType))->pdf($ctx);
         }
         /** @var Document $doc */
         $doc = $data['doc'];

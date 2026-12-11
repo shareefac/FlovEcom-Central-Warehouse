@@ -10350,6 +10350,89 @@ the import compares the text itself), and an invoice number over 100 characters 
 (`testOnlyAWholeIdentifierNamesAnItem`; PRICE_SKIP `bad_reference`). (6) The total taken in on a declaration added up only the 500
 items listed: it is now summed over every line, the page says when a list stops at its limit, and shows both totals
 (`testTheDeclarationTotalCountsEveryLineNotOnlyTheListedItems`).
+<!-- ---- CW-1259 (0101): PH22-PH30, take stock back from a shop. ---- -->
+**PH22. A take-back: stock bought back from one of our shops (CW-1259, 0101; branch `cw1259-shop-takeback` from `e0dbffe8`).** The owner, 11 Dec
+2026 (CW chat): the four physical shops take stock from us at cost + VAT; "it shouldnt be only the products they given back i need to take
+anything back. it doesnt matter which product it is"; "i dont even want to log it ass returns. we just have to take it as we took from shop. as
+we bought it from them back"; the price starts at our buying price and "who ever does it should be able to change the price if they want to";
+"no need my staff will make sure that does not happen" (no approval); the online shops' sales and profit must not change. So a take-back is a
+hand-over the other way round, never the return of a particular hand-over: a NEW document type TRB ("Take-back from a shop", TRB-000001) on
+the document base (draft -> make it final -> cancelled by a new record; a draft stopped, never deleted), its header the same `handover` row
+(the customer, the VAT code chosen, the posted sums and the details as printed; every reader of `handover` now names its document type:
+Counterparties::list counts hand-overs only), its lines any CW item, units above zero and a price per unit before VAT. Not a stock in (SIN)
+with the reason `trade_return`: the owner refuses the word return, SIN has no customer, price, VAT, balance or paper, and SIN's "stock put back
+without a supplier document" approval would apply. One service (`Handovers`, `$type`; `Handovers::takebacks()`), one controller
+(`HandoversController`, one instance per kind) and the same views (the take-back's words over the hand-over's: `Words::TAKEBACK*` are array
+unions over `HANDOVER*`) keep both; the handler is its own (`TakebackHandler`). Screens: Sales › Trade sales gets its second Show choice,
+**Take back** (`/ui/stock/handovers/takeback`, its records under it; Sections key `takebacks`, the head's "Take stock back"); the customers and
+the balances stay one list each.
+
+**PH23. Making it final.** `TakebackHandler::validate`: the customer exists and is on, the warehouse is ours and on (`HandoverHandler::checkWarehouse`),
+every line has an item, units above zero and a price (0 allowed: free stock), the VAT code is known when we are (or may be) VAT registered
+(PH4). `post`: the customer's row FOR SHARE (a payment received waits and sees it, PH11), the sums, the VAT code and rate and both parties as
+printed (`HandoverHandler::fixSums`, now shared with the hand-over: the same statements, moved), the entry on what the customer owes (PH26),
+then the stock in ONE `bookForDocument` (PH24). No price is remembered for the customer (`counterparty_price` stays the hand-overs': what we
+pay is not what they pay). The sums are PH5's (each line to the penny, VAT once on the net, half up); a cancellation's are the original's
+negated (`HandoverHandler::copyHeaderNegated`, shared). The paper is a credit note: the invoice's PDF and rules (PH8: refused until the company
+details printed on it were confirmed; PH9: no legal wording invented) with its own words: "Credit note TRB-000001", "DRAFT — NOT A CREDIT
+NOTE", from our company to the shop. Whether it serves as a VAT credit note is the accountant's to say (as PH9 says of the invoice).
+
+**PH24. The stock: `trade_buyback` (a new movement word, document-only).** On hand + units at the take-back's warehouse, no cost on the
+ledger row (Movements::PLUS and DOCUMENT_TYPES; never in Movements::TYPES, so record() and the API refuse it; not a Stock::COST_TYPE). Not
+`adjustment` (SIN's word): the item's history would say "Stock correction" for a purchase from a shop, and the checks could not tell a buy-back
+from a correction (H6). stock_ledger.movement_type is a VARCHAR(32): no schema change. Words: "Taken back from a shop" / "Taken back" (green).
+The way back to ERPNext (RollbackExport::CARRIED_TYPES) carries it as stock that came in (a Material Receipt), as a stock in. Not a sale
+(ReportRefresh::SALE_MOVES unchanged).
+
+**PH25. The price: our buying price, then the cost hint, then typed; always changeable.** A new line's price (`Handovers::takebackPrice`): our
+buying price now (`item_cost.unit_cost_e4`, the price Stock value, Real profit and Own items use; £0 is a price: free), else the hand-over's
+cost hint (CostHints::suggested: the last supplier price, else the average cost so far), else none (the person types it; making it final
+refuses a line without a price, 422 `price_required`). `price_from`: buying_price, cost, typed, none. The page shows "Our buying price: £x"
+under each line's price box. The price is changed like any line's (the table, or a price typed when adding). The customer's remembered
+hand-over price is never used (the owner said our buying price).
+
+**PH26. What the customer owes: down by the take-back's total; below nothing we owe the shop.** `counterparty_entry` gains `takeback` (minus
+the gross; never above nothing, a CHECK) and `takeback_reversal` (plus; its cancellation). The balance is still every entry added up. Below
+nothing the Balances page says "a credit: we owe the customer" (as before for an overpayment); the entry "Take-back TRB-…" links to the
+take-back; the board counts the take-backs beside the hand-overs. `handovers.allow_overpayment` is about payments received only: off, a
+payment is refused while the balance is nothing or a credit (409 `nothing_owed`) or when it is more than the balance (409 `more_than_owed`);
+a take-back is never refused for the balance it leaves. Paying the shop back (money from us to them) is not recorded in CW (not asked; the
+next hand-over uses the credit first). GBP example: hand-over £12.00 owed; take-back of £18.00 -> -£6.00 (we owe £6.00); a payment is refused
+(`nothing_owed`); a hand-over of £12.00 -> £6.00 owed.
+
+**PH27. Cancelling a take-back.** A new record (Documents::reverse; a reason offered for cancellations) that takes the units out again and
+puts the total back on (`takeback_reversal`); this one stays, marked cancelled. A protected item (strict or stopped) never goes below zero by it
+(SO3, the hand-over's rule): `TakebackHandler::reverse`, after its rows with foreign keys (I21), locks the balances of what leaves FOR UPDATE in
+Stock::lock's order (the warehouse, the items in id order) and refuses (422 `below_zero`) when a protected item would end with less available
+(on hand - reserved) than nothing; Movements::reverseDocument books the negation right after on the same rows, so nothing slips between, and
+every way a take-back is cancelled passes there (its page, the records' page `/ui/documents/{id}/reverse`, a reviewer's rejection when someone
+switched its check on). A refusal rolls it all back (TakebacksTest: `testItsCancellationNeverTakesAProtectedItemBelowZero`, both paths;
+`testItsCancellationIsCheckedAgainOnTheBalancesItHolds`, another session's hand-over put in while the cancellation is on its way, with
+HookedStatement). An unprotected (legacy) item may go below zero, as on a stock out. Never a reviewer's OK: it puts nothing back on hand (I32
+counts units back only).
+
+**PH28. No approval step.** TRB starts with every rule off (no reviewer check, no blocking approval, the OK first for a big record off with
+the hand-over's sizes 500 units / £2,000 kept), each switchable on the Approval Rules page like any record's; `approvalUnits()` is 0 (the
+"stock put back without a supplier document" approval of ADJ/SIN does not apply: this is a purchase from a shop with its price and paper).
+
+**PH29. Who.** `doc.TRB.post` (makes, finishes, cancels and copies take-backs) has the hand-overs' jobs: the purchasing desk and manager in the
+code (Permissions::MAP); 0101 seeds the stored row from `doc.TRD.post`'s stored row (production 11 Dec 2026: `purchasing_manager,purchasing_desk`),
+so whoever keeps hand-overs keeps take-backs. Staff 1 and staff 2 (production, read 11 Dec 2026) both hold `purchasing_manager`: both keep them
+(lesson 21; TakebackScreensTest drives both job lists). Never admin (I12); `documents.view` reads them. Routes guarded by `doc.TRB.post`, the
+service re-checks the roles inside its transaction; the hand-overs' routes and service never touch a take-back (404) nor the other way round.
+
+**PH30. The checks, and what does not change.** HandoverInvariants: H1-H4 now hold for both kinds (a final take-back has exactly one
+`takeback` entry of minus its gross on its customer, its posted cancellation one `takeback_reversal` of plus it; its sums are its lines'; it
+books only `trade_buyback` on hand at its warehouse, per item plus its lines' units); H2 names an entry whose kind is not its record's; H6:
+every `trade_buyback` ledger row belongs to a take-back. Nothing else moves: a take-back and its cancellation change only the record (document,
+lines, posting, number, header), the entries, the audit rows and the stock (ledger, balances, value order, the websites' feed) - proved table by
+table with CHECKSUM TABLE (TakebacksTest `testNoBuyingPriceSaleOrProfitMoves`); the cost job (CostEngine reads priced `goods_in` rows and
+supplier invoices only) reads nothing of it, so the buying price stays where it is (the units come in at the price of the moment) and no
+shop's profit moves; GBP example: 10 on hand at £2.00, 10 taken back at £1.50 -> 20 at £2.00 (booked at the line's price instead it would be
+£1.75 and every later online sale's cost and profit would move). 0101: the kind of record, its number series and its rule's baseline; the two
+entry kinds and the two CHECKs that name the kinds (dropped and made again in one ALTER, the rows kept); `doc.TRB.post` and its baseline. No
+table, column (other than the ENUM), key or setting. A rollback leaves them (the release before ignores them until a take-back exists; then its
+nightly H2 names each take-back entry: fix forward).
 <!-- ---- end of pack H ---- -->
 
 ## Pack J: the owner's day-one purchasing workflow -- invoices made final at a set time, goods on their way, claims (worktree `pack-j`, 15 Oct 2026)

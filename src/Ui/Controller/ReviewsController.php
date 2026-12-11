@@ -119,6 +119,8 @@ final class ReviewsController
                     'SINV', 'SCN', 'DN' => self::purchasingPath($doc->docType, $doc->id),
                     // Pack H: a hand-over, and a cancellation of one, on its own page in Stock > Hand-overs.
                     'TRD' => \CW\Handovers\Handovers::PATH . '/' . $doc->id,
+                    // CW-1259: a take-back, and a cancellation of one, on its own page in Sales › Trade sales › Take back.
+                    'TRB' => \CW\Handovers\Handovers::TAKEBACK_PATH . '/' . $doc->id,
                     // A stock record (pack A1), and a cancellation of one, on its own page in Stock.
                     default => StockOps::kindOf($doc->docType) !== null ? StockOps::PATHS[(string) StockOps::kindOf($doc->docType)] . '/' . $doc->id
                         : '/ui/documents/' . $doc->id,
@@ -239,6 +241,7 @@ final class ReviewsController
                 $grn => 'receipt',
                 $stock !== null => 'stock',
                 $task['doc_type'] === 'TRD' => 'handover',
+                $task['doc_type'] === 'TRB' => 'takeback', // CW-1259
                 $task['doc_type'] === 'DN' => 'return',
                 in_array($task['doc_type'], ['SINV', 'SCN'], true) => 'invoice',
                 default => 'record',
@@ -250,9 +253,9 @@ final class ReviewsController
         if (in_array($task['doc_type'], ['SINV', 'SCN', 'DN'], true)) {
             return HtmlResponse::redirect(Html::url(self::purchasingPath((string) $task['doc_type'], $docId), ['notice' => $notice]));
         }
-        if ($task['doc_type'] === 'TRD') {
-            // Pack H: a hand-over's check comes back to the hand-over's page.
-            return HtmlResponse::redirect(Html::url(\CW\Handovers\Handovers::PATH . '/' . $docId, ['notice' => $notice]));
+        if ($task['doc_type'] === 'TRD' || $task['doc_type'] === 'TRB') {
+            // Pack H: a hand-over's check comes back to the hand-over's page (CW-1259: a take-back's to the take-back's).
+            return HtmlResponse::redirect(Html::url(\CW\Handovers\Handovers::KINDS[(string) $task['doc_type']]['path'] . '/' . $docId, ['notice' => $notice]));
         }
         if ($po) {
             return HtmlResponse::redirect(Html::url('/ui/purchasing/orders/' . ($task['reverses_id'] ?? $docId), ['notice' => $notice]));

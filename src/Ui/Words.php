@@ -98,6 +98,8 @@ final class Words
         // Pack H (0038): hand-overs, customers and their balances, the duty register.
         'HANDOVER', 'HANDOVER_NOTICE', 'HANDOVER_ERROR', 'HANDOVER_PDF', 'CUSTOMER', 'CUSTOMER_KIND', 'CUSTOMER_FIELD_ERROR', 'CUSTOMER_ERROR',
         'CUSTOMER_NOTICE', 'PRICE_SKIP', 'BALANCE', 'BALANCE_KIND', 'BALANCE_NOTICE', 'BALANCE_ERROR', 'DUTY', 'DUTY_STAMP',
+        // CW-1259 (0101): take-backs, stock bought back from one of our shops (each group: its own words over the hand-over's)
+        'TAKEBACK', 'TAKEBACK_NOTICE', 'TAKEBACK_ERROR', 'TAKEBACK_PDF',
         // --- Pack J (0041): goods on their way
         'ARRIVALS', 'ARRIVAL_STATE', 'RECEIVE_MODE', 'STAMP_ANSWER', 'ARRIVAL_ERROR',
         // --- Pack RB (0046): the rollback file
@@ -405,6 +407,7 @@ final class Words
         // --- end of Pack G
         // Pack H (0038): Stock > Hand-overs, and the duty register in Purchasing > Goods in.
         'handovers' => 'Trade sales',
+        'takebacks' => 'Take back', // CW-1259 (0101, PH22): stock bought back from one of our shops
         'handover_customers' => 'Customers',
         'handover_balances' => 'Balances',
         'duty' => 'Duty register',
@@ -460,6 +463,7 @@ final class Words
         'returns' => 'New return to a supplier',
         // Pack H (0038).
         'handovers' => 'New hand-over',
+        'takebacks' => 'Take stock back', // CW-1259
         'handover_customers' => 'New customer',
     ];
 
@@ -886,6 +890,11 @@ final class Words
         'handover_customer' => ['One customer: its details, the prices it paid last and its hand-overs.', 'Change the details when they change.'],
         'handover_balances' => ['What each customer owes us for the stock handed to it, less the payments received.',
             'Record a payment when the money arrives.'],
+        // CW-1259 (0101; docs/decisions.md PH22): take-backs.
+        'takebacks' => ['Stock we take back from one of our shops: any item, at our buying price or the price you type.',
+            'Start a take-back, add the items and make it final: the stock comes into the warehouse and the total comes off what the shop owes.'],
+        'takeback' => ['One take-back: who the stock comes back from, the items, the prices and the credit note.',
+            'Add the items, check the prices, then make it final.'],
         'duty' => ['The vaping duty register: every delivery line that needed the duty stamp check, from the deliveries booked in.',
             'Filter it and download it when someone asks for the records.'],
     ];
@@ -3759,6 +3768,7 @@ final class Words
         'ADJ' => 'Adjustment',
         'WO' => 'Write-off',
         'TRD' => 'Hand-over',
+        'TRB' => 'Take-back', // CW-1259 (0101)
         'SIN' => 'Stock in',
         'SOUT' => 'Stock out',
         'TRF' => 'Transfer',
@@ -3778,6 +3788,7 @@ final class Words
         'ADJ' => 'Adjustments',
         'WO' => 'Write-offs',
         'TRD' => 'Hand-overs',
+        'TRB' => 'Take-backs', // CW-1259 (0101)
         'SIN' => 'Stock in records',
         'SOUT' => 'Stock out records',
         'TRF' => 'Transfers',
@@ -5080,6 +5091,7 @@ final class Words
         'transfer_out' => 'Moved to another warehouse',
         'transfer_in' => 'Moved from another warehouse',
         'trade_sale' => 'Trade sale',
+        'trade_buyback' => 'Taken back from a shop', // CW-1259 (PH24): a take-back's stock coming in
         'stock_out' => 'Stock out',
         'opening' => 'Opening stock',
         'merge_in' => 'Joined from a duplicate',
@@ -6765,6 +6777,7 @@ final class Words
         'transfer_out' => 'Moved out',
         'transfer_in' => 'Moved in',
         'trade_sale' => 'Trade sale',
+        'trade_buyback' => 'Taken back', // CW-1259
         'stock_out' => 'Stock out',
         'opening' => 'Opening',
         'merge_in' => 'Joined in',
@@ -11001,6 +11014,7 @@ final class Words
         // ---- end Pack E
         // Pack H (0038).
         'handover' => 'Hand-overs',
+        'takeback' => 'Take-backs', // CW-1259 (0101)
         'counterparty' => 'Customers of hand-overs',
         'erp_copy' => 'Invoices from ERPNext', // CW-917 (EC14)
         'api' => 'API keys', // 0063 (AK3)
@@ -11130,6 +11144,10 @@ final class Words
         'handover.create' => 'Hand-over started',
         'handover.header' => 'Hand-over\'s details changed',
         'handover.copy' => 'Hand-over copied',
+        // CW-1259 (0101): take-backs.
+        'takeback.create' => 'Take-back started',
+        'takeback.header' => 'Take-back\'s details changed',
+        'takeback.copy' => 'Take-back copied',
         'counterparty.add' => 'Customer added',
         'counterparty.change' => 'Customer changed',
         'counterparty.switch_off' => 'Customer switched off',
@@ -11160,6 +11178,7 @@ final class Words
         'doc.ADJ.post' => 'Correct stock and write it off (Adjustments)',
         'doc.WO.post' => 'Write stock off (coming later)',
         'doc.TRD.post' => 'Hand stock to sister shops, our shop units and trade customers (Hand-overs)',
+        'doc.TRB.post' => 'Take stock back from our shops (Trade sales › Take back)', // CW-1259 (0101)
         'doc.SIN.post' => 'Book stock in without a supplier delivery (Stock in)',
         'doc.SOUT.post' => 'Book stock out without a website sale (Stock out)',
         'doc.TRF.post' => 'Move stock between warehouses and places (Transfers)',
@@ -14926,6 +14945,75 @@ final class Words
         'gross' => 'Total',
     ];
 
+    // ---- CW-1259 (0101; docs/decisions.md PH22-PH30): take-backs (stock bought back from one of our shops). Each group is its own words over
+    // the hand-over's (array union: what is not said here is the hand-over's), so the shared views ask one group for every word. ----
+
+    /** Sales › Trade sales › Take back (HandoversController for TRB, the hand-over's views). */
+    public const TAKEBACK = [
+        'how' => 'How a take-back works',
+        'search' => 'Find a take-back by its number, the customer, their reference or a note',
+        'any_state' => 'Every take-back not stopped',
+        'start' => 'Take stock back from a shop',
+        'start_text' => 'Choose who the stock comes back from. You add the items on the next page.',
+        'start_button' => 'Start the take-back',
+        'no_customers_text' => 'A take-back comes from a customer: one of our shop units, a sister shop or a trade customer. Add one first.',
+        'none' => 'No take-backs yet',
+        'none_text' => 'When we take stock back from one of our shops, start a take-back here. Any item can come back.',
+        'none_filter' => 'No take-back fits your filter',
+        'none_filter_text' => 'Your filter hides every take-back.',
+        'record' => 'Take-back',
+        'next_reversal' => 'Undoes %s.',
+        'add_row' => '+ Start a take-back',
+        'f_customer' => 'Taken back from',
+        'f_warehouse' => 'Stock comes into',
+        'pdf' => 'Credit note (PDF)',
+        'facts' => 'About this take-back',
+        'warehouse' => 'Stock comes into',
+        'add_price_hint' => 'Leave the price empty to use our buying price. You can change any price before you make it final.',
+        'line_buying' => 'Our buying price: %s',
+        'gross' => 'Total taken off what the customer owes',
+        'final_does' => 'The stock comes into the warehouse now and the total comes off what the customer owes (below nothing, we owe them). No buying price, sale or profit changes.',
+        'final_button' => 'Make it final: the stock comes in',
+        'cancel_title' => 'Cancel this take-back',
+        'cancel_text' => 'A new record takes the stock out again and puts the amount back on what the customer owes. This one stays, marked cancelled.',
+        'cancel_button' => 'Cancel it: take the stock out again',
+        'copy_text' => 'A new draft with the same customer, items and prices. Use it for a stopped or cancelled one, or one made before the company details were confirmed.',
+    ] + self::HANDOVER;
+
+    /** The notices of a take-back's page. */
+    public const TAKEBACK_NOTICE = [
+        'created' => 'The take-back is started. Add the items below.',
+        'posted' => 'Take-back %s is final. The stock is in the warehouse and the total is off what the customer owes.',
+        'submitted' => 'The take-back waits for a reviewer\'s OK. Nothing has moved yet.',
+        'reversed' => 'Cancellation %s is final: the stock is out again and the amount is back on what the customer owes.',
+        'copied' => 'This is a new draft copied from the other take-back. Check it, then make it final.',
+    ] + self::HANDOVER_NOTICE;
+
+    /** A take-back's refusals, by code. */
+    public const TAKEBACK_ERROR = [
+        'warehouse_required' => 'Choose the warehouse the stock comes into. Nothing was saved.',
+        'not_own_stock' => 'That warehouse holds another account\'s stock. Stock is only taken back into our own. Nothing was saved.',
+        'vat_code_required' => 'No VAT code applies. Choose one on this take-back, or give the customer or the company details one. Nothing moved.',
+        'below_zero' => 'Line %s: %s would go below zero (%s free, %s would leave again). Nothing moved.',
+        'too_many_lines' => 'A take-back has at most %s lines. Start another one. Nothing was saved.',
+        'not_handover' => 'This is not a take-back.',
+        'company_not_confirmed' => 'The credit note is not printed: the company details are not confirmed yet. A reviewer confirms them on the Company page.',
+        'company_not_confirmed_posted' => 'The credit note is not printed: the company details were not confirmed when this take-back was made final. Copy it into a new draft once they are confirmed, and cancel this one.',
+        'vat_code_missing' => 'The credit note is not printed: no VAT code applies. Give the company details a VAT code for our invoices.',
+        'no_invoice' => 'A cancellation record has no credit note. Open the take-back it cancels.',
+        'version_conflict' => 'Someone changed this take-back while you had it open. Look at it again. Nothing was saved.',
+        'role_not_allowed' => 'Your job does not keep take-backs. Nothing was saved.',
+        'admin_cannot_post' => 'Admin does not keep take-backs. Nothing was saved.',
+        'not_draft' => 'This take-back is not a draft any more: it was made final or stopped already. Nothing was done twice.',
+    ] + self::HANDOVER_ERROR;
+
+    /** The words printed on a take-back's credit note (HandoverPdf): the invoice's layout, from our company to the shop. */
+    public const TAKEBACK_PDF = [
+        'title' => 'Credit note %s',
+        'not_an_invoice' => 'DRAFT — NOT A CREDIT NOTE',
+        'details' => 'Credit note',
+    ] + self::HANDOVER_PDF;
+
     /** Stock > Hand-overs > Customers (views handover_customers / handover_customer / handover_customer_fields). */
     public const CUSTOMER = [
         'search' => 'Find a customer by name, company number, VAT number or e-mail',
@@ -15079,6 +15167,7 @@ final class Words
         'credit' => 'a credit: we owe the customer',
         'tile_month' => 'Handed over this month',
         'handovers_sub' => '%s hand-overs in all',
+        'takebacks_sub' => '%s take-backs', // CW-1259: the take-backs that took their totals off
         'last_paid' => 'Last payment: %s on %s (reference %s).',
         'pay' => 'Record a payment received',
         'pay_text' => 'Type the amount that arrived, the day and the bank reference. A payment recorded by mistake is reversed, never deleted.',
@@ -15106,6 +15195,9 @@ final class Words
         'handover_reversal' => 'Cancellation %s',
         'payment' => 'Payment received',
         'payment_reversal' => 'Payment reversed',
+        // CW-1259 (0101): a take-back takes its total off; its cancellation puts it back.
+        'takeback' => 'Take-back %s',
+        'takeback_reversal' => 'Cancelled take-back: %s',
     ];
 
     /** The balances page's notices (%s: the balance now). */
@@ -15438,7 +15530,7 @@ final class Words
         // The item page (docs/decisions.md IV4, IV5): a movement's cell by kind (in green, a sale blue, a count or correction purple, out amber,
         // a loss red, a reservation's own steps grey, a join navy); a store's state of the item.
         'MOVE_KIND' => ['goods_in' => 'done', 'arrive' => 'done', 'return' => 'done', 'opening' => 'done', 'transfer_in' => 'done', 'merge_in' => 'done',
-            'split_in' => 'done', 'unship' => 'done', 'commit' => 'info', 'commit_release' => 'info', 'adopt' => 'info', 'ship' => 'info', 'erp_sale' => 'info',
+            'split_in' => 'done', 'unship' => 'done', 'trade_buyback' => 'done', 'commit' => 'info', 'commit_release' => 'info', 'adopt' => 'info', 'ship' => 'info', 'erp_sale' => 'info',
             'trade_sale' => 'info', 'incoming' => 'info', 'uncancel' => 'info', 'count' => 'review', 'adjustment' => 'review', 'stock_out' => 'needs',
             'supplier_return' => 'needs', 'transfer_out' => 'needs', 'write_off' => 'blocked', 'reserve' => 'waiting', 'release' => 'waiting',
             'expire' => 'waiting', 'cancel' => 'waiting', 'merge_out' => 'off', 'split_out' => 'off'],

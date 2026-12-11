@@ -251,6 +251,9 @@ final class Permissions
         'handovers.pay' => ['purchasing_desk', 'purchasing_manager'],
         'duty.view' => ['goods_in', 'purchasing_desk', 'purchasing_manager', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'manager'],
         // ---- end of pack H ----
+        // CW-1259 (0101; docs/decisions.md PH29): take-backs (TRB, stock bought back from one of our shops): the jobs that keep hand-overs
+        // (0101 seeds the stored row from doc.TRD.post's); documents.view reads them. Never admin (I12).
+        'doc.TRB.post' => ['purchasing_desk', 'purchasing_manager'],
         // ---- Profit step 1 (0074; docs/decisions.md PR23): the Profit section, read only: what each order was sold for, what it cost to buy
         // and the margin. Only the Finance job holds it, and nobody has that job until the owner says who (he names them).
         // CW-1198 (0088, OV2): the business owner's job too; production's stored row names finance only, so the job is added on the read

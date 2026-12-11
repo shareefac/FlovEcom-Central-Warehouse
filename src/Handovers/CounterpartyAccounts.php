@@ -23,6 +23,11 @@ use CW\Staff\StaffRoles;
  * (documents.view on the screens); handovers.pay (the purchasing desk and manager, never admin) records and reverses payments. A payment
  * more than the balance is refused (409 more_than_owed) unless handovers.allow_overpayment is on (then the balance goes into credit).
  * Receivables stay with the accountant (IM11): this is CW's record of the hand-overs and the payments people tell it about.
+ *
+ * CW-1259 (0101; docs/decisions.md PH26): a take-back made final takes its gross OFF the balance (`takeback`, minus), its cancellation puts it
+ * back (`takeback_reversal`). Below nothing the customer has a credit: we owe the shop (the screens say so). handovers.allow_overpayment is
+ * about payments received only: while it is off a payment is refused when the balance is nothing or a credit (409 nothing_owed) or the
+ * payment is more than it (409 more_than_owed); a take-back is never refused for the balance it leaves (stock and its paper come first).
  */
 final class CounterpartyAccounts
 {
@@ -43,7 +48,8 @@ final class CounterpartyAccounts
 
     /**
      * Every customer with an entry, and every switched-on one: id, kind, name, active, the balance (what it owes us; negative: a credit),
-     * what was handed over this month (UK month, gross, net of cancellations), the last payment, how many hand-overs are final.
+     * what was handed over this month (UK month, gross, net of cancellations), the last payment, how many hand-overs are final, how many
+     * take-backs (CW-1259; each counted once, cancelled or not, as the hand-overs).
      *
      * @return list<array<string, mixed>>
      */
@@ -62,7 +68,8 @@ final class CounterpartyAccounts
             'SELECT c.id, c.kind, c.name, c.is_active, (SELECT COALESCE(SUM(e.amount), 0) FROM counterparty_entry e WHERE e.counterparty_id = c.id) AS balance, '
             . "(SELECT COALESCE(SUM(e.amount), 0) FROM counterparty_entry e WHERE e.counterparty_id = c.id AND e.kind IN ('handover', 'handover_reversal') "
             . 'AND e.created_at >= ?) AS month_amount, '
-            . "(SELECT COUNT(*) FROM counterparty_entry e WHERE e.counterparty_id = c.id AND e.kind = 'handover') AS handovers "
+            . "(SELECT COUNT(*) FROM counterparty_entry e WHERE e.counterparty_id = c.id AND e.kind = 'handover') AS handovers, "
+            . "(SELECT COUNT(*) FROM counterparty_entry e WHERE e.counterparty_id = c.id AND e.kind = 'takeback') AS takebacks "
             . 'FROM counterparty c WHERE c.is_active = 1 OR EXISTS (SELECT 1 FROM counterparty_entry e WHERE e.counterparty_id = c.id) ORDER BY c.name',
             [$monthStart],
         ) as $c) {
@@ -70,7 +77,7 @@ final class CounterpartyAccounts
             $last = $lastPaid[$id] ?? null;
             $out[] = ['id' => $id, 'kind' => (string) $c['kind'], 'name' => (string) $c['name'], 'active' => (int) $c['is_active'] === 1,
                 'balance' => HandoverMath::money((string) $c['balance']), 'month_amount' => HandoverMath::money((string) $c['month_amount']),
-                'handovers' => (int) $c['handovers'],
+                'handovers' => (int) $c['handovers'], 'takebacks' => (int) $c['takebacks'],
                 'last_payment' => $last === null ? null : ['amount' => HandoverMath::negate((string) $last['amount']), 'paid_on' => (string) $last['paid_on'],
                     'reference' => (string) $last['reference']]];
         }

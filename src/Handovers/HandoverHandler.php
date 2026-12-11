@@ -106,16 +106,8 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
         if ((int) $c['is_active'] !== 1) {
             throw new CwException('customer_off', "{$c['name']} is switched off", 422, ['field' => 'counterparty']);
         }
-        $company = (new CompanyDetails($db))->company();
-        [$vatCode, $rate] = $this->vatFor($db, $h, $company);
-        $sums = HandoverMath::totals($lines, $rate);
-        $buyer = ['name' => (string) $c['name'], 'kind' => (string) $c['kind'], 'address' => (string) $c['address'], 'company_number' => (string) $c['company_number'],
-            'vat_number' => (string) $c['vat_number'], 'email' => (string) $c['email'], 'phone' => (string) $c['phone'], 'version' => (int) $c['version']];
         $now = Clock::db($this->now());
-        $db->exec('UPDATE handover SET vat_code = ?, vat_rate = ?, currency = ?, net_amount = ?, vat_amount = ?, gross_amount = ?, company_version = ?, '
-            . 'company_confirmed = ?, company_snapshot = CAST(? AS JSON), buyer_snapshot = CAST(? AS JSON), updated_at = ? WHERE document_id = ?',
-            [$vatCode, $rate, (string) ($company['currency'] ?? 'GBP'), $sums['net'], $sums['vat'], $sums['gross'], (int) $company['version'], $company['confirmed'] ? 1 : 0,
-                json_encode($company, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), json_encode($buyer, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), $now, $doc->id]);
+        $sums = $this->fixSums($db, $doc->id, $h, $c, $lines, $now);
         // The prices remembered for the customer: each item's price on this hand-over (its last line), unless a later day set one.
         $day = (string) ($doc->docDate ?? $this->now()->setTimezone(new \DateTimeZone('Europe/London'))->format('Y-m-d'));
         $prices = [];
@@ -156,13 +148,7 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
 
     public function reverse(Db $db, Document $original, Document $reversal, array $lines, Caller $caller, string $opKey): void
     {
-        $h = self::header($db, $original->id) ?? throw new \LogicException("hand-over {$original->id} has no header");
-        $neg = static fn (mixed $v): ?string => $v === null ? null : HandoverMath::negate((string) $v);
-        $now = Clock::db($this->now());
-        $db->exec('INSERT INTO handover (document_id, counterparty_id, vat_code, vat_rate, currency, net_amount, vat_amount, gross_amount, company_version, '
-            . 'company_confirmed, company_snapshot, buyer_snapshot, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), ?, ?)',
-            [$reversal->id, (int) $h['counterparty_id'], $h['vat_code'], $h['vat_rate'], (string) $h['currency'], $neg($h['net_amount']), $neg($h['vat_amount']),
-                $neg($h['gross_amount']), $h['company_version'], $h['company_confirmed'], $h['company_snapshot'], $h['buyer_snapshot'], $now, $now]);
+        self::copyHeaderNegated($db, $original->id, $reversal->id, Clock::db($this->now()));
         $e = $db->one("SELECT counterparty_id, amount FROM counterparty_entry WHERE document_id = ? AND kind = 'handover'", [$original->id])
             ?? throw new \LogicException("hand-over {$original->id} has no entry on what the customer owes");
         $db->insert("INSERT INTO counterparty_entry (counterparty_id, kind, amount, document_id, created_by, created_actor) VALUES (?, 'handover_reversal', ?, ?, ?, ?)",
@@ -177,6 +163,41 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
     public static function header(Db $db, int $documentId): ?array
     {
         return $db->one('SELECT * FROM handover WHERE document_id = ?', [$documentId]);
+    }
+
+    /**
+     * What a posting fixes on the header of a hand-over or a take-back (CW-1259 shares it, docs/decisions.md PH23): the VAT code and rate used
+     * (vatFor), the sums (HandoverMath), our company's details as printed and the customer's (the customer row as the posting read it, FOR
+     * SHARE). Returns the sums.
+     *
+     * @param array<string, mixed> $h the handover row
+     * @param array<string, mixed> $c the counterparty row
+     * @param list<array<string, mixed>> $lines
+     * @return array{net: string, vat: string, gross: string}
+     */
+    public function fixSums(Db $db, int $documentId, array $h, array $c, array $lines, string $now): array
+    {
+        $company = (new CompanyDetails($db))->company();
+        [$vatCode, $rate] = $this->vatFor($db, $h, $company);
+        $sums = HandoverMath::totals($lines, $rate);
+        $buyer = ['name' => (string) $c['name'], 'kind' => (string) $c['kind'], 'address' => (string) $c['address'], 'company_number' => (string) $c['company_number'],
+            'vat_number' => (string) $c['vat_number'], 'email' => (string) $c['email'], 'phone' => (string) $c['phone'], 'version' => (int) $c['version']];
+        $db->exec('UPDATE handover SET vat_code = ?, vat_rate = ?, currency = ?, net_amount = ?, vat_amount = ?, gross_amount = ?, company_version = ?, '
+            . 'company_confirmed = ?, company_snapshot = CAST(? AS JSON), buyer_snapshot = CAST(? AS JSON), updated_at = ? WHERE document_id = ?',
+            [$vatCode, $rate, (string) ($company['currency'] ?? 'GBP'), $sums['net'], $sums['vat'], $sums['gross'], (int) $company['version'], $company['confirmed'] ? 1 : 0,
+                json_encode($company, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), json_encode($buyer, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), $now, $documentId]);
+        return $sums;
+    }
+
+    /** The header of a cancellation: the original's (customer, VAT, snapshots) with its sums negated (PH5: never computed again). */
+    public static function copyHeaderNegated(Db $db, int $originalId, int $reversalId, string $now): void
+    {
+        $h = self::header($db, $originalId) ?? throw new \LogicException("record {$originalId} has no header");
+        $neg = static fn (mixed $v): ?string => $v === null ? null : HandoverMath::negate((string) $v);
+        $db->exec('INSERT INTO handover (document_id, counterparty_id, vat_code, vat_rate, currency, net_amount, vat_amount, gross_amount, company_version, '
+            . 'company_confirmed, company_snapshot, buyer_snapshot, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), ?, ?)',
+            [$reversalId, (int) $h['counterparty_id'], $h['vat_code'], $h['vat_rate'], (string) $h['currency'], $neg($h['net_amount']), $neg($h['vat_amount']),
+                $neg($h['gross_amount']), $h['company_version'], $h['company_confirmed'], $h['company_snapshot'], $h['buyer_snapshot'], $now, $now]);
     }
 
     /**

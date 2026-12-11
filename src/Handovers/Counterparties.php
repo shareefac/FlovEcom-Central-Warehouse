@@ -98,10 +98,10 @@ final class Counterparties
         return $this->db->all(
             'SELECT c.id, c.kind, c.name, c.is_active, c.vat_code, c.company_number, c.vat_number, c.email, c.version, '
             . '(SELECT COUNT(*) FROM handover h JOIN document d ON d.id = h.document_id WHERE h.counterparty_id = c.id AND d.status IN (\'posted\', \'reversed\') '
-            . 'AND d.reverses_id IS NULL) AS handovers, '
+            . 'AND d.reverses_id IS NULL AND d.doc_type = \'TRD\') AS handovers, ' // the hand-overs only (a take-back has a handover row too: CW-1259)
             . '(SELECT COALESCE(SUM(e.amount), 0) FROM counterparty_entry e WHERE e.counterparty_id = c.id) AS balance, '
             . '(SELECT MAX(d.doc_date) FROM handover h JOIN document d ON d.id = h.document_id WHERE h.counterparty_id = c.id AND d.status IN (\'posted\', \'reversed\') '
-            . 'AND d.reverses_id IS NULL) AS last_handover '
+            . 'AND d.reverses_id IS NULL AND d.doc_type = \'TRD\') AS last_handover '
             . 'FROM counterparty c' . ($where === [] ? '' : ' WHERE ' . implode(' AND ', $where))
             . ' ORDER BY c.is_active DESC, c.name LIMIT ' . self::LIST_LIMIT,
             $params,

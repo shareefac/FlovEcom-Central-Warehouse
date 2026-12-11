@@ -37,6 +37,11 @@ use CW\Ui\Words;
  * Who: documents.view looks; doc.TRD.post keeps hand-overs; handovers.customers keeps the customer list and its prices; handovers.pay
  * records payments received. Every service checks again inside its transaction (never admin). Refusals come back on the page in
  * words (HANDOVER_ERROR, CUSTOMER_ERROR by code), saying whether anything was saved.
+ *
+ * CW-1259 (0101; docs/decisions.md PH22-PH30): Trade sales has a second Show choice, Take back (TRB, Handovers::TAKEBACK_PATH): the same
+ * list, form and record page for take-backs (stock bought back from one of our shops), drawn by the same views with the take-back's words
+ * (Words::TAKEBACK*, over the hand-over's) and their own routes, guarded by doc.TRB.post. One instance serves one kind ($type); the
+ * customers and balances are the hand-overs' instance's (one list of customers, one balance each).
  */
 final class HandoversController
 {
@@ -45,33 +50,51 @@ final class HandoversController
     /** The list's groups, in order. */
     public const GROUPS = ['draft', 'awaiting_approval', 'posted', 'reversed', 'reversal', 'cancelled'];
 
-    /** Adds every route of the three segments (Kernel::router). */
-    public static function routes(Router $r): void
+    /** The kind this instance serves (TRD hand-overs, TRB take-backs), its list page, the permission that keeps it, its word groups' stem. */
+    private readonly string $type;
+    private readonly string $base;
+    private readonly string $perm;
+    private readonly string $wg;
+
+    public function __construct(string $type = Handovers::TYPE)
     {
-        $c = new self();
-        $base = Handovers::PATH;
-        $r->add('GET', $base, 'documents.view', $c->index(...));
-        $r->add('GET', $base . '.csv', 'documents.view', $c->csv(...));
-        $r->add('POST', $base, 'doc.TRD.post', $c->create(...));
-        $r->add('GET', self::CUSTOMERS, 'documents.view', $c->customers(...));
-        $r->add('POST', self::CUSTOMERS, Counterparties::PERMISSION, $c->addCustomer(...));
-        $r->add('POST', self::CUSTOMERS . '/prices', Counterparties::PERMISSION, $c->importPrices(...));
-        $r->add('GET', self::CUSTOMERS . '/{id}', 'documents.view', $c->customer(...));
-        $r->add('POST', self::CUSTOMERS . '/{id}', Counterparties::PERMISSION, $c->saveCustomer(...));
-        $r->add('POST', self::CUSTOMERS . '/{id}/active', Counterparties::PERMISSION, $c->activeCustomer(...));
-        $r->add('GET', self::BALANCES, 'documents.view', $c->balances(...));
-        $r->add('POST', self::BALANCES . '/{id}/payments', CounterpartyAccounts::PERMISSION, $c->pay(...));
-        $r->add('POST', self::BALANCES . '/payments/{id}/reverse', CounterpartyAccounts::PERMISSION, $c->reversePayment(...));
-        $r->add('GET', $base . '/{id}', 'documents.view', $c->show(...));
-        foreach (['details', 'lines', 'add', 'post', 'cancel', 'reverse', 'copy'] as $action) {
-            $r->add('POST', $base . '/{id}/' . $action, 'doc.TRD.post', static fn (Context $ctx): HtmlResponse => $c->{$action}($ctx));
-        }
-        $r->add('GET', $base . '/{id}/pdf', 'documents.view', $c->pdf(...));
+        $this->type = $type;
+        $this->base = Handovers::KINDS[$type]['path'] ?? throw new \InvalidArgumentException("no pages for {$type}");
+        $this->perm = "doc.{$type}.post";
+        $this->wg = $type === Handovers::TAKEBACK ? 'TAKEBACK' : 'HANDOVER';
     }
 
-    private static function service(Context $ctx): Handovers
+    /** Adds every route of the segments (Kernel::router): the hand-overs' with the customers and balances, then the take-backs' (CW-1259). */
+    public static function routes(Router $r): void
     {
-        return new Handovers($ctx->db, $ctx->documents());
+        foreach ([Handovers::TYPE, Handovers::TAKEBACK] as $type) {
+            $c = new self($type);
+            $base = $c->base;
+            $r->add('GET', $base, 'documents.view', $c->index(...));
+            $r->add('GET', $base . '.csv', 'documents.view', $c->csv(...));
+            $r->add('POST', $base, $c->perm, $c->create(...));
+            if ($type === Handovers::TYPE) {
+                $r->add('GET', self::CUSTOMERS, 'documents.view', $c->customers(...));
+                $r->add('POST', self::CUSTOMERS, Counterparties::PERMISSION, $c->addCustomer(...));
+                $r->add('POST', self::CUSTOMERS . '/prices', Counterparties::PERMISSION, $c->importPrices(...));
+                $r->add('GET', self::CUSTOMERS . '/{id}', 'documents.view', $c->customer(...));
+                $r->add('POST', self::CUSTOMERS . '/{id}', Counterparties::PERMISSION, $c->saveCustomer(...));
+                $r->add('POST', self::CUSTOMERS . '/{id}/active', Counterparties::PERMISSION, $c->activeCustomer(...));
+                $r->add('GET', self::BALANCES, 'documents.view', $c->balances(...));
+                $r->add('POST', self::BALANCES . '/{id}/payments', CounterpartyAccounts::PERMISSION, $c->pay(...));
+                $r->add('POST', self::BALANCES . '/payments/{id}/reverse', CounterpartyAccounts::PERMISSION, $c->reversePayment(...));
+            }
+            $r->add('GET', $base . '/{id}', 'documents.view', $c->show(...));
+            foreach (['details', 'lines', 'add', 'post', 'cancel', 'reverse', 'copy'] as $action) {
+                $r->add('POST', $base . '/{id}/' . $action, $c->perm, static fn (Context $ctx): HtmlResponse => $c->{$action}($ctx));
+            }
+            $r->add('GET', $base . '/{id}/pdf', 'documents.view', $c->pdf(...));
+        }
+    }
+
+    private function service(Context $ctx): Handovers
+    {
+        return new Handovers($ctx->db, $ctx->documents(), null, $this->type);
     }
 
     // ------------------------------------------------------------------------------------------
@@ -82,10 +105,10 @@ final class HandoversController
     public function index(Context $ctx, int $status = 200, ?CwException $error = null, ?array $typed = null): HtmlResponse
     {
         $me = $ctx->me();
-        $canPost = Documents::mayPost($me->roles, Handovers::TYPE);
+        $canPost = Documents::mayPost($me->roles, $this->type);
         $f = self::filters($ctx->req);
-        $svc = self::service($ctx);
-        $rows = array_map(static fn (array $r): array => self::listRow($r), $svc->list($f));
+        $svc = $this->service($ctx);
+        $rows = array_map(fn (array $r): array => $this->listRow($r), $svc->list($f));
         $groups = [];
         foreach ($rows as $r) {
             $groups[$r['group']][] = $r;
@@ -103,12 +126,15 @@ final class HandoversController
             'form' => self::form($choices, $typed),
             'canPost' => $canPost,
             'formKey' => $canPost ? FormOnce::newKey() : null,
-            'lookOnly' => $canPost ? null : Words::whoCan('doc.TRD.post'),
-            'csv' => Html::url(Handovers::PATH . '.csv', ['q' => $f['q'] === '' ? null : $f['q'], 'state' => $f['state'], 'counterparty' => $f['counterparty'],
+            'lookOnly' => $canPost ? null : Words::whoCan($this->perm),
+            'csv' => Html::url($this->base . '.csv', ['q' => $f['q'] === '' ? null : $f['q'], 'state' => $f['state'], 'counterparty' => $f['counterparty'],
                 'cancelled' => $f['cancelled'] ? '1' : null]),
-            'error' => $error === null ? null : self::plain($error),
+            'error' => $error === null ? null : self::plain($error, $this->wg),
             'errorCode' => $error?->errorCode,
-        ], $status, ['title' => Words::SEGMENT['handovers']]);
+            'wg' => $this->wg,
+            'base' => $this->base,
+            'segment' => $this->segment(),
+        ], $status, ['title' => Words::SEGMENT[$this->segment()]]);
     }
 
     /** The list as CSV (the same filters; formula-safe, CsvWriter). */
@@ -120,13 +146,13 @@ final class HandoversController
             $cols[] = [$c, in_array($c, ['products', 'units', 'net_gbp', 'gross_gbp'], true) ? 'number' : 'text'];
         }
         $out = new CsvWriter($cols);
-        foreach (self::service($ctx)->list(self::filters($ctx->req)) as $r) {
+        foreach ($this->service($ctx)->list(self::filters($ctx->req)) as $r) {
             $out->add([$r['number'] ?? '', $r['status'], $r['doc_date'] ?? '', $r['customer_name'], $r['customer_kind'], $r['warehouse'] ?? '', $r['external_ref'] ?? '',
                 (int) $r['products'], (int) $r['units'], $r['net_amount'] === null ? ($r['priced'] === null ? null : (string) $r['priced']) : (string) $r['net_amount'],
                 $r['gross_amount'] === null ? null : (string) $r['gross_amount'], $r['vat_code'] ?? '', $r['created_by_name'] ?? '', $r['posted_at'] ?? '',
                 $r['reverses_number'] ?? '', $r['note'] ?? '']);
         }
-        return FilesController::download($out->output(), 'text/csv; charset=utf-8', 'hand-overs.csv');
+        return FilesController::download($out->output(), 'text/csv; charset=utf-8', $this->type === Handovers::TAKEBACK ? 'take-backs.csv' : 'hand-overs.csv');
     }
 
     /** POST /ui/stock/handovers: a new draft (FormOnce), then its page. */
@@ -134,9 +160,9 @@ final class HandoversController
     {
         $typed = self::typedHeader($ctx->req);
         try {
-            $r = FormOnce::run($ctx, 'ui.handover.create', $typed, function (Db $db) use ($ctx, $typed): OpResult {
-                $d = self::service($ctx)->createDraft($ctx->caller(), $typed);
-                return OpResult::of(303, ['result' => 'created', 'document_id' => $d->id, 'redirect' => Html::url(Handovers::PATH . '/' . $d->id, ['notice' => 'created'])]);
+            $r = FormOnce::run($ctx, $this->type === Handovers::TAKEBACK ? 'ui.takeback.create' : 'ui.handover.create', $typed, function (Db $db) use ($ctx, $typed): OpResult {
+                $d = $this->service($ctx)->createDraft($ctx->caller(), $typed);
+                return OpResult::of(303, ['result' => 'created', 'document_id' => $d->id, 'redirect' => Html::url($this->base . '/' . $d->id, ['notice' => 'created'])]);
             });
         } catch (CwException $e) {
             return $this->index($ctx, $e->httpStatus, $e, $typed);
@@ -153,10 +179,11 @@ final class HandoversController
         $n = $ctx->req->param('notice');
         $notice = null;
         if ($n !== null) {
+            $group = $this->wg . '_NOTICE';
             $notice = match (true) {
-                $n === 'added' || $n === 'incremented' => Words::say('HANDOVER_NOTICE', $n, (int) ($ctx->req->param('units') ?? 0), (int) ($ctx->req->param('line') ?? 0)),
-                in_array($n, ['posted', 'reversed'], true) => Words::say('HANDOVER_NOTICE', $n, (string) ($ctx->req->param('number') ?? '')),
-                isset(Words::HANDOVER_NOTICE[$n]) => Words::HANDOVER_NOTICE[$n],
+                $n === 'added' || $n === 'incremented' => Words::say($group, $n, (int) ($ctx->req->param('units') ?? 0), (int) ($ctx->req->param('line') ?? 0)),
+                in_array($n, ['posted', 'reversed'], true) => Words::say($group, $n, (string) ($ctx->req->param('number') ?? '')),
+                Words::has($group, $n) => Words::of($group, $n),
                 isset(Words::RECORD_NOTICE[$n]) => Words::RECORD_NOTICE[$n],
                 default => null,
             };
@@ -184,9 +211,9 @@ final class HandoversController
     public function lines(Context $ctx): HtmlResponse
     {
         $id = $ctx->id();
-        $svc = self::service($ctx);
+        $svc = $this->service($ctx);
         if (!$svc->isHandover($id)) {
-            return self::notFound($ctx);
+            return $this->notFound($ctx);
         }
         $version = UiRequest::id($ctx->req->field('version'));
         if ($version === null) {
@@ -207,14 +234,14 @@ final class HandoversController
                 : ['typedLines' => StockOpsController::typedLines($ctx->req), 'typedVersion' => $version]);
         }
         if (!$final) {
-            return HtmlResponse::redirect(Html::url(Handovers::PATH . '/' . $id, ['notice' => 'lines', 'lines_page' => UiRequest::id($ctx->req->field('lines_page'))]));
+            return HtmlResponse::redirect(Html::url($this->base . '/' . $id, ['notice' => 'lines', 'lines_page' => UiRequest::id($ctx->req->field('lines_page'))]));
         }
         try {
             $d = $svc->post($ctx->caller(), $id, $version);
         } catch (CwException $e) {
             return $this->page($ctx, $id, $e->httpStatus, $e, null, ['notFinal' => $saved]);
         }
-        return HtmlResponse::redirect(Html::url(Handovers::PATH . '/' . $id, self::postedQuery($d)));
+        return HtmlResponse::redirect(Html::url($this->base . '/' . $id, self::postedQuery($d)));
     }
 
     /** The fields the lines form can send (OV4): csrf, version, line_count, the button pressed, and per line its units, price and "remove". */
@@ -291,15 +318,15 @@ final class HandoversController
         $id = $ctx->id();
         $code = (string) ($ctx->req->field('reason_code') ?? '');
         $note = $ctx->req->field('note');
-        if (!self::service($ctx)->isHandover($id)) {
-            return self::notFound($ctx);
+        if (!$this->service($ctx)->isHandover($id)) {
+            return $this->notFound($ctx);
         }
         try {
-            $rev = self::service($ctx)->reverse($ctx->caller(), $id, $code, $note === null || trim($note) === '' ? null : $note);
+            $rev = $this->service($ctx)->reverse($ctx->caller(), $id, $code, $note === null || trim($note) === '' ? null : $note);
         } catch (CwException $e) {
             return $this->page($ctx, $id, $e->httpStatus, $e, null, ['typedCancel' => ['code' => $code, 'note' => (string) $note]]);
         }
-        return HtmlResponse::redirect(Html::url(Handovers::PATH . '/' . $rev->id, $rev->status === 'awaiting_approval' ? ['notice' => 'reversal_submitted']
+        return HtmlResponse::redirect(Html::url($this->base . '/' . $rev->id, $rev->status === 'awaiting_approval' ? ['notice' => 'reversal_submitted']
             : ['notice' => 'reversed', 'number' => $rev->number]));
     }
 
@@ -307,26 +334,26 @@ final class HandoversController
     public function copy(Context $ctx): HtmlResponse
     {
         $id = $ctx->id();
-        if (!self::service($ctx)->isHandover($id)) {
-            return self::notFound($ctx);
+        if (!$this->service($ctx)->isHandover($id)) {
+            return $this->notFound($ctx);
         }
         try {
-            $d = self::service($ctx)->copy($ctx->caller(), $id);
+            $d = $this->service($ctx)->copy($ctx->caller(), $id);
         } catch (CwException $e) {
             return $this->page($ctx, $id, $e->httpStatus, $e);
         }
-        return HtmlResponse::redirect(Html::url(Handovers::PATH . '/' . $d->id, ['notice' => 'copied']));
+        return HtmlResponse::redirect(Html::url($this->base . '/' . $d->id, ['notice' => 'copied']));
     }
 
     /** GET {id}/pdf: the invoice; refused (409, on the page in words) while the company details printed on it are not confirmed (PH8). */
     public function pdf(Context $ctx): HtmlResponse
     {
         $id = $ctx->id();
-        if (!self::service($ctx)->isHandover($id)) {
-            return self::notFound($ctx);
+        if (!$this->service($ctx)->isHandover($id)) {
+            return $this->notFound($ctx);
         }
         try {
-            $inv = self::service($ctx)->invoice($id, $ctx->settings());
+            $inv = $this->service($ctx)->invoice($id, $ctx->settings());
         } catch (CwException $e) {
             return $this->page($ctx, $id, $e->httpStatus, $e);
         }
@@ -341,10 +368,10 @@ final class HandoversController
      */
     public function page(Context $ctx, int $id, int $status, ?CwException $error, ?string $notice = null, array $extra = []): HtmlResponse
     {
-        $svc = self::service($ctx);
+        $svc = $this->service($ctx);
         $rec = $svc->record($id);
         if ($rec === null) {
-            return self::notFound($ctx);
+            return $this->notFound($ctx);
         }
         $me = $ctx->me();
         $doc = Document::fromRow($rec);
@@ -374,16 +401,16 @@ final class HandoversController
             try {
                 $svc->invoice($id, $ctx->settings());
             } catch (CwException $e) {
-                $pdfBlocked = self::plain($e);
+                $pdfBlocked = self::plain($e, $this->wg);
             }
         }
         return $ctx->page('handover', [
             'doc' => $doc,
             'rec' => $rec,
             'title' => Words::docTitle($doc->docType, $doc->number, null, $doc->isReversal() ? (string) ($rec['reverses_number'] ?? '#' . $doc->reversesId) : null),
-            'party' => ['label' => Words::HANDOVER['customer'], 'name' => (string) $rec['customer_name'], 'href' => self::CUSTOMERS . '/' . (int) $rec['counterparty_id'],
-                'lines' => [Words::of('CUSTOMER_KIND', (string) $rec['customer_kind'])]],
-            'docFacts' => self::facts($rec, $doc, $reversedBy),
+            'party' => ['label' => $this->type === Handovers::TAKEBACK ? Words::TAKEBACK['f_customer'] : Words::HANDOVER['customer'], 'name' => (string) $rec['customer_name'],
+                'href' => self::CUSTOMERS . '/' . (int) $rec['counterparty_id'], 'lines' => [Words::of('CUSTOMER_KIND', (string) $rec['customer_kind'])]],
+            'docFacts' => $this->facts($rec, $doc, $reversedBy),
             'lines' => $lines,
             'units' => $units,
             'products' => count(array_unique(array_map(static fn (array $l): int => (int) $l['sku_id'], $lines))),
@@ -393,13 +420,13 @@ final class HandoversController
             // The totals on the right under the items (docs/decisions.md W8): before VAT, the VAT and the total once final; the units and the
             // amount before VAT so far on a draft.
             'totalRows' => $posted ? [
-                ['label' => Words::HANDOVER['net'], 'value' => Html::money((string) $rec['net_amount'])],
-                ['label' => $rec['vat_code'] === null ? Words::HANDOVER['no_vat'] : Words::say('HANDOVER', 'vat_at', (string) $rec['vat_code'], Html::dec($rec['vat_rate'])),
+                ['label' => Words::of($this->wg, 'net'), 'value' => Html::money((string) $rec['net_amount'])],
+                ['label' => $rec['vat_code'] === null ? Words::of($this->wg, 'no_vat') : Words::say($this->wg, 'vat_at', (string) $rec['vat_code'], Html::dec($rec['vat_rate'])),
                     'value' => Html::money((string) $rec['vat_amount'])],
-                ['label' => Words::HANDOVER['gross'], 'value' => Html::money((string) $rec['gross_amount']), 'grand' => true],
+                ['label' => Words::of($this->wg, 'gross'), 'value' => Html::money((string) $rec['gross_amount']), 'grand' => true],
             ] : [
-                ['label' => Words::HANDOVER['units'], 'value' => number_format($units)],
-                ['label' => Words::HANDOVER['net_draft'], 'value' => Html::money($net), 'grand' => true],
+                ['label' => Words::of($this->wg, 'units'), 'value' => number_format($units)],
+                ['label' => Words::of($this->wg, 'net_draft'), 'value' => Html::money($net), 'grand' => true],
             ],
             'missingPrices' => count($missing),
             'editable' => $editable,
@@ -415,7 +442,7 @@ final class HandoversController
             'canCopy' => $canPost && !$doc->isReversal(),
             'canPost' => $canPost,
             'ruleWaits' => $doc->status === 'draft' && ($type['approval_rule'] !== 'none' || (int) ($type['size_approval'] ?? 0) === 1),
-            'pdf' => $doc->isReversal() ? null : Handovers::PATH . '/' . $id . '/pdf',
+            'pdf' => $doc->isReversal() ? null : $this->base . '/' . $id . '/pdf',
             'pdfBlocked' => $pdfBlocked,
             'companyHref' => '/ui/reference/company',
             'choices' => $extra['choices'] ?? null,
@@ -430,17 +457,20 @@ final class HandoversController
             'oneForm' => $oneForm,
             'editLines' => $page['lines'],
             'linesPager' => $page['pager'],
-            'lookOnly' => $canPost ? null : Words::whoCan('doc.TRD.post'),
+            'lookOnly' => $canPost ? null : Words::whoCan($this->perm),
             // Someone's save after this page was drawn: who and when (DA3).
             'error' => match (true) {
                 $error === null => null,
                 $error->errorCode === 'version_conflict' && ($extra['notFinal'] ?? false) === true
-                    => DocumentsController::conflictText($ctx, $id, Words::notFinal(self::plain($error)), 'saved'),
-                $error->errorCode === 'version_conflict' => DocumentsController::conflictText($ctx, $id, self::plain($error)),
-                ($extra['notFinal'] ?? false) === true => Words::notFinal(self::plain($error)),
-                default => self::plain($error),
+                    => DocumentsController::conflictText($ctx, $id, Words::notFinal(self::plain($error, $this->wg)), 'saved'),
+                $error->errorCode === 'version_conflict' => DocumentsController::conflictText($ctx, $id, self::plain($error, $this->wg)),
+                ($extra['notFinal'] ?? false) === true => Words::notFinal(self::plain($error, $this->wg)),
+                default => self::plain($error, $this->wg),
             },
             'errorCode' => $error?->errorCode,
+            'wg' => $this->wg,
+            'base' => $this->base,
+            'segment' => $this->segment(),
         ], $status, ['title' => Words::docTitle($doc->docType, $doc->number), 'notice' => $notice]);
     }
 
@@ -533,7 +563,7 @@ final class HandoversController
         $n = $ctx->req->param('notice');
         $accounts = new CounterpartyAccounts($ctx->db);
         $balance = $accounts->balance($id);
-        $handovers = self::service($ctx)->list(['counterparty' => $id, 'cancelled' => false]);
+        $handovers = $this->service($ctx)->list(['counterparty' => $id, 'cancelled' => false]);
         $given = static fn (mixed $v): string => (string) $v === '' ? Words::CUSTOMER['not_given'] : (string) $v;
         return $ctx->page('handover_customer', [
             'c' => $c,
@@ -559,7 +589,7 @@ final class HandoversController
             'kinds' => Counterparties::KINDS,
             'prices' => $svc->prices($id),
             'balance' => $balance,
-            'handovers' => array_map(static fn (array $r): array => self::listRow($r), $handovers),
+            'handovers' => array_map(fn (array $r): array => $this->listRow($r), $handovers),
             'canManage' => $canManage,
             'errors' => self::fieldErrors($error),
             'error' => $error === null ? null : self::plainCustomer($error),
@@ -671,18 +701,23 @@ final class HandoversController
     // Words for refusals
     // ------------------------------------------------------------------------------------------
 
-    /** A hand-over refusal in words, by its code (HANDOVER_ERROR; then the stock records' and Documents' words). */
-    public static function plain(CwException $e): string
+    /**
+     * A hand-over refusal in words, by its code (HANDOVER_ERROR; then the stock records' and Documents' words); a take-back's ($wg TAKEBACK:
+     * TAKEBACK_ERROR, CW-1259).
+     */
+    public static function plain(CwException $e, string $wg = 'HANDOVER'): string
     {
         $d = $e->detail;
+        $g = $wg . '_ERROR';
+        $words = Words::group($g);
         return match ($e->errorCode) {
-            'price_required', 'bad_line', 'line_warehouse' => Words::say('HANDOVER_ERROR', $e->errorCode, (int) ($d['line'] ?? 0)),
-            'below_zero' => Words::say('HANDOVER_ERROR', 'below_zero', (int) ($d['line'] ?? 0), (string) ($d['sku_code'] ?? ''), (int) ($d['have'] ?? 0), (int) ($d['wanted'] ?? 0)),
+            'price_required', 'bad_line', 'line_warehouse' => Words::say($g, $e->errorCode, (int) ($d['line'] ?? 0)),
+            'below_zero' => Words::say($g, 'below_zero', (int) ($d['line'] ?? 0), (string) ($d['sku_code'] ?? ''), (int) ($d['have'] ?? 0), (int) ($d['wanted'] ?? 0)),
             'not_found' => Words::say('STOCK_ERROR', 'not_found', (string) ($d['q'] ?? '')),
-            'too_many_lines' => Words::say('HANDOVER_ERROR', 'too_many_lines', Handovers::MAX_LINES),
-            'company_not_confirmed' => Words::HANDOVER_ERROR[($d['posted'] ?? false) ? 'company_not_confirmed_posted' : 'company_not_confirmed'],
+            'too_many_lines' => Words::say($g, 'too_many_lines', Handovers::MAX_LINES),
+            'company_not_confirmed' => $words[($d['posted'] ?? false) ? 'company_not_confirmed_posted' : 'company_not_confirmed'],
             'note_required' => Words::noteRequired($d),
-            default => Words::HANDOVER_ERROR[$e->errorCode] ?? Words::STOCK_ERROR[$e->errorCode] ?? Words::RECEIPT_ERROR[$e->errorCode] ?? Words::error($e->errorCode, $e->getMessage()),
+            default => $words[$e->errorCode] ?? Words::STOCK_ERROR[$e->errorCode] ?? Words::RECEIPT_ERROR[$e->errorCode] ?? Words::error($e->errorCode, $e->getMessage()),
         };
     }
 
@@ -730,9 +765,9 @@ final class HandoversController
     private function act(Context $ctx, \Closure $fn, array $typed = [], array &$extra = []): HtmlResponse
     {
         $id = $ctx->id();
-        $svc = self::service($ctx);
+        $svc = $this->service($ctx);
         if (!$svc->isHandover($id)) {
-            return self::notFound($ctx);
+            return $this->notFound($ctx);
         }
         $version = UiRequest::id($ctx->req->field('version'));
         if ($version === null) {
@@ -746,12 +781,19 @@ final class HandoversController
         if (($r['page'] ?? false) === true) {
             return $this->page($ctx, $id, 200, null, null, $extra);
         }
-        return HtmlResponse::redirect(Html::url(Handovers::PATH . '/' . $id, ['notice' => $r['notice'] ?? null] + ($r['query'] ?? [])));
+        return HtmlResponse::redirect(Html::url($this->base . '/' . $id, ['notice' => $r['notice'] ?? null] + ($r['query'] ?? [])));
     }
 
-    private static function notFound(Context $ctx): HtmlResponse
+    private function notFound(Context $ctx): HtmlResponse
     {
-        return $ctx->error(404, 'not_found', 'there is no such hand-over', [Handovers::PATH, Words::SEGMENT['handovers']]);
+        return $ctx->error(404, 'not_found', $this->type === Handovers::TAKEBACK ? 'there is no such take-back' : 'there is no such hand-over',
+            [$this->base, Words::SEGMENT[$this->segment()]]);
+    }
+
+    /** This kind's Show choice (Sections: Trade sales or Take back). */
+    private function segment(): string
+    {
+        return $this->type === Handovers::TAKEBACK ? 'takebacks' : 'handovers';
     }
 
     /** @return array{q: string, state: ?string, counterparty: ?int, cancelled: bool} */
@@ -805,22 +847,23 @@ final class HandoversController
      * @param array<string, mixed> $r Handovers::list() row
      * @return array<string, mixed>
      */
-    private static function listRow(array $r): array
+    private function listRow(array $r): array
     {
+        $w = Words::group($this->wg);
         $status = (string) $r['status'];
         $group = $r['reverses_id'] !== null && $status !== 'cancelled' ? 'reversal' : $status;
         $next = match (true) {
-            $group === 'reversal' => Words::say('HANDOVER', 'next_reversal', (string) ($r['reverses_number'] ?? '')),
-            $status === 'draft' => Words::HANDOVER['next_draft'],
-            $status === 'awaiting_approval' => Words::HANDOVER['next_waiting'],
-            $status === 'posted' && $r['open_task'] !== null => Words::HANDOVER['next_check'],
-            $status === 'posted', $status === 'reversed' => Words::HANDOVER['next_done'],
-            default => Words::HANDOVER['next_stopped'],
+            $group === 'reversal' => Words::say($this->wg, 'next_reversal', (string) ($r['reverses_number'] ?? '')),
+            $status === 'draft' => $w['next_draft'],
+            $status === 'awaiting_approval' => $w['next_waiting'],
+            $status === 'posted' && $r['open_task'] !== null => $w['next_check'],
+            $status === 'posted', $status === 'reversed' => $w['next_done'],
+            default => $w['next_stopped'],
         };
         return [
-            'id' => (int) $r['id'], 'group' => $group, 'href' => Handovers::PATH . '/' . (int) $r['id'],
-            'number_line' => $r['number'] === null ? Words::HANDOVER['no_number'] : (string) $r['number'],
-            'date_line' => $r['number'] === null ? Words::say('HANDOVER', 'started', Html::day((string) $r['created_at'])) : Words::say('HANDOVER', 'dated', Html::day((string) $r['doc_date'])),
+            'id' => (int) $r['id'], 'group' => $group, 'href' => $this->base . '/' . (int) $r['id'],
+            'number_line' => $r['number'] === null ? $w['no_number'] : (string) $r['number'],
+            'date_line' => $r['number'] === null ? Words::say($this->wg, 'started', Html::day((string) $r['created_at'])) : Words::say($this->wg, 'dated', Html::day((string) $r['doc_date'])),
             'customer' => (string) $r['customer_name'], 'kind' => Words::of('CUSTOMER_KIND', (string) $r['customer_kind']),
             'tone' => $group === 'reversal' ? 'off' : Words::tone('DOC_STATUS', $status), 'state_word' => Words::of('DOC_STATUS', $status),
             'products' => (int) $r['products'], 'units' => (int) $r['units'],
@@ -839,24 +882,26 @@ final class HandoversController
      * @param array{id: int, number: mixed, status: string}|null $reversedBy
      * @return list<array{label: string, value: string, href?: string}>
      */
-    private static function facts(array $rec, Document $doc, ?array $reversedBy): array
+    private function facts(array $rec, Document $doc, ?array $reversedBy): array
     {
-        $by = static fn (?string $at, ?string $who): ?string => $at === null ? null : Words::say('HANDOVER', 'by', Html::when($at), (string) ($who ?? Words::RECORD['by_cw']));
+        $w = Words::group($this->wg);
+        $wg = $this->wg;
+        $by = static fn (?string $at, ?string $who): ?string => $at === null ? null : Words::say($wg, 'by', Html::when($at), (string) ($who ?? Words::RECORD['by_cw']));
         $vat = match (true) {
-            $rec['net_amount'] !== null && $rec['vat_code'] === null => Words::HANDOVER['no_vat'],
+            $rec['net_amount'] !== null && $rec['vat_code'] === null => $w['no_vat'],
             $rec['vat_code'] !== null => (string) $rec['vat_code'],
-            default => Words::HANDOVER['vat_default'],
+            default => $w['vat_default'],
         };
         $rows = [
-            [Words::HANDOVER['warehouse'], $rec['warehouse_name'] === null ? null : (string) $rec['warehouse_name']],
-            [Words::HANDOVER['vat_code'], $vat],
-            [Words::HANDOVER['their_ref'], $doc->externalRef],
-            [Words::HANDOVER['date'], $doc->docDate === null ? null : Html::day($doc->docDate)],
-            [Words::HANDOVER['note'], $doc->note],
-            [Words::HANDOVER['made'], $by($doc->createdAt, $rec['created_by_name'] === null ? null : (string) $rec['created_by_name'])],
-            [Words::HANDOVER['asked'], $by($doc->submittedAt, $rec['submitted_by_name'] === null ? null : (string) $rec['submitted_by_name'])],
-            [Words::HANDOVER['final'], $by($doc->postedAt, $rec['posted_by_name'] === null ? null : (string) $rec['posted_by_name'])],
-            [Words::HANDOVER['stopped_at'], $doc->cancelledAt === null ? null : $by($doc->cancelledAt, $rec['cancelled_by_name'] === null ? null : (string) $rec['cancelled_by_name'])
+            [$w['warehouse'], $rec['warehouse_name'] === null ? null : (string) $rec['warehouse_name']],
+            [$w['vat_code'], $vat],
+            [$w['their_ref'], $doc->externalRef],
+            [$w['date'], $doc->docDate === null ? null : Html::day($doc->docDate)],
+            [$w['note'], $doc->note],
+            [$w['made'], $by($doc->createdAt, $rec['created_by_name'] === null ? null : (string) $rec['created_by_name'])],
+            [$w['asked'], $by($doc->submittedAt, $rec['submitted_by_name'] === null ? null : (string) $rec['submitted_by_name'])],
+            [$w['final'], $by($doc->postedAt, $rec['posted_by_name'] === null ? null : (string) $rec['posted_by_name'])],
+            [$w['stopped_at'], $doc->cancelledAt === null ? null : $by($doc->cancelledAt, $rec['cancelled_by_name'] === null ? null : (string) $rec['cancelled_by_name'])
                 . ': ' . (string) $doc->cancelReason],
         ];
         $out = [];
@@ -865,13 +910,13 @@ final class HandoversController
                 $out[] = ['label' => $label, 'value' => $value];
             }
         }
-        $out[] = ['label' => Words::CUSTOMER['balance'], 'value' => Words::HANDOVER['balance_link'], 'href' => self::BALANCES . '#customer-' . (int) $rec['counterparty_id']];
+        $out[] = ['label' => Words::CUSTOMER['balance'], 'value' => $w['balance_link'], 'href' => self::BALANCES . '#customer-' . (int) $rec['counterparty_id']];
         if ($doc->isReversal()) {
-            $out[] = ['label' => Words::RECORD['cancels'], 'value' => (string) ($rec['reverses_number'] ?? ''), 'href' => Handovers::PATH . '/' . $doc->reversesId];
+            $out[] = ['label' => Words::RECORD['cancels'], 'value' => (string) ($rec['reverses_number'] ?? ''), 'href' => $this->base . '/' . $doc->reversesId];
         }
         if ($reversedBy !== null) {
-            $out[] = ['label' => Words::HANDOVER['cancelled_by'], 'value' => $reversedBy['number'] === null ? Words::HANDOVER['cancel_waiting'] : (string) $reversedBy['number'],
-                'href' => Handovers::PATH . '/' . $reversedBy['id']];
+            $out[] = ['label' => $w['cancelled_by'], 'value' => $reversedBy['number'] === null ? $w['cancel_waiting'] : (string) $reversedBy['number'],
+                'href' => $this->base . '/' . $reversedBy['id']];
         }
         return $out;
     }

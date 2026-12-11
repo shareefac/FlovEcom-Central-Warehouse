@@ -20,14 +20,15 @@ final class DraftChanges
 {
     /** The audit actions that start a draft (the document base's and each module's, written in the same transaction). */
     public const STARTED = ['document.create', 'po.create', 'po.copy', 'grn.create', 'stockop.create', 'handover.create', 'handover.copy', 'return.create',
-        'invoice.create', 'credit_note.create', 'count.open'];
+        'invoice.create', 'credit_note.create', 'count.open', 'takeback.create', 'takeback.copy']; // takeback.*: CW-1259
     /**
      * The audit actions that change a draft: its header and lines (the document base's and each module's save), a file attached, a delivery's
      * bench check and supplier invoice, an invoice's supplier, receiving and timed posting, a count sheet's quantities, items and choices.
      */
     public const CHANGED = ['document.update', 'document.lines', 'document.attach', 'po.save', 'po.import_lines', 'po.new_item', 'grn.save', 'grn.import_lines',
         'grn.bench', 'grn.invoice', 'stockop.header', 'handover.header', 'return.header', 'invoice.header', 'credit_note.header', 'invoice.supplier',
-        'invoice.receiving', 'invoice.add_order', 'invoice.add_delivery', 'invoice.schedule', 'count.upload', 'count.enter', 'count.add', 'count.as_counted'];
+        'invoice.receiving', 'invoice.add_order', 'invoice.add_delivery', 'invoice.schedule', 'count.upload', 'count.enter', 'count.add', 'count.as_counted',
+        'takeback.header'];
     /** The most entries the history lists (the newest); the rest are counted. */
     public const SHOWN = 30;
     /** The most audit rows read for one record's history (a count sheet saves each quantity as it is entered). */

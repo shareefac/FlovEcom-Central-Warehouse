@@ -33,11 +33,23 @@ use CW\StockOps\StockOps;
  *
  * The invoice PDF (invoice()): our company's details as printed are confirmed, or the PDF is refused (409 company_not_confirmed) while
  * handovers.pdf_needs_confirmed_company is on (the default); off, it prints with the "do not send" line, as a purchase order does.
+ *
+ * CW-1259 (0101; docs/decisions.md PH22-PH30): the same service keeps TAKE-BACKS (TRB, TakebackHandler; Handovers::takebacks()): stock bought
+ * back from a customer (one of our shops), any item, the hand-over the other way round. One instance keeps one kind ($type): its drafts,
+ * lines, list, record and credit-note PDF are its own kind's only, and its writes need that kind's permission (doc.TRB.post). A take-back's
+ * new line is priced at our buying price (item_cost, the price Stock value and Real profit use), else the cost hint (CostHints, as the
+ * hand-over's fallback), else the person types it; the price is changed like any line's. Its cancellation never takes a protected item
+ * below zero (PH27: TakebackHandler::reverse, on the balances it locks).
  */
 final class Handovers
 {
     public const TYPE = HandoverHandler::TYPE;
     public const PATH = '/ui/stock/handovers';
+    /** CW-1259: the take-backs' kind and their pages (a segment of Sales › Trade sales). */
+    public const TAKEBACK = TakebackHandler::TYPE;
+    public const TAKEBACK_PATH = '/ui/stock/handovers/takeback';
+    /** The kinds one instance may keep, with their pages and audit prefixes. */
+    public const KINDS = [self::TYPE => ['path' => self::PATH, 'audit' => 'handover'], self::TAKEBACK => ['path' => self::TAKEBACK_PATH, 'audit' => 'takeback']];
     public const MAX_LINES = 500;
     public const REF_MAX = 100;
     public const NOTE_MAX = 1000;
@@ -47,10 +59,40 @@ final class Handovers
     /** @var \Closure(): \DateTimeImmutable */
     private readonly \Closure $clock;
 
-    /** @param (\Closure(): \DateTimeImmutable)|null $clock CW's clock (a draft's default date) */
-    public function __construct(private readonly Db $db, private readonly Documents $docs, ?\Closure $clock = null)
+    /**
+     * @param (\Closure(): \DateTimeImmutable)|null $clock CW's clock (a draft's default date)
+     * @param string $type the kind this instance keeps: TRD hand-overs (the default) or TRB take-backs (CW-1259)
+     */
+    public function __construct(private readonly Db $db, private readonly Documents $docs, ?\Closure $clock = null, private readonly string $type = self::TYPE)
     {
+        if (!isset(self::KINDS[$type])) {
+            throw new \InvalidArgumentException("hand-overs keep TRD or TRB records, not {$type}");
+        }
         $this->clock = $clock ?? static fn (): \DateTimeImmutable => Clock::now();
+    }
+
+    /** The take-backs' service (CW-1259): the same service for TRB records. @param (\Closure(): \DateTimeImmutable)|null $clock */
+    public static function takebacks(Db $db, Documents $docs, ?\Closure $clock = null): self
+    {
+        return new self($db, $docs, $clock, self::TAKEBACK);
+    }
+
+    /** The kind this instance keeps (TRD or TRB). */
+    public function type(): string
+    {
+        return $this->type;
+    }
+
+    /** Whether this instance keeps take-backs. */
+    public function isTakeback(): bool
+    {
+        return $this->type === self::TAKEBACK;
+    }
+
+    /** The list page of this kind (its records are under it). */
+    public function path(): string
+    {
+        return self::KINDS[$this->type]['path'];
     }
 
     // ------------------------------------------------------------------------------------------
@@ -67,16 +109,16 @@ final class Handovers
     public function createDraft(Caller $caller, array $header): Document
     {
         return $this->db->transaction(function (Db $db) use ($caller, $header): Document {
-            self::mayPost($db, $caller);
+            $this->mayPost($db, $caller);
             $h = $this->header($header, null);
             if ($h['counterparty_id'] === null) {
-                throw new CwException('customer_required', 'say who the stock is handed to', 422, ['field' => 'counterparty']);
+                throw $this->customerRequired();
             }
-            $doc = $this->docs->createDraft($caller, self::TYPE, $this->docHeader($h));
+            $doc = $this->docs->createDraft($caller, $this->type, $this->docHeader($h));
             $now = Clock::db(($this->clock)());
             $db->exec('INSERT INTO handover (document_id, counterparty_id, vat_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
                 [$doc->id, $h['counterparty_id'], $h['vat_code'], $now, $now]);
-            Audit::write($db, $caller, 'handover.create', 'document', (string) $doc->id, null, ['counterparty' => $h['counterparty_id'], 'vat_code' => $h['vat_code']]);
+            Audit::write($db, $caller, $this->audit('create'), 'document', (string) $doc->id, null, ['counterparty' => $h['counterparty_id'], 'vat_code' => $h['vat_code']]);
             return $doc;
         });
     }
@@ -90,15 +132,15 @@ final class Handovers
     {
         return $this->db->transaction(function (Db $db) use ($caller, $id, $version, $header): Document {
             $current = $this->current($id);
-            self::mayPost($db, $caller);
+            $this->mayPost($db, $caller);
             $h = $this->header($header, $current);
             if ($h['counterparty_id'] === null) {
-                throw new CwException('customer_required', 'say who the stock is handed to', 422, ['field' => 'counterparty']);
+                throw $this->customerRequired();
             }
             $doc = $this->docs->updateDraft($caller, $id, $version, $this->docHeader($h));
             $db->exec('UPDATE handover SET counterparty_id = ?, vat_code = ?, updated_at = ? WHERE document_id = ?',
                 [$h['counterparty_id'], $h['vat_code'], Clock::db(($this->clock)()), $id]);
-            Audit::write($db, $caller, 'handover.header', 'document', (string) $id, null, ['version' => $doc->version, 'counterparty' => $h['counterparty_id'],
+            Audit::write($db, $caller, $this->audit('header'), 'document', (string) $id, null, ['version' => $doc->version, 'counterparty' => $h['counterparty_id'],
                 'vat_code' => $h['vat_code']]);
             return $doc;
         });
@@ -121,7 +163,8 @@ final class Handovers
     /**
      * Adds what was scanned or typed (StockOps::resolve: a barcode, a case barcode counting its units, a CW number, or words of the name:
      * `choices` when several match, `not_found` when none). The same item at the same price already on the hand-over gets the units
-     * added (`incremented`); else a new line (`added`) at $price, or the customer's remembered price, or the fallback.
+     * added (`incremented`); else a new line (`added`) at $price, or the customer's remembered price, or the fallback; a take-back's at
+     * our buying price, else the cost hint (CW-1259, PH25).
      *
      * @return array{status: string, document: Document, line_no?: int, units?: int, sku_id?: int, price?: ?string, price_from?: string, choices?: list<array<string, mixed>>, q: string}
      */
@@ -136,7 +179,7 @@ final class Handovers
 
     /**
      * Adds an item chosen from the list, as addLine() adds a found one. `price_from`: typed, customer (remembered), cost (the fallback),
-     * none (the person types it before making it final).
+     * none (the person types it before making it final); a take-back's: typed, buying_price (item_cost now), cost (CostHints), none.
      *
      * @return array{status: string, document: Document, line_no: int, units: int, sku_id: int, price: ?string, price_from: string}
      */
@@ -154,7 +197,8 @@ final class Handovers
             $from = 'typed';
             $price = $price === null || trim($price) === '' ? null : Movements::normaliseCost(trim($price), 'unit_cost');
             if ($price === null) {
-                [$price, $from] = $this->defaultPrice((int) $cur['counterparty_id'], $skuId, $settings ?? new Settings($db));
+                [$price, $from] = $this->isTakeback() ? self::takebackPrice($db, $skuId)
+                    : $this->defaultPrice((int) $cur['counterparty_id'], $skuId, $settings ?? new Settings($db));
             }
             $lines = $this->lineRows($id);
             $status = 'added';
@@ -171,7 +215,7 @@ final class Handovers
             }
             if ($status === 'added') {
                 if (count($lines) >= self::MAX_LINES) {
-                    throw new CwException('too_many_lines', 'a hand-over has at most ' . self::MAX_LINES . ' lines: start another one', 422);
+                    throw new CwException('too_many_lines', 'a record has at most ' . self::MAX_LINES . ' lines: start another one', 422);
                 }
                 $lines[] = ['sku_id' => $skuId, 'qty' => $qty, 'unit_cost' => $price];
             }
@@ -202,12 +246,14 @@ final class Handovers
     /**
      * Cancels a final hand-over by a new record that puts the stock back and takes its amount off what the customer owes
      * (Documents::reverse; a reason offered for cancellations). A cancellation that puts more stock back than the "stock put back
-     * without a supplier document" limit waits for a reviewer's OK (I32). Returns the cancellation record.
+     * without a supplier document" limit waits for a reviewer's OK (I32). Returns the cancellation record. A take-back's cancellation
+     * (CW-1259, PH27) takes its units out again: TakebackHandler::reverse refuses it when a protected item would go below zero, on the
+     * balances it locks (every way a take-back is cancelled passes there).
      */
     public function reverse(Caller $caller, int $id, string $reasonCode, ?string $note): Document
     {
         return $this->db->transaction(function () use ($caller, $id, $reasonCode, $note): Document {
-            $this->isHandover($id) || throw new CwException('not_handover', 'this is not a hand-over', 404);
+            $this->isHandover($id) || throw $this->notMine();
             return $this->docs->reverse($caller, $id, $reasonCode, $note);
         });
     }
@@ -222,8 +268,8 @@ final class Handovers
         return $this->db->transaction(function (Db $db) use ($caller, $id): Document {
             $r = $this->db->one('SELECT d.id, d.doc_type, d.warehouse_id, d.reverses_id, d.external_ref, d.note, h.counterparty_id, h.vat_code, d.status '
                 . 'FROM document d JOIN handover h ON h.document_id = d.id WHERE d.id = ?', [$id]);
-            if ($r === null || $r['doc_type'] !== self::TYPE || $r['reverses_id'] !== null) {
-                throw new CwException('not_handover', 'this is not a hand-over', 404);
+            if ($r === null || $r['doc_type'] !== $this->type || $r['reverses_id'] !== null) {
+                throw $this->notMine();
             }
             // The VAT code: the one chosen on a draft, or the one a final hand-over was invoiced with.
             $doc = $this->createDraft($caller, ['counterparty' => (int) $r['counterparty_id'], 'warehouse' => $r['warehouse_id'] === null ? null : (int) $r['warehouse_id'],
@@ -234,7 +280,7 @@ final class Handovers
             if ($lines !== []) {
                 $doc = $this->docs->setLines($caller, $doc->id, $doc->version, self::normaliseLines($lines));
             }
-            Audit::write($db, $caller, 'handover.copy', 'document', (string) $doc->id, null, ['from' => $id]);
+            Audit::write($db, $caller, $this->audit('copy'), 'document', (string) $doc->id, null, ['from' => $id]);
             return $doc;
         });
     }
@@ -243,9 +289,10 @@ final class Handovers
     // Reading
     // ------------------------------------------------------------------------------------------
 
+    /** Whether $id is a record of this instance's kind (a hand-over, or a take-back for the take-backs' service). */
     public function isHandover(int $id): bool
     {
-        return $this->db->value('SELECT doc_type FROM document WHERE id = ?', [$id]) === self::TYPE;
+        return $this->db->value('SELECT doc_type FROM document WHERE id = ?', [$id]) === $this->type;
     }
 
     /**
@@ -266,14 +313,15 @@ final class Handovers
             . 'LEFT JOIN warehouse w ON w.id = d.warehouse_id LEFT JOIN staff_user cb ON cb.id = d.created_by LEFT JOIN staff_user sb ON sb.id = d.submitted_by '
             . 'LEFT JOIN staff_user pb ON pb.id = d.posted_by LEFT JOIN staff_user xb ON xb.id = d.cancelled_by LEFT JOIN document od ON od.id = d.reverses_id '
             . "LEFT JOIN document rv ON rv.reverses_id = d.id AND rv.status IN ('posted', 'awaiting_approval') WHERE d.id = ? AND d.doc_type = ?",
-            [$id, self::TYPE],
+            [$id, $this->type],
         );
         return $r;
     }
 
     /**
      * A hand-over's lines as its page shows them: line_no, sku_id, code, name, qty, unit_cost (the price), amount, the customer's
-     * remembered price, and the stock now at its warehouse (on hand, reserved, available).
+     * remembered price, and the stock now at its warehouse (on hand, reserved, available). A take-back's (CW-1259): no remembered price;
+     * `buying` is our buying price now (what its price starts at, PH25; null: none known).
      *
      * @return list<array<string, mixed>>
      */
@@ -283,7 +331,8 @@ final class Handovers
         $rows = $this->db->all('SELECT l.line_no, l.sku_id, s.code, s.name, s.brand, CAST(s.sell_policy AS CHAR) AS sell_policy, l.qty, l.unit_cost '
             . 'FROM document_line l LEFT JOIN sku s ON s.id = l.sku_id WHERE l.document_id = ? ORDER BY l.line_no', [$id]);
         $skus = array_values(array_unique(array_filter(array_map(static fn (array $l): ?int => $l['sku_id'] === null ? null : (int) $l['sku_id'], $rows))));
-        $remembered = $doc === null || $skus === [] ? [] : (new Counterparties($this->db))->lastPrices((int) $doc['counterparty_id'], $skus);
+        $remembered = $doc === null || $skus === [] || $this->isTakeback() ? [] : (new Counterparties($this->db))->lastPrices((int) $doc['counterparty_id'], $skus);
+        $buying = $skus === [] || !$this->isTakeback() ? [] : self::buyingPrices($this->db, $skus);
         $stock = [];
         if ($skus !== [] && $doc !== null && $doc['warehouse_id'] !== null) {
             foreach ($this->db->all('SELECT sku_id, on_hand, allocated, held FROM stock_balance WHERE warehouse_id = ? AND sku_id IN ('
@@ -300,6 +349,7 @@ final class Handovers
                 'brand' => $l['brand'] === null ? null : (string) $l['brand'], 'qty' => $qty, 'unit_cost' => $l['unit_cost'] === null ? null : (string) $l['unit_cost'],
                 'amount' => $l['unit_cost'] === null ? null : CostHints::amount($qty, (string) $l['unit_cost']),
                 'remembered' => $sku === null ? null : ($remembered[$sku] ?? null),
+                'buying' => $sku === null ? null : ($buying[$sku] ?? null),
                 'stock' => $sku === null ? null : ($stock[$sku] ?? ['on_hand' => 0, 'reserved' => 0, 'available' => 0])];
         }
         return $out;
@@ -316,7 +366,7 @@ final class Handovers
     public function list(array $f): array
     {
         $where = ['d.doc_type = ?'];
-        $params = [self::TYPE];
+        $params = [$this->type];
         $state = $f['state'] ?? null;
         if ($state !== null && in_array($state, self::STATES, true)) {
             $where[] = 'd.status = ?';
@@ -389,10 +439,11 @@ final class Handovers
      */
     public function invoice(int $id, Settings $settings): array
     {
-        $rec = $this->record($id) ?? throw new CwException('not_handover', 'this is not a hand-over', 404);
+        $rec = $this->record($id) ?? throw $this->notMine();
         if ($rec['reverses_id'] !== null) {
-            // A cancellation record prints no invoice of its own: the cancelled hand-over's PDF says which record cancelled it (PH9).
-            throw new CwException('no_invoice', 'a cancellation record has no invoice: open the hand-over it cancels', 409);
+            // A cancellation record prints no invoice of its own: the cancelled hand-over's PDF says which record cancelled it (PH9). A take-back's
+            // credit note likewise (CW-1259).
+            throw new CwException('no_invoice', 'a cancellation record has no ' . ($this->isTakeback() ? 'credit note' : 'invoice') . ': open the record it cancels', 409);
         }
         $lines = $this->lines($id);
         $posted = $rec['net_amount'] !== null;
@@ -457,6 +508,40 @@ final class Handovers
     }
 
     /**
+     * The price a take-back's new line gets (CW-1259, PH25; the owner: "starts at our buying price ... who ever does it should be able to change
+     * the price"): our buying price now (item_cost: the price Stock value and Real profit use; 0 is a price, free), else the cost hint the
+     * hand-over's fallback uses (the last supplier price, else the average cost so far: CostHints), else none (the person types it).
+     *
+     * @return array{0: ?string, 1: string} price (6 decimals), where it came from (buying_price, cost, none)
+     */
+    public static function takebackPrice(Db $db, int $skuId): array
+    {
+        $p = self::buyingPrices($db, [$skuId])[$skuId] ?? null;
+        if ($p !== null) {
+            return [$p, 'buying_price'];
+        }
+        $hint = (new CostHints($db))->suggested([$skuId])[$skuId]['price'] ?? null;
+        return $hint === null ? [null, 'none'] : [bcadd((string) $hint, '0', 6), 'cost'];
+    }
+
+    /**
+     * Our buying price now of these items (item_cost.unit_cost_e4, pounds x 10,000, as 6 decimals; absent: none known).
+     *
+     * @param list<int> $skuIds
+     * @return array<int, string>
+     */
+    public static function buyingPrices(Db $db, array $skuIds): array
+    {
+        $out = [];
+        foreach ((new \CW\Profit\ItemCosts($db))->now(array_values(array_unique($skuIds))) as $sku => $e4) {
+            if ($e4 !== null) {
+                $out[(int) $sku] = bcdiv((string) $e4, '10000', 6);
+            }
+        }
+        return $out;
+    }
+
+    /**
      * A draft's header as stored, locked (FOR UPDATE: Documents locks it again in the same transaction). 404 for a document that is not a
      * hand-over.
      *
@@ -467,8 +552,8 @@ final class Handovers
         $r = $this->db->one('SELECT d.doc_type, d.warehouse_id, d.external_ref, d.doc_date, d.note, h.counterparty_id, h.vat_code FROM document d '
             . 'LEFT JOIN handover h ON h.document_id = d.id WHERE d.id = ? FOR UPDATE OF d', [$id])
             ?? throw new CwException('unknown_document', 'there is no such record', 404);
-        if ($r['doc_type'] !== self::TYPE || $r['counterparty_id'] === null) {
-            throw new CwException('not_handover', 'this is not a hand-over', 404);
+        if ($r['doc_type'] !== $this->type || $r['counterparty_id'] === null) {
+            throw $this->notMine();
         }
         return $r;
     }
@@ -548,14 +633,14 @@ final class Handovers
     private static function normaliseLines(array $lines): array
     {
         if (!array_is_list($lines) || count($lines) > self::MAX_LINES) {
-            throw new CwException('too_many_lines', 'a hand-over has at most ' . self::MAX_LINES . ' lines: start another one', 422);
+            throw new CwException('too_many_lines', 'a record has at most ' . self::MAX_LINES . ' lines: start another one', 422);
         }
         $out = [];
         foreach ($lines as $i => $l) {
             $no = $i + 1;
             $sku = $l['sku_id'] ?? null;
             if (!is_int($sku) || $sku <= 0) {
-                throw new CwException('bad_line', "line {$no}: a hand-over's line names an item", 422, ['line' => $no]);
+                throw new CwException('bad_line', "line {$no}: a line names an item", 422, ['line' => $no]);
             }
             $qty = $l['qty'] ?? null;
             if (!is_int($qty) || $qty <= 0 || $qty > Documents::MAX_QTY) {
@@ -580,16 +665,35 @@ final class Handovers
             $this->db->all('SELECT sku_id, qty, unit_cost FROM document_line WHERE document_id = ? AND sku_id IS NOT NULL ORDER BY line_no', [$id]));
     }
 
-    /** 403 unless the caller (a person, never admin) may keep hand-overs (roles re-read in this transaction). */
-    private static function mayPost(Db $db, Caller $caller): void
+    /** 403 unless the caller (a person, never admin) may keep records of this kind (roles re-read in this transaction). */
+    private function mayPost(Db $db, Caller $caller): void
     {
+        $what = $this->isTakeback() ? 'take-backs' : 'hand-overs';
         if ($caller->staffUserId === null) {
-            throw new CwException('staff_required', 'hand-overs are kept by staff', 403);
+            throw new CwException('staff_required', "{$what} are kept by staff", 403);
         }
         $roles = StaffRoles::active($db, $caller->staffUserId);
-        if (!Documents::mayPost($roles, self::TYPE)) {
-            throw new CwException(in_array('admin', $roles, true) ? 'admin_cannot_post' : 'role_not_allowed', 'you cannot keep hand-overs', 403);
+        if (!Documents::mayPost($roles, $this->type)) {
+            throw new CwException(in_array('admin', $roles, true) ? 'admin_cannot_post' : 'role_not_allowed', "you cannot keep {$what}", 403);
         }
+    }
+
+    /** This kind's audit action ("handover.create", "takeback.create"). */
+    private function audit(string $what): string
+    {
+        return self::KINDS[$this->type]['audit'] . '.' . $what;
+    }
+
+    /** 404 for a record of another kind (the code stays not_handover: the screens word it). */
+    private function notMine(): CwException
+    {
+        return new CwException('not_handover', $this->isTakeback() ? 'this is not a take-back' : 'this is not a hand-over', 404);
+    }
+
+    private function customerRequired(): CwException
+    {
+        return new CwException('customer_required', $this->isTakeback() ? 'say who the stock is taken back from' : 'say who the stock is handed to', 422,
+            ['field' => 'counterparty']);
     }
 
     /** A trimmed one-line text of at most $max characters, or null (absent or blank). 400 bad_field. */

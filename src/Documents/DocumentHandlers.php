@@ -6,6 +6,7 @@ namespace CW\Documents;
 
 use CW\Counts\CountSheetHandler;
 use CW\Handovers\HandoverHandler;
+use CW\Handovers\TakebackHandler;
 use CW\Db;
 use CW\Invoices\SupplierInvoiceHandler;
 use CW\Invoices\SupplierReturnHandler;
@@ -24,7 +25,7 @@ use CW\StockOps\StockOpHandler;
  *   - I-4: SINV, DN (supplier invoices, credit/debit notes, supplier returns; IM7), CNT, ADJ, WO (counts,
  *          adjustments, write-offs; IM2);
  *   - I-6: TRD (trade, inter-site and shop-unit issues; IM11) — LIVE since pack H (14 Oct 2026): hand-overs
- *          (CW\Handovers\HandoverHandler, docs/decisions.md PH1-PH14).
+ *          (CW\Handovers\HandoverHandler, docs/decisions.md PH1-PH14); TRB take-backs since CW-1259 (0101, CW\Handovers\TakebackHandler, PH22-PH30).
  *   - pack A1 (8 Oct 2026, the owner's module list): SIN stock in, SOUT stock out, ADJ adjustments (write-offs included), TRF
  *          transfers, REL releases from another account's warehouse (CW\StockOps\StockOpHandler, docs/decisions.md SO1-SO16) — LIVE.
  *   - pack A2a (12 Oct 2026): CNT stock counts, booked through the count engine (CW\Counts\CountSheetHandler, docs/decisions.md CT1-CT18) — LIVE.
@@ -49,6 +50,8 @@ final class DocumentHandlers
             // --- Pack C (IM7, docs/decisions.md PC1-PC18): supplier invoices, the supplier's credit notes, returns to the supplier.
             + SupplierInvoiceHandler::all($db, $clock) + ['DN' => new SupplierReturnHandler($db, $clock)]
             // Pack H (0038, docs/decisions.md PH1): TRD hand-overs to sister shops, our shop units and trade customers (IM11).
-            + [HandoverHandler::TYPE => new HandoverHandler($db, $clock)];
+            + [HandoverHandler::TYPE => new HandoverHandler($db, $clock)]
+            // CW-1259 (0101, docs/decisions.md PH22): TRB take-backs, stock bought back from one of our shops (a hand-over the other way round).
+            + [TakebackHandler::TYPE => new TakebackHandler($db, $clock)];
     }
 }

@@ -64,6 +64,7 @@ final class ApprovalRules
     public const PAGE = [
         'records' => [['document', 'PO'], ['document', 'GRN'], ['document', 'SIN'], ['document', 'SOUT'], ['document', 'ADJ'], ['document', 'TRF'],
             ['document', 'REL'], ['document', 'CNT'], ['document', 'WO'], ['document', 'SINV'], ['document', 'DN'], ['document', 'TRD'],
+            ['document', 'TRB'], // CW-1259 (0101): take-backs, every rule off (the owner: no approval step)
             ['document', 'RPK'], // pack B: Repack (PB9)
             // --- Pack C (0032): the supplier's credit note.
             ['document', 'SCN']],

@@ -15,7 +15,8 @@ use CW\Ui\Words;
  * switched that rule off, when it says "do not send"), bought by the customer, its number and date, the customer's reference, each line's
  * item, units, price, VAT code and amount, then net, VAT and the total, in pounds; the words of handovers.invoice_terms under it (typed
  * by the owner or the accountant: CW invents no legal wording). A draft says it is not an invoice; a cancelled hand-over says which record
- * cancelled it. Pure: Handovers::invoice() reads everything and decides the refusals.
+ * cancelled it. Pure: Handovers::invoice() reads everything and decides the refusals. A take-back (TRB, CW-1259) prints the same paper as
+ * a credit note to the customer (TAKEBACK_PDF's words): "Credit note TRB-000001", from our company to the shop, its lines, net, VAT, total.
  */
 final class HandoverPdf
 {
@@ -25,7 +26,8 @@ final class HandoverPdf
         $rec = $inv['record'];
         $company = $inv['company'];
         $buyer = $inv['buyer'];
-        $w = Words::HANDOVER_PDF;
+        // A take-back prints as a credit note (CW-1259, docs/decisions.md PH26): its own title and banners, the invoice's layout and rules.
+        $w = ($rec['doc_type'] ?? null) === TakebackHandler::TYPE ? Words::TAKEBACK_PDF : Words::HANDOVER_PDF;
         $number = $rec['number'] === null ? $w['draft_number'] : (string) $rec['number'];
         $sub = Words::of('DOC_STATUS', (string) $rec['status']) . ($rec['reversed_by_number'] !== null ? ' · ' . sprintf($w['cancelled'], (string) $rec['reversed_by_number']) : '');
         $pdf = new PdfWriter(sprintf($w['title'], $number), $sub, true);
