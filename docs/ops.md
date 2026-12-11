@@ -1754,7 +1754,9 @@ OS user); each changed card has its history row and `item_card.change` audit row
   its error) and `/var/log/cw/reorder_refresh.log`, and run `php bin/reorder_refresh.php --force --db=cw_prod` once the cause is fixed.
   A shop with no sale for more than `reorder.own_store_silent_days` (2) is named on Home ("No orders from X since D: check its link"): check its
   connector (Settings > Websites, the health alerts). Sold-out days come from CW's own stock (`reorder_stock_day`, from `reorder.own_stock_from`).
-  A failed nightly build is named on Home; What to buy keeps the last good figures (`reorder_job`, job `demand`, its error).
+  A failed nightly build is named on Home; What to buy keeps the last good figures (`reorder_job`, job `demand`, its error). Every build
+  (the nightly, "Work out sales again", `bin/reorder_demand.php`, an import) waits until the fold is complete to its newest day (409
+  `fold_behind`, nothing recorded: decisions PG32); with no store named it never waits.
   Undo of CW-1211 (decisions PG29): (1) `php bin/settings.php --set=reorder.own_sales_stores --value-file=<an empty file> --reason="..." --admin
   --db=cw_prod` (an empty value is given as an empty file: getopt drops `--value=`), (2) `php bin/reorder_refresh.php --force --db=cw_prod`,
   (3) install the ROLLBACK build, branch `cw1211-rollback` (the release before + 0102 byte for byte + its Grants), never the release before
