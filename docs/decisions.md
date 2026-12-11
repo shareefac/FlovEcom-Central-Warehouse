@@ -10161,7 +10161,7 @@ first (`runs/packg_fix_red.log`), then fixed.**
   and is held for the shortest time.
 - Rebased onto main `8083465` (packs A2a, B, C, D, E, F): the shared lists kept both sides; 0037 stays; no permission key was added (pack E's
   `role_permission` takes the defaults).
-<!-- ---- CW-1211 (0102): PG18-PG31, Reorder from CW's own record for all five stores. ---- -->
+<!-- ---- CW-1211 (0102): PG18-PG36, Reorder from CW's own record for all five stores. ---- -->
 **CW-1211: Reorder works from CW's own sales for all five stores, every night (11 Dec 2026).** The owner, CW chat 11 Dec 2026 ~16:1x UK: "So
 Reorder should read CW's own records for all 5 every night, with no file to load and no waiting on any shop ... you can start on this." Until
 now the demand read one hand-loaded export of Vape and Go (4 Nov 2025 - 3 Nov 2026) and Home said "Sales data is 38 days old - ask Fazil to
@@ -10283,7 +10283,7 @@ The code before the release refuses a schema with a migration it has no file for
 undo is: (1) the setting back to empty with `bin/settings.php` (an empty file), (2) `bin/reorder_refresh.php --force`, (3) the ROLLBACK
 build: branch `cw1211-rollback` = cd6429b4 + 0102 byte for byte + the Grants of its two tables (tested: nothing pending or unknown, the cron
 entry runs, the old fold writes with the new columns there, the undo's setting change is clean). A later go-live after a rollback folds again
-the days the old code folded meanwhile (set their `fold_rule` to 1).
+the days the old code folded meanwhile: since round 2 its fold marks them `fold_rule = 1` itself (PG36).
 
 **PG30. Promotions on the record's days; known limits of round 1 (D15).** The record has no prices, so Black Friday 27-30 Nov 2026 (the fold:
 43,567 units on the 27th, 35,444 on the 30th, against a median of 16,914) is not found by the promotion check: the go-live kit adds ONE window
@@ -10305,6 +10305,44 @@ the transaction rolled back, a value a person set and a baseline that is not 003
 connect days' orders are not in the record; Vape Big's line in warehouse units; the header's new fields), `SalesFoldTest` and
 `OwnSalesScreensTest` (the record's `central`), `ReorderScreensTest` (an empty list with stores named says the record is awaited),
 `HomeTasksTest` (the note's silent and failed forms), `Migration0099Test` and `Migration0100Test` (followed by a later release's migration).
+**Round 2 (the lead's decisions G1-G11 of 11 Dec 2026 ~18:3x UK, on the focused Codex review and the tester's landing check).** PG32-PG36 below.
+
+**PG32. The folds are complete before any build; rows outside a day's id window (G1, G3).** Every demand build (the nightly, "Work out sales
+again", `bin/reorder_demand.php`, `bin/import_sales_history.php`) first asks `SalesFold::incomplete()`: for the stores named that have
+connected, every UK day from the record's first to its newest folded day must be folded with the current rule, and (from
+`reorder.own_stock_from`) have its stock worked out; else 409 `fold_behind`, written nowhere (ReorderJobs::record checks before it marks a run
+started, so a refused build never holds the scheduled one back; the schedule says "waiting for the fold"). A fold that stopped but is complete to
+its newest day still builds, to that day (the warning then says the record is old). The refold of the last days is not waited for. A build
+records the fold days it used (`folds`: sales_to, stock_to, rule). G1: after a day's (or a stock stretch's) id ranges, ONE read through the
+created_at index finds any row of those times outside them; it is read and counted, never skipped. `stock_ledger.created_at` is the insert
+time (Stock never sets it), so a row never arrives later with an older time and no folded day is invalidated by one (production: none of the
+last 400,000 rows more than 60 s behind the row before). Cost at production size: about 0.65 s a busy day (156,000 index entries).
+
+**PG33. A day with no sale at all is no data (G2).** For a named store, a UK day on which its record holds no sale in total (all items) is "no
+data" for every item of that store, whenever it was: an outage stays left out after the store comes back (production: the smallest day since
+connect is Vape Big 142, Hayati 38, Elux 20, Electrofag 93 units). The silent warning of PG24 stays (more than
+`reorder.own_store_silent_days` without a sale names the store).
+
+**PG34. Sold out per store, against its smallest pack; the spike cap in the listing's units (G4, G6).** The stock fold keeps a row while an
+item's end-of-day available is below the largest pack any store selling from that warehouse lists (an item a store lists with no balance there
+is at 0). A store has exactly one sellable warehouse (`uq_channel_one_sellable`); its line is sold out on a day when that figure is below the
+smallest pack of its listings of the item (a single at 0 or below; a five-pack with 2 left). The spike cap is worked out for each listing in its
+own units over its own days, as before, and the capped days are then turned into warehouse units (that day's warehouse units per listing unit)
+and summed: ten five-packs on one day of 28 count 25 warehouse units, not 8.
+
+**PG35. Coverage published with the demand; the import-only refresh needs no stock fold (G7, G8).** The build writes the demand job's success
+and its result (coverage, folds, the stores' days) in the same transaction as the demand rows (`DemandBuilder::write`). With no store named
+and connected nothing waits for the record: no stock day is due, a fold that fails never stops the import-only build (the undo's forced
+refresh).
+
+**PG36. Reads once; the item page reuses the build; the rollback build's fold (G9, G10, G11).** The stock dates are read once a build and each
+chunk's stock rows once per warehouse set (the stores share MAIN). The item reorder page takes the stores' days of the last good build (kept in
+its result as `plan`), so it reads no connect moment, no reservation and no record totals. The rollback build (`cw1211-rollback`) marks every
+day its fold writes `fold_rule = 1` in the same write, so a release coming back folds them again; belt for a kit: `UPDATE reorder_fold_day SET
+fold_rule = 1 WHERE folded_at >= '<the rollback install time, UTC>'`. G5 (no code): the kit's F0 runs the read-only check of the boundary
+days' order snapshots (the report gives the SELECT). The D4 boundary finds an orders_only shop's order snapshot by its order (`W3226.1` is
+order `3226`). Known limit (N2): a delivery late in the evening makes the whole day count as in stock (end-of-day figure).
+
 <!-- ===== end of Pack G ===== -->
 ## Pack H: hand-overs, the company's VAT code and currency, the duty register (slot `packh`, 14 Oct 2026)
 

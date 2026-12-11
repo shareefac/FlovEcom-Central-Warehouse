@@ -265,7 +265,7 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
         $b = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
         $row = (array) self::$db->one("SELECT ok_at, error, CAST(result AS CHAR) AS r FROM reorder_job WHERE job = 'demand'");
         self::assertSame([$b['computed_at'], null], [$row['ok_at'], $row['error']]);
-        self::assertSame($b['coverage'], json_decode((string) $row['r'], true)['coverage']);
+        self::assertEquals($b['coverage'], json_decode((string) $row['r'], true)['coverage'], 'the same coverage (MySQL keeps a JSON object\'s keys in its own order)');
         self::assertSame($b['computed_at'], (string) self::$db->value('SELECT MAX(computed_at) FROM reorder_demand'), 'the figures and the coverage of the same build');
     }
 
