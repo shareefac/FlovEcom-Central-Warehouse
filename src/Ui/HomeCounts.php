@@ -251,13 +251,22 @@ final class HomeCounts
         return ['bench' => (int) ($r['bench'] ?? 0), 'to_post' => (int) ($r['to_post'] ?? 0), 'refused' => (int) ($r['refused'] ?? 0)];
     }
 
-    /** Days the oldest late sales data is behind (What to buy's header: a website whose last day loaded is too old), or null. */
-    private function salesLate(): ?int
+    /**
+     * The oldest late sales data Reorder uses (What to buy's header, ReorderList::header(): a store whose newest day is too old), or null:
+     * days = how far behind; own = its newest days are CW's own record (CW-1211, PG21: the nightly count stopped; else a load is late).
+     *
+     * @return array{days: int, own: bool}|null
+     */
+    private function salesLate(): ?array
     {
         $ctx = $this->ctx;
         $header = (new ReorderList($ctx->db, new PurchaseOrders($ctx->db, $ctx->documents(), $ctx->settings()), $ctx->settings()))->header();
-        $late = array_column(array_filter($header['channels'], static fn (array $c): bool => $c['stale']), 'days_ago');
-        return $late === [] ? null : (int) max($late);
+        $late = array_values(array_filter($header['channels'], static fn (array $c): bool => $c['stale']));
+        if ($late === []) {
+            return null;
+        }
+        usort($late, static fn (array $a, array $b): int => [$b['days_ago'], $b['own']] <=> [$a['days_ago'], $a['own']]);
+        return ['days' => (int) $late[0]['days_ago'], 'own' => $late[0]['own']];
     }
 
     /** @return array{drafts: int, due: int} draft suppliers; suppliers in use whose background check is due within DUE_DAYS or late */

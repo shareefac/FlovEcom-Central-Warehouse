@@ -1,7 +1,9 @@
 <?php
 // What to buy's action bar (docs/decisions.md W9.11): in the head at its right, everything but the one main action ("Create draft orders",
 // in the bar at the bottom of the list) under More: the download, the sales data and its upkeep (what is loaded, "Work out again", "Work
-// out sales again"; reorder.manage), the brands, the days left out and the sales history pages. The forms post where they did.
+// out sales again"; reorder.manage), the brands, the days left out and the sales history pages. The forms post where they did. CW-1211 (PG21):
+// each store's days are the ones the demand uses (its import, then CW's own record when it is named), and a late record says the nightly
+// count stopped, never "load the new sales".
 ?>
 <div class="doc-actions" role="group" aria-label="<?= $word('DOC', 'actions') ?>">
   <details class="more">
@@ -18,7 +20,7 @@
 <?php else: ?>
           <ul class="plain">
 <?php foreach ($history['channels'] as $c): ?>
-            <li><?= $say('REORDER', 'data_from', $channelNames[$c['code']] ?? $c['code'], \CW\Ui\Html::day($c['from']), \CW\Ui\Html::day($c['to'])) ?><?php if ($c['stale']): ?> <?= $chip('needs', \CW\Ui\Words::say('REORDER', 'data_old', $c['days_ago'])) ?><?php endif; ?></li>
+            <li><?= $say('REORDER', 'data_from', $channelNames[$c['code']] ?? $c['code'], \CW\Ui\Html::day($c['from']), \CW\Ui\Html::day($c['to'])) ?><?php if ($c['stale']): ?> <?= $chip('needs', \CW\Ui\Words::say('REORDER', $c['own'] ? 'data_old_own' : 'data_old', $c['days_ago'])) ?><?php endif; ?></li>
 <?php endforeach; ?>
             <li><?php if ($history['computed_at'] === null): ?><?= $word('REORDER', 'not_worked_out') ?><?php else: ?><?= $say('REORDER', 'worked_out', \CW\Ui\Html::when($history['computed_at'])) ?><?php endif; ?><?php if ($history['demand_stale']): ?> <?= $chip('needs', \CW\Ui\Words::REORDER['worked_out_old']) ?><?php endif; ?></li>
 <?php foreach ($history['own'] as $o): ?>

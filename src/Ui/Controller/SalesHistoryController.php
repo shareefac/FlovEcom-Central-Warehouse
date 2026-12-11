@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace CW\Ui\Controller;
 
 use CW\Output\CsvWriter;
+use CW\PurchaseOrders\PurchaseOrders;
 use CW\Reorder\DemandMath;
+use CW\Reorder\ReorderList;
 use CW\Ui\Context;
 use CW\Ui\HtmlResponse;
 use CW\Ui\Words;
@@ -15,7 +17,8 @@ use CW\Ui\Words;
  * batches (counts, unknown and unlinked units), the stock-snapshot days, and the variants that sell but count for no item:
  * the top 50 unknown (no listing) or unlinked (a listing without an item) variants by units in the last 91 days of the
  * history, with the site's titles, and the full list as CSV. A link to the listing's review page only for linking.view.
- * reorder.view; read-only.
+ * reorder.view; read-only. CW-1211 (docs/decisions.md PG21): first, the stores whose sales come from CW's own record, with the record's
+ * days and, when the nightly count stopped, how many days are missing (Home's "Sales data is N days old" leads here).
  */
 final class SalesHistoryController
 {
@@ -40,8 +43,18 @@ final class SalesHistoryController
                 'top' => array_map(static fn (array $r): array => $r + ['problem' => self::problem($r['listing_id'], $r['status'])],
                     $this->unlinked($ctx, $id, (string) $c['e'], self::TOP))];
         }
+        // CW-1211 (PG21): the record's lines of What to buy's header (ReorderList::header()), with the store's name and its age
+        $header = (new ReorderList($ctx->db, new PurchaseOrders($ctx->db, $ctx->documents(), $ctx->settings()), $ctx->settings()))->header();
+        $names = array_column($ctx->db->all('SELECT code, name FROM channel'), 'name', 'code');
+        $ages = array_column($header['channels'], null, 'code');
+        $own = [];
+        foreach ($header['own'] as $o) {
+            $a = $ages[$o['code']] ?? null;
+            $own[] = $o + ['name' => (string) ($names[$o['code']] ?? $o['code']), 'stale' => $a !== null && $a['own'] && $a['stale'], 'days_ago' => (int) ($a['days_ago'] ?? 0)];
+        }
         return $ctx->page('sales_history', [
             'channels' => $channels,
+            'own' => $own,
             'batches' => $ctx->db->all('SELECT b.id, c.code AS channel, b.source, b.date_from, b.date_to, b.sales_file, b.stock_file, b.latest_file, b.status, b.rows_read, '
                 . 'b.rows_loaded, b.units_loaded, b.unknown_rows, b.unknown_units, b.unlinked_rows, b.unlinked_units, b.stock_rows, b.actor, b.exported_at, b.started_at, '
                 . 'b.finished_at, b.error FROM sales_import_batch b JOIN channel c ON c.id = b.channel_id ORDER BY b.id DESC LIMIT ' . self::LOADS),

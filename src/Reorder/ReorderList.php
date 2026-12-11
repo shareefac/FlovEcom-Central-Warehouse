@@ -336,24 +336,31 @@ final class ReorderList
     }
 
     /**
-     * Each channel's loaded history and the demand's age, for the list's header: channels (code, from, to, stale), computed_at,
-     * demand_stale (an import finished after the demand was computed).
+     * The sales data the demand uses, and the demand's age, for the list's header, Home's "Sales data is N days old" and Sales history:
+     * channels (code, from, to, stale, days_ago, own), computed_at, demand_stale (an import finished after the demand was computed), the
+     * record's lines (own, PG9).
      *
-     * @return array{channels: list<array{code: string, from: string, to: string, stale: bool, days_ago: int}>, computed_at: ?string, demand_stale: bool, stale_days: int,
-     *   own: list<array{code: string, from: string, to: ?string}>}
+     * CW-1211 (docs/decisions.md PG21): one line per store the demand covers (DemandBuilder::channels(): its imported days and, for a store
+     * named for CW's own record, the record's), `to` the newest day the demand uses: a named store's newest day folded, any other store's
+     * last day loaded; `stale` when that day is more than reorder.stale_history_days ago; `own` when the store's newest days are CW's own
+     * record (stale then means the nightly fold stopped, not that a file is waiting to be loaded). A store with no import and its record is
+     * listed, so the list never says "no sales data" for it.
+     *
+     * @return array{channels: list<array{code: string, from: string, to: string, stale: bool, days_ago: int, own: bool}>, computed_at: ?string, demand_stale: bool,
+     *   stale_days: int, own: list<array{code: string, from: string, to: ?string}>}
      */
     public function header(): array
     {
         $p = $this->params();
         $today = DemandMath::day(($this->clock)()->setTimezone(new \DateTimeZone('Europe/London'))->format('Y-m-d'));
         $channels = [];
-        $lastImport = null;
-        foreach ($this->db->all("SELECT c.code, MIN(b.date_from) AS s, MAX(b.date_to) AS e, MAX(b.finished_at) AS f FROM sales_import_batch b JOIN channel c ON c.id = b.channel_id "
-            . "WHERE b.status = 'loaded' GROUP BY c.code ORDER BY c.code") as $r) {
-            $ago = $today - DemandMath::day((string) $r['e']);
-            $channels[] = ['code' => (string) $r['code'], 'from' => (string) $r['s'], 'to' => (string) $r['e'], 'stale' => $ago > $p['stale_days'], 'days_ago' => $ago];
-            $lastImport = $lastImport === null || (string) $r['f'] > $lastImport ? (string) $r['f'] : $lastImport;
+        foreach ((new DemandBuilder($this->db, $this->settings, $this->clock))->channels() as $c) {
+            $ago = $today - $c['end'];
+            $channels[] = ['code' => $c['code'], 'from' => DemandMath::date($c['start']), 'to' => DemandMath::date($c['end']), 'stale' => $ago > $p['stale_days'],
+                'days_ago' => $ago, 'own' => $c['own_end'] !== null && $c['own_end'] === $c['end']];
         }
+        $lastImport = $this->db->value("SELECT MAX(finished_at) FROM sales_import_batch WHERE status = 'loaded'");
+        $lastImport = $lastImport === null ? null : (string) $lastImport;
         $computed = $this->db->value('SELECT MAX(computed_at) FROM reorder_demand');
         $computed = $computed === null ? null : (string) $computed;
         // Pack G (PG2): the stores whose days come from CW's own record, from the first whole day after they connected.

@@ -689,7 +689,8 @@ final class Words
         'reorder_low_stock' => ['The low-stock warning each website shows, kept by CW for each product.',
             'Tick products, then use their safety stock, or let each website keep its own figure.'],
         // --- end of Pack G
-        'sales_history' => ['Daily website sales that Reorder uses. ' . self::ASK . ' loads them from the websites.',
+        'sales_history' => ['Daily website sales that Reorder uses: CW\'s own record of each shop\'s orders, counted every night, and the sales '
+            . self::ASK . ' loaded from the websites for the days before.',
             'If a website product is not matched to a warehouse product, its sales are not used: the list below shows the biggest ones.'],
         'orders' => ['Every order to a supplier.', 'Press "New purchase order" to start one, or open one to see where it is.'],
         'order_new' => ['A new order to a supplier.', ''], // PO on one page (docs/decisions.md PX1)
@@ -3662,6 +3663,9 @@ final class Words
         'old_sales' => [
             'title' => 'Sales data is %s days old',
             'text' => 'So Reorder may be too low. Ask ' . self::ASK . ' to load the new sales.',
+            // CW-1211 (docs/decisions.md PG21): a store whose sales come from CW's own record: nothing to load; the nightly count stopped
+            'text_own' => 'So Reorder may be too low. CW counts every shop\'s sales from its own orders each night, and that count has stopped. '
+                . 'There is nothing to load: tell the CW team.',
             'button' => 'See the sales data',
         ],
         'supplier_drafts' => [
@@ -7678,6 +7682,8 @@ final class Words
         'data' => 'Sales data',
         'data_from' => 'Sales data from %s: %s – %s.',
         'data_old' => 'The last %s days are missing, so the list may be too low. Ask ' . self::ASK . ' to load the new sales.',
+        // CW-1211 (PG21): the days of a store whose sales come from CW's own record, when the nightly count stopped
+        'data_old_own' => 'The last %s days are missing: CW\'s nightly count of the shops\' sales has stopped, so the list may be too low. Tell the CW team.',
         'worked_out' => 'Worked out on %s.',
         'worked_out_old' => 'New sales were loaded since: press "Work out sales again".',
         'not_worked_out' => 'Not worked out yet.',
@@ -8150,6 +8156,7 @@ final class Words
 
     /** Sales data (/ui/purchasing/sales-history, plan §6.26). */
     public const SALES = [
+        'own_title' => 'From CW\'s own record of each shop\'s orders (counted every night)', // CW-1211 (docs/decisions.md PG21)
         'none' => 'No sales loaded yet.',
         'none_text' => 'Ask ' . self::ASK . ' to load the website sales.',
         'loaded' => 'Sales loaded',

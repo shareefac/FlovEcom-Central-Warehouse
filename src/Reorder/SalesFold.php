@@ -21,15 +21,18 @@ use CW\Settings;
  * stock, so it has no ledger row and is not in the record (the import counts it as unlinked too).
  *
  *  run()       the days due, oldest first, at most reorder.fold_days_per_run: every UK day from the first (the UK date of the earliest
- *              store connect moment, channel_opening.t0_at, at most DemandBuilder::READ_DAYS back) to yesterday that was never folded,
- *              and each of the last reorder.fold_refold_days days once more on a later UK day (a late write lands). One build at a
- *              time: GET_LOCK('cw_reorder_fold:<schema>', 0), busy -> 409 fold_running.
+ *              store connect moment, connects(), at most DemandBuilder::READ_DAYS back) to yesterday that was never folded, and each
+ *              of the last reorder.fold_refold_days days once more on a later UK day (a late write lands). One build at a time:
+ *              GET_LOCK('cw_reorder_fold:<schema>', 0), busy -> 409 fold_running.
  *  foldDay()   one UK day, read in ledger-id ranges (the day's first id from ix_stock_ledger_created, then the primary key in steps of
  *              ID_CHUNK), written in ONE short transaction: the day's rows set to 0, then the new figures upserted (never deleted).
+ *  connects()  CW-1211 (docs/decisions.md PG18): each store's connect moment: its T0 (channel_opening.t0_at) when it recorded one, else
+ *              its first order in CW (its first reservation, OrderSnapshots::firstReservation's rule); a store with neither has not
+ *              connected.
  *  starts()    the stores whose sales the demand takes from this record (reorder.own_sales_stores): channel id => the first whole UK
  *              day after the store's connect moment.
  *
- * Reads the ledger only by its primary key and its created_at index; takes no stock lock.
+ * Reads the ledger only by its primary key and its created_at index, the reservations only by their store index; takes no stock lock.
  */
 final class SalesFold
 {
@@ -114,15 +117,62 @@ final class SalesFold
         return $out;
     }
 
-    /** The first UK day of the record: the UK date of the earliest store connect moment, at most DemandBuilder::READ_DAYS back. */
+    /**
+     * The first UK day of the record: the UK date of the earliest store connect moment (connects(): a store without a T0 counts from its
+     * first order in CW, CW-1211), at most DemandBuilder::READ_DAYS back. Null: no store has connected.
+     */
     public function firstDay(): ?int
     {
-        $t0 = $this->db->value('SELECT MIN(t0_at) FROM channel_opening WHERE t0_at IS NOT NULL');
-        if ($t0 === null) {
+        $days = array_map(static fn (array $c): int => self::ukDay($c['at']), $this->connects());
+        if ($days === []) {
             return null;
         }
-        $day = DemandMath::day(Clock::fromDb((string) $t0)->setTimezone(new \DateTimeZone(self::TZ))->format('Y-m-d'));
-        return max($day, $this->today() - DemandBuilder::READ_DAYS);
+        return max(min($days), $this->today() - DemandBuilder::READ_DAYS);
+    }
+
+    /**
+     * CW-1211 (docs/decisions.md PG18): each store's connect moment, the moment from which every one of its sales reaches CW's ledger:
+     *   t0           its T0 (channel_opening.t0_at: the moment it entered shadow, its earlier paid orders sent as opening orders, PG1), when it
+     *                recorded one (Vape and Go);
+     *   first_order  else its first order in CW: the created_at of its first reservation (OrderSnapshots::firstReservation's rule, the
+     *                boundary of the profit backfill, PR148: a reservation is never deleted and its created_at is its insert time, so the
+     *                moment never moves). Electrofag, Vape Big and the orders_only shops never sent opening orders, and channel_opening is
+     *                the opening-orders protocol's row (R1): it is never written here.
+     * A store with neither has not connected (absent). $ids: only those stores (null: every store). One read of the T0s, one read of the
+     * first reservations of the stores without one (ix_reservation_store_placed: the store's index entries only).
+     *
+     * @param list<int>|null $ids
+     * @return array<int, array{at: string, how: 't0'|'first_order'}> channel id => the moment (UTC, DB format), in channel id order
+     */
+    public function connects(?array $ids = null): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $where = $ids === null ? '' : ' WHERE c.id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')';
+        $out = [];
+        $without = [];
+        foreach ($this->db->all('SELECT c.id, o.t0_at FROM channel c LEFT JOIN channel_opening o ON o.channel_id = c.id' . $where . ' ORDER BY c.id', $ids ?? []) as $r) {
+            if ($r['t0_at'] !== null) {
+                $out[(int) $r['id']] = ['at' => (string) $r['t0_at'], 'how' => 't0'];
+            } else {
+                $without[] = (int) $r['id'];
+            }
+        }
+        if ($without !== []) {
+            foreach ($this->db->all('SELECT channel_id, MIN(created_at) AS first_at FROM reservation WHERE channel_id IN (' . implode(', ', array_fill(0, count($without), '?'))
+                . ') GROUP BY channel_id', $without) as $r) {
+                $out[(int) $r['channel_id']] = ['at' => (string) $r['first_at'], 'how' => 'first_order'];
+            }
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /** The UK day number of a UTC DB time. */
+    private static function ukDay(string $at): int
+    {
+        return DemandMath::day(Clock::fromDb($at)->setTimezone(new \DateTimeZone(self::TZ))->format('Y-m-d'));
     }
 
     /** The newest UK day folded (null: none). */
@@ -134,9 +184,11 @@ final class SalesFold
 
     /**
      * The stores whose sales the demand takes from this record: channel id => {code, from (the first whole UK day after the store's
-     * connect moment)}. Only the stores named in reorder.own_sales_stores that have a connect moment.
+     * connect moment, connects()), how (t0 | first_order)}. Only the stores named in reorder.own_sales_stores that have connected, in
+     * channel id order. The connect day itself is never the record's: the store was connected for part of it, and a shop that sends its
+     * orders of before at once (Hayati on 2 Dec, Elux on 6 Dec 2026) puts them all on that day.
      *
-     * @return array<int, array{code: string, from: int}>
+     * @return array<int, array{code: string, from: int, how: string}>
      */
     public function starts(): array
     {
@@ -144,11 +196,13 @@ final class SalesFold
         if ($codes === []) {
             return [];
         }
+        $named = [];
+        foreach ($this->db->all('SELECT id, code FROM channel WHERE code IN (' . implode(', ', array_fill(0, count($codes), '?')) . ') ORDER BY id', $codes) as $r) {
+            $named[(int) $r['id']] = (string) $r['code'];
+        }
         $out = [];
-        foreach ($this->db->all('SELECT c.id, c.code, o.t0_at FROM channel c JOIN channel_opening o ON o.channel_id = c.id WHERE o.t0_at IS NOT NULL AND c.code IN ('
-            . implode(', ', array_fill(0, count($codes), '?')) . ') ORDER BY c.id', $codes) as $r) {
-            $t0 = DemandMath::day(Clock::fromDb((string) $r['t0_at'])->setTimezone(new \DateTimeZone(self::TZ))->format('Y-m-d'));
-            $out[(int) $r['id']] = ['code' => (string) $r['code'], 'from' => $t0 + 1];
+        foreach ($this->connects(array_keys($named)) as $id => $c) {
+            $out[$id] = ['code' => $named[$id], 'from' => self::ukDay($c['at']) + 1, 'how' => $c['how']];
         }
         return $out;
     }

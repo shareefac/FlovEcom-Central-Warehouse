@@ -23,10 +23,12 @@ use CW\Settings;
  *
  * Reads only, except reorder_demand (spec §6.9: it takes no other lock). Nothing books stock.
  *
- * Pack G (docs/decisions.md PG2): a store named in reorder.own_sales_stores that has connected (channel_opening.t0_at) takes its days
- * from the first whole UK day after its connect moment from CW's own record (reorder_sales_day, SalesFold) up to the newest day
- * folded; its earlier days come from the imported history as before. A day inside the store's span that neither source covers (the
- * import ended before the record began) is "no data" (DemandMath's gap), never a day without sales.
+ * Pack G (docs/decisions.md PG2): a store named in reorder.own_sales_stores that has connected takes its days from the first whole UK
+ * day after its connect moment from CW's own record (reorder_sales_day, SalesFold) up to the newest day folded; its earlier days come
+ * from the imported history as before. A day inside the store's span that neither source covers (the import ended before the record
+ * began) is "no data" (DemandMath's gap), never a day without sales. CW-1211 (PG18, PG19): the connect moment is the store's T0, else
+ * its first order in CW (SalesFold::connects()), so a store with no T0 and no import (Electrofag, Vape Big, the orders_only shops) is
+ * covered from its record alone; an orders_only shop's listings are its CW item codes (units per item 1), joined like any other.
  */
 final class DemandBuilder
 {

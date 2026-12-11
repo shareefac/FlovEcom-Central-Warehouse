@@ -159,8 +159,8 @@ final class HomeTasks
      *            still waiting for answers
      *  held      list<{sample_id, name, open}>: matches set aside from a spot check that has not failed, still waiting
      *  duplicates int (open groups)   pending int   bands array<band, int>   barcodes int
-     *  orders    {drafts: int (the person's own), not_sent: int, not_ok: int}   demand bool   sales ?int (days the oldest sales
-     *            data is late, null when none is late)   suppliers {drafts: int, due: int}
+     *  orders    {drafts: int (the person's own), not_sent: int, not_ok: int}   demand bool   sales ?{days: int (how late the oldest
+     *            sales data Reorder uses is), own: bool (it is CW's own nightly record, CW-1211)}, null when none is late   suppliers {drafts: int, due: int}
      *  staff     {test: list<{id, name}>, reviewers: int, clashes: list<{id, name, off: list<string>}>}
      *  receiving {bench: int (deliveries not booked in that wait for the goods-in bench), to_post: int (checked at the bench, not booked in)}
      *  incidents int (open incidents, the badge's count)
@@ -271,9 +271,10 @@ final class HomeTasks
         if ($can('reorder.manage') && ($f['demand'] ?? false) === true) {
             $out[] = self::card('to_buy', ['href' => '/ui/purchasing/reorder']);
         }
-        if ($can('reorder.view') && is_int($f['sales'] ?? null)) {
-            $out[] = self::card('old_sales', ['title' => sprintf(self::word('old_sales', 'title'), Html::int($f['sales'])), 'href' => '/ui/purchasing/sales-history',
-                'tone' => 'blocked', 'chip' => Words::HOME['out_of_date']]);
+        if ($can('reorder.view') && is_array($f['sales'] ?? null)) {
+            // CW-1211 (PG21): CW's own nightly record late = its count stopped (tell the CW team); the loaded sales late = a load is due.
+            $out[] = self::card('old_sales', ['title' => sprintf(self::word('old_sales', 'title'), Html::int((int) $f['sales']['days'])), 'href' => '/ui/purchasing/sales-history',
+                'tone' => 'blocked', 'chip' => Words::HOME['out_of_date']] + (($f['sales']['own'] ?? false) === true ? ['text' => self::word('old_sales', 'text_own')] : []));
         }
         if ($can('suppliers.manage') && is_array($f['suppliers'] ?? null)) {
             $out[] = self::counted('supplier_drafts', (int) $f['suppliers']['drafts'], Html::url('/ui/purchasing/suppliers', ['status' => 'draft']));

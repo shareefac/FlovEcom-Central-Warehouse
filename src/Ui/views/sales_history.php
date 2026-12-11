@@ -3,7 +3,8 @@
 // unmatched products shown, the last load, the loads: "100+" when their list stops at its limit, W9.17), then each website's part as a
 // group: a coloured heading (amber while some of its selling products are not matched, green when all are) with its count, what is loaded
 // in one line of facts, and its unmatched products as a board with the problem filled with its colour; its download. The loads' technical
-// details stay folded at the bottom.
+// details stay folded at the bottom. CW-1211 (docs/decisions.md PG21): before the websites' groups, the stores whose sales come from CW's
+// own record, the record's days and, when the nightly count stopped, the days missing and what to do.
 $unmatched = 0;
 $last = null;
 foreach ($channels as $c) {
@@ -18,7 +19,17 @@ foreach ($channels as $c) {
   <div class="doc-step"><p class="doc-step-label"><?= $word('SALES', 'fig_last') ?></p><p class="doc-step-big"><?php if ($last !== null): ?><?= $when($last) ?><?php else: ?><?= $word('SALES', 'fig_never') ?><?php endif; ?></p></div>
   <div class="doc-step"><p class="doc-step-label"><?= $word('SALES', 'fig_loads') ?></p><p class="doc-step-big"><?= $n(count($batches)) ?><?php if (count($batches) >= $loadsMax): ?>+<?php endif; ?></p></div>
 </section>
-<?php if ($channels === []): ?>
+<?php if ($own !== []): ?>
+<section class="card box" aria-labelledby="own-h">
+  <h2 id="own-h"><?= $word('SALES', 'own_title') ?></h2>
+  <ul class="plain">
+<?php foreach ($own as $o): ?>
+    <li><?php if ($o['to'] === null): ?><?= $say('REORDER_ENGINE', 'own_from', $o['name'], \CW\Ui\Html::day($o['from'])) ?><?php else: ?><?= $say('REORDER_ENGINE', 'own_to', $o['name'], \CW\Ui\Html::day($o['from']), \CW\Ui\Html::day($o['to'])) ?><?php endif; ?><?php if ($o['stale']): ?> <?= $chip('needs', \CW\Ui\Words::say('REORDER', 'data_old_own', $o['days_ago'])) ?><?php endif; ?></li>
+<?php endforeach; ?>
+  </ul>
+</section>
+<?php endif; ?>
+<?php if ($channels === [] && $own === []): ?>
 <?= $empty(\CW\Ui\Words::SALES['none'], \CW\Ui\Words::SALES['none_text']) ?>
 <?php endif; ?>
 <?php foreach ($channels as $c): ?>
