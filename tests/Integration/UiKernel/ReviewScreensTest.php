@@ -80,7 +80,7 @@ final class ReviewScreensTest extends KernelUiTestCase
         self::assertStringNotContainsString('UTC', $queue->text());
         // Pack C: + supplier invoices, returns to suppliers and supplier credit notes (SINV, DN, SCN).
         self::assertSame(['Everything', 'Purchase orders', 'Deliveries', 'Stock in records', 'Stock out records', 'Adjustments', 'Transfers', 'Releases',
-            'Supplier invoices', 'Returns to suppliers', 'Supplier credit notes', 'Stock counts', 'Hand-overs', 'Repacks', 'Suppliers', 'Company details'],
+            'Supplier invoices', 'Returns to suppliers', 'Supplier credit notes', 'Stock counts', 'Hand-overs', 'Take-backs', 'Repacks', 'Suppliers', 'Company details'], // TRB: CW-1259
             array_map(static fn (\DOMNode $o): string => trim((string) $o->textContent), iterator_to_array($xp->query('//select[@name="type"]/option'))),
             'the filter offers the kinds in use (F102): PO, GRN (IM6), the stock records (pack A1; ADJ is the fixture here) and the stock counts (pack A2a), never the kinds still to come');
         self::assertSame(3, self::nav($queue)['Approvals']['count'], 'the count is what this reviewer may decide');
@@ -258,9 +258,9 @@ final class ReviewScreensTest extends KernelUiTestCase
         self::assertSame(2, (new \DOMXPath($list->dom()))->query('//div[contains(@class, "doc-group")]//tbody/tr')->length, 'a board: the records by status (W12.10)');
         self::assertContains('/ui/documents/' . $doc->id, $list->hrefs());
         self::assertStringContainsString('Today this list holds purchase orders, deliveries, stock in records, stock out records, adjustments, transfers, releases, '
-            . 'supplier invoices, returns to suppliers, supplier credit notes, stock counts, hand-overs and repacks, and their cancellations.', $list->text(),
+            . 'supplier invoices, returns to suppliers, supplier credit notes, stock counts, hand-overs, take-backs and repacks, and their cancellations.', $list->text(),
             'the fixture ADJ in tests, GRN since IM6, the stock records since pack A1, the supplier invoices and returns since pack C, the stock counts since '
-            . 'pack A2a, repacks since pack B, hand-overs since pack H');
+            . 'pack A2a, repacks since pack B, hand-overs since pack H, take-backs since CW-1259');
         self::assertSame(Words::MENU['documents'], trim((string) (new \DOMXPath($list->dom()))->evaluate('string(//main//h1)')));
         $lxp = new \DOMXPath($list->dom());
         self::assertSame($lxp->query('//table')->length, $lxp->query('//table[contains(@class, "stack")]')->length, 'one card per record on a phone');

@@ -1,5 +1,5 @@
 <?php
-// The header fields of a hand-over or a take-back (CW-1259: $wg, its word group).
+// The fields at the top of a hand-over or a take-back (CW-1259: $wg, its word group).
 ?>
     <div class="field">
       <label for="h-counterparty"><?= $word($wg, 'f_customer') ?></label>

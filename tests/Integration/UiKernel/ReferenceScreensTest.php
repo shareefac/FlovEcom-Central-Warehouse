@@ -51,7 +51,7 @@ final class ReferenceScreensTest extends KernelUiTestCase
         self::assertSame(200, $series->status);
         // The settings shell (W13.10): a row per kind of record; its next number at the right, how it starts and its last number under it.
         self::assertSame(['PO-000001', 'GRN-000001', 'SIN-000001', 'SOUT-000001', 'ADJ-000001', 'TRF-000001', 'REL-000001', 'SINV-000001', 'DN-000001', 'SCN-000001',
-            'CNT-000001', 'WO-000001', 'TRD-000001', 'RPK-000001'], array_column(self::series($series), 'next'),
+            'CNT-000001', 'WO-000001', 'TRD-000001', 'TRB-000001', 'RPK-000001'], array_column(self::series($series), 'next'), // TRB: CW-1259
             'in the kinds\' order, the stock records of pack A1 and the credit note of pack C among them (SO12), the repack of pack B last');
         self::assertSame(14, count(array_filter(self::series($series), static fn (array $r): bool => str_ends_with($r['since'], Words::SETTINGS_PAGE['none_yet']))));
         $live = array_column(self::series($series), 'live');
