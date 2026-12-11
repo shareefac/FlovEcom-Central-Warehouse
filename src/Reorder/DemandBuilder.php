@@ -395,7 +395,7 @@ final class DemandBuilder
         $this->chunk = ['skus' => $skus, 'stock' => []];
         foreach ($channels as $c) {
             if ($c['own_from'] !== null) {
-                $f = max($c['end'] - $p['long_window'] + 1, (int) $c['own_from']);
+                $f = max($c['end'] - $p['long_window'] + 1, (int) $c['own_from'], (int) $this->stockFrom());
                 $r0 = $this->chunk['range'] ?? [$f, (int) $c['own_end']];
                 $this->chunk['range'] = [min($r0[0], $f), max($r0[1], (int) $c['own_end'])];
             }
@@ -591,9 +591,11 @@ final class DemandBuilder
             $bySku[$l['sku']][(string) $v] = $l;
         }
         // round 2 (G10): the stock rows of this chunk read once per warehouse set, over every named store's days (the stores share MAIN)
-        $stockFrom = max($longFrom, (int) $c['own_from']);
-        $stockTo = (int) $c['own_end'];
-        $stock = $this->chunkStock($this->warehouses($cid), $stockFrom, $stockTo);
+        // round 3 (H1): CW's own sold-out days only from reorder.own_stock_from, and none while it is not set (its off-switch)
+        $from0 = $this->stockFrom();
+        $stockFrom = max($longFrom, (int) $c['own_from'], (int) $from0);
+        $stockTo = $from0 === null ? $stockFrom - 1 : (int) $c['own_end'];
+        $stock = $stockTo < $stockFrom ? ['days' => [], 'low' => []] : $this->chunkStock($this->warehouses($cid), $stockFrom, $stockTo);
         $stockDays = array_filter($stock['days'], static fn (int $d): bool => $d >= $stockFrom && $d <= $stockTo, ARRAY_FILTER_USE_KEY);
         $snapshot += $stockDays;
         $gap = [];
@@ -711,6 +713,15 @@ final class DemandBuilder
             $this->chunk['stock'][$key] = $this->fold()->stockDays($warehouses, $this->chunk['skus'] ?? [], min($lo, $from), max($hi, $to));
         }
         return $this->chunk['stock'][$key];
+    }
+
+    /** Round 3 (H1): reorder.own_stock_from as a day number (null: CW's own sold-out days are not used), read once a build. */
+    private function stockFrom(): ?int
+    {
+        if (!array_key_exists('stock_from', $this->cache)) {
+            $this->cache['stock_from'] = ReorderSettings::engine($this->settings)['stock_from'];
+        }
+        return $this->cache['stock_from'];
     }
 
     /** The build's own SalesFold (its stock dates read once a build, G10). */

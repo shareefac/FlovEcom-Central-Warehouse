@@ -10341,7 +10341,9 @@ its result as `plan`), so it reads no connect moment, no reservation and no reco
 day its fold writes `fold_rule = 1` in the same write, so a release coming back folds them again; belt for a kit: `UPDATE reorder_fold_day SET
 fold_rule = 1 WHERE folded_at >= '<the rollback install time, UTC>'`. G5 (no code): the kit's F0 runs the read-only check of the boundary
 days' order snapshots (the report gives the SELECT). The D4 boundary finds an orders_only shop's order snapshot by its order (`W3226.1` is
-order `3226`). Known limit (N2): a delivery late in the evening makes the whole day count as in stock (end-of-day figure).
+order `3226`). Known limit (N2): a delivery late in the evening makes the whole day count as in stock (end-of-day figure). Round 3 (the tester's
+H1): `reorder.own_stock_from` is also what the demand reads: CW's own sold-out days count only from that day, and none while it is empty (its
+off-switch; the days already worked out stay, unused).
 
 <!-- ===== end of Pack G ===== -->
 ## Pack H: hand-overs, the company's VAT code and currency, the duty register (slot `packh`, 14 Oct 2026)

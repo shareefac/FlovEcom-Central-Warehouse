@@ -4591,7 +4591,7 @@ final class Words
         'reorder.own_store_silent_days' => 'When a shop whose sales come from CW\'s own record has no sale for more than this many days, its link may be down: '
             . 'its days since its last sale are left out (not counted as days without a sale), and Home names the shop.',
         'reorder.own_stock_from' => 'From this day, the days a product was sold out in CW at the end of the day are left out of the shops\' sales, as the '
-            . 'loaded sales leave out sold-out days.',
+            . 'loaded sales leave out sold-out days. Empty: CW\'s sold-out days are not used.',
         // --- end of Pack G
         // Buy for N days (0061, BF5)
         'reorder.buy_for_presets' => 'The choices under "Buy for" on Reorder, in days, with commas: 7 shows as 1 week, 14 as 2 weeks. People may also type a number. '
