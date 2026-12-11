@@ -24289,6 +24289,16 @@ later bill added is a difference; D5); a write committed whose check after it di
 no longer recorded is `differs` (nothing written; D6); each attempt's id is in its audit row, so a write whose end was not confirmed (the
 commit's own error) is resolved by that row on a fresh connection (D7); the plan's last check reads the money channels itself (D10). The
 rollback source's own Grants entry is checked from git by the kit (tool/check_rollback_source.sh, D11).
+Final review (the lead's FC1-FC9, 11 Dec): the proof requires the placed order's ref to BE its number (FC1: so on these WooCommerce shops, whose
+every order has ref = number, a second order of the number cannot be stored past sale_order's key: the residual of D1 closed); an undo refused
+`drift` after a shop's money was switched off says to WAIT for the scheduled nightly match (03:35 UK), never to run bin/match_delivery_bills.php
+by hand (it replans every account and DPD; FC2); the undo ends exactly the placement rows it proved (id, label, shop, order, ticket, live; one
+ended or replaced since = `plan_changed`, all rolled back; FC3) and works on a carrier account switched off (placing still needs it on; FC4); an
+unconfirmed write's record is read only once the bills' lock is taken, else UNKNOWN (FC5); the held shop_unknown balances the owner is shown
+are inside the plan's sha256 (FC6); a failure printing a committed run is WRITTEN (FC7); an undo run again once done makes the pins its write left
+to make (FC8). Placing again after an undo needs a NEW list (the held allocations the undo made have new ids) and a new dry run (FC9). Accepted
+without code (A1, A2): the installer's smoke runs the reservations' expiry exactly as its every-minute cron does; a second order of a number with
+another ref is impossible on these shops (FC1 + the key).
 
 ## The PayPal choice: a person closes a PayPal row that needs a look (CW-1177, branch `paypal-choice`, 4 Dec 2026; PPF82; migration 0096)
 
