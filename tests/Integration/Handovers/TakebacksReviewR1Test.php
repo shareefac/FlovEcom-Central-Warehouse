@@ -88,40 +88,26 @@ final class TakebacksReviewR1Test extends HandoversTestCase
     }
 
     /**
-     * E6 (Codex M4): Stock value reads each item's average of what came in with a price (report_item). Taken-back units of an item with a
-     * buying price (item_cost) and no priced delivery before them are counted in at that buying price; an item with priced deliveries keeps
-     * its figures (the taken-back units are on hand at its average already); an item with no buying price stays without a cost.
+     * E6 REVERTED (the final review, X2; docs/decisions.md PH35, PH38): the report job counts only what came in with a price, as before
+     * take-backs. Taken-back units of an item nothing priced came in for show without a cost, like any such stock; an item with a priced
+     * delivery keeps its figures (its taken-back units are on hand at its average).
      */
-    public function testTakenBackUnitsWithoutAPricedDeliveryAreWorthTheBuyingPrice(): void
+    public function testTheReportJobCountsOnlyWhatCameInWithAPrice(): void
     {
         $desk = $this->staffUser('purchasing_desk');
         $cp = $this->customer('Unit 6', 'unit', ['vat_code' => 'S']);
-        $a = $this->item('legacy', 0, 'A delivered only');
         $b = $this->item('legacy', 0, 'B delivered then taken back');
         $c = $this->item('legacy', 0, 'C taken back with a buying price');
-        $d = $this->item('legacy', 0, 'D taken back without a buying price');
-        $this->book('goods_in', $a, 10, 'MAIN', null, '2.000000');
         $this->book('goods_in', $b, 10, 'MAIN', null, '3.000000');
-        foreach ([$b => 25000, $c => 20000] as $sku => $e4) {
-            self::$db->exec("INSERT INTO item_cost (sku_id, unit_cost_e4, start_source, started_at, updated_at) VALUES (?, ?, 'none', '2026-11-16', '2026-11-16')", [$sku, $e4]);
-        }
+        self::$db->exec("INSERT INTO item_cost (sku_id, unit_cost_e4, start_source, started_at, updated_at) VALUES (?, 20000, 'none', '2026-11-16', '2026-11-16')", [$c]);
         $rr = new ReportRefresh(self::$db);
         $rr->run(true);
-        $before = self::$db->all('SELECT sku_id, in_units, in_value FROM report_item WHERE sku_id IN (?, ?) ORDER BY sku_id', [$a, $b]);
-        $this->takenBack($desk, $cp, [['sku_id' => $b, 'qty' => 5, 'unit_cost' => '1.00'], ['sku_id' => $c, 'qty' => 10, 'unit_cost' => '1.50'],
-            ['sku_id' => $d, 'qty' => 4, 'unit_cost' => '1.00']]);
+        $this->takenBack($desk, $cp, [['sku_id' => $b, 'qty' => 5, 'unit_cost' => '1.00'], ['sku_id' => $c, 'qty' => 10, 'unit_cost' => '1.50']]);
         $rr->run(true);
-        self::assertSame($before, self::$db->all('SELECT sku_id, in_units, in_value FROM report_item WHERE sku_id IN (?, ?) ORDER BY sku_id', [$a, $b]),
-            'A and B (priced deliveries) keep their averages to the last digit');
-        $r = array_column(self::$db->all('SELECT sku_id, in_units, in_value FROM report_item WHERE sku_id IN (?, ?)', [$c, $d]), null, 'sku_id');
-        self::assertSame(['10', '20.000000'], [(string) $r[$c]['in_units'], (string) $r[$c]['in_value']], 'C: 10 at its buying price £2.00, not the £1.50 typed');
-        self::assertSame(['0', '0.000000'], [(string) $r[$d]['in_units'], (string) $r[$d]['in_value']], 'D: no buying price, no cost');
-        $rows = array_column((new ReportViews(self::$db))->valueByProduct('', false, 1, null)['rows'], null, 'sku_id');
-        $m = static fn (mixed $v): string => \CW\Handovers\HandoverMath::money((string) $v);
-        self::assertSame(['20.00', '2.000000', '20.00', '45.00', '0.00'], [$m($rows[$a]['value']), (string) $rows[$c]['avg_cost'], $m($rows[$c]['value']),
-            $m($rows[$b]['value']), $m($rows[$d]['value'])], 'A 10 x £2; C 10 x £2; B 15 on hand x its £3 average; D no cost');
-        self::assertSame([$d], array_map(static fn (array $x): int => (int) $x['sku_id'], (new ReportViews(self::$db))->valueByProduct('', true, 1, null)['rows']),
-            'only D waits for a cost');
+        $r = array_column(self::$db->all('SELECT sku_id, in_units, in_value FROM report_item WHERE sku_id IN (?, ?)', [$b, $c]), null, 'sku_id');
+        self::assertSame(['10', '30.000000'], [(string) $r[$b]['in_units'], (string) $r[$b]['in_value']]);
+        self::assertSame(['0', '0.000000'], [(string) $r[$c]['in_units'], (string) $r[$c]['in_value']], 'C: no priced delivery, no cost (no buying price is added)');
+        self::assertSame([$c], array_map(static fn (array $x): int => (int) $x['sku_id'], (new ReportViews(self::$db))->valueByProduct('', true, 1, null)['rows']));
     }
 
     /** E7 (Codex M5): H4 finds a ledger row of an item the record has no line for; H6 finds a buy-back row with a channel. */

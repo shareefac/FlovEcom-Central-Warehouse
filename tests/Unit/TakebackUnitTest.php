@@ -89,7 +89,7 @@ final class TakebackUnitTest extends TestCase
             foreach ([...$m[1], ...$g[1]] as $key) {
                 $seen++;
                 self::assertTrue(Words::has('TAKEBACK', $key), "{$view}: TAKEBACK {$key}");
-                if ($key !== 'line_buying') { // shown only beside a take-back's line (its buying price)
+                if (!in_array($key, ['line_buying', 'line_no_cost'], true)) { // shown only beside a take-back's line (its buying price, or none known)
                     self::assertTrue(Words::has('HANDOVER', $key), "{$view}: HANDOVER {$key}");
                 }
             }
