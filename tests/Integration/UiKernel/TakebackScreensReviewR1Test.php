@@ -85,14 +85,15 @@ final class TakebackScreensReviewR1Test extends KernelUiTestCase
         $page = $this->signIn($this->uiUser('purchasing_desk'))->get(Handovers::PATH . '/balances');
         self::assertSame(200, $page->status, $page->describe());
         // Each figure as "label value" (its two paragraphs touch in the markup: their texts are joined with a space here).
+        $xp = self::xp($page);
         $figs = array_map(static fn (\DOMElement $div): string => implode(' ', array_map(static fn (\DOMElement $p): string => trim($p->textContent),
-            iterator_to_array(self::xp($page)->query('./p', $div) ?: []))),
-            iterator_to_array(self::xp($page)->query('//section[contains(@class, "rp-figs")]//div[contains(@class, "doc-step")]') ?: []));
+            iterator_to_array($xp->query('./p', $div) ?: []))),
+            iterator_to_array($xp->query('//section[contains(@class, "rp-figs")]//div[contains(@class, "doc-step")]') ?: []));
         self::assertContains(Words::BALANCE['fig_owed'] . ' £12.00', $figs);
         self::assertContains(Words::BALANCE['fig_we_owe'] . ' £18.00', $figs);
         self::assertContains(Words::BALANCE['fig_owing'] . ' 1', $figs);
         $foot = array_map(static fn (\DOMElement $tr): string => trim((string) preg_replace('/\s+/', ' ', $tr->textContent)),
-            iterator_to_array(self::xp($page)->query('//table[contains(@class, "balances")]//tr[contains(@class, "grp-foot")]') ?: []));
+            iterator_to_array($xp->query('//table[contains(@class, "balances")]//tr[contains(@class, "grp-foot")]') ?: []));
         self::assertSame([Words::BALANCE['total'] . ' £12.00 £12.00', Words::BALANCE['total_we_owe'] . ' £18.00'], $foot);
         self::assertStringNotContainsString('-£6.00', $page->text());
     }
