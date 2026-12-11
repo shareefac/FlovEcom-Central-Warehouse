@@ -637,10 +637,11 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         $before = $this->state();
         $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true));
         self::assertSame('drift', $e->errorCode);
-        self::assertStringContainsString('php bin/match_delivery_bills.php', $e->getMessage());
-        self::assertStringContainsString('then run this undo again', $e->getMessage());
+        // FC2: wait for the scheduled nightly; never the match by hand (it replans every account, DPD too)
+        self::assertStringContainsString('WAIT for the scheduled nightly match (03:35 UK), then run this undo again', $e->getMessage());
+        self::assertStringContainsString('Never run bin/match_delivery_bills.php by hand', $e->getMessage());
         self::assertSame($before, $this->state());
-        self::rm()->replan(self::system(), null, 3650); // what the refusal says to run
+        self::rm()->replan(self::system(), null, 3650); // the scheduled nightly's own replan
         $this->dryThenApply($list, true);
         $this->setting('profit.money_from_eluxsalt', '2026-11-01');
         self::rm()->replan(self::system(), null, 3650);
@@ -727,6 +728,97 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         self::assertFalse(($s['verify'])(self::$db), 'its shop\'s money off since the plan: the placement is followed no more, the plan is old');
         $this->setting('profit.money_from_eluxsalt', '2026-11-01');
         self::$db->exec("UPDATE carrier_label_placed SET ended_at = NOW(6), ended_actor = 'system:t' WHERE ended_at IS NULL");
+    }
+
+    // ---- the final review (the lead's FC1-FC8) -------------------------------------------------------------------------------------------------
+
+    /** FC1: the placed order's ref must BE its number (as every order of these WooCommerce shops has it). */
+    public function testAnOrderWhoseRefIsNotItsNumberIsNotProven(): void
+    {
+        $this->order($this->ex, '7465', '4640', '2026-12-02T10:00:00Z'); // a ref that is not its number
+        $list = $this->list();
+        foreach ($list as $i => $e) {
+            if ($e['order_no'] === '464') {
+                $list[$i]['order_no'] = '4640';
+                $label = $e['label_id'];
+            }
+        }
+        $before = $this->state();
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET));
+        self::assertSame('not_proven', $e->errorCode);
+        self::assertSame('ref_is_not_its_number', $e->detail['labels'][$label]['verdict']);
+        self::assertSame($before, $this->state());
+    }
+
+    /** FC3: the undo ends exactly the placement rows it proved: one replaced (same label, ticket, order, new row) while it waits: plan_changed. */
+    public function testAnUndoEndsOnlyThePlacementsItProved(): void
+    {
+        $list = $this->list();
+        $this->dryThenApply($list);
+        $udry = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true);
+        $label = $this->list(['JV000000446GB'])[0]['label_id'];
+        $code = '$db->exec("UPDATE carrier_label_placed SET ended_at = NOW(6), ended_actor = \'system:other\' WHERE label_id = ' . $label . ' AND ended_at IS NULL");'
+            . ' $db->exec("INSERT INTO carrier_label_placed (label_id, channel_id, order_ref, ticket, placed_actor, placed_at) VALUES (' . $label . ', ' . $this->ex
+            . ', \'446\', \'CW-1247\', \'system:other\', NOW(6))");';
+        $child = self::childHold(OrderSnapshots::lockName($this->ex, '446'), 1.5, '', [], $code);
+        try {
+            $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true, true, $udry['plan_sha256']));
+        } finally {
+            self::childEnd($child);
+        }
+        self::assertSame('plan_changed', $e->errorCode);
+        self::assertSame('system:other', self::$db->value('SELECT placed_actor FROM carrier_label_placed WHERE label_id = ? AND ended_at IS NULL', [$label]),
+            'the replacement placement is NOT ended by the undo');
+        self::assertSame(4, (int) self::$db->value("SELECT COUNT(*) FROM carrier_label_placed WHERE ended_at IS NULL AND placed_actor = 'system:cw1247_place_labels'"),
+            'nothing written: the other four still live');
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'delivery_label.unplace'"));
+        self::$db->exec("UPDATE carrier_label_placed SET ended_at = NOW(6), ended_actor = 'system:other' WHERE ended_at IS NULL");
+    }
+
+    /** FC4: the undo works on a carrier account switched off since (proved from the placements); placing still needs it on. */
+    public function testAnUndoWorksOnAnAccountSwitchedOff(): void
+    {
+        $list = $this->list();
+        $this->dryThenApply($list);
+        self::$db->exec("UPDATE carrier_account SET state = 'off' WHERE id = ?", [$this->acct['account']]);
+        try {
+            $this->dryThenApply($list, true);
+            self::assertSame('held||||shop_unknown', self::labels()['JV000000446GB']);
+            self::assertSame('account_off', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $this->list(), self::TICKET))->errorCode);
+        } finally {
+            self::$db->exec("UPDATE carrier_account SET state = 'active' WHERE id = ?", [$this->acct['account']]);
+        }
+    }
+
+    /** FC6: the held shop_unknown balances the owner is shown are inside the plan: another held charge since the dry run = plan_changed. */
+    public function testAnotherHeldChargeSinceTheDryRunChangesThePlan(): void
+    {
+        $list = $this->list();
+        $dry = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET);
+        RmFixtures::labels(self::rm(), self::system(), $this->acct['account'], [RmFixtures::label('JV000007777GB', 'TPM24HV', '2026-11-30', '9999', ['channel_code' => 'manual'])],
+            'report');
+        self::rm()->upload(self::system(), $this->acct['account'], RmBill::page([RmBill::line('2026-11-30', 'TPM', 1, 338, '943')], ['invoice' => '9070000006']));
+        self::assertSame($dry['held']['before'] + 338, (int) self::$db->value("SELECT SUM(pence) FROM carrier_allocation WHERE ended_at IS NULL AND dest = 'held' "
+            . "AND held_reason = 'shop_unknown'"), 'a held charge of another day: none of the keys');
+        $before = $this->state();
+        self::assertSame('plan_changed', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true,
+            $dry['plan_sha256']))->errorCode);
+        self::assertSame($before, $this->state());
+    }
+
+    /** FC8: an undo run again once done makes the pins its write left to make (its labels on a CW parcel, not pinned yet). */
+    public function testAnUndoRunAgainMakesItsMissingPins(): void
+    {
+        $list = $this->list();
+        $this->dryThenApply($list);
+        $this->order($this->hy, '2975', '2975', '2026-11-07T10:00:00Z', 2, null, ['JV000002975GB' => ['2026-11-12T10:00:00Z', 'TPM24HV']]);
+        [$udry] = $this->dryThenApply($list, true);
+        $label = $this->list(['JV000002975GB'])[0]['label_id'];
+        self::assertSame('wpa:29750', self::$db->value('SELECT cw_parcel_ref FROM carrier_label WHERE id = ?', [$label]), 'pinned by the undo\'s own write');
+        self::$db->exec('UPDATE carrier_label SET cw_channel_id = NULL, cw_order_ref = NULL, cw_parcel_ref = NULL WHERE id = ?', [$label]); // its pin never made
+        $r = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true, true, $udry['plan_sha256']);
+        self::assertSame(['same', 1], [$r['result'], $r['pinned']]);
+        self::assertSame('wpa:29750', self::$db->value('SELECT cw_parcel_ref FROM carrier_label WHERE id = ?', [$label]), 'pinned now');
     }
 
     // ---- what the plan follows -------------------------------------------------------------------------------------------------------------------
