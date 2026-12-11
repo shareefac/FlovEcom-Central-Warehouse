@@ -15106,6 +15106,9 @@ final class Words
         'handover_reversal' => 'Cancellation %s',
         'payment' => 'Payment received',
         'payment_reversal' => 'Payment reversed',
+        // The CW-1259 rollback build: the take-back release's entries, read only here.
+        'takeback' => 'Take-back %s',
+        'takeback_reversal' => 'Cancelled take-back: %s',
     ];
 
     /** The balances page's notices (%s: the balance now). */

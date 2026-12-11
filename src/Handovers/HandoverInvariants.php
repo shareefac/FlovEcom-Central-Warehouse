@@ -90,10 +90,13 @@ final class HandoverInvariants
     private static function entries(Db $db): array
     {
         $v = [];
+        // The CW-1259 rollback build (docs/ops.md, "Take-backs (CW-1259, 0101): the code rollback build"): a take-back's entry of a final take-back
+        // (TRB) and its cancellation's entry of a posted cancellation of one are accepted, as the take-back release keeps them; nothing else changes.
         foreach ($db->all("SELECT e.id, e.kind, d.number, d.doc_type, d.status, d.reverses_id FROM counterparty_entry e LEFT JOIN document d ON d.id = e.document_id "
-            . "WHERE e.document_id IS NOT NULL AND (d.id IS NULL OR d.doc_type <> 'TRD' "
-            . "OR (e.kind = 'handover' AND (d.reverses_id IS NOT NULL OR d.status NOT IN ('posted', 'reversed'))) "
-            . "OR (e.kind = 'handover_reversal' AND (d.reverses_id IS NULL OR d.status <> 'posted'))) ORDER BY e.id LIMIT " . self::MAX_PER_CHECK) as $r) {
+            . "WHERE e.document_id IS NOT NULL AND (d.id IS NULL OR d.doc_type NOT IN ('TRD', 'TRB') "
+            . "OR (e.kind IN ('handover', 'handover_reversal') AND d.doc_type <> 'TRD') OR (e.kind IN ('takeback', 'takeback_reversal') AND d.doc_type <> 'TRB') "
+            . "OR (e.kind IN ('handover', 'takeback') AND (d.reverses_id IS NOT NULL OR d.status NOT IN ('posted', 'reversed'))) "
+            . "OR (e.kind IN ('handover_reversal', 'takeback_reversal') AND (d.reverses_id IS NULL OR d.status <> 'posted'))) ORDER BY e.id LIMIT " . self::MAX_PER_CHECK) as $r) {
             $v[] = "customer entry {$r['id']} ({$r['kind']}) names " . ($r['number'] ?? 'no final record') . ', not a final ' . ($r['kind'] === 'handover' ? 'hand-over' : 'cancellation of one');
         }
         return $v;

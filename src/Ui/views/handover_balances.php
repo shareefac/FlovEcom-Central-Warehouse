@@ -3,6 +3,7 @@
 // strip (what the customers owe us in all, what was handed over this month, how many owe something), one board of every customer (what it
 // owes, this month, its last payment; the total under it; a name leads to its part below), then each customer's part at its own address
 // (#customer-<id>, where a payment lands): record a payment received (a fold), and every entry as a board, a payment reversed with a reason.
+// The CW-1259 rollback build: a take-back's entry (the take-back release's) leads to its plain record page (this release has no take-back pages).
 ?>
 <?= $head(\CW\Ui\Words::SEGMENT['handover_balances'], intro: 'handover_balances', look: $lookOnly) ?>
 <?php if ($error !== null): ?>
@@ -87,7 +88,7 @@
     <tbody>
 <?php foreach ($a['entries'] as $x): ?>
       <tr<?php if ($x['reversed_by'] !== null): ?> class="off"<?php endif; ?>>
-        <th scope="row" class="c-head c-item"><?php if ($x['document_id'] !== null): ?><a href="<?= $u('/ui/stock/handovers/' . $x['document_id']) ?>"><?= $say('BALANCE_KIND', $x['kind'], (string) ($x['number'] ?? '')) ?></a><?php else: ?><?= $say('BALANCE_KIND', $x['kind'], '') ?><?php endif; ?><?php if ($x['reversed_by'] !== null): ?> <?= $chip('off', \CW\Ui\Words::BALANCE['reversed_mark']) ?><?php endif; ?><?php if ($x['note'] !== null): ?><span class="o-sub"><?= $e($x['note']) ?></span><?php endif; ?></th>
+        <th scope="row" class="c-head c-item"><?php if ($x['document_id'] !== null): ?><a href="<?= $u((in_array($x['kind'], ['takeback', 'takeback_reversal'], true) ? '/ui/documents/' : '/ui/stock/handovers/') . $x['document_id']) ?>"><?= $say('BALANCE_KIND', $x['kind'], (string) ($x['number'] ?? '')) ?></a><?php else: ?><?= $say('BALANCE_KIND', $x['kind'], '') ?><?php endif; ?><?php if ($x['reversed_by'] !== null): ?> <?= $chip('off', \CW\Ui\Words::BALANCE['reversed_mark']) ?><?php endif; ?><?php if ($x['note'] !== null): ?><span class="o-sub"><?= $e($x['note']) ?></span><?php endif; ?></th>
         <td data-label="<?= $word('BALANCE', 'when') ?>"><?php if ($x['paid_on'] !== null): ?><?= $day($x['paid_on']) ?><?php else: ?><?= $when($x['at']) ?><?php endif; ?></td>
         <td data-label="<?= $word('BALANCE', 'amount_col') ?>" class="num chg <?= $e(str_starts_with($x['amount'], '-') ? 'down' : 'up') ?>"><?= $money($x['amount']) ?></td>
         <td data-label="<?= $word('BALANCE', 'ref_col') ?>"><?php if ($x['reference'] !== null): ?><?= $e($x['reference']) ?><?php endif; ?></td>
