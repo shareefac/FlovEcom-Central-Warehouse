@@ -84,7 +84,9 @@ final class TakebackScreensReviewR1Test extends KernelUiTestCase
         $t->post($desk, $d->id, $d->version);
         $page = $this->signIn($this->uiUser('purchasing_desk'))->get(Handovers::PATH . '/balances');
         self::assertSame(200, $page->status, $page->describe());
-        $figs = array_map(static fn (\DOMElement $div): string => trim((string) preg_replace('/\s+/', ' ', $div->textContent)),
+        // Each figure as "label value" (its two paragraphs touch in the markup: their texts are joined with a space here).
+        $figs = array_map(static fn (\DOMElement $div): string => implode(' ', array_map(static fn (\DOMElement $p): string => trim($p->textContent),
+            iterator_to_array(self::xp($page)->query('./p', $div) ?: []))),
             iterator_to_array(self::xp($page)->query('//section[contains(@class, "rp-figs")]//div[contains(@class, "doc-step")]') ?: []));
         self::assertContains(Words::BALANCE['fig_owed'] . ' £12.00', $figs);
         self::assertContains(Words::BALANCE['fig_we_owe'] . ' £18.00', $figs);

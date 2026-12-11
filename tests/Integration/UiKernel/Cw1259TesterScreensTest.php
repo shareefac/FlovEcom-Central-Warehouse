@@ -204,7 +204,8 @@ final class Cw1259TesterScreensTest extends KernelUiTestCase
         $xp = new \DOMXPath($page->dom());
         $figs = [];
         foreach ($xp->query('//section[contains(@class, "rp-figs")]//div[contains(@class, "doc-step")]') ?: [] as $div) {
-            $figs[] = trim((string) preg_replace('/\s+/', ' ', $div->textContent));
+            // (in the suite, CW-1259 round 1: the label's and the figure's paragraphs touch in the markup, so their texts are joined with a space)
+            $figs[] = implode(' ', array_map(static fn (\DOMElement $p): string => trim($p->textContent), iterator_to_array($xp->query('./p', $div) ?: [])));
         }
         fwrite(STDERR, '[cw1259-tester] balances strip: ' . json_encode($figs) . "\n");
         self::assertContains(Words::BALANCE['fig_owed'] . ' £12.00', $figs, 'what the customers that owe us owe, not netted with what we owe shop B');

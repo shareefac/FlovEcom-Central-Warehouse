@@ -207,4 +207,26 @@ final class HandoverInvariants
         }
         return $v;
     }
+
+    /** @return list<string> H5 */
+    private static function payments(Db $db): array
+    {
+        $v = [];
+        foreach ($db->all("SELECT r.id, r.counterparty_id, r.amount, p.kind AS p_kind, p.counterparty_id AS p_cp, p.amount AS p_amount FROM counterparty_entry r "
+            . "LEFT JOIN counterparty_entry p ON p.id = r.reverses_id WHERE r.kind = 'payment_reversal' ORDER BY r.id") as $r) {
+            if (count($v) >= self::MAX_PER_CHECK) {
+                break;
+            }
+            if ($r['p_kind'] !== 'payment' || (int) $r['p_cp'] !== (int) $r['counterparty_id'] || bccomp((string) $r['amount'], HandoverMath::negate((string) $r['p_amount']), 2) !== 0) {
+                $v[] = "customer entry {$r['id']}: a payment reversal that does not mirror a payment of its customer";
+            }
+        }
+        foreach ($db->all('SELECT p.counterparty_id, p.sku_id, p.source, p.document_id FROM counterparty_price p LEFT JOIN sku s ON s.id = p.sku_id '
+            . "LEFT JOIN document d ON d.id = p.document_id LEFT JOIN handover h ON h.document_id = p.document_id WHERE s.id IS NULL OR (p.source = 'handover' AND "
+            . "(d.id IS NULL OR d.doc_type <> 'TRD' OR d.status NOT IN ('posted', 'reversed') OR d.reverses_id IS NOT NULL OR h.counterparty_id <> p.counterparty_id)) "
+            . 'LIMIT ' . self::MAX_PER_CHECK) as $r) {
+            $v[] = "remembered price of customer {$r['counterparty_id']} for item {$r['sku_id']}: no such item, or not from a final hand-over of that customer";
+        }
+        return $v;
+    }
 }
