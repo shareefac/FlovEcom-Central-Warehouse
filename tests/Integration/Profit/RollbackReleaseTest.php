@@ -73,8 +73,12 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * price check (CW-1237, docs/decisions.md GIP3) goes live on top of the receipt cost fix's live commit 8327fd3d, whose migrations stop at 0098;
      * its way back (branch cw-grn-pack-price-rollback-8dec) is that commit's code with 0099 added, byte for byte (a setting row: no grant changes).
      * The labels placed by hand (CW-1247, docs/decisions.md MC39) go live on top of e0dbffe8 (CW-1246, live), whose migrations stop at 0099; its
-     * rollback source is that commit's code with 0100 added, byte for byte (a new table: its grants are converged by the same install run). */
+     * rollback source (branch cw1247-hand-labels-rollback, the lead's R6) is that commit's code with 0100 added, byte for byte, AND the one Grants
+     * entry of the new table (ROLLBACK_GRANTS): the release before's Grants class would give the app login full rights on it (DELETE, UPDATE of
+     * every column) at the rollback's --migrate. */
     public const ROLLBACK_FILES = ['0100_carrier_label_placed.sql'];
+    /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. */
+    public const ROLLBACK_GRANTS = ['carrier_label_placed' => ['ended_at', 'ended_actor']];
     /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247. */
     public const BEFORE_ALSO = [];
 
@@ -88,6 +92,48 @@ final class RollbackReleaseTest extends IntegrationTestCase
         }
         if ($this->rollback !== null) {
             exec('rm -rf ' . escapeshellarg($this->rollback));
+        }
+    }
+
+    /**
+     * CW-1247 (R6): the rollback source's grant entry is this release's (the same line in Grants::UPDATE_COLUMNS), and with it a schema migrated by
+     * this release gives the app login only SELECT and INSERT on the placements and UPDATE of their two end columns: no DELETE, no other column.
+     */
+    public function testTheRollbackReleaseKeepsThePlacementsGrants(): void
+    {
+        foreach (self::ROLLBACK_GRANTS as $table => $columns) {
+            self::assertSame($columns, \CW\Schema\Grants::UPDATE_COLUMNS[$table] ?? null, "{$table}: the entry the rollback source carries");
+        }
+        $files = array_map('basename', glob(dirname(__DIR__, 3) . '/migrations/*.sql') ?: []);
+        sort($files, SORT_STRING);
+        [$db, $this->dir] = MigrationFixture::upTo('rb', (string) end($files));
+        $schema = MigrationFixture::schema('rb');
+        $user = substr('cw_rb_' . preg_replace('/[^a-z0-9_]/', '', substr(\CW\Tests\Support\TestDb::name(), strlen('cw_test_'))), 0, 32);
+        $password = bin2hex(random_bytes(16)) . 'Aa1-';
+        $server = \CW\Tests\Support\TestDb::server();
+        $account = \CW\Schema\Grants::account($user);
+        $server->pdo()->exec("DROP USER IF EXISTS {$account}");
+        $server->pdo()->exec("CREATE USER {$account} IDENTIFIED BY " . $server->pdo()->quote($password) . ' REQUIRE SSL');
+        try {
+            \CW\Schema\Grants::apply($db, $schema, $user);
+            self::assertSame('Select,Insert', (string) $server->value("SELECT Table_priv FROM mysql.tables_priv WHERE User = ? AND Db = ? AND Table_name = 'carrier_label_placed'",
+                [$user, $schema]));
+            self::assertSame(['ended_actor:Update', 'ended_at:Update'], array_map('strval', $server->column("SELECT CONCAT(Column_name, ':', Column_priv) FROM mysql.columns_priv "
+                . "WHERE User = ? AND Db = ? AND Table_name = 'carrier_label_placed' ORDER BY Column_name", [$user, $schema])));
+            $app = \CW\Db::connect(\CW\Tests\Support\TestDb::config()->dbAdmin()->withCredentials($user, $password)->withDatabase($schema));
+            $code = static function (callable $fn): ?int {
+                try {
+                    $fn();
+                } catch (\PDOException $e) {
+                    return \CW\Db::driverCode($e);
+                }
+                return null;
+            };
+            self::assertSame(1142, $code(static fn () => $app->exec('DELETE FROM carrier_label_placed WHERE id = 0')), 'never removed');
+            self::assertSame(1143, $code(static fn () => $app->exec("UPDATE carrier_label_placed SET order_ref = 'x' WHERE id = 0")), 'its order is frozen');
+            self::assertNull($code(static fn () => $app->exec("UPDATE carrier_label_placed SET ended_at = NOW(6), ended_actor = 'x' WHERE id = 0")), 'only its end');
+        } finally {
+            $server->pdo()->exec("DROP USER IF EXISTS {$account}");
         }
     }
 

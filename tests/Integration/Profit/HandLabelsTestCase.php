@@ -62,11 +62,12 @@ abstract class HandLabelsTestCase extends StockTestCase
         self::$db->exec("INSERT INTO carrier_account_party (account_id, party_id, from_day) VALUES (?, ?, '2026-12-05')", [$this->acct['account'], $this->elux]);
         self::$db->exec("INSERT INTO carrier_party_rule (account_id, priority, channel_code, ref_form, party_id) VALUES (?, 6, NULL, 'digits_8', ?)",
             [$this->acct['account'], $this->elux]);
-        $this->order($this->hy, '72975', '2975', '2026-11-07T10:00:00Z');
-        $this->order($this->hy, '73056', '3056', '2026-11-18T10:00:00Z');
-        $this->order($this->ex, '80446', '446', '2026-11-21T10:00:00Z');
-        $this->order($this->ex, '80447', '447', '2026-11-21T11:00:00Z');
-        $this->order($this->ex, '80464', '464', '2026-12-02T09:00:00Z');
+        // as production (R10 d): a WooCommerce order's CW ref is its order number
+        $this->order($this->hy, '2975', '2975', '2026-11-07T10:00:00Z');
+        $this->order($this->hy, '3056', '3056', '2026-11-18T10:00:00Z');
+        $this->order($this->ex, '446', '446', '2026-11-21T10:00:00Z');
+        $this->order($this->ex, '447', '447', '2026-11-21T11:00:00Z');
+        $this->order($this->ex, '464', '464', '2026-12-02T09:00:00Z');
         self::vpgOrder($this->vpg, '1001', '1360001', '2026-11-11T09:00:00Z', ['JV000001001GB' => '2026-11-12T10:00:00Z']);
         self::vpgOrder($this->vpg, '1002', '1360002', '2026-11-23T09:00:00Z', ['JV000001002GB' => '2026-11-24T10:00:00Z']);
         $manual = ['channel_code' => 'manual'];
@@ -118,12 +119,15 @@ abstract class HandLabelsTestCase extends StockTestCase
     }
 
     /** A money channel's order (one unit of a CW code), paid at $paid (null: not paid), no parcel (as the November history of both shops). */
-    protected function order(int $ch, string $ref, string $no, ?string $paid): void
+    /** @var array<string, string> "channel|ref" => the CW code of its one line (a later snapshot of the order names the same) */
+    protected array $codes = [];
+
+    protected function order(int $ch, string $ref, string $no, ?string $paid, int $version = 1, ?string $placed = null): void
     {
-        $sku = $this->item('legacy');
-        (new OrderSnapshots(self::$db))->store($ch, $ref, ['v' => 1, 'version' => 1, 'order_no' => $no, 'status' => $paid === null ? 'pending' : 'completed',
-            'placed_at' => $paid ?? '2026-11-20T09:00:00Z', 'paid_at' => $paid, 'gateway' => 'paypal', 'currency' => 'GBP', 'parent_ref' => null,
-            'lines' => [['line_id' => (string) ((int) $ref * 1000 + 1), 'variant_id' => (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$sku]), 'qty' => 1,
+        $code = $this->codes[$ch . '|' . $ref] ??= (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$this->item('legacy')]);
+        (new OrderSnapshots(self::$db))->store($ch, $ref, ['v' => 1, 'version' => $version, 'order_no' => $no, 'status' => $paid === null ? 'pending' : 'completed',
+            'placed_at' => $placed ?? $paid ?? '2026-11-20T09:00:00Z', 'paid_at' => $paid, 'gateway' => 'paypal', 'currency' => 'GBP', 'parent_ref' => null,
+            'lines' => [['line_id' => (string) ((int) $ref * 1000 + 1), 'variant_id' => $code, 'qty' => 1,
                 'price_inc' => 1200, 'discount_inc' => 0, 'cancelled' => false, 'refund_inc' => 0, 'free' => false]],
             'delivery' => ['method_id' => null, 'method' => null, 'charged_inc' => 399, 'refund_inc' => 0], 'order_refund_inc' => 0, 'grand_inc' => 1599, 'parcels' => [],
             'payment_fee_pence' => 50], 'api');
@@ -249,4 +253,50 @@ abstract class HandLabelsTestCase extends StockTestCase
         self::assertSame([], RoyalMailBills::drift(self::$db, $this->acct['account']), 'the allocations are a plan from scratch (the placements followed)');
     }
 
+    /**
+     * R10 (a): another session that holds an order's guard (as a snapshot working it out would), makes ONE change while this one waits for it, then
+     * lets it go: a php process of its own (the test box's own login and schema), started here and waited for by childEnd().
+     *
+     * @param list<mixed> $params
+     * @return array{0: resource, 1: string, 2: string} the process, its ready file and its script
+     */
+    protected static function childHold(string $guard, float $holdSec, string $sql, array $params): array
+    {
+        $dir = sys_get_temp_dir();
+        $tag = 'cw1247_child_' . bin2hex(random_bytes(4));
+        $script = "{$dir}/{$tag}.php";
+        $ready = "{$dir}/{$tag}.ready";
+        file_put_contents($script, '<?php require ' . var_export(dirname(__DIR__, 3) . '/vendor/autoload.php', true) . ";\n"
+            . '$db = \\CW\\Tests\\Support\\TestDb::connect();' . "\n"
+            . 'if ((int) $db->value("SELECT GET_LOCK(?, 0)", [' . var_export($guard, true) . ']) !== 1) { exit(3); }' . "\n"
+            . 'file_put_contents(' . var_export($ready, true) . ', "held");' . "\n"
+            . 'usleep(' . (int) ($holdSec * 1000000) . ');' . "\n"
+            . '$db->exec(' . var_export($sql, true) . ', ' . var_export($params, true) . ');' . "\n"
+            . 'usleep(150000);' . "\n"
+            . '$db->value("SELECT RELEASE_LOCK(?)", [' . var_export($guard, true) . ']);' . "\n");
+        $proc = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', $script], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "{$dir}/{$tag}.out", 'w'],
+            2 => ['file', "{$dir}/{$tag}.out", 'a']], $pipes, dirname(__DIR__, 3));
+        self::assertIsResource($proc);
+        for ($i = 0; $i < 200 && !is_file($ready); $i++) {
+            usleep(50000);
+        }
+        self::assertFileExists($ready, 'the other session holds the guard');
+        return [$proc, $ready, $script];
+    }
+
+    /** Waits for childHold()'s process and removes its files (by name). @param array{0: resource, 1: string, 2: string} $child */
+    protected static function childEnd(array $child): int
+    {
+        [$proc, $ready, $script] = $child;
+        $code = proc_close($proc);
+        $out = substr($script, 0, -4) . '.out';
+        $text = is_file($out) ? (string) file_get_contents($out) : '';
+        foreach ([$ready, $script, $out] as $f) {
+            if (is_file($f)) {
+                unlink($f);
+            }
+        }
+        self::assertSame(0, $code, 'the other session ended cleanly: ' . $text);
+        return $code;
+    }
 }
