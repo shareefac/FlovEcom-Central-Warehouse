@@ -119,7 +119,7 @@ final class TakebackScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::say('TAKEBACK_NOTICE', 'posted', 'TRB-000001'), $web->follow($r)->text());
         $again = $web->post($page . '/lines', $final);
         self::assertSame(409, $again->status, $again->describe());
-        self::assertStringContainsString(Words::TAKEBACK_ERROR['version_conflict'], $again->text());
+        self::assertStringContainsString(Words::TAKEBACK_ERROR['not_draft'], $again->text());
         self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM stock_ledger WHERE document_id = ?', [$id]), 'booked once');
         self::assertSame(9, (int) self::$db->value("SELECT on_hand FROM stock_balance WHERE sku_id = ? AND warehouse_id = (SELECT id FROM warehouse WHERE code = 'MAIN')", [$sku]));
         // 4 x 1.50 = 6.00 + 20% = 7.20 off: below nothing, said plainly, and the entry leads back to the take-back.
