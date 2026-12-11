@@ -159,6 +159,35 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         self::assertSame('dry', self::rm()->placeLabels(self::system(), $this->acct['account'], $this->list(), self::TICKET)['result']);
     }
 
+    /**
+     * The tool runs on production as the app login (cw_app: its grants by Grants::apply, not the admin login the tests use): the dry run, the apply
+     * and the undo with exactly those rights (a row lock on a table it may only end rows of, a write it has no right to, would be refused there).
+     */
+    public function testTheRunWorksWithTheAppLoginsRights(): void
+    {
+        $user = substr('cw_h_' . preg_replace('/[^a-z0-9_]/', '', substr(TestDb::name(), strlen('cw_test_'))), 0, 32);
+        $password = bin2hex(random_bytes(16)) . 'Aa1-';
+        $server = TestDb::server();
+        $account = \CW\Schema\Grants::account($user);
+        $server->pdo()->exec("DROP USER IF EXISTS {$account}");
+        $server->pdo()->exec("CREATE USER {$account} IDENTIFIED BY " . $server->pdo()->quote($password) . ' REQUIRE SSL');
+        try {
+            \CW\Schema\Grants::apply(self::$db, TestDb::name(), $user);
+            $app = \CW\Db::connect(TestDb::config()->dbAdmin()->withCredentials($user, $password)->withDatabase(TestDb::name()));
+            $list = $this->list();
+            $ids = self::identities();
+            self::assertSame('dry', self::rm($app)->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET)['result']);
+            $r = self::rm($app)->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true);
+            self::assertSame('applied', $r['result'], implode('; ', $r['settled']['why'] ?? []));
+            self::assertSame("order|{$this->ex}|80446||", self::labels()['JV000000446GB']);
+            self::assertSame('dry', self::rm($app)->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true)['result']);
+            self::assertSame('undone', self::rm($app)->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true, true)['result']);
+            self::assertSame($ids, self::identities());
+        } finally {
+            $server->pdo()->exec("DROP USER IF EXISTS {$account}");
+        }
+    }
+
     // ---- refusals: nothing changes ---------------------------------------------------------------------------------------------------------------
 
     public function testTwoOrdersOfTheNumberUnpaidOrOutOfTheWindowAreNotProven(): void
