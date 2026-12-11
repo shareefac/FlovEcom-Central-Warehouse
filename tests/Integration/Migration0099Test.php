@@ -57,7 +57,7 @@ final class Migration0099Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
-        self::assertSame(self::FILE, end($files), 'the newest migration');
+        self::assertSame('0100_carrier_label_placed.sql', $files[$at + 1] ?? null, 'followed by CW-1247\'s 0100');
         self::assertSame('0098_receipt_cost_fix.sql', $files[$at - 1], 'on top of RCF\'s 0098 (6739287c), on the 8 Dec release r4\'s 0097');
         self::assertSame(GoodsReceipts::PRICE_GAP_SETTING, 'receiving.price_gap_pct');
         self::assertSame(['min' => 0, 'max' => 100, 'required' => true], Settings::RULES[GoodsReceipts::PRICE_GAP_SETTING], 'a whole percent, 0 to 100, always set');
@@ -66,7 +66,7 @@ final class Migration0099Test extends IntegrationTestCase
         [$db, $this->dir] = MigrationFixture::upTo('m99', $files[$at - 1]);
         $before = self::state($db);
         self::assertSame([], $before['setting'], 'not there before');
-        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir));
+        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $after = self::state($db);
         self::assertSame([['setting_key' => 'receiving.price_gap_pct', 'value_type' => 'int', 'v' => '10', 'provisional' => 1, 'decision' => 'GIP2']], $after['setting']);
         self::assertSame([['subject_key' => 'receiving.price_gap_pct', 'version' => 1, 'action' => 'baseline', 'actor' => 'system:migrate']], $after['history'],
