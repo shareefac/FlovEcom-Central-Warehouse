@@ -56,14 +56,14 @@ final class Migration0100Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
-        self::assertSame(self::FILE, end($files), 'the newest migration');
+        self::assertSame('0101_handover_takeback.sql', $files[$at + 1] ?? null, 'followed by CW-1259\'s 0101');
         self::assertSame('0099_receiving_price_gap.sql', $files[$at - 1], 'on top of CW-1237\'s 0099 (the live e0dbffe8)');
 
         /** @var Db $db */
         [$db, $this->dir] = MigrationFixture::upTo('m100', $files[$at - 1]);
         $before = self::state($db);
         self::assertSame([], $before['placed'], 'not there before');
-        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir));
+        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $after = self::state($db);
         self::assertSame(['id:bigint unsigned:NO', 'label_id:bigint unsigned:NO', 'channel_id:smallint unsigned:NO', 'order_ref:varchar(64):NO', 'ticket:varchar(16):NO',
             'placed_actor:varchar(64):NO', 'placed_at:datetime(6):NO', 'ended_actor:varchar(64):YES', 'ended_at:datetime(6):YES', 'live_label:bigint unsigned:YES'], $after['placed']);

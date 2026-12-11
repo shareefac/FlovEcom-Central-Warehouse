@@ -35,8 +35,9 @@ final class RollbackReleaseTest extends IntegrationTestCase
     // "Sent in part" in two columns (docs/decisions.md OV18): the release before was 38a1bdc0 (the PayPal choice + DL92, live), its files up to 0096
     // the Goods in price check (CW-1237, docs/decisions.md GIP1-GIP5): the release before was 8327fd3d (the receipt cost fix, RCF, live 8 Dec 2026
     // with 0098 on "Sent in part"'s 0097), its files up to 0098
-    // the labels placed by hand (CW-1247, docs/decisions.md MC39): the release before is e0dbffe8 (CW-1246, live), its files up to 0099
-    public const BEFORE_LAST = '0099_receiving_price_gap.sql';
+    // the labels placed by hand (CW-1247, docs/decisions.md MC39): the release before was e0dbffe8 (CW-1246, live), its files up to 0099
+    // take stock back from a shop (CW-1259, docs/decisions.md PH22-PH30): the release before is cd6429b4 (CW-1247, live 11 Dec 2026), its files up to 0100
+    public const BEFORE_LAST = '0100_carrier_label_placed.sql';
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -72,14 +73,17 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * source (branch cw-partial-split-rollback) is that commit's code with 0097 added, byte for byte (one column: no grant changes). The Goods in
      * price check (CW-1237, docs/decisions.md GIP3) goes live on top of the receipt cost fix's live commit 8327fd3d, whose migrations stop at 0098;
      * its way back (branch cw-grn-pack-price-rollback-8dec) is that commit's code with 0099 added, byte for byte (a setting row: no grant changes).
-     * The labels placed by hand (CW-1247, docs/decisions.md MC39) go live on top of e0dbffe8 (CW-1246, live), whose migrations stop at 0099; its
-     * rollback source (branch cw1247-hand-labels-rollback, the lead's R6) is that commit's code with 0100 added, byte for byte, AND the one Grants
+     * The labels placed by hand (CW-1247, docs/decisions.md MC39) went live on top of e0dbffe8 (CW-1246, live), whose migrations stop at 0099; its
+     * rollback source (branch cw1247-hand-labels-rollback, the lead's R6) was that commit's code with 0100 added, byte for byte, AND the one Grants
      * entry of the new table (ROLLBACK_GRANTS): the release before's Grants class would give the app login full rights on it (DELETE, UPDATE of
-     * every column) at the rollback's --migrate. */
-    public const ROLLBACK_FILES = ['0100_carrier_label_placed.sql'];
-    /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. */
-    public const ROLLBACK_GRANTS = ['carrier_label_placed' => ['ended_at', 'ended_actor']];
-    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247. */
+     * every column) at the rollback's --migrate. Take-backs (CW-1259, docs/decisions.md PH22) go live on top of cd6429b4 (CW-1247, live), whose
+     * migrations stop at 0100; its rollback source is that commit's code with 0101 added, byte for byte (a kind of record, two entry kinds, a
+     * permission row: no table, no grant changes). */
+    public const ROLLBACK_FILES = ['0101_handover_takeback.sql'];
+    /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259: none
+     * (its rollback source, cd6429b4, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants still checks). */
+    public const ROLLBACK_GRANTS = [];
+    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259. */
     public const BEFORE_ALSO = [];
 
     private ?string $dir = null;

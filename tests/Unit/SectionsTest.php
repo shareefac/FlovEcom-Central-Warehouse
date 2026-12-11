@@ -204,6 +204,9 @@ final class SectionsTest extends TestCase
             ['/ui/stock/sales/dispatch', ['show' => 'today'], 'sales', 'sales_dispatch', 'sales_dispatch'],
             ['/ui/stock/sales/returns.csv', ['kind' => 'returned'], 'sales', 'sales_returns', 'sales_returns'],
             ['/ui/stock/handovers/12', [], 'sales', 'handovers', 'handovers'],
+            ['/ui/stock/handovers/takeback', [], 'sales', 'handovers', 'takebacks'], // CW-1259 (PH22)
+            ['/ui/stock/handovers/takeback/12', [], 'sales', 'handovers', 'takebacks'],
+            ['/ui/stock/handovers/takeback.csv', [], 'sales', 'handovers', 'takebacks'],
             ['/ui/stock/handovers/customers/12', [], 'sales', 'customers', 'handover_customers'],
             ['/ui/stock/handovers/balances', [], 'sales', 'customers', 'handover_balances'],
             // Store listings

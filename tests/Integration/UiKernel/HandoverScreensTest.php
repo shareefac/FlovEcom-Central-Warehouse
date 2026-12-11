@@ -54,7 +54,7 @@ final class HandoverScreensTest extends KernelUiTestCase
         self::assertContains(['Trade sales', null], array_map(static fn (array $t): array => [$t['label'], $t['href']], self::sectionTabs($list)), 'the entry shown: no link (CV13)');
         $customers = $desk->get((string) array_column(self::sectionTabs($list), 'href', 'label')['Customers']);
         self::assertSame('/ui/stock/handovers', array_column(self::sectionTabs($customers), 'href', 'label')['Trade sales'], 'a link from its other pages');
-        self::assertSame([], self::segments($list), 'Trade sales is one page (RD1)');
+        self::assertSame(['Trade sales', 'Take back'], array_column(self::segments($list), 'label'), 'Trade sales and, since CW-1259, Take back (PH22)');
         self::assertSame(['Customers', 'Balances'], array_column(self::segments($customers), 'label'), 'Sales › Customers: the customers and their balances');
         self::assertStringContainsString(Words::HANDOVER['no_customers'], $list->text(), 'no customer yet: the form says to add one first');
         foreach (['/ui/stock/handovers/customers', '/ui/stock/handovers/balances', '/ui/receiving/duty'] as $path) {
