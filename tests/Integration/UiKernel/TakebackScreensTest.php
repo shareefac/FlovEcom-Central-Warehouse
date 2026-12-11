@@ -83,6 +83,11 @@ final class TakebackScreensTest extends KernelUiTestCase
         foreach (['viewer', 'admin'] as $role) {
             self::assertSame(403, $this->signIn($this->uiUser($role))->get(self::BASE)->status, $role);
         }
+        // Its rules are on the Approval rules page like every kind's (all off: the owner wants no approval step).
+        $rules = $buyer->get('/ui/reference/approvals');
+        self::assertSame(200, $rules->status, $rules->describe());
+        self::assertNotNull(self::xp($rules)->query('//article[@id="rule-TRB"]')->item(0), 'the take-backs\' rule');
+        self::assertStringContainsString(Words::DOC_TYPES['TRB'], $rules->text());
     }
 
     public function testATakeBackFromTheFormToTheCreditNote(): void
@@ -205,6 +210,7 @@ final class TakebackScreensTest extends KernelUiTestCase
         }
         self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM document WHERE doc_type = 'TRB'"), 'nothing was made by a refused POST');
         self::assertSame(200, $sc->get($page)->status);
+        self::assertSame(200, $sc->get('/ui/documents/' . basename($page))->status, 'the records\' page shows a take-back too');
         // The take-back's pages are not the hand-overs': a hand-over's action on a take-back's id finds no hand-over.
         self::assertSame(404, $desk->post('/ui/stock/handovers/' . basename($page) . '/post', ['csrf' => $this->token($desk), 'version' => '1'])->status);
     }
