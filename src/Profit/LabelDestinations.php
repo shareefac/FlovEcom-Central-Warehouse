@@ -316,25 +316,26 @@ final class LabelDestinations
     }
 
     /**
-     * CW-1247 (MC39; 0100): the live placements by hand of these labels whose order CW holds and whose shop is a money channel (any other placement
-     * is not followed: the label goes by the parcels and the rules), with the order's snapshot ("version|updated_at" parts) for the write's guard.
-     * One statement per 500 labels (by the placement table's unique live key); none without a money channel. A schema before 0100 has no table:
-     * nothing is placed.
+     * CW-1247 (MC39; 0100): the live placements by hand of these labels whose order CW holds and whose shop is a money channel ($money: the plan's
+     * one read of them; any other placement is not followed: the label goes by the parcels and the rules), with the order's snapshot ("version|
+     * updated_at" parts) for the write's guard. ONE statement a plan (R8): the account's live placements (a handful), kept for these labels;
+     * none at all while no money channel is on. An order that is not paid (or no longer) keeps its label as a pin does: it counts on no day.
+     * A schema before 0100 has no table: nothing is placed.
      *
      * @param array<int, array<string, mixed>> $labels by id
+     * @param list<int> $money \CW\ChannelKind::moneyIds()
      * @return array<int, array{placement_id: int, channel_id: int, order_ref: string, snapshot_version: string, updated_at: string}>
      */
-    public static function placed(Db $db, array $labels): array
+    public static function placed(Db $db, int $accountId, array $labels, array $money): array
     {
-        $money = \CW\ChannelKind::moneyIds($db);
         if ($money === [] || $labels === [] || !self::placedTable($db)) {
             return [];
         }
         $out = [];
-        foreach (array_chunk(array_map('intval', array_keys($labels)), 500) as $chunk) {
-            foreach ($db->all('SELECT h.id, h.label_id, h.channel_id, h.order_ref, o.snapshot_version, o.updated_at FROM carrier_label_placed h JOIN sale_order o '
-                . 'ON o.channel_id = h.channel_id AND o.order_ref = h.order_ref WHERE h.live_label IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ') '
-                . 'AND h.channel_id IN (' . implode(', ', $money) . ') ORDER BY h.label_id', $chunk) as $r) {
+        foreach ($db->all('SELECT h.id, h.label_id, h.channel_id, h.order_ref, o.snapshot_version, o.updated_at FROM carrier_label_placed h JOIN carrier_label l '
+            . 'ON l.id = h.label_id AND l.account_id = ? JOIN sale_order o ON o.channel_id = h.channel_id AND o.order_ref = h.order_ref WHERE h.live_label IS NOT NULL '
+            . 'AND h.channel_id IN (' . implode(', ', array_map('intval', $money)) . ') ORDER BY h.label_id', [$accountId]) as $r) {
+            if (isset($labels[(int) $r['label_id']])) {
                 $out[(int) $r['label_id']] = ['placement_id' => (int) $r['id'], 'channel_id' => (int) $r['channel_id'], 'order_ref' => (string) $r['order_ref'],
                     'snapshot_version' => (string) $r['snapshot_version'], 'updated_at' => (string) $r['updated_at']];
             }
@@ -344,8 +345,8 @@ final class LabelDestinations
     }
 
     /**
-     * CW-1247 (MC39; lesson 11): what a plan's placements rest on, read again by its write under its guards: label id => "placement|channel|lower-case
-     * ref" (the order's snapshot is the write's own version guard). A placement added, ended or followed no more since makes the plan old.
+     * CW-1247 (MC39; lesson 11): what a plan's placements rest on, read again by its write under its guards: label id => "channel|lower-case ref"
+     * (the order's snapshot is the write's own version guard). A placement added, ended or followed no more since makes the plan old.
      *
      * @param array<int, array<string, mixed>> $placed placed()
      * @return array<int, string>
@@ -354,7 +355,7 @@ final class LabelDestinations
     {
         $out = [];
         foreach ($placed as $id => $h) {
-            $out[(int) $id] = $h['placement_id'] . '|' . $h['channel_id'] . '|' . strtolower((string) $h['order_ref']);
+            $out[(int) $id] = $h['channel_id'] . '|' . strtolower((string) $h['order_ref']);
         }
         ksort($out);
         return $out;

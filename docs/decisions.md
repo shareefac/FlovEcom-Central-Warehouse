@@ -24249,26 +24249,35 @@ form (`#2975`, `80000446`), and Elux's party is served by account 0706703000 onl
 label of 24 Nov - 3 Dec would be held `not_served`; an MC10 allocation is not sticky (never pinned: it stays on its order only because every plan
 works it out again), so an allocation written straight in would go back to held at the next nightly; and the orders have no CW parcel to pin to.
 (1) 0100 adds `carrier_label_placed` (a label, its shop and order, the ticket, who and when; at most one LIVE placement a label; ended, never
-deleted: grants SELECT, INSERT and UPDATE of ended_at / ended_actor). (2) LabelDestinations::resolve() puts a label with a live placement on
-its order (no parcel, as MC10: DB19, orderCost and the order page already count such an allocation) AFTER a pin and BEFORE the parcels and the
-party rules; only while the order is in CW and its shop is a money channel (LabelDestinations::placed() reads no other placement: the label
-goes by the rules again, held); never pinned (pinScope skips a money channel's allocation with no parcel); the order's snapshot version guards
-the write (DL68) and the plan's verify reads the placements again under the guards (lesson 11). (3) RoyalMailBills::placeLabels (a system
-caller only: no screen, no button, no staff permission; under the bills' lock, refused while the Royal Mail writes are held) proves each listed
-label again (its allocation live, held shop_unknown, exactly as listed; no pin, no placement; its shop a money channel; exactly ONE order of the
-shop with that number, paid, the label's day within [paid UK day - 1, + 21] as MC10; a flat product), shows the plan (the keys replanDays plans
-for the labels' days: as things are it must change nothing; with the placements written inside a transaction ROLLED BACK it may move only the
-listed labels' prices, held -> order, and split again the day lines of their own day x product keys, every row's pence the same, every touched
-bill still its net; with the profit days and orders it moves, DeliveryBills::moves(): the guarded write's own sums; its sha256 printed: an
-apply naming it refuses, nothing written, when its own plan is another: lesson 18, the figures the owner was shown are the ones written), and with --apply writes
-in ONE transaction the placements, the labels' days due (carrier_replan_due) and the audit row `delivery_label.place`, then plans those days
-through replanDays() (the guarded write: the profit days move in it; a busy key's day stays due for the nightly or a run again: 'pending'),
-then checks the result (each label on its order, the plan of the days changes nothing, the rows' allocations what the plan showed). The undo
-ends the placements (`delivery_label.unplace`) the same way: the labels go back to held shop_unknown with the same identities (new rows: an
-allocation is never brought back). The money moved is not only the labels' prices: PooledPlanner splits a day x product key's day and tail lines
-by the holders' label counts, so the held holder's share of them moves with its labels (the dry run shows label and day-line parts apart).
-The one-off tool is `cw_work/cw1247_hand_labels/tool/cw1247_place_labels.php` (its list of the 19 pinned by sha256); the 4 other held manual
-labels (no reference twice, 5245, 5534) stay held.
+deleted: grants SELECT, INSERT and UPDATE of ended_at / ended_actor). The app login can set the two end columns back to NULL and so make an ended
+placement live again: ACCEPTED (the lead, round 1, R7: as carrier_allocation.ended_at; no trigger on the managed database); the audit rows
+`delivery_label.place` / `.unplace` are the record of every placement the tool made or ended.
+(2) LabelDestinations::resolve() puts a label with a live placement on its order (no parcel, as MC10: DB19, orderCost and the order page already
+count such an allocation) AFTER a pin and BEFORE the parcels and the party rules; only while the order is in CW and its shop is a money channel
+(placed() reads no other placement: the label goes by the rules again, held); never pinned (pinScope skips a money channel's allocation with no
+parcel); the order's snapshot version guards the write (DL68) and the plan's verify reads the placements again under the guards (lesson 11). A
+plan reads the money channels once and the account's live placements in ONE statement, none while no money channel is on (R8). An order that is
+later not paid keeps its placed label, as a pinned one keeps its parcel's (R4): the allocation stays on the order and counts on no profit day
+while the order has no paid day (DeliveryBills counts an order's facts on its paid day only); a rebuild agrees.
+(3) RoyalMailBills::placeLabels (a system caller only: no screen, no button, no staff permission; never inside an open transaction when it writes,
+R5; under the bills' lock, refused while the Royal Mail writes are held) proves each listed label again (placing: its allocation live, held
+shop_unknown, exactly as listed; no pin, no placement; its shop a money channel; exactly ONE order of the shop with that number, paid, the label's
+day within [paid UK day - 1, + 21] as MC10; a flat product; taking off, R3: from the placement row alone - live, this ticket, the listed shop -
+and the label's price as it is NOW on any bill, with no order number, paid, window or money check; a placement followed no more is just ended),
+then plans the labels' own day x product keys: as things are the plan must change nothing (no drift); with the placements written (or ended) it
+may move only the listed labels' prices (onto their orders, or off them to where the rules put them now) and split again the day lines of those
+keys, every row's pence the same, every touched bill still its net (the gate); with the profit days and orders it moves (DeliveryBills::moves():
+the guarded write's own sums) and its sha256. A dry run makes it inside a transaction ROLLED BACK. An apply (R1) is ONE guarded write: the
+placements written in it, the plan made in the same transaction (kept for a busy guard's next try), its profit deltas worked out again under the
+guards and compared with the approved plan (the sha256 the dry run printed): anything else rolls the whole attempt back (`plan_changed`, nothing
+written); then the allocations, the profit days and the audit row, which records the approved plan's sha256 and its final state (each label's
+allocation identity, the identities of the keys' rows: R2); the plan's evidence verified last. A run again once done is `same` only when the live
+state is that recorded final state (and the plan named is the recorded one). The money moved is not only the labels' prices: PooledPlanner splits
+a day x product key's day and tail lines by the holders' label counts, so the held holder's share of them moves with its labels (the dry run
+shows label and day-line parts apart). The rollback source (R6) is e0dbffe8 with 0100 and the one Grants entry of the table (the release before's
+Grants class would give the app login DELETE and every column's UPDATE on it). The one-off tool is
+`cw_work/cw1247_hand_labels/tool/cw1247_place_labels.php` (its list of the 19 pinned by sha256, read strictly: a JSON array of objects, no field
+twice, real days); the 4 other held manual labels (no reference twice, 5245, 5534) stay held.
 
 ## The PayPal choice: a person closes a PayPal row that needs a look (CW-1177, branch `paypal-choice`, 4 Dec 2026; PPF82; migration 0096)
 

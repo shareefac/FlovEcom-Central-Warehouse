@@ -659,7 +659,12 @@ final class RoyalMailBills
     /** pinScope() of a plan's own connection. */
     private static function pinScopeOf(Db $db): string
     {
-        $ids = \CW\ChannelKind::moneyIds($db);
+        return self::pinScopeFor(\CW\ChannelKind::moneyIds($db));
+    }
+
+    /** pinScope() of these money channels (CW-1247, R8: a plan reads them once). @param list<int> $ids */
+    private static function pinScopeFor(array $ids): string
+    {
         return $ids === [] ? '' : ' AND (a.channel_id NOT IN (' . implode(', ', $ids) . ') OR (a.parcel_ref IS NOT NULL AND EXISTS (SELECT 1 FROM carrier_account_party ap '
             . 'JOIN delivery_party dp ON dp.id = ap.party_id WHERE ap.account_id = l.account_id AND dp.channel_id = a.channel_id)))';
     }
@@ -1180,42 +1185,55 @@ final class RoyalMailBills
     /** At most this many labels in one placement list (the owner's decision was 19). */
     public const PLACE_MAX = 100;
 
+    /** Whether this instance's last placeLabels() apply committed (R11: an error after it is "written", never "nothing done"). */
+    private bool $placeCommitted = false;
+
+    public function placeCommitted(): bool
+    {
+        return $this->placeCommitted;
+    }
+
     /**
      * CW-1247 (docs/decisions.md MC39; the owner, 11 Dec 2026: "fix them", "Build the update"): Royal Mail labels PLACED BY HAND on one order each of
-     * a money channel, or ($undo) taken off again, through the plan's own guarded write. A server tool only (a system caller: no screen, no staff
-     * permission). Everything under the bills' lock, refused while the Royal Mail writes are held (DL90 K2):
+     * a money channel, or ($undo) taken off again. A server tool only (a system caller: no screen, no staff permission); never inside a caller's
+     * transaction when it writes (R5). Everything under the bills' lock, refused while the Royal Mail writes are held (DL90 K2):
      *
-     *  1. Each label proved again from the list ($list: the allocation, its bill, label, day and pence as read, and the shop and order number it
-     *     goes to): its allocation live, of a live bill of this account, a label price held `shop_unknown`, exactly as listed (one changed row:
-     *     nothing is done); no pin and no placement yet; its shop a money channel; exactly ONE order of the shop with that number, paid, the label's
-     *     day within [paid UK day - REF_DAYS_BEFORE, + REF_DAYS_AFTER] (LabelDestinations' window for a reference, MC10); its product a flat one.
-     *     $undo: each label placed by this ticket and its price on that order exactly as the placement left it (moved since: refused).
-     *  2. The plan shown, nothing kept: the keys replanDays() plans for the labels' days, (a) as things are: it must change nothing (no drift before),
-     *     (b) with the placements written (or ended) inside a transaction (a savepoint inside a caller's) that is ROLLED BACK: what it ends and adds
-     *     must be the listed labels' prices moving (held -> their orders, or back) and the day lines of their own day x product keys split again,
-     *     nothing else; every row's pence the same; every touched bill's allocations still its net. With the profit days and orders it moves
-     *     (DeliveryBills::moves(), the guarded write's own sums).
-     *  3. $apply: ONE transaction (the placements written or ended, the labels' days written due: carrier_replan_due, lesson 14, an audit row
-     *     delivery_label.place / .unplace); then replanDays() of those days, the guarded write (a busy key's day stays due: the nightly, or the tool
-     *     run again, finishes it: 'pending'); then the settled check (each label where it should be, the plan of the keys changes nothing, the
-     *     rows' allocations what step 2 showed).
+     *  1. Each label proved again. Placing: its allocation live, of a live bill of this account, a label price held `shop_unknown`, exactly as
+     *     listed (one changed row: nothing is done); no pin and no placement; its shop a money channel; exactly ONE order of the shop with that
+     *     number, paid, the label's day within [paid UK day - 1, + 21] (MC10's window); a flat product. Taking off (R3): from the placement row
+     *     alone (live, this ticket, the listed shop) and the label's price as it is NOW (on the placement's order, or elsewhere when the placement
+     *     is no longer followed: then only the placement ends); no order number, paid, window or money check.
+     *  2. The plan of the labels' own day x product keys: as things are it must change nothing (no drift); with the placements written (or
+     *     ended) it may move only the listed labels' prices (onto their orders; off them, where the rules now put them) and split again the
+     *     day lines of those keys, every row's pence the same, every touched bill still its net (the gate); summed (profit days: the guarded
+     *     write's own sums, DeliveryBills::moves(); shops, label part and day line apart; orders; held; bills) and its sha256.
+     *     A dry run makes it inside a transaction that is ROLLED BACK (a savepoint inside a caller's one, lesson 62).
+     *  3. $apply: ONE guarded write (R1): the placements written (or ended), the plan made in the same transaction (kept for a busy guard's next
+     *     try, the placements written again), its deltas worked out again under the guards and compared with the approved plan ($planSha, as a
+     *     dry run printed it: anything else is refused 'plan_changed' and the whole attempt rolled back, placements and audit too); then the
+     *     allocations ended / added, the profit days moved, the audit row (delivery_label.place / .unplace) holding the approved plan's sha256
+     *     and its final state (R2), the plan's evidence verified last (another parcel, order or placement since: made again). Then the check:
+     *     each label as recorded, the plan changes nothing, the rows what the plan showed, every bill its net.
      *
-     * A run again after a 'pending' apply (or undo) finishes it (the placements are there: no write but the plan); after a finished one: 'same'.
-     * $planSha (lesson 18: what the owner was shown is what is written): the plan's sha256 a dry run printed (plan_sha256); given, an apply that
-     * starts refuses ('plan_changed', nothing written) when its own plan is another (a label, a row or an order's paid day changed meanwhile).
+     * A run again once done is 'same' only when the live state is the recorded final state (and $planSha, given, is the recorded one).
      *
      * @param list<array<string, mixed>> $list each: alloc_id, invoice_id, label_id, day, pence, channel_id, order_no
-     * @return array<string, mixed> result (dry | resume | applied | undone | pending | same | differs), labels, plan, plan_sha256, moves, shops,
-     *   orders, held, bills, due, settled, seconds
+     * @return array<string, mixed> result (dry | applied | undone | same | differs), labels, plan, plan_sha256, moves, shops, orders, held, bills,
+     *   settled, held_sec, seconds
      */
     public function placeLabels(Caller $caller, int $accountId, array $list, string $ticket, bool $undo = false, bool $apply = false, ?string $planSha = null): array
     {
+        $this->placeCommitted = false;
         if ($caller->staffUserId !== null || !str_starts_with($caller->actor, 'system:')) {
             throw new CwException('forbidden', 'labels are placed by hand only by the server tool (CW-1247): never from a screen', 403);
         }
         $this->bills->authoriseWrite($caller);
         if (preg_match(self::PLACE_TICKET, $ticket) !== 1) {
             throw new CwException('bad_list', 'the ticket is not of the shape CW-<number>', 422);
+        }
+        if ($apply && $this->db->pdo()->inTransaction()) {
+            // R5: the guards and the bills' lock would be let go before a caller's commit, and a failed attempt could not be rolled back alone
+            throw new CwException('in_transaction', 'labels are placed (or taken off) in a write of their own, never inside an open transaction: nothing was done', 409);
         }
         $want = self::placeList($list);
         $since = microtime(true);
@@ -1225,54 +1243,95 @@ final class RoyalMailBills
             if ($account['state'] !== 'active') {
                 throw new CwException('account_off', 'the Royal Mail account is not active: nothing was done', 409);
             }
-            $proof = $this->placeProof($account, $want, $ticket, $undo, $caller->actor);
+            $proof = $undo ? $this->unplaceProof($account, $want, $ticket, $caller->actor) : $this->placeProof($account, $want, $ticket);
             $bad = array_filter($proof['labels'], static fn (array $l): bool => $l['verdict'] !== 'ok');
             if ($bad !== []) {
                 throw new CwException('not_proven', count($bad) . ' of ' . count($want) . ' labels did not prove: nothing was done ('
                     . implode('; ', array_map(static fn (int $id, array $l): string => "label {$id}: {$l['verdict']}", array_keys($bad), $bad)) . ')', 409,
                     ['labels' => $proof['labels']]);
             }
-            $days = array_values(array_unique(array_map(static fn (array $l): string => (string) $l['day'], $proof['labels'])));
-            sort($days, SORT_STRING);
-            $out = ['result' => null, 'mode' => $undo ? 'undo' : 'place', 'state' => $proof['state'], 'labels' => $proof['labels'], 'days' => $days, 'plan' => null,
-                'plan_sha256' => null, 'moves' => [], 'shops' => [], 'orders' => [], 'held' => null, 'bills' => [], 'due' => [], 'settled' => null, 'seconds' => null];
+            $keys = [];
+            foreach ($proof['labels'] as $l) {
+                $keys['F|' . $l['day'] . '|' . $l['product']] = true;
+            }
+            $keys = array_keys($keys);
+            sort($keys, SORT_STRING);
+            $out = ['result' => null, 'mode' => $undo ? 'undo' : 'place', 'state' => $proof['state'], 'labels' => $proof['labels'], 'keys' => $keys, 'plan' => null,
+                'plan_sha256' => null, 'moves' => [], 'shops' => [], 'orders' => [], 'held' => null, 'bills' => [], 'settled' => null, 'held_sec' => null, 'checked_at' => null,
+                'seconds' => null];
             if ($proof['state'] === 'done') {
-                $out['settled'] = $this->placeSettled($account, $proof['labels'], $days, $undo, null);
+                $out['settled'] = $this->placeRecorded($account, $proof['labels'], $keys, $ticket, $undo, $planSha);
                 $out['result'] = $out['settled']['ok'] ? 'same' : 'differs';
                 $out['seconds'] = round(microtime(true) - $since, 2);
                 return $out;
             }
-            $plan = null;
-            if ($proof['state'] === 'start') {
-                $plan = $this->placePlan($account, $proof['labels'], $days, $ticket, $undo, $caller);
-                $out = array_replace($out, ['plan' => $plan['plan'], 'plan_sha256' => $plan['sha256'], 'moves' => $plan['moves'], 'shops' => $plan['shops'],
-                    'orders' => $plan['orders'], 'held' => $plan['held'], 'bills' => $plan['bills']]);
-                if ($apply && $planSha !== null && !hash_equals($plan['sha256'], $planSha)) {
-                    throw new CwException('plan_changed', 'the plan is not the one shown (its sha256 is ' . $plan['sha256'] . '): nothing was written; run the dry run again '
-                        . 'and show its figures', 409);
-                }
+            $ctx = self::ctx($this->db, $account);
+            // (a) as things are, the plan of these keys changes nothing: what moves is the placements' doing only
+            $s0 = self::scope($this->db, $account, $ctx, $keys, [], [], null);
+            if ($s0['end'] !== [] || $s0['add'] !== []) {
+                throw new CwException('drift', 'the plan of these labels\' days does not agree with their allocations even before the run ('
+                    . count($s0['end']) . ' to end, ' . count($s0['add']) . ' to add): nothing was done; let the nightly plan them, then run again', 409);
             }
             if (!$apply) {
-                $out['result'] = $proof['state'] === 'start' ? 'dry' : 'resume';
+                $plan = $this->rolledBack(function (Db $db) use ($account, $ctx, $keys, $proof, $ticket, $undo, $caller): array {
+                    $this->placeRows($db, $proof['labels'], $ticket, $undo, $caller);
+                    return $this->placePlan($db, $account, $ctx, $keys, $proof['labels'], $undo);
+                });
+                self::placeGate($plan, null);
+                $out = self::placeOut($out, $plan);
+                $out['result'] = 'dry';
                 $out['seconds'] = round(microtime(true) - $since, 2);
                 return $out;
             }
-            if ($proof['state'] === 'start') {
-                $this->placeWrite($caller, $account, $proof['labels'], $days, $ticket, $undo, $plan['sha256']);
+            // (b) ONE guarded write: the placements and the allocations they move commit together, or nothing does (R1)
+            $plan = null;
+            $this->bills->guardedWrite(function (Db $db, bool $fresh = true) use (&$plan, $account, $ctx, $keys, $proof, $ticket, $undo, $caller, $planSha): array {
+                $this->placeRows($db, $proof['labels'], $ticket, $undo, $caller);
+                if ($fresh || $plan === null) {
+                    $plan = $this->placePlan($db, $account, $ctx, $keys, $proof['labels'], $undo);
+                    self::placeGate($plan, $planSha);
+                }
+                $s = $plan['s'];
+                return self::guardedPlan($s, function (Db $db) use ($plan, $s, $account, $proof, $ticket, $undo, $caller, $planSha): int {
+                    // R1: the plan's profit deltas worked out again now the guards are held (the orders' paid days as they are now): the approved plan or
+                    // nothing (a CwException that is not a retry rolls the whole attempt back: the placements, the allocations, the days, the audit)
+                    $moves = DeliveryBills::moves($db, array_values(array_filter(array_map([self::class, 'fact'], $s['end']))),
+                        array_values(array_filter(array_map([self::class, 'fact'], $s['add']))));
+                    if ($moves !== $plan['moves'] || ($planSha !== null && !hash_equals(self::placeSha($plan['plan'], $moves, $undo), $planSha))) {
+                        throw new CwException('plan_changed', 'what the plan moves changed while it was written (an order\'s paid day): nothing was written; run the '
+                            . 'dry run again', 409);
+                    }
+                    $this->bills->authoriseWrite($caller); // again once everything is held (DL13)
+                    self::apply($db, $s, Clock::db(($this->clock)()));
+                    $byShop = [];
+                    foreach ($proof['labels'] as $l) {
+                        $byShop[$l['channel_id']] = ($byShop[$l['channel_id']] ?? 0) + (int) $l['pence'];
+                    }
+                    ksort($byShop);
+                    Audit::write($db, $caller, $undo ? 'delivery_label.unplace' : 'delivery_label.place', 'carrier_account', (string) $account['id'], null, [
+                        'ticket' => $ticket, 'labels' => count($proof['labels']), 'label_ids' => array_keys($proof['labels']),
+                        'orders' => array_map(static fn (array $l): string => $l['channel_id'] . '|' . $l['order_ref'], $proof['labels']),
+                        'label_pence' => array_sum(array_map(static fn (array $l): int => (int) $l['pence'], $proof['labels'])), 'label_pence_by_shop' => $byShop,
+                        'keys' => $plan['plan']['keys'], 'allocations_ended' => count($s['end']), 'allocations_added' => count($s['add']), 'plan_sha256' => $plan['sha256'],
+                        'moves' => $plan['moves'], 'final_labels' => $plan['final']['labels'], 'final_rows' => $plan['final']['rows'],
+                        'final_rows_sha256' => $plan['final']['rows_sha256']]);
+                    DeliveryEstimateRevision::bump($db, 'rm_bill.place'); // DE18
+                    return count($s['end']) + count($s['add']);
+                });
+            });
+            $this->placeCommitted = true;
+            try {
+                $out = self::placeOut($out, $plan);
+                $out['held_sec'] = $this->bills->lastHeldSec() === null ? null : round((float) $this->bills->lastHeldSec(), 3);
+                $out['checked_at'] = Clock::db(($this->clock)());
+                $this->drainPins(); // the pins its write left due (none of a reference's: it names no parcel)
+                $out['settled'] = $this->placeSettled($account, $proof['labels'], $keys, $plan['final']);
+            } catch (\Throwable $e) {
+                // R11: the placements and the allocations ARE committed; only the check after them failed
+                throw new CwException('written', 'WRITTEN: the placements and the allocations they move are committed, but the check after them could not run ('
+                    . ($e instanceof CwException ? $e->errorCode : 'database error ' . (Db::driverCode($e) ?? get_class($e))) . '): run the same command again (it checks '
+                    . 'and says same)', 500);
             }
-            // the guarded write: CW's own plan of the labels' days (their days stay due when a key could not be planned now)
-            $this->failed = [];
-            $this->replanDays($caller, $account, $days);
-            $failed = $this->failed;
-            $this->failed = [];
-            $out['due'] = array_map('strval', $this->db->column('SELECT day FROM carrier_replan_due WHERE account_id = ? AND day IN ('
-                . implode(', ', array_fill(0, count($days), '?')) . ') ORDER BY day', [$account['id'], ...$days]));
-            if ($failed !== [] || $out['due'] !== []) {
-                $out['result'] = 'pending';
-                $out['seconds'] = round(microtime(true) - $since, 2);
-                return $out;
-            }
-            $out['settled'] = $this->placeSettled($account, $proof['labels'], $days, $undo, $plan === null ? null : $plan['rows_after']);
             $out['result'] = !$out['settled']['ok'] ? 'differs' : ($undo ? 'undone' : 'applied');
             $out['seconds'] = round(microtime(true) - $since, 2);
             return $out;
@@ -1280,8 +1339,38 @@ final class RoyalMailBills
     }
 
     /**
+     * The plan's gate: given the approved plan's sha256 (an apply), another plan is 'plan_changed' first; then anything the list is not for is
+     * 'gate'. Either refusal rolls back whatever its attempt wrote.
+     *
+     * @param array<string, mixed> $plan placePlan()
+     */
+    private static function placeGate(array $plan, ?string $planSha): void
+    {
+        if ($planSha !== null && !hash_equals($plan['sha256'], $planSha)) {
+            throw new CwException('plan_changed', 'the plan is not the one shown (its sha256 is now ' . $plan['sha256'] . '): nothing was written; run the dry run again '
+                . 'and show its figures', 409);
+        }
+        if ($plan['why'] !== []) {
+            throw new CwException('gate', 'the plan would change more than the listed labels (' . implode('; ', array_slice($plan['why'], 0, 10)) . '): nothing was done', 409);
+        }
+    }
+
+    /** @param array<string, mixed> $out @param array<string, mixed> $plan placePlan() @return array<string, mixed> */
+    private static function placeOut(array $out, array $plan): array
+    {
+        return array_replace($out, ['plan' => $plan['plan'], 'plan_sha256' => $plan['sha256'], 'moves' => $plan['moves'], 'shops' => $plan['shops'],
+            'orders' => $plan['orders'], 'held' => $plan['held'], 'bills' => $plan['bills']]);
+    }
+
+    /** The plan's sha256: what it ends and adds (identities), the profit days it moves, and which way (a dry run prints it; an apply names it). */
+    private static function placeSha(array $plan, array $moves, bool $undo): string
+    {
+        return hash('sha256', json_encode([$plan['end'], $plan['add'], $moves, $undo ? 'undo' : 'place'], JSON_THROW_ON_ERROR));
+    }
+
+    /**
      * The placement list read strictly (lesson 6): every entry whole and of its shape, no label or allocation twice, a price above 0 (a credit is
-     * never placed: lesson 1), at most PLACE_MAX; keyed by label id (an int key: compared as such, never as a numeric string, lesson 44).
+     * never placed: lesson 1), a real calendar day, at most PLACE_MAX; keyed by label id (an int key, lesson 44).
      *
      * @param list<array<string, mixed>> $list
      * @return array<int, array{alloc_id: int, invoice_id: int, label_id: int, day: string, pence: int, channel_id: int, order_no: string}>
@@ -1304,8 +1393,7 @@ final class RoyalMailBills
                     throw new CwException('bad_list', "entry {$n}: {$k} is not a whole number above 0", 422);
                 }
             }
-            if (!is_string($e['day']) || preg_match('/^20[0-9]{2}-[01][0-9]-[0-3][0-9]$/D', $e['day']) !== 1
-                || \DateTimeImmutable::createFromFormat('!Y-m-d', $e['day'])?->format('Y-m-d') !== $e['day']) {
+            if (!is_string($e['day']) || preg_match('/^(20[0-9]{2})-([01][0-9])-([0-3][0-9])$/D', $e['day'], $d) !== 1 || !checkdate((int) $d[2], (int) $d[3], (int) $d[1])) {
                 throw new CwException('bad_list', "entry {$n}: day is not a real day", 422);
             }
             if (!is_string($e['order_no']) || preg_match('/^[1-9][0-9]{0,9}$/D', $e['order_no']) !== 1) {
@@ -1322,59 +1410,68 @@ final class RoyalMailBills
         return $out;
     }
 
+    /** The flat products by their service code (a placed label's key is its day x product). @return array<string, string> */
+    private function flatProducts(array $account): array
+    {
+        $flat = [];
+        foreach (CarrierSettings::products($this->db, (string) $account['carrier']) as $code => $p) {
+            if ($p['kind'] === 'flat' && $p['service_code'] !== null) {
+                $flat[(string) $p['service_code']] = (string) $code;
+            }
+        }
+        return $flat;
+    }
+
     /**
-     * Step 1 of placeLabels(): each label proved again (verdict 'ok' or why not), and the state of the whole list: 'start' (nothing placed yet; or
-     * for an undo: every one placed and on its order), 'resume' (written, its plan not finished: the placements there, or ended), 'done' (already
-     * where the run would put them). A list in two states is refused whole (nothing is guessed).
+     * The labels' live label prices now (a label price of a live bill: at most one, DB11): label id => its rows.
+     *
+     * @param list<int> $ids
+     * @return array<int, list<array<string, mixed>>>
+     */
+    private function livePrices(array $ids): array
+    {
+        $out = [];
+        foreach ($this->db->all("SELECT a.* FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.ended_at IS NULL "
+            . "AND a.kind = 'label' AND a.label_id IN (" . implode(', ', array_fill(0, count($ids), '?')) . ') ORDER BY a.id', $ids) as $a) {
+            $out[(int) $a['label_id']][] = self::stored($a);
+        }
+        return $out;
+    }
+
+    /**
+     * Step 1 of a placing: each label proved again (verdict 'ok' or why not), and the state of the whole list: 'start' (nothing placed yet) or
+     * 'done' (each placed by this ticket and on its order); anything else is refused (nothing is guessed).
      *
      * @param array<int, array<string, mixed>> $want placeList()
      * @return array{state: string, labels: array<int, array<string, mixed>>}
      */
-    private function placeProof(array $account, array $want, string $ticket, bool $undo, string $actor): array
+    private function placeProof(array $account, array $want, string $ticket): array
     {
         $db = $this->db;
         $ids = array_keys($want);
         $marks = implode(', ', array_fill(0, count($ids), '?'));
         $money = array_flip(\CW\ChannelKind::moneyIds($db));
-        $flat = [];
-        foreach (CarrierSettings::products($db, (string) $account['carrier']) as $code => $p) {
-            if ($p['kind'] === 'flat' && $p['service_code'] !== null) {
-                $flat[(string) $p['service_code']] = (string) $code;
-            }
-        }
+        $flat = $this->flatProducts($account);
         $labels = [];
         foreach ($db->all("SELECT id, account_id, manifest_day, service_code, cw_parcel_ref FROM carrier_label WHERE id IN ({$marks})", $ids) as $l) {
             $labels[(int) $l['id']] = $l;
         }
         $allocs = [];
-        foreach ($db->all('SELECT a.id, a.invoice_id, a.row_no, a.kind, a.how, a.label_id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.party_id, a.held_reason, a.day, '
-            . 'a.pence, a.ended_at, i.status, i.carrier, i.account FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id WHERE a.id IN ('
-            . implode(', ', array_fill(0, count($ids), '?')) . ')', array_map(static fn (array $w): int => $w['alloc_id'], array_values($want))) as $a) {
+        foreach ($db->all('SELECT a.id, a.invoice_id, a.label_id, a.kind, a.dest, a.held_reason, a.day, a.pence, a.ended_at, i.status, i.carrier, i.account FROM carrier_allocation a '
+            . 'JOIN carrier_invoice i ON i.id = a.invoice_id WHERE a.id IN (' . $marks . ')', array_values(array_map(static fn (array $w): int => $w['alloc_id'], $want))) as $a) {
             $allocs[(int) $a['id']] = $a;
         }
-        // each label's live price now (a label price of a live bill: at most one, DB11)
-        $live = [];
-        foreach ($db->all("SELECT a.id, a.invoice_id, a.row_no, a.label_id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.held_reason, a.day, a.pence FROM carrier_allocation a "
-            . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.label_id IN ({$marks}) ORDER BY a.id", $ids) as $a) {
-            $live[(int) $a['label_id']][] = $a;
-        }
+        $live = $this->livePrices($ids);
         $placedNow = [];
-        $ended = [];
-        foreach ($db->all("SELECT id, label_id, channel_id, order_ref, ticket, ended_at, ended_actor FROM carrier_label_placed WHERE label_id IN ({$marks}) ORDER BY id",
-            $ids) as $h) {
-            if ($h['ended_at'] === null) {
-                $placedNow[(int) $h['label_id']] = $h;
-            } else {
-                // the latest ended placement: this ticket's, ended by this tool's undo (one ended by anyone else is a change since the apply)
-                $ended[(int) $h['label_id']] = (string) $h['ticket'] === $ticket && (string) $h['ended_actor'] === $actor ? $h : null;
-            }
+        foreach ($db->all("SELECT label_id, channel_id, order_ref, ticket FROM carrier_label_placed WHERE ended_at IS NULL AND label_id IN ({$marks})", $ids) as $h) {
+            $placedNow[(int) $h['label_id']] = $h;
         }
         $out = [];
         $states = [];
         foreach ($want as $id => $w) {
             $l = $labels[$id] ?? null;
             $a = $allocs[$w['alloc_id']] ?? null;
-            $r = $w + ['order_ref' => null, 'paid_day' => null, 'product' => null, 'verdict' => 'ok', 'state' => null];
+            $r = $w + ['order_ref' => null, 'paid_day' => null, 'product' => null, 'verdict' => 'ok', 'state' => null, 'now' => null];
             $orders = $db->all('SELECT order_ref, day FROM sale_order WHERE channel_id = ? AND order_no = ? ORDER BY order_ref', [$w['channel_id'], $w['order_no']]);
             if (count($orders) === 1) {
                 $r['order_ref'] = (string) $orders[0]['order_ref'];
@@ -1382,11 +1479,7 @@ final class RoyalMailBills
             }
             $r['product'] = $l === null ? null : ($flat[(string) $l['service_code']] ?? null);
             $now = $live[$id] ?? [];
-            $onOrder = count($now) === 1 && $now[0]['dest'] === 'order' && $r['order_ref'] !== null && (int) $now[0]['channel_id'] === $w['channel_id']
-                && (string) $now[0]['order_ref'] === $r['order_ref'] && $now[0]['parcel_ref'] === null && (int) $now[0]['invoice_id'] === $w['invoice_id']
-                && (string) $now[0]['day'] === $w['day'] && (int) $now[0]['pence'] === $w['pence'];
-            $held = count($now) === 1 && $now[0]['dest'] === 'held' && $now[0]['held_reason'] === 'shop_unknown' && (int) $now[0]['invoice_id'] === $w['invoice_id']
-                && (string) $now[0]['day'] === $w['day'] && (int) $now[0]['pence'] === $w['pence'];
+            $r['now'] = count($now) === 1 ? $now[0] : null;
             $mine = isset($placedNow[$id]) && (string) $placedNow[$id]['ticket'] === $ticket && $r['order_ref'] !== null
                 && (int) $placedNow[$id]['channel_id'] === $w['channel_id'] && (string) $placedNow[$id]['order_ref'] === $r['order_ref'];
             $r['verdict'] = match (true) {
@@ -1406,24 +1499,16 @@ final class RoyalMailBills
                 default => 'ok',
             };
             if ($r['verdict'] === 'ok') {
-                // where the label is now, against what this run is for
+                $held = count($now) === 1 && (int) $now[0]['id'] === $w['alloc_id'] && $now[0]['dest'] === 'held' && $now[0]['held_reason'] === 'shop_unknown';
+                $onOrder = count($now) === 1 && $now[0]['dest'] === 'order' && (int) $now[0]['channel_id'] === $w['channel_id'] && (string) $now[0]['order_ref'] === $r['order_ref']
+                    && $now[0]['parcel_ref'] === null;
                 $r['state'] = match (true) {
-                    // placing: the listed allocation live and held (nothing placed), or placed by this ticket (its price held still, or on its order)
-                    !$undo && !isset($placedNow[$id]) && $a['ended_at'] === null && (string) $a['status'] === 'live' && $a['dest'] === 'held'
-                        && $a['held_reason'] === 'shop_unknown' && $held && (int) $now[0]['id'] === $w['alloc_id'] => 'start',
-                    !$undo && $mine && $onOrder => 'done',
-                    !$undo && $mine && $held => 'resume',
-                    // taking off: placed by this ticket and on its order (start); ended by this ticket's undo (its price on the order still: resume;
-                    // held again: done)
-                    $undo && $mine && $onOrder => 'start',
-                    $undo && !isset($placedNow[$id]) && isset($ended[$id]) && (int) $ended[$id]['channel_id'] === $w['channel_id']
-                        && (string) $ended[$id]['order_ref'] === $r['order_ref'] && $onOrder => 'resume',
-                    $undo && !isset($placedNow[$id]) && isset($ended[$id]) && (int) $ended[$id]['channel_id'] === $w['channel_id']
-                        && (string) $ended[$id]['order_ref'] === $r['order_ref'] && $held => 'done',
+                    !isset($placedNow[$id]) && $a['ended_at'] === null && (string) $a['status'] === 'live' && $held => 'start',
+                    $mine && $onOrder => 'done',
                     default => null,
                 };
                 if ($r['state'] === null) {
-                    $r['verdict'] = $undo ? 'moved_since_the_apply' : 'not_held_as_listed';
+                    $r['verdict'] = $mine ? 'placed_but_not_on_its_order' : 'not_held_as_listed';
                 }
             }
             if ($r['verdict'] === 'ok') {
@@ -1431,15 +1516,76 @@ final class RoyalMailBills
             }
             $out[$id] = $r;
         }
-        // one step for the whole list: all to start, all done, or a written run to finish (some of its labels may be planned already: a busy key
-        // left the others' days due)
-        $state = match (true) {
-            count($states) === 1 => (string) array_key_first($states),
-            array_keys($states) == ['done', 'resume'] || array_keys($states) == ['resume', 'done'] => 'resume',
-            default => null,
-        };
+        return self::placeState($out, $states);
+    }
+
+    /**
+     * Step 1 of a taking off (R3): each label proved from its placement row alone (live, this ticket, the listed shop) and its live price as it is
+     * now, whatever bill or allocation holds it (on the placement's order, or elsewhere / none when the placement is followed no more: then only
+     * the placement ends); no order number, paid, window or money check. 'start': every one placed by this ticket; 'done': none live, each one's
+     * last placement this ticket's, ended by this tool.
+     *
+     * @param array<int, array<string, mixed>> $want placeList()
+     * @return array{state: string, labels: array<int, array<string, mixed>>}
+     */
+    private function unplaceProof(array $account, array $want, string $ticket, string $actor): array
+    {
+        $db = $this->db;
+        $ids = array_keys($want);
+        $marks = implode(', ', array_fill(0, count($ids), '?'));
+        $flat = $this->flatProducts($account);
+        $labels = [];
+        foreach ($db->all("SELECT id, account_id, manifest_day, service_code FROM carrier_label WHERE id IN ({$marks})", $ids) as $l) {
+            $labels[(int) $l['id']] = $l;
+        }
+        $live = $this->livePrices($ids);
+        $placedNow = [];
+        $last = [];
+        foreach ($db->all("SELECT label_id, channel_id, order_ref, ticket, ended_at, ended_actor FROM carrier_label_placed WHERE label_id IN ({$marks}) ORDER BY id", $ids) as $h) {
+            if ($h['ended_at'] === null) {
+                $placedNow[(int) $h['label_id']] = $h;
+            }
+            $last[(int) $h['label_id']] = $h;
+        }
+        $out = [];
+        $states = [];
+        foreach ($want as $id => $w) {
+            $l = $labels[$id] ?? null;
+            $h = $placedNow[$id] ?? $last[$id] ?? null;
+            $now = $live[$id] ?? [];
+            $r = ['alloc_id' => $w['alloc_id'], 'invoice_id' => count($now) === 1 ? (int) $now[0]['invoice_id'] : $w['invoice_id'], 'label_id' => $id,
+                'day' => $l === null ? $w['day'] : (string) $l['manifest_day'], 'pence' => count($now) === 1 ? (int) $now[0]['pence'] : $w['pence'], 'channel_id' => $w['channel_id'],
+                'order_no' => $w['order_no'], 'order_ref' => $h === null ? null : (string) $h['order_ref'], 'paid_day' => null,
+                'product' => $l === null ? null : ($flat[(string) $l['service_code']] ?? null), 'verdict' => 'ok', 'state' => null, 'now' => count($now) === 1 ? $now[0] : null];
+            $r['verdict'] = match (true) {
+                $l === null || (int) $l['account_id'] !== (int) $account['id'] => 'not_this_accounts_label',
+                $r['product'] === null => 'not_a_flat_service',
+                count($now) > 1 => 'two_live_prices',
+                isset($placedNow[$id]) && ((string) $placedNow[$id]['ticket'] !== $ticket || (int) $placedNow[$id]['channel_id'] !== $w['channel_id']) => 'placed_otherwise',
+                isset($placedNow[$id]) => 'ok',
+                $h !== null && (string) $h['ticket'] === $ticket && (string) $h['ended_actor'] === $actor && (int) $h['channel_id'] === $w['channel_id'] => 'ok',
+                default => 'not_placed_by_this_ticket',
+            };
+            if ($r['verdict'] === 'ok') {
+                $r['state'] = isset($placedNow[$id]) ? 'start' : 'done';
+                $states[$r['state']] = true;
+            }
+            $out[$id] = $r;
+        }
+        return self::placeState($out, $states);
+    }
+
+    /**
+     * One step for the whole list (all to start, or all done); a list in two states is refused whole.
+     *
+     * @param array<int, array<string, mixed>> $out
+     * @param array<string, true> $states
+     * @return array{state: string, labels: array<int, array<string, mixed>>}
+     */
+    private static function placeState(array $out, array $states): array
+    {
+        $state = count($states) === 1 ? (string) array_key_first($states) : null;
         if ($state === null && array_filter($out, static fn (array $r): bool => $r['verdict'] !== 'ok') === []) {
-            // every label proved, but they are not all at the same step: refused whole (a run again never guesses which half to finish)
             foreach ($out as $id => $r) {
                 $out[$id]['verdict'] = 'list_in_two_states:' . $r['state'];
             }
@@ -1448,39 +1594,17 @@ final class RoyalMailBills
     }
 
     /**
-     * Step 2 of placeLabels(): the plan of the labels' days as things are (it must change nothing: no drift), then with the placements written (or
-     * ended) inside a transaction ROLLED BACK; its differences checked against what the list is for (the gate) and summed.
+     * Step 2: the plan of the labels' keys with the placements written (or ended) on $db's open transaction (the caller rolls it back for a dry run,
+     * or it is the guarded write's own), checked against what the list is for (the gate) and summed.
      *
-     * @param array<int, array<string, mixed>> $labels placeProof() labels
-     * @param list<string> $days
-     * @return array<string, mixed>
+     * @param list<string> $keys
+     * @param array<int, array<string, mixed>> $labels the proof's labels
+     * @return array<string, mixed> s (the scope), plan, sha256, moves, shops, orders, held, bills, final
      */
-    private function placePlan(array $account, array $labels, array $days, string $ticket, bool $undo, Caller $caller): array
+    private function placePlan(Db $db, array $account, array $ctx, array $keys, array $labels, bool $undo): array
     {
-        $db = $this->db;
-        $ctx = self::ctx($db, $account);
-        $keys = [];
-        foreach ($days as $d) {
-            array_push($keys, ...self::keysOfDay($db, $account, $ctx, $d));
-        }
-        $keys = array_values(array_unique($keys));
-        sort($keys, SORT_STRING);
-        // (a) as things are: the live allocations of every key are the plan's (drift() of these keys), so what the placements change is all that moves
-        $s0 = self::scope($db, $account, $ctx, $keys, [], [], null);
-        if ($s0['end'] !== [] || $s0['add'] !== []) {
-            throw new CwException('drift', 'the plan of these days does not agree with their allocations even before the labels are placed ('
-                . count($s0['end']) . ' to end, ' . count($s0['add']) . ' to add): nothing was done; let the nightly plan them, then run again', 409);
-        }
-        // (b) with the placements: written (or ended) and planned inside a transaction that is rolled back
-        $s1 = $this->rolledBack(function (Db $db) use ($account, $ctx, $keys, $labels, $ticket, $undo, $caller): array {
-            $this->placeRows($db, $labels, $ticket, $undo, $caller);
-            return self::scope($db, $account, $ctx, $keys, [], [], null);
-        });
-        // the gate: only the listed labels' prices move, between held and their orders, and the day lines of their own day x product keys
-        $labelKeys = [];
-        foreach ($labels as $l) {
-            $labelKeys['F|' . $l['day'] . '|' . $l['product']] = true;
-        }
+        $s1 = self::scope($db, $account, $ctx, $keys, [], [], null);
+        $labelKeys = array_flip($keys);
         $rows = [];
         foreach ($s1['rows'] as $r) {
             if (($ctx['products'][(string) $r['product_code']]['kind'] ?? null) === 'flat' && isset($labelKeys['F|' . $r['service_date'] . '|' . $r['product_code']])) {
@@ -1506,24 +1630,35 @@ final class RoyalMailBills
                 $why[] = "row {$rk} changes by {$p}p";
             }
         }
+        $final = [];
         foreach ($labels as $id => $l) {
             $ended = array_values(array_filter($s1['end'], static fn (array $a): bool => $a['kind'] === 'label' && (int) $a['label_id'] === $id));
             $added = array_values(array_filter($s1['add'], static fn (array $a): bool => $a['kind'] === 'label' && (int) $a['label_id'] === $id));
-            $from = $undo ? ['order', $l['channel_id'], $l['order_ref'], null] : ['held', null, null, 'shop_unknown'];
-            $to = $undo ? ['held', null, null, 'shop_unknown'] : ['order', $l['channel_id'], $l['order_ref'], null];
-            $is = static fn (array $a, array $d): bool => $a['dest'] === $d[0] && $a['channel_id'] === $d[1] && $a['order_ref'] === $d[2] && $a['held_reason'] === $d[3]
-                && $a['parcel_ref'] === null && $a['party_id'] === null && (int) $a['invoice_id'] === $l['invoice_id'] && (string) $a['day'] === $l['day']
-                && (int) $a['pence'] === $l['pence'];
-            if (count($ended) !== 1 || count($added) !== 1 || !$is($ended[0], $from) || !$is($added[0], $to) || (int) $ended[0]['row_no'] !== (int) $added[0]['row_no']
-                || (!$undo && (int) $ended[0]['id'] !== $l['alloc_id'])) {
-                $why[] = "label {$id}: the plan does not move exactly its price " . ($undo ? 'back to held' : 'onto its order');
+            $now = $l['now'];
+            $onOrder = $now !== null && $now['dest'] === 'order' && (int) $now['channel_id'] === (int) $l['channel_id'] && (string) $now['order_ref'] === (string) $l['order_ref']
+                && $now['parcel_ref'] === null;
+            $same = static fn (array $a, array $b): bool => (int) $a['invoice_id'] === (int) $b['invoice_id'] && (int) $a['row_no'] === (int) $b['row_no']
+                && (string) $a['day'] === (string) $b['day'] && (int) $a['pence'] === (int) $b['pence'];
+            $isOrder = static fn (array $a): bool => $a['dest'] === 'order' && (int) $a['channel_id'] === (int) $l['channel_id'] && (string) $a['order_ref'] === (string) $l['order_ref']
+                && $a['parcel_ref'] === null && $a['party_id'] === null && $a['held_reason'] === null;
+            if (!$undo) {
+                // placing: its listed held price ends, the same price goes on its order
+                $ok = count($ended) === 1 && count($added) === 1 && (int) $ended[0]['id'] === (int) $l['alloc_id'] && $ended[0]['dest'] === 'held'
+                    && $ended[0]['held_reason'] === 'shop_unknown' && $isOrder($added[0]) && $same($ended[0], $added[0]);
+            } elseif ($onOrder) {
+                // taking off: its price on the order ends, the same price goes where the rules put it now (never that order again)
+                $ok = count($ended) === 1 && count($added) === 1 && (int) $ended[0]['id'] === (int) $now['id'] && !$isOrder($added[0]) && $same($ended[0], $added[0]);
+            } else {
+                // a placement followed no more (its order gone, its shop's money off): only the placement ends, no price moves
+                $ok = $ended === [] && $added === [];
             }
+            if (!$ok) {
+                $why[] = "label {$id}: the plan does not move exactly its price " . ($undo ? 'off its order' : 'onto its order');
+                continue;
+            }
+            $final[$id] = isset($added[0]) ? PooledPlanner::identity($added[0]) : ($now === null ? self::noPrice($id) : PooledPlanner::identity($now));
         }
-        if ($why !== []) {
-            throw new CwException('gate', 'the plan would change more than the listed labels (' . implode('; ', array_slice(array_values(array_unique($why)), 0, 10))
-                . '): nothing was done', 409);
-        }
-        // the sums: profit days (the guarded write's own), shops (label price and day line apart), orders, held, bills
+        ksort($final);
         $moves = DeliveryBills::moves($db, array_values(array_filter(array_map([self::class, 'fact'], $s1['end']))),
             array_values(array_filter(array_map([self::class, 'fact'], $s1['add']))));
         $shops = [];
@@ -1564,11 +1699,10 @@ final class RoyalMailBills
             $before = (int) $db->value('SELECT COALESCE(SUM(pence), 0) FROM carrier_allocation WHERE invoice_id = ? AND ended_at IS NULL', [$inv]);
             $bills[$inv] = ['net' => $net, 'before' => $before, 'after' => $before + $byBill[$inv]];
             if ($before !== $net || $before + $byBill[$inv] !== $net) {
-                throw new CwException('gate', "bill {$inv}: its allocations would not add up to its net ({$before}p now, " . ($before + $byBill[$inv]) . "p after, net {$net}p): "
-                    . 'nothing was done', 409);
+                $why[] = "bill {$inv}: its allocations would not add up to its net ({$before}p now, " . ($before + $byBill[$inv]) . "p after, net {$net}p)";
             }
         }
-        // what the rows' allocations will be once written (the settled check compares them)
+        // the final state of the keys' rows once written (recorded with the write: R2; the check after it and a run again compare with it)
         $after = [];
         foreach ($s1['existing'] as $a) {
             if (isset($rows[$a['invoice_id'] . '|' . $a['row_no']])) {
@@ -1585,11 +1719,20 @@ final class RoyalMailBills
             $after[] = PooledPlanner::identity($a);
         }
         sort($after, SORT_STRING);
-        $plan = ['end' => array_map([PooledPlanner::class, 'identity'], $s1['end']), 'add' => array_map([PooledPlanner::class, 'identity'], $s1['add']),
-            'keys' => count($keys), 'rows' => count($rows)];
-        return ['plan' => $plan, 'sha256' => hash('sha256', json_encode([$plan['end'], $plan['add'], $moves, $undo ? 'undo' : 'place'], JSON_THROW_ON_ERROR)),
-            'moves' => $moves, 'shops' => $shops,
-            'orders' => $orders, 'held' => ['before' => $heldBefore, 'after' => $heldBefore + $heldDelta], 'bills' => $bills, 'rows_after' => $after];
+        $rowList = array_keys($rows);
+        sort($rowList, SORT_STRING);
+        $plan = ['end' => array_map([PooledPlanner::class, 'identity'], $s1['end']), 'add' => array_map([PooledPlanner::class, 'identity'], $s1['add']), 'keys' => $keys,
+            'rows' => count($rows)];
+        return ['s' => $s1, 'why' => array_values(array_unique($why)), 'plan' => $plan, 'sha256' => self::placeSha($plan, $moves, $undo), 'moves' => $moves, 'shops' => $shops,
+            'orders' => $orders,
+            'held' => ['before' => $heldBefore, 'after' => $heldBefore + $heldDelta], 'bills' => $bills,
+            'final' => ['labels' => $final, 'rows' => $rowList, 'rows_sha256' => hash('sha256', implode("\n", $after))]];
+    }
+
+    /** What a label with no live price is recorded as (its bill undone, say): the same in the plan's final state and the live one. */
+    private static function noPrice(int $labelId): string
+    {
+        return 'none#' . $labelId;
     }
 
     /**
@@ -1606,7 +1749,7 @@ final class RoyalMailBills
             $done = $db->exec('UPDATE carrier_label_placed SET ended_at = ?, ended_actor = ? WHERE ended_at IS NULL AND ticket = ? AND label_id IN ('
                 . implode(', ', array_fill(0, count($ids), '?')) . ')', [$now, $caller->actor, $ticket, ...$ids]);
             if ($done !== count($ids)) {
-                throw new CwException(self::RETRY, 'a placement changed while it was being taken off', 409);
+                throw new CwException('changed', 'a placement changed while it was being taken off: nothing was written', 409);
             }
             return;
         }
@@ -1617,120 +1760,107 @@ final class RoyalMailBills
     }
 
     /**
-     * Step 3's one transaction: the listed allocations (or, $undo, the labels' prices on their orders) read again under a row lock and still as
-     * proved (one changed: nothing written), the placements written or ended, the labels' days due, the audit row.
+     * The live state of the labels and their keys' rows: label id => its live price's identity ('none' when it has none), the rows' identities'
+     * sha256 (sorted), and the touched bills against their nets.
      *
      * @param array<int, array<string, mixed>> $labels
-     * @param list<string> $days
+     * @param list<string> $rows "invoice|row"
+     * @return array{labels: array<int, string>, rows_sha256: string, bills: list<string>}
      */
-    private function placeWrite(Caller $caller, array $account, array $labels, array $days, string $ticket, bool $undo, string $planSha): void
+    private function placeLive(array $labels, array $rows): array
     {
-        $this->db->transaction(function (Db $db) use ($caller, $account, $labels, $days, $ticket, $undo, $planSha): void {
-            $ids = array_keys($labels);
-            $marks = implode(', ', array_fill(0, count($ids), '?'));
-            $rows = $db->all("SELECT a.id, a.label_id, a.invoice_id, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.held_reason, a.day, a.pence FROM carrier_allocation a "
-                . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.label_id IN ({$marks}) "
-                . 'ORDER BY a.id FOR UPDATE', $ids);
-            $by = [];
-            foreach ($rows as $a) {
-                $by[(int) $a['label_id']][] = $a;
+        $ids = array_keys($labels);
+        $out = [];
+        foreach ($this->db->all("SELECT a.* FROM carrier_allocation a JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.ended_at IS NULL "
+            . "AND a.kind = 'label' AND a.label_id IN (" . implode(', ', array_fill(0, count($ids), '?')) . ') ORDER BY a.id', $ids) as $a) {
+            $out[(int) $a['label_id']] = isset($out[(int) $a['label_id']]) ? 'two live prices' : PooledPlanner::identity(self::stored($a));
+        }
+        foreach ($ids as $id) {
+            $out[$id] ??= self::noPrice($id);
+        }
+        ksort($out);
+        $have = [];
+        $pairs = array_map(static fn (string $rk): array => array_map('intval', explode('|', $rk)), $rows);
+        foreach (array_chunk($pairs, 200) as $chunk) {
+            foreach ($this->db->all('SELECT * FROM carrier_allocation WHERE ended_at IS NULL AND (invoice_id, row_no) IN (' . implode(', ', array_fill(0, count($chunk), '(?, ?)'))
+                . ')', array_merge(...$chunk)) as $a) {
+                $have[] = PooledPlanner::identity(self::stored($a));
             }
-            foreach ($labels as $id => $l) {
-                $a = $by[$id] ?? [];
-                $ok = count($a) === 1 && (int) $a[0]['invoice_id'] === $l['invoice_id'] && (string) $a[0]['day'] === $l['day'] && (int) $a[0]['pence'] === $l['pence']
-                    && ($undo ? ($a[0]['dest'] === 'order' && (int) $a[0]['channel_id'] === $l['channel_id'] && (string) $a[0]['order_ref'] === $l['order_ref']
-                        && $a[0]['parcel_ref'] === null) : ((int) $a[0]['id'] === $l['alloc_id'] && $a[0]['dest'] === 'held' && $a[0]['held_reason'] === 'shop_unknown'));
-                if (!$ok) {
-                    throw new CwException('changed', "label {$id}: its price changed since it was proved: nothing was written", 409);
-                }
+        }
+        sort($have, SORT_STRING);
+        $bills = [];
+        $inv = array_values(array_unique(array_map(static fn (array $p): int => $p[0], $pairs)));
+        foreach ($inv === [] ? [] : $this->db->all("SELECT i.id, i.net_pence, COALESCE(SUM(a.pence), 0) AS p FROM carrier_invoice i LEFT JOIN carrier_allocation a "
+            . 'ON a.invoice_id = i.id AND a.ended_at IS NULL WHERE i.id IN (' . implode(', ', array_fill(0, count($inv), '?')) . ") AND i.status = 'live' GROUP BY i.id, i.net_pence",
+            $inv) as $b) {
+            if ((int) $b['p'] !== (int) $b['net_pence']) {
+                $bills[] = "bill {$b['id']}: its allocations add up to {$b['p']}p, its net is {$b['net_pence']}p";
             }
-            $this->placeRows($db, $labels, $ticket, $undo, $caller);
-            $at = Clock::db(($this->clock)());
-            $db->exec('INSERT INTO carrier_replan_due (account_id, day, since) VALUES ' . implode(', ', array_fill(0, count($days), '(?, ?, ?)'))
-                . ' AS n ON DUPLICATE KEY UPDATE since = carrier_replan_due.since', array_merge(...array_map(static fn (string $d): array => [$account['id'], $d, $at], $days)));
-            $byShop = [];
-            foreach ($labels as $l) {
-                $byShop[$l['channel_id']] = ($byShop[$l['channel_id']] ?? 0) + $l['pence'];
-            }
-            ksort($byShop);
-            Audit::write($db, $caller, $undo ? 'delivery_label.unplace' : 'delivery_label.place', 'carrier_account', (string) $account['id'], null, [
-                'ticket' => $ticket, 'labels' => count($labels), 'label_ids' => $ids, 'allocation_ids' => array_values(array_map(static fn (array $l): int => $l['alloc_id'], $labels)),
-                'orders' => array_map(static fn (array $l): string => $l['channel_id'] . '|' . $l['order_ref'], $labels), 'label_pence' => array_sum(array_column($labels, 'pence')),
-                'label_pence_by_shop' => $byShop, 'days' => $days, 'plan_sha256' => $planSha]);
-        });
+        }
+        return ['labels' => $out, 'rows_sha256' => hash('sha256', implode("\n", $have)), 'bills' => $bills];
     }
 
     /**
-     * The check once written: each label's price where the run puts it (on its order, or held again), the plan of the labels' days changes nothing
-     * (drift of their keys), every touched bill's allocations its net, and (when the plan was made in this run) the rows' allocations exactly what
-     * it showed.
+     * The check once written: each label as the plan left it, the keys' rows as it showed, every bill its net, and the plan of the keys changes
+     * nothing (no drift).
      *
      * @param array<int, array<string, mixed>> $labels
-     * @param list<string> $days
-     * @param list<string>|null $rowsAfter placePlan() rows_after
+     * @param list<string> $keys
+     * @param array{labels: array<int, string>, rows: list<string>, rows_sha256: string} $final placePlan() final
      * @return array{ok: bool, why: list<string>}
      */
-    private function placeSettled(array $account, array $labels, array $days, bool $undo, ?array $rowsAfter): array
+    private function placeSettled(array $account, array $labels, array $keys, array $final): array
     {
-        $db = $this->db;
-        $why = [];
-        $ids = array_keys($labels);
-        $now = [];
-        foreach ($db->all("SELECT a.label_id, a.invoice_id, a.row_no, a.dest, a.channel_id, a.order_ref, a.parcel_ref, a.held_reason, a.day, a.pence FROM carrier_allocation a "
-            . "JOIN carrier_invoice i ON i.id = a.invoice_id AND i.status = 'live' WHERE a.ended_at IS NULL AND a.kind = 'label' AND a.label_id IN ("
-            . implode(', ', array_fill(0, count($ids), '?')) . ')', $ids) as $a) {
-            $now[(int) $a['label_id']][] = $a;
-        }
-        $rows = [];
-        foreach ($labels as $id => $l) {
-            $a = $now[$id] ?? [];
-            $where = $undo ? (count($a) === 1 && $a[0]['dest'] === 'held' && $a[0]['held_reason'] === 'shop_unknown')
-                : (count($a) === 1 && $a[0]['dest'] === 'order' && (int) $a[0]['channel_id'] === $l['channel_id'] && (string) $a[0]['order_ref'] === $l['order_ref']
-                    && $a[0]['parcel_ref'] === null);
-            if (!$where || (int) $a[0]['invoice_id'] !== $l['invoice_id'] || (string) $a[0]['day'] !== $l['day'] || (int) $a[0]['pence'] !== $l['pence']) {
-                $why[] = "label {$id} is not " . ($undo ? 'held again' : 'on its order');
-                continue;
+        $live = $this->placeLive($labels, $final['rows']);
+        $why = $live['bills'];
+        foreach ($final['labels'] as $id => $identity) {
+            if (($live['labels'][$id] ?? null) !== $identity) {
+                $why[] = "label {$id} is not where the plan put it";
             }
-            $rows[$a[0]['invoice_id'] . '|' . $a[0]['row_no']] = [(int) $a[0]['invoice_id'], (int) $a[0]['row_no']];
         }
-        $ctx = self::ctx($db, $account);
-        $keys = [];
-        foreach ($days as $d) {
-            array_push($keys, ...self::keysOfDay($db, $account, $ctx, $d));
+        if ($live['rows_sha256'] !== $final['rows_sha256']) {
+            $why[] = 'the rows of the labels\' days are not what the plan showed';
         }
-        $s = self::scope($db, $account, $ctx, array_values(array_unique($keys)), [], [], null);
+        $s = self::scope($this->db, $account, self::ctx($this->db, $account), $keys, [], [], null);
         if ($s['end'] !== [] || $s['add'] !== []) {
             $why[] = 'the plan of the labels\' days still changes ' . (count($s['end']) + count($s['add'])) . ' allocations';
         }
-        foreach ($db->all("SELECT i.id, i.net_pence, COALESCE(SUM(a.pence), 0) AS p FROM carrier_invoice i LEFT JOIN carrier_allocation a ON a.invoice_id = i.id "
-            . 'AND a.ended_at IS NULL WHERE i.id IN (' . implode(', ', array_fill(0, count($labels), '?')) . ') GROUP BY i.id, i.net_pence',
-            array_values(array_map(static fn (array $l): int => $l['invoice_id'], $labels))) as $b) {
-            if ((int) $b['p'] !== (int) $b['net_pence']) {
-                $why[] = "bill {$b['id']}: its allocations add up to {$b['p']}p, its net is {$b['net_pence']}p";
+        return ['ok' => $why === [], 'why' => $why];
+    }
+
+    /**
+     * R2: a run again once done: the write's own audit row (the latest delivery_label.place / .unplace of this ticket on the account) is the
+     * approved plan and its final state; 'same' only when the list is its list, $planSha (given) its sha256, and the live state its final state.
+     *
+     * @param array<int, array<string, mixed>> $labels
+     * @param list<string> $keys
+     * @return array{ok: bool, why: list<string>}
+     */
+    private function placeRecorded(array $account, array $labels, array $keys, string $ticket, bool $undo, ?string $planSha): array
+    {
+        $row = $this->db->value("SELECT detail FROM audit_log WHERE action = ? AND entity_type = 'carrier_account' AND entity_id = ? "
+            . "AND JSON_UNQUOTE(JSON_EXTRACT(detail, '$.ticket')) = ? ORDER BY id DESC LIMIT 1", [$undo ? 'delivery_label.unplace' : 'delivery_label.place', (string) $account['id'], $ticket]);
+        $rec = $row === null ? null : json_decode((string) $row, true);
+        if (!is_array($rec) || !isset($rec['plan_sha256'], $rec['final_labels'], $rec['final_rows'], $rec['final_rows_sha256'], $rec['label_ids'])) {
+            throw new CwException('no_record', 'these labels are ' . ($undo ? 'off' : 'on') . ' their orders but no write of this tool says so: nothing was done; tell the lead', 409);
+        }
+        $ids = array_map('intval', (array) $rec['label_ids']);
+        sort($ids);
+        if ($ids !== array_keys($labels)) {
+            return ['ok' => false, 'why' => ['the recorded write was for another list of labels']];
+        }
+        if ($planSha !== null && !hash_equals((string) $rec['plan_sha256'], $planSha)) {
+            throw new CwException('plan_changed', 'the recorded write carried another plan (' . $rec['plan_sha256'] . ') than the one named: nothing was done', 409);
+        }
+        $live = $this->placeLive($labels, array_map('strval', (array) $rec['final_rows']));
+        $why = $live['bills'];
+        foreach ((array) $rec['final_labels'] as $id => $identity) {
+            if (($live['labels'][(int) $id] ?? null) !== $identity) {
+                $why[] = "label {$id} is no longer where the recorded write put it";
             }
         }
-        if ($rowsAfter !== null) {
-            // every row of the labels' day x product keys, as the plan showed (not only the labels' own rows)
-            $planned = [];
-            foreach ($s['rows'] as $r) {
-                foreach ($labels as $l) {
-                    if ($r['service_date'] === $l['day'] && $r['product_code'] === $l['product']) {
-                        $planned[$r['invoice_id'] . '|' . $r['row_no']] = [(int) $r['invoice_id'], (int) $r['row_no']];
-                    }
-                }
-            }
-            $have = [];
-            foreach (array_chunk(array_values($planned), 200) as $chunk) {
-                foreach ($db->all('SELECT * FROM carrier_allocation WHERE ended_at IS NULL AND (invoice_id, row_no) IN (' . implode(', ', array_fill(0, count($chunk), '(?, ?)'))
-                    . ')', array_merge(...$chunk)) as $a) {
-                    $have[] = PooledPlanner::identity(self::stored($a));
-                }
-            }
-            sort($have, SORT_STRING);
-            if ($have !== $rowsAfter) {
-                $why[] = 'the rows\' allocations are not what the plan showed (' . count(array_diff($have, $rowsAfter)) . ' more, ' . count(array_diff($rowsAfter, $have))
-                    . ' fewer)';
-            }
+        if ($live['rows_sha256'] !== (string) $rec['final_rows_sha256']) {
+            $why[] = 'the rows of the labels\' days changed since the recorded write';
         }
         return ['ok' => $why === [], 'why' => $why];
     }
@@ -2161,12 +2291,15 @@ final class RoyalMailBills
         foreach ($days as $day) {
             $failed = count($this->failed);
             try {
-                $keys = self::keysOfDay($this->db, $account, $ctx, $day);
+                $onDay = array_map('intval', $this->db->column('SELECT id FROM carrier_label WHERE account_id = ? AND manifest_day = ?', [$account['id'], $day]));
+                $keys = array_values(array_unique([...($onDay === [] ? [] : self::keysOfLabels($this->db, $account, $onDay)),
+                    ...self::keysOf($this->db, $account, $ctx, self::rowsWhere($this->db, $account, 'r.service_date = ?', [$day]))]));
             } catch (CwException | \PDOException) {
                 // a day whose groups cannot be found now stays due; the next days are planned all the same (the Codex check r9 M16)
                 $this->failed[] = 'day:' . $day;
                 continue;
             }
+            sort($keys, SORT_STRING);
             $n += $this->replanKeys($caller, $account, $keys);
             if (count($this->failed) === $failed) {
                 try {
@@ -2179,24 +2312,6 @@ final class RoyalMailBills
             }
         }
         return $n;
-    }
-
-    /**
-     * The keys replanDays() plans for one manifest day (DL83): the groups of every label of the account manifested on it (keysOfLabels: their day x
-     * product, manifest and sales order, and the rows of that day and the next) and the keys of the rows of that day, sorted. (CW-1247, MC39: the
-     * hand-placement tool's plan shown before its write plans the same keys.)
-     *
-     * @param array<string, mixed> $account
-     * @param array<string, mixed> $ctx
-     * @return list<string>
-     */
-    private static function keysOfDay(Db $db, array $account, array $ctx, string $day): array
-    {
-        $onDay = array_map('intval', $db->column('SELECT id FROM carrier_label WHERE account_id = ? AND manifest_day = ?', [$account['id'], $day]));
-        $keys = array_values(array_unique([...($onDay === [] ? [] : self::keysOfLabels($db, $account, $onDay)),
-            ...self::keysOf($db, $account, $ctx, self::rowsWhere($db, $account, 'r.service_date = ?', [$day]))]));
-        sort($keys, SORT_STRING);
-        return $keys;
     }
 
     /**
@@ -2707,7 +2822,9 @@ final class RoyalMailBills
         $sticky = [];
         // (CW-1230, MC22: a money channel's allocation with no parcel, or of a shop no party of the account any more, holds no label; none of the
         // three shops': their statement is the base release's)
-        $pinScope = self::pinScopeOf($db);
+        // the money channels read ONCE for the plan (the pins' scope and the placements by hand: CW-1247, R8)
+        $money = \CW\ChannelKind::moneyIds($db);
+        $pinScope = self::pinScopeFor($money);
         foreach (array_chunk(array_keys($labels), 500) as $chunk) {
             foreach ($db->all('SELECT id, cw_channel_id, cw_order_ref, cw_parcel_ref FROM carrier_label WHERE cw_parcel_ref IS NOT NULL AND id IN ('
                 . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk) as $l) {
@@ -2732,7 +2849,7 @@ final class RoyalMailBills
         // CW-1230 (MC10): the orders the labels' money-channel references name, read BEFORE the destinations too (the write reads them again)
         $refSeen = LabelDestinations::refEvidence($db, $account, $labels);
         // CW-1247 (MC39): the labels placed by hand on an order, read before the destinations too (the write reads them again: lesson 11)
-        $placed = LabelDestinations::placed($db, $labels);
+        $placed = LabelDestinations::placed($db, (int) $account['id'], $labels, $money);
         $placedSeen = LabelDestinations::placedEvidence($placed);
         $versions = [];
         $dests = LabelDestinations::resolve($db, $account, $labels, $sticky, $versions, $placed);
@@ -2791,13 +2908,13 @@ final class RoyalMailBills
                 $pins[(int) $id] = strtolower($d['channel_id'] . '|' . $d['order_ref'] . '|' . $d['parcel_ref']);
             }
         }
-        $verify = static function (Db $db) use ($account, $ctx, $days, $waiting, $labels, $odd, $pins, $seen, $refSeen, $placedSeen): bool {
+        $verify = static function (Db $db) use ($account, $ctx, $days, $waiting, $labels, $odd, $pins, $seen, $refSeen, $placedSeen, $money): bool {
             if (self::waits($db, $account, $ctx, $days) !== $waiting) {
                 return false;
             }
             $e = self::evidence($db, $ctx, $labels, $pins);
             return $e['odd'] === $odd && $e['pins'] && $e['seen'] === $seen && LabelDestinations::refEvidence($db, $account, $labels) === $refSeen
-                && LabelDestinations::placedEvidence(LabelDestinations::placed($db, $labels)) === $placedSeen;
+                && LabelDestinations::placedEvidence(LabelDestinations::placed($db, (int) $account['id'], $labels, $money)) === $placedSeen;
         };
         return ['keys' => $keys, 'rows' => $rows, 'labels' => $labels, 'sticky' => $sticky, 'dests' => $dests, 'versions' => $versions, 'desired' => $desired,
             'existing' => $existing, 'end' => $end, 'add' => $add, 'gone' => array_map('intval', $gone), 'loading' => $loading, 'verify' => $verify,
