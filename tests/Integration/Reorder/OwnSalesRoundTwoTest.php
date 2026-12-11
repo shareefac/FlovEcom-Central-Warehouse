@@ -86,6 +86,7 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
         $vpg = $this->store('vapeandgo');
         $this->listing($vpg, '901', $x);
         $this->t0($vpg, '2026-10-01 09:00:00');
+        self::$db->exec('SET SESSION cte_max_recursion_depth = 5000');
         self::$db->exec("INSERT INTO sku (name) WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 1100) SELECT CONCAT('Bulk G1 ', i) FROM n");
         self::$db->exec("UPDATE sku SET code = CONCAT('CW-', LPAD(id, 6, '0')) WHERE code IS NULL");
         $bulk = array_map('intval', self::$db->column("SELECT id FROM sku WHERE name LIKE 'Bulk G1 %' ORDER BY id"));
@@ -181,34 +182,44 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
     }
 
     /**
-     * G4: sold out per store, from its summed figure. (a) A pack of 5 listing with 2 left at the day's end cannot sell a pack: sold out.
-     * (b) A store selling from MAIN (at 0) and a second warehouse with no balance for the item: sold out (a missing balance is 0).
+     * G4: sold out per store, from the figure of the warehouse it sells from (a store has exactly one: uq_channel_one_sellable), against the
+     * smallest pack of its listings. (a) A pack of 5 with 2 left at the day's end cannot sell a pack: sold out. (b) The same item sold by
+     * Vape Big from VERIFY (at 0) and by Electrofag from MAIN (plenty): sold out at Vape Big only.
      */
-    public function testG4SoldOutPerStoreAPackBelowItsSizeAndAWarehouseWithNoBalance(): void
+    public function testG4SoldOutPerStoreAPackBelowItsSizeAndTheStoresOwnWarehouse(): void
     {
         $this->setting('reorder.own_stock_from', '"2026-10-01"');
         $p = $this->item('legacy', 12, 'Five pack item');
-        $s = $this->item('legacy', 3, 'Single item');
+        $s = $this->item('legacy', 1000, 'Two stores item');
         $f = $this->item('legacy', 1000, 'Filler item');
-        self::$db->exec("UPDATE stock_ledger SET created_at = '2026-09-26 00:00:00' WHERE sku_id IN (?, ?, ?)", [$p, $s, $f]);
         $vb = $this->store('vapebig');
+        $ef = $this->store('electrofag');
+        $verify = self::warehouseId('VERIFY');
+        self::$db->exec('UPDATE channel_warehouse SET warehouse_id = ? WHERE channel_id = ?', [$verify, $vb->channelId]); // Vape Big sells from VERIFY
+        $this->book('goods_in', $s, 3, 'VERIFY');
+        $this->book('goods_in', $p, 12, 'VERIFY');
+        $this->book('goods_in', $f, 1000, 'VERIFY');
+        self::$db->exec("UPDATE stock_ledger SET created_at = '2026-09-26 00:00:00' WHERE sku_id IN (?, ?, ?)", [$p, $s, $f]);
         $this->listing($vb, 'P5', $p, 5);
         $this->listing($vb, 'S1', $s);
         $this->listing($vb, 'F1', $f);
-        $this->order($vb, 'c1', 'F1', 1, '2026-10-01 09:00:00'); // the connect moment
+        $this->listing($ef, 'SE', $s);
+        $this->listing($ef, 'FE', $f);
+        $this->order($vb, 'c1', 'F1', 1, '2026-10-01 09:00:00'); // the connect moments
+        $this->order($ef, 'd1', 'FE', 1, '2026-10-01 09:30:00');
         $this->everyDay($vb, 'F1', 2, 13);
-        $this->order($vb, 'p2', 'P5', 2, '2026-10-02 12:00:00'); // 10 of 12: 2 left from the 2nd
-        $this->order($vb, 's2', 'S1', 3, '2026-10-02 12:00:00'); // 3 of 3: 0 left from the 2nd
-        $verify = self::warehouseId('VERIFY');
-        self::$db->exec('INSERT INTO channel_warehouse (channel_id, warehouse_id, is_sellable) VALUES (?, ?, 1)', [$vb->channelId, $verify]);
-        $this->setting('reorder.own_sales_stores', '"vapebig"');
+        $this->everyDay($ef, 'FE', 2, 13, 'g');
+        $this->order($vb, 'p2', 'P5', 2, '2026-10-02 12:00:00'); // 10 of VERIFY's 12: 2 left from the 2nd
+        $this->order($vb, 's2', 'S1', 3, '2026-10-02 12:00:00'); // 3 of VERIFY's 3: 0 left from the 2nd
+        $this->order($ef, 's3', 'SE', 3, '2026-10-02 13:00:00'); // MAIN keeps 997
+        $this->setting('reorder.own_sales_stores', '"vapebig,electrofag"');
         (new SalesFold(self::$db, null, self::at(self::CLOCK)))->run();
-        self::assertSame([2, 0], [(int) self::$db->value("SELECT available FROM reorder_stock_day WHERE sku_id = ? AND warehouse_id = ? AND stock_date = '2026-10-05'",
-            [$p, self::warehouseId('MAIN')]), (int) self::$db->value("SELECT available FROM reorder_stock_day WHERE sku_id = ? AND warehouse_id = ? AND stock_date = '2026-10-05'",
-            [$s, $verify])], 'the pack item kept below its pack in MAIN; the single item at 0 in the warehouse with no balance');
+        self::assertSame(2, (int) self::$db->value("SELECT available FROM reorder_stock_day WHERE sku_id = ? AND warehouse_id = ? AND stock_date = '2026-10-05'",
+            [$p, $verify]), 'the pack item kept while below its pack (5)');
         (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
         self::assertSame(11, (int) $this->lineOf($p, 'vapebig')['excluded']['oos'], 'the pack: the 3rd-13th sold out (2 left, a pack is 5)');
-        self::assertSame(11, (int) $this->lineOf($s, 'vapebig')['excluded']['oos'], 'the single: MAIN at 0 and VERIFY with no balance');
+        self::assertSame(11, (int) $this->lineOf($s, 'vapebig')['excluded']['oos'], 'Vape Big\'s warehouse at 0');
+        self::assertSame(0, (int) $this->lineOf($s, 'electrofag')['excluded']['oos'], 'Electrofag sells from MAIN, which has plenty');
     }
 
     /**
