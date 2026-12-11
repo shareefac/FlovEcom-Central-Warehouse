@@ -337,41 +337,61 @@ final class ReorderList
 
     /**
      * The sales data the demand uses, and the demand's age, for the list's header, Home's "Sales data is N days old" and Sales history:
-     * channels (code, from, to, stale, days_ago, own), computed_at, demand_stale (an import finished after the demand was computed), the
-     * record's lines (own, PG9).
+     * channels (code, from, to, stale, days_ago, own, silent, silent_since), computed_at, demand_stale (an import finished after the demand was
+     * computed), failed (the UK day the latest demand build failed, when it failed after the last good one), own (the record's lines, PG9),
+     * own_waiting (no store covered yet, but stores are named for CW's own record: the list says so, never "ask for a load").
      *
-     * CW-1211 (docs/decisions.md PG21): one line per store the demand covers (DemandBuilder::channels(): its imported days and, for a store
-     * named for CW's own record, the record's), `to` the newest day the demand uses: a named store's newest day folded, any other store's
-     * last day loaded; `stale` when that day is more than reorder.stale_history_days ago; `own` when the store's newest days are CW's own
-     * record (stale then means the nightly fold stopped, not that a file is waiting to be loaded). A store with no import and its record is
-     * listed, so the list never says "no sales data" for it.
+     * CW-1211 (docs/decisions.md PG21, PG26): the coverage is the LAST GOOD demand build's (reorder_job `demand`: its result's `coverage`, or
+     * an older result's `channels`, the imported days only), what the stored demand was worked out from; before any good build, the coverage
+     * the next build would have (DemandBuilder::channels()). One line per store: `to` the newest day used (a named store's last eligible own
+     * day, D5), `stale` when it is more than reorder.stale_history_days ago or the store is silent (D2), `own` when its days come from CW's
+     * own record. One read of the job row, none of the record or the reservations once a build ran (D12).
      *
-     * @return array{channels: list<array{code: string, from: string, to: string, stale: bool, days_ago: int, own: bool}>, computed_at: ?string, demand_stale: bool,
-     *   stale_days: int, own: list<array{code: string, from: string, to: ?string}>}
+     * @return array{channels: list<array{code: string, from: string, to: string, stale: bool, days_ago: int, own: bool, silent: bool, silent_since: ?string}>,
+     *   computed_at: ?string, demand_stale: bool, stale_days: int, failed: ?string, own: list<array{code: string, from: string, to: ?string}>, own_waiting: bool}
      */
     public function header(): array
     {
         $p = $this->params();
         $today = DemandMath::day(($this->clock)()->setTimezone(new \DateTimeZone('Europe/London'))->format('Y-m-d'));
+        $job = $this->db->one("SELECT ok_at, finished_at, error, CAST(result AS CHAR) AS result FROM reorder_job WHERE job = 'demand'");
+        $coverage = null;
+        if ($job !== null && $job['ok_at'] !== null) {
+            $res = json_decode((string) $job['result'], true);
+            if (is_array($res) && is_array($res['coverage'] ?? null)) {
+                $coverage = $res['coverage'];
+            } elseif (is_array($res) && is_array($res['channels'] ?? null)) { // a build before CW-1211: the imported days only
+                $coverage = array_map(static fn (array $c): array => ['from' => (string) $c['from'], 'to' => (string) $c['to'], 'own' => false, 'own_from' => null,
+                    'silent' => false, 'silent_since' => null], $res['channels']);
+            }
+        }
+        $coverage ??= DemandBuilder::coverage((new DemandBuilder($this->db, $this->settings, $this->clock))->channels());
+        ksort($coverage, SORT_STRING);
+        $failed = $job !== null && $job['error'] !== null && $job['finished_at'] !== null && ($job['ok_at'] === null || (string) $job['finished_at'] > (string) $job['ok_at'])
+            ? Clock::fromDb((string) $job['finished_at'])->setTimezone(new \DateTimeZone('Europe/London'))->format('Y-m-d') : null;
         $channels = [];
-        foreach ((new DemandBuilder($this->db, $this->settings, $this->clock))->channels() as $c) {
-            $ago = $today - $c['end'];
-            $channels[] = ['code' => $c['code'], 'from' => DemandMath::date($c['start']), 'to' => DemandMath::date($c['end']), 'stale' => $ago > $p['stale_days'],
-                'days_ago' => $ago, 'own' => $c['own_end'] !== null && $c['own_end'] === $c['end']];
+        $own = [];
+        foreach ($coverage as $code => $c) {
+            $code = (string) $code;
+            $to = DemandMath::day((string) $c['to']);
+            $from = DemandMath::day((string) $c['from']);
+            $silent = ($c['silent'] ?? false) === true;
+            if ($to >= $from || $silent) {
+                $ago = $today - $to;
+                $channels[] = ['code' => $code, 'from' => (string) $c['from'], 'to' => (string) $c['to'], 'stale' => $ago > $p['stale_days'] || $silent, 'days_ago' => $ago,
+                    'own' => ($c['own'] ?? false) === true, 'silent' => $silent, 'silent_since' => isset($c['silent_since']) ? (string) $c['silent_since'] : null];
+            }
+            if (($c['own'] ?? false) === true && isset($c['own_from'])) {
+                $own[] = ['code' => $code, 'from' => (string) $c['own_from'], 'to' => $to >= DemandMath::day((string) $c['own_from']) ? (string) $c['to'] : null];
+            }
         }
         $lastImport = $this->db->value("SELECT MAX(finished_at) FROM sales_import_batch WHERE status = 'loaded'");
         $lastImport = $lastImport === null ? null : (string) $lastImport;
         $computed = $this->db->value('SELECT MAX(computed_at) FROM reorder_demand');
         $computed = $computed === null ? null : (string) $computed;
-        // Pack G (PG2): the stores whose days come from CW's own record, from the first whole day after they connected.
-        $fold = new SalesFold($this->db, $this->settings, $this->clock);
-        $last = $fold->lastDay();
-        $own = [];
-        foreach ($fold->starts() as $st) {
-            $own[] = ['code' => $st['code'], 'from' => DemandMath::date($st['from']), 'to' => $last === null || $last < $st['from'] ? null : DemandMath::date($last)];
-        }
+        $waiting = $channels === [] && ReorderSettings::engine($this->settings)['own_stores'] !== [];
         return ['channels' => $channels, 'computed_at' => $computed, 'demand_stale' => $lastImport !== null && ($computed === null || $computed < $lastImport),
-            'stale_days' => $p['stale_days'], 'own' => $own];
+            'stale_days' => $p['stale_days'], 'failed' => $failed, 'own' => $own, 'own_waiting' => $waiting];
     }
 
     /** @return list<string> the brands of the items on the list (the brand filter) */

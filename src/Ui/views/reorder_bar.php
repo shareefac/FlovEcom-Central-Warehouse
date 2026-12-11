@@ -15,12 +15,17 @@
       <details class="doc-act">
         <summary class="btn"><?= $word('REORDER', 'sales_upkeep') ?></summary>
         <div class="doc-act-panel sales-data">
-<?php if ($history['channels'] === []): ?>
+<?php if ($history['failed'] !== null): ?>
+          <p class="note"><?= $chip('needs', \CW\Ui\Words::say('REORDER', 'build_failed', \CW\Ui\Html::day($history['failed']))) ?></p>
+<?php endif; ?>
+<?php if ($history['channels'] === [] && $history['own_waiting']): ?>
+          <p class="note"><?= $word('REORDER', 'own_waiting') ?></p>
+<?php elseif ($history['channels'] === []): ?>
           <p class="note"><?= $word('REORDER', 'no_data') ?> <?= $word('REORDER', 'no_data_text') ?></p>
 <?php else: ?>
           <ul class="plain">
 <?php foreach ($history['channels'] as $c): ?>
-            <li><?= $say('REORDER', 'data_from', $channelNames[$c['code']] ?? $c['code'], \CW\Ui\Html::day($c['from']), \CW\Ui\Html::day($c['to'])) ?><?php if ($c['stale']): ?> <?= $chip('needs', \CW\Ui\Words::say('REORDER', $c['own'] ? 'data_old_own' : 'data_old', $c['days_ago'])) ?><?php endif; ?></li>
+            <li><?= $say('REORDER', 'data_from', $channelNames[$c['code']] ?? $c['code'], \CW\Ui\Html::day($c['from']), \CW\Ui\Html::day($c['to'])) ?><?php if ($c['silent']): ?> <?= $chip('needs', $c['silent_since'] === null ? \CW\Ui\Words::say('REORDER', 'own_silent_long', \CW\Reorder\SalesFold::LOOK_DAYS) : \CW\Ui\Words::say('REORDER', 'own_silent', \CW\Ui\Html::day($c['silent_since']))) ?><?php elseif ($c['stale']): ?> <?= $chip('needs', \CW\Ui\Words::say('REORDER', $c['own'] ? 'data_old_own' : 'data_old', $c['days_ago'])) ?><?php endif; ?></li>
 <?php endforeach; ?>
             <li><?php if ($history['computed_at'] === null): ?><?= $word('REORDER', 'not_worked_out') ?><?php else: ?><?= $say('REORDER', 'worked_out', \CW\Ui\Html::when($history['computed_at'])) ?><?php endif; ?><?php if ($history['demand_stale']): ?> <?= $chip('needs', \CW\Ui\Words::REORDER['worked_out_old']) ?><?php endif; ?></li>
 <?php foreach ($history['own'] as $o): ?>

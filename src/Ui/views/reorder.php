@@ -9,7 +9,7 @@
 $bar = $partial('reorder_bar', ['rows' => $rows, 'query' => $query, 'history' => $history, 'channelNames' => $channelNames, 'canManage' => $canManage,
     'figures' => $figures, 'stockCw' => $filters['stock'] === 'cw']);
 $latest = null;
-$stale = $figures['failed'] || $history['demand_stale'];
+$stale = $figures['failed'] || $history['demand_stale'] || $history['failed'] !== null;
 foreach ($history['channels'] as $c) {
     $latest = $latest === null || (string) $c['to'] > $latest ? (string) $c['to'] : $latest;
     $stale = $stale || $c['stale'];
@@ -54,8 +54,13 @@ foreach ($history['channels'] as $c) {
   <div class="doc-step"><p class="doc-step-label"><?= $word('REORDER', 'fig_worked') ?></p><p class="doc-step-big"><?php if ($filters['stock'] === 'cw' && $figures['at'] !== null): ?><?= $when($figures['at']) ?><?php elseif ($history['computed_at'] !== null): ?><?= $when($history['computed_at']) ?><?php else: ?><?= $word('REORDER', 'fig_never') ?><?php endif; ?></p><?php if ($latest !== null): ?><p class="step-sub"><?= $say('REORDER', 'fig_sales_to', \CW\Ui\Html::day($latest)) ?></p><?php endif; ?><?php if ($stale): ?><p><?= $chip('needs', \CW\Ui\Words::REORDER['fig_old']) ?></p><?php endif; ?></div>
 </section>
 
-<?php if ($history['channels'] === []): ?>
+<?php if ($history['channels'] === [] && $history['own_waiting']): ?>
+<p class="note"><?= $word('REORDER', 'own_waiting') ?></p>
+<?php elseif ($history['channels'] === []): ?>
 <p class="note"><?= $word('REORDER', 'no_data') ?> <?= $word('REORDER', 'no_data_text') ?></p>
+<?php endif; ?>
+<?php if ($history['failed'] !== null): ?>
+<p class="note"><?= $e(\CW\Ui\Words::say('REORDER', 'build_failed', \CW\Ui\Html::day($history['failed']))) ?></p>
 <?php endif; ?>
 <?php if ($buyFor['waiting'] > 0): ?>
 <p class="note"><?= $say('REORDER_BUY_FOR', 'waiting', $figures['minutes']) ?></p>

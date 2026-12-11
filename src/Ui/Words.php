@@ -2965,6 +2965,8 @@ final class Words
         'reorder.fold_days_per_run' => 'Most days of own sales read in one run',
         'reorder.low_stock_bulk_max' => 'Most products in one low-stock click',
         'reorder.draft_skip_no_price' => 'Draft orders leave out products without a price',
+        'reorder.own_store_silent_days' => 'A shop is silent after this many days without a sale', // CW-1211 (PG24)
+        'reorder.own_stock_from' => 'First day CW\'s stock counts for sold-out days', // CW-1211 (PG25)
         // --- end of Pack G
         // Buy for N days (0061, BF5)
         'reorder.buy_for_presets' => 'Buy for: the choices offered (days)',
@@ -3666,6 +3668,14 @@ final class Words
             // CW-1211 (docs/decisions.md PG21): a store whose sales come from CW's own record: nothing to load; the nightly count stopped
             'text_own' => 'So Reorder may be too low. CW counts every shop\'s sales from its own orders each night, and that count has stopped. '
                 . 'There is nothing to load. Tell the CW team.',
+            // CW-1211 (PG24): a shop named for CW's own record has sent no order for too long (its link may be down)
+            'title_silent' => 'No orders from %s since %s',
+            'title_silent_long' => 'No orders from %s for more than %s days',
+            'text_silent' => 'Check its link to CW. Until its orders arrive, Reorder leaves those days out, so it may buy a little less for this shop. '
+                . 'If the link works, tell the CW team.',
+            // CW-1211 (PG26): the nightly what-to-buy build failed: What to buy keeps the last good figures
+            'title_failed' => 'The nightly what-to-buy build failed on %s',
+            'text_failed' => 'So What to buy shows the figures of the last good build. Tell the CW team.',
             'button' => 'See the sales data',
         ],
         'supplier_drafts' => [
@@ -4578,6 +4588,10 @@ final class Words
         'reorder.fold_days_per_run' => 'One run reads at most this many days of CW\'s own sales. The next run goes on.',
         'reorder.low_stock_bulk_max' => 'One click on Low-stock warnings changes at most this many products.',
         'reorder.draft_skip_no_price' => 'When on, "Create draft orders" leaves out a product with no price yet and lists it.',
+        'reorder.own_store_silent_days' => 'When a shop whose sales come from CW\'s own record has no sale for more than this many days, its link may be down: '
+            . 'its days since its last sale are left out (not counted as days without a sale), and Home names the shop.',
+        'reorder.own_stock_from' => 'From this day, the days a product was sold out in CW at the end of the day are left out of the shops\' sales, as the '
+            . 'loaded sales leave out sold-out days.',
         // --- end of Pack G
         // Buy for N days (0061, BF5)
         'reorder.buy_for_presets' => 'The choices under "Buy for" on Reorder, in days, with commas: 7 shows as 1 week, 14 as 2 weeks. People may also type a number. '
@@ -7684,6 +7698,12 @@ final class Words
         'data_old' => 'The last %s days are missing, so the list may be too low. Ask ' . self::ASK . ' to load the new sales.',
         // CW-1211 (PG21): the days of a store whose sales come from CW's own record, when the nightly count stopped
         'data_old_own' => 'The last %s days are missing: CW\'s nightly count of the shops\' sales has stopped, so the list may be too low. Tell the CW team.',
+        // CW-1211 (PG24, PG26, D11)
+        'own_silent' => 'No orders from this shop since %s: check its link.',
+        'own_silent_long' => 'No orders from this shop for more than %s days: check its link.',
+        'build_failed' => 'The nightly what-to-buy build failed on %s: tell the CW team. The list shows the last good figures.',
+        'own_waiting' => 'Sales come from each shop\'s own orders in CW, counted every night from the day after its first order. Nothing is counted yet: '
+            . 'if a shop has been selling for more than a day, tell the CW team.',
         'worked_out' => 'Worked out on %s.',
         'worked_out_old' => 'New sales were loaded since: press "Work out sales again".',
         'not_worked_out' => 'Not worked out yet.',

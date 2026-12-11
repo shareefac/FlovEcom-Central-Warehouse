@@ -252,21 +252,29 @@ final class HomeCounts
     }
 
     /**
-     * The oldest late sales data Reorder uses (What to buy's header, ReorderList::header(): a store whose newest day is too old), or null:
-     * days = how far behind; own = its newest days are CW's own record (CW-1211, PG21: the nightly count stopped; else a load is late).
+     * The sales data Reorder uses, when something is wrong with it (What to buy's header, ReorderList::header()), or null: days = how far behind
+     * the stalest store is (null: none is late); own = its days are CW's own record (CW-1211, PG21: the nightly count stopped; else a load is
+     * late); silent = a store named for the record with no sale for too long (D2: its name and its last sale, null: none in 14 days); failed =
+     * the UK day the latest demand build failed (D9).
      *
-     * @return array{days: int, own: bool}|null
+     * @return array{days: ?int, own: bool, silent: ?array{name: string, since: ?string}, failed: ?string}|null
      */
     private function salesLate(): ?array
     {
         $ctx = $this->ctx;
         $header = (new ReorderList($ctx->db, new PurchaseOrders($ctx->db, $ctx->documents(), $ctx->settings()), $ctx->settings()))->header();
         $late = array_values(array_filter($header['channels'], static fn (array $c): bool => $c['stale']));
-        if ($late === []) {
+        if ($late === [] && $header['failed'] === null) {
             return null;
         }
-        usort($late, static fn (array $a, array $b): int => [$b['days_ago'], $b['own']] <=> [$a['days_ago'], $a['own']]);
-        return ['days' => (int) $late[0]['days_ago'], 'own' => $late[0]['own']];
+        usort($late, static fn (array $a, array $b): int => [$b['silent'], $b['days_ago'], $b['own'], $a['code']] <=> [$a['silent'], $a['days_ago'], $a['own'], $b['code']]);
+        $top = $late[0] ?? null;
+        $silent = null;
+        if ($top !== null && $top['silent']) {
+            $name = $ctx->db->value('SELECT name FROM channel WHERE code = ?', [$top['code']]);
+            $silent = ['name' => $name === null ? $top['code'] : (string) $name, 'since' => $top['silent_since']];
+        }
+        return ['days' => $top === null ? null : (int) $top['days_ago'], 'own' => $top !== null && $top['own'], 'silent' => $silent, 'failed' => $header['failed']];
     }
 
     /** @return array{drafts: int, due: int} draft suppliers; suppliers in use whose background check is due within DUE_DAYS or late */

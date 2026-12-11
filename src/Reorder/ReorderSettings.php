@@ -96,7 +96,7 @@ final class ReorderSettings
      * Pack G's settings (0037; docs/decisions.md PG1-PG8), checked like params() (500 bad_setting outside Settings::RULES).
      *
      * @return array{own_stores: list<string>, refresh_minutes: int, chunk: int, inline_max: int, demand_hour: int, refold_days: int,
-     *   fold_days_per_run: int, low_stock_bulk_max: int, skip_no_price: bool}
+     *   fold_days_per_run: int, low_stock_bulk_max: int, skip_no_price: bool, silent_days: int, stock_from: ?int}
      */
     public static function engine(Settings $s): array
     {
@@ -122,7 +122,16 @@ final class ReorderSettings
             'fold_days_per_run' => $int('reorder.fold_days_per_run'),
             'low_stock_bulk_max' => $int('reorder.low_stock_bulk_max'),
             'skip_no_price' => $s->get('reorder.draft_skip_no_price') === true,
+            // CW-1211 (0102; docs/decisions.md PG24, PG25)
+            'silent_days' => $int('reorder.own_store_silent_days'),
+            'stock_from' => self::dayOf($s->get('reorder.own_stock_from')),
         ];
+    }
+
+    /** A date setting as a day number (null: not set). */
+    private static function dayOf(mixed $v): ?int
+    {
+        return is_string($v) && $v !== '' ? DemandMath::day($v) : null;
     }
 
     /**

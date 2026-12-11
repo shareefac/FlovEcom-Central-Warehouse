@@ -13,7 +13,8 @@ use CW\Settings;
 /**
  * The reorder engine's schedule (pack G; docs/decisions.md PG4): bin/reorder_refresh.php runs scheduled() every 5 minutes.
  *
- *   1. fold    CW's own sales record (SalesFold::run): the UK days due (nothing once yesterday is folded; the last days once more a day).
+ *   1. fold    CW's own sales record (SalesFold::run): the UK days due (nothing once yesterday is folded; the last days once more a day),
+ *              then the UK days of CW's own stock due (CW-1211, PG25: the items out of stock at each day's end).
  *   2. demand  the sales worked out again (DemandBuilder::rebuild) once a UK day, from reorder.demand_hour, when no run has finished
  *              well that day; a failed run is tried again after reorder.refresh_minutes. Never while the fold is behind (days left over
  *              after reorder.fold_days_per_run, or another run folding: review finding 3): "waiting for the fold", and the run that
@@ -92,10 +93,12 @@ final class ReorderJobs
         $out = ['fold' => null, 'demand' => null, 'lines' => null];
         $fold = new SalesFold($this->db, $this->settings, $this->clock);
         $foldBehind = false;
-        if ($force || $fold->due($e['refold_days']) !== []) {
+        // CW-1211 (PG25): the stock days of CW's own record are the fold's too (SalesFold::run works them out after the sales days)
+        $behind = static fn (): bool => $fold->due($e['refold_days']) !== [] || $fold->stockDue($e['refold_days']) !== [];
+        if ($force || $behind()) {
             $out['fold'] = $this->step('fold', fn (): array => $fold->run());
             // Review finding 3 (Codex, 14 Oct 2026): days still to fold (more than reorder.fold_days_per_run), or another run folding.
-            $foldBehind = $out['fold'] === 'already running' || $fold->due($e['refold_days']) !== [];
+            $foldBehind = $out['fold'] === 'already running' || $behind();
         }
         $state = $this->state();
         if ($foldBehind && ($force || $this->demandDue($state['demand'] ?? null, $e))) {

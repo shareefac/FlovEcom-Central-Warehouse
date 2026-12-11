@@ -50,11 +50,14 @@ final class SalesHistoryController
         $own = [];
         foreach ($header['own'] as $o) {
             $a = $ages[$o['code']] ?? null;
-            $own[] = $o + ['name' => (string) ($names[$o['code']] ?? $o['code']), 'stale' => $a !== null && $a['own'] && $a['stale'], 'days_ago' => (int) ($a['days_ago'] ?? 0)];
+            $own[] = $o + ['name' => (string) ($names[$o['code']] ?? $o['code']), 'stale' => $a !== null && $a['own'] && $a['stale'], 'days_ago' => (int) ($a['days_ago'] ?? 0),
+                'silent' => $a !== null && $a['silent'], 'silent_since' => $a['silent_since'] ?? null];
         }
         return $ctx->page('sales_history', [
             'channels' => $channels,
             'own' => $own,
+            'ownWaiting' => $header['own_waiting'],
+            'failed' => $header['failed'],
             'batches' => $ctx->db->all('SELECT b.id, c.code AS channel, b.source, b.date_from, b.date_to, b.sales_file, b.stock_file, b.latest_file, b.status, b.rows_read, '
                 . 'b.rows_loaded, b.units_loaded, b.unknown_rows, b.unknown_units, b.unlinked_rows, b.unlinked_units, b.stock_rows, b.actor, b.exported_at, b.started_at, '
                 . 'b.finished_at, b.error FROM sales_import_batch b JOIN channel c ON c.id = b.channel_id ORDER BY b.id DESC LIMIT ' . self::LOADS),

@@ -24,13 +24,16 @@ foreach ($channels as $c) {
   <h2 id="own-h"><?= $word('SALES', 'own_title') ?></h2>
   <ul class="plain">
 <?php foreach ($own as $o): ?>
-    <li><?php if ($o['to'] === null): ?><?= $say('REORDER_ENGINE', 'own_from', $o['name'], \CW\Ui\Html::day($o['from'])) ?><?php else: ?><?= $say('REORDER_ENGINE', 'own_to', $o['name'], \CW\Ui\Html::day($o['from']), \CW\Ui\Html::day($o['to'])) ?><?php endif; ?><?php if ($o['stale']): ?> <?= $chip('needs', \CW\Ui\Words::say('REORDER', 'data_old_own', $o['days_ago'])) ?><?php endif; ?></li>
+    <li><?php if ($o['to'] === null): ?><?= $say('REORDER_ENGINE', 'own_from', $o['name'], \CW\Ui\Html::day($o['from'])) ?><?php else: ?><?= $say('REORDER_ENGINE', 'own_to', $o['name'], \CW\Ui\Html::day($o['from']), \CW\Ui\Html::day($o['to'])) ?><?php endif; ?><?php if ($o['silent']): ?> <?= $chip('needs', $o['silent_since'] === null ? \CW\Ui\Words::say('REORDER', 'own_silent_long', \CW\Reorder\SalesFold::LOOK_DAYS) : \CW\Ui\Words::say('REORDER', 'own_silent', \CW\Ui\Html::day($o['silent_since']))) ?><?php elseif ($o['stale']): ?> <?= $chip('needs', \CW\Ui\Words::say('REORDER', 'data_old_own', $o['days_ago'])) ?><?php endif; ?></li>
 <?php endforeach; ?>
   </ul>
 </section>
 <?php endif; ?>
+<?php if ($failed !== null): ?>
+<p class="note"><?= $e(\CW\Ui\Words::say('REORDER', 'build_failed', \CW\Ui\Html::day($failed))) ?></p>
+<?php endif; ?>
 <?php if ($channels === [] && $own === []): ?>
-<?= $empty(\CW\Ui\Words::SALES['none'], \CW\Ui\Words::SALES['none_text']) ?>
+<?= $empty(\CW\Ui\Words::SALES['none'], $ownWaiting ? \CW\Ui\Words::REORDER['own_waiting'] : \CW\Ui\Words::SALES['none_text']) ?>
 <?php endif; ?>
 <?php foreach ($channels as $c): ?>
 <div class="grp-block doc-group <?php if ($c['top'] === []): ?>done<?php else: ?>needs<?php endif; ?>">

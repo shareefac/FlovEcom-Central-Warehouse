@@ -41,6 +41,8 @@ final class DemandBuilder
     private readonly Settings $settings;
     /** @var \Closure(): \DateTimeImmutable */
     private readonly \Closure $clock;
+    /** @var array<string, mixed> reads made once a build (the snapshot days of a store, the stores' warehouses; CW-1211 D13) */
+    private array $cache = [];
 
     /** @param (\Closure(): \DateTimeImmutable)|null $clock */
     public function __construct(private readonly Db $db, ?Settings $settings = null, ?\Closure $clock = null)
@@ -64,13 +66,15 @@ final class DemandBuilder
         try {
             $p = ReorderSettings::params($this->settings);
             $math = new DemandMath($p['short_window'], $p['long_window'], $p['weight_e6'], $p['min_short'], $p['min_long'], $p['cap_multiple'], $p['cap_floor']);
-            $channels = $this->channels();
+            $all = $this->channels();
+            $channels = self::usable($all);
             $anomalies = $this->anomalies();
             $promo = $this->promotions($channels, $anomalies, $p);
             $skus = $this->itemIds(array_keys($channels));
             $globalEnd = $channels === [] ? null : max(array_column($channels, 'end'));
             $rows = [];
             $listings = 0;
+            $this->cache = [];
             foreach (array_chunk($skus, self::CHUNK) as $chunk) {
                 foreach ($this->compute($math, $p, $channels, $anomalies, $promo, $chunk, $globalEnd, false) as $sku => $item) {
                     $listings += count($item['listings']);
@@ -91,6 +95,8 @@ final class DemandBuilder
                 'listings' => $listings,
                 'channels' => array_map(static fn (array $c): array => ['from' => DemandMath::date($c['start']), 'to' => DemandMath::date($c['end'])],
                     array_column($channels, null, 'code')),
+                // CW-1211 (D9, PG26): what this build covered, per store (the list's header, Home and Sales history read the last good build's)
+                'coverage' => self::coverage($all),
                 'promo_days' => $promoDays,
                 'ms' => intdiv(hrtime(true) - $t0, 1_000_000),
                 'computed_at' => $computedAt,
@@ -98,6 +104,36 @@ final class DemandBuilder
         } finally {
             $this->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
         }
+    }
+
+    /**
+     * CW-1211 (D9, PG26): each store's coverage as a build records it: code => {from, to (the newest day used), own (its newest days are CW's
+     * own record), silent (no sale for more than reorder.own_store_silent_days: its days after its last sale are left out), silent_since (its
+     * last sale, null: none in the last SalesFold::LOOK_DAYS days)}. A silent store with no day left to use is listed too (the warning names it).
+     *
+     * @param array<int, array<string, mixed>> $channels channels()
+     * @return array<string, array{from: string, to: string, own: bool, own_from: ?string, silent: bool, silent_since: ?string}>
+     */
+    public static function coverage(array $channels): array
+    {
+        $out = [];
+        foreach ($channels as $c) {
+            $out[$c['code']] = ['from' => DemandMath::date($c['start']), 'to' => DemandMath::date($c['end']), 'own' => $c['own_from'] !== null,
+                'own_from' => $c['own_from'] === null ? null : DemandMath::date($c['own_from']), 'silent' => $c['silent'],
+                'silent_since' => $c['silent_since'] === null ? null : DemandMath::date($c['silent_since'])];
+        }
+        return $out;
+    }
+
+    /**
+     * The stores with a day to use (end >= start): a silent store whose last sale came before its record began, with no import, has none.
+     *
+     * @param array<int, array<string, mixed>> $channels
+     * @return array<int, array<string, mixed>>
+     */
+    public static function usable(array $channels): array
+    {
+        return array_filter($channels, static fn (array $c): bool => $c['end'] >= $c['start']);
     }
 
     /**
@@ -111,22 +147,30 @@ final class DemandBuilder
     {
         $p = ReorderSettings::params($this->settings);
         $math = new DemandMath($p['short_window'], $p['long_window'], $p['weight_e6'], $p['min_short'], $p['min_long'], $p['cap_multiple'], $p['cap_floor']);
-        $channels = $this->channels();
+        $channels = self::usable($this->channels());
         if ($channels === []) {
             return null;
         }
         $anomalies = $this->anomalies();
         $brand = $this->db->value('SELECT brand FROM sku WHERE id = ?', [$skuId]);
         $promo = $this->promotions($channels, $anomalies, $p, $brand === null ? null : (string) $brand);
+        $this->cache = [];
         $out = $this->compute($math, $p, $channels, $anomalies, $promo, [$skuId], max(array_column($channels, 'end')), true);
         return $out[$skuId] ?? null;
     }
 
     /**
-     * Coverage per channel with loaded history or CW's own record: id => {id, code, start, end, imp_start, imp_end, own_from, own_end}
-     * (day numbers; imp_* null without imported history, own_* null when the store's days do not come from CW's own record).
+     * Coverage per channel with loaded history or CW's own record: id => {id, code, start, end, imp_start, imp_end, imp_use, own_from, own_end,
+     * silent, silent_since} (day numbers; imp_* null without imported history, own_* null when the store's days do not come from CW's own
+     * record; imp_use the last imported day the demand uses).
      *
-     * @return array<int, array{id: int, code: string, start: int, end: int, imp_start: ?int, imp_end: ?int, own_from: ?int, own_end: ?int}>
+     * CW-1211: a named store's days end on its last eligible OWN day (D5: a later import never hides that the record stopped); its imported days
+     * end the day before its record begins (imp_use); a named store with no sale in its record for more than reorder.own_store_silent_days
+     * (SalesFold::lastSales, the last LOOK_DAYS days) is silent (D2): its days after its last sale are "no data", never days without a sale
+     * (with no sale in those days, its record ends LOOK_DAYS days back). A store whose end is before its start has no day to use (usable()).
+     *
+     * @return array<int, array{id: int, code: string, start: int, end: int, imp_start: ?int, imp_end: ?int, imp_use: ?int, own_from: ?int, own_end: ?int,
+     *   silent: bool, silent_since: ?int}>
      */
     public function channels(): array
     {
@@ -136,20 +180,29 @@ final class DemandBuilder
             $s = DemandMath::day((string) $r['s']);
             $e = DemandMath::day((string) $r['e']);
             $out[(int) $r['channel_id']] = ['id' => (int) $r['channel_id'], 'code' => (string) $r['code'], 'start' => $s, 'end' => $e, 'imp_start' => $s, 'imp_end' => $e,
-                'own_from' => null, 'own_end' => null];
+                'imp_use' => $e, 'own_from' => null, 'own_end' => null, 'silent' => false, 'silent_since' => null];
         }
         $fold = new SalesFold($this->db, $this->settings, $this->clock);
         $last = $fold->lastDay();
         if ($last !== null) {
-            foreach ($fold->starts() as $id => $st) {
+            $starts = $fold->starts();
+            $sales = $starts === [] ? [] : $fold->lastSales($last);
+            $silentDays = $starts === [] ? 0 : ReorderSettings::engine($this->settings)['silent_days'];
+            foreach ($starts as $id => $st) {
                 if ($last < $st['from']) {
                     continue; // nothing folded since the store connected yet: the import alone
                 }
+                $lastSale = $sales[$id] ?? null;
+                $silent = $lastSale === null || $last - $lastSale > $silentDays;
+                $ownEnd = $silent ? ($lastSale ?? $last - SalesFold::LOOK_DAYS) : $last;
                 $c = $out[$id] ?? ['id' => $id, 'code' => $st['code'], 'imp_start' => null, 'imp_end' => null];
                 $c['own_from'] = $st['from'];
-                $c['own_end'] = $last;
+                $c['own_end'] = $ownEnd;
+                $c['silent'] = $silent;
+                $c['silent_since'] = $silent ? $lastSale : null;
                 $c['start'] = min($c['imp_start'] ?? $st['from'], $st['from']);
-                $c['end'] = max($c['imp_end'] ?? $last, $last);
+                $c['end'] = $ownEnd; // D5: the store's last eligible own day
+                $c['imp_use'] = $c['imp_end'] === null ? null : min($c['imp_end'], $st['from'] - 1, $ownEnd);
                 $out[$id] = $c;
             }
             uasort($out, static fn (array $a, array $b): int => strcmp($a['code'], $b['code']));
@@ -160,14 +213,14 @@ final class DemandBuilder
     /**
      * Whether a day of a channel has sales data (from the import or CW's own record; channels() explains the split).
      *
-     * @param array{start: int, end: int, imp_start: ?int, imp_end: ?int, own_from: ?int, own_end: ?int} $c
+     * @param array{start: int, end: int, imp_start: ?int, imp_end: ?int, imp_use?: ?int, own_from: ?int, own_end: ?int} $c
      */
     public static function covered(array $c, int $day): bool
     {
         if ($c['own_from'] !== null && $day >= $c['own_from']) {
             return $day <= (int) $c['own_end'];
         }
-        return $c['imp_start'] !== null && $day >= $c['imp_start'] && $day <= (int) $c['imp_end'];
+        return $c['imp_start'] !== null && $day >= $c['imp_start'] && $day <= (int) ($c['imp_use'] ?? $c['imp_end']);
     }
 
     /**
@@ -225,13 +278,19 @@ final class DemandBuilder
         $detector = new PromoDetector($p['promo_min_units'], $p['promo_drop'], $p['promo_uplift']);
         $out = [];
         foreach ($channels as $c) {
+            // CW-1211 (D6): only the imported days the demand uses (a named store's end the day before its record; D13: none, none read)
+            $to = $c['imp_use'] ?? null;
+            if ($to === null) {
+                continue;
+            }
+            $to = min($to, $c['end']);
             $from = $c['end'] - $p['long_window'] - PromoDetector::REFERENCE_DAYS + 1;
             $readFrom = $from - PromoDetector::REFERENCE_DAYS;
             $sql = 'SELECT h.sale_date, s.brand, SUM(h.units_online) AS u, SUM(h.net_online) AS n FROM sales_history_day h '
                 . 'JOIN channel_listing l ON l.channel_id = h.channel_id AND l.external_variant_id = h.external_variant_id JOIN sku s ON s.id = l.sku_id '
                 . "WHERE h.channel_id = ? AND h.sale_date BETWEEN ? AND ? AND l.status = 'mapped' AND s.merged_into_sku_id IS NULL AND s.brand IS NOT NULL "
                 . ($onlyBrand === null ? '' : 'AND s.brand = ? ') . 'GROUP BY h.sale_date, s.brand';
-            $params = [$c['id'], DemandMath::date($readFrom), DemandMath::date($c['end'])];
+            $params = [$c['id'], DemandMath::date($readFrom), DemandMath::date($to)];
             if ($onlyBrand !== null) {
                 $params[] = $onlyBrand;
             }
@@ -246,8 +305,8 @@ final class DemandBuilder
                 $daily[$k][$day][1] = ($daily[$k][$day][1] ?? 0) + self::pence((string) $r['n']);
             }
             foreach ($daily as $k => $days) {
-                $excluded = array_map(static fn (): bool => true, self::anomalyDays($anomalies, $c['id'], $k, $readFrom, $c['end']));
-                $flags = $detector->flag($days, $from, $c['end'], $excluded);
+                $excluded = array_map(static fn (): bool => true, self::anomalyDays($anomalies, $c['id'], $k, $readFrom, $to));
+                $flags = $detector->flag($days, $from, $to, $excluded);
                 if ($flags !== []) {
                     $out[$c['id']][$k] = $flags;
                 }
@@ -310,12 +369,18 @@ final class DemandBuilder
         $results = [];
         foreach ($byChannel as $cid => $variants) {
             $c = $channels[$cid];
+            if ($c['own_from'] !== null) {
+                // CW-1211 (D1, D6, D7, D8; PG25-PG28): a store named for CW's own record, per item
+                foreach ($this->computeOwn($math, $p, $c, $variants, $items, $anomalies, $promo, $withDays) as $sku => $r) {
+                    $results[$sku][] = $r;
+                }
+                continue;
+            }
             $longFrom = $c['end'] - $p['long_window'] + 1;
             $readFrom = max($c['start'], $c['end'] - self::READ_DAYS + 1);
             $q = [];
             $unsellable = [];
-            // Pack G (PG2): the imported days end the day before CW's own record of the store begins; the record's days follow.
-            $impEnd = $c['imp_end'] === null ? null : ($c['own_from'] === null ? $c['imp_end'] : min($c['imp_end'], $c['own_from'] - 1));
+            $impEnd = $c['imp_end'];
             // The variant ids as strings: a numeric one is an int as an array key, and a VARCHAR compared with an int is cast on every
             // row, so MySQL read all of the site's sales history (600,000 rows) instead of the variants' own rows.
             foreach (array_chunk(array_map('strval', array_keys($variants)), self::CHUNK) as $vchunk) {
@@ -326,23 +391,12 @@ final class DemandBuilder
                         $q[(string) $h['external_variant_id']][DemandMath::day((string) $h['sale_date'])] = (int) $h['q'];
                     }
                 }
-                if ($c['own_from'] !== null) {
-                    foreach ((new SalesFold($this->db, $this->settings, $this->clock))->history($cid, $vchunk, max($readFrom, $c['own_from']), (int) $c['own_end']) as $v => $days) {
-                        foreach ($days as $day => $units) {
-                            $q[(string) $v][$day] = $units;
-                        }
-                    }
-                }
                 foreach ($this->db->all("SELECT external_variant_id, stock_date FROM listing_stock_day WHERE channel_id = ? AND external_variant_id IN ({$vin}) "
                     . 'AND stock_date BETWEEN ? AND ?', [$cid, ...$vchunk, DemandMath::date($longFrom), DemandMath::date($c['end'])]) as $s) {
                     $unsellable[(string) $s['external_variant_id']][DemandMath::day((string) $s['stock_date'])] = true;
                 }
             }
-            $snapshot = [];
-            foreach ($this->db->column('SELECT snapshot_date FROM channel_snapshot_day WHERE channel_id = ? AND snapshot_date BETWEEN ? AND ?',
-                [$cid, DemandMath::date($longFrom), DemandMath::date($c['end'])]) as $d) {
-                $snapshot[DemandMath::day((string) $d)] = true;
-            }
+            $snapshot = $this->snapshotDays($cid, $longFrom, $c['end']);
             $gap = [];
             for ($t = max($c['start'], $longFrom); $t <= $c['end']; $t++) {
                 if (!self::covered($c, $t)) {
@@ -382,7 +436,8 @@ final class DemandBuilder
             $units = 0;
             $first = null;
             $last = null;
-            $months = self::months($globalEnd);
+            // CW-1211 (D14): the 12 months to the newest end of the item's own stores (a store named elsewhere never moves them)
+            $months = self::months($ls === [] ? $globalEnd : max(array_column($ls, 'window_end')));
             $detail = [];
             foreach ($ls as $l) {
                 $u = $l['u'];
@@ -409,6 +464,7 @@ final class DemandBuilder
                     $windows[] = ['id' => (int) $id, 'label' => $a['label'] ?? '', 'from' => $a['date_from'] ?? '', 'to' => $a['date_to'] ?? '', 'short' => $short, 'long' => $long];
                 }
                 $d = ['channel' => $l['channel'], 'variant' => $l['variant'], 'listing_id' => $l['listing_id'], 'u' => $u, 'window_end' => DemandMath::date($l['window_end']),
+                    ...(isset($l['variants']) ? ['variants' => $l['variants'], 'warehouse_units' => true] : []),
                     'valid_short' => $l['valid_short'], 'valid_long' => $l['valid_long'], 'excluded' => $l['excluded'], 'excluded_short' => $l['excluded_short'],
                     'anomalies' => $windows, 'cap' => $l['cap'], 'capped' => $l['capped'],
                     'r_short' => $l['r_short_e4'] === null ? null : DemandMath::e4($l['r_short_e4']),
@@ -445,6 +501,143 @@ final class DemandBuilder
             ];
         }
         return $out;
+    }
+
+    /**
+     * CW-1211 (docs/decisions.md PG25-PG28): the demand of the items of a store named for CW's own record, ONE line per item (D8: the store's
+     * listings of the same item, aliases and merged codes, are summed day by day before the rate is worked out), in WAREHOUSE units (D7: the
+     * record's days are the units as sold, `central`; an imported day is its units x the listing's units per sale, the only figure the import
+     * has), so the line's u is 1:
+     *   - the imported days up to imp_use (the day before the record begins), the record's days from own_from to own_end (D5);
+     *   - the days left out as sold out: an imported day the store's snapshot covered on which every listing of the item was unsellable (only up
+     *     to imp_use, D6), and CW's own day the item was out of stock at the day's end in the store's warehouse(s) (D1, reorder_stock_day; with
+     *     several sellable warehouses, out of stock in each), on the days CW's stock was worked out (reorder_stock_fold);
+     *   - promotions only on the imported days (D6: promotions() stops at imp_use); anomaly windows on every day; "no data" as covered().
+     * The import is not read for a store with none (D13).
+     *
+     * @param array<string, mixed> $p
+     * @param array<string, mixed> $c channels()
+     * @param array<string, array{id: int, sku: int, u: int, variant: string}> $variants
+     * @param array<int, array<string, mixed>> $items
+     * @param list<array<string, mixed>> $anomalies
+     * @param array<int, array<string, array<int, true>>> $promo
+     * @return array<int, array<string, mixed>> sku => the line
+     */
+    private function computeOwn(DemandMath $math, array $p, array $c, array $variants, array $items, array $anomalies, array $promo, bool $withDays): array
+    {
+        $cid = $c['id'];
+        $longFrom = $c['end'] - $p['long_window'] + 1;
+        $readFrom = max($c['start'], $c['end'] - self::READ_DAYS + 1);
+        $impUse = $c['imp_use'];
+        $imported = [];
+        $unsellable = [];
+        $own = [];
+        $fold = new SalesFold($this->db, $this->settings, $this->clock);
+        foreach (array_chunk(array_map('strval', array_keys($variants)), self::CHUNK) as $vchunk) {
+            $vin = implode(', ', array_fill(0, count($vchunk), '?'));
+            if ($impUse !== null && $impUse >= $readFrom) {
+                foreach ($this->db->all("SELECT external_variant_id, sale_date, units_online + units_office AS q FROM sales_history_day WHERE channel_id = ? "
+                    . "AND external_variant_id IN ({$vin}) AND sale_date BETWEEN ? AND ?", [$cid, ...$vchunk, DemandMath::date($readFrom), DemandMath::date($impUse)]) as $h) {
+                    $imported[(string) $h['external_variant_id']][DemandMath::day((string) $h['sale_date'])] = (int) $h['q'];
+                }
+            }
+            if ($impUse !== null && $impUse >= $longFrom) {
+                foreach ($this->db->all("SELECT external_variant_id, stock_date FROM listing_stock_day WHERE channel_id = ? AND external_variant_id IN ({$vin}) "
+                    . 'AND stock_date BETWEEN ? AND ?', [$cid, ...$vchunk, DemandMath::date($longFrom), DemandMath::date($impUse)]) as $s) {
+                    $unsellable[(string) $s['external_variant_id']][DemandMath::day((string) $s['stock_date'])] = true;
+                }
+            }
+            foreach ($fold->history($cid, $vchunk, max($readFrom, (int) $c['own_from']), (int) $c['own_end'], true) as $v => $days) {
+                $own[(string) $v] = $days;
+            }
+        }
+        $snapshot = $impUse !== null && $impUse >= $longFrom ? $this->snapshotDays($cid, $longFrom, $impUse) : [];
+        $bySku = [];
+        foreach ($variants as $v => $l) {
+            $bySku[$l['sku']][(string) $v] = $l;
+        }
+        $stock = $fold->stockDays($this->warehouses($cid), array_keys($bySku), max($longFrom, (int) $c['own_from']), (int) $c['own_end']);
+        $snapshot += $stock['days'];
+        $gap = [];
+        for ($t = max($c['start'], $longFrom); $t <= $c['end']; $t++) {
+            if (!self::covered($c, $t)) {
+                $gap[$t] = true;
+            }
+        }
+        $out = [];
+        foreach ($bySku as $sku => $ls) {
+            ksort($ls, SORT_STRING);
+            $q = [];
+            $uns = [];
+            foreach ($ls as $v => $l) {
+                foreach ($imported[$v] ?? [] as $day => $n) {
+                    $q[$day] = ($q[$day] ?? 0) + $l['u'] * $n;
+                }
+                foreach ($own[$v] ?? [] as $day => $n) {
+                    $q[$day] = ($q[$day] ?? 0) + $n;
+                }
+            }
+            foreach ($snapshot as $day => $_) {
+                if (isset($stock['days'][$day])) {
+                    if (isset($stock['oos'][$sku][$day])) {
+                        $uns[$day] = true;
+                    }
+                    continue;
+                }
+                $all = true;
+                foreach (array_keys($ls) as $v) {
+                    $all = $all && isset($unsellable[$v][$day]);
+                }
+                if ($all) {
+                    $uns[$day] = true;
+                }
+            }
+            ksort($q);
+            $brand = $items[$sku]['brand'] ?? null;
+            $r = $math->listing($c['end'], $c['start'], $q, self::anomalyDays($anomalies, $cid, $brand, $longFrom, $c['end']),
+                $brand === null ? [] : ($promo[$cid][$brand] ?? []), $snapshot, $uns, $withDays, $gap);
+            if ($r === null) {
+                continue;
+            }
+            $r['listing_id'] = min(array_column($ls, 'id'));
+            $r['channel'] = $c['code'];
+            $r['channel_id'] = $cid;
+            $r['variant'] = implode(',', array_map('strval', array_keys($ls)));
+            $r['variants'] = array_map('strval', array_keys($ls));
+            $r['u'] = 1;
+            $r['window_end'] = $c['end'];
+            $r['history'] = $q;
+            $out[$sku] = $r;
+        }
+        return $out;
+    }
+
+    /** The days a store's imported stock snapshot covered in [$from, $to], read once a build per store and range (D13). @return array<int, true> */
+    private function snapshotDays(int $channelId, int $from, int $to): array
+    {
+        $key = "snap:{$channelId}:{$from}:{$to}";
+        if (!isset($this->cache[$key])) {
+            $days = [];
+            foreach ($this->db->column('SELECT snapshot_date FROM channel_snapshot_day WHERE channel_id = ? AND snapshot_date BETWEEN ? AND ?',
+                [$channelId, DemandMath::date($from), DemandMath::date($to)]) as $d) {
+                $days[DemandMath::day((string) $d)] = true;
+            }
+            $this->cache[$key] = $days;
+        }
+        return $this->cache[$key];
+    }
+
+    /** The warehouse(s) a store sells from (channel_warehouse is_sellable), read once a build. @return list<int> */
+    private function warehouses(int $channelId): array
+    {
+        if (!isset($this->cache['wh'])) {
+            $wh = [];
+            foreach ($this->db->all('SELECT channel_id, warehouse_id FROM channel_warehouse WHERE is_sellable = 1 ORDER BY channel_id, warehouse_id') as $r) {
+                $wh[(int) $r['channel_id']][] = (int) $r['warehouse_id'];
+            }
+            $this->cache['wh'] = $wh;
+        }
+        return $this->cache['wh'][$channelId] ?? [];
     }
 
     /**

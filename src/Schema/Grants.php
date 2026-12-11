@@ -273,6 +273,9 @@ final class Grants
         // writes them again), the stored reorder list (an item that leaves it is unlisted), the jobs' last runs, the suppliers' spare days:
         // nothing of the reorder engine is ever deleted by the app login.
         'reorder_sales_day', 'reorder_fold_day', 'reorder_line', 'reorder_line_detail', 'reorder_job', 'reorder_supplier',
+        // CW-1211 (0102; docs/decisions.md PG25): CW's own out-of-stock days and the days worked out (a day worked out again sets its rows' oos
+        // to 0 and writes them again): never deleted.
+        'reorder_stock_day', 'reorder_stock_fold',
         // --- end of Pack G
         // Pack H (0038): a customer (switched off, never deleted), the price it last paid for an item (changed, never removed) and the
         // header of a hand-over (changed while it is a draft; documents are never deleted).

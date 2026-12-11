@@ -23,7 +23,9 @@ ini_set('memory_limit', '1G');
 exit(Cli::main('reorder_demand', [], 'usage: php bin/reorder_demand.php',
     static function (Cli $cli, array $opts): int {
         try {
-            $b = (new DemandBuilder($cli->db))->rebuild();
+            // CW-1211 (D9, PG26): recorded as the demand job (its result is the coverage Home and What to buy read)
+            $b = \CW\Reorder\ReorderJobs::record($cli->db, 'demand', static fn (): \DateTimeImmutable => \CW\Clock::now(),
+                static fn (): array => (new DemandBuilder($cli->db))->rebuild());
         } catch (CwException $e) {
             if ($e->errorCode === 'build_running') {
                 $cli->log('already running');

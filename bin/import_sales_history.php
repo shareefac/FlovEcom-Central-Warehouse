@@ -69,7 +69,9 @@ exit(Cli::main('import_sales_history', ['channel:', 'manifest:', 'dry-run', 'all
             return Cli::OK;
         }
         try {
-            $b = (new DemandBuilder($cli->db))->rebuild();
+            // CW-1211 (D9, PG26): recorded as the demand job (its result is the coverage Home and What to buy read)
+            $b = \CW\Reorder\ReorderJobs::record($cli->db, 'demand', static fn (): \DateTimeImmutable => \CW\Clock::now(),
+                static fn (): array => (new DemandBuilder($cli->db))->rebuild());
         } catch (CwException $e) {
             if ($e->errorCode === 'build_running') {
                 $cli->log('demand: already running (another build will include this history)');
