@@ -294,7 +294,7 @@ final class ReviewScreensTest extends KernelUiTestCase
         $plain->cookies = $web->cookies;
         $live = $plain->get('/ui/documents');
         self::assertStringContainsString('Today this list holds purchase orders, deliveries, stock in records, stock out records, adjustments, transfers, releases, '
-            . 'supplier invoices, returns to suppliers, supplier credit notes, stock counts, hand-overs and repacks, and their cancellations. Write-offs will '
+            . 'supplier invoices, returns to suppliers, supplier credit notes, stock counts, hand-overs, take-backs and repacks, and their cancellations. Write-offs will '
             . 'appear here when those screens are added.',
             $live->text(), 'F406: no phase codes');
         self::assertStringNotContainsString('Phase', $live->text());
