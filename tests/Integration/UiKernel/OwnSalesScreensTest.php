@@ -66,6 +66,7 @@ final class OwnSalesScreensTest extends KernelUiTestCase
                 [$vpg, DemandMath::date($d)]);
         }
         $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        $this->setting('reorder.own_stock_from', '""'); // round 2 (G3): this screen test has no stock days to wait for
         $this->builder()->rebuild(); // the demand worked out after the load (else What to buy says "new sales were loaded since")
         $buyer = $this->signIn($this->uiUser('buyer'));
 
@@ -83,6 +84,8 @@ final class OwnSalesScreensTest extends KernelUiTestCase
         // The nightly count stops: nothing folded for the last 6 days.
         self::$db->exec('DELETE FROM reorder_sales_day WHERE sale_date > ?', [DemandMath::date($today - 7)]);
         self::$db->exec('DELETE FROM reorder_fold_day WHERE fold_date > ?', [DemandMath::date($today - 7)]);
+        // round 2 (G7): the build above published its coverage (to yesterday); in this test it stands for a good build made before the stop
+        self::$db->exec("DELETE FROM reorder_job WHERE job = 'demand'");
         $home = $buyer->get('/ui/');
         $note = self::note($home, 'old_sales');
         self::assertNotNull($note, 'the record is 7 days old: the warning');

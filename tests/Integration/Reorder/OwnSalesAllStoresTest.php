@@ -113,6 +113,17 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         $this->order($el, 'X1.1', $cx, 2, '2026-10-09 10:00:00');
         $this->order($el, 'X2.1', $cx, 4, '2026-10-10 12:00:00');
         $this->order($el, 'X3.1', $cx, 1, '2026-10-13 12:00:00');
+        // Round 2 (G2): every store sells something every day of its record (item Z), as every real store does: no day is "no sale at all".
+        $z = $this->item('legacy', 1000, 'Everyday item');
+        $cz = self::code($z);
+        $this->listing($vpg, 'Z1', $z);
+        $this->listing($ef, 'ZE', $z);
+        $this->listing($vb, 'ZB', $z);
+        foreach ([[$vpg, 'Z1', 6], [$ef, 'ZE', 4], [$vb, 'ZB', 5], [$hy, $cz, 8], [$el, $cz, 10]] as $i => [$site, $v, $from]) {
+            for ($d = $from; $d <= 13; $d++) {
+                $this->order($site, ($site === $hy || $site === $el ? 'W' : '') . "z{$i}d{$d}" . ($site === $hy || $site === $el ? '.1' : ''), $v, 1, sprintf('2026-10-%02d 08:00:00', $d));
+            }
+        }
         return ['x' => $x, 'y' => $y, 'vpg' => $vpg, 'ef' => $ef, 'vb' => $vb, 'hy' => $hy, 'el' => $el];
     }
 
@@ -159,8 +170,9 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         self::assertSame(['2026-10-03', '2026-10-13', false], [$r['first'], $r['last'], $r['more']], 'every UK day from the earliest connect to yesterday, in one run');
         // The record holds every store's days after its connect day.
         $rec = [];
+        $zCode = (string) self::$db->value("SELECT code FROM sku WHERE name = 'Everyday item'");
         foreach (self::$db->all('SELECT c.code, d.external_variant_id AS v, d.sale_date, d.units FROM reorder_sales_day d JOIN channel c ON c.id = d.channel_id '
-            . 'WHERE d.units <> 0 ORDER BY c.code, d.sale_date, d.external_variant_id') as $row) {
+            . "WHERE d.units <> 0 AND d.external_variant_id NOT IN ('Z1', 'ZE', 'ZB', ?) ORDER BY c.code, d.sale_date, d.external_variant_id", [$zCode]) as $row) {
             $rec[] = "{$row['code']} {$row['sale_date']} {$row['units']}" . ($row['v'] === 'VBY' ? ' Y' : '');
         }
         // CW-1211 round 1 (D4): an order of before a store's record (its connect day's, Hayati's catch-up) is not in the record at all.

@@ -97,6 +97,12 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
         for ($d = 2; $d <= 6; $d++) {
             $this->order($vpg, "v{$d}", '901', 4, sprintf('2026-10-%02d 12:00:00', $d));
         }
+        $z = $this->item('legacy', 1000, 'Everyday item'); // round 2 (G2): the store sells something every day
+        self::$db->exec("UPDATE stock_ledger SET created_at = '2026-09-26 00:00:00' WHERE sku_id = ?", [$z]);
+        $this->listing($vpg, 'Z1', $z);
+        for ($d = 2; $d <= 13; $d++) {
+            $this->order($vpg, "z{$d}", 'Z1', 1, sprintf('2026-10-%02d 08:00:00', $d));
+        }
         $this->book('goods_in', $x, 50);
         $gi = (int) self::$db->value("SELECT MAX(id) FROM stock_ledger WHERE sku_id = ? AND movement_type = 'goods_in'", [$x]);
         self::$db->exec("UPDATE stock_ledger SET created_at = '2026-10-11 08:00:00' WHERE id = ?", [$gi]);
@@ -164,7 +170,8 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
         }
         $c = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->channels();
         $efc = array_column($c, null, 'code')['electrofag'];
-        self::assertSame([false, null, DemandMath::day('2026-10-13')], [$efc['silent'], $efc['silent_since'], $efc['end']], 'the 12th and 13th count as days without a sale');
+        self::assertSame([false, null, DemandMath::day('2026-10-13')], [$efc['silent'], $efc['silent_since'], $efc['end']], 'not silent: its window runs to the 13th '
+            . '(the 12th and 13th held no sale at all: no data, round 2 G2)');
     }
 
     /**
@@ -234,6 +241,11 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
         $this->history($vpg->channelId, '2026-06-01', '2026-10-07', $rows, ['2026-10-07'], [['901', '2026-10-07']]);
         $this->t0($vpg, '2026-10-05 09:00:00');
         $this->order($vpg, 'v6', '901', 5, '2026-10-06 12:00:00');
+        $z = $this->item('legacy', 1000, 'Everyday item'); // round 2 (G2): the store sells something every day, the 7th too
+        $this->listing($vpg, 'Z1', $z);
+        for ($d = 6; $d <= 13; $d++) {
+            $this->order($vpg, "z{$d}", 'Z1', 1, sprintf('2026-10-%02d 08:00:00', $d));
+        }
         for ($d = 8; $d <= 13; $d++) {
             $this->order($vpg, "v{$d}", '901', 30, sprintf('2026-10-%02d 12:00:00', $d));
         }
