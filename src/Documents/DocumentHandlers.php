@@ -25,7 +25,7 @@ use CW\StockOps\StockOpHandler;
  *   - I-4: SINV, DN (supplier invoices, credit/debit notes, supplier returns; IM7), CNT, ADJ, WO (counts,
  *          adjustments, write-offs; IM2);
  *   - I-6: TRD (trade, inter-site and shop-unit issues; IM11) — LIVE since pack H (14 Oct 2026): hand-overs
- *          (CW\Handovers\HandoverHandler, docs/decisions.md PH1-PH14); TRB take-backs since CW-1259 (0101, CW\Handovers\TakebackHandler, PH22-PH30).
+ *          (CW\Handovers\HandoverHandler, docs/decisions.md PH1-PH14); TRB take-backs since CW-1259 (0101, CW\Handovers\TakebackHandler, PH22-PH37).
  *   - pack A1 (8 Oct 2026, the owner's module list): SIN stock in, SOUT stock out, ADJ adjustments (write-offs included), TRF
  *          transfers, REL releases from another account's warehouse (CW\StockOps\StockOpHandler, docs/decisions.md SO1-SO16) — LIVE.
  *   - pack A2a (12 Oct 2026): CNT stock counts, booked through the count engine (CW\Counts\CountSheetHandler, docs/decisions.md CT1-CT18) — LIVE.

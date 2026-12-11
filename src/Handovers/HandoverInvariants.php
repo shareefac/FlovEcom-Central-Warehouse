@@ -172,42 +172,38 @@ final class HandoverInvariants
             . 'WHERE y.q IS NULL OR y.q <> ? * x.q ORDER BY x.document_id LIMIT ' . self::MAX_PER_CHECK, [$type, $type, $k['stock']]) as $r) {
             $v[] = "{$k['name']} {$r['number']}: item {$r['sku_id']} booked " . ($r['booked'] ?? 'nothing') . ', its lines say ' . ($k['stock'] * (int) $r['q']);
         }
+        // The other side (CW-1259 round 1, E7; PH34): what the ledger booked for an item the record has no line of (or for a record that is not final).
+        foreach ($db->all('SELECT y.document_id, y.sku_id, y.q, d.number FROM (SELECT sl.document_id, sl.sku_id, SUM(sl.qty_delta) AS q FROM stock_ledger sl '
+            . "JOIN document dd ON dd.id = sl.document_id WHERE dd.doc_type = ? AND sl.bucket = 'on_hand' GROUP BY sl.document_id, sl.sku_id) y "
+            . 'JOIN document d ON d.id = y.document_id LEFT JOIN (SELECT l.document_id, l.sku_id FROM document_line l JOIN document d2 ON d2.id = l.document_id '
+            . "WHERE d2.doc_type = ? AND d2.status IN ('posted', 'reversed') AND l.sku_id IS NOT NULL GROUP BY l.document_id, l.sku_id) x "
+            . 'ON x.document_id = y.document_id AND x.sku_id = y.sku_id WHERE x.document_id IS NULL ORDER BY y.document_id LIMIT ' . self::MAX_PER_CHECK, [$type, $type]) as $r) {
+            $v[] = "{$k['name']} " . ($r['number'] ?? '#' . $r['document_id']) . ": item {$r['sku_id']} booked {$r['q']}, it has no line of it";
+        }
         return $v;
     }
 
     /**
-     * @return list<string> H6 (CW-1259): the buy-back word only on a take-back. Read through ix_stock_ledger_store_type (channel_id, movement_type,
-     * id): a document's rows have no channel (a site can never send the word: Movements refuses it), so only the buy-back rows are read
-     * (production, 11 Dec 2026: 4.3 million ledger rows, the read 0.28 s with its round trip), never the whole ledger.
+     * @return list<string> H6 (CW-1259): the buy-back word only on a take-back, whatever the row's channel (round 1, E7: a forged or mis-booked
+     * row with a channel too). Read through ix_stock_ledger_store_type (channel_id, movement_type, id), one indexed read per channel and one
+     * for the rows without a channel (a document's), never the whole ledger and no new index (production, 11 Dec 2026: 4.3 million rows).
      */
     private static function buybacks(Db $db): array
     {
         $v = [];
-        foreach ($db->all('SELECT sl.id, sl.doc_ref, d.doc_type FROM stock_ledger sl FORCE INDEX (ix_stock_ledger_store_type) LEFT JOIN document d ON d.id = sl.document_id '
-            . "WHERE sl.channel_id IS NULL AND sl.movement_type = 'trade_buyback' AND (d.id IS NULL OR d.doc_type <> 'TRB') ORDER BY sl.id LIMIT " . self::MAX_PER_CHECK) as $r) {
-            $v[] = "ledger row {$r['id']} (" . ($r['doc_ref'] ?? 'no record') . ') books a buy-back outside a take-back';
+        $sql = 'SELECT sl.id, sl.doc_ref, d.doc_type FROM stock_ledger sl FORCE INDEX (ix_stock_ledger_store_type) LEFT JOIN document d ON d.id = sl.document_id '
+            . "WHERE %s AND sl.movement_type = 'trade_buyback' AND (d.id IS NULL OR d.doc_type <> 'TRB') ORDER BY sl.id LIMIT " . self::MAX_PER_CHECK;
+        $reads = [[sprintf($sql, 'sl.channel_id IS NULL'), []]];
+        foreach (array_map('intval', $db->column('SELECT id FROM channel ORDER BY id')) as $channel) {
+            $reads[] = [sprintf($sql, 'sl.channel_id = ?'), [$channel]];
         }
-        return $v;
-    }
-
-    /** @return list<string> H5 */
-    private static function payments(Db $db): array
-    {
-        $v = [];
-        foreach ($db->all("SELECT r.id, r.counterparty_id, r.amount, p.kind AS p_kind, p.counterparty_id AS p_cp, p.amount AS p_amount FROM counterparty_entry r "
-            . "LEFT JOIN counterparty_entry p ON p.id = r.reverses_id WHERE r.kind = 'payment_reversal' ORDER BY r.id") as $r) {
-            if (count($v) >= self::MAX_PER_CHECK) {
-                break;
+        foreach ($reads as [$q, $params]) {
+            foreach ($db->all($q, $params) as $r) {
+                if (count($v) >= self::MAX_PER_CHECK) {
+                    break 2;
+                }
+                $v[] = "ledger row {$r['id']} (" . ($r['doc_ref'] ?? 'no record') . ') books a buy-back outside a take-back';
             }
-            if ($r['p_kind'] !== 'payment' || (int) $r['p_cp'] !== (int) $r['counterparty_id'] || bccomp((string) $r['amount'], HandoverMath::negate((string) $r['p_amount']), 2) !== 0) {
-                $v[] = "customer entry {$r['id']}: a payment reversal that does not mirror a payment of its customer";
-            }
-        }
-        foreach ($db->all('SELECT p.counterparty_id, p.sku_id, p.source, p.document_id FROM counterparty_price p LEFT JOIN sku s ON s.id = p.sku_id '
-            . "LEFT JOIN document d ON d.id = p.document_id LEFT JOIN handover h ON h.document_id = p.document_id WHERE s.id IS NULL OR (p.source = 'handover' AND "
-            . "(d.id IS NULL OR d.doc_type <> 'TRD' OR d.status NOT IN ('posted', 'reversed') OR d.reverses_id IS NOT NULL OR h.counterparty_id <> p.counterparty_id)) "
-            . 'LIMIT ' . self::MAX_PER_CHECK) as $r) {
-            $v[] = "remembered price of customer {$r['counterparty_id']} for item {$r['sku_id']}: no such item, or not from a final hand-over of that customer";
         }
         return $v;
     }

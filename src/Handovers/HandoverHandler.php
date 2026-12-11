@@ -153,6 +153,23 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
             ?? throw new \LogicException("hand-over {$original->id} has no entry on what the customer owes");
         $db->insert("INSERT INTO counterparty_entry (counterparty_id, kind, amount, document_id, created_by, created_actor) VALUES (?, 'handover_reversal', ?, ?, ?, ?)",
             [(int) $e['counterparty_id'], HandoverMath::negate((string) $e['amount']), $reversal->id, $caller->staffUserId, $caller->actor]);
+        // CW-1259 round 1 (E5): the units come back only into a warehouse that is still ours (last, before Documents books them, I21).
+        self::lockOwnWarehouse($db, $original->warehouseId);
+    }
+
+    /**
+     * CW-1259 round 1 (E5; docs/decisions.md PH33): a cancellation moves its units back into or out of the record's warehouse; refused (422
+     * not_own_stock) when that warehouse holds another account's stock now (emptied, then given to another account: Warehouses::setOwner).
+     * The warehouse row is read FOR SHARE, so its owner cannot change before the stock is booked (setOwner locks it FOR UPDATE first); taken
+     * before any stock balance, as setOwner reads the balances after its own lock of the row (one order, no cycle).
+     */
+    public static function lockOwnWarehouse(Db $db, ?int $warehouseId): void
+    {
+        $w = $warehouseId === null ? null : $db->one('SELECT name, CAST(stock_owner AS CHAR) AS stock_owner FROM warehouse WHERE id = ? FOR SHARE', [$warehouseId]);
+        if ($w === null || $w['stock_owner'] !== 'own') {
+            throw new CwException('not_own_stock', ($w['name'] ?? 'the warehouse') . ' holds another account\'s stock now: the cancellation would move that account\'s units',
+                422, ['field' => 'warehouse']);
+        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -180,6 +197,13 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
         $company = (new CompanyDetails($db))->company();
         [$vatCode, $rate] = $this->vatFor($db, $h, $company);
         $sums = HandoverMath::totals($lines, $rate);
+        // CW-1259 round 1 (E12): a total the header and the entry cannot hold (DECIMAL(14,2)) is refused in words, never a database error.
+        foreach ($sums as $part => $amount) {
+            if (bccomp(ltrim($amount, '-'), HandoverMath::MAX_AMOUNT, 2) > 0) {
+                throw new CwException('total_too_big', "the {$part} amount {$amount} is more than one record holds (" . HandoverMath::MAX_AMOUNT . '): split it into more records',
+                    422, ['part' => $part, 'max' => HandoverMath::MAX_AMOUNT]);
+            }
+        }
         $buyer = ['name' => (string) $c['name'], 'kind' => (string) $c['kind'], 'address' => (string) $c['address'], 'company_number' => (string) $c['company_number'],
             'vat_number' => (string) $c['vat_number'], 'email' => (string) $c['email'], 'phone' => (string) $c['phone'], 'version' => (int) $c['version']];
         $db->exec('UPDATE handover SET vat_code = ?, vat_rate = ?, currency = ?, net_amount = ?, vat_amount = ?, gross_amount = ?, company_version = ?, '

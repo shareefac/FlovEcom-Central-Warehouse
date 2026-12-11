@@ -1,4 +1,4 @@
--- 0101_handover_takeback.sql — CW-1259: take stock back from a shop (a buy-back on Sales › Trade sales; docs/decisions.md PH22-PH30). The
+-- 0101_handover_takeback.sql — CW-1259: take stock back from a shop (a buy-back on Sales › Trade sales; docs/decisions.md PH22-PH37). The
 -- owner, 11 Dec 2026 (CW chat): "it shouldnt be only the products they given back i need to take anything back. it doesnt matter which product
 -- it is"; "i dont even want to log it ass returns. we just have to take it as we took from shop. as we bought it from them back"; the price
 -- starts at our buying price and "who ever does it should be able to change the price if they want to"; no approval step ("no need my staff
@@ -6,11 +6,14 @@
 -- A take-back is a hand-over the other way round: a TRB document on the document base (draft -> make it final -> cancelled by a new record
 -- that puts everything back; never deleted) whose header is a `handover` row (the customer, the VAT code chosen, the sums and the details as
 -- printed: the same table, read by document type), whose handler books `trade_buyback` (on hand + units, no cost: the stock comes in at the
--- buying price of the moment, so no buying price and no profit moves) and takes its total off what the customer owes.
+-- buying price of the moment, so the take-back itself moves no buying price and no profit) and takes its total off what the customer owes.
+-- The taken-back units are real stock at that buying price, so a LATER delivery averages with them like any units on hand (the lead's
+-- decision, round 1): 10 on hand at £2.00, 10 taken back (still £2.00), then 10 delivered at £5.00 = (20 x 2.00 + 10 x 5.00) / 30 = £3.00 for
+-- the 30 units really there (leaving the 10 out would say £3.50 for units of which 20 cost £2.00).
 --
---  * document_type TRB "Take-back from a shop" (number series TRB-000001): no reviewer check, no blocking approval, the OK first for a big
---    record OFF with the hand-over's sizes kept for when it is switched on (500 units / 2,000 pounds), each switchable on the Approval Rules
---    page (the owner: no approval step); version 1 of its rule in config_change.
+--  * document_type TRB "Take-back from a shop" (number series TRB-000001): no reviewer check and no blocking approval (the owner: no approval
+--    step); the reviewer's check is the one rule the Approval Rules page can switch on for it (there is no "OK first for a big record" for
+--    take-backs, as for hand-overs: the sizes stored here, 500 units / 2,000 pounds, are unused); version 1 of its rule in config_change.
 --  * counterparty_entry.kind gains `takeback` (minus the take-back's total: the customer owes less, below nothing = we owe the shop) and
 --    `takeback_reversal` (its cancellation: the total back on). The two CHECKs that name the kinds (the sign of each kind; a hand-over's
 --    or take-back's entry names its record) are dropped and made again with the new kinds in them, in the same statement. The table is
@@ -29,8 +32,9 @@
 -- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the TRB kind of record and its number series, the two new entry kinds and their CHECKs, the
 -- doc.TRB.post row. The release before runs on them unchanged while no take-back was made: it never offers TRB (no handler: 409 type_not_built),
 -- its Permissions code ignores a stored permission it does not know, and its entry reads add every amount whatever the kind. Once take-backs
--- were made, the release before still shows and adds them, but its nightly H2 names each take-back entry ("not a final hand-over") until a
--- release with this code is back: fix forward, never delete the records.
+-- were made, the plain release before still shows and adds them, but its nightly H2 names each take-back entry ("not a final hand-over");
+-- so the rollback build is the release before with this file AND a read-only change that accepts take-back entries in H2 and links them to
+-- the plain record page (docs/ops.md, "Take-backs (CW-1259, 0101): the code rollback build"). Fix forward, never delete the records.
 
 SET @cw_0101_kinds = (SELECT IF(COUNT(*) = 0,
   'ALTER TABLE counterparty_entry DROP CHECK ck_counterparty_entry_sign, DROP CHECK ck_counterparty_entry_links, MODIFY COLUMN kind ENUM(''handover'',''handover_reversal'',''payment'',''payment_reversal'',''takeback'',''takeback_reversal'') NOT NULL, ADD CONSTRAINT ck_counterparty_entry_sign CHECK ((kind IN (''handover'', ''payment_reversal'', ''takeback_reversal'') AND amount >= 0) OR (kind IN (''handover_reversal'', ''payment'', ''takeback'') AND amount <= 0)), ADD CONSTRAINT ck_counterparty_entry_links CHECK ((kind IN (''handover'', ''handover_reversal'', ''takeback'', ''takeback_reversal'')) = (document_id IS NOT NULL) AND (kind = ''payment_reversal'') = (reverses_id IS NOT NULL)), ALGORITHM = COPY',

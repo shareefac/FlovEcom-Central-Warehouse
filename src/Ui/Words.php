@@ -14906,6 +14906,8 @@ final class Words
         'admin_cannot_post' => 'Admin does not keep hand-overs. Nothing was saved.',
         'no_lines' => 'Add at least one item before you make it final. Nothing moved.',
         'not_draft' => 'This hand-over is not a draft any more: it was made final or stopped already. Nothing was done twice.',
+        // CW-1259 round 1 (E12): a total a record cannot hold (DECIMAL(14,2)).
+        'total_too_big' => 'The total is more than one record can hold (£999,999,999,999.99). Split it into more records. Nothing moved.',
     ];
 
     /** The words printed on a hand-over's invoice PDF (HandoverPdf). Legal wording is not written here (PH9): handovers.invoice_terms holds it. */
@@ -14945,7 +14947,7 @@ final class Words
         'gross' => 'Total',
     ];
 
-    // ---- CW-1259 (0101; docs/decisions.md PH22-PH30): take-backs (stock bought back from one of our shops). Each group is its own words over
+    // ---- CW-1259 (0101; docs/decisions.md PH22-PH37): take-backs (stock bought back from one of our shops). Each group is its own words over
     // the hand-over's (array union: what is not said here is the hand-over's), so the shared views ask one group for every word. ----
 
     /** Sales › Trade sales › Take back (HandoversController for TRB, the hand-over's views). */
@@ -14956,7 +14958,8 @@ final class Words
         'start' => 'Take stock back from a shop',
         'start_text' => 'Choose who the stock comes back from. You add the items on the next page.',
         'start_button' => 'Start the take-back',
-        'no_customers_text' => 'A take-back comes from a customer: one of our shop units, a sister shop or a trade customer. Add one first.',
+        'no_customers' => 'There are no shop units yet',
+        'no_customers_text' => 'A take-back comes from one of our shop units: a customer of the kind "Our shop unit". Add one first.',
         'none' => 'No take-backs yet',
         'none_text' => 'When we take stock back from one of our shops, start a take-back here. Any item can come back.',
         'none_filter' => 'No take-back fits your filter',
@@ -14992,7 +14995,6 @@ final class Words
     /** A take-back's refusals, by code. */
     public const TAKEBACK_ERROR = [
         'warehouse_required' => 'Choose the warehouse the stock comes into. Nothing was saved.',
-        'not_own_stock' => 'That warehouse holds another account\'s stock. Stock is only taken back into our own. Nothing was saved.',
         'vat_code_required' => 'No VAT code applies. Choose one on this take-back, or give the customer or the company details one. Nothing moved.',
         'below_zero' => 'Line %s: %s would go below zero (%s free, %s would leave again). Nothing moved.',
         'too_many_lines' => 'A take-back has at most %s lines. Start another one. Nothing was saved.',
@@ -15005,6 +15007,9 @@ final class Words
         'role_not_allowed' => 'Your job does not keep take-backs. Nothing was saved.',
         'admin_cannot_post' => 'Admin does not keep take-backs. Nothing was saved.',
         'not_draft' => 'This take-back is not a draft any more: it was made final or stopped already. Nothing was done twice.',
+        // CW-1259 round 1 (E4, E5).
+        'not_a_shop' => 'That customer is not one of our shop units. A take-back comes from one of our shops: choose one, or make the customer an "Our shop unit" on the Customers page. Nothing was saved.',
+        'not_own_stock' => 'That warehouse holds another account\'s stock. A take-back comes only into our own stock, and its cancellation never takes another account\'s units. Nothing moved.',
     ] + self::HANDOVER_ERROR;
 
     /** The words printed on a take-back's credit note (HandoverPdf): the invoice's layout, from our company to the shop. */
@@ -15076,6 +15081,10 @@ final class Words
         'price_imported' => 'An old invoice %s',
         'recent' => 'Its latest hand-overs',
         'no_handovers' => 'No hand-overs yet.',
+        // CW-1259 round 1 (E11): its take-backs (they lower what it owes).
+        'recent_takebacks' => 'Its latest take-backs',
+        'its_takebacks' => 'Its take-backs',
+        'no_takebacks' => 'No take-backs yet.',
         'import' => 'Load the prices of old trade invoices',
         'import_text' => 'A spreadsheet file (CSV) with one row per old invoice line: customer, item (CW number, barcode or ERPNext item code), '
             . 'price of a unit before VAT, and if you have them, date and invoice. Rows that cannot be read for sure are skipped and listed.',
@@ -15155,6 +15164,8 @@ final class Words
         // The report (docs/decisions.md W8): its figures strip and its board of every customer.
         'figures' => 'Main figures',
         'fig_owed' => 'Owed to us in all',
+        'fig_we_owe' => 'We owe in all', // CW-1259 round 1 (E9): the credits, added apart, never netted into what is owed to us
+        'total_we_owe' => 'We owe in all',
         'fig_owing' => 'Customers who owe us',
         'customer' => 'Customer',
         'last_col' => 'Last payment',

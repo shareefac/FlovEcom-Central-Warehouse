@@ -18,6 +18,9 @@ use CW\StockOps\CostHints;
  */
 final class HandoverMath
 {
+    /** The largest amount a hand-over's or take-back's sums and entries hold (DECIMAL(14,2)); CW-1259 round 1 (E12). */
+    public const MAX_AMOUNT = '999999999999.99';
+
     /**
      * The net of a hand-over's lines: those with an item, units and a price (a draft may still miss a price: it adds nothing).
      *

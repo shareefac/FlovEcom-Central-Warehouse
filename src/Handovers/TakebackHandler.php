@@ -14,7 +14,7 @@ use CW\Documents\SizeApproval;
 use CW\Movements;
 
 /**
- * What a take-back (TRB) does when it is made final or cancelled (CW-1259; docs/decisions.md PH22-PH30): stock we buy back from a
+ * What a take-back (TRB) does when it is made final or cancelled (CW-1259; docs/decisions.md PH22-PH37): stock we buy back from a
  * customer (one of our shops), any item, at a price per unit that starts at our buying price and that the person may change. The owner,
  * 11 Dec 2026: "we just have to take it as we took from shop. as we bought it from them back": a hand-over the other way round, never a
  * return of a particular hand-over. Stock.php stays the only writer: the stock comes INTO our warehouse as `trade_buyback` (a
@@ -34,8 +34,9 @@ use CW\Movements;
  * negated, the total goes back on what the customer owes (`takeback_reversal`), and last the balances of what leaves again are locked and a
  * protected item that would go below zero refuses it (PH27).
  *
- * No blocking approval (the owner: "no need my staff will make sure that does not happen"): approvalUnits() is 0, the type's rules start
- * off (0101); a reviewer's check after it, or the OK first for a big take-back, can be switched on on the Approval Rules page like any record's.
+ * No blocking approval (the owner: "no need my staff will make sure that does not happen"): approvalUnits() is 0 and the reviewer's check
+ * after it starts off (0101); that check is the one rule the Approval Rules page can switch on for a take-back. There is no "OK first for a
+ * big record" for take-backs (as for hand-overs: Admin\DocumentRules::SIZE_TYPES does not list them; the sizes 0101 stores are unused).
  */
 final class TakebackHandler implements DocumentHandler, SizeApproval
 {
@@ -45,6 +46,8 @@ final class TakebackHandler implements DocumentHandler, SizeApproval
     /** counterparty_entry kinds: the take-back (minus its gross) and its cancellation (plus). */
     public const ENTRY = 'takeback';
     public const ENTRY_REVERSAL = 'takeback_reversal';
+    /** The customer kinds a take-back comes from: our shop units (the owner's physical shops; CW-1259 round 1, E4). */
+    public const CUSTOMER_KINDS = ['unit'];
 
     private readonly Movements $moves;
     private readonly HandoverHandler $handover;
@@ -64,11 +67,12 @@ final class TakebackHandler implements DocumentHandler, SizeApproval
     public function validate(Db $db, Document $doc, array $lines): void
     {
         $h = HandoverHandler::header($db, $doc->id) ?? throw new CwException('customer_required', 'say who the stock is taken back from', 422, ['field' => 'counterparty']);
-        $c = $db->one('SELECT id, name, is_active FROM counterparty WHERE id = ?', [(int) $h['counterparty_id']])
+        $c = $db->one('SELECT id, name, is_active, CAST(kind AS CHAR) AS kind FROM counterparty WHERE id = ?', [(int) $h['counterparty_id']])
             ?? throw new CwException('unknown_customer', 'there is no such customer', 422, ['field' => 'counterparty']);
         if ((int) $c['is_active'] !== 1) {
             throw new CwException('customer_off', "{$c['name']} is switched off: switch it on again on the Customers page, or choose another", 422, ['field' => 'counterparty']);
         }
+        self::checkShop($c);
         HandoverHandler::checkWarehouse($db, $doc->warehouseId);
         foreach ($lines as $l) {
             $no = (int) $l['line_no'];
@@ -105,6 +109,7 @@ final class TakebackHandler implements DocumentHandler, SizeApproval
         if ((int) $c['is_active'] !== 1) {
             throw new CwException('customer_off', "{$c['name']} is switched off", 422, ['field' => 'counterparty']);
         }
+        self::checkShop($c); // again on the row this posting holds FOR SHARE: a kind changed since the draft is seen
         $sums = $this->handover->fixSums($db, $doc->id, $h, $c, $lines, Clock::db($this->now()));
         $db->insert('INSERT INTO counterparty_entry (counterparty_id, kind, amount, document_id, created_by, created_actor) VALUES (?, ?, ?, ?, ?, ?)',
             [(int) $c['id'], self::ENTRY, HandoverMath::negate($sums['gross']), $doc->id, $caller->staffUserId, $caller->actor]);
@@ -132,6 +137,19 @@ final class TakebackHandler implements DocumentHandler, SizeApproval
     }
 
     /**
+     * CW-1259 round 1 (E4; docs/decisions.md PH32): a take-back comes only from one of our shop units (counterparty kind `unit`, "Our shop
+     * unit": the owner's physical shops); a sister shop or a trade customer is refused (422 not_a_shop).
+     *
+     * @param array<string, mixed> $c the counterparty row (name, kind)
+     */
+    public static function checkShop(array $c): void
+    {
+        if (!in_array((string) $c['kind'], self::CUSTOMER_KINDS, true)) {
+            throw new CwException('not_a_shop', "{$c['name']} is not one of our shop units: a take-back comes from one of our shops", 422, ['field' => 'counterparty']);
+        }
+    }
+
+    /**
      * PH27: a take-back's cancellation takes its units out again; a protected item (strict or stopped, the hand-over's rule SO3) never ends
      * with less available (on hand - reserved) than nothing. The balances are locked here FOR UPDATE in Stock::lock's order (the take-back's
      * warehouse, the items in id order), so nothing changes them before Documents books the negation right after (Movements::reverseDocument
@@ -152,6 +170,8 @@ final class TakebackHandler implements DocumentHandler, SizeApproval
             $out[$sku] = ($out[$sku] ?? 0) + abs((int) $l['qty']);
             $first[$sku] ??= (int) $l['line_no'];
         }
+        // E5 (PH33): the warehouse is still ours, read FOR SHARE before its balances (another account's units are never taken out).
+        HandoverHandler::lockOwnWarehouse($db, $original->warehouseId);
         if ($out === [] || $original->warehouseId === null) {
             return;
         }

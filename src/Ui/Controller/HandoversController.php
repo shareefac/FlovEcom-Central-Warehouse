@@ -38,7 +38,7 @@ use CW\Ui\Words;
  * records payments received. Every service checks again inside its transaction (never admin). Refusals come back on the page in
  * words (HANDOVER_ERROR, CUSTOMER_ERROR by code), saying whether anything was saved.
  *
- * CW-1259 (0101; docs/decisions.md PH22-PH30): Trade sales has a second Show choice, Take back (TRB, Handovers::TAKEBACK_PATH): the same
+ * CW-1259 (0101; docs/decisions.md PH22-PH37): Trade sales has a second Show choice, Take back (TRB, Handovers::TAKEBACK_PATH): the same
  * list, form and record page for take-backs (stock bought back from one of our shops), drawn by the same views with the take-back's words
  * (Words::TAKEBACK*, over the hand-over's) and their own routes, guarded by doc.TRB.post. One instance serves one kind ($type); the
  * customers and balances are the hand-overs' instance's (one list of customers, one balance each).
@@ -564,6 +564,7 @@ final class HandoversController
         $accounts = new CounterpartyAccounts($ctx->db);
         $balance = $accounts->balance($id);
         $handovers = $this->service($ctx)->list(['counterparty' => $id, 'cancelled' => false]);
+        $takebacks = new self(Handovers::TAKEBACK);
         $given = static fn (mixed $v): string => (string) $v === '' ? Words::CUSTOMER['not_given'] : (string) $v;
         return $ctx->page('handover_customer', [
             'c' => $c,
@@ -590,6 +591,10 @@ final class HandoversController
             'prices' => $svc->prices($id),
             'balance' => $balance,
             'handovers' => array_map(fn (array $r): array => $this->listRow($r), $handovers),
+            // CW-1259 round 1 (E11): its take-backs too (they lower the balance shown here), each leading to its own page.
+            'takebacks' => array_map(static fn (array $r): array => $takebacks->listRow($r),
+                (new Handovers($ctx->db, $ctx->documents(), null, Handovers::TAKEBACK))->list(['counterparty' => $id, 'cancelled' => false])),
+            'takebacksHref' => Html::url(Handovers::TAKEBACK_PATH, ['counterparty' => $id]),
             'canManage' => $canManage,
             'errors' => self::fieldErrors($error),
             'error' => $error === null ? null : self::plainCustomer($error),
@@ -649,16 +654,23 @@ final class HandoversController
             $rows[] = $b;
         }
         $n = $ctx->req->param('notice');
+        // What customers owe us and what we owe customers (a credit: a take-back or an overpayment) are added apart, never netted (CW-1259
+        // round 1, E9): shop A owing £12.00 and our owing shop B £18.00 is "£12.00 owed to us" and "£18.00 we owe", not "-£6.00".
         $owed = '0.00';
+        $weOwe = '0.00';
         $month = '0.00';
         foreach ($rows as $b) {
-            $owed = bcadd($owed, (string) $b['balance'], 2);
+            if (bccomp((string) $b['balance'], '0', 2) > 0) {
+                $owed = bcadd($owed, (string) $b['balance'], 2);
+            } else {
+                $weOwe = bcsub($weOwe, (string) $b['balance'], 2);
+            }
             $month = bcadd($month, (string) $b['month_amount'], 2);
         }
         return $ctx->page('handover_balances', [
             'rows' => $rows,
             // The report's figures strip (docs/decisions.md W8): every customer added up.
-            'figures' => ['owed' => $owed, 'month' => $month, 'owing' => count(array_filter($rows, static fn (array $b): bool => bccomp((string) $b['balance'], '0', 2) > 0))],
+            'figures' => ['owed' => $owed, 'we_owe' => $weOwe, 'credit' => bccomp($weOwe, '0', 2) > 0, 'month' => $month, 'owing' => count(array_filter($rows, static fn (array $b): bool => bccomp((string) $b['balance'], '0', 2) > 0))],
             'canPay' => CounterpartyAccounts::mayPay($me->roles),
             'today' => (new \DateTimeImmutable('now', new \DateTimeZone('Europe/London')))->format('Y-m-d'),
             'typed' => $typed,

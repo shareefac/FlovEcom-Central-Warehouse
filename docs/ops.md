@@ -3111,3 +3111,15 @@ without a checksum, the user list unreadable) counts as a difference; the tables
 off production when the check refuses.
 `invariants.php` records its run in the copy. Then destroy the copy. The result on 19 Oct: 125 tables, 124 identical (`reorder_job`:
 the same rows, rewritten by its 5-minute job), the users and grants the same, `cw_app` signs in, invariants ok.
+
+## Take-backs (CW-1259, 0101): the code rollback build (`docs/decisions.md` PH22-PH37)
+
+The rollback source of the take-back release is the release before WITH 0101 added byte for byte AND the smallest read-only change, so the
+release before runs on a schema that holds take-backs: its nightly H2 accepts a `takeback` entry of a final take-back (TRB) and a
+`takeback_reversal` entry of a posted cancellation of one (instead of naming each entry), and its Balances page links a take-back's entry to the
+plain record page (`/ui/documents/{id}`: the release before has no take-back pages), with the entry's words. Nothing else: it neither makes nor
+cancels take-backs (no TRB handler: 409 `type_not_built`). Branch `cw1259-shop-takeback-rollback` (built on `cd6429b4`, CW-1247 live) is that
+source as of 11 Dec 2026. **Cut it again at kit time from whatever is live then** (CW-1211 may go live first: then it is CW-1211's live tip +
+the same 0101 + the same change), and run its trial again: a schema with a posted take-back, a cancellation and a draft, the release before's
+nightly invariants empty and its pages open (`/root/cw_work/cw1259_shop_takeback/rbtest/`).
+

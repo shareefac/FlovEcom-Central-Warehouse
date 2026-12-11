@@ -80,7 +80,8 @@ final class InboxController
      */
     private const NOTICES = ['queue' => [Words::QUEUE_NOTICE], 'count' => [Words::COUNT_NOTICE], 'staff' => [StaffRequestsController::NOTICES],
         'record' => [Words::RECORD_NOTICE], 'po' => [Words::PO_NOTICE], 'receipt' => [Words::RECEIPT_NOTICE], 'stock' => [Words::STOCK_NOTICE, Words::RECORD_NOTICE],
-        'handover' => [Words::HANDOVER_NOTICE, Words::RECORD_NOTICE], 'takeback' => [Words::TAKEBACK_NOTICE, Words::RECORD_NOTICE], // CW-1259 'invoice' => [Words::INVOICE_NOTICE, Words::RECORD_NOTICE],
+        'handover' => [Words::HANDOVER_NOTICE, Words::RECORD_NOTICE], 'invoice' => [Words::INVOICE_NOTICE, Words::RECORD_NOTICE],
+        'takeback' => [Words::TAKEBACK_NOTICE, Words::RECORD_NOTICE], // CW-1259: a take-back's check answered here
         'return' => [Words::RETURN_NOTICE, Words::INVOICE_NOTICE, Words::RECORD_NOTICE], 'supplier' => [Words::SUPPLIER_NOTICE], 'company' => [Words::COMPANY_NOTICE]];
 
     /** A record's key: its kind and its id in that kind (a count line: l<sheet>_<line>, a count review: r<id>; a task: its id). */

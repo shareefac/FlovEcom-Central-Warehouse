@@ -10411,9 +10411,11 @@ switched its check on). A refusal rolls it all back (TakebacksTest: `testItsCanc
 HookedStatement). An unprotected (legacy) item may go below zero, as on a stock out. Never a reviewer's OK: it puts nothing back on hand (I32
 counts units back only).
 
-**PH28. No approval step.** TRB starts with every rule off (no reviewer check, no blocking approval, the OK first for a big record off with
-the hand-over's sizes 500 units / £2,000 kept), each switchable on the Approval Rules page like any record's; `approvalUnits()` is 0 (the
-"stock put back without a supplier document" approval of ADJ/SIN does not apply: this is a purchase from a shop with its price and paper).
+**PH28. No approval step.** TRB starts with no reviewer check and no blocking approval; `approvalUnits()` is 0 (the "stock put back without a
+supplier document" approval of ADJ/SIN does not apply: this is a purchase from a shop with its price and paper). The reviewer's check after it is
+the one rule the Approval Rules page can switch on for a take-back. There is NO "OK first for a big record" for take-backs, as for hand-overs:
+Admin\DocumentRules::SIZE_TYPES does not list them, and the sizes 0101 stores (500 units / £2,000) are unused (round 1, E13: the first words
+said it could be switched on; it cannot).
 
 **PH29. Who.** `doc.TRB.post` (makes, finishes, cancels and copies take-backs) has the hand-overs' jobs: the purchasing desk and manager in the
 code (Permissions::MAP); 0101 seeds the stored row from `doc.TRD.post`'s stored row (production 11 Dec 2026: `purchasing_manager,purchasing_desk`),
@@ -10433,6 +10435,38 @@ shop's profit moves; GBP example: 10 on hand at £2.00, 10 taken back at £1.50 
 entry kinds and the two CHECKs that name the kinds (dropped and made again in one ALTER, the rows kept); `doc.TRB.post` and its baseline. No
 table, column (other than the ENUM), key or setting. A rollback leaves them (the release before ignores them until a take-back exists; then its
 nightly H2 names each take-back entry: fix forward).
+**PH31. Round 1 (11 Dec 2026: Codex 2 High / 5 Medium / 1 Low, the tester's F1-F8; the lead's E1-E13).** E3 (one shop ticket made twice) is not
+built: the owner, 11 Dec, "no need my staff will make sure that does not happen". The rest:
+**PH32. Only our shop units (E4).** A take-back comes only from a customer of the kind `unit` ("Our shop unit": the owner's physical shops; the
+kinds were there since PH2). Its form offers those only; a draft or a header naming a sister shop or a trade customer is refused (422
+`not_a_shop`), and so is making it final when the customer's kind changed since (`TakebackHandler::checkShop` on the row the posting reads FOR
+SHARE). Hand-overs keep every customer.
+**PH33. A cancellation never moves another account's units (E5).** A take-back's cancellation takes units out of its warehouse; a hand-over's
+puts units back into it. Both re-read the warehouse FOR SHARE in the handler, before any stock balance and right before Documents books the
+stock, and refuse (422 `not_own_stock`) when it holds another account's stock now (Warehouses::setOwner gives an EMPTY warehouse to another
+account; that account's stock may have come in since). setOwner locks the row FOR UPDATE first and reads balances after: one order, no cycle.
+**PH34. The checks, both sides and every channel (E7).** H4 also names a ledger row of an item the record has no line of (or of a record
+that is not final), for both kinds. H6 reads the buy-back rows of every channel: one indexed read of `ix_stock_ledger_store_type` (channel_id,
+movement_type, id) for the rows without a channel and one per channel (production: 5 channels; the six reads together took no measurable time
+beyond the 0.27 s round trip on 11 Dec, 4.3 million ledger rows). No new index on stock_ledger.
+**PH35. Stock value of taken-back units (E6).** Stock value reads each item's average of what came in with a price (report_item, kept by the
+report job). A take-back's units carry no cost, so an item nothing priced ever came in for showed them without a cost and worth £0. The report
+job now counts a take-back's units in at the item's buying price (item_cost now) while nothing priced came in for the item before them; an item
+with a priced delivery keeps its figures to the last digit (its taken-back units are on hand at its average already); an item with no buying
+price stays without a cost. No cost event is written (CostEngine untouched). Example: £2.00 buying price, no delivery, 10 taken back at £1.50
+typed: worth £20.00 (10 x £2.00), never £0 and never the £15.00 typed. A rebuild of report_item from scratch would use the buying price of the
+day it runs.
+**PH36. The moving average after a take-back (E1: kept as built; Codex H1, the tester's F8b).** The take-back itself moves no buying price and
+no profit (PH30). Its units are real stock at the buying price of the moment, so a LATER delivery averages with them like any units on hand:
+10 on hand at £2.00, 10 taken back (at £2.00), 10 delivered at £5.00 = (20 x 2.00 + 10 x 5.00) / 30 = £3.00 for the 30 units really there;
+leaving them out would say £3.50 for units of which 20 cost £2.00. The lead's decision, 11 Dec 2026.
+**PH37. Smaller fixes (E8-E13).** E8: the Inbox's "invoice" notices are back on their own line (a `// CW-1259` comment had swallowed them: an
+invoice or credit note check answered in the Inbox showed no notice); the tester's unit test is in the suite. E9: Balances adds what customers
+owe us ("Owed to us in all", positive balances only) and what we owe customers ("We owe in all", the credits) apart, in the strip and the
+board's foot. E10: a credit note never prints `handovers.invoice_terms` (they ask the customer to pay). E11: the customer's page lists its latest
+take-backs beside its hand-overs, with a link to all of them. E12: a total a record cannot hold (net, VAT or gross above £999,999,999,999.99,
+DECIMAL(14,2)) is refused in words (422 `total_too_big`), both kinds, instead of a database error. E13: PH28's words. F8a (an item's first day
+in stock is the day of a take-back of it) stays: the units did come in that day.
 <!-- ---- end of pack H ---- -->
 
 ## Pack J: the owner's day-one purchasing workflow -- invoices made final at a set time, goods on their way, claims (worktree `pack-j`, 15 Oct 2026)

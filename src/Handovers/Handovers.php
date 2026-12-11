@@ -34,7 +34,7 @@ use CW\StockOps\StockOps;
  * The invoice PDF (invoice()): our company's details as printed are confirmed, or the PDF is refused (409 company_not_confirmed) while
  * handovers.pdf_needs_confirmed_company is on (the default); off, it prints with the "do not send" line, as a purchase order does.
  *
- * CW-1259 (0101; docs/decisions.md PH22-PH30): the same service keeps TAKE-BACKS (TRB, TakebackHandler; Handovers::takebacks()): stock bought
+ * CW-1259 (0101; docs/decisions.md PH22-PH37): the same service keeps TAKE-BACKS (TRB, TakebackHandler; Handovers::takebacks()): stock bought
  * back from a customer (one of our shops), any item, the hand-over the other way round. One instance keeps one kind ($type): its drafts,
  * lines, list, record and credit-note PDF are its own kind's only, and its writes need that kind's permission (doc.TRB.post). A take-back's
  * new line is priced at our buying price (item_cost, the price Stock value and Real profit use), else the cost hint (CostHints, as the
@@ -417,9 +417,11 @@ final class Handovers
     {
         $company = (new CompanyDetails($this->db))->company();
         return [
+            // A take-back's form offers our shop units only (CW-1259 round 1, E4); a hand-over's every customer.
             'customers' => array_map(static fn (array $c): array => ['id' => (int) $c['id'], 'kind' => (string) $c['kind'], 'name' => (string) $c['name'],
                 'vat_code' => $c['vat_code'] === null ? null : (string) $c['vat_code']],
-                $this->db->all('SELECT id, kind, name, vat_code FROM counterparty WHERE is_active = 1 ORDER BY name')),
+                $this->db->all('SELECT id, kind, name, vat_code FROM counterparty WHERE is_active = 1'
+                    . ($this->isTakeback() ? " AND kind IN ('" . implode("', '", TakebackHandler::CUSTOMER_KINDS) . "')" : '') . ' ORDER BY name')),
             'warehouses' => array_map(static fn (array $w): array => ['id' => (int) $w['id'], 'code' => (string) $w['code'], 'name' => (string) $w['name']],
                 $this->db->all("SELECT id, code, name FROM warehouse WHERE is_active = 1 AND stock_owner = 'own' ORDER BY sort_order, id")),
             'vat_codes' => (new Counterparties($this->db))->vatCodes(),
@@ -479,7 +481,8 @@ final class Handovers
             throw new CwException('vat_code_missing', 'no VAT code applies to this invoice: the invoice is not printed', 409, ['posted' => $posted]);
         }
         return ['record' => $rec, 'lines' => $lines, 'company' => $company, 'buyer' => $buyer, 'totals' => $totals, 'vat_code' => $code, 'vat_rate' => $rate,
-            'banner' => !$confirmed, 'terms' => $settings->has('handovers.invoice_terms') ? (string) $settings->get('handovers.invoice_terms') : ''];
+            // handovers.invoice_terms ask the customer to pay: never on a take-back's credit note (CW-1259 round 1, E10).
+            'banner' => !$confirmed, 'terms' => !$this->isTakeback() && $settings->has('handovers.invoice_terms') ? (string) $settings->get('handovers.invoice_terms') : ''];
     }
 
     // ------------------------------------------------------------------------------------------
@@ -606,10 +609,13 @@ final class Handovers
             $h['doc_date'] = $d === null || $d === '' ? $h['doc_date'] : (string) $d;
         }
         if ($h['counterparty_id'] !== null) {
-            $c = $this->db->one('SELECT name, is_active FROM counterparty WHERE id = ?', [$h['counterparty_id']])
+            $c = $this->db->one('SELECT name, is_active, CAST(kind AS CHAR) AS kind FROM counterparty WHERE id = ?', [$h['counterparty_id']])
                 ?? throw new CwException('unknown_customer', 'there is no such customer', 422, ['field' => 'counterparty']);
             if ((int) $c['is_active'] !== 1 && (int) $h['counterparty_id'] !== $int($current['counterparty_id'] ?? null)) {
                 throw new CwException('customer_off', "{$c['name']} is switched off", 422, ['field' => 'counterparty']);
+            }
+            if ($this->isTakeback()) {
+                TakebackHandler::checkShop($c); // CW-1259 round 1 (E4): one of our shop units only
             }
         }
         HandoverHandler::checkWarehouse($this->db, $h['warehouse_id']);

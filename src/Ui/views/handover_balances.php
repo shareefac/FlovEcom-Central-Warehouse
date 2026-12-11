@@ -3,7 +3,8 @@
 // strip (what the customers owe us in all, what was handed over this month, how many owe something), one board of every customer (what it
 // owes, this month, its last payment; the total under it; a name leads to its part below), then each customer's part at its own address
 // (#customer-<id>, where a payment lands): record a payment received (a fold), and every entry as a board, a payment reversed with a reason.
-// CW-1259: a take-back's entry takes its total off (below nothing: a credit, we owe the customer) and links to the take-back.
+// CW-1259: a take-back's entry takes its total off (below nothing: a credit, we owe the customer) and links to the take-back; what customers
+// owe us and what we owe customers are added apart (round 1, E9): never netted into "Owed to us in all".
 ?>
 <?= $head(\CW\Ui\Words::SEGMENT['handover_balances'], intro: 'handover_balances', look: $lookOnly) ?>
 <?php if ($error !== null): ?>
@@ -15,6 +16,9 @@
 <?php else: ?>
 <section class="doc-progress rp-figs" aria-label="<?= $word('BALANCE', 'figures') ?>">
   <div class="doc-step"><p class="doc-step-label"><?= $word('BALANCE', 'fig_owed') ?></p><p class="doc-step-big"><?= $money($figures['owed']) ?></p></div>
+<?php if ($figures['credit']): ?>
+  <div class="doc-step"><p class="doc-step-label"><?= $word('BALANCE', 'fig_we_owe') ?></p><p class="doc-step-big"><?= $money($figures['we_owe']) ?></p></div>
+<?php endif; ?>
   <div class="doc-step"><p class="doc-step-label"><?= $word('BALANCE', 'tile_month') ?></p><p class="doc-step-big"><?= $money($figures['month']) ?></p></div>
   <div class="doc-step"><p class="doc-step-label"><?= $word('BALANCE', 'fig_owing') ?></p><p class="doc-step-big"><?= $n($figures['owing']) ?></p></div>
 </section>
@@ -44,6 +48,14 @@
       <td class="num" data-label="<?= $word('BALANCE', 'tile_month') ?>"><?= $money($figures['month']) ?></td>
       <td data-label=""></td>
     </tr>
+<?php if ($figures['credit']): ?>
+    <tr class="grp-foot">
+      <th scope="row" class="c-head c-item"><?= $word('BALANCE', 'total_we_owe') ?></th>
+      <td class="num" data-label="<?= $word('BALANCE', 'total_we_owe') ?>"><?= $money($figures['we_owe']) ?></td>
+      <td data-label=""></td>
+      <td data-label=""></td>
+    </tr>
+<?php endif; ?>
   </tbody>
 </table>
 </div>
