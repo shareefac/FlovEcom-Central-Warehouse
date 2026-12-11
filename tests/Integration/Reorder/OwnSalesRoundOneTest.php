@@ -90,6 +90,7 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
     {
         $this->setting('reorder.own_stock_from', '"2026-10-01"');
         $x = $this->item('legacy', 20, 'Sold out item');
+        self::$db->exec("UPDATE stock_ledger SET created_at = '2026-09-26 00:00:00' WHERE sku_id = ?", [$x]); // the 20 came in on 26 Sep (the row's own time is now)
         $vpg = $this->store('vapeandgo');
         $this->listing($vpg, '901', $x);
         $this->t0($vpg, '2026-10-01 09:00:00');
