@@ -296,6 +296,42 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
     }
 
     /**
+     * H1 (the tester's round-2 landing check, its test H): reorder.own_stock_from is the off-switch and the start of CW's own sold-out days in
+     * the demand. Vape and Go sells 5 a day 1-20 Oct of an item with 100 (sold out from the end of the 20th, nothing sold 21-27 Oct) and
+     * something else every day. From 1 Oct: the week left out, 5.0000 a day. From 25 Oct: only the 25th-27th left out, 100 units in 24 days.
+     * Empty (switched off, the days already worked out left in place): no sold-out day, 100 units in 27 days = 3.7037.
+     */
+    public function testH1OwnStockFromSwitchesAndLimitsCwsSoldOutDays(): void
+    {
+        $this->setting('reorder.own_stock_from', '"2026-10-01"');
+        $x = $this->item('legacy', 100, 'Sold out for a week');
+        $y = $this->item('legacy', 1000, 'Keeps selling');
+        self::$db->exec("UPDATE stock_ledger SET created_at = '2026-09-01 00:00:00' WHERE sku_id IN (?, ?)", [$x, $y]);
+        $vpg = $this->store('vapeandgo');
+        $this->listing($vpg, '901', $x);
+        $this->listing($vpg, '902', $y);
+        $this->t0($vpg, '2026-09-30 09:00:00');
+        for ($d = 1; $d <= 20; $d++) {
+            $this->order($vpg, "h{$d}", '901', 5, sprintf('2026-10-%02d 12:00:00', $d));
+        }
+        $this->everyDay($vpg, '902', 1, 27, 'y');
+        $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        $clock = self::at('2026-10-28 06:00:00');
+        (new SalesFold(self::$db, null, $clock))->run();
+        $rate = function () use ($clock, $x): array {
+            (new DemandBuilder(self::$db, null, $clock))->rebuild();
+            $l = $this->lineOf($x, 'vapeandgo');
+            return [$l['rate'], (int) $l['excluded']['oos']];
+        };
+        self::assertSame(['5.0000', 7], $rate(), 'from 1 Oct: the sold-out week (21st-27th) left out');
+        $this->setting('reorder.own_stock_from', '"2026-10-25"');
+        self::assertSame([DemandMath::e4(DemandMath::halfUpDiv(100 * 10_000, 24)), 3], $rate(), 'from 25 Oct: only the 25th-27th left out');
+        $this->setting('reorder.own_stock_from', '""');
+        self::assertSame(['3.7037', 0], $rate(), 'switched off: no sold-out day, the worked-out days left in place unused');
+        self::assertSame(27, (int) self::$db->value('SELECT COUNT(*) FROM reorder_stock_fold'), 'the stock days stay (nothing deleted)');
+    }
+
+    /**
      * G10, G11: three stores on MAIN: a build reads the stock dates once and each chunk's stock rows once; the item page then reads no connect
      * moment, no reservation and no record totals (the stores' days of the last good build).
      */
