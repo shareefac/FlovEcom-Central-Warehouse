@@ -24278,6 +24278,17 @@ shows label and day-line parts apart). The rollback source (R6) is e0dbffe8 with
 Grants class would give the app login DELETE and every column's UPDATE on it). The one-off tool is
 `cw_work/cw1247_hand_labels/tool/cw1247_place_labels.php` (its list of the 19 pinned by sha256, read strictly: a JSON array of objects, no field
 twice, real days); the 4 other held manual labels (no reference twice, 5245, 5534) stay held.
+Round 2 (the lead's D1-D11, 11 Dec): a write always names its plan's sha256 (`plan_needed` otherwise), and the sha256 binds the account, the
+ticket, which way, the placements it writes or ends (label => order; label => placement row) and the final state, so two runs that would leave
+anything different never share one (D2); placing, each order is proved again in the plan, in the write under the guards and in its last check
+(exactly one order of the number, the one placed, paid on the day proved: renumbered, a second order of the number or a moved paid day =
+`plan_changed`, nothing written; D1); the write queues no pin and drains no other write's pin queue, it pins only its own allocations on a CW
+parcel, counted again (D3); an undo refused `drift` because a shop's money was switched off since the apply says to run the nightly match first
+(bin/match_delivery_bills.php), then the undo again: no reconcile of its own (D4); `same` reads the recorded keys' CURRENT rows whole (a row a
+later bill added is a difference; D5); a write committed whose check after it differs is `unsettled` (written), a run again finding the state
+no longer recorded is `differs` (nothing written; D6); each attempt's id is in its audit row, so a write whose end was not confirmed (the
+commit's own error) is resolved by that row on a fresh connection (D7); the plan's last check reads the money channels itself (D10). The
+rollback source's own Grants entry is checked from git by the kit (tool/check_rollback_source.sh, D11).
 
 ## The PayPal choice: a person closes a PayPal row that needs a look (CW-1177, branch `paypal-choice`, 4 Dec 2026; PPF82; migration 0096)
 
