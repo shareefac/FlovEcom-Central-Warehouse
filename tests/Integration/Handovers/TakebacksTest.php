@@ -169,7 +169,7 @@ final class TakebacksTest extends HandoversTestCase
     {
         $sku = $this->item('legacy', 0);
         $desk = $this->staffUser('purchasing_desk');
-        $plain = $this->customer('Plain Shop Ltd');
+        $plain = $this->customer('Plain Shop Ltd', 'unit');
         $line = [['sku_id' => $sku, 'qty' => 3, 'unit_cost' => '3.333']];
         $d = $this->takeback($desk, $plain, $line);
         self::refusedWith('vat_code_required', fn () => $this->takebacks->post($desk, $d->id, $d->version));
@@ -265,16 +265,16 @@ final class TakebacksTest extends HandoversTestCase
     {
         $sku = $this->item('legacy', 0, 'Zeta liquid 10ml');
         $desk = $this->staffUser('purchasing_desk');
-        $cp = $this->customer('Electrofag Ltd', 'sister');
+        $cp = $this->customer('Unit 6', 'unit');
         $this->company(false, 'S');
         $draft = $this->takeback($desk, $cp, [['sku_id' => $sku, 'qty' => 2, 'unit_cost' => '4.00']]);
         self::assertSame(409, self::refusedWith('company_not_confirmed', fn () => $this->takebacks->invoice($draft->id, $this->settings()))->httpStatus);
         $this->company(true, 'S');
         $p = $this->takenBack($desk, $cp, [['sku_id' => $sku, 'qty' => 2, 'unit_cost' => '4.00']]);
         $inv = $this->takebacks->invoice($p->id, $this->settings());
-        self::assertSame([false, 'S', '9.60', 'Electrofag Ltd'], [$inv['banner'], $inv['vat_code'], $inv['totals']['gross'], $inv['buyer']['name']]);
+        self::assertSame([false, 'S', '9.60', 'Unit 6'], [$inv['banner'], $inv['vat_code'], $inv['totals']['gross'], $inv['buyer']['name']]);
         $texts = self::texts(HandoverPdf::build($inv));
-        foreach (['Credit note', 'TRB-000001', 'Example Vapes Ltd', 'Electrofag Ltd', 'Zeta liquid 10ml', '£9.60'] as $shown) {
+        foreach (['Credit note', 'TRB-000001', 'Example Vapes Ltd', 'Unit 6', 'Zeta liquid 10ml', '£9.60'] as $shown) {
             self::assertTrue((bool) array_filter($texts, static fn (string $t): bool => str_contains($t, $shown)), "{$shown} on the credit note");
         }
         self::assertFalse((bool) array_filter($texts, static fn (string $t): bool => str_contains($t, 'Invoice')), 'it is not called an invoice');
@@ -287,7 +287,7 @@ final class TakebacksTest extends HandoversTestCase
 
     public function testWhoMayDoWhatStaffOneAndTwoIncluded(): void
     {
-        $cp = $this->customer('Trade One');
+        $cp = $this->customer('Unit Seven', 'unit');
         foreach (['buyer' => 'role_not_allowed', 'stock_controller' => 'role_not_allowed', 'reviewer' => 'role_not_allowed', 'goods_in' => 'role_not_allowed',
             'admin' => 'admin_cannot_post'] as $role => $code) {
             self::refusedWith($code, fn () => $this->takebacks->createDraft($this->staffUser($role), ['counterparty' => $cp]));
@@ -370,7 +370,7 @@ final class TakebacksTest extends HandoversTestCase
     public function testTheChecksFindForgedRows(): void
     {
         $desk = $this->staffUser('purchasing_desk');
-        $cp = $this->customer('Forged Ltd', 'trade', ['vat_code' => 'S']);
+        $cp = $this->customer('Forged Ltd', 'unit', ['vat_code' => 'S']);
         $sku = $this->item('legacy', 0);
         $d = $this->takebacks->createDraft($desk, ['counterparty' => $cp]);
         $p = $this->takenBack($desk, $cp, [['sku_id' => $sku, 'qty' => 2, 'unit_cost' => '1.00']]);
@@ -418,7 +418,7 @@ final class TakebacksTest extends HandoversTestCase
             "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'counterparty_entry' AND COLUMN_NAME = 'kind'"));
         self::assertSame([], ConfigInvariants::check(self::$db), 'K1-K4 hold with the new rows');
         // The CHECKs: a take-back's entry is never above nothing, its cancellation's never below, and each names its record.
-        $cp = $this->customer('Check Ltd');
+        $cp = $this->customer('Check Ltd', 'unit');
         $doc = $this->takebacks->createDraft($this->staffUser('purchasing_desk'), ['counterparty' => $cp]);
         foreach ([["'takeback'", '1.00', $doc->id], ["'takeback_reversal'", '-1.00', $doc->id], ["'takeback'", '-1.00', null]] as [$kind, $amount, $docId]) {
             try {
