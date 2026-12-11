@@ -26,6 +26,8 @@ use CW\Tests\Support\TestDb;
  */
 final class HandPlacedLabelsTest extends HandLabelsTestCase
 {
+    /** A plan sha256 no dry run printed: for the runs refused before any plan is compared (D2: a write always names one). */
+    private const ANY_PLAN = '0000000000000000000000000000000000000000000000000000000000000000';
     /** @return array{0: array<string, mixed>, 1: array<string, mixed>} the dry run and the apply naming its plan */
     private function dryThenApply(?array $list = null, bool $undo = false): array
     {
@@ -304,7 +306,7 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
             };
         }
         $before = $this->state();
-        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true));
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, self::ANY_PLAN));
         self::assertSame('not_proven', $e->errorCode);
         $v = [];
         foreach ($e->detail['labels'] as $id => $l) {
@@ -321,15 +323,15 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         $vpg[0]['channel_id'] = $this->vpg;
         $vpg[0]['order_no'] = '1360001';
         $before = $this->state();
-        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $vpg, self::TICKET, false, true));
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $vpg, self::TICKET, false, true, self::ANY_PLAN));
         self::assertSame('not_a_money_channel', $e->detail['labels'][$list[0]['label_id']]['verdict']);
         $wrong = $list;
         $wrong[1]['pence'] = 339;
-        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $wrong, self::TICKET, false, true));
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $wrong, self::TICKET, false, true, self::ANY_PLAN));
         self::assertSame('row_differs', $e->detail['labels'][$list[1]['label_id']]['verdict']);
         $day = $list;
         $day[2]['day'] = '2026-11-25';
-        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $day, self::TICKET, false, true));
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $day, self::TICKET, false, true, self::ANY_PLAN));
         self::assertSame('row_differs', $e->detail['labels'][$list[2]['label_id']]['verdict']);
         $bad = $list;
         $bad[2]['day'] = '2026-11-31';
@@ -362,7 +364,7 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         $extra[0]['name'] = 'x';
         self::assertSame('bad_list', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $extra, self::TICKET))->errorCode);
         self::$db->exec('UPDATE app_setting SET value_json = JSON_QUOTE(?) WHERE setting_key = ?', ['some-kit-run', RoyalMailBills::HOLD_SETTING]);
-        self::assertSame('writes_held', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $this->list(), self::TICKET, false, true))->errorCode);
+        self::assertSame('writes_held', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $this->list(), self::TICKET, false, true, self::ANY_PLAN))->errorCode);
         self::$db->exec('UPDATE app_setting SET value_json = JSON_QUOTE(?) WHERE setting_key = ?', ['', RoyalMailBills::HOLD_SETTING]);
         // another bill write holds the bills' lock: busy, nothing done
         $other = TestDb::connect();
@@ -370,7 +372,7 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         self::assertSame(1, (int) $other->value('SELECT GET_LOCK(?, 0)', [$name]));
         try {
             self::assertSame('busy', self::refused(fn () => (new RoyalMailBills(self::$db, null, 1))->placeLabels(self::system(), $this->acct['account'], $this->list(),
-                self::TICKET, false, true))->errorCode);
+                self::TICKET, false, true, self::ANY_PLAN))->errorCode);
         } finally {
             $other->value('SELECT RELEASE_LOCK(?)', [$name]);
         }
@@ -383,7 +385,7 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         self::$db->exec("INSERT INTO carrier_label (account_id, tracking_no, source, reference, channel_code, service_code, package, weight_g, manifest_no, manifest_day, "
             . "first_at, updated_at) VALUES (?, 'JV000009999GB', 'report', '1360009', 'api', 'TPM24HV', 'parcel', 300, 2288, '2026-11-24', NOW(6), NOW(6))", [$this->acct['account']]);
         $before = $this->state();
-        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $this->list(), self::TICKET, false, true));
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $this->list(), self::TICKET, false, true, self::ANY_PLAN));
         self::assertSame('drift', $e->errorCode);
         self::assertSame($before, $this->state());
         self::rm()->replan(self::system(), null, 3650); // the nightly takes it; then the run goes through
@@ -415,7 +417,7 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         self::$db->exec("UPDATE carrier_label_placed SET ended_at = NOW(6), ended_actor = 'system:someone' WHERE label_id = ? AND ended_at IS NULL", [$list[4]['label_id']]);
         self::rm()->replan(self::system(), null, 3650);
         $before = $this->state();
-        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true, true));
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true, true, self::ANY_PLAN));
         self::assertSame('not_proven', $e->errorCode);
         self::assertSame('not_placed_by_this_ticket', $e->detail['labels'][$list[4]['label_id']]['verdict']);
         self::assertSame($before, $this->state(), 'nothing written');
@@ -522,6 +524,209 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         self::assertSame("order|{$this->ex}|446||", self::labels()['JV000000446GB'], 'committed');
         self::assertSame('same', self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256'])['result'],
             'the same command again checks it and says same');
+    }
+
+    // ---- round 2 (the lead's D1-D10) ---------------------------------------------------------------------------------------------------------
+
+    /** D1: a snapshot that renumbers order 446 (keeping its paid day) while the apply waits for its guard: plan_changed, nothing written. */
+    public function testARenumberedOrderWhileTheApplyWaitsIsRefused(): void
+    {
+        $list = $this->list();
+        $dry = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET);
+        $before = $this->state();
+        $body = $this->body($this->ex, '446', '9446', '2026-11-21T10:00:00Z', 2);
+        $child = self::childHold(OrderSnapshots::lockName($this->ex, '446'), 1.5, '', [], '(new \CW\Profit\OrderSnapshots($db))->store(' . $this->ex . ", '446', "
+            . var_export($body, true) . ", 'api');");
+        try {
+            $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256']));
+        } finally {
+            self::childEnd($child);
+        }
+        self::assertSame('plan_changed', $e->errorCode);
+        self::assertSame('9446', self::$db->value("SELECT order_no FROM sale_order WHERE channel_id = ? AND order_ref = '446'", [$this->ex]), 'renumbered, its paid day kept');
+        self::assertSame($before['alloc'], $this->state()['alloc'], 'no allocation written');
+        self::assertSame([], self::$db->all('SELECT * FROM carrier_label_placed'), 'no placement written');
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'delivery_label.%'"));
+    }
+
+    /** D1: under the guards the orders are proved again even when no snapshot version moved (a number changed in place): plan_changed. */
+    public function testAnOrderNumberChangedUnderTheGuardsIsRefused(): void
+    {
+        $list = $this->list();
+        $dry = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET);
+        $before = $this->state();
+        $child = self::childHold(OrderSnapshots::lockName($this->ex, '446'), 1.5, "UPDATE sale_order SET order_no = '9446' WHERE channel_id = ? AND order_ref = '446'", [$this->ex]);
+        try {
+            $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256']));
+        } finally {
+            self::childEnd($child);
+        }
+        self::$db->exec("UPDATE sale_order SET order_no = '446' WHERE channel_id = ? AND order_ref = '446'", [$this->ex]); // put back for the invariants
+        self::assertSame('plan_changed', $e->errorCode);
+        self::assertSame($before, $this->state(), 'nothing written');
+    }
+
+    /** D1: a second order of the number stored while the apply waits: plan_changed, nothing written. */
+    public function testASecondOrderOfTheNumberWhileTheApplyWaitsIsRefused(): void
+    {
+        $list = $this->list();
+        $dry = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET);
+        $before = $this->state();
+        $body = $this->body($this->ex, '9447', '446', '2026-11-22T10:00:00Z');
+        $child = self::childHold(OrderSnapshots::lockName($this->ex, '446'), 1.5, '', [], '(new \CW\Profit\OrderSnapshots($db))->store(' . $this->ex . ", '9447', "
+            . var_export($body, true) . ", 'api');");
+        try {
+            $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256']));
+        } finally {
+            self::childEnd($child);
+        }
+        self::assertSame('plan_changed', $e->errorCode);
+        self::assertSame($before['alloc'], $this->state()['alloc']);
+        self::assertSame([], self::$db->all('SELECT * FROM carrier_label_placed'));
+    }
+
+    /** D2: a write names its plan; the sha is bound to what the run writes or ends: two undos ending different placements never share one. */
+    public function testAWriteNamesItsPlanAndTheShaIsBoundToItsTargets(): void
+    {
+        $list = $this->list();
+        $before = $this->state();
+        self::assertSame('plan_needed', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true))->errorCode);
+        self::assertSame('plan_needed', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, 'abc'))->errorCode);
+        self::assertSame($before, $this->state());
+        [$dry] = $this->dryThenApply($list);
+        self::assertSame('plan_needed', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true, true))->errorCode);
+        // Elux's money off and the nightly run: its placements are followed no more; undoing one of them ends a placement and moves no price
+        $this->setting('profit.money_from_eluxsalt', '');
+        self::rm()->replan(self::system(), null, 3650);
+        $a = self::rm()->placeLabels(self::system(), $this->acct['account'], $this->listOf($list, ['JV000000446GB']), self::TICKET, true);
+        $b = self::rm()->placeLabels(self::system(), $this->acct['account'], $this->listOf($list, ['JV000000447GB']), self::TICKET, true);
+        self::assertSame([[], [], [], []], [$a['plan']['end'], $a['plan']['add'], $b['plan']['end'], $b['plan']['add']], 'both only end a placement');
+        self::assertNotSame($a['plan_sha256'], $b['plan_sha256'], 'two undos ending different placements: two plans');
+        self::assertSame('plan_changed', self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $this->listOf($list, ['JV000000447GB']),
+            self::TICKET, true, true, $a['plan_sha256']))->errorCode, 'one undo\'s plan never writes the other');
+        self::assertNotSame($dry['plan_sha256'], self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true)['plan_sha256']);
+        $this->setting('profit.money_from_eluxsalt', '2026-11-01');
+    }
+
+    /** @param list<array<string, mixed>> $list @param list<string> $tracking @return list<array<string, mixed>> the entries of these labels */
+    private function listOf(array $list, array $tracking): array
+    {
+        $ids = array_map('intval', self::$db->column('SELECT id FROM carrier_label WHERE tracking_no IN (' . implode(', ', array_fill(0, count($tracking), '?')) . ')', $tracking));
+        return array_values(array_filter($list, static fn (array $e): bool => in_array($e['label_id'], $ids, true)));
+    }
+
+    /** D3: the apply and the undo queue no pin and drain no one else's: an older pending pin of another bill stays as it was. */
+    public function testTheRunLeavesOtherBillsPendingPinsAlone(): void
+    {
+        $other = (int) self::rm()->upload(self::system(), $this->acct['account'], RmBill::page([RmBill::line('2026-11-30', 'TPM', 1, 338, '943')], ['invoice' => '9070000004']))['invoice_id'];
+        self::$db->exec("INSERT INTO carrier_pin_due (invoice_id, live_at) VALUES (?, '2026-12-01 00:00:00.000000')", [$other]);
+        $pending = self::$db->all('SELECT * FROM carrier_pin_due ORDER BY invoice_id');
+        $this->dryThenApply();
+        self::assertSame($pending, self::$db->all('SELECT * FROM carrier_pin_due ORDER BY invoice_id'), 'the apply queued no pin and drained none');
+        $this->dryThenApply(null, true);
+        self::assertSame($pending, self::$db->all('SELECT * FROM carrier_pin_due ORDER BY invoice_id'), 'and so did the undo');
+        self::$db->exec('DELETE FROM carrier_pin_due WHERE invoice_id = ?', [$other]);
+    }
+
+    /** D4: an undo after a shop's money was switched off and before the nightly: refused, saying what to run first; after it, it goes through. */
+    public function testAnUndoBeforeTheNightlySaysWhatToRunFirst(): void
+    {
+        $list = $this->list();
+        $this->dryThenApply($list);
+        $this->setting('profit.money_from_eluxsalt', '');
+        $before = $this->state();
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, true));
+        self::assertSame('drift', $e->errorCode);
+        self::assertStringContainsString('php bin/match_delivery_bills.php', $e->getMessage());
+        self::assertStringContainsString('then run this undo again', $e->getMessage());
+        self::assertSame($before, $this->state());
+        self::rm()->replan(self::system(), null, 3650); // what the refusal says to run
+        $this->dryThenApply($list, true);
+        $this->setting('profit.money_from_eluxsalt', '2026-11-01');
+        self::rm()->replan(self::system(), null, 3650);
+    }
+
+    /** D5: 'same' reads the recorded keys' CURRENT rows whole: a credit line a later bill adds to one of them is a difference. */
+    public function testALaterCreditLineOnAKeyIsADifference(): void
+    {
+        [$dry] = $this->dryThenApply();
+        self::assertSame('same', self::rm()->placeLabels(self::system(), $this->acct['account'], $this->list(), self::TICKET, false, true, $dry['plan_sha256'])['result']);
+        // a later bill: a credit of 24 Nov TPM (on the key of 446 and 447) and a charge of another day
+        self::rm()->upload(self::system(), $this->acct['account'], RmBill::page([RmBill::line('2026-11-24', 'TPM', 1, -100, '943'), RmBill::line('2026-11-30', 'TPM', 1, 338, '943')],
+            ['invoice' => '9070000005']));
+        $r = self::rm()->placeLabels(self::system(), $this->acct['account'], $this->list(), self::TICKET, false, true, $dry['plan_sha256']);
+        self::assertSame('differs', $r['result']);
+        self::assertStringContainsString('other rows now (1 more, 0 fewer)', implode('; ', $r['settled']['why']));
+    }
+
+    /** D6: a fresh apply that committed but whose check after it finds a change made right after the commit: 'unsettled' (written). */
+    public function testAFreshApplyWhoseCheckDiffersIsUnsettled(): void
+    {
+        self::vpgOrder($this->vpg, '1003', '1360003', '2026-11-19T09:00:00Z', ['JV000009003GB' => '2026-11-20T10:00:00Z']);
+        $list = $this->list();
+        $dry = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET);
+        $probe = TestDb::connect();
+        $done = false;
+        // right after the commit (another session sees the placements), a CW parcel comes for the parked label of a planned key
+        $clock = static function () use ($probe, &$done): \DateTimeImmutable {
+            if (!$done && (int) $probe->value('SELECT COUNT(*) FROM carrier_label_placed WHERE ended_at IS NULL') > 0) {
+                $done = true;
+                $probe->exec("UPDATE sale_parcel SET tracking_no = 'JV000005534GB' WHERE order_ref = '1003'");
+            }
+            return Clock::now();
+        };
+        $rm = new RoyalMailBills(self::$db, $clock);
+        $r = $rm->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256']);
+        self::assertSame('unsettled', $r['result']);
+        self::assertTrue($rm->placeCommitted());
+        self::assertSame("order|{$this->ex}|446||", self::labels()['JV000000446GB'], 'the write stands');
+        self::assertStringContainsString('still changes', implode('; ', $r['settled']['why']));
+    }
+
+    /** D7: the write's end not confirmed: 'uncertain' with this attempt's id; its audit row is there exactly when it committed. */
+    public function testAnUnconfirmedWriteNamesItsAttempt(): void
+    {
+        $list = $this->list();
+        $dry = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET);
+        RoyalMailBills::$placeFault = static function (string $stage): void {
+            if ($stage === 'before_commit') {
+                throw new \PDOException('the connection went away before the commit');
+            }
+        };
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256']));
+        self::assertSame('uncertain', $e->errorCode);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', $e->detail['attempt']);
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE JSON_UNQUOTE(JSON_EXTRACT(detail, '$.attempt')) = ?", [$e->detail['attempt']]),
+            'not committed: no record of it');
+        self::assertSame([], self::$db->all('SELECT * FROM carrier_label_placed'));
+        RoyalMailBills::$placeFault = static function (string $stage): void {
+            if ($stage === 'after_commit') {
+                throw new \PDOException('the answer of the commit was lost');
+            }
+        };
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256']));
+        RoyalMailBills::$placeFault = null;
+        self::assertSame('uncertain', $e->errorCode);
+        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE JSON_UNQUOTE(JSON_EXTRACT(detail, '$.attempt')) = ?", [$e->detail['attempt']]),
+            'committed: its record is there');
+        self::assertSame('same', self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256'])['result']);
+    }
+
+    /** D10: the write's last check reads the money channels itself: a shop's money switched off since the plan makes the plan old. */
+    public function testTheVerifyReadsTheMoneyChannelsItself(): void
+    {
+        $label = $this->list(['JV000000446GB'])[0]['label_id'];
+        self::$db->exec("INSERT INTO carrier_label_placed (label_id, channel_id, order_ref, ticket, placed_actor, placed_at) VALUES (?, ?, '446', 'CW-1247', 'system:t', NOW(6))",
+            [$label, $this->ex]);
+        $account = \CW\Profit\CarrierSettings::account(self::$db, $this->acct['account']);
+        $ctx = (new \ReflectionMethod(RoyalMailBills::class, 'ctx'))->invoke(null, self::$db, $account);
+        $s = (new \ReflectionMethod(RoyalMailBills::class, 'scope'))->invoke(null, self::$db, $account, $ctx, ['F|2026-11-24|TPM'], [], [], null);
+        self::assertSame('order', $s['dests'][$label]['dest']);
+        self::assertTrue(($s['verify'])(self::$db));
+        $this->setting('profit.money_from_eluxsalt', '');
+        self::assertFalse(($s['verify'])(self::$db), 'its shop\'s money off since the plan: the placement is followed no more, the plan is old');
+        $this->setting('profit.money_from_eluxsalt', '2026-11-01');
+        self::$db->exec("UPDATE carrier_label_placed SET ended_at = NOW(6), ended_actor = 'system:t' WHERE ended_at IS NULL");
     }
 
     // ---- what the plan follows -------------------------------------------------------------------------------------------------------------------

@@ -91,6 +91,9 @@ abstract class HandLabelsTestCase extends StockTestCase
 
     protected function tearDown(): void
     {
+        if (property_exists(RoyalMailBills::class, 'placeFault')) {
+            RoyalMailBills::$placeFault = null; // D7's test fault never outlives its test
+        }
         self::$db->exec('UPDATE app_setting SET value_json = JSON_QUOTE(?) WHERE setting_key = ?', ['', RoyalMailBills::HOLD_SETTING]);
         foreach ($this->restore as $key => $json) {
             self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = ?', [$json ?? '""', $key]);
@@ -122,15 +125,32 @@ abstract class HandLabelsTestCase extends StockTestCase
     /** @var array<string, string> "channel|ref" => the CW code of its one line (a later snapshot of the order names the same) */
     protected array $codes = [];
 
-    protected function order(int $ch, string $ref, string $no, ?string $paid, int $version = 1, ?string $placed = null): void
+    protected function order(int $ch, string $ref, string $no, ?string $paid, int $version = 1, ?string $placed = null, array $parcels = []): void
+    {
+        (new OrderSnapshots(self::$db))->store($ch, $ref, $this->body($ch, $ref, $no, $paid, $version, $placed, $parcels), 'api');
+    }
+
+    /**
+     * A money channel's order body (one unit of a CW code; its Woo parcels: tracking => [label time, service code]).
+     *
+     * @param array<string, array{0: string, 1: string}> $parcels
+     * @return array<string, mixed>
+     */
+    protected function body(int $ch, string $ref, string $no, ?string $paid, int $version = 1, ?string $placed = null, array $parcels = []): array
     {
         $code = $this->codes[$ch . '|' . $ref] ??= (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$this->item('legacy')]);
-        (new OrderSnapshots(self::$db))->store($ch, $ref, ['v' => 1, 'version' => $version, 'order_no' => $no, 'status' => $paid === null ? 'pending' : 'completed',
+        $p = [];
+        $i = 0;
+        foreach ($parcels as $tracking => [$label, $service]) {
+            $p[] = ['parcel_ref' => 'wpa:' . ((int) $ref * 10 + $i++), 'tracking_no' => $tracking, 'carrier' => 'royal_mail', 'service_code' => $service, 'service' => '',
+                'status' => 'generated', 'label_at' => $label, 'shipped_at' => $label, 'manual' => false, 'partial' => false];
+        }
+        return ['v' => 1, 'version' => $version, 'order_no' => $no, 'status' => $paid === null ? 'pending' : 'completed',
             'placed_at' => $placed ?? $paid ?? '2026-11-20T09:00:00Z', 'paid_at' => $paid, 'gateway' => 'paypal', 'currency' => 'GBP', 'parent_ref' => null,
             'lines' => [['line_id' => (string) ((int) $ref * 1000 + 1), 'variant_id' => $code, 'qty' => 1,
                 'price_inc' => 1200, 'discount_inc' => 0, 'cancelled' => false, 'refund_inc' => 0, 'free' => false]],
-            'delivery' => ['method_id' => null, 'method' => null, 'charged_inc' => 399, 'refund_inc' => 0], 'order_refund_inc' => 0, 'grand_inc' => 1599, 'parcels' => [],
-            'payment_fee_pence' => 50], 'api');
+            'delivery' => ['method_id' => null, 'method' => null, 'charged_inc' => 399, 'refund_inc' => 0], 'order_refund_inc' => 0, 'grand_inc' => 1599, 'parcels' => $p,
+            'payment_fee_pence' => 50];
     }
 
     protected static function vpgOrder(int $ch, string $ref, string $no, string $paid, array $parcels): void
@@ -260,7 +280,7 @@ abstract class HandLabelsTestCase extends StockTestCase
      * @param list<mixed> $params
      * @return array{0: resource, 1: string, 2: string} the process, its ready file and its script
      */
-    protected static function childHold(string $guard, float $holdSec, string $sql, array $params): array
+    protected static function childHold(string $guard, float $holdSec, string $sql, array $params, ?string $code = null): array
     {
         $dir = sys_get_temp_dir();
         $tag = 'cw1247_child_' . bin2hex(random_bytes(4));
@@ -271,7 +291,7 @@ abstract class HandLabelsTestCase extends StockTestCase
             . 'if ((int) $db->value("SELECT GET_LOCK(?, 0)", [' . var_export($guard, true) . ']) !== 1) { exit(3); }' . "\n"
             . 'file_put_contents(' . var_export($ready, true) . ', "held");' . "\n"
             . 'usleep(' . (int) ($holdSec * 1000000) . ');' . "\n"
-            . '$db->exec(' . var_export($sql, true) . ', ' . var_export($params, true) . ');' . "\n"
+            . ($code ?? ('$db->exec(' . var_export($sql, true) . ', ' . var_export($params, true) . ');')) . "\n"
             . 'usleep(150000);' . "\n"
             . '$db->value("SELECT RELEASE_LOCK(?)", [' . var_export($guard, true) . ']);' . "\n");
         $proc = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', $script], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "{$dir}/{$tag}.out", 'w'],
