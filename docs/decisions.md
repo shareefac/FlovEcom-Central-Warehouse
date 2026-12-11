@@ -10161,7 +10161,7 @@ first (`runs/packg_fix_red.log`), then fixed.**
   and is held for the shortest time.
 - Rebased onto main `8083465` (packs A2a, B, C, D, E, F): the shared lists kept both sides; 0037 stays; no permission key was added (pack E's
   `role_permission` takes the defaults).
-<!-- ---- CW-1211 (0102): PG18-PG24, Reorder from CW's own record for all five stores. ---- -->
+<!-- ---- CW-1211 (0102): PG18-PG31, Reorder from CW's own record for all five stores. ---- -->
 **CW-1211: Reorder works from CW's own sales for all five stores, every night (11 Dec 2026).** The owner, CW chat 11 Dec 2026 ~16:1x UK: "So
 Reorder should read CW's own records for all 5 every night, with no file to load and no waiting on any shop ... you can start on this." Until
 now the demand read one hand-loaded export of Vape and Go (4 Nov 2025 - 3 Nov 2026) and Home said "Sales data is 38 days old - ask Fazil to
@@ -10218,21 +10218,93 @@ connect moment is seeded (PG18). The demand takes the five at its next build (04
 Home reads it at once. The undo sets it back to empty through the code (a version 3) and works the demand out again: the release before
 reads the setting too (Vape and Go alone, PG2).
 
-**PG23. Known limits, for the owner.** (1) A store whose connector stops sending (its link down, CW still folding) reads as days without a
-sale until its orders arrive and the last `reorder.fold_refold_days` days are folded again; the stores' own health checks (ChannelHealth,
-the alerts) say when a link is down; the warning of PG21 sees only the fold itself stopping. (2) As PG16: the record has no prices (no
-promotion days) and no daily site snapshot (no sold-out days). (3) A failed nightly demand build is kept in `reorder_job` and on the list's
-"worked out" time only (not on Home), as before. (4) Possible duplicates and a website product's page still show the imported sales only
+**PG23. Known limits, for the owner.** (1) A store whose connector stops sending while CW keeps folding: within
+`reorder.own_store_silent_days` its days read as days without a sale; after that it is silent (PG24): its days are no data and the warning
+names it. (2) As PG16: the record has no prices (no promotion days; PG30) and its sold-out days are CW's own stock (PG25). (3) A failed
+nightly build is said on Home since round 1 (PG26). (4) Possible duplicates and a website product's page still show the imported sales only
 (`Duplicates::soldFromHistory`, not Reorder).
 
-**PG24. Tests.** `OwnSalesAllStoresTest` (the five stores with real commits, the orders_only ones by item code: each connect moment, T0 or
-first order, the UK day across midnight, a store not connected; the record from the earliest connect; an item on all five = the records after
-each connect day + the imports before, the connect days left out, Vape Big's 2-4 Oct no data, the three with no import worked by hand; a
+**Round 1 (the lead's decisions D1-D15 of 11 Dec 2026 ~17:2x UK, on the Codex review and the independent tester's check).** PG24-PG31 below;
+PG21-PG23 hold with them.
+
+**PG24. A silent store, and a named store ends on its own last day (D2, D5).** For a named store, its newest day with a sale in the record
+within the last 14 days (`SalesFold::lastSales`, one read of those days by the date index). More than `reorder.own_store_silent_days` (new
+setting, 2) days before the newest day folded, or none in the 14 days: the store is SILENT: its days after its last sale are "no data", never
+days without a sale (production: no store has had a day without a sale since it connected; Electrofag's smallest day 93 units), and the
+warning names it ("No orders from Electrofag since 7 Dec: check its link"; Home, What to buy, Sales history). A named store's window and its
+warning end on its last eligible own day (`$c['end'] = own_end`), so a later import never hides that the record stopped; its imported days
+end the day before its record begins (`imp_use`).
+
+**PG25. CW's own out-of-stock days (D1).** The tester measured that the import's sold-out days (production: 5,105 of 11,728 items, 150,069
+days left out) stop with the import, so Reorder would suggest less for exactly the items that ran out (776 items with no sale 4-10 Dec and 0
+available). Now the nightly fold also works out, for each UK day from `reorder.own_stock_from` (new setting, 2026-11-16: CW's stock is the
+stores' stock from then; the profit's cost start) and each store's connect day, the items whose END-OF-DAY available (on_hand + incoming -
+allocated - held, the figure the stores sell from) in a warehouse a store sells from was 0 or below: `reorder_stock_day` (warehouse, item, UK
+day, its figure; a day worked out again whose figure is above 0 sets `oos` to 0, nothing is deleted) and `reorder_stock_fold` (the days
+worked out). How (`SalesFold::foldStock`): in ONE read snapshot (REPEATABLE READ, read only) the balances now, then, newest day first, the
+ledger rows after each day's end in id ranges (each row read once): end-of-day available = available now - the change after the day's end.
+The days due as the sales days (never done, or the last `reorder.fold_refold_days` once more), after them in the same run; the demand waits
+for them (PG4 finding 3). The demand of a named store leaves those days out exactly as it leaves out the imported sold-out days (the day is
+covered and the item sold nothing that day), in the store's sellable warehouse(s) (several: out of stock in each). Production size (read
+only, 11 Dec): one busy day's ledger after its end (156,000 rows, 2,610 items) 0.4 s; a week (678,000 rows) 5.7 s; the back-fill from 16 Nov
+(about 2.7 million rows) about 20 s once; the nightly (the last 3 days again + yesterday, about 600,000 rows) about 4 s; MAIN holds 11,519
+balances, 3,805 of them at or below 0 today (about 3,800 rows a day).
+
+**PG26. Home and What to buy read the last GOOD build (D9, D11, D12).** `ReorderList::header()` takes the coverage of the last demand build
+that finished well (reorder_job `demand`: its result's `coverage`, each store's from, to, own, own_from, silent, silent_since; an older
+result's `channels` read as imports), what the stored demand was worked out from; before any good build, what the next build would cover. A
+build that failed after the last good one is said ("The nightly what-to-buy build failed on 16 Dec: tell the CW team"; Home's note, What to
+buy, Sales history). Every build path records itself as the demand job (the nightly, "Work out sales again", `bin/reorder_demand.php`,
+`bin/import_sales_history.php`). Once a build ran the header reads the job row and the demand's age only: no record, no reservations, no
+connect moment (4 statements; no new index needed). With stores named and nothing covered yet, What to buy and Sales history say the record
+is awaited, never "ask Fazil to load the sales" (`REORDER['own_waiting']`).
+
+**PG27. The record's boundary goes by the order's day; the fold rule (D4).** A sale whose ORDER is older than its store's record (placed,
+else paid, else first seen by CW before the UK midnight that starts the record: `sale_order.placed_at` / `paid_at`, else the reservation's
+created_at) is left out of the record: the import (by order day) or the connect day holds it, so a late commit never crosses the boundary.
+Production (read only): Vape and Go's 29 Oct holds 15 such units of 17,679 (counted twice until now), Electrofag's and Vape Big's 17 Nov one
+cancellation each; none later. The fold query gains a LEFT JOIN of sale_order (one busy day: 0.95 s against 0.27 s). Each folded day records
+its rule (`reorder_fold_day.fold_rule`: 1 = 0037, 2 = CW-1211); days of an older rule are folded again (production: 44 days, about 3.6 s each,
+two runs of `reorder.fold_days_per_run`), and the demand waits for them.
+
+**PG28. Warehouse units as sold, one line per store and item, the import's cutoff (D6, D7, D8, D13, D14).** For a named store the demand works
+per ITEM, not per listing: its listings of one item (aliases, merged codes, duplicate variants) are summed day by day before the rate (D8),
+in warehouse units: the record's `central` (each sold unit's own units per sale, kept by the fold: a pack size changed later never changes an
+old day, D7), an imported day as its units x the listing's units per sale (the only figure the import has); the line's `u` is 1 and its
+`variant` lists the variants. Imported promotions and imported sold-out days count only on the imported days the demand uses (D6); a store
+with no import reads no imported table (D13); snapshot days are read once a build per store. A store NOT named keeps the per-listing path of
+I62, unchanged. An item's 12 months end with the newest end of its OWN stores (D14: a store named elsewhere never moves them; its demand row
+is byte for byte the same).
+
+**PG29. 0102 in one transaction from the exact baseline; the rollback build (D3, D10).** The switch's three writes (the setting, its version 2,
+its audit row) are ONE transaction opened by the setting row's update (its row lock), and only from 0037's exact baseline (version 1,
+`baseline`, by system:migrate, state {"value": "\"\"", "provisional": 1}, nothing after it): a stop anywhere inside leaves the start state.
+The code before the release refuses a schema with a migration it has no file for (`Cli::requireCurrentSchema`), and reads the setting, so the
+undo is: (1) the setting back to empty with `bin/settings.php` (an empty file), (2) `bin/reorder_refresh.php --force`, (3) the ROLLBACK
+build: branch `cw1211-rollback` = cd6429b4 + 0102 byte for byte + the Grants of its two tables (tested: nothing pending or unknown, the cron
+entry runs, the old fold writes with the new columns there, the undo's setting change is clean). A later go-live after a rollback folds again
+the days the old code folded meanwhile (set their `fold_rule` to 1).
+
+**PG30. Promotions on the record's days; known limits of round 1 (D15).** The record has no prices, so Black Friday 27-30 Nov 2026 (the fold:
+43,567 units on the 27th, 35,444 on the 30th, against a median of 16,914) is not found by the promotion check: the go-live kit adds ONE window
+on Purchasing > Reorder > Anomalies ("Days to leave out of sales", `/ui/purchasing/reorder/anomalies`, table `demand_anomaly`: 27-30 Nov
+2026, every store, every brand) before the first build, on the owner's word in the go question; 9 Dec stays in (one day: the spike cap).
+Limits: an item with no balance row is never out of stock in CW's record; a pack listing with less than its pack in stock (but above 0) is not
+a sold-out day (the decision's "0 or below"); an item out of stock in one of several sellable warehouses is not; the 29 Oct - 15 Nov days of
+Vape and Go have no sold-out days (before CW's stock start, after the import's last snapshot).
+
+**PG31. Tests.** Round 0: `OwnSalesAllStoresTest` (the five stores with real commits, the orders_only ones by item code: each connect moment,
+T0 or first order, the UK day across midnight, a store not connected; the record from the earliest connect; an item on all five = the records
+after each connect day + the imports before, the connect days left out, Vape Big's 2-4 Oct no data, the three with no import worked by hand; a
 store with no import and no T0 anywhere; the header's age on the record, the fold stopped; the items of a store not named byte for byte the
-same), `Migration0102Test` (the version, the audit row, ConfigInvariants, a second run and a stop after each statement, a value a person set
-kept), `OwnSalesScreensTest` (Home, What to buy and Sales history with the record current, then stopped; a store not named keeps the old
-words); changed: `SalesFoldTest` (no T0: the first order is the connect moment; "not named" set to empty, 0102 names the five),
-`HomeTasksTest` (the `sales` fact {days, own}, the record's words), `Migration0099Test` (followed by a later release's migration).
+same), `OwnSalesScreensTest` (Home, What to buy and Sales history with the record current, then stopped; a store not named keeps the old
+words). Round 1: `OwnSalesRoundOneTest` (D1 sold-out days left out and a day worked out again, D2 silent and two quiet days not, D4 the
+boundary by order day both ways, D5, D6, D7, D8, D9 the last good build and a failed one, D11, D12/D13 the statements read, D14),
+`Migration0102Test` (the tables, columns, settings, the version, the audit row, ConfigInvariants, a second run, a stop after EVERY statement,
+the transaction rolled back, a value a person set and a baseline that is not 0037's kept). Changed for round 1: `OwnSalesAllStoresTest` (the
+connect days' orders are not in the record; Vape Big's line in warehouse units; the header's new fields), `SalesFoldTest` and
+`OwnSalesScreensTest` (the record's `central`), `ReorderScreensTest` (an empty list with stores named says the record is awaited),
+`HomeTasksTest` (the note's silent and failed forms), `Migration0099Test` and `Migration0100Test` (followed by a later release's migration).
 <!-- ===== end of Pack G ===== -->
 ## Pack H: hand-overs, the company's VAT code and currency, the duty register (slot `packh`, 14 Oct 2026)
 

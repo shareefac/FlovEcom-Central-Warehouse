@@ -1752,8 +1752,13 @@ OS user); each changed card has its history row and `item_card.change` audit row
   first order in CW) come from the record, its earlier days from the loaded sales history; nothing is loaded by hand any more. A new store
   is added to the list on its go-live. If Home says "Sales data is N days old ... that count has stopped": read `reorder_job` (job `fold`:
   its error) and `/var/log/cw/reorder_refresh.log`, and run `php bin/reorder_refresh.php --force --db=cw_prod` once the cause is fixed.
-  Undo of CW-1211: `php bin/settings.php --set=reorder.own_sales_stores --value-file=<an empty file> --reason="..." --admin --db=cw_prod`
-  (an empty value is given as an empty file: getopt drops `--value=`), then `php bin/reorder_refresh.php --force --db=cw_prod`.
+  A shop with no sale for more than `reorder.own_store_silent_days` (2) is named on Home ("No orders from X since D: check its link"): check its
+  connector (Settings > Websites, the health alerts). Sold-out days come from CW's own stock (`reorder_stock_day`, from `reorder.own_stock_from`).
+  A failed nightly build is named on Home; What to buy keeps the last good figures (`reorder_job`, job `demand`, its error).
+  Undo of CW-1211 (decisions PG29): (1) `php bin/settings.php --set=reorder.own_sales_stores --value-file=<an empty file> --reason="..." --admin
+  --db=cw_prod` (an empty value is given as an empty file: getopt drops `--value=`), (2) `php bin/reorder_refresh.php --force --db=cw_prod`,
+  (3) install the ROLLBACK build, branch `cw1211-rollback` (the release before + 0102 byte for byte + its Grants), never the release before
+  itself: its CLI refuses a schema that holds 0102 with no file for it.
 - **Low-stock warnings (PG7):** every product starts with no figure (each website keeps its own). A buyer sets figures on Purchasing ›
   Reorder › Low-stock warnings (or the product's reorder page); the site writer writes them once a website's stock link is on.
 - **Buy for N days (`docs/decisions.md` BF1-BF12):** on Purchasing › Reorder › Suggestions, "Buy for" beside the search: "Usual (each
