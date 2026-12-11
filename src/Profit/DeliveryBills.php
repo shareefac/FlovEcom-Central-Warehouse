@@ -1022,6 +1022,36 @@ final class DeliveryBills
     }
 
     /**
+     * CW-1247 (docs/decisions.md MC39): what a guarded write of these facts WOULD move on the profit days, nothing written: "day|channel|field" =>
+     * pence (no zero), worked out exactly as guarded() does under its guards (contributions() of what stops and what starts counting, an order's
+     * facts on its paid day: orderDays()), from plain reads. For a plan shown before its write (the CW-1247 tool's dry run).
+     *
+     * @param list<array<string, mixed>> $before facts that stop counting
+     * @param list<array<string, mixed>> $after facts that start counting
+     * @return array<string, int>
+     */
+    public static function moves(Db $db, array $before, array $after): array
+    {
+        $owners = [];
+        foreach ([...$before, ...$after] as $f) {
+            if ($f['live'] && in_array($f['state'], self::ON_ORDER, true)) {
+                $owners[$f['ch'] . '|' . strtolower((string) $f['ref'])] = [(int) $f['ch'], (string) $f['ref']];
+            }
+        }
+        ksort($owners, SORT_STRING);
+        $days = self::orderDays($db, $owners);
+        $delta = [];
+        foreach ([[self::contributions($before, $days), -1], [self::contributions($after, $days), 1]] as [$set, $sign]) {
+            foreach ($set as $k => $v) {
+                $delta[$k] = ($delta[$k] ?? 0) + $sign * $v;
+            }
+        }
+        $delta = array_filter($delta, static fn (int $v): bool => $v !== 0);
+        ksort($delta, SORT_STRING);
+        return $delta;
+    }
+
+    /**
      * What facts count, by "day|channel|field" (field delivery_cost or delivery_other).
      *
      * @param list<array<string, mixed>> $facts

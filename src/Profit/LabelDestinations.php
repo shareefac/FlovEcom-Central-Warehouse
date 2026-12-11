@@ -32,6 +32,11 @@ use CW\Reports\ReportRefresh;
  * exactly ONE order of that shop has that number, paid, and the label's day is within [its paid UK day - REF_DAYS_BEFORE, + REF_DAYS_AFTER]; else
  * the party's rules as before. Such an allocation has no parcel (parcel_ref NULL: 0095 lets an order allocation have none) and is never pinned
  * (RoyalMailBills pins parcels only); the plan's write checks the orders a reference named again (refEvidence(): the same candidates).
+ *
+ * CW-1247 (docs/decisions.md MC39; 0100): a label PLACED BY HAND (a live carrier_label_placed row, written only by the one-off server tool through
+ * RoyalMailBills::placeLabels) goes on the order its placement names, as a reference's does (no parcel, never pinned), whatever the rules say:
+ * after a pin (sticky stays first) and before the parcels and the rules. Only while that order is in CW and its shop is a money channel; else
+ * the label goes by the parcels and the rules as before (placed(): such a row is not read at all).
  */
 final class LabelDestinations
 {
@@ -55,9 +60,11 @@ final class LabelDestinations
      * @param array<int, array<string, mixed>> $sticky label id => its order destination now (live allocations on an order)
      * @param array<string, string>|null $versions filled: each order a label was put on here (not sticky), "channel|lower-case ref" => the
      *   snapshot it was read at ("version|updated_at": DeliveryBills::orderVersions), so a write can tell the order changed since (DL68)
+     * @param array<int, array{placement_id: int, channel_id: int, order_ref: string, snapshot_version: string, updated_at: string}> $placed
+     *   CW-1247 (MC39): the labels placed by hand (placed()), each on its order after a pin, before the parcels and the rules
      * @return array<int, array{dest: string, channel_id: ?int, order_ref: ?string, parcel_ref: ?string, party_id: ?int, held_reason: ?string}>
      */
-    public static function resolve(Db $db, array $account, array $labels, array $sticky, ?array &$versions = null): array
+    public static function resolve(Db $db, array $account, array $labels, array $sticky, ?array &$versions = null, array $placed = []): array
     {
         $versions = [];
         $parties = CarrierSettings::parties($db, (int) $account['id']);
@@ -73,7 +80,7 @@ final class LabelDestinations
         $refOrders = $money === [] ? [] : self::refOrders($db, $money, $labels);
         $need = [];
         foreach ($labels as $id => $l) {
-            if (!isset($sticky[$id])) {
+            if (!isset($sticky[$id]) && !isset($placed[$id])) {
                 $need[(string) $l['tracking_no']] = true;
             }
         }
@@ -84,6 +91,17 @@ final class LabelDestinations
         foreach ($labels as $id => $l) {
             if (isset($sticky[$id])) {
                 $out[$id] = $sticky[$id];
+                continue;
+            }
+            // CW-1247 (MC39): placed by hand on one order of a money channel (placed() read only a live placement whose order CW holds and whose
+            // shop is a money channel): on that order, no parcel, never pinned; its snapshot guards the write as every order destination (DL68)
+            if (isset($placed[$id])) {
+                $h = $placed[$id];
+                $out[$id] = ['dest' => 'order', 'channel_id' => (int) $h['channel_id'], 'order_ref' => (string) $h['order_ref'], 'parcel_ref' => null,
+                    'party_id' => null, 'held_reason' => null];
+                $vk = (int) $h['channel_id'] . '|' . strtolower((string) $h['order_ref']);
+                $seen = $h['snapshot_version'] . '|' . $h['updated_at'];
+                $versions[$vk] = isset($versions[$vk]) && $versions[$vk] !== $seen ? self::CONFLICT : $seen;
                 continue;
             }
             $day = (string) ($l['manifest_day'] ?? '');
@@ -295,6 +313,68 @@ final class LabelDestinations
         unset($list);
         ksort($out);
         return $out;
+    }
+
+    /**
+     * CW-1247 (MC39; 0100): the live placements by hand of these labels whose order CW holds and whose shop is a money channel (any other placement
+     * is not followed: the label goes by the parcels and the rules), with the order's snapshot ("version|updated_at" parts) for the write's guard.
+     * One statement per 500 labels (by the placement table's unique live key); none without a money channel. A schema before 0100 has no table:
+     * nothing is placed.
+     *
+     * @param array<int, array<string, mixed>> $labels by id
+     * @return array<int, array{placement_id: int, channel_id: int, order_ref: string, snapshot_version: string, updated_at: string}>
+     */
+    public static function placed(Db $db, array $labels): array
+    {
+        $money = \CW\ChannelKind::moneyIds($db);
+        if ($money === [] || $labels === [] || !self::placedTable($db)) {
+            return [];
+        }
+        $out = [];
+        foreach (array_chunk(array_map('intval', array_keys($labels)), 500) as $chunk) {
+            foreach ($db->all('SELECT h.id, h.label_id, h.channel_id, h.order_ref, o.snapshot_version, o.updated_at FROM carrier_label_placed h JOIN sale_order o '
+                . 'ON o.channel_id = h.channel_id AND o.order_ref = h.order_ref WHERE h.live_label IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ') '
+                . 'AND h.channel_id IN (' . implode(', ', $money) . ') ORDER BY h.label_id', $chunk) as $r) {
+                $out[(int) $r['label_id']] = ['placement_id' => (int) $r['id'], 'channel_id' => (int) $r['channel_id'], 'order_ref' => (string) $r['order_ref'],
+                    'snapshot_version' => (string) $r['snapshot_version'], 'updated_at' => (string) $r['updated_at']];
+            }
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /**
+     * CW-1247 (MC39; lesson 11): what a plan's placements rest on, read again by its write under its guards: label id => "placement|channel|lower-case
+     * ref" (the order's snapshot is the write's own version guard). A placement added, ended or followed no more since makes the plan old.
+     *
+     * @param array<int, array<string, mixed>> $placed placed()
+     * @return array<int, string>
+     */
+    public static function placedEvidence(array $placed): array
+    {
+        $out = [];
+        foreach ($placed as $id => $h) {
+            $out[(int) $id] = $h['placement_id'] . '|' . $h['channel_id'] . '|' . strtolower((string) $h['order_ref']);
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /** @var \WeakMap<Db, true>|null the connections whose schema was seen to have 0100's table (read once a connection: a table is never dropped) */
+    private static ?\WeakMap $hasPlaced = null;
+
+    /** Whether the schema has 0100's table (a release runs a moment before its migration: nothing is placed then). */
+    private static function placedTable(Db $db): bool
+    {
+        self::$hasPlaced ??= new \WeakMap();
+        if (isset(self::$hasPlaced[$db])) {
+            return true;
+        }
+        if ($db->value("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'carrier_label_placed'") === null) {
+            return false;
+        }
+        self::$hasPlaced[$db] = true;
+        return true;
     }
 
     /**

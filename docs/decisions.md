@@ -24239,6 +24239,36 @@ shop will not send it again), reading them with LOCKING reads (the newest commit
 switch-off; the builder's choice over deferring such rows: a refusal is simpler, needs no new state, and a switch-off after money is not a way back
 anyway (MC19, K-D4). A moved day is handled by MC31 (deferred, re-applied).
 
+### CW-1247: Royal Mail labels placed by hand (branch `cw1247-hand-labels` on e0dbffe8, 11 Dec 2026; MC39; migration 0100)
+
+**MC39. A label placed by hand on one order of a money channel (amends MC11 for the labels a placement names; DL57/DL58 otherwise unchanged).**
+The owner, CW chat 11 Dec 2026: "fix them" (19 hand-made Click & Drop labels, channel `manual`, whose postage CW held `shop_unknown`: 16 of Elux
+Salt, references 446-466, 24 Nov - 3 Dec; 3 of Hayati Vapes, 2975, 3056, 3201), then "Build the update" for the builder's design A. No rule of CW
+could place them: the account's rule 1 names nobody for a `manual` label (before any reference is read); MC10 reads only a shop's own reference
+form (`#2975`, `80000446`), and Elux's party is served by account 0706703000 only from 5 Dec (its link day), so even in its own form an Elux
+label of 24 Nov - 3 Dec would be held `not_served`; an MC10 allocation is not sticky (never pinned: it stays on its order only because every plan
+works it out again), so an allocation written straight in would go back to held at the next nightly; and the orders have no CW parcel to pin to.
+(1) 0100 adds `carrier_label_placed` (a label, its shop and order, the ticket, who and when; at most one LIVE placement a label; ended, never
+deleted: grants SELECT, INSERT and UPDATE of ended_at / ended_actor). (2) LabelDestinations::resolve() puts a label with a live placement on
+its order (no parcel, as MC10: DB19, orderCost and the order page already count such an allocation) AFTER a pin and BEFORE the parcels and the
+party rules; only while the order is in CW and its shop is a money channel (LabelDestinations::placed() reads no other placement: the label
+goes by the rules again, held); never pinned (pinScope skips a money channel's allocation with no parcel); the order's snapshot version guards
+the write (DL68) and the plan's verify reads the placements again under the guards (lesson 11). (3) RoyalMailBills::placeLabels (a system
+caller only: no screen, no button, no staff permission; under the bills' lock, refused while the Royal Mail writes are held) proves each listed
+label again (its allocation live, held shop_unknown, exactly as listed; no pin, no placement; its shop a money channel; exactly ONE order of the
+shop with that number, paid, the label's day within [paid UK day - 1, + 21] as MC10; a flat product), shows the plan (the keys replanDays plans
+for the labels' days: as things are it must change nothing; with the placements written inside a transaction ROLLED BACK it may move only the
+listed labels' prices, held -> order, and split again the day lines of their own day x product keys, every row's pence the same, every touched
+bill still its net; with the profit days and orders it moves, DeliveryBills::moves(): the guarded write's own sums), and with --apply writes
+in ONE transaction the placements, the labels' days due (carrier_replan_due) and the audit row `delivery_label.place`, then plans those days
+through replanDays() (the guarded write: the profit days move in it; a busy key's day stays due for the nightly or a run again: 'pending'),
+then checks the result (each label on its order, the plan of the days changes nothing, the rows' allocations what the plan showed). The undo
+ends the placements (`delivery_label.unplace`) the same way: the labels go back to held shop_unknown with the same identities (new rows: an
+allocation is never brought back). The money moved is not only the labels' prices: PooledPlanner splits a day x product key's day and tail lines
+by the holders' label counts, so the held holder's share of them moves with its labels (the dry run shows label and day-line parts apart).
+The one-off tool is `cw_work/cw1247_hand_labels/tool/cw1247_place_labels.php` (its list of the 19 pinned by sha256); the 4 other held manual
+labels (no reference twice, 5245, 5534) stay held.
+
 ## The PayPal choice: a person closes a PayPal row that needs a look (CW-1177, branch `paypal-choice`, 4 Dec 2026; PPF82; migration 0096)
 
 (r2, 7 Dec 2026: rebased as branch `paypal-choice-r2` onto CW-1230's live dce2530e, whose 0094 and 0095 took the numbers: this release's

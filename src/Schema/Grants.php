@@ -154,6 +154,9 @@ final class Grants
         // 0078 (docs/decisions.md DL51): where a bill row's money went is never rewritten or removed: an allocation that no longer counts is
         // ended (its bill undone or replaced, its day planned again), and the new one is a row of its own.
         'carrier_allocation' => ['ended_at'],
+        // 0100 (docs/decisions.md MC39): a label placed by hand on an order is added once and only ended later (the tool's undo: when, who); the
+        // label, the order and the decision it carries out are frozen, and a placement is never removed.
+        'carrier_label_placed' => ['ended_at', 'ended_actor'],
         // 0079 (docs/decisions.md EX8): an expense is changed in place (version + 1, its history keeps before and after) and deleted by a mark
         // with a reason, never removed; who added it and when are frozen. A regular cost's amount, shop, how often and first day never change
         // (a new amount is a new line); its name, group, VAT choice (EX38: a line marked wrongly is put right), note and last day do, and it is
