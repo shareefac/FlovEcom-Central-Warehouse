@@ -3665,7 +3665,7 @@ final class Words
             'text' => 'So Reorder may be too low. Ask ' . self::ASK . ' to load the new sales.',
             // CW-1211 (docs/decisions.md PG21): a store whose sales come from CW's own record: nothing to load; the nightly count stopped
             'text_own' => 'So Reorder may be too low. CW counts every shop\'s sales from its own orders each night, and that count has stopped. '
-                . 'There is nothing to load: tell the CW team.',
+                . 'There is nothing to load. Tell the CW team.',
             'button' => 'See the sales data',
         ],
         'supplier_drafts' => [

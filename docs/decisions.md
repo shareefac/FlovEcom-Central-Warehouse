@@ -10161,6 +10161,78 @@ first (`runs/packg_fix_red.log`), then fixed.**
   and is held for the shortest time.
 - Rebased onto main `8083465` (packs A2a, B, C, D, E, F): the shared lists kept both sides; 0037 stays; no permission key was added (pack E's
   `role_permission` takes the defaults).
+<!-- ---- CW-1211 (0102): PG18-PG24, Reorder from CW's own record for all five stores. ---- -->
+**CW-1211: Reorder works from CW's own sales for all five stores, every night (11 Dec 2026).** The owner, CW chat 11 Dec 2026 ~16:1x UK: "So
+Reorder should read CW's own records for all 5 every night, with no file to load and no waiting on any shop ... you can start on this." Until
+now the demand read one hand-loaded export of Vape and Go (4 Nov 2025 - 3 Nov 2026) and Home said "Sales data is 38 days old - ask Fazil to
+load the new sales"; the fold (PG1) already held every store's days (production, read only 11 Dec: Vape and Go from 28 Oct, Electrofag and
+Vape Big from 16 Nov, Hayati Vapes from 2 Dec, Elux Salt from 6 Dec), but `reorder.own_sales_stores` was empty (PG2) and only Vape and Go has
+a T0. Code: `src/Reorder/{SalesFold,DemandBuilder,ReorderList}.php`, `src/Ui/{HomeCounts,HomeTasks,Words}.php`,
+`src/Ui/Controller/SalesHistoryController.php`, views `reorder_bar`, `sales_history`; `migrations/0102_reorder_own_sales.sql`; tests PG24.
+
+**PG18. Each store's connect moment (`SalesFold::connects()`).** A store's T0 (`channel_opening.t0_at`, the moment it entered shadow and sent
+its earlier paid orders as opening orders, PG1) when it recorded one; else its first order in CW: the created_at of its first reservation,
+the rule `OrderSnapshots::firstReservation` already uses for the profit backfill (PR148: a reservation is never deleted and its created_at is
+its insert time, so the moment never moves). A store with neither has not connected. *Why not channel_opening rows for the four others:*
+that row belongs to the opening-orders protocol (R1 lock; t0_at must come with a real `t0_last_order_id`, CHECK), Electrofag and Vape Big
+went live without opening orders, the orders_only shops can never send them (HY2), and a made-up T0 would turn a later real opening call into
+409 t0_mismatch; a seeded moment would also be right only on production. *Why not the fold's first whole day (29 Oct) for every store:* the
+four had no order in CW before 16 Nov / 2 Dec / 6 Dec, so up to 39 days would read as days without a sale (on 11 Dec Elux Salt's rate would
+count 39 empty days against its 4 real ones). Production (read only, 11 Dec): Vape and Go T0 28 Oct 10:27 UTC (its first order 10:28) -> its record from 29 Oct; Electrofag
+first order 16 Nov 05:48 UTC -> 17 Nov; Vape Big 16 Nov 05:00 -> 17 Nov (the days PR148 starts the profit on); Hayati Vapes 2 Dec 00:17 ->
+3 Dec; Elux Salt 6 Dec 00:31 -> 7 Dec. The record itself starts on the earliest connect moment (`firstDay()`: a store without T0 counts, so a
+CW whose stores have no T0 still folds); on production that stays 28 Oct (nothing is folded again). Reads: the T0s, and the first
+reservation of each store without one on `ix_reservation_store_placed` (index entries only; timed on production with the 68,000 rows of
+Vape and Go: 0.29 s over ssh, the same as `SELECT 1`).
+
+**PG19. The connect day is never the record's; the import before it is.** The record of a store starts the first whole UK day after its
+connect moment (as PG2). The connect day is partial, and a shop that sends its orders of before at once puts them all on it: Hayati's 2 Dec
+holds 111 units against 14 in its orders of that day (`sale_line`), Elux's 6 Dec 90 against 45, Electrofag's and Vape Big's 16 Nov start at
+05:48 / 05:00, Vape and Go's 28 Oct 18,287 against 23,652 imported. From the next day the record agrees with the shops' own orders (one week,
+3-9 Dec, record against `sale_line` qty kept: Vape and Go 125,881 / 125,867, Electrofag 1,590 / 1,589, Vape Big 2,346 / 2,342, Hayati 414 /
+415; Elux 7-10 Dec 232 / 232; Vape and Go's 29 Oct - 2 Nov record against its import within 0.4 % a day, 3 Nov 1.8 %). The imported days before the store's
+first whole day stay used (`DemandBuilder::compute`'s `$impEnd`), the import's days after it never (no day counted twice); a day neither has
+(an import that ended before the record began) is "no data" (PG2). The import stays possible (a year before CW for the 12 months and later
+seasonality: Vape and Go's 4 Nov 2025 - 28 Oct 2026 are its days now); `bin/import_sales_history.php` and its page are unchanged.
+
+**PG20. A store with no import is covered from its record alone, an orders_only shop too.** `DemandBuilder::channels()` already gave a named
+store with no import its record's span; with PG18 Electrofag, Vape Big, Hayati Vapes and Elux Salt now connect, so their items' demand is the
+sum of every store's listing (units per item x the listing's rate), never "no data" for ever. An orders_only shop's listings are the CW item
+codes its orders name (units per item 1, mapped by its commits, HY4; a merged item's code links the kept item), and the fold keys its days by
+that listing's variant: the demand's listing join takes them as any other.
+
+**PG21. The warning judges the days Reorder uses, and says what to do.** `ReorderList::header()` (What to buy's sales data, Home's
+`old_sales` note through `HomeCounts`, Sales history) lists each store the demand covers with the newest day it uses: a named store's newest
+day folded (the record), any other its last day loaded. Stale when that day is more than `reorder.stale_history_days` (3) ago, as before.
+`own` says the newest days are the record: then the note reads "Sales data is N days old. So Reorder may be too low. CW counts every shop's
+sales from its own orders each night, and that count has stopped. There is nothing to load. Tell the CW team." (`Words::TASK['old_sales']
+['text_own']`; What to buy and Sales history: `REORDER['data_old_own']`), never "ask Fazil to load the new sales"; a store not named keeps the
+old words. Home names the stalest store's case (a tie: the record's). Sales history shows the record's lines first (`SALES['own_title']`,
+the store, its days, the chip) and its intro names the record. The "no sales data" note shows only when no store is covered at all.
+
+**PG22. Switched on by the release (`0102_reorder_own_sales.sql`).** `reorder.own_sales_stores` names `vapeandgo,electrofag,vapebig,
+hayativapes,eluxsalt`, marked agreed (provisional 0: the owner's words), with its version 2 (`change`, before and after, the reason quoting
+him) and one audit row `setting.change`, as `bin/settings.php` writes them, so ConfigInvariants finds the row equal to its latest version;
+only from the exact starting state (empty, only 0037's baseline), else nothing is changed (the kit's before-gate reads the setting). No
+connect moment is seeded (PG18). The demand takes the five at its next build (04:00 UK, or `php bin/reorder_refresh.php --force` at once);
+Home reads it at once. The undo sets it back to empty through the code (a version 3) and works the demand out again: the release before
+reads the setting too (Vape and Go alone, PG2).
+
+**PG23. Known limits, for the owner.** (1) A store whose connector stops sending (its link down, CW still folding) reads as days without a
+sale until its orders arrive and the last `reorder.fold_refold_days` days are folded again; the stores' own health checks (ChannelHealth,
+the alerts) say when a link is down; the warning of PG21 sees only the fold itself stopping. (2) As PG16: the record has no prices (no
+promotion days) and no daily site snapshot (no sold-out days). (3) A failed nightly demand build is kept in `reorder_job` and on the list's
+"worked out" time only (not on Home), as before. (4) Possible duplicates and a website product's page still show the imported sales only
+(`Duplicates::soldFromHistory`, not Reorder).
+
+**PG24. Tests.** `OwnSalesAllStoresTest` (the five stores with real commits, the orders_only ones by item code: each connect moment, T0 or
+first order, the UK day across midnight, a store not connected; the record from the earliest connect; an item on all five = the records after
+each connect day + the imports before, the connect days left out, Vape Big's 2-4 Oct no data, the three with no import worked by hand; a
+store with no import and no T0 anywhere; the header's age on the record, the fold stopped; the items of a store not named byte for byte the
+same), `Migration0102Test` (the version, the audit row, ConfigInvariants, a second run and a stop after each statement, a value a person set
+kept), `OwnSalesScreensTest` (Home, What to buy and Sales history with the record current, then stopped; a store not named keeps the old
+words); changed: `SalesFoldTest` (no T0: the first order is the connect moment; "not named" set to empty, 0102 names the five),
+`HomeTasksTest` (the `sales` fact {days, own}, the record's words), `Migration0099Test` (followed by a later release's migration).
 <!-- ===== end of Pack G ===== -->
 ## Pack H: hand-overs, the company's VAT code and currency, the duty register (slot `packh`, 14 Oct 2026)
 

@@ -1634,7 +1634,8 @@ buyers and purchasing managers change settings and make drafts):
 - **Recalculate the demand** after an import or a change of the windows — from the page while at most 3,000 items are
   linked (a UI request stops at 50 s); above that the page says so and the demand is rebuilt with `bin/reorder_demand.php`
   on the server (I84). The header says when the demand was computed and
-  warns when a site's history ends more than `reorder.stale_history_days` (3) ago or an import is newer than the demand.
+  warns when a store's newest day used is more than `reorder.stale_history_days` (3) ago (a store on CW's own record: its newest day
+  folded, CW-1211 PG21; any other: its last day loaded) or an import is newer than the demand.
 - An item's page (`/ui/purchasing/reorder/items/{id}`): the line, the stored demand and its 12 months, every day of the
   long window per listing with why it was or was not counted, and the item's settings (demand factor, safety days, lead
   days, minimum / maximum stock, pack rounding, do not reorder).
@@ -1745,10 +1746,14 @@ OS user); each changed card has its history row and `item_card.change` audit row
   `reorder.refresh_minutes`. A step not due does nothing; a step another run holds says "already running". Each step's last run is in
   `reorder_job` (the list shows "Figures worked out on ..." and says when the last run went wrong). By hand:
   `php bin/reorder_refresh.php --force --db=cw_staging` (every step now; it only reads the ledger, the orders and the stock).
-- **Go-live step (owner's word, PG2):** CW's own record replaces the imported sales of a store only when the store is named in
-  `reorder.own_sales_stores` (Settings › System › Settings, with a reason). Name `vapeandgo` on its switch day (its days from the first
-  whole UK day after its connect moment then come from CW's own record; earlier days from the loaded sales history), and the sister
-  stores when their connectors go live. Until then the list uses the loaded sales history only, as before.
+- **Which stores (PG2; CW-1211, PG18-PG22):** CW's own record replaces the imported sales of a store only when the store is named in
+  `reorder.own_sales_stores` (Settings › System › Settings, with a reason). Since 0102 it names all five (`vapeandgo,electrofag,vapebig,
+  hayativapes,eluxsalt`, the owner's word of 11 Dec 2026): each store's days from the first whole UK day after it connected (its T0, else its
+  first order in CW) come from the record, its earlier days from the loaded sales history; nothing is loaded by hand any more. A new store
+  is added to the list on its go-live. If Home says "Sales data is N days old ... that count has stopped": read `reorder_job` (job `fold`:
+  its error) and `/var/log/cw/reorder_refresh.log`, and run `php bin/reorder_refresh.php --force --db=cw_prod` once the cause is fixed.
+  Undo of CW-1211: `php bin/settings.php --set=reorder.own_sales_stores --value-file=<an empty file> --reason="..." --admin --db=cw_prod`
+  (an empty value is given as an empty file: getopt drops `--value=`), then `php bin/reorder_refresh.php --force --db=cw_prod`.
 - **Low-stock warnings (PG7):** every product starts with no figure (each website keeps its own). A buyer sets figures on Purchasing ›
   Reorder › Low-stock warnings (or the product's reorder page); the site writer writes them once a website's stock link is on.
 - **Buy for N days (`docs/decisions.md` BF1-BF12):** on Purchasing › Reorder › Suggestions, "Buy for" beside the search: "Usual (each

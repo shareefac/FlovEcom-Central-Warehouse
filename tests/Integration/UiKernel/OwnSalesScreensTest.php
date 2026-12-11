@@ -65,6 +65,7 @@ final class OwnSalesScreensTest extends KernelUiTestCase
             self::$db->exec("INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, folded_at) VALUES (?, '901', ?, 6, NOW(6))", [$vpg, DemandMath::date($d)]);
         }
         $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        $this->builder()->rebuild(); // the demand worked out after the load (else What to buy says "new sales were loaded since")
         $buyer = $this->signIn($this->uiUser('buyer'));
 
         $home = $buyer->get('/ui/');

@@ -18,8 +18,9 @@
 --   build (the nightly one at reorder.demand_hour, or `php bin/reorder_refresh.php --force` at once); Home's warning reads it at once.
 -- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the setting naming the five stores, its version 2 and its audit row. The release before reads
 --   the setting too (PG2): it would take Vape and Go's days from the record (it has a T0) and leave the four others uncovered, and its warning
---   would judge the imports again. So the undo ALSO sets it back to empty, through the code (a version 3 with a reason):
---   `php bin/settings.php --admin set reorder.own_sales_stores "" --reason "CW-1211 undo"`, then `php bin/reorder_refresh.php --force`.
+--   would judge the imports again. So the undo ALSO sets it back to empty, through the code (a version 3 with a reason; an empty value is given
+--   as an empty file, getopt drops `--value=`): `php bin/settings.php --set=reorder.own_sales_stores --value-file=<an empty file>
+--   --reason="CW-1211 undo ..." --admin --db=<schema>`, then `php bin/reorder_refresh.php --force --db=<schema>`.
 
 INSERT INTO config_change (subject_type, subject_key, version, action, state, before_state, reason, actor)
   SELECT 'setting', s.setting_key, 2, 'change',
