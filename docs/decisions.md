@@ -10449,13 +10449,14 @@ account; that account's stock may have come in since). setOwner locks the row FO
 that is not final), for both kinds. H6 reads the buy-back rows of every channel: one indexed read of `ix_stock_ledger_store_type` (channel_id,
 movement_type, id) for the rows without a channel and one per channel (production: 5 channels; the six reads together took no measurable time
 beyond the 0.27 s round trip on 11 Dec, 4.3 million ledger rows). No new index on stock_ledger.
-**PH35. Stock value of taken-back units (E6).** Stock value reads each item's average of what came in with a price (report_item, kept by the
-report job). A take-back's units carry no cost, so an item nothing priced ever came in for showed them without a cost and worth £0. The report
-job now counts a take-back's units in at the item's buying price (item_cost now) while nothing priced came in for the item before them; an item
-with a priced delivery keeps its figures to the last digit (its taken-back units are on hand at its average already); an item with no buying
-price stays without a cost. No cost event is written (CostEngine untouched). Example: £2.00 buying price, no delivery, 10 taken back at £1.50
-typed: worth £20.00 (10 x £2.00), never £0 and never the £15.00 typed. A rebuild of report_item from scratch would use the buying price of the
-day it runs.
+**PH35. Stock value of taken-back units (E6, REVERTED by the final review, X2).** Round 1 had the report job count a take-back's units in at
+the item's buying price while nothing priced came in for the item. The final review (Codex astra H2, H3; rollback H4) showed it broke two
+things: a cancelled take-back left its units in the item's average (10 taken back at £2.00, cancelled, then 10 delivered at £5.00: Stock value
+said £35.00 for the 10 there, not £50.00), and the past days' valuation kept no buying price of its day (today £20.00, tomorrow's report of the
+same day £0). So it is taken out whole: the report job and Stock value are as before take-backs (ReportRefresh byte for byte as `cd6429b4`).
+Taken-back units of an item nothing priced ever came in for show without a cost, like any stock with no priced delivery (the "no cost" list);
+an item with a priced delivery is worth its average, take-backs included, as before.
+
 **PH36. The moving average after a take-back (E1: kept as built; Codex H1, the tester's F8b).** The take-back itself moves no buying price and
 no profit (PH30). Its units are real stock at the buying price of the moment, so a LATER delivery averages with them like any units on hand:
 10 on hand at £2.00, 10 taken back (at £2.00), 10 delivered at £5.00 = (20 x 2.00 + 10 x 5.00) / 30 = £3.00 for the 30 units really there;
@@ -10467,6 +10468,13 @@ board's foot. E10: a credit note never prints `handovers.invoice_terms` (they as
 take-backs beside its hand-overs, with a link to all of them. E12: a total a record cannot hold (net, VAT or gross above £999,999,999,999.99,
 DECIMAL(14,2)) is refused in words (422 `total_too_big`), both kinds, instead of a database error. E13: PH28's words. F8a (an item's first day
 in stock is the day of a take-back of it) stays: the units did come in that day.
+**PH38. The final review (11 Dec 2026: Codex astra, Fable line by line; the lead's X1-X6).** X1: a price box (adding a line, the table) reads a
+comma only between thousands ("1,250.50"); a comma for pence ("1,50", "12,5") is refused in words (422 `price_comma`), never read as 150, for
+hand-overs and take-backs (`HandoversController::typedPrice`; the same strip on Stock in/out costs and supplier returns is a tracker item). X2:
+E6 reverted (PH35). X3: each kind's service reads only its own records' lines (404 `not_handover`). X4: a take-back's posting re-reads its
+warehouse FOR SHARE after the customer's lock and before the stock (validate() read it unlocked): a warehouse given to another account in
+between refuses the posting. X5: the not-own-stock words say a cancellation can be refused too. X6: a take-back line of an item with no buying
+price and no cost hint says "No buying price known: later sales of these units will show no cost" (as stock sold before Goods In).
 <!-- ---- end of pack H ---- -->
 
 ## Pack J: the owner's day-one purchasing workflow -- invoices made final at a set time, goods on their way, claims (worktree `pack-j`, 15 Oct 2026)

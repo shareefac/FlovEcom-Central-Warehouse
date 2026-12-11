@@ -19,8 +19,7 @@ use DateTimeZone;
  *     seq the item was read up to (report_item.seq_done) to the item's clock (stock_value_clock.last_seq, committed with its rows):
  *     the units that came in with a cost and their cost (an on-hand rise with a unit cost: the average cost of
  *     StockOps\CostHints::average, the same rows), the first day its stock rose, and the last day it was sold through ERPNext or to a
- *     trade customer. At most reports.refresh_max_rows rows a run; the rest wait for the next run. CW-1259 (PH35): a take-back's units
- *     (trade_buyback, no cost on the ledger) of an item nothing priced came in for before them count in at its buying price (item_cost).
+ *     trade customer. At most reports.refresh_max_rows rows a run; the rest wait for the next run.
  *  C. The imported sales history (sales_history_day, Reorder's daily website sales), batch by batch in id order up to the first batch
  *     still loading or failed (a failed export is retried under the same id: PE18): the last day each matched item sold. A link made
  *     after a batch was read does not bring its older days back.
@@ -157,8 +156,6 @@ final class ReportRefresh
             }
         }
         $rows = 0;
-        /** @var array<int, ?string>|null $buying the chunk's buying prices (item_cost), read once when a take-back needs them */
-        $buying = null;
         if ($cond !== []) {
             foreach ($db->all('SELECT s.sku_id, l.qty_delta, l.unit_cost, l.movement_type, COALESCE(l.effective_at, l.created_at) AS at '
                 . 'FROM stock_value_seq s JOIN stock_ledger l ON l.id = s.stock_ledger_id WHERE ' . implode(' OR ', $cond) . ' ORDER BY s.sku_id, s.seq', $params) as $l) {
@@ -171,16 +168,6 @@ final class ReportRefresh
                     if ($l['unit_cost'] !== null) {
                         $st['units'] = bcadd($st['units'], (string) $qty, 0);
                         $st['value'] = bcadd($st['value'], bcmul((string) $qty, (string) $l['unit_cost'], 6), 6);
-                    } elseif ($l['movement_type'] === 'trade_buyback' && bccomp($st['units'], '0', 0) === 0) {
-                        // CW-1259 round 1 (E6; docs/decisions.md PH35): taken-back units of an item nothing priced came in for yet are counted in at
-                        // its buying price (item_cost now; none known: left without a cost, as before). Once a priced delivery is in, taken-back
-                        // units are on hand at that average already: nothing changes for those items.
-                        $buying ??= self::buyingPrices($db, $ids);
-                        $price = $buying[(int) $l['sku_id']] ?? null;
-                        if ($price !== null) {
-                            $st['units'] = bcadd($st['units'], (string) $qty, 0);
-                            $st['value'] = bcadd($st['value'], bcmul((string) $qty, $price, 6), 6);
-                        }
                     }
                 } elseif ($qty < 0 && in_array((string) $l['movement_type'], self::SALE_MOVES, true)) {
                     $st['sale'] = $st['sale'] === null || $day > $st['sale'] ? $day : $st['sale'];
@@ -195,21 +182,6 @@ final class ReportRefresh
                 . 'COALESCE(n.last_sale_on, report_item.last_sale_on))', [$sku, $st['done'], $st['units'], $st['value'], $st['first'], $st['sale'], $st['sale']]);
         }
         return $rows;
-    }
-
-    /**
-     * The buying price now of these items (item_cost.unit_cost_e4, pounds x 10,000, as 6 decimals; absent: none known): one read (CW-1259, E6).
-     *
-     * @param list<int> $ids
-     * @return array<int, string>
-     */
-    private static function buyingPrices(Db $db, array $ids): array
-    {
-        $out = [];
-        foreach ($db->all('SELECT sku_id, unit_cost_e4 FROM item_cost WHERE unit_cost_e4 IS NOT NULL AND sku_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids) as $r) {
-            $out[(int) $r['sku_id']] = bcdiv((string) $r['unit_cost_e4'], '10000', 6);
-        }
-        return $out;
     }
 
     // ---- C. the imported sales history -------------------------------------------------------------------------------------------

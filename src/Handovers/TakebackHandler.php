@@ -110,6 +110,9 @@ final class TakebackHandler implements DocumentHandler, SizeApproval
             throw new CwException('customer_off', "{$c['name']} is switched off", 422, ['field' => 'counterparty']);
         }
         self::checkShop($c); // again on the row this posting holds FOR SHARE: a kind changed since the draft is seen
+        // The warehouse again, FOR SHARE (the final review, X4): validate() read it unlocked; given to another account since, the posting is
+        // refused. Order: the customer (S), the warehouse (S), then the balances (bookForDocument), as the cancellation's.
+        HandoverHandler::lockOwnWarehouse($db, $doc->warehouseId);
         $sums = $this->handover->fixSums($db, $doc->id, $h, $c, $lines, Clock::db($this->now()));
         $db->insert('INSERT INTO counterparty_entry (counterparty_id, kind, amount, document_id, created_by, created_actor) VALUES (?, ?, ?, ?, ?, ?)',
             [(int) $c['id'], self::ENTRY, HandoverMath::negate($sums['gross']), $doc->id, $caller->staffUserId, $caller->actor]);

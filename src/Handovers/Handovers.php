@@ -321,18 +321,32 @@ final class Handovers
     /**
      * A hand-over's lines as its page shows them: line_no, sku_id, code, name, qty, unit_cost (the price), amount, the customer's
      * remembered price, and the stock now at its warehouse (on hand, reserved, available). A take-back's (CW-1259): no remembered price;
-     * `buying` is our buying price now (what its price starts at, PH25; null: none known).
+     * `buying` is our buying price now (what its price starts at, PH25; null: none known); `no_cost`: no buying price and no cost hint (X6).
+     * 404 not_handover for a record of the other kind.
      *
      * @return list<array<string, mixed>>
      */
     public function lines(int $id): array
     {
+        // Only this instance's kind (the final review, X3): the hand-overs' service never reads a take-back's lines and prices, nor the other way round.
+        $this->isHandover($id) || throw $this->notMine();
         $doc = $this->db->one('SELECT d.warehouse_id, h.counterparty_id FROM document d JOIN handover h ON h.document_id = d.id WHERE d.id = ?', [$id]);
         $rows = $this->db->all('SELECT l.line_no, l.sku_id, s.code, s.name, s.brand, CAST(s.sell_policy AS CHAR) AS sell_policy, l.qty, l.unit_cost '
             . 'FROM document_line l LEFT JOIN sku s ON s.id = l.sku_id WHERE l.document_id = ? ORDER BY l.line_no', [$id]);
         $skus = array_values(array_unique(array_filter(array_map(static fn (array $l): ?int => $l['sku_id'] === null ? null : (int) $l['sku_id'], $rows))));
         $remembered = $doc === null || $skus === [] || $this->isTakeback() ? [] : (new Counterparties($this->db))->lastPrices((int) $doc['counterparty_id'], $skus);
         $buying = $skus === [] || !$this->isTakeback() ? [] : self::buyingPrices($this->db, $skus);
+        // A take-back's item with no buying price and no cost hint (the final review, X6): later sales of those units show no cost.
+        $noCost = [];
+        $unpriced = array_values(array_diff($skus, array_keys($buying)));
+        if ($this->isTakeback() && $unpriced !== []) {
+            $hinted = (new CostHints($this->db))->suggested($unpriced);
+            foreach ($unpriced as $s) {
+                if (!isset($hinted[$s])) {
+                    $noCost[$s] = true;
+                }
+            }
+        }
         $stock = [];
         if ($skus !== [] && $doc !== null && $doc['warehouse_id'] !== null) {
             foreach ($this->db->all('SELECT sku_id, on_hand, allocated, held FROM stock_balance WHERE warehouse_id = ? AND sku_id IN ('
@@ -350,6 +364,7 @@ final class Handovers
                 'amount' => $l['unit_cost'] === null ? null : CostHints::amount($qty, (string) $l['unit_cost']),
                 'remembered' => $sku === null ? null : ($remembered[$sku] ?? null),
                 'buying' => $sku === null ? null : ($buying[$sku] ?? null),
+                'no_cost' => $sku !== null && isset($noCost[$sku]),
                 'stock' => $sku === null ? null : ($stock[$sku] ?? ['on_hand' => 0, 'reserved' => 0, 'available' => 0])];
         }
         return $out;

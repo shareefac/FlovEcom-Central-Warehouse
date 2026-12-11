@@ -274,7 +274,7 @@ final class HandoversController
             if (preg_match('/^[0-9]{1,8}$/D', $qtyRaw) !== 1) {
                 throw new CwException('qty_positive', 'the units are a whole number above zero', 422, ['field' => 'qty']);
             }
-            $price = trim($typed['price']) === '' ? null : str_replace(['£', ','], '', trim($typed['price']));
+            $price = self::typedPrice($typed['price'], null);
             $r = $choice !== null ? $svc->addItem($ctx->caller(), $id, $version, $choice, (int) $qtyRaw, $price, $ctx->settings())
                 : $svc->addLine($ctx->caller(), $id, $version, $typed['q'], (int) $qtyRaw, $price, $ctx->settings());
             if ($r['status'] === 'choices') {
@@ -808,6 +808,29 @@ final class HandoversController
         return $this->type === Handovers::TAKEBACK ? 'takebacks' : 'handovers';
     }
 
+    /**
+     * A price as typed in a price box (adding a line, or the table): '' is none; an optional £; a comma only between thousands
+     * ("1,250.50"), never for pence: "1,50" or "12,5" is refused in words (422 price_comma), never read as 150 (the final review, X1;
+     * docs/decisions.md PH38). The rest is Movements::normaliseCost's (the service checks it).
+     */
+    public static function typedPrice(string $raw, ?int $line): ?string
+    {
+        $v = trim($raw);
+        if (str_starts_with($v, '£')) {
+            $v = trim(substr($v, strlen('£')));
+        }
+        if ($v === '') {
+            return null;
+        }
+        if (str_contains($v, ',')) {
+            if (preg_match('/^[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$/D', $v) !== 1) {
+                throw new CwException('price_comma', 'use a full stop for pence: a comma only between thousands', 422, ['field' => 'price'] + ($line === null ? [] : ['line' => $line]));
+            }
+            $v = str_replace(',', '', $v);
+        }
+        return $v;
+    }
+
     /** @return array{q: string, state: ?string, counterparty: ?int, cancelled: bool} */
     private static function filters(UiRequest $req): array
     {
@@ -1000,7 +1023,7 @@ final class HandoversController
             }
             $stored = $l['unit_cost'] === null ? null : (string) $l['unit_cost'];
             $price = $req->field('p_' . $n);
-            $price = $price === null ? $stored : (trim($price) === '' ? null : str_replace(['£', ','], '', trim($price)));
+            $price = $price === null ? $stored : self::typedPrice($price, $n);
             $changed = $changed || (int) $u !== (int) $l['qty'] || !StockOpsController::sameMoney($price, $stored);
             $out[] = ['sku_id' => (int) $l['sku_id'], 'qty' => (int) $u, 'unit_cost' => $price];
         }

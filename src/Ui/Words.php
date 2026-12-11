@@ -14884,7 +14884,7 @@ final class Words
         'warehouse_required' => 'Choose the warehouse the stock leaves from. Nothing was saved.',
         'unknown_warehouse' => 'That warehouse does not exist. Nothing was saved.',
         'warehouse_inactive' => 'That warehouse is switched off. Choose another. Nothing was saved.',
-        'not_own_stock' => 'That warehouse holds another account\'s stock. Only our own stock is handed over. Nothing was saved.',
+        'not_own_stock' => 'That warehouse holds another account\'s stock. Only our own stock is handed over, and a hand-over is never cancelled into another account\'s warehouse. Nothing was saved or cancelled.',
         'bad_line' => 'Line %s needs an item and a number of units above zero. Nothing was saved.',
         'line_warehouse' => 'Line %s is in another warehouse. Nothing was saved.',
         'price_required' => 'Line %s has no price. Type the price of a unit, then make it final again. Nothing moved.',
@@ -14908,6 +14908,8 @@ final class Words
         'not_draft' => 'This hand-over is not a draft any more: it was made final or stopped already. Nothing was done twice.',
         // CW-1259 round 1 (E12): a total a record cannot hold (DECIMAL(14,2)).
         'total_too_big' => 'The total is more than one record can hold (£999,999,999,999.99). Split it into more records. Nothing moved.',
+        // The final review (X1): a comma for pence is never read as a thousands separator.
+        'price_comma' => 'Use a full stop for pence: 1.50, not 1,50. A comma goes only between thousands (1,250.50). Nothing was saved.',
     ];
 
     /** The words printed on a hand-over's invoice PDF (HandoverPdf). Legal wording is not written here (PH9): handovers.invoice_terms holds it. */
@@ -14974,6 +14976,7 @@ final class Words
         'warehouse' => 'Stock comes into',
         'add_price_hint' => 'Leave the price empty to use our buying price. You can change any price before you make it final.',
         'line_buying' => 'Our buying price: %s',
+        'line_no_cost' => 'No buying price known: later sales of these units will show no cost.', // the final review (X6)
         'gross' => 'Total taken off what the customer owes',
         'final_does' => 'The stock comes into the warehouse now and the total comes off what the customer owes (below nothing, we owe them). No buying price, sale or profit changes.',
         'final_button' => 'Make it final: the stock comes in',
@@ -15009,7 +15012,7 @@ final class Words
         'not_draft' => 'This take-back is not a draft any more: it was made final or stopped already. Nothing was done twice.',
         // CW-1259 round 1 (E4, E5).
         'not_a_shop' => 'That customer is not one of our shop units. A take-back comes from one of our shops: choose one, or make the customer an "Our shop unit" on the Customers page. Nothing was saved.',
-        'not_own_stock' => 'That warehouse holds another account\'s stock. A take-back comes only into our own stock, and its cancellation never takes another account\'s units. Nothing moved.',
+        'not_own_stock' => 'That warehouse holds another account\'s stock. A take-back comes only into our own stock, and its cancellation never takes another account\'s units. Nothing was saved or cancelled.',
     ] + self::HANDOVER_ERROR;
 
     /** The words printed on a take-back's credit note (HandoverPdf): the invoice's layout, from our company to the shop. */
