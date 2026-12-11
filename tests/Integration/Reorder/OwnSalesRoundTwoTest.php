@@ -55,7 +55,7 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
     }
 
     /** A store's everyday sales of another item (so no day of its record is empty, G2): 1 unit of $variant on each day of [$from, $to] (October). */
-    private function daily(Caller $site, string $variant, int $from, int $to, string $prefix = 'f'): void
+    private function everyDay(Caller $site, string $variant, int $from, int $to, string $prefix = 'f'): void
     {
         for ($d = $from; $d <= $to; $d++) {
             $this->order($site, "{$prefix}{$d}", $variant, 1, sprintf('2026-10-%02d 09:00:00', $d));
@@ -196,7 +196,7 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
         $this->listing($vb, 'S1', $s);
         $this->listing($vb, 'F1', $f);
         $this->order($vb, 'c1', 'F1', 1, '2026-10-01 09:00:00'); // the connect moment
-        $this->daily($vb, 'F1', 2, 13);
+        $this->everyDay($vb, 'F1', 2, 13);
         $this->order($vb, 'p2', 'P5', 2, '2026-10-02 12:00:00'); // 10 of 12: 2 left from the 2nd
         $this->order($vb, 's2', 'S1', 3, '2026-10-02 12:00:00'); // 3 of 3: 0 left from the 2nd
         $verify = self::warehouseId('VERIFY');
@@ -226,7 +226,7 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
         for ($d = 16; $d <= 30; $d++) {
             $this->order($vb, "s{$d}", 'F1', 1, sprintf('2026-09-%02d 09:00:00', $d));
         }
-        $this->daily($vb, 'F1', 1, 13);
+        $this->everyDay($vb, 'F1', 1, 13);
         $this->order($vb, 'big', 'P5', 10, '2026-09-16 12:00:00');
         $this->setting('reorder.own_sales_stores', '"vapebig"');
         (new SalesFold(self::$db, null, self::at(self::CLOCK)))->run();
