@@ -82,9 +82,11 @@ final class SalesFoldTest extends ReorderTestCase
             'the days not folded; the 8th was folded again on the 9th, outside the last three days now');
         // A day below zero reads as nothing sold.
         self::assertSame(['V1' => [DemandMath::day('2026-10-06') => 3]], $next->history($site->channelId, ['V1'], DemandMath::day('2026-10-06'), DemandMath::day('2026-10-08')));
-        // No store connected: nothing to fold.
+        // CW-1211 (PG18): with no T0 the store's first order in CW is its connect moment (the record starts on its UK day).
         self::$db->exec('DELETE FROM channel_opening');
-        self::assertSame([[], null], [$later->due(3), $later->firstDay()]);
+        self::$db->exec("UPDATE reservation SET created_at = '2026-10-10 12:00:00' WHERE channel_id = ?", [$site->channelId]);
+        $noT0 = new SalesFold(self::$db, null, $this->at('2026-10-12 05:00:00'));
+        self::assertSame([DemandMath::day('2026-10-10'), [DemandMath::day('2026-10-10'), DemandMath::day('2026-10-11')]], [$noT0->firstDay(), $noT0->due(3)]);
     }
 
     public function testTheDemandTakesANamedStoresDaysFromItsOwnRecordAfterItConnected(): void
@@ -102,7 +104,8 @@ final class SalesFoldTest extends ReorderTestCase
             }
         }
         $clock = $this->at('2026-10-14 05:00:00');
-        // Not named: the imported history alone, to 1 Oct.
+        // Not named: the imported history alone, to 1 Oct (CW-1211: 0102 names the five stores, so "none" is set here).
+        $this->setting('reorder.own_sales_stores', '""');
         $b = (new DemandBuilder(self::$db, null, $clock))->rebuild();
         self::assertSame(['vapeandgo' => ['from' => '2026-06-01', 'to' => '2026-10-01']], $b['channels']);
         self::assertSame('10.0000', $this->demandOf($x)['rate']);

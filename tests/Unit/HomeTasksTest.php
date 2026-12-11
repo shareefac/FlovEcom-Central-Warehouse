@@ -149,7 +149,7 @@ final class HomeTasksTest extends TestCase
     public function testAJobsTabIsTheSectionItsRowOpens(): void
     {
         $f = array_replace(self::ownerToday(), [
-            'code_off' => '2026-10-27 18:00:00.000000', 'pending' => 2, 'orders' => ['drafts' => 1, 'not_sent' => 1, 'not_ok' => 1], 'demand' => true, 'sales' => 4,
+            'code_off' => '2026-10-27 18:00:00.000000', 'pending' => 2, 'orders' => ['drafts' => 1, 'not_sent' => 1, 'not_ok' => 1], 'demand' => true, 'sales' => ['days' => 4, 'own' => false],
             'suppliers' => ['drafts' => 1, 'due' => 1], 'receiving' => ['bench' => 1, 'to_post' => 1, 'refused' => 1], 'incidents' => 1, 'website_bugs' => 1,
             'stock_ops' => ['drafts' => 1, 'waiting' => 1, 'drafts_kind' => 'transfer', 'waiting_kind' => 'release'], 'doubt' => 2, 'count_today' => 1,
             'staff' => ['test' => [['id' => 31, 'name' => 'T']], 'reviewers' => 1, 'clashes' => [['id' => 9, 'name' => 'Owner', 'off' => ['reviewer']], ['id' => 4, 'name' => 'Me', 'off' => ['buyer']]]],
@@ -338,7 +338,7 @@ final class HomeTasksTest extends TestCase
 
     public function testTheBuyersHomeWithNotesAfterTheJobs(): void
     {
-        $f = ['company' => ['confirmed' => false, 'missing' => []], 'orders' => ['drafts' => 2, 'not_sent' => 1, 'not_ok' => 1], 'demand' => true, 'sales' => 6,
+        $f = ['company' => ['confirmed' => false, 'missing' => []], 'orders' => ['drafts' => 2, 'not_sent' => 1, 'not_ok' => 1], 'demand' => true, 'sales' => ['days' => 6, 'own' => false],
             'suppliers' => ['drafts' => 1, 'due' => 3]];
         $home = HomeTasks::build(4, ['buyer'], $f);
         self::assertSame(['not_ok', 'not_sent', 'drafts', 'supplier_drafts', 'checks_due', 'to_buy'], self::keys($home['jobs']));
@@ -366,8 +366,15 @@ final class HomeTasksTest extends TestCase
         self::assertSame(['not_ok', 'not_sent', 'drafts', 'supplier_drafts', 'checks_due'],
             self::keys(HomeTasks::build(4, ['buyer'], ['demand' => false, 'sales' => null] + $f)['jobs']));
         // The reviewer reads What to buy but does not buy: told the sales are late, never asked to buy.
-        $reviewer = HomeTasks::build(5, ['reviewer'], ['sales' => 6, 'demand' => true]);
+        $reviewer = HomeTasks::build(5, ['reviewer'], ['sales' => ['days' => 6, 'own' => false], 'demand' => true]);
         self::assertSame([[], ['old_sales']], [self::keys($reviewer['jobs']), self::keys($reviewer['notes'])]);
+        // CW-1211 (PG21): the loaded sales are late -> ask for a load, as before; CW's own nightly record is late -> it has stopped: tell the CW team.
+        self::assertSame(Words::TASK['old_sales']['text'], $by['old_sales']['text']);
+        self::assertStringContainsString('load the new sales', $by['old_sales']['text']);
+        $own = array_column(HomeTasks::build(4, ['buyer'], ['sales' => ['days' => 5, 'own' => true]] + $f)['notes'], null, 'key')['old_sales'];
+        self::assertSame(['Sales data is 5 days old', Words::TASK['old_sales']['text_own'], '/ui/purchasing/sales-history'], [$own['title'], $own['text'], $own['href']]);
+        self::assertStringContainsString('Tell the CW team', $own['text']);
+        self::assertStringNotContainsString(Words::ASK, $own['text'], 'not "ask Fazil": there is no file to load');
     }
 
     /**
