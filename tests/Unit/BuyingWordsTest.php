@@ -94,12 +94,13 @@ final class BuyingWordsTest extends TestCase
 
     /**
      * PHP keeps the last of two equal keys in a constant array without a word, so a group that names a key twice silently loses a
-     * text (REORDER_ITEM once had two `days`). Read the source: no group of Words repeats a key.
+     * text (REORDER_ITEM once had two `days`). Read the source: no group of Words repeats a key. A group may end `] + self::OTHER;` (CW-1259's
+     * take-back words over the hand-over's): that closes the group too, so the read never runs on into the next group.
      */
     public function testNoGroupOfWordsRepeatsAKey(): void
     {
         $src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Ui/Words.php');
-        self::assertGreaterThan(50, preg_match_all('/public const (\w+) = \[(.*?)\n    \];/s', $src, $groups, PREG_SET_ORDER));
+        self::assertGreaterThan(50, preg_match_all('/public const (\w+) = \[(.*?)\n    \](?: \+ self::\w+)?;/s', $src, $groups, PREG_SET_ORDER));
         foreach ($groups as $g) {
             preg_match_all("/^ {8}'([^']+)' =>/m", $g[2], $keys);
             $twice = array_keys(array_filter(array_count_values($keys[1]), static fn (int $n): bool => $n > 1));
