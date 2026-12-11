@@ -23,7 +23,7 @@ use CW\Reorder\SalesFold;
 final class OwnSalesAllStoresTest extends ReorderTestCase
 {
     private const ALL = 'vapeandgo,electrofag,vapebig,hayativapes,eluxsalt';
-    private const NOW = '2026-10-14 05:00:00'; // 06:00 in the UK (summer time): yesterday is 13 Oct
+    private const CLOCK = '2026-10-14 05:00:00'; // 06:00 in the UK (summer time): yesterday is 13 Oct (StockTestCase::NOW is the services' clock)
 
     private static function at(string $utc): \Closure
     {
@@ -119,7 +119,7 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
     {
         $s = $this->fiveStores();
         $this->setting('reorder.own_sales_stores', '"' . self::ALL . '"');
-        $fold = new SalesFold(self::$db, null, self::at(self::NOW));
+        $fold = new SalesFold(self::$db, null, self::at(self::CLOCK));
         $connects = $fold->connects();
         self::assertSame([
             $s['vpg']->channelId => ['at' => '2026-10-05 09:00:00.000000', 'how' => 't0'],
@@ -135,11 +135,11 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         self::assertSame('2026-10-03', DemandMath::date((int) $fold->firstDay()), 'the record starts at the earliest connect moment, a store without T0 too');
         // Not named: not in starts(), whatever its record (the record itself is kept for every store). A Settings instance reads its rows once.
         $this->setting('reorder.own_sales_stores', '"vapeandgo,eluxsalt"');
-        self::assertSame(['vapeandgo', 'eluxsalt'], array_values(array_column((new SalesFold(self::$db, null, self::at(self::NOW)))->starts(), 'code')));
+        self::assertSame(['vapeandgo', 'eluxsalt'], array_values(array_column((new SalesFold(self::$db, null, self::at(self::CLOCK)))->starts(), 'code')));
         // A store with no order and no T0 has not connected.
         $this->store('newshop');
         $this->setting('reorder.own_sales_stores', '"newshop"');
-        $fresh = new SalesFold(self::$db, null, self::at(self::NOW));
+        $fresh = new SalesFold(self::$db, null, self::at(self::CLOCK));
         self::assertSame([], $fresh->starts());
         self::assertArrayNotHasKey((int) self::$db->value("SELECT id FROM channel WHERE code = 'newshop'"), $fresh->connects());
     }
@@ -153,7 +153,7 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
     {
         $s = $this->fiveStores();
         $this->setting('reorder.own_sales_stores', '"' . self::ALL . '"');
-        $fold = new SalesFold(self::$db, null, self::at(self::NOW));
+        $fold = new SalesFold(self::$db, null, self::at(self::CLOCK));
         $r = $fold->run();
         self::assertSame(['2026-10-03', '2026-10-13', false], [$r['first'], $r['last'], $r['more']], 'every UK day from the earliest connect to yesterday, in one run');
         // The record holds every store's days, the connect days too.
@@ -166,7 +166,7 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
             'eluxsalt 2026-10-13 1', 'hayativapes 2026-10-07 3', 'hayativapes 2026-10-08 2', 'hayativapes 2026-10-11 1', 'vapeandgo 2026-10-05 2', 'vapeandgo 2026-10-06 3',
             'vapeandgo 2026-10-09 4', 'vapeandgo 2026-10-13 1', 'vapebig 2026-10-04 1', 'vapebig 2026-10-06 2', 'vapebig 2026-10-08 6 Y'], $rec);
 
-        $builder = new DemandBuilder(self::$db, null, self::at(self::NOW));
+        $builder = new DemandBuilder(self::$db, null, self::at(self::CLOCK));
         $b = $builder->rebuild();
         self::assertSame(['electrofag' => ['from' => '2026-10-04', 'to' => '2026-10-13'], 'eluxsalt' => ['from' => '2026-10-10', 'to' => '2026-10-13'],
             'hayativapes' => ['from' => '2026-10-08', 'to' => '2026-10-13'], 'vapeandgo' => ['from' => '2026-06-01', 'to' => '2026-10-13'],
@@ -227,18 +227,18 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         $x = $this->item('legacy', 100, 'Hayati only item');
         $hy = $this->store('hayativapes', 'orders_only');
         $this->setting('reorder.own_sales_stores', '"hayativapes"');
-        $none = new SalesFold(self::$db, null, self::at(self::NOW));
+        $none = new SalesFold(self::$db, null, self::at(self::CLOCK));
         self::assertSame([null, []], [$none->firstDay(), $none->due(3)], 'no store connected (no T0, no order): nothing to fold');
         $this->order($hy, 'W1.1', self::code($x), 1, '2026-10-06 23:17:00');
         $this->order($hy, 'W2.1', self::code($x), 4, '2026-10-09 12:00:00');
-        $fold = new SalesFold(self::$db, null, self::at(self::NOW));
+        $fold = new SalesFold(self::$db, null, self::at(self::CLOCK));
         self::assertSame('2026-10-07', DemandMath::date((int) $fold->firstDay()), 'no T0 anywhere: the first order starts the record');
         $fold->run();
-        $b = (new DemandBuilder(self::$db, null, self::at(self::NOW)))->rebuild();
+        $b = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
         self::assertSame(['hayativapes' => ['from' => '2026-10-08', 'to' => '2026-10-13']], $b['channels']);
         $d = $this->demandOf($x);
         self::assertSame(['0.5714', 4], [$d['rate'], (int) $d['units_365']], '4 units: 9-13 Oct (the 8th is before its first sale), at least 7 days');
-        $h = (new \CW\Reorder\ReorderList(self::$db, $this->pos, null, self::at(self::NOW)))->header();
+        $h = (new \CW\Reorder\ReorderList(self::$db, $this->pos, null, self::at(self::CLOCK)))->header();
         self::assertSame([['code' => 'hayativapes', 'from' => '2026-10-08', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true]], $h['channels'],
             'the header names the store from its record: the list never says "no sales data" for it');
     }
@@ -251,8 +251,8 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
     {
         $s = $this->fiveStores();
         $this->setting('reorder.own_sales_stores', '"vapeandgo,electrofag"');
-        (new SalesFold(self::$db, null, self::at(self::NOW)))->run();
-        $h = (new \CW\Reorder\ReorderList(self::$db, $this->pos, null, self::at(self::NOW)))->header();
+        (new SalesFold(self::$db, null, self::at(self::CLOCK)))->run();
+        $h = (new \CW\Reorder\ReorderList(self::$db, $this->pos, null, self::at(self::CLOCK)))->header();
         self::assertSame([
             ['code' => 'electrofag', 'from' => '2026-10-04', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true],
             ['code' => 'vapeandgo', 'from' => '2026-06-01', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true],
@@ -274,19 +274,19 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
     public function testNoChangeForItemsWhoseStoresAreNotSwitchedOn(): void
     {
         $s = $this->fiveStores();
-        (new SalesFold(self::$db, null, self::at(self::NOW)))->run();
+        (new SalesFold(self::$db, null, self::at(self::CLOCK)))->run();
         $row = static fn (int $sku): array => (array) self::$db->one('SELECT rate, rate_short, rate_long, rate_raw_30, valid_days_short, valid_days_long, excluded_anomaly, '
             . 'excluded_promo, excluded_oos, excluded_other, capped_days, units_365, first_sale_date, last_sale_date, CAST(monthly AS CHAR) AS m, CAST(detail AS CHAR) AS d '
             . 'FROM reorder_demand WHERE sku_id = ?', [$sku]);
         $this->setting('reorder.own_sales_stores', '""');
-        $b0 = (new DemandBuilder(self::$db, null, self::at(self::NOW)))->rebuild();
+        $b0 = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
         self::assertSame(['vapeandgo' => ['from' => '2026-06-01', 'to' => '2026-10-07'], 'vapebig' => ['from' => '2026-07-01', 'to' => '2026-10-01']], $b0['channels'],
             'nothing named: the imported history only, as before');
         $y0 = $row($s['y']);
         $x0 = $row($s['x']);
         self::assertSame(127 * 10 + 2 * 10 + 2 * 93 * 3, (int) $x0['units_365'], 'X: Vape and Go\'s import to 7 Oct, Vape Big\'s to 1 Oct (x2); the three others nothing');
         $this->setting('reorder.own_sales_stores', '"vapeandgo,electrofag"');
-        (new DemandBuilder(self::$db, null, self::at(self::NOW)))->rebuild();
+        (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
         self::assertSame($y0, $row($s['y']), 'Y (Vape Big only, not named): the same, byte for byte');
         self::assertSame(1278 + 7 + 2 * 93 * 3, (int) $row($s['x'])['units_365'], 'X: Vape and Go\'s and Electrofag\'s records; Vape Big still its import only');
     }
