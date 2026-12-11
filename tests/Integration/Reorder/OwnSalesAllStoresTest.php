@@ -66,7 +66,7 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
      *   vapeandgo   website, T0 5 Oct 09:00 UTC          -> its record from 6 Oct; imported 1 Jun - 7 Oct (10 a day): 1 Jun - 5 Oct used
      *   electrofag  website, first order 3 Oct 05:48 UTC -> from 4 Oct; nothing imported
      *   vapebig     website, first order 3 Oct 23:30 UTC (00:30 on the 4th in the UK) -> from 5 Oct; imported 1 Jul - 1 Oct (3 a day of a pack
-     *               of 2), so 2 to 4 Oct no source has
+     *               of 2), so 2 to 4 Oct no source has; Y sells there too (6 on the 8th, 1 on the 12th)
      *   hayativapes orders_only, first order 6 Oct 23:17 UTC (00:17 on the 7th in the UK, 3 units: the orders of before the connect, sent at
      *               once, as on 2 Dec) -> from 8 Oct
      *   eluxsalt    orders_only, first order 9 Oct 10:00 UTC -> from 10 Oct
@@ -104,6 +104,7 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         $this->order($vb, 'b1', 'VB9', 1, '2026-10-03 23:30:00');
         $this->order($vb, 'b2', 'VB9', 2, '2026-10-06 12:00:00');
         $this->order($vb, 'b3', 'VBY', 6, '2026-10-08 12:00:00');
+        $this->order($vb, 'b4', 'VBY', 1, '2026-10-12 12:00:00'); // Vape Big sold the day before yesterday: not silent (round 1, D2)
         // Hayati: the connect day's 3 units are the orders of before (not used); 2 on the 8th, 1 on the 11th.
         $this->order($hy, 'W1.1', $cx, 3, '2026-10-06 23:17:00');
         $this->order($hy, 'W2.1', $cx, 2, '2026-10-08 12:00:00');
@@ -156,15 +157,15 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         $fold = new SalesFold(self::$db, null, self::at(self::CLOCK));
         $r = $fold->run();
         self::assertSame(['2026-10-03', '2026-10-13', false], [$r['first'], $r['last'], $r['more']], 'every UK day from the earliest connect to yesterday, in one run');
-        // The record holds every store's days, the connect days too.
+        // The record holds every store's days after its connect day.
         $rec = [];
         foreach (self::$db->all('SELECT c.code, d.external_variant_id AS v, d.sale_date, d.units FROM reorder_sales_day d JOIN channel c ON c.id = d.channel_id '
             . 'WHERE d.units <> 0 ORDER BY c.code, d.sale_date, d.external_variant_id') as $row) {
             $rec[] = "{$row['code']} {$row['sale_date']} {$row['units']}" . ($row['v'] === 'VBY' ? ' Y' : '');
         }
-        self::assertSame(['electrofag 2026-10-03 1', 'electrofag 2026-10-04 2', 'electrofag 2026-10-12 5', 'eluxsalt 2026-10-09 2', 'eluxsalt 2026-10-10 4',
-            'eluxsalt 2026-10-13 1', 'hayativapes 2026-10-07 3', 'hayativapes 2026-10-08 2', 'hayativapes 2026-10-11 1', 'vapeandgo 2026-10-05 2', 'vapeandgo 2026-10-06 3',
-            'vapeandgo 2026-10-09 4', 'vapeandgo 2026-10-13 1', 'vapebig 2026-10-04 1', 'vapebig 2026-10-06 2', 'vapebig 2026-10-08 6 Y'], $rec);
+        // CW-1211 round 1 (D4): an order of before a store's record (its connect day's, Hayati's catch-up) is not in the record at all.
+        self::assertSame(['electrofag 2026-10-04 2', 'electrofag 2026-10-12 5', 'eluxsalt 2026-10-10 4', 'eluxsalt 2026-10-13 1', 'hayativapes 2026-10-08 2',
+            'hayativapes 2026-10-11 1', 'vapeandgo 2026-10-06 3', 'vapeandgo 2026-10-09 4', 'vapeandgo 2026-10-13 1', 'vapebig 2026-10-06 2', 'vapebig 2026-10-08 6 Y', 'vapebig 2026-10-12 1 Y'], $rec);
 
         $builder = new DemandBuilder(self::$db, null, self::at(self::CLOCK));
         $b = $builder->rebuild();
@@ -176,9 +177,10 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         ksort($listings);
         self::assertSame(['electrofag', 'eluxsalt', 'hayativapes', 'vapeandgo', 'vapebig'], array_keys($listings), 'one listing on each store');
         // Units of the 365 days, per store: the record after its connect day, the import before.
-        self::assertSame(['electrofag' => 2 + 5, 'eluxsalt' => 4 + 1, 'hayativapes' => 2 + 1, 'vapeandgo' => 127 * 10 + 3 + 4 + 1, 'vapebig' => 93 * 3 + 2],
-            array_map(static fn (array $l): int => (int) $l['units_365'], $listings), 'Vape and Go: 1 Jun - 5 Oct imported (127 days), then 3 + 4 + 1');
-        self::assertSame(7 + 5 + 3 + 1278 + 2 * 281, (int) $d['units_365'], 'the item: the five summed, Vape Big\'s packs of 2 as 2 units');
+        self::assertSame(['electrofag' => 2 + 5, 'eluxsalt' => 4 + 1, 'hayativapes' => 2 + 1, 'vapeandgo' => 127 * 10 + 3 + 4 + 1, 'vapebig' => 2 * (93 * 3 + 2)],
+            array_map(static fn (array $l): int => (int) $l['units_365'], $listings), 'Vape and Go: 1 Jun - 5 Oct imported (127 days), then 3 + 4 + 1; '
+            . 'a named store\'s line is in warehouse units (round 1, D7): Vape Big\'s packs of 2 as 2 units');
+        self::assertSame(7 + 5 + 3 + 1278 + 2 * 281, (int) $d['units_365'], 'the item: the five summed');
         self::assertSame(58 + 7 + 2 * 5 + 3 + 5, (int) $d['monthly']['2026-10'], 'October: Vape and Go 50 imported + 8 recorded, Vape Big 3 imported + 2 recorded (x2)');
         // The three stores with no import, by hand (DemandMath, defaults 28 / 91 days, 7 / 21 days, half and half, min 7 days):
         self::assertSame(['0.7000', 'short', 10], [$listings['electrofag']['rate'], $listings['electrofag']['method'], $listings['electrofag']['valid_long']],
@@ -195,21 +197,21 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
             $qVpg[DemandMath::day($row[1])] = 10;
         }
         $qVpg += [DemandMath::day('2026-10-06') => 3, DemandMath::day('2026-10-09') => 4, DemandMath::day('2026-10-13') => 1];
-        $qVb = [];
+        $qVb = []; // warehouse units: packs of 2
         foreach (self::daily('VB9', '2026-07-01', '2026-10-01', 3) as $row) {
-            $qVb[DemandMath::day($row[1])] = 3;
+            $qVb[DemandMath::day($row[1])] = 6;
         }
-        $qVb[DemandMath::day('2026-10-06')] = 2;
+        $qVb[DemandMath::day('2026-10-06')] = 4;
         $gapVb = [DemandMath::day('2026-10-02') => true, DemandMath::day('2026-10-03') => true, DemandMath::day('2026-10-04') => true];
         $rVpg = $math->listing($end, DemandMath::day('2026-06-01'), $qVpg);
         $rVb = $math->listing($end, DemandMath::day('2026-07-01'), $qVb, [], [], [], [], false, $gapVb);
         self::assertSame([DemandMath::e4($rVpg['rate_e4']), DemandMath::e4($rVb['rate_e4'])], [$listings['vapeandgo']['rate'], $listings['vapebig']['rate']]);
         self::assertSame([0, 3], [(int) $listings['vapeandgo']['excluded']['nodata'], (int) $listings['vapebig']['excluded']['nodata']],
             'Vape Big: 2-4 Oct no source has (its long window starts after 1 Jul); Vape And Go none (its import runs into its record)');
-        self::assertSame(DemandMath::e4(7000 + 4286 + 7143 + $rVpg['rate_e4'] + 2 * $rVb['rate_e4']), $d['rate'], 'the item\'s rate: the five listings summed (Vape Big x2)');
+        self::assertSame(DemandMath::e4(7000 + 4286 + 7143 + $rVpg['rate_e4'] + $rVb['rate_e4']), $d['rate'], 'the item\'s rate: the five lines summed (warehouse units)');
         // Item Y (Vape Big only): its import, then its record (6 on the 8th).
         $y = $this->demandOf($s['y']);
-        self::assertSame(93 * 4 + 6, (int) $y['units_365']);
+        self::assertSame(93 * 4 + 6 + 1, (int) $y['units_365']);
         // The item page works the same out, day by day: Hayati's connect day is before its record ("no data"), the 8th is counted.
         $item = $builder->item($s['x']);
         self::assertSame($d['rate'], DemandMath::e4($item['rate_e4']));
@@ -231,15 +233,17 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         self::assertSame([null, []], [$none->firstDay(), $none->due(3)], 'no store connected (no T0, no order): nothing to fold');
         $this->order($hy, 'W1.1', self::code($x), 1, '2026-10-06 23:17:00');
         $this->order($hy, 'W2.1', self::code($x), 4, '2026-10-09 12:00:00');
+        $this->order($hy, 'W3.1', self::code($x), 1, '2026-10-12 12:00:00'); // a sale the day before yesterday: not silent (round 1, D2)
         $fold = new SalesFold(self::$db, null, self::at(self::CLOCK));
         self::assertSame('2026-10-07', DemandMath::date((int) $fold->firstDay()), 'no T0 anywhere: the first order starts the record');
         $fold->run();
         $b = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
         self::assertSame(['hayativapes' => ['from' => '2026-10-08', 'to' => '2026-10-13']], $b['channels']);
         $d = $this->demandOf($x);
-        self::assertSame(['0.5714', 4], [$d['rate'], (int) $d['units_365']], '4 units: 9-13 Oct (the 8th is before its first sale), at least 7 days');
+        self::assertSame(['0.7143', 5], [$d['rate'], (int) $d['units_365']], '5 units: 9-13 Oct (the 8th is before its first sale), at least 7 days');
         $h = (new \CW\Reorder\ReorderList(self::$db, $this->pos, null, self::at(self::CLOCK)))->header();
-        self::assertSame([['code' => 'hayativapes', 'from' => '2026-10-08', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true]], $h['channels'],
+        self::assertSame([['code' => 'hayativapes', 'from' => '2026-10-08', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true, 'silent' => false,
+            'silent_since' => null]], $h['channels'],
             'the header names the store from its record: the list never says "no sales data" for it');
     }
 
@@ -254,17 +258,17 @@ final class OwnSalesAllStoresTest extends ReorderTestCase
         (new SalesFold(self::$db, null, self::at(self::CLOCK)))->run();
         $h = (new \CW\Reorder\ReorderList(self::$db, $this->pos, null, self::at(self::CLOCK)))->header();
         self::assertSame([
-            ['code' => 'electrofag', 'from' => '2026-10-04', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true],
-            ['code' => 'vapeandgo', 'from' => '2026-06-01', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true],
-            ['code' => 'vapebig', 'from' => '2026-07-01', 'to' => '2026-10-01', 'stale' => true, 'days_ago' => 13, 'own' => false],
+            ['code' => 'electrofag', 'from' => '2026-10-04', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true, 'silent' => false, 'silent_since' => null],
+            ['code' => 'vapeandgo', 'from' => '2026-06-01', 'to' => '2026-10-13', 'stale' => false, 'days_ago' => 1, 'own' => true, 'silent' => false, 'silent_since' => null],
+            ['code' => 'vapebig', 'from' => '2026-07-01', 'to' => '2026-10-01', 'stale' => true, 'days_ago' => 13, 'own' => false, 'silent' => false, 'silent_since' => null],
         ], $h['channels'], 'Vape and Go\'s import ends on 7 Oct, but Reorder uses its record to the 13th; Vape Big is not named: its import, 13 days old');
         self::assertSame(3, $h['stale_days']);
         // The fold stops: five days later nothing new is folded; the named stores' days are 6 days old.
         $later = (new \CW\Reorder\ReorderList(self::$db, $this->pos, null, self::at('2026-10-19 05:00:00')))->header();
         self::assertSame([['electrofag', '2026-10-13', true, 6, true], ['vapeandgo', '2026-10-13', true, 6, true], ['vapebig', '2026-10-01', true, 18, false]],
             array_map(static fn (array $c): array => [$c['code'], $c['to'], $c['stale'], $c['days_ago'], $c['own']], $later['channels']));
-        self::assertSame([['code' => 'vapeandgo', 'from' => '2026-10-06', 'to' => '2026-10-13'], ['code' => 'electrofag', 'from' => '2026-10-04', 'to' => '2026-10-13']],
-            array_values($later['own']), 'the record\'s lines as before (PG9, in store order)');
+        self::assertSame([['code' => 'electrofag', 'from' => '2026-10-04', 'to' => '2026-10-13'], ['code' => 'vapeandgo', 'from' => '2026-10-06', 'to' => '2026-10-13']],
+            array_values($later['own']), 'the record\'s lines (PG9), from the coverage (round 1, D12: by store code)');
     }
 
     /**

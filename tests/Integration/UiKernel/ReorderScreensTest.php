@@ -260,6 +260,12 @@ final class ReorderScreensTest extends KernelUiTestCase
     public function testTheLayoutOfAnEmptyList(): void
     {
         $web = $this->signIn($this->uiUser('purchasing_manager'));
+        // CW-1211 (0102, D11): stores are named for CW's own record: the list says the record is awaited, never "ask for a load"
+        $page = $web->get('/ui/purchasing/reorder');
+        self::assertSame(200, $page->status, $page->describe());
+        self::assertStringContainsString(Words::REORDER['own_waiting'], $page->text());
+        self::assertStringNotContainsString(Words::REORDER['no_data_text'], $page->text());
+        $this->setting('reorder.own_sales_stores', '""');
         $page = $web->get('/ui/purchasing/reorder');
         self::assertSame(200, $page->status, $page->describe());
         self::assertStringContainsString(Words::REORDER['no_data'], $page->text());

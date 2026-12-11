@@ -97,9 +97,9 @@ final class SalesFoldTest extends ReorderTestCase
         $this->history($vpg, '2026-06-01', '2026-10-01', self::daily('901', '2026-06-01', '2026-10-01', 10));
         self::$db->exec("INSERT INTO channel_opening (channel_id, t0_at, t0_last_order_id) VALUES (?, '2026-10-05 09:00:00', 1)", [$vpg]);
         for ($d = DemandMath::day('2026-10-05'); $d <= DemandMath::day('2026-10-13'); $d++) {
-            self::$db->exec("INSERT INTO reorder_fold_day (fold_date, folded_at) VALUES (?, NOW(6))", [DemandMath::date($d)]);
-            if ($d >= DemandMath::day('2026-10-06')) {
-                self::$db->exec("INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, folded_at) VALUES (?, '901', ?, 20, NOW(6))",
+            self::$db->exec("INSERT INTO reorder_fold_day (fold_date, folded_at, fold_rule) VALUES (?, NOW(6), 2)", [DemandMath::date($d)]);
+            if ($d >= DemandMath::day('2026-10-06')) { // CW-1211 (D7): the record also keeps its warehouse units as sold (u = 1 here)
+                self::$db->exec("INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, central, folded_at) VALUES (?, '901', ?, 20, 20, NOW(6))",
                     [$vpg, DemandMath::date($d)]);
             }
         }

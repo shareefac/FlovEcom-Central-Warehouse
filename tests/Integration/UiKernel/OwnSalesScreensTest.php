@@ -61,8 +61,9 @@ final class OwnSalesScreensTest extends KernelUiTestCase
         $this->history($vpg, DemandMath::date($today - 120), DemandMath::date($today - 40), self::daily('901', DemandMath::date($today - 120), DemandMath::date($today - 40), 5));
         self::$db->exec("INSERT INTO channel_opening (channel_id, t0_at, t0_last_order_id) VALUES (?, ?, 1)", [$vpg, DemandMath::date($today - 30) . ' 09:00:00']);
         for ($d = $today - 30; $d <= $today - 1; $d++) {
-            self::$db->exec('INSERT INTO reorder_fold_day (fold_date, folded_at) VALUES (?, NOW(6))', [DemandMath::date($d)]);
-            self::$db->exec("INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, folded_at) VALUES (?, '901', ?, 6, NOW(6))", [$vpg, DemandMath::date($d)]);
+            self::$db->exec('INSERT INTO reorder_fold_day (fold_date, folded_at, fold_rule) VALUES (?, NOW(6), 2)', [DemandMath::date($d)]);
+            self::$db->exec("INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, central, folded_at) VALUES (?, '901', ?, 6, 6, NOW(6))",
+                [$vpg, DemandMath::date($d)]);
         }
         $this->setting('reorder.own_sales_stores', '"vapeandgo"');
         $this->builder()->rebuild(); // the demand worked out after the load (else What to buy says "new sales were loaded since")
