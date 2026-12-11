@@ -24259,7 +24259,8 @@ label again (its allocation live, held shop_unknown, exactly as listed; no pin, 
 shop with that number, paid, the label's day within [paid UK day - 1, + 21] as MC10; a flat product), shows the plan (the keys replanDays plans
 for the labels' days: as things are it must change nothing; with the placements written inside a transaction ROLLED BACK it may move only the
 listed labels' prices, held -> order, and split again the day lines of their own day x product keys, every row's pence the same, every touched
-bill still its net; with the profit days and orders it moves, DeliveryBills::moves(): the guarded write's own sums), and with --apply writes
+bill still its net; with the profit days and orders it moves, DeliveryBills::moves(): the guarded write's own sums; its sha256 printed: an
+apply naming it refuses, nothing written, when its own plan is another: lesson 18, the figures the owner was shown are the ones written), and with --apply writes
 in ONE transaction the placements, the labels' days due (carrier_replan_due) and the audit row `delivery_label.place`, then plans those days
 through replanDays() (the guarded write: the profit days move in it; a busy key's day stays due for the nightly or a run again: 'pending'),
 then checks the result (each label on its order, the plan of the days changes nothing, the rows' allocations what the plan showed). The undo

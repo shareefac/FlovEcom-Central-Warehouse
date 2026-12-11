@@ -1201,11 +1201,14 @@ final class RoyalMailBills
      *     rows' allocations what step 2 showed).
      *
      * A run again after a 'pending' apply (or undo) finishes it (the placements are there: no write but the plan); after a finished one: 'same'.
+     * $planSha (lesson 18: what the owner was shown is what is written): the plan's sha256 a dry run printed (plan_sha256); given, an apply that
+     * starts refuses ('plan_changed', nothing written) when its own plan is another (a label, a row or an order's paid day changed meanwhile).
      *
      * @param list<array<string, mixed>> $list each: alloc_id, invoice_id, label_id, day, pence, channel_id, order_no
-     * @return array<string, mixed> result (dry | applied | undone | pending | same), labels, plan, moves, shops, orders, held, bills, due, seconds
+     * @return array<string, mixed> result (dry | resume | applied | undone | pending | same | differs), labels, plan, plan_sha256, moves, shops,
+     *   orders, held, bills, due, settled, seconds
      */
-    public function placeLabels(Caller $caller, int $accountId, array $list, string $ticket, bool $undo = false, bool $apply = false): array
+    public function placeLabels(Caller $caller, int $accountId, array $list, string $ticket, bool $undo = false, bool $apply = false, ?string $planSha = null): array
     {
         if ($caller->staffUserId !== null || !str_starts_with($caller->actor, 'system:')) {
             throw new CwException('forbidden', 'labels are placed by hand only by the server tool (CW-1247): never from a screen', 403);
@@ -1216,7 +1219,7 @@ final class RoyalMailBills
         }
         $want = self::placeList($list);
         $since = microtime(true);
-        return $this->bills->inLock(function () use ($caller, $accountId, $want, $ticket, $undo, $apply, $since): array {
+        return $this->bills->inLock(function () use ($caller, $accountId, $want, $ticket, $undo, $apply, $since, $planSha): array {
             $this->notHeld();
             $account = CarrierSettings::account($this->db, $accountId);
             if ($account['state'] !== 'active') {
@@ -1232,7 +1235,7 @@ final class RoyalMailBills
             $days = array_values(array_unique(array_map(static fn (array $l): string => (string) $l['day'], $proof['labels'])));
             sort($days, SORT_STRING);
             $out = ['result' => null, 'mode' => $undo ? 'undo' : 'place', 'state' => $proof['state'], 'labels' => $proof['labels'], 'days' => $days, 'plan' => null,
-                'moves' => [], 'shops' => [], 'orders' => [], 'held' => null, 'bills' => [], 'due' => [], 'settled' => null, 'seconds' => null];
+                'plan_sha256' => null, 'moves' => [], 'shops' => [], 'orders' => [], 'held' => null, 'bills' => [], 'due' => [], 'settled' => null, 'seconds' => null];
             if ($proof['state'] === 'done') {
                 $out['settled'] = $this->placeSettled($account, $proof['labels'], $days, $undo, null);
                 $out['result'] = $out['settled']['ok'] ? 'same' : 'differs';
@@ -1242,8 +1245,12 @@ final class RoyalMailBills
             $plan = null;
             if ($proof['state'] === 'start') {
                 $plan = $this->placePlan($account, $proof['labels'], $days, $ticket, $undo, $caller);
-                $out = array_replace($out, ['plan' => $plan['plan'], 'moves' => $plan['moves'], 'shops' => $plan['shops'], 'orders' => $plan['orders'], 'held' => $plan['held'],
-                    'bills' => $plan['bills']]);
+                $out = array_replace($out, ['plan' => $plan['plan'], 'plan_sha256' => $plan['sha256'], 'moves' => $plan['moves'], 'shops' => $plan['shops'],
+                    'orders' => $plan['orders'], 'held' => $plan['held'], 'bills' => $plan['bills']]);
+                if ($apply && $planSha !== null && !hash_equals($plan['sha256'], $planSha)) {
+                    throw new CwException('plan_changed', 'the plan is not the one shown (its sha256 is ' . $plan['sha256'] . '): nothing was written; run the dry run again '
+                        . 'and show its figures', 409);
+                }
             }
             if (!$apply) {
                 $out['result'] = $proof['state'] === 'start' ? 'dry' : 'resume';
@@ -1580,7 +1587,8 @@ final class RoyalMailBills
         sort($after, SORT_STRING);
         $plan = ['end' => array_map([PooledPlanner::class, 'identity'], $s1['end']), 'add' => array_map([PooledPlanner::class, 'identity'], $s1['add']),
             'keys' => count($keys), 'rows' => count($rows)];
-        return ['plan' => $plan, 'sha256' => hash('sha256', json_encode([$plan['end'], $plan['add']], JSON_THROW_ON_ERROR)), 'moves' => $moves, 'shops' => $shops,
+        return ['plan' => $plan, 'sha256' => hash('sha256', json_encode([$plan['end'], $plan['add'], $moves, $undo ? 'undo' : 'place'], JSON_THROW_ON_ERROR)),
+            'moves' => $moves, 'shops' => $shops,
             'orders' => $orders, 'held' => ['before' => $heldBefore, 'after' => $heldBefore + $heldDelta], 'bills' => $bills, 'rows_after' => $after];
     }
 

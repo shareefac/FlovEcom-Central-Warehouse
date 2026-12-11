@@ -100,6 +100,24 @@ final class HandPlacedLabelsTest extends HandLabelsTestCase
         self::assertSame($ids, self::identities());
     }
 
+    /** Lesson 18: what the owner was shown is what is written: an apply naming its dry run's plan refuses when the plan changed meanwhile. */
+    public function testAnApplyNamingItsDryRunsPlanRefusesAnotherPlan(): void
+    {
+        $list = $this->list();
+        $dry = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', (string) $dry['plan_sha256']);
+        self::assertSame($dry['plan_sha256'], self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET)['plan_sha256'], 'the same plan, the same sha');
+        // a Vape and Go label of 24 Nov on no parcel comes in (the report import plans it at once): the day line is split between other holders now
+        RmFixtures::labels(self::rm(), self::system(), $this->acct['account'], [RmFixtures::label('JV000001003GB', 'TPM24HV', '2026-11-24', '1360003')], 'report');
+        $before = $this->state();
+        $e = self::refused(fn () => self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $dry['plan_sha256']));
+        self::assertSame('plan_changed', $e->errorCode);
+        self::assertSame($before, $this->state(), 'nothing written');
+        $again = self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET);
+        self::assertNotSame($dry['plan_sha256'], $again['plan_sha256']);
+        self::assertSame('applied', self::rm()->placeLabels(self::system(), $this->acct['account'], $list, self::TICKET, false, true, $again['plan_sha256'])['result']);
+    }
+
     public function testTheRealWriteInsideARolledBackTransactionIsWhatTheDryRunShows(): void
     {
         $before = $this->state();
