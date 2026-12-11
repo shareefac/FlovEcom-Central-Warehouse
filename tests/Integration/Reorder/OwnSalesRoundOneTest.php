@@ -63,7 +63,7 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
     }
 
     /** @return array<string, mixed> the item's listing line of a store in the stored demand */
-    private function line(int $sku, string $store): array
+    private function lineOf(int $sku, string $store): array
     {
         return array_column($this->demandOf($sku)['detail']['listings'], null, 'channel')[$store];
     }
@@ -109,7 +109,7 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
         self::assertSame(['2026-10-06 1 0', '2026-10-07 1 0', '2026-10-08 1 0', '2026-10-09 1 0', '2026-10-10 1 0'], $oos(), 'the days that ended at 0');
         self::assertSame(13, (int) self::$db->value('SELECT COUNT(*) FROM reorder_stock_fold'));
         (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
-        $l = $this->line($x, 'vapeandgo');
+        $l = $this->lineOf($x, 'vapeandgo');
         self::assertSame([4, 8, '2.7500', 'short'], [(int) $l['excluded']['oos'], (int) $l['valid_long'], $l['rate'], $l['method']],
             'the 7th-10th left out as sold out (the 6th sold, so it counts): 22 units in 8 days');
         $math = new DemandMath();
@@ -148,7 +148,7 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
         $b = self::recordedBuild(self::CLOCK);
         self::assertSame(['from' => '2026-10-03', 'to' => '2026-10-07', 'own' => true, 'own_from' => '2026-10-03', 'silent' => true, 'silent_since' => '2026-10-07'],
             $b['coverage']['electrofag']);
-        $l = $this->line($x, 'electrofag');
+        $l = $this->lineOf($x, 'electrofag');
         self::assertSame(['2.1429', 'min7', 5, 86, '2026-10-07'], [$l['rate'], $l['method'], (int) $l['valid_long'], (int) $l['excluded']['nodata'], $l['window_end']],
             'its window ends on its last sale (3-7 Oct used); 9 Jul - 2 Oct, before it connected, are "before the history"; 8-13 Oct are not in it');
         $h = array_column(self::header(self::CLOCK)['channels'], null, 'code');
@@ -213,7 +213,7 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
         $later = '2026-10-23 05:00:00';
         $b = self::recordedBuild($later);
         self::assertSame(['from' => '2026-06-01', 'to' => '2026-10-13'], $b['channels']['vapeandgo'], 'its last own day, not the import\'s 22nd');
-        self::assertSame('2026-10-13', $this->line($x, 'vapeandgo')['window_end']);
+        self::assertSame('2026-10-13', $this->lineOf($x, 'vapeandgo')['window_end']);
         $h = array_column(self::header($later)['channels'], null, 'code')['vapeandgo'];
         self::assertSame(['2026-10-13', true, true, 10], [$h['to'], $h['stale'], $h['own'], $h['days_ago']]);
     }
@@ -244,7 +244,7 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
             'the import alone flags the 6th and 7th as a promotion (the fixture holds)');
         $this->setting('reorder.own_sales_stores', '"vapeandgo"');
         (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
-        $l = $this->line($x, 'vapeandgo');
+        $l = $this->lineOf($x, 'vapeandgo');
         self::assertSame([0, 0], [(int) $l['excluded']['promo'], (int) $l['excluded']['oos']], 'no imported promotion or sold-out day on the record\'s days');
         $item = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->item($x);
         $days = array_column($item['listings'][0]['days'], null, 'date');
@@ -270,7 +270,7 @@ final class OwnSalesRoundOneTest extends ReorderTestCase
         self::$db->exec('UPDATE channel_listing SET units_per_item = 1 WHERE id = ?', [$lid]);
         (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
         $d = $this->demandOf($x);
-        self::assertSame([15, 15, 1], [(int) $d['units_365'], (int) $d['monthly']['2026-10'], (int) $this->line($x, 'vapebig')['u']], 'warehouse units as sold');
+        self::assertSame([15, 15, 1], [(int) $d['units_365'], (int) $d['monthly']['2026-10'], (int) $this->lineOf($x, 'vapebig')['u']], 'warehouse units as sold');
     }
 
     /**

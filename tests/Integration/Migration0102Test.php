@@ -95,7 +95,7 @@ final class Migration0102Test extends IntegrationTestCase
     }
 
     /** Runs $statements as the migrator does, on one connection; a "stop" after $stop of them is the connection's end: its open transaction rolls back. */
-    private static function run(Db $db, array $statements, ?int $stop = null): void
+    private static function runSql(Db $db, array $statements, ?int $stop = null): void
     {
         foreach ($statements as $i => $st) {
             if ($stop !== null && $i >= $stop) {
@@ -162,18 +162,18 @@ final class Migration0102Test extends IntegrationTestCase
         self::assertSame(explode(',', self::STORES), \CW\Reorder\ReorderSettings::engine(new Settings($db))['own_stores']);
 
         // Again: nothing more. From the start state, stopped after ANY statement (a stop inside the transaction rolls it back), then run: the same.
-        self::run($db, $statements);
+        self::runSql($db, $statements);
         self::assertSame($after, self::state($db), 'a second run adds nothing');
         for ($stop = 1; $stop < count($statements); $stop++) {
             self::reset($db);
-            self::run($db, $statements, $stop);
+            self::runSql($db, $statements, $stop);
             if ($stop > $start) {
                 $mid = self::state($db);
                 self::assertSame([['v' => '""', 'provisional' => 1, 'updated_actor' => 'system:migrate']], $mid['setting'], "stopped after statement {$stop} (inside the "
                     . 'transaction): the start state');
                 self::assertSame([], $mid['audit']);
             }
-            self::run($db, $statements);
+            self::runSql($db, $statements);
             self::assertSame($after, self::state($db), "stopped after statement {$stop}, run again: the same");
         }
     }
@@ -185,7 +185,7 @@ final class Migration0102Test extends IntegrationTestCase
         $statements = SqlSplitter::split($sql);
         $key = self::KEY;
         $switch = static function () use ($db, $statements): array {
-            self::run($db, $statements);
+            self::runSql($db, $statements);
             return [self::state($db)['setting'], array_map(static fn (array $h): int => (int) $h['version'],
                 array_values(array_filter(self::state($db)['history'], static fn (array $h): bool => $h['subject_key'] === self::KEY))), self::state($db)['audit']];
         };
