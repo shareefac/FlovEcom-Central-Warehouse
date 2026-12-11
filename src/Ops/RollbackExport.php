@@ -53,7 +53,8 @@ final class RollbackExport
     /** The website's order flow (Words::MOVEMENT): not read, only counted. */
     public const WEBSITE_TYPES = ['reserve', 'release', 'expire', 'commit', 'commit_release', 'adopt', 'uncancel', 'cancel', 'ship', 'unship', 'return'];
     /** The types a person (or a CW job) books that ERPNext does not have. */
-    public const CARRIED_TYPES = ['goods_in', 'supplier_return', 'adjustment', 'count', 'write_off', 'transfer_out', 'transfer_in', 'trade_sale', 'stock_out'];
+    public const CARRIED_TYPES = ['goods_in', 'supplier_return', 'adjustment', 'count', 'write_off', 'transfer_out', 'transfer_in', 'trade_sale', 'stock_out',
+        'trade_buyback']; // the CW-1259 rollback build: a take-back's stock, carried as stock that came in (a Material Receipt), as the take-back release does
     /** A join of duplicate items and its undoing (DecisionService::MERGE_MOVEMENTS): CW's own, never carried (RB14). */
     public const JOIN_TYPES = ['merge_in', 'merge_out', 'split_in', 'split_out'];
     /** Why a row is not carried (Words::ROLLBACK_REASON says each in words), in the order the counts list them. */
