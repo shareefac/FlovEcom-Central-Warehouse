@@ -184,7 +184,7 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
     /**
      * G4: sold out per store, from the figure of the warehouse it sells from (a store has exactly one: uq_channel_one_sellable), against the
      * smallest pack of its listings. (a) A pack of 5 with 2 left at the day's end cannot sell a pack: sold out. (b) The same item sold by
-     * Vape Big from VERIFY (at 0) and by Electrofag from MAIN (plenty): sold out at Vape Big only.
+     * Vape Big from a second building, MAIN2 (at 0), and by Electrofag from MAIN (plenty): sold out at Vape Big only.
      */
     public function testG4SoldOutPerStoreAPackBelowItsSizeAndTheStoresOwnWarehouse(): void
     {
@@ -194,11 +194,12 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
         $f = $this->item('legacy', 1000, 'Filler item');
         $vb = $this->store('vapebig');
         $ef = $this->store('electrofag');
-        $verify = self::warehouseId('VERIFY');
-        self::$db->exec('UPDATE channel_warehouse SET warehouse_id = ? WHERE channel_id = ?', [$verify, $vb->channelId]); // Vape Big sells from VERIFY
-        $this->book('goods_in', $s, 3, 'VERIFY');
-        $this->book('goods_in', $p, 12, 'VERIFY');
-        $this->book('goods_in', $f, 1000, 'VERIFY');
+        self::$db->exec("INSERT INTO warehouse (code, name, is_sellable) VALUES ('MAIN2', 'Second building', 1)");
+        $verify = self::warehouseId('MAIN2');
+        self::$db->exec('UPDATE channel_warehouse SET warehouse_id = ? WHERE channel_id = ?', [$verify, $vb->channelId]); // Vape Big sells from MAIN2
+        $this->book('goods_in', $s, 3, 'MAIN2');
+        $this->book('goods_in', $p, 12, 'MAIN2');
+        $this->book('goods_in', $f, 1000, 'MAIN2');
         self::$db->exec("UPDATE stock_ledger SET created_at = '2026-09-26 00:00:00' WHERE sku_id IN (?, ?, ?)", [$p, $s, $f]);
         $this->listing($vb, 'P5', $p, 5);
         $this->listing($vb, 'S1', $s);
@@ -209,8 +210,8 @@ final class OwnSalesRoundTwoTest extends ReorderTestCase
         $this->order($ef, 'd1', 'FE', 1, '2026-10-01 09:30:00');
         $this->everyDay($vb, 'F1', 2, 13);
         $this->everyDay($ef, 'FE', 2, 13, 'g');
-        $this->order($vb, 'p2', 'P5', 2, '2026-10-02 12:00:00'); // 10 of VERIFY's 12: 2 left from the 2nd
-        $this->order($vb, 's2', 'S1', 3, '2026-10-02 12:00:00'); // 3 of VERIFY's 3: 0 left from the 2nd
+        $this->order($vb, 'p2', 'P5', 2, '2026-10-02 12:00:00'); // 10 of MAIN2's 12: 2 left from the 2nd
+        $this->order($vb, 's2', 'S1', 3, '2026-10-02 12:00:00'); // 3 of MAIN2's 3: 0 left from the 2nd
         $this->order($ef, 's3', 'SE', 3, '2026-10-02 13:00:00'); // MAIN keeps 997
         $this->setting('reorder.own_sales_stores', '"vapebig,electrofag"');
         (new SalesFold(self::$db, null, self::at(self::CLOCK)))->run();
