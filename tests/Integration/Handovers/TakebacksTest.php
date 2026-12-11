@@ -379,8 +379,8 @@ final class TakebacksTest extends HandoversTestCase
         $id = self::$db->insert("INSERT INTO counterparty_entry (counterparty_id, kind, amount, document_id, created_actor) VALUES (?, 'takeback', -5.00, ?, 'test')", [$cp, $d->id]);
         self::assertStringContainsString('take-back draft #' . $d->id . ' is draft but has sums or entries', implode(' | ', HandoverInvariants::check(self::$db)));
         self::$db->exec('DELETE FROM counterparty_entry WHERE id = ?', [$id]);
-        // H1: the entry of a final take-back with the wrong sign (+ instead of -).
-        self::$db->exec("UPDATE counterparty_entry SET amount = 2.40 WHERE document_id = ? AND kind = 'takeback'", [$p->id]);
+        // H1: the entry of a final take-back with another amount than its gross (its sign is the CHECK's: a + one is refused by MySQL).
+        self::$db->exec("UPDATE counterparty_entry SET amount = -1.00 WHERE document_id = ? AND kind = 'takeback'", [$p->id]);
         self::assertStringContainsString("take-back {$p->number}: 1 entries", implode(' | ', HandoverInvariants::check(self::$db)));
         self::$db->exec("UPDATE counterparty_entry SET amount = -2.40 WHERE document_id = ? AND kind = 'takeback'", [$p->id]);
         // H2: a hand-over's kind of entry on a take-back.

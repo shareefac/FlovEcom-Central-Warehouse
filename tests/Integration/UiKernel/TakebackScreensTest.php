@@ -39,6 +39,11 @@ final class TakebackScreensTest extends KernelUiTestCase
         return $web->post($action, $over + $form);
     }
 
+    private static function xp(UiResponse $r): \DOMXPath
+    {
+        return new \DOMXPath($r->dom());
+    }
+
     private function customer(string $name, string $vat = 'S'): int
     {
         return (int) self::$db->insert("INSERT INTO counterparty (kind, name, vat_code, created_actor) VALUES ('unit', ?, ?, 'test')", [$name, $vat]);

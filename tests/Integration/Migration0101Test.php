@@ -83,8 +83,9 @@ final class Migration0101Test extends IntegrationTestCase
         self::assertStringStartsWith('ck_counterparty_entry_links:', $changed[0]);
         self::assertStringStartsWith('ck_counterparty_entry_sign:', $changed[1]);
         foreach ($changed as $c) {
-            self::assertStringContainsString("'takeback'", $c);
-            self::assertStringContainsString("'takeback_reversal'", $c);
+            // information_schema writes the clause's quotes escaped (_utf8mb4\'takeback\').
+            self::assertMatchesRegularExpression("/\\\\?'takeback\\\\?'/", $c);
+            self::assertMatchesRegularExpression("/\\\\?'takeback_reversal\\\\?'/", $c);
         }
         self::assertSame([['code' => 'TRB', 'prefix' => 'TRB', 'name' => 'Take-back from a shop', 'phase' => 'H', 'rr' => 'none', 'ar' => 'none', 'size_approval' => 0,
             'size_units' => 500, 'size_value' => 2000, 'ra' => 'reverse']], array_values(array_filter($after['types'], static fn (array $t): bool => $t['code'] === 'TRB')));
