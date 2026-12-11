@@ -10351,7 +10351,7 @@ the import compares the text itself), and an invoice number over 100 characters 
 items listed: it is now summed over every line, the page says when a list stops at its limit, and shows both totals
 (`testTheDeclarationTotalCountsEveryLineNotOnlyTheListedItems`).
 <!-- ---- CW-1259 (0101): PH22-PH30, take stock back from a shop. ---- -->
-**PH22. A take-back: stock bought back from one of our shops (CW-1259, 0101; branch `cw1259-shop-takeback` from `e0dbffe8`).** The owner, 11 Dec
+**PH22. A take-back: stock bought back from one of our shops (CW-1259, 0101; branch `cw1259-shop-takeback` from `e0dbffe8`, rebased onto `cd6429b4`, CW-1247 live with 0100, 11 Dec 2026).** The owner, 11 Dec
 2026 (CW chat): the four physical shops take stock from us at cost + VAT; "it shouldnt be only the products they given back i need to take
 anything back. it doesnt matter which product it is"; "i dont even want to log it ass returns. we just have to take it as we took from shop. as
 we bought it from them back"; the price starts at our buying price and "who ever does it should be able to change the price if they want to";
