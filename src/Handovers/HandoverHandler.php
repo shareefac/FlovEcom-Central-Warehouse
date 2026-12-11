@@ -106,6 +106,9 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
         if ((int) $c['is_active'] !== 1) {
             throw new CwException('customer_off', "{$c['name']} is switched off", 422, ['field' => 'counterparty']);
         }
+        // The warehouse again, FOR SHARE (CW-1259, the lead's N1; as a take-back's posting, X4): validate() read it unlocked; given to another
+        // account since, the posting is refused. Order: the customer (S), the warehouse (S), then the balances (bookForDocument).
+        self::lockOwnWarehouse($db, $doc->warehouseId);
         $now = Clock::db($this->now());
         $sums = $this->fixSums($db, $doc->id, $h, $c, $lines, $now);
         // The prices remembered for the customer: each item's price on this hand-over (its last line), unless a later day set one.

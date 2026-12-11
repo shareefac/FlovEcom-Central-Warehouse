@@ -10473,7 +10473,8 @@ comma only between thousands ("1,250.50"); a comma for pence ("1,50", "12,5") is
 hand-overs and take-backs (`HandoversController::typedPrice`; the same strip on Stock in/out costs and supplier returns is a tracker item). X2:
 E6 reverted (PH35). X3: each kind's service reads only its own records' lines (404 `not_handover`). X4: a take-back's posting re-reads its
 warehouse FOR SHARE after the customer's lock and before the stock (validate() read it unlocked): a warehouse given to another account in
-between refuses the posting. X5: the not-own-stock words say a cancellation can be refused too. X6: a take-back line of an item with no buying
+between refuses the posting; a hand-over's posting likewise (the tester's landing check, N1: a hand-over queued behind such an owner change booked
+two units into the other account's warehouse). X5: the not-own-stock words say a cancellation can be refused too. X6: a take-back line of an item with no buying
 price and no cost hint says "No buying price known: later sales of these units will show no cost" (as stock sold before Goods In).
 <!-- ---- end of pack H ---- -->
 
