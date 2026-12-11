@@ -7229,6 +7229,7 @@ final class Words
     ];
 
     public const BUY_ERROR = [
+        'fold_behind' => 'CW\'s own record of the shops\' sales is still being worked out, so the sales cannot be worked out yet. Try again in a few minutes.', // CW-1211 (G3)
         'other' => '%s Nothing was saved.',
         'version_conflict' => 'Not saved: someone changed this while you had it open. Here it is as it is now: make your change again.',
         'version_conflict_settings' => 'Not saved: someone changed these settings while you had them open. Here they are now: make your change again.',

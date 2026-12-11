@@ -146,16 +146,19 @@ final class SalesFold
 
     /**
      * CW-1211 (PG25): the UK days of CW's own stock due, oldest first: from the later of the record's first day and reorder.own_stock_from to
-     * yesterday, never worked out, or among the last $refold days and worked out on an earlier UK day. None while the setting is not set.
+     * yesterday, never worked out, or among the last $refold days and worked out on an earlier UK day. None while the setting is not set, or
+     * while no store is named (round 2, G8).
      *
      * @return list<int>
      */
     public function stockDue(int $refold): array
     {
-        $from = ReorderSettings::engine($this->settings)['stock_from'];
+        $e = ReorderSettings::engine($this->settings);
+        $from = $e['stock_from'];
         $first = $this->firstDay();
         $yesterday = $this->today() - 1;
-        if ($from === null || $first === null) {
+        // CW-1211 round 2 (G8): no store named for CW's own record: the demand needs no stock day (the undo's forced refresh never waits on it)
+        if ($from === null || $first === null || $e['own_stores'] === []) {
             return [];
         }
         $first = max($first, $from);
@@ -167,6 +170,60 @@ final class SalesFold
             $done[DemandMath::day((string) $r['stock_date'])] = self::ukDay((string) $r['folded_at']);
         }
         return self::dueDays($first, $yesterday, $this->today(), $refold, $done);
+    }
+
+    /**
+     * CW-1211 round 2 (G3, PG32): whether the demand may be worked out from the record: for the stores named that have connected, every UK day
+     * from the record's first to its newest folded day is folded with this RULE, and (when reorder.own_stock_from is set) every one of those
+     * days from it has its stock worked out. Null: complete (or nothing named and connected: the import alone needs no fold); else why not, for
+     * fold_behind. The refold of the last days (a late cancellation) is not waited for: those days are already complete.
+     */
+    public function incomplete(): ?string
+    {
+        if ($this->starts() === []) {
+            return null;
+        }
+        $first = $this->firstDay();
+        $last = $this->lastDay();
+        if ($first === null || $last === null || $last < $first) {
+            return null; // nothing folded yet: the record is not used (DemandBuilder::channels)
+        }
+        $done = (int) $this->db->value('SELECT COUNT(*) FROM reorder_fold_day WHERE fold_date BETWEEN ? AND ? AND fold_rule >= ?',
+            [DemandMath::date($first), DemandMath::date($last), self::RULE]);
+        if ($done < $last - $first + 1) {
+            return 'sales';
+        }
+        $from = ReorderSettings::engine($this->settings)['stock_from'];
+        if ($from !== null && max($first, $from) <= $last) {
+            $sf = max($first, $from);
+            $stock = (int) $this->db->value('SELECT COUNT(*) FROM reorder_stock_fold WHERE stock_date BETWEEN ? AND ?', [DemandMath::date($sf), DemandMath::date($last)]);
+            if ($stock < $last - $sf + 1) {
+                return 'stock';
+            }
+        }
+        return null;
+    }
+
+    /** @var array<int, true>|null the UK days whose stock was worked out, read once per instance (round 2, G10: once a build) */
+    private ?array $stockDates = null;
+
+    /** @return array<int, true> every UK day whose stock was worked out (read once per instance) */
+    public function stockDates(): array
+    {
+        if ($this->stockDates === null) {
+            $this->stockDates = [];
+            foreach ($this->db->column('SELECT stock_date FROM reorder_stock_fold') as $d) {
+                $this->stockDates[DemandMath::day((string) $d)] = true;
+            }
+        }
+        return $this->stockDates;
+    }
+
+    /** The newest UK day whose stock was worked out (null: none). */
+    public function lastStockDay(): ?int
+    {
+        $d = $this->db->value('SELECT MAX(stock_date) FROM reorder_stock_fold');
+        return $d === null ? null : DemandMath::day((string) $d);
     }
 
     /**
@@ -303,15 +360,25 @@ final class SalesFold
                 array_push($caseParams, $channelId, $b['at']);
             }
             $case = $case === '' ? 'NULL' : 'CASE l.channel_id' . $case . ' ELSE NULL END';
+            // CW-1211 round 2 (G1): the id ranges, then every row of the day outside them (an index-only read: never skipped)
+            $parts = [];
             for ($a = $lo; $a <= $hi; $a += self::ID_CHUNK) {
+                $parts[] = ['l.id BETWEEN ? AND ?', [$a, min($hi, $a + self::ID_CHUNK - 1)]];
+            }
+            foreach (array_chunk($this->outside($from, $to, $lo, $hi), 1000) as $ids) {
+                $parts[] = ['l.id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')', $ids];
+            }
+            foreach ($parts as [$idCond, $idParams]) {
                 foreach ($this->db->all(
                     'SELECT x.channel_id, x.external_variant_id, x.u, SUM(x.qty) AS central, COUNT(*) AS n FROM (SELECT l.channel_id, cl.external_variant_id, '
                     . "ru.units_per_item AS u, l.qty_delta AS qty, {$case} AS boundary, COALESCE(so.placed_at, so.paid_at, r.created_at) AS ordered FROM stock_ledger l "
                     . 'JOIN reservation_unit ru ON ru.channel_id = l.channel_id AND ru.unit_id = l.unit_id JOIN reservation r ON r.id = ru.reservation_id '
-                    . 'JOIN channel_listing cl ON cl.id = ru.listing_id LEFT JOIN sale_order so ON so.channel_id = r.channel_id AND so.order_ref = r.order_ref '
-                    . "WHERE l.id BETWEEN ? AND ? AND l.created_at >= ? AND l.created_at < ? AND l.bucket = 'allocated' AND l.movement_type IN ({$in}) "
+                    . 'JOIN channel_listing cl ON cl.id = ru.listing_id JOIN channel ch ON ch.id = l.channel_id '
+                    // an orders_only shop's commits are refs W<order>.<n>; its order snapshot is <order> (round 2: the D4 boundary for Hayati and Elux)
+                    . "LEFT JOIN sale_order so ON so.channel_id = r.channel_id AND so.order_ref = IF(ch.kind = 'orders_only', SUBSTRING(SUBSTRING_INDEX(r.order_ref, '.', 1), 2), r.order_ref) "
+                    . "WHERE {$idCond} AND l.created_at >= ? AND l.created_at < ? AND l.bucket = 'allocated' AND l.movement_type IN ({$in}) "
                     . "AND r.origin <> 'opening') x WHERE x.boundary IS NULL OR x.ordered >= x.boundary GROUP BY x.channel_id, x.external_variant_id, x.u",
-                    [...$caseParams, $a, min($hi, $a + self::ID_CHUNK - 1), $from, $to, ...self::SALE_TYPES],
+                    [...$caseParams, ...$idParams, $from, $to, ...self::SALE_TYPES],
                 ) as $r) {
                     $k = (int) $r['channel_id'] . "\0" . (string) $r['external_variant_id'];
                     $units[$k] = ($units[$k] ?? 0) + intdiv((int) $r['central'], max(1, (int) $r['u']));
@@ -368,7 +435,8 @@ final class SalesFold
      * balances and the ledger agree): the balances of every warehouse a store sells from (channel_warehouse is_sellable), then, newest day
      * first, the ledger rows after each day's end (each row read once: the stretch up to the end of the next day worked out, the newest up to
      * now): end-of-day available = available now - the change after the day's end. Then each day in its own short write: its rows' oos set to
-     * 0, the items at or below 0 written (oos 1, their figure), the day recorded. An item with no balance row is never out of stock here.
+     * 0, the items below the largest pack a store selling from the warehouse sells written (oos 1, their figure: round 2, G4), the day
+     * recorded. An item a store lists with no balance row in the warehouse is at 0 there; any other item without one is not written.
      *
      * @param list<int> $days
      * @return array{days: list<array{date: string, oos: int}>, balances: int, rows: int, ms: int}
@@ -384,6 +452,7 @@ final class SalesFold
         }
         sort($days);
         $avail = [];
+        $pack = [];
         $byDay = [];
         $read = [];
         $this->db->pdo()->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -394,6 +463,15 @@ final class SalesFold
                 $win = implode(', ', array_fill(0, count($warehouses), '?'));
                 foreach ($this->db->all("SELECT warehouse_id, sku_id, on_hand + incoming - allocated - held AS a FROM stock_balance WHERE warehouse_id IN ({$win})", $warehouses) as $r) {
                     $avail[(int) $r['warehouse_id'] . ':' . (int) $r['sku_id']] = (int) $r['a'];
+                }
+                // Round 2 (G4): per warehouse and item, the largest pack a store selling from it sells (a row is kept while the figure is below
+                // it, so each store's line can say whether ANY of its listings could sell a full pack); an item a store lists with no balance
+                // row in the warehouse is at 0 there.
+                foreach ($this->db->all("SELECT cw.warehouse_id, l.sku_id, MAX(l.units_per_item) AS u FROM channel_listing l JOIN channel_warehouse cw "
+                    . "ON cw.channel_id = l.channel_id AND cw.is_sellable = 1 WHERE l.status = 'mapped' AND l.sku_id IS NOT NULL GROUP BY cw.warehouse_id, l.sku_id") as $r) {
+                    $k = (int) $r['warehouse_id'] . ':' . (int) $r['sku_id'];
+                    $pack[$k] = max(1, (int) $r['u']);
+                    $avail[$k] ??= 0;
                 }
                 $max = (int) ($this->db->value('SELECT MAX(id) FROM stock_ledger') ?? 0);
                 $upper = null; // the UTC end of the stretch read last (null: now)
@@ -406,7 +484,7 @@ final class SalesFold
                     }
                     $oos = [];
                     foreach ($avail as $k => $a) {
-                        if ($a <= 0) {
+                        if ($a < ($pack[$k] ?? 1)) {
                             $oos[$k] = $a;
                         }
                     }
@@ -469,11 +547,19 @@ final class SalesFold
         $lo = max(1, (int) $lo - self::ID_SLACK);
         $hi = min($max, $hi + self::ID_SLACK);
         $win = implode(', ', array_fill(0, count($warehouses), '?'));
+        // CW-1211 round 2 (G1): the id ranges, then every row of the stretch outside them (an index-only read: never skipped)
+        $parts = [];
         for ($a = $lo; $a <= $hi; $a += self::ID_CHUNK) {
+            $parts[] = ['id BETWEEN ? AND ?', [$a, min($hi, $a + self::ID_CHUNK - 1)]];
+        }
+        foreach (array_chunk(array_values(array_filter($this->outside($from, $to, $lo, $hi), static fn (int $id): bool => $id <= $max)), 1000) as $ids) {
+            $parts[] = ['id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')', $ids];
+        }
+        foreach ($parts as [$idCond, $idParams]) {
             foreach ($this->db->all(
                 "SELECT warehouse_id, sku_id, SUM(IF(bucket IN ('on_hand', 'incoming'), qty_delta, -qty_delta)) AS d, COUNT(*) AS n FROM stock_ledger "
-                . 'WHERE id BETWEEN ? AND ? AND created_at >= ?' . ($to === null ? '' : ' AND created_at < ?') . " AND warehouse_id IN ({$win}) GROUP BY warehouse_id, sku_id",
-                [$a, min($hi, $a + self::ID_CHUNK - 1), $from, ...($to === null ? [] : [$to]), ...$warehouses],
+                . "WHERE {$idCond} AND created_at >= ?" . ($to === null ? '' : ' AND created_at < ?') . " AND warehouse_id IN ({$win}) GROUP BY warehouse_id, sku_id",
+                [...$idParams, $from, ...($to === null ? [] : [$to]), ...$warehouses],
             ) as $r) {
                 $k = (int) $r['warehouse_id'] . ':' . (int) $r['sku_id'];
                 $change[$k] = ($change[$k] ?? 0) + (int) $r['d'];
@@ -481,6 +567,21 @@ final class SalesFold
             }
         }
         return ['change' => $change, 'rows' => $rows];
+    }
+
+    /**
+     * CW-1211 round 2 (G1, PG32): the ids of the ledger rows created in [$from, $to) ($to null: from $from on) that lie outside [$lo, $hi], read
+     * through the created_at index alone. stock_ledger.created_at is the row's insert time (Stock never sets it), so time and id run together
+     * but for rows of one long statement or of inserts at the same moment; production, 11 Dec: none of the last 400,000 rows more than 60 s
+     * behind the row before. Such a row is read and counted, never skipped; a row cannot arrive later with an older time (insert-time stamps),
+     * so no folded day is invalidated by one.
+     *
+     * @return list<int>
+     */
+    private function outside(string $from, ?string $to, int $lo, int $hi): array
+    {
+        return array_map('intval', $this->db->column('SELECT id FROM stock_ledger FORCE INDEX (ix_stock_ledger_created) WHERE created_at >= ?'
+            . ($to === null ? '' : ' AND created_at < ?') . ' AND (id < ? OR id > ?)', [$from, ...($to === null ? [] : [$to]), $lo, $hi]));
     }
 
     /**
@@ -508,6 +609,48 @@ final class SalesFold
     }
 
     /**
+     * CW-1211 round 2 (G6): the record of some variants of one store over [$from, $to], both measures: variant => day => [units (the variant's
+     * own units), central (warehouse units as sold)], days with units above 0.
+     *
+     * @param list<string> $variants
+     * @return array<string, array<int, array{0: int, 1: int}>>
+     */
+    public function historyBoth(int $channelId, array $variants, int $from, int $to): array
+    {
+        $out = [];
+        if ($variants === [] || $from > $to) {
+            return $out;
+        }
+        foreach (array_chunk($variants, DemandBuilder::CHUNK) as $chunk) {
+            foreach ($this->db->all('SELECT external_variant_id, sale_date, units, central FROM reorder_sales_day FORCE INDEX (PRIMARY) WHERE channel_id = ? AND external_variant_id IN ('
+                . implode(', ', array_fill(0, count($chunk), '?')) . ') AND sale_date BETWEEN ? AND ? AND units > 0',
+                [$channelId, ...$chunk, DemandMath::date($from), DemandMath::date($to)]) as $r) {
+                $out[(string) $r['external_variant_id']][DemandMath::day((string) $r['sale_date'])] = [(int) $r['units'], max(0, (int) $r['central'])];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * CW-1211 round 2 (G2, PG33): the UK days in [$from, $to] on which a store's record holds a sale in total (all its items, units above 0):
+     * day => true. A named store's other days are no data, never days without a sale (no real day of any store has been 0 since it connected).
+     *
+     * @return array<int, true>
+     */
+    public function saleDays(int $channelId, int $from, int $to): array
+    {
+        $out = [];
+        if ($from > $to) {
+            return $out;
+        }
+        foreach ($this->db->column('SELECT sale_date FROM reorder_sales_day WHERE channel_id = ? AND sale_date BETWEEN ? AND ? GROUP BY sale_date HAVING SUM(units) > 0',
+            [$channelId, DemandMath::date($from), DemandMath::date($to)]) as $d) {
+            $out[DemandMath::day((string) $d)] = true;
+        }
+        return $out;
+    }
+
+    /**
      * CW-1211 (D2, PG24): each store's newest UK day with a sale in its record within the last LOOK_DAYS days to $last (one read of those days'
      * rows by the date index): channel id => day. A store absent sold nothing in those days.
      *
@@ -524,34 +667,34 @@ final class SalesFold
     }
 
     /**
-     * CW-1211 (D1, PG25): the UK days in [$from, $to] whose stock was worked out (the demand's snapshot days of CW's own stock), and the items
-     * out of stock on them in EVERY one of $warehouses (a store's sellable warehouses): [days => day => true, oos => sku => day => true].
+     * CW-1211 (D1, PG25; round 2, G4, G10): the UK days in [$from, $to] whose stock was worked out (the demand's snapshot days of CW's own
+     * stock), and each item's end-of-day available summed over $warehouses (a store's sellable warehouses) on the days it was below the
+     * largest pack in EVERY one of them: [days => day => true, low => sku => day => summed figure]. A warehouse with no row for the item that
+     * day had at least its largest pack, so the item is not low there. The caller says sold out when the figure is below the smallest pack of
+     * the line's listings (a single at 0 or below; a pack of 5 with 2 left).
      *
      * @param list<int> $warehouses
      * @param list<int> $skus
-     * @return array{days: array<int, true>, oos: array<int, array<int, true>>}
+     * @return array{days: array<int, true>, low: array<int, array<int, int>>}
      */
     public function stockDays(array $warehouses, array $skus, int $from, int $to): array
     {
-        $days = [];
-        $oos = [];
+        $low = [];
         if ($from > $to) {
-            return ['days' => [], 'oos' => []];
+            return ['days' => [], 'low' => []];
         }
-        foreach ($this->db->column('SELECT stock_date FROM reorder_stock_fold WHERE stock_date BETWEEN ? AND ?', [DemandMath::date($from), DemandMath::date($to)]) as $d) {
-            $days[DemandMath::day((string) $d)] = true;
-        }
+        $days = array_filter($this->stockDates(), static fn (int $d): bool => $d >= $from && $d <= $to, ARRAY_FILTER_USE_KEY);
         if ($days === [] || $warehouses === [] || $skus === []) {
-            return ['days' => $days, 'oos' => []];
+            return ['days' => $days, 'low' => []];
         }
         $win = implode(', ', array_fill(0, count($warehouses), '?'));
         foreach (array_chunk($skus, DemandBuilder::CHUNK) as $chunk) {
-            foreach ($this->db->all("SELECT sku_id, stock_date FROM reorder_stock_day FORCE INDEX (PRIMARY) WHERE warehouse_id IN ({$win}) AND sku_id IN ("
+            foreach ($this->db->all("SELECT sku_id, stock_date, SUM(available) AS a FROM reorder_stock_day FORCE INDEX (PRIMARY) WHERE warehouse_id IN ({$win}) AND sku_id IN ("
                 . implode(', ', array_fill(0, count($chunk), '?')) . ') AND stock_date BETWEEN ? AND ? AND oos = 1 GROUP BY sku_id, stock_date HAVING COUNT(*) = ?',
                 [...$warehouses, ...$chunk, DemandMath::date($from), DemandMath::date($to), count($warehouses)]) as $r) {
-                $oos[(int) $r['sku_id']][DemandMath::day((string) $r['stock_date'])] = true;
+                $low[(int) $r['sku_id']][DemandMath::day((string) $r['stock_date'])] = (int) $r['a'];
             }
         }
-        return ['days' => $days, 'oos' => $oos];
+        return ['days' => $days, 'low' => $low];
     }
 }

@@ -43,6 +43,8 @@ final class DemandBuilder
     private readonly \Closure $clock;
     /** @var array<string, mixed> reads made once a build (the snapshot days of a store, the stores' warehouses; CW-1211 D13) */
     private array $cache = [];
+    /** @var array<string, mixed> reads made once a chunk (round 2, G10: the stock rows of a warehouse set) */
+    private array $chunk = [];
 
     /** @param (\Closure(): \DateTimeImmutable)|null $clock */
     public function __construct(private readonly Db $db, ?Settings $settings = null, ?\Closure $clock = null)
@@ -64,6 +66,13 @@ final class DemandBuilder
             throw new CwException('build_running', 'the demand is being recalculated right now: try again in a minute', 409);
         }
         try {
+            // CW-1211 round 2 (G3, PG32): never from a record whose folds are not complete through its newest day (the rollout's refold, the
+            // stock back-fill); nothing is written, so the scheduled build is not held back by a refused one
+            $fold = new SalesFold($this->db, $this->settings, $this->clock);
+            $why = $fold->incomplete();
+            if ($why !== null) {
+                throw new CwException('fold_behind', "CW's own sales record is still being worked out ({$why} days): the sales are worked out once it is complete", 409);
+            }
             $p = ReorderSettings::params($this->settings);
             $math = new DemandMath($p['short_window'], $p['long_window'], $p['weight_e6'], $p['min_short'], $p['min_long'], $p['cap_multiple'], $p['cap_floor']);
             $all = $this->channels();
@@ -85,22 +94,29 @@ final class DemandBuilder
                 }
             }
             $computedAt = Clock::db(($this->clock)());
-            $this->write($rows, $computedAt);
             $promoDays = [];
             foreach ($channels as $c) {
                 $promoDays[$c['code']] = array_sum(array_map('count', $promo[$c['id']] ?? []));
             }
-            return [
+            $last = $fold->lastDay();
+            $stockTo = $fold->lastStockDay();
+            $result = [
                 'items' => count($rows),
                 'listings' => $listings,
                 'channels' => array_map(static fn (array $c): array => ['from' => DemandMath::date($c['start']), 'to' => DemandMath::date($c['end'])],
                     array_column($channels, null, 'code')),
                 // CW-1211 (D9, PG26): what this build covered, per store (the list's header, Home and Sales history read the last good build's)
                 'coverage' => self::coverage($all),
+                // round 2 (G3): the folds it was worked out from; (G11) its stores' days, for the item page
+                'folds' => ['sales_to' => $last === null ? null : DemandMath::date($last), 'stock_to' => $stockTo === null ? null : DemandMath::date($stockTo),
+                    'rule' => SalesFold::RULE],
+                'plan' => self::planOf($channels),
                 'promo_days' => $promoDays,
                 'ms' => intdiv(hrtime(true) - $t0, 1_000_000),
                 'computed_at' => $computedAt,
             ];
+            $this->write($rows, $computedAt, $result);
+            return $result;
         } finally {
             $this->db->value('SELECT RELEASE_LOCK(?)', [$lock]);
         }
@@ -147,7 +163,8 @@ final class DemandBuilder
     {
         $p = ReorderSettings::params($this->settings);
         $math = new DemandMath($p['short_window'], $p['long_window'], $p['weight_e6'], $p['min_short'], $p['min_long'], $p['cap_multiple'], $p['cap_floor']);
-        $channels = self::usable($this->channels());
+        // round 2 (G11): the stores' days of the last good build, as the header (worked out live only when none is kept)
+        $channels = self::usable($this->lastPlan() ?? $this->channels());
         if ($channels === []) {
             return null;
         }
@@ -203,6 +220,14 @@ final class DemandBuilder
                 $c['start'] = min($c['imp_start'] ?? $st['from'], $st['from']);
                 $c['end'] = $ownEnd; // D5: the store's last eligible own day
                 $c['imp_use'] = $c['imp_end'] === null ? null : min($c['imp_end'], $st['from'] - 1, $ownEnd);
+                // round 2 (G2): a day the store's record holds no sale at all is no data, whenever it was (an outage stays left out after it ends)
+                $sold = $fold->saleDays($id, max($st['from'], $ownEnd - self::READ_DAYS + 1), $ownEnd);
+                $c['empty'] = [];
+                for ($d = max($st['from'], $ownEnd - self::READ_DAYS + 1); $d <= $ownEnd; $d++) {
+                    if (!isset($sold[$d])) {
+                        $c['empty'][$d] = true;
+                    }
+                }
                 $out[$id] = $c;
             }
             uasort($out, static fn (array $a, array $b): int => strcmp($a['code'], $b['code']));
@@ -218,7 +243,7 @@ final class DemandBuilder
     public static function covered(array $c, int $day): bool
     {
         if ($c['own_from'] !== null && $day >= $c['own_from']) {
-            return $day <= (int) $c['own_end'];
+            return $day <= (int) $c['own_end'] && !isset($c['empty'][$day]); // round 2 (G2): a day of no sale at all is no data
         }
         return $c['imp_start'] !== null && $day >= $c['imp_start'] && $day <= (int) ($c['imp_use'] ?? $c['imp_end']);
     }
@@ -364,6 +389,15 @@ final class DemandBuilder
                 . "AND sku_id IN ({$in}) AND channel_id IN ({$cin}) ORDER BY id", [...$skus, ...array_keys($channels)]) as $l) {
                 $byChannel[(int) $l['channel_id']][(string) $l['external_variant_id']] = ['id' => (int) $l['id'], 'sku' => (int) $l['sku_id'],
                     'u' => (int) $l['units_per_item'], 'variant' => (string) $l['external_variant_id']];
+            }
+        }
+        // round 2 (G10): this chunk's items and the widest days its named stores need (their stock rows are read once a chunk)
+        $this->chunk = ['skus' => $skus, 'stock' => []];
+        foreach ($channels as $c) {
+            if ($c['own_from'] !== null) {
+                $f = max($c['end'] - $p['long_window'] + 1, (int) $c['own_from']);
+                $r0 = $this->chunk['range'] ?? [$f, (int) $c['own_end']];
+                $this->chunk['range'] = [min($r0[0], $f), max($r0[1], (int) $c['own_end'])];
             }
         }
         $results = [];
@@ -532,7 +566,7 @@ final class DemandBuilder
         $imported = [];
         $unsellable = [];
         $own = [];
-        $fold = new SalesFold($this->db, $this->settings, $this->clock);
+        $fold = $this->fold();
         foreach (array_chunk(array_map('strval', array_keys($variants)), self::CHUNK) as $vchunk) {
             $vin = implode(', ', array_fill(0, count($vchunk), '?'));
             if ($impUse !== null && $impUse >= $readFrom) {
@@ -547,7 +581,7 @@ final class DemandBuilder
                     $unsellable[(string) $s['external_variant_id']][DemandMath::day((string) $s['stock_date'])] = true;
                 }
             }
-            foreach ($fold->history($cid, $vchunk, max($readFrom, (int) $c['own_from']), (int) $c['own_end'], true) as $v => $days) {
+            foreach ($fold->historyBoth($cid, $vchunk, max($readFrom, (int) $c['own_from']), (int) $c['own_end']) as $v => $days) {
                 $own[(string) $v] = $days;
             }
         }
@@ -556,30 +590,29 @@ final class DemandBuilder
         foreach ($variants as $v => $l) {
             $bySku[$l['sku']][(string) $v] = $l;
         }
-        $stock = $fold->stockDays($this->warehouses($cid), array_keys($bySku), max($longFrom, (int) $c['own_from']), (int) $c['own_end']);
-        $snapshot += $stock['days'];
+        // round 2 (G10): the stock rows of this chunk read once per warehouse set, over every named store's days (the stores share MAIN)
+        $stockFrom = max($longFrom, (int) $c['own_from']);
+        $stockTo = (int) $c['own_end'];
+        $stock = $this->chunkStock($this->warehouses($cid), $stockFrom, $stockTo);
+        $stockDays = array_filter($stock['days'], static fn (int $d): bool => $d >= $stockFrom && $d <= $stockTo, ARRAY_FILTER_USE_KEY);
+        $snapshot += $stockDays;
         $gap = [];
         for ($t = max($c['start'], $longFrom); $t <= $c['end']; $t++) {
             if (!self::covered($c, $t)) {
                 $gap[$t] = true;
             }
         }
+        // round 2 (G6): the spike cap of each listing in its own units, as before; then the capped days in warehouse units, summed
+        $noCap = new DemandMath($math->shortWindow, $math->longWindow, $math->weightE6, $math->minShort, $math->minLong, 1, PHP_INT_MAX);
         $out = [];
         foreach ($bySku as $sku => $ls) {
             ksort($ls, SORT_STRING);
-            $q = [];
             $uns = [];
-            foreach ($ls as $v => $l) {
-                foreach ($imported[$v] ?? [] as $day => $n) {
-                    $q[$day] = ($q[$day] ?? 0) + $l['u'] * $n;
-                }
-                foreach ($own[$v] ?? [] as $day => $n) {
-                    $q[$day] = ($q[$day] ?? 0) + $n;
-                }
-            }
+            $smallest = min(array_map(static fn (array $l): int => max(1, $l['u']), $ls));
             foreach ($snapshot as $day => $_) {
-                if (isset($stock['days'][$day])) {
-                    if (isset($stock['oos'][$sku][$day])) {
+                if (isset($stockDays[$day])) {
+                    // round 2 (G4): sold out when the store's summed figure could not sell even its smallest pack
+                    if (isset($stock['low'][$sku][$day]) && $stock['low'][$sku][$day] < $smallest) {
                         $uns[$day] = true;
                     }
                     continue;
@@ -592,12 +625,54 @@ final class DemandBuilder
                     $uns[$day] = true;
                 }
             }
-            ksort($q);
             $brand = $items[$sku]['brand'] ?? null;
-            $r = $math->listing($c['end'], $c['start'], $q, self::anomalyDays($anomalies, $cid, $brand, $longFrom, $c['end']),
-                $brand === null ? [] : ($promo[$cid][$brand] ?? []), $snapshot, $uns, $withDays, $gap);
+            $anomaly = self::anomalyDays($anomalies, $cid, $brand, $longFrom, $c['end']);
+            $promoDays = $brand === null ? [] : ($promo[$cid][$brand] ?? []);
+            $raw = [];
+            $capped = [];
+            $cappedDays = [];
+            foreach ($ls as $v => $l) {
+                $q = []; // the listing's own units
+                $w = []; // warehouse units a listing unit was sold as, that day
+                foreach ($imported[$v] ?? [] as $day => $n) {
+                    $q[$day] = $n;
+                    $w[$day] = [$n * $l['u'], $n];
+                }
+                foreach ($own[$v] ?? [] as $day => [$n, $central]) {
+                    $q[$day] = $n;
+                    $w[$day] = [$central, $n];
+                }
+                $r = $math->listing($c['end'], $c['start'], $q, $anomaly, $promoDays, $snapshot, $uns, false, $gap);
+                $cap = $r === null ? null : $r['cap'];
+                foreach ($w as $day => [$wu, $n]) {
+                    $raw[$day] = ($raw[$day] ?? 0) + $wu;
+                    $over = $cap !== null && $n > $cap && $day >= $longFrom;
+                    $capped[$day] = ($capped[$day] ?? 0) + ($over ? DemandMath::halfUpDiv($wu * $cap, $n) : $wu);
+                    if ($over) {
+                        $cappedDays[$day] = true;
+                    }
+                }
+            }
+            ksort($raw);
+            ksort($capped);
+            $r = $noCap->listing($c['end'], $c['start'], $raw, $anomaly, $promoDays, $snapshot, $uns, $withDays, $gap);
             if ($r === null) {
                 continue;
+            }
+            $rc = $noCap->listing($c['end'], $c['start'], $capped, $anomaly, $promoDays, $snapshot, $uns, false, $gap);
+            foreach (['r_short_e4', 'r_long_e4', 'rate_e4', 'method', 'valid_short'] as $k) {
+                $r[$k] = $rc[$k];
+            }
+            $r['cap'] = null;
+            // the capped days the rate counts (a day with a sale is valid unless before the first sale, no data, an anomaly or a promotion)
+            $r['capped'] = count(array_filter(array_keys($cappedDays), static fn (int $day): bool => $day >= $r['first'] && !isset($gap[$day]) && $day >= $c['start']
+                && !isset($anomaly[$day]) && !isset($promoDays[$day])));
+            if ($withDays) {
+                foreach ($cappedDays as $day => $_) {
+                    if (isset($r['days'][$day])) {
+                        $r['days'][$day][2] = true;
+                    }
+                }
             }
             $r['listing_id'] = min(array_column($ls, 'id'));
             $r['channel'] = $c['code'];
@@ -606,10 +681,33 @@ final class DemandBuilder
             $r['variants'] = array_map('strval', array_keys($ls));
             $r['u'] = 1;
             $r['window_end'] = $c['end'];
-            $r['history'] = $q;
+            $r['history'] = $raw;
             $out[$sku] = $r;
         }
         return $out;
+    }
+
+    /**
+     * Round 2 (G10): the stock rows of the current chunk for a warehouse set, read once over the widest days any named store of the build needs
+     * (the stores share MAIN): [days, low] as SalesFold::stockDays.
+     *
+     * @param list<int> $warehouses
+     * @return array{days: array<int, true>, low: array<int, array<int, int>>}
+     */
+    private function chunkStock(array $warehouses, int $from, int $to): array
+    {
+        $key = implode(',', $warehouses);
+        if (!isset($this->chunk['stock'][$key])) {
+            [$lo, $hi] = $this->chunk['range'] ?? [$from, $to];
+            $this->chunk['stock'][$key] = $this->fold()->stockDays($warehouses, $this->chunk['skus'] ?? [], min($lo, $from), max($hi, $to));
+        }
+        return $this->chunk['stock'][$key];
+    }
+
+    /** The build's own SalesFold (its stock dates read once a build, G10). */
+    private function fold(): SalesFold
+    {
+        return $this->cache['fold'] ??= new SalesFold($this->db, $this->settings, $this->clock);
     }
 
     /** The days a store's imported stock snapshot covered in [$from, $to], read once a build per store and range (D13). @return array<int, true> */
@@ -664,10 +762,16 @@ final class DemandBuilder
         return $out;
     }
 
-    /** @param array<int, array<string, mixed>> $rows */
-    private function write(array $rows, string $computedAt): void
+    /**
+     * The demand, and (CW-1211 round 2, G7) the demand job's success with this build's result (its coverage), in ONE transaction: a stop after
+     * it never leaves new figures beside the old coverage. ReorderJobs::record() writes the same success again with the run's time.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @param array<string, mixed> $result
+     */
+    private function write(array $rows, string $computedAt, array $result): void
     {
-        $this->db->transaction(function (Db $db) use ($rows, $computedAt): void {
+        $this->db->transaction(function (Db $db) use ($rows, $computedAt, $result): void {
             $db->exec('DELETE FROM reorder_demand');
             foreach (array_chunk($rows, self::INSERT_CHUNK, true) as $chunk) {
                 $params = [];
@@ -681,7 +785,48 @@ final class DemandBuilder
                     . 'excluded_promo, excluded_oos, excluded_other, capped_days, units_365, first_sale_date, last_sale_date, monthly, detail) VALUES '
                     . implode(', ', array_fill(0, count($chunk), '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')), $params);
             }
+            $db->exec("INSERT INTO reorder_job (job, started_at, finished_at, ok_at, ms, runs, result, error) VALUES ('demand', ?, ?, ?, ?, 0, CAST(? AS JSON), NULL) "
+                . 'AS new ON DUPLICATE KEY UPDATE finished_at = new.finished_at, ok_at = new.ok_at, ms = new.ms, result = new.result, error = NULL',
+                [$computedAt, $computedAt, $computedAt, (int) $result['ms'], json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
         });
+    }
+
+    /**
+     * Round 2 (G11): the stores' days of a build (channels() with each day number), kept in its result for the item page.
+     *
+     * @param array<int, array<string, mixed>> $channels
+     * @return list<array<string, mixed>>
+     */
+    private static function planOf(array $channels): array
+    {
+        $out = [];
+        foreach ($channels as $c) {
+            $out[] = ['empty' => array_keys($c['empty'] ?? [])] + $c;
+        }
+        return $out;
+    }
+
+    /**
+     * Round 2 (G11): the stores' days of the last good build (reorder_job `demand`), as channels() gives them; null: none kept.
+     *
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function lastPlan(): ?array
+    {
+        $r = $this->db->value("SELECT CAST(result AS CHAR) FROM reorder_job WHERE job = 'demand' AND ok_at IS NOT NULL");
+        $res = $r === null ? null : json_decode((string) $r, true);
+        if (!is_array($res) || !is_array($res['plan'] ?? null)) {
+            return null;
+        }
+        $out = [];
+        foreach ($res['plan'] as $c) {
+            if (!is_array($c) || !isset($c['id'], $c['code'], $c['start'], $c['end'])) {
+                return null;
+            }
+            $c['empty'] = array_fill_keys(array_map('intval', (array) ($c['empty'] ?? [])), true);
+            $out[(int) $c['id']] = $c;
+        }
+        return $out;
     }
 
     /** A DECIMAL money string as pence ('12.34' -> 1234; more places are cut, the sums of DECIMAL(14,2) have none). */

@@ -53,13 +53,21 @@ final class ReorderJobs
         if (!in_array($job, self::JOBS, true)) {
             throw new \InvalidArgumentException("unknown reorder job {$job}");
         }
+        if ($job === 'demand') {
+            // CW-1211 round 2 (G3, PG32): every build path (the nightly, "Work out sales again", bin/reorder_demand.php, the import) waits for
+            // complete folds, and a refused build writes nothing here (the scheduled build is not held back by it)
+            $why = (new SalesFold($db, null, $clock))->incomplete();
+            if ($why !== null) {
+                throw new CwException('fold_behind', "CW's own sales record is still being worked out ({$why} days): the sales are worked out once it is complete", 409);
+            }
+        }
         $t0 = hrtime(true);
         $db->exec('INSERT INTO reorder_job (job, started_at, runs) VALUES (?, ?, 1) AS new ON DUPLICATE KEY UPDATE started_at = new.started_at, '
             . 'runs = reorder_job.runs + 1', [$job, Clock::db($clock())]);
         try {
             $result = $fn();
         } catch (\Throwable $e) {
-            if ($e instanceof CwException && str_ends_with($e->errorCode, '_running')) {
+            if ($e instanceof CwException && (str_ends_with($e->errorCode, '_running') || $e->errorCode === 'fold_behind')) {
                 throw $e; // another run holds the step's lock: that run records itself
             }
             $db->exec('UPDATE reorder_job SET finished_at = ?, ms = ?, error = ? WHERE job = ?',
@@ -95,10 +103,19 @@ final class ReorderJobs
         $foldBehind = false;
         // CW-1211 (PG25): the stock days of CW's own record are the fold's too (SalesFold::run works them out after the sales days)
         $behind = static fn (): bool => $fold->due($e['refold_days']) !== [] || $fold->stockDue($e['refold_days']) !== [];
+        // round 2 (G8): with no store named and connected the demand is the import's alone: a fold that fails never stops it (the undo's refresh)
+        $needed = $fold->starts() !== [];
         if ($force || $behind()) {
-            $out['fold'] = $this->step('fold', fn (): array => $fold->run());
+            try {
+                $out['fold'] = $this->step('fold', fn (): array => $fold->run());
+            } catch (\Throwable $x) {
+                if ($needed) {
+                    throw $x;
+                }
+                $out['fold'] = 'failed (not needed: no store named)';
+            }
             // Review finding 3 (Codex, 14 Oct 2026): days still to fold (more than reorder.fold_days_per_run), or another run folding.
-            $foldBehind = $out['fold'] === 'already running' || $behind();
+            $foldBehind = $needed && ($out['fold'] === 'already running' || $behind());
         }
         $state = $this->state();
         if ($foldBehind && ($force || $this->demandDue($state['demand'] ?? null, $e))) {
@@ -160,6 +177,9 @@ final class ReorderJobs
         } catch (CwException $x) {
             if (in_array($x->errorCode, ['fold_running', 'build_running'], true)) {
                 return 'already running';
+            }
+            if ($x->errorCode === 'fold_behind') {
+                return 'waiting for the fold'; // round 2 (G3): nothing recorded
             }
             throw $x;
         }
