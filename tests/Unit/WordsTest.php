@@ -1257,4 +1257,18 @@ final class WordsTest extends TestCase
             . 'sells. **Live:** the website sells warehouse stock. **Live (orders only):** CW takes the shop\'s paid orders and their stock, but the shop\'s '
             . 'checkout does not ask CW first (Hayati Vapes, Elux Salt).', Words::HELP['site_modes'], 'the other three sentences as they were, then the new one');
     }
+
+    /**
+     * CW-1211 round 4 (found by tests/Unit/BuyingWordsTest on the re-cut: data_old_own, own_waiting, own_title said "count"): "count" is only
+     * for shelf counts (the owner's correction b), so the words of CW's own sales record never say it, on Home, the settings and the Sales
+     * data intro too (groups BuyingWordsTest does not read): the nightly record is "added up", it "has stopped".
+     */
+    public function testCwsOwnSalesRecordIsNeverACount(): void
+    {
+        foreach (['TASK old_sales text_own' => Words::TASK['old_sales']['text_own'], 'PAGE_INTRO sales_history' => implode(' ', Words::PAGE_INTRO['sales_history']),
+            'SETTING reorder.own_stock_from' => Words::SETTING['reorder.own_stock_from'], 'REORDER data_old_own' => Words::REORDER['data_old_own'],
+            'REORDER own_waiting' => Words::REORDER['own_waiting'], 'SALES own_title' => Words::SALES['own_title']] as $where => $text) {
+            self::assertDoesNotMatchRegularExpression('/\bcount(ed|s|ing)?\b/i', $text, "{$where}: 'count' is only for shelf counts (correction b)");
+        }
+    }
 }
