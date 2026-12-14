@@ -676,15 +676,17 @@ final class SalesFold
 
     /**
      * CW-1211 (D2, PG24): each store's newest UK day with a sale in its record within the last LOOK_DAYS days to $last (one read of those days'
-     * rows by the date index): channel id => day. A store absent sold nothing in those days.
+     * rows by the date index): channel id => day. A store absent sold nothing in those days. Final review C5: a day with a sale IN TOTAL (all
+     * its items, units above 0), as saleDays(): a sale and a cancellation that come to 0 is no sale, there as here.
      *
      * @return array<int, int>
      */
     public function lastSales(int $last): array
     {
         $out = [];
-        foreach ($this->db->all('SELECT channel_id, MAX(sale_date) AS d FROM reorder_sales_day FORCE INDEX (ix_reorder_sales_day_date) WHERE sale_date BETWEEN ? AND ? '
-            . 'AND units > 0 GROUP BY channel_id', [DemandMath::date($last - self::LOOK_DAYS + 1), DemandMath::date($last)]) as $r) {
+        foreach ($this->db->all('SELECT channel_id, MAX(sale_date) AS d FROM (SELECT channel_id, sale_date FROM reorder_sales_day FORCE INDEX (ix_reorder_sales_day_date) '
+            . 'WHERE sale_date BETWEEN ? AND ? GROUP BY channel_id, sale_date HAVING SUM(units) > 0) t GROUP BY channel_id',
+            [DemandMath::date($last - self::LOOK_DAYS + 1), DemandMath::date($last)]) as $r) {
             $out[(int) $r['channel_id']] = DemandMath::day((string) $r['d']);
         }
         return $out;
