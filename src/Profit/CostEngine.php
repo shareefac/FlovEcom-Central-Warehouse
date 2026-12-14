@@ -22,7 +22,8 @@ use CW\StockOps\CostHints;
  * THEN, in time order (run(), bin/refresh_item_cost.php every 10 minutes; the seed runs it from the start):
  *  - a delivery (a goods receipt's goods_in row, its own unit price ex VAT, or the correction of it in force: receipt_cost_fix, RCF3) moves
  *    the average with its units; a receipt made for a final
- *    invoice whose goods were on their way takes that invoice's landed price; a delivery taken back takes its units out at the price
+ *    invoice whose goods were on their way takes that invoice's landed price (unless the correction in force is a `fix_invoice` naming that
+ *    invoice line: its price, RCF8); a delivery taken back takes its units out at the price
  *    they came in at;
  *  - a supplier invoice made final: each goods line's landed price (its amount, plus the invoice's carriage, duty and other charges spread
  *    over its goods lines by value) replaces, for the units it bills that are still on hand, the price they came in at;
@@ -656,7 +657,7 @@ final class CostEngine
         $doc = (int) $r['document_id'];
         $line = $r['document_line'] === null ? null : (int) $r['document_line'];
         // The line's own price: as posted, unless a correction of it is in force (RCF3: a reversal's rows by the receipt it takes back).
-        [$cost, $fix] = $this->receiptUnitCost($r['reverses_id'] !== null && $qty < 0 ? (int) $r['reverses_id'] : $doc, $line, $sku, (string) $r['unit_cost']);
+        [$cost, $fix, $fixKind] = $this->receiptUnitCost($r['reverses_id'] !== null && $qty < 0 ? (int) $r['reverses_id'] : $doc, $line, $sku, (string) $r['unit_cost']);
         $own = ProfitMath::e4($cost) ?? 0;
         $onHand = $this->onHandBefore($sku, (int) $r['id']);
         // Its time is when its units were on hand: when its operation was made final (its place in the item's commit order, stock_value_seq),
@@ -705,7 +706,8 @@ final class CostEngine
             }
         }
         if ($fix !== null) {
-            $note .= " (its unit price corrected: receipt_cost_fix {$fix})";
+            // RCF8: a `fix_invoice` is said as such (its price is taken over its invoice line's too); a `fix` keeps its words.
+            $note .= $fixKind === 'fix_invoice' ? " (its unit price corrected over its invoice's: receipt_cost_fix {$fix})" : " (its unit price corrected: receipt_cost_fix {$fix})";
         }
         return [$this->write(['sku_id' => $sku, 'source_at' => $at, 'kind' => 'receipt', 'source_key' => 'ledger:' . (int) $r['id'], 'document_id' => $doc,
             'document_line' => $line, 'doc_ref' => (string) $r['doc_ref'], 'ref_document_id' => $refDoc, 'ref_line' => $refLine, 'units' => $qty, 'on_hand' => $onHand,
@@ -718,17 +720,45 @@ final class CostEngine
      * (its unit_cost); an `undo` puts the posted price back. The posted receipt and its stock rows are never changed (append-only, G3, G4);
      * only this job reads the correction (tools/grn_price_fix writes it and rebuilds the item: every receipt line the way a twin keyed right
      * gives it).
+     * CW-1267 (RCF8, 0103): a `fix_invoice` in force gives its unit_cost here too (the receipt line's own price), and receiptBasis() and
+     * documentEvents() take it over the price of the invoice line it names for this line's units.
      *
-     * @return array{0: string, 1: ?int} the unit price (GBP, as the ledger writes it) and the correction in force (its id; null: as posted)
+     * @return array{0: string, 1: ?int, 2: ?string} the unit price (GBP, as the ledger writes it), the correction in force (its id; null: as
+     *         posted) and its kind (fix, fix_invoice; null: as posted)
      */
     private function receiptUnitCost(int $grn, ?int $line, int $sku, string $posted): array
     {
         if ($line === null) {
-            return [$posted, null];
+            return [$posted, null, null];
         }
-        $r = $this->db->one('SELECT id, kind, CAST(unit_cost AS CHAR) AS unit_cost FROM receipt_cost_fix WHERE document_id = ? AND document_line = ? AND sku_id = ? '
-            . 'ORDER BY id DESC LIMIT 1', [$grn, $line, $sku]);
-        return $r !== null && $r['kind'] === 'fix' && $r['unit_cost'] !== null ? [(string) $r['unit_cost'], (int) $r['id']] : [$posted, null];
+        $r = $this->receiptFix($grn, $line, $sku);
+        return $r !== null && ($r['kind'] === 'fix' || $r['kind'] === 'fix_invoice') && $r['unit_cost'] !== null
+            ? [(string) $r['unit_cost'], (int) $r['id'], (string) $r['kind']] : [$posted, null, null];
+    }
+
+    /**
+     * The receipt_cost_fix row in force of a receipt line (and item): the NEWEST one (by id), whatever its kind; null when there is none.
+     *
+     * @return array{id: int|string, kind: string, unit_cost: ?string, sinv_document_id: int|string|null, sinv_line_no: int|string|null}|null
+     */
+    private function receiptFix(int $grn, int $line, int $sku): ?array
+    {
+        return $this->db->one('SELECT id, kind, CAST(unit_cost AS CHAR) AS unit_cost, sinv_document_id, sinv_line_no FROM receipt_cost_fix WHERE document_id = ? '
+            . 'AND document_line = ? AND sku_id = ? ORDER BY id DESC LIMIT 1', [$grn, $line, $sku]);
+    }
+
+    /**
+     * CW-1267 (RCF8): the unit price (GBP x 10,000) a `fix_invoice` in force on a receipt line gives over the price of invoice $invoice's line
+     * $invLine for that receipt line's units; null when the row in force is anything else or names another invoice line (that invoice line's
+     * own price then, as before: an invoice the correction does not name still wins on top, as for a `fix`).
+     */
+    private function invoiceFixPrice(int $grn, int $line, int $sku, int $invoice, int $invLine): ?int
+    {
+        $r = $this->receiptFix($grn, $line, $sku);
+        if ($r === null || $r['kind'] !== 'fix_invoice' || $r['unit_cost'] === null || (int) $r['sinv_document_id'] !== $invoice || (int) $r['sinv_line_no'] !== $invLine) {
+            return null;
+        }
+        return ProfitMath::e4((string) $r['unit_cost']);
     }
 
     /**
@@ -808,7 +838,9 @@ final class CostEngine
         $landed = [];
         foreach ($this->landed($inv[0]) as $g) {
             if (in_array($g['line_no'], $inv[1], true) && $g['price_e4'] !== null && $g['units'] > 0) {
-                $landed[$g['line_no']] = [$g['price_e4'], $g['units']];
+                // CW-1267 (RCF8): a `fix_invoice` of this receipt line naming this invoice line gives its price for the units it takes (the
+                // invoice and the receipt keyed wrong the same way); its units, and the credits of the line, as they are.
+                $landed[$g['line_no']] = [$this->invoiceFixPrice($grn, $line, $sku, $inv[0], $g['line_no']) ?? $g['price_e4'], $g['units']];
             }
         }
         $lines = [];
@@ -955,10 +987,18 @@ final class CostEngine
                 continue;
             }
             $booked = null;
+            $price = $g['price_e4'];
+            $fixNote = '';
             if ($g['grn'] !== null) {
                 // The price the units of that delivery line came in at: the receipt's own (an earlier invoice of other units of the same
                 // line moved only its own units: the Codex review of 92efa82, a2).
                 [$gd, $gl] = $g['grn'];
+                // CW-1267 (RCF8): a `fix_invoice` of that delivery line naming THIS invoice line: its price for those units, over this line's.
+                $fixed = $this->invoiceFixPrice($gd, $gl, $sku, $id, $g['line_no']);
+                if ($fixed !== null) {
+                    $price = $fixed;
+                    $fixNote = ' (its delivery\'s unit price corrected over it: receipt_cost_fix)';
+                }
                 $b = $this->db->value("SELECT price_e4 FROM item_cost_event WHERE kind = 'receipt' AND document_id = ? AND document_line = ? AND sku_id = ? AND timeline = ? "
                     . 'ORDER BY id LIMIT 1', [$gd, $gl, $sku, $this->tl($sku)]);
                 $booked = $b !== null ? (int) $b
@@ -978,8 +1018,8 @@ final class CostEngine
                 $units = min(ProfitMath::reach($g['units'], $onHand), self::freeHere($this->layoutOn($sku, $g['grn'][0], $g['grn'][1], $at, (string) $base['source_key']), $here));
             }
             $out[] = $this->write($base + ['kind' => 'invoice', 'ref_document_id' => $g['grn'][0] ?? null, 'ref_line' => $g['grn'][1] ?? null,
-                'units' => $units, 'price_e4' => $g['price_e4'], 'booked_e4' => $booked,
-                'note' => $booked === null ? 'invoiced before its goods arrived (the delivery takes this price)' : 'invoice price wins']);
+                'units' => $units, 'price_e4' => $price, 'booked_e4' => $booked,
+                'note' => ($booked === null ? 'invoiced before its goods arrived (the delivery takes this price)' : 'invoice price wins') . $fixNote]);
         }
         return $out;
     }

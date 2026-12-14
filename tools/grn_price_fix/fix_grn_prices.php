@@ -39,6 +39,11 @@
 // CW's code: $GRNFIX_ROOT (default /opt/cw-prod). Exit: 0 done (or dry run done) · 1 over budget (nothing written) · 2 usage / refused (nothing
 // written) · 3 cannot run (nothing written unless "APPLIED" was printed or receipt_cost_fix rows of the run id are there) · 4 busy · 5 APPLIED
 // (committed), but its log could not be written whole.
+//
+// CW-1267 (14 Dec 2026; docs/decisions.md RCF8; migration 0103): --with-invoice [--allow-other] is the INVOICE MODE (grnfix_invoice.php, loaded
+// only then): a receipt line made from a supplier invoice final before the goods, the invoice line and the receipt line keyed wrong the same way;
+// its list "GRN number<TAB>receipt line<TAB>CW code<TAB>posted unit cost<TAB>new unit cost<TAB>SINV number<TAB>invoice line[<TAB>other]";
+// receipt_cost_fix rows of kind fix_invoice. Everything above stays as it was for a run without --with-invoice (--allow-other alone: refused).
 declare(strict_types=1);
 
 use CW\Audit;
@@ -71,10 +76,18 @@ final class GrnFixRefused extends \RuntimeException
 
 // $singleRun false: Cli::main's own lock would return 0 ("skipped") when the cost job holds it; this tool waits for it itself and says busy, 4.
 exit(Cli::main(CostEngine::JOB, ['apply', 'file:', 'reason:', 'run-id:', 'log:', 'forecast:', 'from:', 'to:', 'source:', 'expect-sha:', 'lock-wait:', 'budget-seconds:',
-    'budget-mb:'],
+    'budget-mb:', 'with-invoice', 'allow-other'],
     'usage: php fix_grn_prices.php --file=<tsv> --reason=<text> --run-id=<id> [--log=<new file>] [--forecast=<new file> --to=YYYY-MM-DD --source=<list>] '
-    . '[--lock-wait=<s>] [--budget-seconds=<s>] [--budget-mb=<MB>] [--expect-sha=<the approved dry run\'s list sha256> --apply]',
+    . '[--lock-wait=<s>] [--budget-seconds=<s>] [--budget-mb=<MB>] [--expect-sha=<the approved dry run\'s list sha256> --apply] [--with-invoice [--allow-other]]',
     static function (Cli $cli, array $opts): int {
+        if (array_key_exists('with-invoice', $opts)) {
+            // CW-1267 (RCF8): the invoice mode, its own run (grnfix_invoice.php); the old mode below is never entered.
+            require_once __DIR__ . '/grnfix_invoice.php';
+            return GrnFixInvoice::main($cli, $opts);
+        }
+        if (array_key_exists('allow-other', $opts)) {
+            throw new \InvalidArgumentException('--allow-other goes with --with-invoice');
+        }
         $db = $cli->db;
         $apply = array_key_exists('apply', $opts);
         $file = is_string($opts['file'] ?? null) ? $opts['file'] : throw new \InvalidArgumentException('give --file=<tsv>');

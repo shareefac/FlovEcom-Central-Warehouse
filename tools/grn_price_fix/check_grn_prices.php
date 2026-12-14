@@ -56,7 +56,8 @@ exit(Cli::main('grn_price_check', ['run:', 'from:', 'to:', 'source:', 'forecast:
             if ($now === null || (int) $now['id'] !== (int) $f['id']) {
                 $note("{$tag}: not in force (the line's newest row is " . ($now['id'] ?? '-') . ', ' . ($now['kind'] ?? '-') . ')');
             }
-            $want = ProfitMath::e4($f['kind'] === 'fix' ? (string) $f['fixed'] : (string) $f['booked']);
+            // CW-1267 (RCF8): a fix_invoice row is checked like a fix (its stock rows' events at its price).
+            $want = ProfitMath::e4($f['kind'] === 'fix' || $f['kind'] === 'fix_invoice' ? (string) $f['fixed'] : (string) $f['booked']);
             $ev = $db->all("SELECT l.id, e.id AS event, e.kind, e.price_e4 FROM stock_ledger l JOIN warehouse w ON w.id = l.warehouse_id "
                 . 'LEFT JOIN item_cost c ON c.sku_id = l.sku_id LEFT JOIN item_cost_event e ON e.sku_id = l.sku_id AND e.timeline = c.timeline '
                 . "AND e.source_key = CONCAT('ledger:', l.id) WHERE l.document_id = ? AND l.document_line = ? AND l.sku_id = ? AND l.movement_type = 'goods_in' "

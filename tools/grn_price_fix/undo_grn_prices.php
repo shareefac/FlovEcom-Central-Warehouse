@@ -1,6 +1,7 @@
 <?php
 // The way back of fix_grn_prices.php (builder G1, 8 Dec 2026; DESIGN.md; docs/decisions.md RCF5). WRITES only with --apply; on the owner's
-// word. Every correction one apply run wrote (receipt_cost_fix rows of kind fix with that run id) gets an `undo` row (the posted price again;
+// word. Every correction one apply run wrote (receipt_cost_fix rows of kind fix, or fix_invoice of its invoice mode: CW-1267, RCF8, with that
+// run id) gets an `undo` row (the posted price again: for a fix_invoice the invoice line's price, which the apply checked is the posted one;
 // append-only: nothing is deleted or changed) and one audit row (receipt_cost.fix_undone), then CostEngine::rebuild() of each item: its whole
 // history written again from its start at the receipts' POSTED prices, every later event kept. The sales are re-costed after it by the lead
 // (bin/recost_sales.php, as after the apply).
@@ -98,7 +99,7 @@ exit(Cli::main(CostEngine::JOB, ['apply', 'of-run:', 'expect-n:', 'reason:', 'ru
                     throw new GrnUndoRefused(["the run id {$run} was used before (a committed fix or undo run): give a new one"]);
                 }
                 $fixes = $db->all("SELECT f.id, f.document_id, f.document_line, f.sku_id, CAST(f.booked_unit_cost AS CHAR) AS booked, CAST(f.unit_cost AS CHAR) AS fixed, "
-                    . "d.number AS grn, s.code FROM receipt_cost_fix f JOIN document d ON d.id = f.document_id JOIN sku s ON s.id = f.sku_id WHERE f.run_id = ? AND f.kind = 'fix' "
+                    . "d.number AS grn, s.code FROM receipt_cost_fix f JOIN document d ON d.id = f.document_id JOIN sku s ON s.id = f.sku_id WHERE f.run_id = ? AND f.kind IN ('fix', 'fix_invoice') "
                     . 'ORDER BY f.id FOR SHARE OF f', [$of]);
                 foreach ($fixes as $f) {
                     $first = $db->value("SELECT MIN(COALESCE(q.created_at, l.created_at)) FROM stock_ledger l JOIN warehouse w ON w.id = l.warehouse_id LEFT JOIN stock_value_seq q "
