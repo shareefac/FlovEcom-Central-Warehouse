@@ -209,8 +209,9 @@ final class GrnInvoiceFixTest extends ArrivalsTestCase
         $this->gEngine()->run();
         $b = $this->gOrder($ch, '9202', Clock::db(Clock::now()), ['X' => 1, 'Y' => 1]);
         usleep(1_100_000);
+        $this->now = Clock::now(); // the count's own clock (StockTestCase's is fixed in September): counted now, after the receipts
         foreach ($sku as $id) {
-            $this->book('count', $id, 15, 'MAIN', gmdate('Y-m-d\TH:i:s\Z'));
+            $this->book('count', $id, 15, 'MAIN', $this->now->format('Y-m-d\TH:i:s\Z'));
         }
         usleep(1_100_000);
         $this->gEngine()->run();

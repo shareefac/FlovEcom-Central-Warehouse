@@ -6,6 +6,7 @@ namespace CW\Tests\Integration;
 
 use CW\Db;
 use CW\Schema\Grants;
+use CW\Schema\SqlSplitter;
 use CW\Tests\Support\IntegrationTestCase;
 use CW\Tests\Support\MigrationFixture;
 
@@ -101,8 +102,10 @@ final class Migration0103Test extends IntegrationTestCase
         self::assertSame(['receipt_cost_fix.sinv_document_id:bigint unsigned:YES', 'receipt_cost_fix.sinv_line_no:int unsigned:YES'],
             array_map('strval', $db->column("SELECT CONCAT(table_name, '.', column_name, ':', column_type, ':', is_nullable) FROM information_schema.columns "
                 . "WHERE table_schema = DATABASE() AND table_name = 'receipt_cost_fix' AND column_name IN ('sinv_document_id', 'sinv_line_no') ORDER BY ordinal_position")));
-        // Again: nothing more (the ALTER only while the kind is missing).
-        $db->exec($sql);
+        // Again, statement by statement as the migrator runs it: nothing more (the ALTER only while the kind is missing).
+        foreach (SqlSplitter::split($sql) as $st) {
+            $db->pdo()->exec($st);
+        }
         self::assertSame($after, self::state($db));
         self::assertSame($rows, self::oldRows($db));
 
