@@ -19,6 +19,7 @@ use CW\Tests\Support\TestDb;
  *   C1  a build checks the folds and covers the record up to ONE cutoff: a day the fold commits during the build is never used
  *   C2  reorder.own_store_silent_days can never be saved blank (every refresh would stop); reorder.own_stock_from still can (its off-switch)
  *   C3  with no store named (the undo's import-only refresh) nothing reads CW's own stock tables
+ *   C4  a day of a pack mix on one variant (own units 0, warehouse units 9) keeps its 9 warehouse units in the demand
  */
 final class OwnSalesFinalReviewTest extends ReorderTestCase
 {
@@ -162,5 +163,31 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
         self::assertSame(['vapeandgo' => ['from' => '2026-07-01', 'to' => '2026-09-30']], $r['demand']['channels']);
         self::assertSame([], array_values(array_filter($sql, static fn (string $s): bool => str_contains($s, 'reorder_stock_'))), 'no read of CW\'s own stock tables');
         self::assertNull($r['demand']['folds']['stock_to']);
+    }
+
+    /**
+     * C4 (Codex M3): on the 13th a ten-pack of the variant is sold (+1 own unit, +10 warehouse units) and an earlier single of it is cancelled
+     * (-1, -1): the day's own units are 0, its warehouse units 9. The demand works in warehouse units as sold (D7), so the 9 count; the day was
+     * read away with its 0 own units. Every other day one single.
+     */
+    public function testC4APackMixDayKeepsItsWarehouseUnits(): void
+    {
+        $x = $this->item('legacy', 1000, 'Pack mix item');
+        $f = $this->item('legacy', 1000, 'Filler item');
+        $vpg = $this->store('vapeandgo');
+        $this->listing($vpg, '901', $x);
+        $this->listing($vpg, 'F1', $f);
+        $this->t0($vpg->channelId, '2026-10-01 09:00:00');
+        self::folded('2026-10-01', '2026-10-13');
+        self::soldEveryDay($vpg->channelId, '901', '2026-10-02', '2026-10-12');
+        self::sold($vpg->channelId, '901', '2026-10-13', 0, 9);
+        self::soldEveryDay($vpg->channelId, 'F1', '2026-10-02', '2026-10-13');
+        $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        $this->setting('reorder.own_stock_from', '""');
+        $b = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
+        self::assertSame('2026-10-13', $b['coverage']['vapeandgo']['to']);
+        self::assertSame(11 + 9, (int) $this->demandOf($x)['units_365'], 'the 2nd-12th one each, the 13th its 9 warehouse units');
+        $days = array_column((new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->item($x)['listings'][0]['days'], null, 'date');
+        self::assertSame([9, null], [$days['2026-10-13']['q'], $days['2026-10-13']['reason']], 'the item page shows the 13th with its 9');
     }
 }
