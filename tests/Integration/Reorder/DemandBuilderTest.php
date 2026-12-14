@@ -199,7 +199,8 @@ final class DemandBuilderTest extends ReorderTestCase
         self::assertNotNull($item);
         $days = array_column($item['listings'][0]['days'], null, 'date');
         self::assertCount(91, $days);
-        self::assertSame(['q' => 45, 'reason' => 'anomaly', 'capped' => false, 'anomaly' => 'Pre-duty stockpiling (+43% units/day)'],
+        // CW-1211 final review C7: each day also says what it was lowered to (capped_to; null when not capped)
+        self::assertSame(['q' => 45, 'reason' => 'anomaly', 'capped' => false, 'capped_to' => null, 'anomaly' => 'Pre-duty stockpiling (+43% units/day)'],
             array_diff_key($days['2026-09-15'], ['date' => 1]));
         self::assertSame('promo', $days['2026-09-23']['reason']);
         self::assertSame('oos', $days['2026-09-27']['reason']);
