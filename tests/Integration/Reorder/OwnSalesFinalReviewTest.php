@@ -20,6 +20,7 @@ use CW\Tests\Support\TestDb;
  *   C2  reorder.own_store_silent_days can never be saved blank (every refresh would stop); reorder.own_stock_from still can (its off-switch)
  *   C3  with no store named (the undo's import-only refresh) nothing reads CW's own stock tables
  *   C4  a day of a pack mix on one variant (own units 0, warehouse units 9) keeps its 9 warehouse units in the demand
+ *   C5  a store's last sale is its last day with a sale in total (as the days the demand uses), not any row above 0
  */
 final class OwnSalesFinalReviewTest extends ReorderTestCase
 {
@@ -189,5 +190,30 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
         self::assertSame(11 + 9, (int) $this->demandOf($x)['units_365'], 'the 2nd-12th one each, the 13th its 9 warehouse units');
         $days = array_column((new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->item($x)['listings'][0]['days'], null, 'date');
         self::assertSame([9, null], [$days['2026-10-13']['q'], $days['2026-10-13']['reason']], 'the item page shows the 13th with its 9');
+    }
+
+    /**
+     * C5 (Codex M4): Vape and Go sells every day to the 10th, nothing on the 11th and 12th; on the 13th one sale of A and the cancellation of an
+     * earlier B: the 13th's total is 0, so the demand leaves it out as no data (G2), and its last sale is the 10th: more than
+     * reorder.own_store_silent_days (2) before the 13th, so it is silent since the 10th (Home names it). It was counted as a sale on the 13th.
+     */
+    public function testC5TheLastSaleIsTheLastDayWithASaleInTotal(): void
+    {
+        $x = $this->item('legacy', 1000, 'Last sale item');
+        $vpg = $this->store('vapeandgo');
+        $this->listing($vpg, '901', $x);
+        $this->t0($vpg->channelId, '2026-10-01 09:00:00');
+        self::folded('2026-10-01', '2026-10-13');
+        self::soldEveryDay($vpg->channelId, '901', '2026-10-02', '2026-10-10');
+        self::sold($vpg->channelId, 'A1', '2026-10-13', 1, 1);
+        self::sold($vpg->channelId, 'B1', '2026-10-13', -1, -1);
+        $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        $this->setting('reorder.own_stock_from', '""');
+        $fold = new SalesFold(self::$db, null, self::at(self::CLOCK));
+        self::assertSame([], $fold->saleDays($vpg->channelId, DemandMath::day('2026-10-11'), DemandMath::day('2026-10-13')), 'no day with a sale in total after the 10th');
+        self::assertSame([$vpg->channelId => DemandMath::day('2026-10-10')], $fold->lastSales(DemandMath::day('2026-10-13')), 'the last sale: the 10th');
+        $c = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->channels()[$vpg->channelId];
+        self::assertSame([true, DemandMath::day('2026-10-10'), DemandMath::day('2026-10-10')], [$c['silent'], $c['silent_since'], $c['end']],
+            'silent since the 10th: its days end there');
     }
 }
