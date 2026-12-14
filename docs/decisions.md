@@ -10377,8 +10377,11 @@ is no sale for both). C6 (Codex M5): the item page with no build of this release
 before's, no `plan`) shows the import alone, as that build did, until the first complete build (`channels(own: false)`); never the record
 half folded again. C7 (Codex L1): a named store's capped day carries what it was lowered to (`capped_to`: its warehouse units after its
 listing's own cap), the item page shows it and its summary says the days were lowered (`REORDER_ITEM['days_capped_own']`); a website's line
-keeps its one cap. Dismissed by the lead: H7 (the smoke's reservation expiry is the every-minute cron's own job) and M2 (0102's fabricated v2:
-that state cannot exist at install, and 0102 stays byte-identical with the rollback build).
+keeps its one cap. C8 (the lead, after C2): every reorder number setting ReorderSettings reads (params(), engine(), buyFor(): all 24 int and
+decimal `reorder.*` settings, the four on DAYS_RULE named in Settings::RULES for it) is `required`: blank refused, as a blank stopped every
+list, build, refresh or Suggestions (500 bad_setting); `own_stock_from`, `own_sales_stores` and `buy_for_presets` stay blankable. Dismissed by
+the lead: H7 (the smoke's reservation expiry is the every-minute cron's own job) and M2 (0102's fabricated v2: that state cannot exist at
+install, and 0102 stays byte-identical with the rollback build).
 
 <!-- ===== end of Pack G ===== -->
 ## Pack H: hand-overs, the company's VAT code and currency, the duty register (slot `packh`, 14 Oct 2026)

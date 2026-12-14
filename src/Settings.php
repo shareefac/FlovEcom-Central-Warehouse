@@ -117,18 +117,25 @@ final class Settings
         'profit.gp_expense_suppliers' => ['pattern' => '/^[^,\x00-\x1F]{2,100}(,[^,\x00-\x1F]{2,100})*$/D',
             'pattern_says' => 'expense supplier names separated by commas, like Global Payments,GlobalPay'],
         'profit.gp_takings_gap_pct' => ['min' => '0', 'max' => '100', 'percent' => true],
-        'reorder.short_weight' => ['min' => '0', 'max' => '1'],
-        'reorder.promo_price_drop' => ['min' => '0', 'max' => '1'],
-        'reorder.promo_units_uplift' => ['min' => '1', 'max' => '100'],
-        'reorder.promo_min_units' => ['min' => 0, 'max' => 1_000_000],
-        'reorder.spike_cap_multiple' => ['min' => 1, 'max' => 100],
-        'reorder.spike_cap_floor' => ['min' => 0, 'max' => 1_000_000],
+        // CW-1211 final review C8: every reorder number setting ReorderSettings reads (params(), engine(), buyFor()) is `required`: a blank one
+        // made every list, build, refresh or Suggestions stop with 500 bad_setting. The days kept on DAYS_RULE are named here for that.
+        'reorder.short_weight' => ['min' => '0', 'max' => '1', 'required' => true],
+        'reorder.promo_price_drop' => ['min' => '0', 'max' => '1', 'required' => true],
+        'reorder.promo_units_uplift' => ['min' => '1', 'max' => '100', 'required' => true],
+        'reorder.promo_min_units' => ['min' => 0, 'max' => 1_000_000, 'required' => true],
+        'reorder.spike_cap_multiple' => ['min' => 1, 'max' => 100, 'required' => true],
+        'reorder.spike_cap_floor' => ['min' => 0, 'max' => 1_000_000, 'required' => true],
+        'reorder.default_lead_days' => self::DAYS_RULE + ['required' => true],
+        'reorder.default_review_days' => self::DAYS_RULE + ['required' => true],
+        'reorder.default_safety_days' => self::DAYS_RULE + ['required' => true],
+        'reorder.stale_history_days' => self::DAYS_RULE + ['required' => true],
         // The windows and their fewest valid days (review nit, I82): bounded as ReorderSettings::params() reads them, so a
         // value the tool accepts never makes every reorder list and build fail with 500 bad_setting.
-        'reorder.short_window_days' => ['min' => 1, 'max' => 120, 'at_least' => ['reorder.min_valid_days_short'], 'at_most' => ['reorder.long_window_days']],
-        'reorder.long_window_days' => ['min' => 1, 'max' => 120, 'at_least' => ['reorder.short_window_days', 'reorder.min_valid_days_long']],
-        'reorder.min_valid_days_short' => ['min' => 1, 'max' => 120, 'at_most' => ['reorder.short_window_days']],
-        'reorder.min_valid_days_long' => ['min' => 1, 'max' => 120, 'at_most' => ['reorder.long_window_days']],
+        'reorder.short_window_days' => ['min' => 1, 'max' => 120, 'at_least' => ['reorder.min_valid_days_short'], 'at_most' => ['reorder.long_window_days'],
+            'required' => true],
+        'reorder.long_window_days' => ['min' => 1, 'max' => 120, 'at_least' => ['reorder.short_window_days', 'reorder.min_valid_days_long'], 'required' => true],
+        'reorder.min_valid_days_short' => ['min' => 1, 'max' => 120, 'at_most' => ['reorder.short_window_days'], 'required' => true],
+        'reorder.min_valid_days_long' => ['min' => 1, 'max' => 120, 'at_most' => ['reorder.long_window_days'], 'required' => true],
         // Receiving (IM6, 0017; I125-I147): the duty rate behind the expected duty shown, how far back a paper sheet may be dated,
         // the mode an Out-Of-Stock item gets when its previous mode is not known (never Out-Of-Stock: the delivery is for sale).
         'receiving.duty_pence_per_ml' => ['min' => 1, 'max' => 1000],
@@ -259,13 +266,14 @@ final class Settings
         // days of the own record are folded again and at most per run; the most products one low-stock click changes (a page's 200).
         'reorder.own_sales_stores' => ['pattern' => '/^[a-z][a-z0-9_]{0,31}(,[a-z][a-z0-9_]{0,31})*$/D',
             'pattern_says' => 'channel codes separated by commas, like vapeandgo,electrofag (empty: the imported sales only)'],
-        'reorder.refresh_minutes' => ['min' => 1, 'max' => 1440],
-        'reorder.refresh_chunk_items' => ['min' => 50, 'max' => 5000],
-        'reorder.refresh_inline_max_items' => ['min' => 0, 'max' => 50000],
-        'reorder.demand_hour' => ['min' => 0, 'max' => 23],
-        'reorder.fold_refold_days' => ['min' => 1, 'max' => 31],
-        'reorder.fold_days_per_run' => ['min' => 1, 'max' => 400],
-        'reorder.low_stock_bulk_max' => ['min' => 1, 'max' => 200],
+        // (final review C8: each required, as the others ReorderSettings reads)
+        'reorder.refresh_minutes' => ['min' => 1, 'max' => 1440, 'required' => true],
+        'reorder.refresh_chunk_items' => ['min' => 50, 'max' => 5000, 'required' => true],
+        'reorder.refresh_inline_max_items' => ['min' => 0, 'max' => 50000, 'required' => true],
+        'reorder.demand_hour' => ['min' => 0, 'max' => 23, 'required' => true],
+        'reorder.fold_refold_days' => ['min' => 1, 'max' => 31, 'required' => true],
+        'reorder.fold_days_per_run' => ['min' => 1, 'max' => 400, 'required' => true],
+        'reorder.low_stock_bulk_max' => ['min' => 1, 'max' => 200, 'required' => true],
         // CW-1211 (0102; docs/decisions.md PG24): a named store with no sale for more than this many days is silent (the read looks 14 days back);
         // never blank (final review C2: ReorderSettings::engine would refuse every refresh). reorder.own_stock_from has no rule: blank is its off-switch.
         'reorder.own_store_silent_days' => ['min' => 1, 'max' => 13, 'required' => true],
@@ -328,8 +336,8 @@ final class Settings
         // outside the smallest and largest below is not offered), and the smallest and largest number a person may choose (1-365 each).
         'reorder.buy_for_presets' => ['pattern' => '/^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2}){0,11}$/D',
             'pattern_says' => 'numbers of days separated by commas, like 7,14,28 (empty: only a typed number)'],
-        'reorder.buy_for_min_days' => ['min' => 1, 'max' => 365, 'at_most' => ['reorder.buy_for_max_days']],
-        'reorder.buy_for_max_days' => ['min' => 1, 'max' => 365, 'at_least' => ['reorder.buy_for_min_days']],
+        'reorder.buy_for_min_days' => ['min' => 1, 'max' => 365, 'at_most' => ['reorder.buy_for_max_days'], 'required' => true], // (C8)
+        'reorder.buy_for_max_days' => ['min' => 1, 'max' => 365, 'at_least' => ['reorder.buy_for_min_days'], 'required' => true],
         // ---- The reason a new adjustment opens on (0065; docs/decisions.md AJ9-AJ11): one of the reasons offered on stock corrections
         // (Settings > Reasons), or empty: the person chooses each time.
         'stock.adjust_opens_on' => ['reason_use' => 'adjustment'],
