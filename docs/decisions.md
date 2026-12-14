@@ -10204,8 +10204,8 @@ that listing's variant: the demand's listing join takes them as any other.
 **PG21. The warning judges the days Reorder uses, and says what to do.** `ReorderList::header()` (What to buy's sales data, Home's
 `old_sales` note through `HomeCounts`, Sales history) lists each store the demand covers with the newest day it uses: a named store's newest
 day folded (the record), any other its last day loaded. Stale when that day is more than `reorder.stale_history_days` (3) ago, as before.
-`own` says the newest days are the record: then the note reads "Sales data is N days old. So Reorder may be too low. CW counts every shop's
-sales from its own orders each night, and that count has stopped. There is nothing to load. Tell the CW team." (`Words::TASK['old_sales']
+`own` says the newest days are the record: then the note reads "Sales data is N days old. So Reorder may be too low. CW adds up every shop's
+sales from its own orders each night, and that has stopped. There is nothing to load. Tell the CW team." (`Words::TASK['old_sales']
 ['text_own']`; What to buy and Sales history: `REORDER['data_old_own']`), never "ask Fazil to load the new sales"; a store not named keeps the
 old words. Home names the stalest store's case (a tie: the record's). Sales history shows the record's lines first (`SALES['own_title']`,
 the store, its days, the chip) and its intro names the record. The "no sales data" note shows only when no store is covered at all.
@@ -10359,6 +10359,9 @@ on a schema at 0101 with 0101's baselines there and asserts that). `RollbackRele
 0104a5a3 + 0102 byte for byte + the Grants of its two tables + the fold's `fold_rule = 1` (PG36). The rollback tree's own copies of the
 release before's tests (RollbackReleaseTest names 0101 as its release's file; the reorder tests expect the release before's fold) fail there
 by design and are not its proof: the kit trials the build itself (nothing pending or unknown, the cron entry, the old fold, the undo).
+Words (found by `tests/Unit/BuyingWordsTest`, never run in rounds 1-3): "count" is only for shelf counts (the owner's correction b), so the
+record's words say "added up" / "record" instead (`REORDER['data_old_own']`, `REORDER['own_waiting']`, `SALES['own_title']`, and for the same
+reason `TASK['old_sales']['text_own']`, `PAGE_INTRO['sales_history']`, `SETTING['reorder.own_stock_from']`; WordsTest checks all six).
 
 <!-- ===== end of Pack G ===== -->
 ## Pack H: hand-overs, the company's VAT code and currency, the duty register (slot `packh`, 14 Oct 2026)

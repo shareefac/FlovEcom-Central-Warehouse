@@ -1750,7 +1750,7 @@ OS user); each changed card has its history row and `item_card.change` audit row
   `reorder.own_sales_stores` (Settings › System › Settings, with a reason). Since 0102 it names all five (`vapeandgo,electrofag,vapebig,
   hayativapes,eluxsalt`, the owner's word of 11 Dec 2026): each store's days from the first whole UK day after it connected (its T0, else its
   first order in CW) come from the record, its earlier days from the loaded sales history; nothing is loaded by hand any more. A new store
-  is added to the list on its go-live. If Home says "Sales data is N days old ... that count has stopped": read `reorder_job` (job `fold`:
+  is added to the list on its go-live. If Home says "Sales data is N days old ... that has stopped": read `reorder_job` (job `fold`:
   its error) and `/var/log/cw/reorder_refresh.log`, and run `php bin/reorder_refresh.php --force --db=cw_prod` once the cause is fixed.
   A shop with no sale for more than `reorder.own_store_silent_days` (2) is named on Home ("No orders from X since D: check its link"): check its
   connector (Settings > Websites, the health alerts). Sold-out days come from CW's own stock (`reorder_stock_day`, from `reorder.own_stock_from`).
