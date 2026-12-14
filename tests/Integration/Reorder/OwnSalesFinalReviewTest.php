@@ -21,6 +21,8 @@ use CW\Tests\Support\TestDb;
  *   C3  with no store named (the undo's import-only refresh) nothing reads CW's own stock tables
  *   C4  a day of a pack mix on one variant (own units 0, warehouse units 9) keeps its 9 warehouse units in the demand
  *   C5  a store's last sale is its last day with a sale in total (as the days the demand uses), not any row above 0
+ *   C6  the item page during the rollout (the last good build kept no plan): the import alone until the first complete build, never the
+ *       record part-folded again
  */
 final class OwnSalesFinalReviewTest extends ReorderTestCase
 {
@@ -215,5 +217,42 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
         $c = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->channels()[$vpg->channelId];
         self::assertSame([true, DemandMath::day('2026-10-10'), DemandMath::day('2026-10-10')], [$c['silent'], $c['silent_since'], $c['end']],
             'silent since the 10th: its days end there');
+    }
+
+    /**
+     * C6 (Codex M5): the rollout. The last good build is the release before's (its result has no plan) and the record is half folded again
+     * (the 2nd-7th with rule 2 and their warehouse units, the 8th-13th still rule 1 with none). The item page shows the import alone, as that
+     * build did; once the folds are complete and a build has run, the build's days (the record to the 13th).
+     */
+    public function testC6TheItemPageShowsTheImportAloneUntilTheFirstCompleteBuild(): void
+    {
+        $x = $this->item('legacy', 1000, 'Rollout item');
+        $vpg = $this->store('vapeandgo');
+        $this->listing($vpg, '901', $x);
+        $this->history($vpg->channelId, '2026-06-01', '2026-10-01', self::daily('901', '2026-06-01', '2026-10-01', 10));
+        $this->t0($vpg->channelId, '2026-10-01 09:00:00');
+        self::folded('2026-10-01', '2026-10-07');
+        self::folded('2026-10-08', '2026-10-13', 1);
+        self::soldEveryDay($vpg->channelId, '901', '2026-10-02', '2026-10-07', 20);
+        for ($d = 8; $d <= 13; $d++) {
+            self::sold($vpg->channelId, '901', sprintf('2026-10-%02d', $d), 20, 0); // rule 1: no warehouse units yet
+        }
+        $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        $this->setting('reorder.own_stock_from', '""');
+        self::$db->exec("DELETE FROM reorder_job WHERE job = 'demand'");
+        self::$db->exec("INSERT INTO reorder_job (job, started_at, finished_at, ok_at, ms, runs, result) VALUES ('demand', NOW(6), NOW(6), NOW(6), 1, 1, "
+            . "CAST('{\"items\": 1, \"channels\": {\"vapeandgo\": {\"from\": \"2026-06-01\", \"to\": \"2026-10-01\"}}}' AS JSON))"); // the release before's build
+        $fold = new SalesFold(self::$db, null, self::at(self::CLOCK));
+        self::assertSame('sales', $fold->incomplete(), 'the record is still being folded again');
+        $item = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->item($x);
+        self::assertNotNull($item);
+        self::assertSame(['2026-10-01', false], [$item['listings'][0]['window_end'], isset($item['listings'][0]['warehouse_units'])], 'the import alone, as the last good build');
+        self::assertSame(1230, $item['units_365'], 'the import\'s 123 days of 10 (1 Jun - 1 Oct), nothing of the record');
+
+        self::folded('2026-10-08', '2026-10-13');
+        self::$db->exec("UPDATE reorder_sales_day SET central = units WHERE sale_date BETWEEN '2026-10-08' AND '2026-10-13'");
+        (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
+        $item = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->item($x);
+        self::assertSame(['2026-10-13', true], [$item['listings'][0]['window_end'], isset($item['listings'][0]['warehouse_units'])], 'after the first complete build: its days');
     }
 }
