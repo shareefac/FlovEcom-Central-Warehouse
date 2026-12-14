@@ -228,10 +228,16 @@ final class SalesFold
      * checks the folds against them and covers the record up to them, so a day the fold commits while the build runs (its sales first, its
      * stock in the same run's later step) is never used half done.
      *
+     * Final review C3: with no store named (the undo's import-only refresh) the stock days are not read (null), so nothing of the release's
+     * stock tables is needed then.
+     *
      * @return array{0: ?int, 1: ?int} [newest folded day, newest stock day] (null: none)
      */
     public function cutoff(): array
     {
+        if (ReorderSettings::engine($this->settings)['own_stores'] === []) {
+            return [$this->lastDay(), null];
+        }
         $r = (array) $this->db->one('SELECT (SELECT MAX(fold_date) FROM reorder_fold_day) AS s, (SELECT MAX(stock_date) FROM reorder_stock_fold) AS k');
         return [($r['s'] ?? null) === null ? null : DemandMath::day((string) $r['s']), ($r['k'] ?? null) === null ? null : DemandMath::day((string) $r['k'])];
     }
