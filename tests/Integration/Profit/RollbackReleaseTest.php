@@ -36,8 +36,10 @@ final class RollbackReleaseTest extends IntegrationTestCase
     // the Goods in price check (CW-1237, docs/decisions.md GIP1-GIP5): the release before was 8327fd3d (the receipt cost fix, RCF, live 8 Dec 2026
     // with 0098 on "Sent in part"'s 0097), its files up to 0098
     // the labels placed by hand (CW-1247, docs/decisions.md MC39): the release before was e0dbffe8 (CW-1246, live), its files up to 0099
-    // take stock back from a shop (CW-1259, docs/decisions.md PH22-PH30): the release before is cd6429b4 (CW-1247, live 11 Dec 2026), its files up to 0100
-    public const BEFORE_LAST = '0100_carrier_label_placed.sql';
+    // take stock back from a shop (CW-1259, docs/decisions.md PH22-PH30): the release before was cd6429b4 (CW-1247, live 11 Dec 2026), its files up to 0100
+    // Reorder from CW's own sales of all five stores (CW-1211, docs/decisions.md PG29, PG37): the release before is 0104a5a3 (CW-1259, live 14 Dec
+    // 2026), its files up to 0101
+    public const BEFORE_LAST = '0101_handover_takeback.sql';
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -78,12 +80,19 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * entry of the new table (ROLLBACK_GRANTS): the release before's Grants class would give the app login full rights on it (DELETE, UPDATE of
      * every column) at the rollback's --migrate. Take-backs (CW-1259, docs/decisions.md PH22) go live on top of cd6429b4 (CW-1247, live), whose
      * migrations stop at 0100; its rollback source is that commit's code with 0101 added, byte for byte (a kind of record, two entry kinds, a
-     * permission row: no table, no grant changes). */
-    public const ROLLBACK_FILES = ['0101_handover_takeback.sql'];
-    /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259: none
-     * (its rollback source, cd6429b4, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants still checks). */
+     * permission row: no table, no grant changes). Reorder from CW's own sales (CW-1211, docs/decisions.md PG29, PG37) goes live on top of
+     * 0104a5a3 (CW-1259, live 14 Dec 2026), whose migrations stop at 0101; its rollback source (branch cw1211-rollback) is that commit's code with
+     * 0102 added, byte for byte, AND the Grants entries of 0102's two new tables (ROLLBACK_NO_DELETE: the release before's Grants class would give
+     * the app login DELETE on them at the rollback's --migrate), AND the read-only fold change of PG36 (G9). */
+    public const ROLLBACK_FILES = ['0102_reorder_own_sales.sql'];
+    /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259,
+     * CW-1211: none (the rollback source, 0104a5a3, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants
+     * still checks). */
     public const ROLLBACK_GRANTS = [];
-    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259. */
+    /** CW-1211 (PG29): the tables of this release's migration files that the rollback source names in Grants::NO_DELETE (select, insert, update). */
+    public const ROLLBACK_NO_DELETE = ['reorder_stock_day', 'reorder_stock_fold'];
+    /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259,
+     * CW-1211. */
     public const BEFORE_ALSO = [];
 
     private ?string $dir = null;
@@ -107,6 +116,9 @@ final class RollbackReleaseTest extends IntegrationTestCase
     {
         foreach (self::ROLLBACK_GRANTS as $table => $columns) {
             self::assertSame($columns, \CW\Schema\Grants::UPDATE_COLUMNS[$table] ?? null, "{$table}: the entry the rollback source carries");
+        }
+        foreach (self::ROLLBACK_NO_DELETE as $table) {
+            self::assertContains($table, \CW\Schema\Grants::NO_DELETE, "{$table}: the entry the rollback source carries (CW-1211)");
         }
         $files = array_map('basename', glob(dirname(__DIR__, 3) . '/migrations/*.sql') ?: []);
         sort($files, SORT_STRING);
@@ -136,6 +148,11 @@ final class RollbackReleaseTest extends IntegrationTestCase
             self::assertSame(1142, $code(static fn () => $app->exec('DELETE FROM carrier_label_placed WHERE id = 0')), 'never removed');
             self::assertSame(1143, $code(static fn () => $app->exec("UPDATE carrier_label_placed SET order_ref = 'x' WHERE id = 0")), 'its order is frozen');
             self::assertNull($code(static fn () => $app->exec("UPDATE carrier_label_placed SET ended_at = NOW(6), ended_actor = 'x' WHERE id = 0")), 'only its end');
+            foreach (self::ROLLBACK_NO_DELETE as $table) {
+                self::assertSame('Select,Insert,Update', (string) $server->value('SELECT Table_priv FROM mysql.tables_priv WHERE User = ? AND Db = ? AND Table_name = ?',
+                    [$user, $schema, $table]), "{$table}: never deleted (CW-1211)");
+                self::assertSame(1142, $code(static fn () => $app->exec("DELETE FROM {$table} WHERE 1 = 0")), "{$table}: never deleted (CW-1211)");
+            }
         } finally {
             $server->pdo()->exec("DROP USER IF EXISTS {$account}");
         }

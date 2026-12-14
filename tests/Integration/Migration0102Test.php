@@ -63,7 +63,11 @@ final class Migration0102Test extends IntegrationTestCase
         ];
     }
 
-    /** @return array{0: Db, 1: string} the scratch schema at the file before 0102 (whatever it is: 0100, 0101), 0102's SQL */
+    /**
+     * @return array{0: Db, 1: string} the scratch schema at the file before 0102, CW-1259's 0101 (the live 0104a5a3, 14 Dec 2026: the re-cut, PG37),
+     * with 0101's own rows there (its kind of record TRB, doc.TRB.post, their baselines: the switch's exact-baseline check reads only the setting's
+     * own history, so they change nothing), and 0102's SQL
+     */
     private function before(): array
     {
         $sql = (string) file_get_contents(dirname(__DIR__, 2) . '/migrations/' . self::FILE);
@@ -71,8 +75,11 @@ final class Migration0102Test extends IntegrationTestCase
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
+        self::assertSame('0101_handover_takeback.sql', $files[$at - 1], 'on top of CW-1259\'s 0101 (the live 0104a5a3)');
         /** @var Db $db */
         [$db, $this->dir] = MigrationFixture::upTo('m102', $files[$at - 1]);
+        self::assertSame(['document_rule:TRB', 'permission:doc.TRB.post'], array_map('strval', $db->column("SELECT CONCAT(subject_type, ':', subject_key) FROM config_change "
+            . "WHERE subject_key IN ('TRB', 'doc.TRB.post') ORDER BY 1")), '0101 ran first: its baselines are there');
         return [$db, $sql];
     }
 

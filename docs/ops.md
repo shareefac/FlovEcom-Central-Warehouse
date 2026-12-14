@@ -1759,7 +1759,7 @@ OS user); each changed card has its history row and `item_card.change` audit row
   `fold_behind`, nothing recorded: decisions PG32); with no store named it never waits.
   Undo of CW-1211 (decisions PG29): (1) `php bin/settings.php --set=reorder.own_sales_stores --value-file=<an empty file> --reason="..." --admin
   --db=cw_prod` (an empty value is given as an empty file: getopt drops `--value=`), (2) `php bin/reorder_refresh.php --force --db=cw_prod`,
-  (3) install the ROLLBACK build, branch `cw1211-rollback` (the release before + 0102 byte for byte + its Grants), never the release before
+  (3) install the ROLLBACK build, branch `cw1211-rollback` (the release before, 0104a5a3, + 0102 byte for byte + its Grants), never the release before
   itself: its CLI refuses a schema that holds 0102 with no file for it.
 - **Low-stock warnings (PG7):** every product starts with no figure (each website keeps its own). A buyer sets figures on Purchasing ›
   Reorder › Low-stock warnings (or the product's reorder page); the site writer writes them once a website's stock link is on.

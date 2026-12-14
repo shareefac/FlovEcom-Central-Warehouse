@@ -10281,7 +10281,8 @@ its audit row) are ONE transaction opened by the setting row's update (its row l
 `baseline`, by system:migrate, state {"value": "\"\"", "provisional": 1}, nothing after it): a stop anywhere inside leaves the start state.
 The code before the release refuses a schema with a migration it has no file for (`Cli::requireCurrentSchema`), and reads the setting, so the
 undo is: (1) the setting back to empty with `bin/settings.php` (an empty file), (2) `bin/reorder_refresh.php --force`, (3) the ROLLBACK
-build: branch `cw1211-rollback` = cd6429b4 + 0102 byte for byte + the Grants of its two tables (tested: nothing pending or unknown, the cron
+build: branch `cw1211-rollback` = the release before + 0102 byte for byte + the Grants of its two tables (built on cd6429b4; re-cut on 0104a5a3,
+PG37; tested on cd6429b4: nothing pending or unknown, the cron
 entry runs, the old fold writes with the new columns there, the undo's setting change is clean). A later go-live after a rollback folds again
 the days the old code folded meanwhile: since round 2 its fold marks them `fold_rule = 1` itself (PG36).
 
@@ -10344,6 +10345,20 @@ days' order snapshots (the report gives the SELECT). The D4 boundary finds an or
 order `3226`). Known limit (N2): a delivery late in the evening makes the whole day count as in stock (end-of-day figure). Round 3 (the tester's
 H1): `reorder.own_stock_from` is also what the demand reads: CW's own sold-out days count only from that day, and none while it is empty (its
 off-switch; the days already worked out stay, unused).
+
+**PG37. Re-cut onto the live 0104a5a3 (14 Dec 2026; CW-1259, the take-backs with 0101, went live 14 Dec 17:48 UK).** The branch
+`cw1211-reorder-own-sales` was rebased from cd6429b4 onto 0104a5a3 (the old tip kept as `cw1211-r3-before-recut-1df5d33e`). The files both
+releases changed (docs/decisions.md, docs/ops.md, Ui/Words.php) keep both: the PG and PH entries sit in their own packs and the words in their
+own groups (the same added and removed lines as round 3, cmp'd); `Migration0100Test` keeps 0104a5a3's line (0101 follows 0100), so CW-1211 no
+longer changes it. 0102 runs AFTER 0101: its switch reads only the setting's own history (subject `setting`, `reorder.own_sales_stores`),
+its audit check only that setting's rows, its tables, columns and settings are its own; 0101 writes none of them (its rows are a kind of
+record, an entry kind, a permission and their baselines), so the exact baseline of PG29 holds with 0101 applied (`Migration0102Test` now runs
+on a schema at 0101 with 0101's baselines there and asserts that). `RollbackReleaseTest` names the release before as 0104a5a3 (files up to
+0101) and 0102 as the file the rollback source adds, with the two tables' NO_DELETE Grants entries it carries (it was not updated in rounds
+1-3: on cd6429b4 it would have failed in the full suite, 0100 then 0102). The rollback build (`cw1211-rollback`) is re-cut the same way:
+0104a5a3 + 0102 byte for byte + the Grants of its two tables + the fold's `fold_rule = 1` (PG36). The rollback tree's own copies of the
+release before's tests (RollbackReleaseTest names 0101 as its release's file; the reorder tests expect the release before's fold) fail there
+by design and are not its proof: the kit trials the build itself (nothing pending or unknown, the cron entry, the old fold, the undo).
 
 <!-- ===== end of Pack G ===== -->
 ## Pack H: hand-overs, the company's VAT code and currency, the duty register (slot `packh`, 14 Oct 2026)
