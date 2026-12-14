@@ -165,8 +165,9 @@ final class DemandBuilder
     {
         $p = ReorderSettings::params($this->settings);
         $math = new DemandMath($p['short_window'], $p['long_window'], $p['weight_e6'], $p['min_short'], $p['min_long'], $p['cap_multiple'], $p['cap_floor']);
-        // round 2 (G11): the stores' days of the last good build, as the header (worked out live only when none is kept)
-        $channels = self::usable($this->lastPlan() ?? $this->channels());
+        // round 2 (G11): the stores' days of the last good build, as the header. Final review C6: none kept (the last good build is the release
+        // before's, during the rollout): the import alone, as that build used it, until the first complete build; never a record half folded again
+        $channels = self::usable($this->lastPlan() ?? $this->channels(null, false));
         if ($channels === []) {
             return null;
         }
@@ -189,12 +190,13 @@ final class DemandBuilder
      * (with no sale in those days, its record ends LOOK_DAYS days back). A store whose end is before its start has no day to use (usable()).
      *
      * $cutoff (SalesFold::cutoff(), final review C1): the newest folded day the build checked; the record is covered up to it (null: read now).
+     * $own false (final review C6, the item page with no build of this release kept): the imported history alone, the record not read.
      *
      * @param array{0: ?int, 1: ?int}|null $cutoff
      * @return array<int, array{id: int, code: string, start: int, end: int, imp_start: ?int, imp_end: ?int, imp_use: ?int, own_from: ?int, own_end: ?int,
      *   silent: bool, silent_since: ?int}>
      */
-    public function channels(?array $cutoff = null): array
+    public function channels(?array $cutoff = null, bool $own = true): array
     {
         $out = [];
         foreach ($this->db->all("SELECT b.channel_id, c.code, MIN(b.date_from) AS s, MAX(b.date_to) AS e FROM sales_import_batch b JOIN channel c ON c.id = b.channel_id "
@@ -203,6 +205,9 @@ final class DemandBuilder
             $e = DemandMath::day((string) $r['e']);
             $out[(int) $r['channel_id']] = ['id' => (int) $r['channel_id'], 'code' => (string) $r['code'], 'start' => $s, 'end' => $e, 'imp_start' => $s, 'imp_end' => $e,
                 'imp_use' => $e, 'own_from' => null, 'own_end' => null, 'silent' => false, 'silent_since' => null];
+        }
+        if (!$own) {
+            return $out;
         }
         $fold = new SalesFold($this->db, $this->settings, $this->clock);
         $last = $cutoff === null ? $fold->lastDay() : $cutoff[0];
