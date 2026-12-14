@@ -37,9 +37,11 @@ final class RollbackReleaseTest extends IntegrationTestCase
     // with 0098 on "Sent in part"'s 0097), its files up to 0098
     // the labels placed by hand (CW-1247, docs/decisions.md MC39): the release before was e0dbffe8 (CW-1246, live), its files up to 0099
     // take stock back from a shop (CW-1259, docs/decisions.md PH22-PH30): the release before was cd6429b4 (CW-1247, live 11 Dec 2026), its files up to 0100
-    // Reorder from CW's own sales of all five stores (CW-1211, docs/decisions.md PG29, PG37): the release before is 0104a5a3 (CW-1259, live 14 Dec
+    // Reorder from CW's own sales of all five stores (CW-1211, docs/decisions.md PG29, PG37): the release before was 0104a5a3 (CW-1259, live 14 Dec
     // 2026), its files up to 0101
-    public const BEFORE_LAST = '0101_handover_takeback.sql';
+    // a Goods In price correction over its invoice's (CW-1267, docs/decisions.md RCF8): the release before is 84f2dc2d (CW-1211, live 14 Dec 2026),
+    // its files up to 0102
+    public const BEFORE_LAST = '0102_reorder_own_sales.sql';
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -83,16 +85,20 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * permission row: no table, no grant changes). Reorder from CW's own sales (CW-1211, docs/decisions.md PG29, PG37) goes live on top of
      * 0104a5a3 (CW-1259, live 14 Dec 2026), whose migrations stop at 0101; its rollback source (branch cw1211-rollback) is that commit's code with
      * 0102 added, byte for byte, AND the Grants entries of 0102's two new tables (ROLLBACK_NO_DELETE: the release before's Grants class would give
-     * the app login DELETE on them at the rollback's --migrate), AND the read-only fold change of PG36 (G9). */
-    public const ROLLBACK_FILES = ['0102_reorder_own_sales.sql'];
+     * the app login DELETE on them at the rollback's --migrate), AND the read-only fold change of PG36 (G9). A Goods In price correction over its
+     * invoice's (CW-1267, docs/decisions.md RCF8) goes live on top of 84f2dc2d (CW-1211, live 14 Dec 2026), whose migrations stop at 0102; its
+     * rollback source (branch cw1267-rollback) is that commit's code with 0103 added, byte for byte (a kind, two columns and a CHECK of an
+     * append-only table: no table, no grant change; the release before ignores a fix_invoice row). */
+    public const ROLLBACK_FILES = ['0103_receipt_cost_fix_invoice.sql'];
     /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259,
      * CW-1211: none (the rollback source, 0104a5a3, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants
      * still checks). */
     public const ROLLBACK_GRANTS = [];
-    /** CW-1211 (PG29): the tables of this release's migration files that the rollback source names in Grants::NO_DELETE (select, insert, update). */
-    public const ROLLBACK_NO_DELETE = ['reorder_stock_day', 'reorder_stock_fold'];
+    /** CW-1211 (PG29): the tables of this release's migration files that the rollback source names in Grants::NO_DELETE (select, insert, update).
+     * CW-1267: none (0103 makes no table; the rollback source, 84f2dc2d, already holds CW-1211's two). */
+    public const ROLLBACK_NO_DELETE = [];
     /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259,
-     * CW-1211. */
+     * CW-1211, CW-1267. */
     public const BEFORE_ALSO = [];
 
     private ?string $dir = null;
