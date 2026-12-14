@@ -128,6 +128,7 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
      */
     public function testC2TheSilentDaysCanNeverBeBlankTheStockDayCan(): void
     {
+        $this->setting('reorder.own_store_silent_days', '2'); // restored by tearDown whatever happens (a blank saved here would stop the next tests' builds)
         $settings = new \CW\Settings(self::$db);
         $before = (int) self::$db->value("SELECT COUNT(*) FROM config_change WHERE subject_type = 'setting' AND subject_key = 'reorder.own_store_silent_days'");
         try {
