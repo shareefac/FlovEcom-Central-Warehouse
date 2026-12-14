@@ -633,7 +633,8 @@ final class SalesFold
 
     /**
      * CW-1211 round 2 (G6): the record of some variants of one store over [$from, $to], both measures: variant => day => [units (the variant's
-     * own units), central (warehouse units as sold)], days with units above 0.
+     * own units), central (warehouse units as sold)], each at least 0, on the days with either above 0. Final review C4: a day of a pack mix
+     * (a ten-pack sold, an earlier single cancelled: own units 0, warehouse units 9) keeps its warehouse units, the demand's measure (D7).
      *
      * @param list<string> $variants
      * @return array<string, array<int, array{0: int, 1: int}>>
@@ -646,9 +647,9 @@ final class SalesFold
         }
         foreach (array_chunk($variants, DemandBuilder::CHUNK) as $chunk) {
             foreach ($this->db->all('SELECT external_variant_id, sale_date, units, central FROM reorder_sales_day FORCE INDEX (PRIMARY) WHERE channel_id = ? AND external_variant_id IN ('
-                . implode(', ', array_fill(0, count($chunk), '?')) . ') AND sale_date BETWEEN ? AND ? AND units > 0',
+                . implode(', ', array_fill(0, count($chunk), '?')) . ') AND sale_date BETWEEN ? AND ? AND (units > 0 OR central > 0)',
                 [$channelId, ...$chunk, DemandMath::date($from), DemandMath::date($to)]) as $r) {
-                $out[(string) $r['external_variant_id']][DemandMath::day((string) $r['sale_date'])] = [(int) $r['units'], max(0, (int) $r['central'])];
+                $out[(string) $r['external_variant_id']][DemandMath::day((string) $r['sale_date'])] = [max(0, (int) $r['units']), max(0, (int) $r['central'])];
             }
         }
         return $out;

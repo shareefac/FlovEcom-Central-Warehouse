@@ -646,7 +646,9 @@ final class DemandBuilder
                     $w[$day] = [$n * $l['u'], $n];
                 }
                 foreach ($own[$v] ?? [] as $day => [$n, $central]) {
-                    $q[$day] = $n;
+                    if ($n > 0) { // final review C4: a pack-mix day with 0 own units has no own units to cap; its warehouse units still count
+                        $q[$day] = $n;
+                    }
                     $w[$day] = [$central, $n];
                 }
                 // a listing whose biggest day in the long window is not above the cap's floor is never capped: no run needed (most listings)
@@ -660,7 +662,7 @@ final class DemandBuilder
                 $cap = $r === null ? null : $r['cap'];
                 foreach ($w as $day => [$wu, $n]) {
                     $raw[$day] = ($raw[$day] ?? 0) + $wu;
-                    $over = $cap !== null && $n > $cap && $day >= $longFrom;
+                    $over = $cap !== null && $n > 0 && $n > $cap && $day >= $longFrom; // 0 own units (C4): never capped, nothing divided by it
                     $capped[$day] = ($capped[$day] ?? 0) + ($over ? DemandMath::halfUpDiv($wu * $cap, $n) : $wu);
                     if ($over) {
                         $cappedDays[$day] = true;
