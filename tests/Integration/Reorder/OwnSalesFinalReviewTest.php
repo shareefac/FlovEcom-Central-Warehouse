@@ -24,6 +24,7 @@ use CW\Tests\Support\TestDb;
  *   C6  the item page during the rollout (the last good build kept no plan): the import alone until the first complete build, never the
  *       record part-folded again
  *   C7  a named store's capped day says what it was lowered to (its warehouse units after the cap), never "lowered to 0"
+ *   C8  every reorder number setting that the builds and pages read (params, engine, buyFor) can never be saved blank
  */
 final class OwnSalesFinalReviewTest extends ReorderTestCase
 {
@@ -284,5 +285,40 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
         self::assertSame([50, true, 25], [$days['2026-09-16']['q'], $days['2026-09-16']['capped'], $days['2026-09-16']['capped_to']],
             'sold 50 warehouse units, lowered to 25');
         self::assertNull($days['2026-09-17']['capped_to'], 'a day not capped has none');
+    }
+
+    /**
+     * C8 (the lead, after C2): the same as C2 for every reorder.* number setting: a blank value made ReorderSettings::params() (every list and
+     * build), engine() (every refresh) or buyFor() (Suggestions) stop with 500 bad_setting. Each is refused now (400 bad_value), nothing written.
+     * Every int and decimal reorder.* setting there is is in the list (a new one must be added here); reorder.own_stock_from (a date) and the
+     * store and preset lists stay blankable.
+     */
+    public function testC8NoReorderNumberSettingCanBeSavedBlank(): void
+    {
+        $keys = ['reorder.buy_for_max_days', 'reorder.buy_for_min_days', 'reorder.default_lead_days', 'reorder.default_review_days', 'reorder.default_safety_days',
+            'reorder.demand_hour', 'reorder.fold_days_per_run', 'reorder.fold_refold_days', 'reorder.long_window_days', 'reorder.low_stock_bulk_max',
+            'reorder.min_valid_days_long', 'reorder.min_valid_days_short', 'reorder.own_store_silent_days', 'reorder.promo_min_units', 'reorder.promo_price_drop',
+            'reorder.promo_units_uplift', 'reorder.refresh_chunk_items', 'reorder.refresh_inline_max_items', 'reorder.refresh_minutes', 'reorder.short_weight',
+            'reorder.short_window_days', 'reorder.spike_cap_floor', 'reorder.spike_cap_multiple', 'reorder.stale_history_days'];
+        self::assertSame($keys, array_map('strval', self::$db->column("SELECT setting_key FROM app_setting WHERE setting_key LIKE 'reorder.%' "
+            . "AND value_type IN ('int', 'decimal') ORDER BY setting_key")), 'every reorder number setting is in the list');
+        $settings = new \CW\Settings(self::$db);
+        $history = static fn (): int => (int) self::$db->value("SELECT COUNT(*) FROM config_change WHERE subject_type = 'setting' AND subject_key LIKE 'reorder.%'");
+        $before = $history();
+        $accepted = [];
+        foreach ($keys as $key) {
+            $this->setting($key, (string) self::$db->value('SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ?', [$key])); // restored by tearDown
+            try {
+                $settings->set(Caller::system('test'), $key, '', 'C8: a blank value is refused');
+                $accepted[] = $key;
+            } catch (\CW\CwException $e) {
+                self::assertSame('bad_value', $e->errorCode, $key);
+            }
+        }
+        self::assertSame([], $accepted, 'none saved blank');
+        self::assertSame($before, $history(), 'nothing written');
+        \CW\Reorder\ReorderSettings::params($settings);
+        \CW\Reorder\ReorderSettings::engine($settings);
+        self::assertNotSame([], \CW\Reorder\ReorderSettings::buyFor($settings)['presets'], 'the builds, the refresh and Suggestions still read them');
     }
 }
