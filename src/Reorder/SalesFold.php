@@ -218,9 +218,11 @@ final class SalesFold
                 $db->exec('INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, folded_at) VALUES '
                     . implode(', ', array_fill(0, count($chunk), '(?, ?, ?, ?, ?)')) . ' AS new ON DUPLICATE KEY UPDATE units = new.units, folded_at = new.folded_at', $params);
             }
-            $db->exec('INSERT INTO reorder_fold_day (fold_date, folded_at, times, ledger_from, ledger_to, rows_read, variants, units, ms) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?) '
+            // CW-1211 rollback build (G9): 0102's fold_rule column is here; every day this code folds is marked rule 1 in the same transaction, so a
+            // release coming back folds it again (its `central` is not written here)
+            $db->exec('INSERT INTO reorder_fold_day (fold_date, folded_at, times, ledger_from, ledger_to, rows_read, variants, units, ms, fold_rule) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 1) '
                 . 'AS new ON DUPLICATE KEY UPDATE folded_at = new.folded_at, times = reorder_fold_day.times + 1, ledger_from = new.ledger_from, ledger_to = new.ledger_to, '
-                . 'rows_read = new.rows_read, variants = new.variants, units = new.units, ms = new.ms',
+                . 'rows_read = new.rows_read, variants = new.variants, units = new.units, ms = new.ms, fold_rule = 1',
                 [$ymd, $now, $range[0], $range[1], $rows, count($units), $total, $ms]);
         });
         return ['date' => $ymd, 'rows' => $rows, 'variants' => count($units), 'units' => $total];
