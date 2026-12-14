@@ -10363,6 +10363,23 @@ Words (found by `tests/Unit/BuyingWordsTest`, never run in rounds 1-3): "count" 
 record's words say "added up" / "record" instead (`REORDER['data_old_own']`, `REORDER['own_waiting']`, `SALES['own_title']`, and for the same
 reason `TASK['old_sales']['text_own']`, `PAGE_INTRO['sales_history']`, `SETTING['reorder.own_stock_from']`; WordsTest checks all six).
 
+**PG38. The final review (14 Dec 2026: Codex astra 6.3 on a4566df9 and the kit; the lead's C1-C7; tests `OwnSalesFinalReviewTest`,
+`OwnSalesScreensTest`).** C1 (Codex H3): a build reads the record's cutoff ONCE (`SalesFold::cutoff()`: the newest folded day and the newest
+stock day in one statement, one snapshot), checks the folds against it (`incomplete($cut)`) and covers the stores up to it (`channels($cut)`);
+its result's `folds` are that cutoff. A day the fold commits while a build runs (its sales first, its stock in the run's later step) is never
+used half done; the next build takes it. C2 (Codex H4): `reorder.own_store_silent_days` is `required` (blank refused, nothing written: the
+refresh would stop on it); `reorder.own_stock_from` stays blankable (its off-switch, read as no day). C3 (Codex H5, the code part): with no
+store named, `cutoff()` reads no stock day, so the undo's import-only refresh reads neither `reorder_stock_fold` nor `reorder_stock_day` (the
+fold's stock step and the demand already did not). C4 (Codex M3): `historyBoth()` keeps a day whose own units are 0 but whose warehouse units
+are above 0 (a ten-pack sold and an earlier single cancelled: 0 and 9), each figure at least 0; a day of 0 own units is never capped. C5
+(Codex M4): a store's last sale (`lastSales()`) is its newest day with a sale IN TOTAL, as `saleDays()` (a sale and a cancellation coming to 0
+is no sale for both). C6 (Codex M5): the item page with no build of this release kept (the rollout: the last good build is the release
+before's, no `plan`) shows the import alone, as that build did, until the first complete build (`channels(own: false)`); never the record
+half folded again. C7 (Codex L1): a named store's capped day carries what it was lowered to (`capped_to`: its warehouse units after its
+listing's own cap), the item page shows it and its summary says the days were lowered (`REORDER_ITEM['days_capped_own']`); a website's line
+keeps its one cap. Dismissed by the lead: H7 (the smoke's reservation expiry is the every-minute cron's own job) and M2 (0102's fabricated v2:
+that state cannot exist at install, and 0102 stays byte-identical with the rollback build).
+
 <!-- ===== end of Pack G ===== -->
 ## Pack H: hand-overs, the company's VAT code and currency, the duty register (slot `packh`, 14 Oct 2026)
 
