@@ -69,13 +69,16 @@ final class DemandBuilder
             // CW-1211 round 2 (G3, PG32): never from a record whose folds are not complete through its newest day (the rollout's refold, the
             // stock back-fill); nothing is written, so the scheduled build is not held back by a refused one
             $fold = new SalesFold($this->db, $this->settings, $this->clock);
-            $why = $fold->incomplete();
+            // final review (C1, PG38): the record's cutoff read ONCE: the folds are checked against it and the stores covered up to it, so a day
+            // the fold commits while this build runs (its stock not worked out yet) is never used
+            $cut = $fold->cutoff();
+            $why = $fold->incomplete($cut);
             if ($why !== null) {
                 throw new CwException('fold_behind', "CW's own sales record is still being worked out ({$why} days): the sales are worked out once it is complete", 409);
             }
             $p = ReorderSettings::params($this->settings);
             $math = new DemandMath($p['short_window'], $p['long_window'], $p['weight_e6'], $p['min_short'], $p['min_long'], $p['cap_multiple'], $p['cap_floor']);
-            $all = $this->channels();
+            $all = $this->channels($cut);
             $channels = self::usable($all);
             $anomalies = $this->anomalies();
             $promo = $this->promotions($channels, $anomalies, $p);
@@ -98,8 +101,7 @@ final class DemandBuilder
             foreach ($channels as $c) {
                 $promoDays[$c['code']] = array_sum(array_map('count', $promo[$c['id']] ?? []));
             }
-            $last = $fold->lastDay();
-            $stockTo = $fold->lastStockDay();
+            [$last, $stockTo] = $cut;
             $result = [
                 'items' => count($rows),
                 'listings' => $listings,
@@ -186,10 +188,13 @@ final class DemandBuilder
      * (SalesFold::lastSales, the last LOOK_DAYS days) is silent (D2): its days after its last sale are "no data", never days without a sale
      * (with no sale in those days, its record ends LOOK_DAYS days back). A store whose end is before its start has no day to use (usable()).
      *
+     * $cutoff (SalesFold::cutoff(), final review C1): the newest folded day the build checked; the record is covered up to it (null: read now).
+     *
+     * @param array{0: ?int, 1: ?int}|null $cutoff
      * @return array<int, array{id: int, code: string, start: int, end: int, imp_start: ?int, imp_end: ?int, imp_use: ?int, own_from: ?int, own_end: ?int,
      *   silent: bool, silent_since: ?int}>
      */
-    public function channels(): array
+    public function channels(?array $cutoff = null): array
     {
         $out = [];
         foreach ($this->db->all("SELECT b.channel_id, c.code, MIN(b.date_from) AS s, MAX(b.date_to) AS e FROM sales_import_batch b JOIN channel c ON c.id = b.channel_id "
@@ -200,7 +205,7 @@ final class DemandBuilder
                 'imp_use' => $e, 'own_from' => null, 'own_end' => null, 'silent' => false, 'silent_since' => null];
         }
         $fold = new SalesFold($this->db, $this->settings, $this->clock);
-        $last = $fold->lastDay();
+        $last = $cutoff === null ? $fold->lastDay() : $cutoff[0];
         if ($last !== null) {
             $starts = $fold->starts();
             $sales = $starts === [] ? [] : $fold->lastSales($last);

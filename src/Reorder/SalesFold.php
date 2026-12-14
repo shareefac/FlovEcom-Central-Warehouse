@@ -176,15 +176,19 @@ final class SalesFold
      * CW-1211 round 2 (G3, PG32): whether the demand may be worked out from the record: for the stores named that have connected, every UK day
      * from the record's first to its newest folded day is folded with this RULE, and (when reorder.own_stock_from is set) every one of those
      * days from it has its stock worked out. Null: complete (or nothing named and connected: the import alone needs no fold); else why not, for
-     * fold_behind. The refold of the last days (a late cancellation) is not waited for: those days are already complete.
+     * fold_behind. The refold of the last days (a late cancellation) is not waited for: those days are already complete. $cutoff (cutoff(),
+     * final review C1): the newest folded day to check to, as the build read it once (null: read it now).
+     *
+     * @param array{0: ?int, 1: ?int}|null $cutoff
      */
-    public function incomplete(): ?string
+    public function incomplete(?array $cutoff = null): ?string
     {
         if ($this->starts() === []) {
             return null;
         }
         $first = $this->firstDay();
-        $last = $this->lastDay();
+        // final review (C1, PG38): a build checks against the cutoff it read once (cutoff()) and covers the record up to it
+        $last = $cutoff === null ? $this->lastDay() : $cutoff[0];
         if ($first === null || $last === null || $last < $first) {
             return null; // nothing folded yet: the record is not used (DemandBuilder::channels)
         }
@@ -217,6 +221,19 @@ final class SalesFold
             }
         }
         return $this->stockDates;
+    }
+
+    /**
+     * CW-1211 final review (C1, PG38): the record's newest folded day and newest stock day in ONE read (one statement: one snapshot). A build
+     * checks the folds against them and covers the record up to them, so a day the fold commits while the build runs (its sales first, its
+     * stock in the same run's later step) is never used half done.
+     *
+     * @return array{0: ?int, 1: ?int} [newest folded day, newest stock day] (null: none)
+     */
+    public function cutoff(): array
+    {
+        $r = (array) $this->db->one('SELECT (SELECT MAX(fold_date) FROM reorder_fold_day) AS s, (SELECT MAX(stock_date) FROM reorder_stock_fold) AS k');
+        return [($r['s'] ?? null) === null ? null : DemandMath::day((string) $r['s']), ($r['k'] ?? null) === null ? null : DemandMath::day((string) $r['k'])];
     }
 
     /** The newest UK day whose stock was worked out (null: none). */
