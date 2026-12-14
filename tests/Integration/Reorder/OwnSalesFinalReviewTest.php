@@ -23,6 +23,7 @@ use CW\Tests\Support\TestDb;
  *   C5  a store's last sale is its last day with a sale in total (as the days the demand uses), not any row above 0
  *   C6  the item page during the rollout (the last good build kept no plan): the import alone until the first complete build, never the
  *       record part-folded again
+ *   C7  a named store's capped day says what it was lowered to (its warehouse units after the cap), never "lowered to 0"
  */
 final class OwnSalesFinalReviewTest extends ReorderTestCase
 {
@@ -254,5 +255,33 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
         (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
         $item = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->item($x);
         self::assertSame(['2026-10-13', true], [$item['listings'][0]['window_end'], isset($item['listings'][0]['warehouse_units'])], 'after the first complete build: its days');
+    }
+
+    /**
+     * C7 (Codex L1): ten five-packs on the 16th (50 warehouse units) of a store named for the record, capped in the listing's own units to 5
+     * (G6): the day's capped quantity is 25 warehouse units, and the item page says so (the line has no single cap: its listings each have
+     * their own, so it was shown as "lowered to 0").
+     */
+    public function testC7ACappedDayOfANamedStoreSaysItsCappedQuantity(): void
+    {
+        $x = $this->item('legacy', 1000, 'Ten packs item');
+        $f = $this->item('legacy', 1000, 'Filler item');
+        $vpg = $this->store('vapeandgo');
+        $this->listing($vpg, 'P5', $x, 5);
+        $this->listing($vpg, 'F1', $f);
+        $this->t0($vpg->channelId, '2026-09-15 09:00:00');
+        self::folded('2026-09-15', '2026-10-13');
+        self::soldEveryDay($vpg->channelId, 'F1', '2026-09-16', '2026-10-13');
+        self::sold($vpg->channelId, 'P5', '2026-09-16', 10, 50);
+        $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        $this->setting('reorder.own_stock_from', '""');
+        (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->rebuild();
+        $item = (new DemandBuilder(self::$db, null, self::at(self::CLOCK)))->item($x);
+        $l = $item['listings'][0];
+        self::assertSame([null, 1], [$l['cap'], $l['capped']], 'a named store\'s line has no single cap; one day capped');
+        $days = array_column($l['days'], null, 'date');
+        self::assertSame([50, true, 25], [$days['2026-09-16']['q'], $days['2026-09-16']['capped'], $days['2026-09-16']['capped_to']],
+            'sold 50 warehouse units, lowered to 25');
+        self::assertNull($days['2026-09-17']['capped_to'], 'a day not capped has none');
     }
 }

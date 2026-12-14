@@ -124,4 +124,39 @@ final class OwnSalesScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::say('REORDER', 'data_old', 10), $list->text());
         self::assertStringNotContainsString(Words::say('REORDER', 'data_old_own', 10), $list->text());
     }
+
+    /**
+     * CW-1211 final review C7 (Codex L1): ten five-packs sold on one day of a store named for CW's own record (50 warehouse units), capped in the
+     * listing's own units to 5 (G6): the item page's day says "Yes, lowered to 25" (warehouse units), and its summary that one very high day was
+     * lowered, never "lowered to 0" (a named store's line has no single cap: each listing has its own).
+     */
+    public function testACappedDayOfANamedStoreSaysWhatItWasLoweredTo(): void
+    {
+        $today = self::today();
+        $vpg = $this->channelOf('vapeandgo');
+        $x = $this->brandItem('Ten packs screen item', null);
+        $f = $this->brandItem('Filler screen item', null);
+        $this->listingOf($vpg, 'P5', $x, 5);
+        $this->listingOf($vpg, 'F1', $f);
+        self::$db->exec("INSERT INTO channel_opening (channel_id, t0_at, t0_last_order_id) VALUES (?, ?, 1)", [$vpg, DemandMath::date($today - 29) . ' 09:00:00']);
+        for ($d = $today - 29; $d <= $today - 1; $d++) {
+            self::$db->exec('INSERT INTO reorder_fold_day (fold_date, folded_at, fold_rule) VALUES (?, NOW(6), 2)', [DemandMath::date($d)]);
+            if ($d >= $today - 28) {
+                self::$db->exec("INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, central, folded_at) VALUES (?, 'F1', ?, 1, 1, NOW(6))",
+                    [$vpg, DemandMath::date($d)]);
+            }
+        }
+        self::$db->exec("INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, central, folded_at) VALUES (?, 'P5', ?, 10, 50, NOW(6))",
+            [$vpg, DemandMath::date($today - 28)]);
+        $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        $this->setting('reorder.own_stock_from', '""');
+        $this->builder()->rebuild();
+        $page = $this->signIn($this->uiUser('buyer'))->get('/ui/purchasing/reorder/items/' . $x);
+        self::assertSame(200, $page->status, $page->describe());
+        $text = $page->text();
+        self::assertStringContainsString(Words::say('REORDER_ITEM', 'yes_lowered', 25), $text, 'the day: lowered to its 25 warehouse units');
+        self::assertStringNotContainsString(Words::say('REORDER_ITEM', 'yes_lowered', 0), $text);
+        self::assertStringContainsString(Words::say('REORDER_ITEM', 'days_capped_own', 1), $text, 'the summary: one very high day lowered');
+        self::assertStringNotContainsString(Words::say('REORDER_ITEM', 'days_capped', 1, 0), $text);
+    }
 }
