@@ -266,8 +266,9 @@ final class Settings
         'reorder.fold_refold_days' => ['min' => 1, 'max' => 31],
         'reorder.fold_days_per_run' => ['min' => 1, 'max' => 400],
         'reorder.low_stock_bulk_max' => ['min' => 1, 'max' => 200],
-        // CW-1211 (0102; docs/decisions.md PG24): a named store with no sale for more than this many days is silent (the read looks 14 days back)
-        'reorder.own_store_silent_days' => ['min' => 1, 'max' => 13],
+        // CW-1211 (0102; docs/decisions.md PG24): a named store with no sale for more than this many days is silent (the read looks 14 days back);
+        // never blank (final review C2: ReorderSettings::engine would refuse every refresh). reorder.own_stock_from has no rule: blank is its off-switch.
+        'reorder.own_store_silent_days' => ['min' => 1, 'max' => 13, 'required' => true],
         // --- end of Pack G ---------------------------------------------------------------------------------------------------------------
         // ---- Pack H (0038; docs/decisions.md PH1-PH20): hand-overs, the company's VAT code, the duty register. ----
         // A new hand-over line's price when the customer has none remembered: typed by the person, or the cost hint (PH6); the most rows
