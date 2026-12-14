@@ -8,7 +8,9 @@ use CW\Caller;
 use CW\Reorder\DemandBuilder;
 use CW\Reorder\DemandMath;
 use CW\Reorder\SalesFold;
+use CW\Reorder\ReorderJobs;
 use CW\Tests\Support\HookStatement;
+use CW\Tests\Support\RecordingStatement;
 use CW\Tests\Support\TestDb;
 
 /**
@@ -16,6 +18,7 @@ use CW\Tests\Support\TestDb;
  * final_review_14dec/FINAL_DECISIONS.md), each a test that fails on a4566df9:
  *   C1  a build checks the folds and covers the record up to ONE cutoff: a day the fold commits during the build is never used
  *   C2  reorder.own_store_silent_days can never be saved blank (every refresh would stop); reorder.own_stock_from still can (its off-switch)
+ *   C3  with no store named (the undo's import-only refresh) nothing reads CW's own stock tables
  */
 final class OwnSalesFinalReviewTest extends ReorderTestCase
 {
@@ -134,5 +137,30 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
         $this->setting('reorder.own_stock_from', '"2026-11-16"'); // restored by tearDown
         $settings->set(Caller::system('test'), 'reorder.own_stock_from', '', 'C2: blank is the off-switch');
         self::assertNull(\CW\Reorder\ReorderSettings::engine(new \CW\Settings(self::$db))['stock_from'], 'blank: CW\'s own sold-out days are off');
+    }
+
+    /**
+     * C3 (Codex H5, the code part): the undo empties reorder.own_sales_stores and runs the forced refresh (U1): the fold, the import-only build
+     * and the lines read neither reorder_stock_fold nor reorder_stock_day (an app login missing its SELECT on them still refreshes).
+     */
+    public function testC3WithNoStoreNamedTheRefreshReadsNoStockTable(): void
+    {
+        $x = $this->item('legacy', 1000, 'Import only item');
+        $vpg = $this->store('vapeandgo');
+        $this->listing($vpg, '901', $x);
+        $this->history($vpg->channelId, '2026-07-01', '2026-09-30', self::daily('901', '2026-07-01', '2026-09-30', 4));
+        $this->t0($vpg->channelId, '2026-10-01 09:00:00');
+        $this->order($vpg, 'v2', '901', 2, '2026-10-02 12:00:00');
+        $this->setting('reorder.own_sales_stores', '""');
+        $this->setting('reorder.own_stock_from', '"2026-10-01"');
+        $rec = TestDb::connect();
+        $rec->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [RecordingStatement::class, []]);
+        RecordingStatement::$sql = [];
+        $r = (new ReorderJobs($rec, $this->pos, null, self::at(self::CLOCK)))->scheduled(true);
+        $sql = RecordingStatement::$sql;
+        self::assertTrue(is_array($r['demand']), 'the import-only build ran');
+        self::assertSame(['vapeandgo' => ['from' => '2026-07-01', 'to' => '2026-09-30']], $r['demand']['channels']);
+        self::assertSame([], array_values(array_filter($sql, static fn (string $s): bool => str_contains($s, 'reorder_stock_'))), 'no read of CW\'s own stock tables');
+        self::assertNull($r['demand']['folds']['stock_to']);
     }
 }
