@@ -15,6 +15,7 @@ use CW\Tests\Support\TestDb;
  * CW-1211 + CW-1266, the final review (Codex astra 6.3 on a4566df9, 14 Dec 2026; the lead's decisions C1-C7 in
  * final_review_14dec/FINAL_DECISIONS.md), each a test that fails on a4566df9:
  *   C1  a build checks the folds and covers the record up to ONE cutoff: a day the fold commits during the build is never used
+ *   C2  reorder.own_store_silent_days can never be saved blank (every refresh would stop); reorder.own_stock_from still can (its off-switch)
  */
 final class OwnSalesFinalReviewTest extends ReorderTestCase
 {
@@ -111,5 +112,27 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
         self::assertSame(['2026-10-12', '2026-10-12', '2026-10-12'], [$b['coverage']['vapeandgo']['to'], $b['folds']['sales_to'], $b['folds']['stock_to']],
             'the build used the record to the 12th, the day it checked');
         self::assertSame('2026-10-12', $b['channels']['vapeandgo']['to']);
+    }
+
+    /**
+     * C2 (Codex H4): a blank reorder.own_store_silent_days was saved and then every refresh stopped (ReorderSettings::engine: bad_setting); it is
+     * refused now, nothing changed. reorder.own_stock_from stays blankable: blank is its off-switch (round 3, H1), read as no day.
+     */
+    public function testC2TheSilentDaysCanNeverBeBlankTheStockDayCan(): void
+    {
+        $settings = new \CW\Settings(self::$db);
+        $before = (int) self::$db->value("SELECT COUNT(*) FROM config_change WHERE subject_type = 'setting' AND subject_key = 'reorder.own_store_silent_days'");
+        try {
+            $settings->set(Caller::system('test'), 'reorder.own_store_silent_days', '', 'C2: a blank value is refused');
+            self::fail('a blank reorder.own_store_silent_days is refused');
+        } catch (\CW\CwException $e) {
+            self::assertSame('bad_value', $e->errorCode);
+        }
+        self::assertSame($before, (int) self::$db->value("SELECT COUNT(*) FROM config_change WHERE subject_type = 'setting' AND subject_key = 'reorder.own_store_silent_days'"),
+            'nothing written');
+        self::assertSame(2, \CW\Reorder\ReorderSettings::engine(new \CW\Settings(self::$db))['silent_days'], 'the refresh still reads it');
+        $this->setting('reorder.own_stock_from', '"2026-11-16"'); // restored by tearDown
+        $settings->set(Caller::system('test'), 'reorder.own_stock_from', '', 'C2: blank is the off-switch');
+        self::assertNull(\CW\Reorder\ReorderSettings::engine(new \CW\Settings(self::$db))['stock_from'], 'blank: CW\'s own sold-out days are off');
     }
 }
