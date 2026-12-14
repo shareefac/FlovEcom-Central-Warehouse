@@ -3323,7 +3323,8 @@ final class Words
         'safety_check' => 'Every night the system adds up every stock figure and checks it against the movements behind it, and checks that records, '
             . 'checks, approvals and settings agree. A **problem** means two of them disagree somewhere. Nothing is fixed by itself.',
         'site_modes' => '**Off:** the website and the warehouse do not talk. **Watching only:** CW follows the website\'s sales without changing what it '
-            . 'sells. **Live:** the website sells warehouse stock.',
+            . 'sells. **Live:** the website sells warehouse stock. **Live (orders only):** CW takes the shop\'s paid orders and their stock, but the shop\'s '
+            . 'checkout does not ask CW first (Hayati Vapes, Elux Salt).',
         'selling_mode' => 'What a website shows for a product whose stock rule is still "Website uses its own stock". **In-Stock:** it sells whatever the stock figure says. '
             . '**From-Warehouse:** it sells while there is stock. **Out-Of-Stock:** it does not sell. **Let the website decide:** the warehouse stops '
             . 'setting the mode on that website, and staff set it on the website itself. A website takes the mode from here only once its stock '
@@ -10834,11 +10835,15 @@ final class Words
         'place_saved' => 'Saved: the place is changed.',
     ];
 
-    /** A website's mode (channel.mode, the site's own CW_MODE). */
+    /**
+     * A website's mode (channel.mode, the site's own CW_MODE). CW-1266 (the owner, 14 Dec 2026: "Yes, rename it"): `orders` is no channel.mode
+     * but the word of an orders_only shop in shadow (storeMode()), which CW-1145 / CW-1228 run so by design: CW takes every paid order and its stock.
+     */
     public const MODE = [
         'off' => 'Off',
         'shadow' => 'Watching only',
         'live' => 'Live',
+        'orders' => 'Live (orders only)',
     ];
 
     /** The Websites page (/ui/system/sites). */
@@ -15537,7 +15542,7 @@ final class Words
         'GI_CHECK' => ['todo' => 'waiting', 'done' => 'done', 'problem' => 'needs'],
         'GI_DUTY' => ['unchecked' => 'waiting', 'digital' => 'done', 'transitional' => 'done', 'yes' => 'done', 'none' => 'blocked', 'not_needed' => 'off'],
         'INCIDENT_STATE' => ['open' => 'needs', 'resolved' => 'done', 'dismissed' => 'off'],
-        'MODE' => ['off' => 'off', 'shadow' => 'waiting', 'live' => 'done'],
+        'MODE' => ['off' => 'off', 'shadow' => 'waiting', 'live' => 'done', 'orders' => 'done'],
         // The lists of matches as v4 colours them: strong green, likely orange, new product blue, not sure purple, clues disagree red.
         'BAND' => ['Key' => 'done', 'Check' => 'needs', 'New item' => 'info', 'Can\'t tell' => 'review', 'Conflict' => 'blocked', 'Manual' => 'off'],
         'STORE_STATE' => ['waiting' => 'review', 'quarantined' => 'blocked', 'ignored' => 'off', 'landing' => 'off', 'linked' => 'done', 'suggested' => 'needs',
@@ -15582,6 +15587,16 @@ final class Words
     ];
 
     // ==================================================================================================================
+
+    /**
+     * CW-1266: the MODE code a store is shown with: `orders` ("Live (orders only)") for an orders_only shop in shadow (channel.kind orders_only,
+     * channel.mode shadow by design since CW-1145 / CW-1228: CW takes its paid orders and their stock, only its checkout does not ask CW first),
+     * else its mode as it is (a website in shadow is still "Watching only"). Words only: channel.mode, the alerts and the API are unchanged.
+     */
+    public static function storeMode(string $kind, string $mode): string
+    {
+        return $kind === \CW\ChannelKind::ORDERS_ONLY && $mode === 'shadow' ? 'orders' : $mode;
+    }
 
     /** The word for $code in $group (a constant above); a code without one is made readable ("price_outlier" -> "Price outlier"). */
     public static function of(string $group, ?string $code): string

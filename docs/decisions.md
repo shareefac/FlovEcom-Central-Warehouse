@@ -14846,7 +14846,8 @@ strip (jobs, last signed in, added, signed in now); the paper card (the e-mail b
 jobs, the page's one main button), the devices and the jobs' history as related boards.
 
 **W13.18. Stores (`/ui/system/sites`).** A board grouped by the mode in CW (live, watching only, off), the mode a solid cell, a row opening the
-store's part below (its facts in the paper card, the server's commands folded). Still no form.
+store's part below (its facts in the paper card, the server's commands folded). Still no form. (CW-1266, HY24: a fourth group, "Live (orders
+only)", after Live, for an orders_only shop in shadow.)
 
 **W13.19. System checks.** The last check as a card (when, how long, the result as a tag, what it found folded open), the earlier checks a
 card of rows.
@@ -23866,6 +23867,20 @@ CW-1145's copies in the go-live kit). Lesson 15: built and verified BEFORE produ
   base, tip, base: base1 = base2 proves nothing moved in between; all three equal = pass. It proves the tip reads finance as the base does;
   that our own steps change no finance row rests on HY19 (0089 is structure only), HY11 (create's tests), OO6 and the frozen baseline kept
   as evidence.
+
+**HY24. An orders_only shop in shadow is "Live (orders only)" on the screens (CW-1266, 14 Dec 2026; with CW-1211 in one release, branch
+`cw1211-reorder-own-sales`; no migration).** The owner, CW chat 14 Dec 2026 ~18:00 UK, on Hayati Vapes and Elux Salt showing "Watching only"
+on Home's Stores card and Settings > Stores: "Yes, rename it". They run in `shadow` by design (CW-1145, CW-1228): CW takes every paid order and
+its stock, their website stock is written by their own stock writers, only their checkout does not ask CW first; "Watching only" said
+otherwise. `Words::storeMode(kind, mode)` gives the word code a store is SHOWN with: `orders` ("Live (orders only)", green as Live: TONE
+MODE `done`) for channel.kind `orders_only` with channel.mode `shadow`, else the mode as it is, so a website in shadow is still "Watching
+only" and an orders_only shop `off` (or `live`) keeps its word. Used by the Stores card (`DashboardController::stores`;
+`Ui\Queries::everyStore` now reads the kind) and the Websites page (`views/sites.php`: the groups live, orders, shadow, off; the row's chip,
+the part's chip, "In CW" and "The website says" when reported); the page's "?" (`HELP['site_modes']`) adds "**Live (orders only):** CW takes the
+shop's paid orders and their stock, but the shop's checkout does not ask CW first (Hayati Vapes, Elux Salt)." Words only: channel.mode, the
+mode check (`Sites::all` compares the codes), the alerts (`Ops\Alerts`, AlertDispatch's mode-mismatch text), the API and the connectors are
+unchanged. Tests: WordsTest (the MODE words are ChannelAdmin::MODES + `orders`; the helper), HomeScreenTest (the card), OrdersOnlyScreensTest
+(the page).
 
 ## A conditional release (CW-1193, branch `release-cas`, 2 Dec 2026; RV1-RV6; migration 0091)
 

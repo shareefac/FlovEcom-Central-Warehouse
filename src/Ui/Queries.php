@@ -1177,13 +1177,14 @@ final class Queries
     /**
      * By Item's columns: every website of the channel table, by name. Unlike stores() (the store selector, U106) a store whose
      * product list is not loaded yet is a column too: every product is "Not on this store" there. No store is named in the code.
+     * CW-1266: with its kind (channel.kind, 0089: site or orders_only), for the Stores card's word (Words::storeMode).
      *
-     * @return list<array{id: int, code: string, name: string}>
+     * @return list<array{id: int, code: string, name: string, kind: string}>
      */
     public function everyStore(): array
     {
-        /** @var list<array{id: int, code: string, name: string}> */
-        return $this->db->all('SELECT id, code, name FROM channel ORDER BY name, id');
+        /** @var list<array{id: int, code: string, name: string, kind: string}> */
+        return $this->db->all('SELECT id, code, name, CAST(kind AS CHAR) AS kind FROM channel ORDER BY name, id');
     }
 
     /**

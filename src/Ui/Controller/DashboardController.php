@@ -79,7 +79,8 @@ final class DashboardController
 
     /**
      * The Stores card (docs/decisions.md RD-C15): each store, its mode in CW (live and watching only in green, off in grey) and when its
-     * connector was last heard from, from what the Stores page reads (Ui\Queries::stores, storeLink: one heartbeat a store).
+     * connector was last heard from, from what the Stores page reads (Ui\Queries::stores, storeLink: one heartbeat a store). CW-1266: an
+     * orders_only shop in shadow says "Live (orders only)" (Words::storeMode; green as before).
      *
      * @return list<array{name: string, mode: string, tone: string, line: string}>
      */
@@ -90,7 +91,8 @@ final class DashboardController
         foreach ($q->everyStore() as $s) {
             $link = $q->storeLink((int) $s['id']);
             $age = $link['age'];
-            $out[] = ['name' => (string) $s['name'], 'mode' => Words::of('MODE', $link['mode']), 'tone' => $link['mode'] === 'off' ? 'off' : 'done',
+            $out[] = ['name' => (string) $s['name'], 'mode' => Words::of('MODE', Words::storeMode(\CW\ChannelKind::fromRow($s), $link['mode'])),
+                'tone' => $link['mode'] === 'off' ? 'off' : 'done',
                 'line' => match (true) {
                     $age === null => Words::SITES['no_contact_ever'],
                     $age < 3600 => Words::say('RD_HOME', 'heard_min', intdiv($age, 60)),
