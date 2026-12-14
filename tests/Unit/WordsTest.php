@@ -1014,7 +1014,9 @@ final class WordsTest extends TestCase
             'RULE' => [...array_keys(\CW\Admin\ApprovalRules::SWITCHES), ...array_keys(\CW\Admin\ApprovalRules::NUMBERS)],
             'CONFIG_ACTION' => ['baseline', 'add', 'change', 'agree', 'unagree', 'rename', 'switch_off', 'switch_on', 'sellable', 'owner', 'uses'],
             'WHY_NOT_EMPTY' => ['stock', 'website', 'records', 'counts'],
-            'MODE' => \CW\ChannelAdmin::MODES,
+            // CW-1266: the MODE words are channel.mode's three (ChannelAdmin::MODES) AND `orders`, the word of an orders_only shop in shadow
+            // (Words::storeMode: "Live (orders only)"); every mode a channel can be set to keeps its word.
+            'MODE' => [...\CW\ChannelAdmin::MODES, 'orders'],
             'SITE_COMMAND' => array_column(\CW\Admin\Sites::commands(['code' => 'vapeandgo', 'mode' => 'off', 'writer' => false]), 'what'),
             'CONFIG_ERROR' => ['bad_reason', 'changed_meanwhile', 'role_not_allowed', 'bad_value', 'bad_limit', 'bad_days', 'bad_rule', 'limit_required',
                 'no_approval_rule', 'bad_reject_action', 'bad_code_reason', 'bad_code_warehouse', 'bad_code_place', 'bad_label', 'bad_name', 'bad_note', 'bad_owner',
@@ -1226,5 +1228,33 @@ final class WordsTest extends TestCase
         foreach (['title', 'lines', 'page', 'close'] as $k) {
             self::assertArrayHasKey($k, Words::KEYS, $k);
         }
+    }
+
+    /**
+     * CW-1266 (the owner, CW chat 14 Dec 2026 ~18:00 UK: "Yes, rename it"): an orders_only shop runs in shadow by design (CW-1145, CW-1228: CW
+     * takes every paid order and its stock; only its checkout does not ask CW first), so "Watching only" said the wrong thing of it. The store's
+     * word code is `orders` ("Live (orders only)", green as Live) for an orders_only shop in shadow only; a website in shadow is still "Watching
+     * only", and an orders_only shop off or live keeps its own mode. The Websites page's "?" says what it means; its other three sentences stay.
+     */
+    public function testAnOrdersOnlyShopInShadowIsLiveOrdersOnly(): void
+    {
+        self::assertSame(['off', 'shadow', 'live', 'orders'], array_keys(Words::MODE), 'channel.mode\'s three (ChannelAdmin::MODES) and orders');
+        self::assertSame(array_keys(Words::MODE), array_keys(Words::TONE['MODE']), 'each its colour');
+        self::assertSame('Live (orders only)', Words::of('MODE', 'orders'));
+        self::assertSame('done', Words::tone('MODE', 'orders'), 'green, as Live');
+        self::assertSame(['Off', 'Watching only', 'Live'], [Words::of('MODE', 'off'), Words::of('MODE', 'shadow'), Words::of('MODE', 'live')], 'unchanged');
+        self::assertSame(['off', 'waiting', 'done'], [Words::tone('MODE', 'off'), Words::tone('MODE', 'shadow'), Words::tone('MODE', 'live')], 'unchanged');
+
+        $orders = \CW\ChannelKind::ORDERS_ONLY;
+        $site = \CW\ChannelKind::SITE;
+        self::assertSame('orders', Words::storeMode($orders, 'shadow'), 'an orders_only shop in shadow: Live (orders only)');
+        self::assertSame('shadow', Words::storeMode($site, 'shadow'), 'a website in shadow: still Watching only');
+        self::assertSame(['off', 'live'], [Words::storeMode($orders, 'off'), Words::storeMode($orders, 'live')], 'an orders_only shop off or live: its own mode');
+        self::assertSame(['off', 'live'], [Words::storeMode($site, 'off'), Words::storeMode($site, 'live')]);
+        self::assertSame('shadow', Words::storeMode('', 'shadow'), 'a kind not known (a schema before 0089 reads as a website): its own mode');
+
+        self::assertSame('**Off:** the website and the warehouse do not talk. **Watching only:** CW follows the website\'s sales without changing what it '
+            . 'sells. **Live:** the website sells warehouse stock. **Live (orders only):** CW takes the shop\'s paid orders and their stock, but the shop\'s '
+            . 'checkout does not ask CW first (Hayati Vapes, Elux Salt).', Words::HELP['site_modes'], 'the other three sentences as they were, then the new one');
     }
 }

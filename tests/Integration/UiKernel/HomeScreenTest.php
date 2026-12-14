@@ -351,6 +351,32 @@ final class HomeScreenTest extends KernelUiTestCase
             iterator_to_array((new \DOMXPath($home->dom()))->query('//main//section[contains(@class, "hm-figs")]/a'))), 'the figures the admin may see');
     }
 
+    /**
+     * CW-1266 (the owner, 14 Dec 2026: "Yes, rename it"): the Stores card says "Live (orders only)" of an orders_only shop in shadow (Hayati
+     * Vapes, Elux Salt run so by design: CW takes their paid orders and the stock), green as Live; a website in shadow still "Watching only",
+     * green as before; a store off "Off", grey. Red before CW-1266: Hayati Vapes said "Watching only".
+     */
+    public function testTheStoresCardSaysLiveOrdersOnlyOfAnOrdersOnlyShopInShadow(): void
+    {
+        $this->site('vapeandgo', 'shadow');
+        $this->site('vpg', 'live');
+        foreach ([['hayativapes', 'shadow', 'Hayati Vapes'], ['eluxsalt', 'off', 'Elux Salt']] as [$code, $mode, $name]) {
+            $c = $this->site($code, $mode, 'MAIN');
+            self::$db->exec("UPDATE channel SET kind = 'orders_only', name = ? WHERE id = ?", [$name, $c->channelId]);
+        }
+        $web = $this->signIn($this->uiUser('admin'));
+        $home = $web->get('/ui/');
+        self::assertSame(200, $home->status, $home->describe());
+        $xp = new \DOMXPath($home->dom());
+        $card = [];
+        foreach ($xp->query('//main//section[contains(@class, "hm-stores")]//div[@class="hm-store"]') ?: [] as $row) {
+            $card[] = [trim((string) $xp->evaluate('string(.//span[@class="hm-store-t"])', $row)), trim((string) $xp->evaluate('string(.//span[contains(concat(" ", @class, " "), " tag ")])', $row)),
+                (string) $xp->evaluate('string(.//span[contains(concat(" ", @class, " "), " tag ")]/@class)', $row)];
+        }
+        self::assertSame([['Elux Salt', 'Off', 'tag off'], ['Hayati Vapes', 'Live (orders only)', 'tag done'], ['VAPEANDGO test site', 'Watching only', 'tag done'],
+            ['VPG test site', 'Live', 'tag done']], $card);
+    }
+
     /** The buyer: orders not sent or not OK, drafts, a supplier not ready, and two notes (DO NOT SEND, old sales data). */
     public function testTheBuyersHome(): void
     {

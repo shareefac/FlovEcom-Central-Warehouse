@@ -103,6 +103,49 @@ final class OrdersOnlyScreensTest extends KernelUiTestCase
         self::assertSame(['ips', 'warehouse', 'key', 'health'], $commands);
     }
 
+    /**
+     * CW-1266 (the owner, 14 Dec 2026: "Yes, rename it"): on the Websites page an orders_only shop in shadow (CW takes its paid orders and their
+     * stock; its checkout does not ask CW first) is "Live (orders only)": its group (green, after Live), its row's chip, its part's chip and
+     * "In CW", and what the website says when it reports shadow; a website in shadow is still "Watching only"; the "?" says what the new word
+     * means. Nothing else moves: no mismatch for the shop (the codes are compared, not the words). Red before CW-1266: under "Watching only".
+     */
+    public function testTheWebsitesPageSaysLiveOrdersOnlyOfAnOrdersOnlyShopInShadow(): void
+    {
+        $this->site('vapeandgo', 'shadow');
+        $this->site('vpg', 'live');
+        $hy = $this->hayati();
+        self::$db->exec('INSERT INTO channel_health (channel_id, received_at, site_mode) VALUES (?, NOW(6), ?)', [$hy->channelId, 'shadow']);
+        $boss = $this->signIn($this->uiUser('manager'));
+        $page = $this->page($boss, '/ui/system/sites');
+        $xp = new \DOMXPath($page->dom());
+        $groups = [];
+        foreach ($xp->query('//main//div[contains(concat(" ", @class, " "), " grp-block ")]') ?: [] as $g) {
+            /** @var \DOMElement $g */
+            $names = [];
+            foreach ($xp->query('.//tbody/tr/th//a[contains(@class, "o-name")]', $g) ?: [] as $a) {
+                $names[] = self::squash((string) $a->textContent);
+            }
+            $groups[] = [self::squash((string) $xp->evaluate('string(.//button[contains(@class, "grp-toggle")])', $g)), $g->getAttribute('class'), $names];
+        }
+        self::assertSame([['Live', 'grp-block doc-group done', ['VPG test site']], ['Live (orders only)', 'grp-block doc-group done', ['Hayati Vapes']],
+            ['Watching only', 'grp-block doc-group waiting', ['VAPEANDGO test site']]], $groups, 'live, orders only, watching only, off: each store in its own');
+        $cells = static fn (string $name): array => array_map(static fn (\DOMNode $n): string => self::squash((string) $n->textContent),
+            iterator_to_array($xp->query('//main//table[contains(@class, "sites")]/tbody/tr[th//a[normalize-space(.) = "' . $name . '"]]/td') ?: []));
+        self::assertSame(['Live (orders only)', 'Live (orders only)'], array_slice($cells('Hayati Vapes'), 0, 2), 'its chip, and what the website says');
+        self::assertStringContainsString('done', (string) $xp->evaluate('string(//main//table[contains(@class, "sites")]/tbody/tr[th//a[normalize-space(.) = "Hayati Vapes"]]/td[1]/@class)'));
+        self::assertSame(['Watching only', Words::SITES['not_reported']], array_slice($cells('VAPEANDGO test site'), 0, 2));
+        self::assertSame(0, $xp->query('//main//table[contains(@class, "sites")]/tbody/tr[th//a[normalize-space(.) = "Hayati Vapes"]]//span[contains(@class, "tag")]')->length,
+            'no "look" tag: the website and CW say the same mode');
+        $part = static fn (string $code): array => [self::squash((string) $xp->evaluate('string(//section[@id="site-' . $code . '"]//div[@class="board-head"]//span[contains(@class, "chip")])')),
+            self::squash((string) $xp->evaluate('string(//section[@id="site-' . $code . '"]//dl[@class="doc-facts"]/dd[1])')),
+            self::squash((string) $xp->evaluate('string(//section[@id="site-' . $code . '"]//dl[@class="doc-facts"]/dd[2])'))];
+        self::assertSame(['Live (orders only)', 'Live (orders only)', 'Live (orders only)'], $part('hayativapes'), 'its part: the chip, In CW, the website says');
+        self::assertSame(['Watching only', 'Watching only', Words::SITES['not_reported']], $part('vapeandgo'), 'a website in shadow: still Watching only');
+        self::assertStringContainsString('Live (orders only): CW takes the shop\'s paid orders and their stock, but the shop\'s checkout does not ask CW first '
+            . '(Hayati Vapes, Elux Salt).', self::squash($page->text()), 'the "?" says what it means');
+        self::assertSame('shadow', (string) self::$db->value('SELECT CAST(mode AS CHAR) FROM channel WHERE id = ?', [$hy->channelId]), 'its mode is not changed');
+    }
+
     public function testShopItemsListsWhatCwCouldNotLinkAndOnlyAMatchingLeadOrAManagerClosesOne(): void
     {
         $hy = $this->hayati();
