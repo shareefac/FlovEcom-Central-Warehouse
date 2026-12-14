@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Tests\Integration\Reorder;
+
+use CW\Caller;
+use CW\Reorder\DemandBuilder;
+use CW\Reorder\DemandMath;
+use CW\Reorder\SalesFold;
+use CW\Tests\Support\HookStatement;
+use CW\Tests\Support\TestDb;
+
+/**
+ * CW-1211 + CW-1266, the final review (Codex astra 6.3 on a4566df9, 14 Dec 2026; the lead's decisions C1-C7 in
+ * final_review_14dec/FINAL_DECISIONS.md), each a test that fails on a4566df9:
+ *   C1  a build checks the folds and covers the record up to ONE cutoff: a day the fold commits during the build is never used
+ */
+final class OwnSalesFinalReviewTest extends ReorderTestCase
+{
+    private const CLOCK = '2026-10-14 05:00:00'; // 06:00 UK (summer time): yesterday is 13 Oct
+
+    protected function tearDown(): void
+    {
+        HookStatement::$hook = null;
+        parent::tearDown();
+    }
+
+    private static function at(string $utc): \Closure
+    {
+        return static fn (): \DateTimeImmutable => new \DateTimeImmutable($utc, new \DateTimeZone('UTC'));
+    }
+
+    private function store(string $code): Caller
+    {
+        return $this->site($code, 'live');
+    }
+
+    private function order(Caller $site, string $ref, string $variant, int $units, string $utc): void
+    {
+        $ids = [];
+        for ($i = 1; $i <= $units; $i++) {
+            $ids[] = "{$ref}-u{$i}";
+        }
+        $this->ok($this->commit($site, $ref, [self::line($variant, ...$ids)]));
+        self::$db->exec('UPDATE stock_ledger SET created_at = ? WHERE channel_id = ? AND order_ref = ?', [$utc, $site->channelId, $ref]);
+        self::$db->exec('UPDATE reservation SET created_at = ? WHERE channel_id = ? AND order_ref = ?', [$utc, $site->channelId, $ref]);
+    }
+
+    private function t0(int $channelId, string $utc): void
+    {
+        self::$db->exec('INSERT INTO channel_opening (channel_id, t0_at, t0_last_order_id) VALUES (?, ?, 1)', [$channelId, $utc]);
+    }
+
+    /** The record written as the fold writes it: the days [$from, $to] folded with $rule. */
+    private static function folded(string $from, string $to, int $rule = SalesFold::RULE): void
+    {
+        for ($d = DemandMath::day($from); $d <= DemandMath::day($to); $d++) {
+            self::$db->exec('INSERT INTO reorder_fold_day (fold_date, folded_at, fold_rule) VALUES (?, NOW(6), ?) AS new ON DUPLICATE KEY UPDATE fold_rule = new.fold_rule',
+                [DemandMath::date($d), $rule]);
+        }
+    }
+
+    /** A record row: a store's variant on a UK day, its own units and its warehouse units as sold. */
+    private static function sold(int $channelId, string $variant, string $date, int $units, int $central): void
+    {
+        self::$db->exec('INSERT INTO reorder_sales_day (channel_id, external_variant_id, sale_date, units, central, folded_at) VALUES (?, ?, ?, ?, ?, NOW(6))',
+            [$channelId, $variant, $date, $units, $central]);
+    }
+
+    /** $units of $variant on every day of [$from, $to] (units = central: singles). */
+    private static function soldEveryDay(int $channelId, string $variant, string $from, string $to, int $units = 1): void
+    {
+        for ($d = DemandMath::day($from); $d <= DemandMath::day($to); $d++) {
+            self::sold($channelId, $variant, DemandMath::date($d), $units, $units);
+        }
+    }
+
+    /**
+     * C1 (Codex H3): Vape and Go named, its record and stock folded to the 12th (CW's sold-out days from 1 Oct). A build starts; right after it
+     * checked the folds complete, the fold commits the 13th's sales (its stock not worked out yet). The build covers the record to the 12th, the
+     * day it checked, never the 13th (whose sold-out days it could not leave out); its result says the folds it used.
+     */
+    public function testC1ABuildUsesTheRecordUpToTheDayItCheckedEvenWhenTheNextDayCommitsMeanwhile(): void
+    {
+        $this->setting('reorder.own_stock_from', '"2026-10-01"');
+        $x = $this->item('legacy', 1000, 'Cutoff item');
+        $vpg = $this->store('vapeandgo');
+        $this->listing($vpg, '901', $x);
+        $this->t0($vpg->channelId, '2026-10-01 09:00:00');
+        for ($d = 2; $d <= 13; $d++) {
+            $this->order($vpg, "v{$d}", '901', 1, sprintf('2026-10-%02d 12:00:00', $d));
+        }
+        $this->setting('reorder.own_sales_stores', '"vapeandgo"');
+        (new SalesFold(self::$db, null, self::at('2026-10-13 05:00:00')))->run(); // the night of the 13th: the sales and stock to the 12th
+        self::assertSame(['2026-10-12', '2026-10-12'], [(string) self::$db->value('SELECT MAX(fold_date) FROM reorder_fold_day'),
+            (string) self::$db->value('SELECT MAX(stock_date) FROM reorder_stock_fold')]);
+        $fired = false;
+        HookStatement::$hook = static function (string $sql) use (&$fired): void {
+            if (!$fired && str_contains($sql, 'FROM reorder_stock_fold WHERE stock_date BETWEEN')) {
+                $fired = true; // the build has checked the stock days: the fold commits the 13th's sales now (its stock step comes later)
+                (new SalesFold(self::$db, null, self::at(self::CLOCK)))->foldDay('2026-10-13');
+            }
+        };
+        $rec = TestDb::connect();
+        $rec->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [HookStatement::class, []]);
+        $b = (new DemandBuilder($rec, null, self::at(self::CLOCK)))->rebuild();
+        HookStatement::$hook = null;
+        self::assertTrue($fired, 'the fold committed the 13th during the build');
+        self::assertSame('2026-10-13', (string) self::$db->value('SELECT MAX(fold_date) FROM reorder_fold_day'), 'the 13th is folded now, its stock is not');
+        self::assertSame(['2026-10-12', '2026-10-12', '2026-10-12'], [$b['coverage']['vapeandgo']['to'], $b['folds']['sales_to'], $b['folds']['stock_to']],
+            'the build used the record to the 12th, the day it checked');
+        self::assertSame('2026-10-12', $b['channels']['vapeandgo']['to']);
+    }
+}
