@@ -7885,6 +7885,8 @@ final class Words
         'no_days' => 'No matched website product of this product sold in the loaded sales.',
         'days_summary' => '%s product %s (1 sale = %s): about %s a day. %s of the last %s days were used (%s left out).',
         'days_capped' => '%s very high days were lowered to %s.',
+        // CW-1211 final review C7: a store named for CW's own record: its listings each have their own limit, so each day says what it was lowered to
+        'days_capped_own' => '%s very high days were lowered: each says to what.',
         'day' => 'Day',
         'sold' => 'Sold',
         'used' => 'Used?',

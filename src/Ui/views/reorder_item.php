@@ -66,14 +66,14 @@
 <?php else: ?>
 <?php foreach ($live['listings'] as $l): ?>
   <details>
-    <summary><?= $say('REORDER_ITEM', 'days_summary', $channelNames[$l['channel']] ?? $l['channel'], (string) $l['variant'], $l['u'], \CW\Ui\Html::dec($l['rate']), $l['valid_long'], $params['long_window'], max(0, $params['long_window'] - $l['valid_long'])) ?><?php if ($l['capped'] > 0): ?> <?= $say('REORDER_ITEM', 'days_capped', $l['capped'], (int) $l['cap']) ?><?php endif; ?></summary>
+    <summary><?= $say('REORDER_ITEM', 'days_summary', $channelNames[$l['channel']] ?? $l['channel'], (string) $l['variant'], $l['u'], \CW\Ui\Html::dec($l['rate']), $l['valid_long'], $params['long_window'], max(0, $params['long_window'] - $l['valid_long'])) ?><?php if ($l['capped'] > 0): ?> <?php if ($l['cap'] === null): ?><?= $say('REORDER_ITEM', 'days_capped_own', $l['capped']) ?><?php else: ?><?= $say('REORDER_ITEM', 'days_capped', $l['capped'], (int) $l['cap']) ?><?php endif; ?><?php endif; ?></summary>
     <div class="table-wrap">
     <table class="stack days">
       <thead><tr><th scope="col"><?= $word('REORDER_ITEM', 'day') ?></th><th scope="col" class="num"><?= $word('REORDER_ITEM', 'sold') ?></th><th scope="col"><?= $word('REORDER_ITEM', 'used') ?></th></tr></thead>
       <tbody>
 <?php foreach ($l['days'] as $d): ?>
         <tr<?php if ($d['reason'] !== null): ?> class="excluded"<?php endif; ?>><th scope="row" class="c-head"><?= $day($d['date']) ?></th><td class="num" data-label="<?= $word('REORDER_ITEM', 'sold') ?>"><?= $n($d['q']) ?></td>
-          <td data-label="<?= $word('REORDER_ITEM', 'used') ?>"><?php if ($d['reason'] === null): ?><?php if ($d['capped']): ?><?= $say('REORDER_ITEM', 'yes_lowered', (int) $l['cap']) ?><?php else: ?><?= $word('REORDER_ITEM', 'yes') ?><?php endif; ?><?php else: ?><?= $say('REORDER_ITEM', 'no', $d['reason'] === 'anomaly' ? (string) ($d['anomaly'] ?? \CW\Ui\Words::REORDER_ITEM['left_out']) : ($dayReason[$d['reason']] ?? \CW\Ui\Words::REORDER_ITEM['left_out'])) ?><?php endif; ?></td></tr>
+          <td data-label="<?= $word('REORDER_ITEM', 'used') ?>"><?php if ($d['reason'] === null): ?><?php if ($d['capped']): ?><?= $say('REORDER_ITEM', 'yes_lowered', (int) ($d['capped_to'] ?? $l['cap'])) ?><?php else: ?><?= $word('REORDER_ITEM', 'yes') ?><?php endif; ?><?php else: ?><?= $say('REORDER_ITEM', 'no', $d['reason'] === 'anomaly' ? (string) ($d['anomaly'] ?? \CW\Ui\Words::REORDER_ITEM['left_out']) : ($dayReason[$d['reason']] ?? \CW\Ui\Words::REORDER_ITEM['left_out'])) ?><?php endif; ?></td></tr>
 <?php endforeach; ?>
       </tbody>
     </table>

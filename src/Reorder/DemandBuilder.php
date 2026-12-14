@@ -516,8 +516,11 @@ final class DemandBuilder
                     'first_sale' => DemandMath::date($l['first']), 'last_sale' => DemandMath::date($l['last']), 'units_365' => $l['units_365']];
                 if ($withDays) {
                     $d['days'] = [];
-                    foreach ($l['days'] as $day => [$qt, $reason, $capped]) {
+                    foreach ($l['days'] as $day => $dd) {
+                        [$qt, $reason, $capped] = $dd;
+                        // final review C7: what a capped day was lowered to: a named store's day its own figure (warehouse units), else the cap
                         $d['days'][] = ['date' => DemandMath::date($day), 'q' => $qt, 'reason' => $reason, 'capped' => $capped,
+                            'capped_to' => $capped ? (int) ($dd[3] ?? $l['cap']) : null,
                             'anomaly' => $reason === 'anomaly' ? ($anomalyInfo[self::anomalyDays($anomalies, $l['channel_id'], $item['brand'], $day, $day)[$day] ?? 0]['label'] ?? null) : null];
                     }
                 }
@@ -694,6 +697,7 @@ final class DemandBuilder
                 foreach ($cappedDays as $day => $_) {
                     if (isset($r['days'][$day])) {
                         $r['days'][$day][2] = true;
+                        $r['days'][$day][3] = $capped[$day]; // final review C7: what the day was lowered to, in warehouse units (no single cap)
                     }
                 }
             }
