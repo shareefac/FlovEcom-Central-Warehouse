@@ -152,6 +152,102 @@ final class ReplacementsTest extends EstTestCase
         self::assertSame('evri', Replacements::courier([], 'EVRI International'));
         self::assertSame('in_store', Replacements::courier([], 'In Store Collection Preston'));
         self::assertSame('none', Replacements::courier([], null));
+        // the final review C4 (Codex M3): a row with no carrier and the manual flag is a hand-marked dispatch (as DeliveryEstimates, LabelDestinations
+        // and RoyalMailLook read it): beside a DPD parcel the order went DPD, never "several"; alone it is "Marked as sent by hand"
+        $m = static fn (string $ref, string $carrier, int $manual): array => ['parcel_ref' => $ref, 'carrier' => $carrier, 'status' => 'generated', 'removed_at' => null,
+            'is_manual' => $manual];
+        self::assertSame('dpd', Replacements::courier([$m('odl:1', 'dpd', 0), $m('odl:2', '', 1)], null));
+        self::assertSame('manual', Replacements::courier([$m('odl:2', '', 1)], 'DPD'));
+        self::assertSame('other', Replacements::courier([$m('odl:2', '', 0)], null), 'no carrier and no flag: as before');
+    }
+
+    /** The final review C4 through the page's read: the manual flag is read with the parcels (an original sent DPD and marked by hand: DPD). */
+    public function testTheManualFlagIsReadWithTheParcels(): void
+    {
+        $vpg = $this->vpg;
+        self::order($vpg, '503', '3500503', '2026-11-20', [['odl:5031', null, '', '2026-11-20 10:00:00'], ['odl:5032', '6600005032', 'dpd', '2026-11-20 11:00:00']]);
+        self::$db->exec("UPDATE sale_parcel SET is_manual = 1 WHERE channel_id = ? AND parcel_ref = 'odl:5031'", [$vpg]);
+        self::order($vpg, '831', '3500831', '2026-11-24', [['odl:831', null, '', '2026-11-24 10:00:00']], '503');
+        self::$db->exec("UPDATE sale_parcel SET is_manual = 1 WHERE channel_id = ? AND parcel_ref = 'odl:831'", [$vpg]);
+        self::money($vpg, '831', ['units' => 1, 'cost' => 100]);
+        $row = self::read($vpg)['rows'][0] ?? [];
+        self::assertSame(['831', 'dpd', 'manual'], [$row['ref'] ?? null, $row['orig_courier'] ?? null, $row['own_courier'] ?? null]);
+    }
+
+    /**
+     * The final review C1 (Codex H1): what the customer paid is the goods sold ONCE less the order's refund: sale_order.sale_ex is already net of
+     * the order-level refund (OrderSnapshots::totals) and own_sale_ex is before it, with own_refund_ex its share; delivery_ex is charged less
+     * refunded. Through the real write: a paid replacement of GBP 12.00 goods with VAT refunded GBP 6.00 paid GBP 5.00 (not 0). With the selling
+     * shop's own goods (the row as totals() writes it: two GBP 12.00 lines, one its own, GBP 6.00 refunded): ours GBP 7.50 (not 2.50).
+     */
+    public function testPaidIsTheGoodsSoldOnceLessTheOrdersRefund(): void
+    {
+        $vpg = $this->vpg;
+        self::dpdOrder($vpg, '501', '3500501', '2026-11-20', '6600000501');
+        $s = new \CW\Profit\OrderSnapshots(self::$db, fn (): \DateTimeImmutable => new \DateTimeImmutable($this->at, new \DateTimeZone('UTC')));
+        $body = ['v' => 1, 'version' => 1000, 'order_no' => '3500801', 'status' => 'completed', 'placed_at' => '2026-11-24T08:59:00Z', 'paid_at' => '2026-11-24T09:00:00Z',
+            'gateway' => 'viva', 'currency' => 'GBP', 'parent_ref' => null, 'sub_of' => null,
+            'lines' => [['line_id' => '3600801', 'variant_id' => '9900001', 'qty' => 1, 'price_inc' => 1200, 'discount_inc' => 0, 'cancelled' => false, 'refund_inc' => 0,
+                'free' => false]],
+            'delivery' => ['method_id' => '12', 'method' => 'DPD', 'charged_inc' => 0, 'refund_inc' => 0], 'order_refund_inc' => 600, 'grand_inc' => 1200, 'parcels' => [],
+            'replacement' => ['kind' => 'paid', 'reason' => null, 'of' => '501']];
+        self::assertSame('stored', $s->store($vpg, '801', $body, 'api')['result']);
+        self::assertSame(['500', '500'], array_map('strval', array_values((array) self::$db->one("SELECT sale_ex, order_refund_ex FROM sale_order WHERE channel_id = ? "
+            . "AND order_ref = '801'", [$vpg]))), 'goods GBP 10.00 ex VAT, GBP 5.00 of it refunded: sale_ex is already net');
+        $rows = array_column(self::read($vpg)['rows'], null, 'ref');
+        self::assertSame([500, 'paid'], [$rows['801']['paid'], $rows['801']['kind']], 'paid GBP 5.00');
+        // the shop's own goods: totals() gives sale_ex 1500 (2000 less the 500 refund), own_sale_ex 1000 (before it), own_refund_ex 250 (its share)
+        self::order($vpg, '802', '3500802', '2026-11-24', []);
+        self::money($vpg, '802', ['units' => 2, 'own_units' => 1, 'sale_ex' => 1500, 'order_refund_ex' => 500, 'own_sale_ex' => 1000, 'own_refund_ex' => 250,
+            'delivery_ex' => 300, 'repl_kind' => 'paid', 'repl_of' => '501']);
+        $rows = array_column(self::read($vpg)['rows'], null, 'ref');
+        self::assertSame(750 + 300, $rows['802']['paid'], 'ours: GBP 10.00 less our GBP 2.50 of the refund, and the delivery');
+    }
+
+    /**
+     * The final review C2 (Codex H4 + the lead): a replacement's goods cost is what the profit counts for it (OrderSnapshots::resendFigures): its
+     * own cost and the cost of the items sent in place of its lines (swap_cost), less the selling shop's own goods of both; not complete while one of
+     * our swapped items has no known cost (swap_open less swap_own_open).
+     */
+    public function testTheGoodsCostCountsTheItemsSentInPlaceOfItsLines(): void
+    {
+        $vpg = $this->vpg;
+        self::dpdOrder($vpg, '501', '3500501', '2026-11-20', '6600000501');
+        self::order($vpg, '811', '3500811', '2026-11-24', [], '501');
+        self::money($vpg, '811', ['units' => 1, 'cost' => 300, 'swap_cost' => 500]);
+        self::order($vpg, '812', '3500812', '2026-11-24', [], '501');
+        self::money($vpg, '812', ['units' => 2, 'own_units' => 1, 'cost' => 700, 'own_cost' => 200, 'swap_cost' => 500, 'swap_own_cost' => 100, 'swap_open' => 1,
+            'swap_own_open' => 1]);
+        self::order($vpg, '813', '3500813', '2026-11-24', [], '501');
+        self::money($vpg, '813', ['units' => 1, 'cost' => 100, 'swap_cost' => 0, 'swap_open' => 2, 'swap_own_open' => 1]);
+        $r = self::read($vpg);
+        $rows = array_column($r['rows'], null, 'ref');
+        self::assertSame([800, false], [$rows['811']['cost'], $rows['811']['incomplete']], 'GBP 3.00 and the GBP 5.00 item sent in place of its line');
+        self::assertSame([900, false], [$rows['812']['cost'], $rows['812']['incomplete']], 'ours: (7.00 + 5.00) - (2.00 + 1.00); the open swap is the shop\'s own');
+        self::assertSame([100, true], [$rows['813']['cost'], $rows['813']['incomplete']], 'one of our swapped items has no known cost yet');
+        self::assertSame(1800, $r['total']['cost']);
+        self::assertTrue($r['total']['incomplete']);
+    }
+
+    /**
+     * The final review C3 (Codex M2 + the lead): a re-send whose every line was cancelled is no re-send in the day summaries (units 0); the page
+     * leaves out a replacement with no units AND no cost of its own (goods, swaps or postage billed or estimated), and keeps one that cost us.
+     */
+    public function testAReplacementWithNoUnitsIsListedOnlyWhenItCostUsSomething(): void
+    {
+        $vpg = $this->vpg;
+        self::dpdOrder($vpg, '501', '3500501', '2026-11-20', '6600000501');
+        self::order($vpg, '821', '3500821', '2026-11-24', [], '501'); // every line cancelled, nothing sent: left out
+        self::dpdOrder($vpg, '822', '3500822', '2026-11-24', '6600000822'); // every line cancelled but its parcel went: its postage
+        self::order($vpg, '823', '3500823', '2026-11-24', [], '501'); // every line cancelled, an item sent in place of one: its swap cost
+        self::order($vpg, '824', '3500824', '2026-11-24', [], '501'); // one unit at no cost: listed (a unit counts)
+        self::money($vpg, '822', ['parent_ref' => '501']);
+        self::money($vpg, '823', ['swap_cost' => 400]);
+        self::money($vpg, '824', ['units' => 1]);
+        $this->dpdBill([self::dpdLine('2026-11-24', '6600000822', 376)], '62400822');
+        $r = self::read($vpg);
+        self::assertSame(['824', '823', '822'], array_column($r['rows'], 'ref'), 'the one with no unit and no cost is left out');
+        self::assertSame([3, 1, 400, 376, 0, 0, 776], self::f($r['total']));
     }
 
     /** @param array<string, mixed> $r @return list<mixed> units, cost, postage, est, paid, net, original courier, own courier, reason, kind, kind sent */

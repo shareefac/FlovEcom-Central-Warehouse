@@ -152,4 +152,27 @@ final class ReplacementScreensTest extends KernelUiTestCase
             self::assertSame(403, $rev->get($path)->status, $path);
         }
     }
+
+    /**
+     * The final review C6 (Codex L1): the files name the original as the page does: its order number when it has one, else the shop's ref of it
+     * (an order stored with no order number exported blank).
+     */
+    public function testTheFilesNameAnOriginalWithNoOrderNumberByItsRef(): void
+    {
+        $site = $this->site('vapeandgo');
+        $a = $this->item('legacy', 0, 'Pod flavour A');
+        self::price($a, 30000);
+        $this->listing($site, '9300001', $a);
+        $ch = (int) $site->channelId;
+        $s = new OrderSnapshots(self::$db, static fn (): \DateTimeImmutable => new \DateTimeImmutable('2026-12-15 10:00:00', Clock::utc()));
+        $s->store($ch, '9400011', self::body('', [self::sl('9500011', 1200)], ['paid_at' => '2026-12-13T10:00:00Z']), 'api');
+        $s->store($ch, '9400012', self::body('9400012', [self::sl('9500012', 0, ['free' => true])], ['parent_ref' => '9400011', 'gateway' => 'office', 'grand_inc' => 0]), 'api');
+        self::assertSame('', (string) self::$db->value("SELECT order_no FROM sale_order WHERE channel_id = ? AND order_ref = '9400011'", [$ch]), 'stored with no number');
+        $web = $this->signIn($this->uiUser('finance'));
+        $q = ['period' => 'choose', 'from' => '2026-12-14', 'to' => '2026-12-14', 'store' => (string) $ch];
+        $list = self::rows($web->get('/ui/profit/replacements', $q), 'repl-list');
+        self::assertSame(['9400011', '9400012'], [$list[0][2] ?? null, $list[0][3] ?? null], 'the page: its ref');
+        $csv = self::csvRows($web->get('/ui/profit/replacements.csv', $q));
+        self::assertSame(['9400011', '9400012'], [$csv[0]['original_order'] ?? null, $csv[0]['replacement_order'] ?? null], 'the file: its ref, as the page');
+    }
 }

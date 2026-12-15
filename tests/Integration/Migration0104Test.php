@@ -83,6 +83,12 @@ final class Migration0104Test extends IntegrationTestCase
             . "'2026-12-15 10:00:00', '2026-12-15 10:00:00' FROM n", [$ch]);
         self::assertSame(self::ROWS, (int) $db->value('SELECT COUNT(*) FROM sale_order'));
         $rows = self::rowsHash($db);
+        // the final review C7 (Codex L2): the fingerprint holds EVERY row (GROUP_CONCAT stops at group_concat_max_len): a change of the last row moves it
+        $last = (string) $db->value('SELECT order_ref FROM sale_order ORDER BY channel_id DESC, order_ref DESC LIMIT 1');
+        $db->exec('UPDATE sale_order SET cost = cost + 1 WHERE channel_id = ? AND order_ref = ?', [$ch, $last]);
+        self::assertNotSame($rows, self::rowsHash($db), 'the last row is in the fingerprint');
+        $db->exec('UPDATE sale_order SET cost = cost - 1 WHERE channel_id = ? AND order_ref = ?', [$ch, $last]);
+        self::assertSame($rows, self::rowsHash($db));
         $before = self::state($db);
         $t = hrtime(true);
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));

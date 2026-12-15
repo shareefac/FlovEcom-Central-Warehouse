@@ -21,6 +21,38 @@ use CW\Tests\Support\StockTestCase;
 final class ReplacementSnapshotTest extends StockTestCase
 {
     private const DAY = '2026-12-14';
+    private string $dir = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->dir = sys_get_temp_dir() . '/cw_c1147_' . bin2hex(random_bytes(5));
+        mkdir($this->dir, 0700, true);
+    }
+
+    protected function tearDown(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->dir));
+        parent::tearDown();
+    }
+
+    /** A day file of these orders (each with its `ref`) and its matching .sum (FinalReview3SnapshotTest's shape). */
+    private function dayFile(array $orders, string $day = self::DAY): string
+    {
+        $file = "{$this->dir}/snapshots_vapeandgo_{$day}.jsonl";
+        file_put_contents($file, implode("\n", array_map(static fn (array $o): string => json_encode($o, JSON_THROW_ON_ERROR), $orders)) . "\n");
+        $lines = 0;
+        $goods = 0;
+        $delivery = 0;
+        foreach ($orders as $o) {
+            $lines += count($o['lines']);
+            $goods += array_sum(array_map(static fn (array $l): int => $l['price_inc'] - $l['discount_inc'], $o['lines']));
+            $delivery += (int) ($o['delivery']['charged_inc'] ?? 0);
+        }
+        file_put_contents("{$this->dir}/snapshots_vapeandgo_{$day}.sum", json_encode(['channel' => 'vapeandgo', 'day' => $day, 'orders' => count($orders), 'lines' => $lines,
+            'goods_inc' => $goods, 'delivery_inc' => $delivery, 'file_sha256' => hash_file('sha256', $file)], JSON_THROW_ON_ERROR));
+        return $file;
+    }
 
     private static function price(int $sku, int $e4): void
     {
@@ -145,5 +177,26 @@ final class ReplacementSnapshotTest extends StockTestCase
             self::assertSame(['bad_snapshot', 'replacement.of'], [$e->errorCode, $e->detail['field'] ?? null]);
         }
         self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '9100006'", [$ch]), 'nothing stored');
+    }
+
+    /**
+     * The final review C5 (Codex M5): the bulk files' dry run refuses an order that names itself as the order it replaces, as the API does (ONE check
+     * for both, beside the parent_ref one); the write refuses it too and stores nothing.
+     */
+    public function testTheBulkFilesRefuseAnOrderThatReplacesItselfAsTheApiDoes(): void
+    {
+        $site = $this->site('vapeandgo', 'live');
+        $ch = (int) $site->channelId;
+        $f = $this->dayFile([['ref' => '9100006'] + self::paid(1000, ['placed_at' => '2026-12-14T15:59:00Z', 'replacement' => ['kind' => 'paid', 'of' => '9100006']])]);
+        foreach ([true, false] as $dry) {
+            $log = [];
+            $r = (new \CW\Profit\SnapshotImport(self::$db))->file('vapeandgo', $f, $dry, function (string $m) use (&$log): void {
+                $log[] = $m;
+            });
+            self::assertSame(1, $r['refused'], ($dry ? 'the dry run: ' : 'the write: ') . implode("\n", $log));
+            self::assertStringContainsString('(replacement.of): replacement.of must be another order', implode("\n", $log));
+        }
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM order_snapshot_queue WHERE channel_id = ? AND order_ref = '9100006'", [$ch]), 'nothing stored');
+        self::assertNull(self::$db->value("SELECT 1 FROM order_snapshot WHERE channel_id = ? AND order_ref = '9100006'", [$ch]));
     }
 }
