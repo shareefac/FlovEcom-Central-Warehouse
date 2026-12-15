@@ -52,7 +52,9 @@ final class GpFeesHealthTest extends StockTestCase
         $vpg = $this->site('vapeandgo', 'live');
         $now = Clock::now();
         self::assertSame([], self::kinds($now->modify('+3 hours')), 'not switched on: not watched');
-        $this->set('profit.gp_from_vpg_online', '2026-11-01');
+        // switched on from the first day of THIS UK month (no month before it whose invoice could be overdue: this test is about the job alone; a
+        // fixed 2026-11-01 made November's invoice overdue from 13 Dec 2026 on the real clock, CW-1147 full run)
+        $this->set('profit.gp_from_vpg_online', $now->setTimezone(new \DateTimeZone('Europe/London'))->format('Y-m-01'));
         self::assertSame([], self::kinds($now->modify('+30 minutes')), 'just switched on: its first run follows');
         self::assertSame(['gp_not_run'], self::kinds($now->modify('+2 hours')), 'switched on two hours ago, never run');
         (new GpFees(self::$db))->run(self::sys());
