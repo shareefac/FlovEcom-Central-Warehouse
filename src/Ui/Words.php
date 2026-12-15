@@ -3257,8 +3257,9 @@ final class Words
             . 'suggests the split at the shops\' rate; check it against the invoice: CW saves the amounts the boxes show). '
             . 'It goes in the profit on its **invoice date**, without VAT. A **credit note** is ticked as one: typed as printed, it comes off that shop\'s '
             . 'expenses. The monthly Global Payments card invoice is entered on **Card fees**, never as an expense. '
-            . 'A **regular cost** goes out every week, month or year (with or without an invoice), includes VAT at the shops\' rate (now %s) unless it is marked **No VAT**, and its '
-            . 'cost without VAT is shared out **per day**: a weekly cost over its 7 days, a monthly cost over the days of its month, a yearly cost over the days of its year. '
+            . 'A **regular cost** goes out every week, month or year, with or without an invoice. It includes VAT at the shops\' rate (now %s) unless it is '
+            . 'marked **No VAT**. Its cost without VAT is shared out **per day**: a weekly cost over its 7 days, a monthly cost over the days of its month, a '
+            . 'yearly cost over the days of its year. '
             . 'Each line is rounded to the penny once per period, so the days of a month add up to the month exactly. **Real profit** is sales less '
             . 'refunds, less what the goods cost, plus delivery charged, less the carriers\' bills, payment fees, expenses and regular costs.',
         'profit_cost' => 'Where a buying price came from. **At the sale (ERPNext)**: ERPNext\'s cost when the order was paid. **CW price**: CW\'s average, which '
