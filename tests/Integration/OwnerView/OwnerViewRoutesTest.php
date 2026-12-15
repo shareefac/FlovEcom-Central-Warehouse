@@ -29,6 +29,8 @@ final class OwnerViewRoutesTest extends OwnerViewTestCase
         'GET /ui/profit' => 'READ', 'GET /ui/profit/real' => 'READ', 'GET /ui/profit/periods' => 'READ', 'GET /ui/profit/by' => 'READ',
         'GET /ui/profit/orders' => 'READ', 'GET /ui/profit/orders/view' => 'READ', 'GET /ui/profit/no-cost' => 'READ', 'GET /ui/profit/not-billed' => 'READ',
         'GET /ui/profit/swaps' => 'READ', // the swap release (SW7): the swap links not counted yet, a Profit page like the others
+        // CW-1147 (RPL3): the replacements, their cost by courier and reason, a Profit page like the others, and its list as files
+        'GET /ui/profit/replacements' => 'READ', 'GET /ui/profit/replacements.csv' => 'READ', 'GET /ui/profit/replacements.xlsx' => 'READ',
         'GET /ui/profit/delivery' => 'READ', 'GET /ui/profit/delivery/parcel2go' => 'READ', 'GET /ui/profit/delivery/{id}' => 'READ',
         'GET /ui/profit/expenses' => 'READ', 'GET /ui/profit/expenses/suppliers' => 'READ', 'GET /ui/profit/expenses/{id}' => 'READ',
         'GET /ui/profit/regular' => 'READ', 'GET /ui/profit/regular/{id}' => 'READ',
