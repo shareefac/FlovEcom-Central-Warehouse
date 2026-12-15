@@ -202,6 +202,8 @@ final class ReplacementsTest extends EstTestCase
             'delivery_ex' => 300, 'repl_kind' => 'paid', 'repl_of' => '501']);
         $rows = array_column(self::read($vpg)['rows'], null, 'ref');
         self::assertSame(750 + 300, $rows['802']['paid'], 'ours: GBP 10.00 less our GBP 2.50 of the refund, and the delivery');
+        // (the row's own figures are made up here, with no line of the shop's own goods: put back, so the store's checks after the test hold, O5)
+        self::money($vpg, '802', ['own_units' => 0, 'own_sale_ex' => 0, 'own_refund_ex' => 0]);
     }
 
     /**
@@ -227,6 +229,8 @@ final class ReplacementsTest extends EstTestCase
         self::assertSame([100, true], [$rows['813']['cost'], $rows['813']['incomplete']], 'one of our swapped items has no known cost yet');
         self::assertSame(1800, $r['total']['cost']);
         self::assertTrue($r['total']['incomplete']);
+        // (the row's own figures are made up here, with no line of the shop's own goods: put back, so the store's checks after the test hold, O5)
+        self::money($vpg, '812', ['own_units' => 0, 'own_cost' => 0]);
     }
 
     /**
