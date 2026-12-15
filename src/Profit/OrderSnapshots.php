@@ -178,6 +178,10 @@ final class OrderSnapshots
         if (strcasecmp((string) $body['parent_ref'], $ref) === 0) {
             throw new CwException('bad_snapshot', 'parent_ref must be another order', 400, ['field' => 'parent_ref']);
         }
+        // CW-1147 (docs/decisions.md RPL2): the order a replacement replaces is another order
+        if (($body['replacement']['of'] ?? null) !== null && strcasecmp((string) $body['replacement']['of'], $ref) === 0) {
+            throw new CwException('bad_snapshot', 'replacement.of must be another order', 400, ['field' => 'replacement.of']);
+        }
         // The backfill's boundary on the live feed too (PR154): an order CW never held (placed before the store's first reservation) is not
         // counted, its returns are booked through the historical path, which the profit does not match. CW-1230 (MC4): a money channel's boundary
         // is its money switch's day (an order placed before that UK day: out_of_range).
@@ -195,6 +199,11 @@ final class OrderSnapshots
         // links_kept (CW holds them for the order after the call), so the connector knows a link was KEPT (a CW before this release answers none)
         $kept = count(array_filter($body['lines'], static fn (array $l): bool => array_key_exists('replaces', $l)));
         $links = $kept > 0 ? ['links_kept' => $kept] : [];
+        // CW-1147 (RPL2; lesson: say what was KEPT, as links_kept): a `stored` or `same` answer to a body with a `replacement` object says CW holds it
+        // (a CW before this release answers without it: the connector knows its object was not kept)
+        if (array_key_exists('replacement', $body)) {
+            $links['replacement_kept'] = true;
+        }
         $at = Clock::db($now);
         $lock = self::intakeLockName($channelId, $ref);
         $api = $source === 'api';
@@ -1356,6 +1365,10 @@ final class OrderSnapshots
             'placed_at' => $body['placed_at'], 'paid_at' => $paid, 'day' => $day, 'gateway' => (string) $body['gateway'], 'currency' => 'GBP',
             'parent_ref' => $body['parent_ref'], 'sub_of' => $body['sub_of'] ?? null, 'vat_bp' => $vatBp, 'snapshot_version' => (int) $body['version'],
             'first_at' => $old === null ? $now : (string) $old['first_at'], 'updated_at' => $now,
+            // CW-1147 (0104, docs/decisions.md RPL2): what this snapshot's `replacement` object says (NULL without one: the newest worked-out snapshot
+            // is what the order says). Never money: no figure, day summary or margin reads them.
+            'repl_kind' => $body['replacement']['kind'] ?? null, 'repl_reason' => $body['replacement']['reason'] ?? null,
+            'repl_of' => $body['replacement']['of'] ?? null,
         ];
         // CW-1230 (0094, MC12, MC13): a money channel's payment fee of the order, decided from this snapshot (the shop's own figure, else the
         // shop's rate setting now x what was charged); every other order 0 / 0 / NULL, as the columns' defaults (its figures never move)

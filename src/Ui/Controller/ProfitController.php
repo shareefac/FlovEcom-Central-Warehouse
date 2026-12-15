@@ -6,6 +6,7 @@ namespace CW\Ui\Controller;
 
 use CW\Profit\ProfitDays;
 use CW\Profit\ProfitViews;
+use CW\Profit\Replacements;
 use CW\Profit\SaleSwaps;
 use CW\Settings;
 use CW\Ui\Context;
@@ -504,6 +505,78 @@ final class ProfitController
         ], $r['rows']);
         return $ctx->page('profit_swaps', ['rows' => $rows, 'more' => $r['more'] ? Words::say('PROFIT', 'swap_more', SaleSwaps::PAGE) : null, 'stores' => $stores, 'storeId' => $store],
             200, ['title' => Words::MENU['profit_swaps']]);
+    }
+
+    /**
+     * Profit > Replacements (CW-1147 part 1; docs/decisions.md RPL3-RPL7): for the days chosen (this month unless asked, as Real profit) and a shop
+     * or all, the replacements (re-sends, and the orders the shops say replace another) with their goods cost, postage, what the customer paid and
+     * the net cost to us: the total, by the courier of the original order, by reason, free or paid, and the list (the newest LIST_LIMIT; the
+     * files hold every row). Everything from Profit\Replacements::read in ONE snapshot. Read only (profit.view).
+     */
+    public function replacements(Context $ctx): HtmlResponse
+    {
+        $views = new ProfitViews($ctx->db);
+        $stores = $views->stores();
+        [$store, $switched] = self::store($ctx, $stores);
+        if ($switched !== null) {
+            return $switched;
+        }
+        [$period, $from, $to, $warn] = self::period($ctx, 'this_month');
+        $r = ProfitDays::snapshot($ctx->db, static fn (\CW\Db $db): array => Replacements::read($db, $from, $to, $store));
+        $rows = array_map(static fn (array $w): array => $w + self::replacementLinks($w), array_slice($r['rows'], 0, Replacements::LIST_LIMIT));
+        return $ctx->page('profit_replacements', ['r' => $r, 'rows' => $rows,
+            'more' => count($r['rows']) > Replacements::LIST_LIMIT ? Words::say('PROFIT', 'repl_more', Replacements::LIST_LIMIT, count($r['rows'])) : null,
+            'fileQuery' => ['period' => $period, 'from' => $period === 'choose' ? $from : null, 'to' => $period === 'choose' ? $to : null, 'store' => self::param($ctx, $store)],
+            'period' => $period, 'periods' => ReportsController::PERIODS, 'from' => $from, 'to' => $to, 'warn' => $warn, 'stores' => $stores, 'storeId' => $store],
+            200, ['title' => Words::MENU['profit_replacements']]);
+    }
+
+    /** GET /ui/profit/replacements.csv | .xlsx (CW-1147, RPL6): Profit > Replacements' list, every row of its shop and days, the page's columns. */
+    public function replacementsCsv(Context $ctx): HtmlResponse
+    {
+        return $this->replacementsFile($ctx, 'csv');
+    }
+
+    public function replacementsXlsx(Context $ctx): HtmlResponse
+    {
+        return $this->replacementsFile($ctx, 'xlsx');
+    }
+
+    private function replacementsFile(Context $ctx, string $fmt): HtmlResponse
+    {
+        $views = new ProfitViews($ctx->db);
+        [$store] = self::store($ctx, $views->stores());
+        [, $from, $to] = self::period($ctx, 'this_month');
+        $r = ProfitDays::snapshot($ctx->db, static fn (\CW\Db $db): array => Replacements::read($db, $from, $to, $store));
+        $cols = [['date', 'text'], ['shop', 'text'], ['original_order', 'text'], ['replacement_order', 'text'], ['reason', 'text'], ['free_or_paid', 'text'],
+            ['free_or_paid_sent', 'text'], ['original_courier', 'text'], ['replacement_courier', 'text'], ['units', 'number'], ['goods_cost', 'number'], ['postage', 'number'],
+            ['postage_estimated', 'number'], ['postage_not_billed', 'text'], ['paid_by_customer', 'number'], ['net_cost', 'number'], ['cost_not_complete', 'text']];
+        $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
+        $yes = static fn (bool $b): string => Words::PROFIT[$b ? 'repl_yes' : 'repl_no'];
+        foreach ($r['rows'] as $w) {
+            $out->add([$w['day'], $w['store'], (string) ($w['orig_no'] ?? $w['orig_ref'] ?? ''), $w['no'] !== '' ? $w['no'] : $w['ref'], self::replacementWords('reason', $w['reason'] ?? 'none'),
+                self::replacementWords('kind', $w['kind']), $yes($w['kind_sent']), self::replacementWords('courier', $w['orig_courier']),
+                self::replacementWords('courier', $w['own_courier']), $w['units'], ProfitViews::gbp($w['cost']), ProfitViews::gbp($w['postage']), ProfitViews::gbp($w['est']),
+                $yes($w['waiting']), ProfitViews::gbp($w['paid']), ProfitViews::gbp($w['net']), $yes($w['incomplete'])]);
+        }
+        // CW-1197 DE18: the estimate "updating" on this request (no estimate in the file): the file says so (its last row)
+        if (\CW\Profit\DeliveryEstimates::updating()) {
+            $out->add([Words::PROFIT['est_updating'], ...array_fill(0, count($cols) - 1, null)]);
+        }
+        return self::file($out, $fmt, 'replacements-' . $from . '-' . $to);
+    }
+
+    /** A replacement's words of the page and the files: its reason, its kind or a courier (Words::PROFIT repl_<what>_<code>). */
+    public static function replacementWords(string $what, string $code): string
+    {
+        return Words::PROFIT['repl_' . $what . '_' . $code] ?? $code;
+    }
+
+    /** @param array<string, mixed> $w a row of Replacements::read @return array{href: string, orig_href: ?string} its order's page and its original's */
+    private static function replacementLinks(array $w): array
+    {
+        return ['href' => Html::url(self::PATH . '/orders/view', ['store' => $w['store_id'], 'ref' => $w['ref']]),
+            'orig_href' => $w['orig_in_cw'] ? Html::url(self::PATH . '/orders/view', ['store' => $w['store_id'], 'ref' => (string) $w['orig_ref']]) : null];
     }
 
     public function noCost(Context $ctx): HtmlResponse

@@ -679,6 +679,10 @@ final class Kernel
         $r->add('GET', ProfitController::PATH . '/no-cost', ProfitController::PERM, $profit->noCost(...));
         // the swap release (docs/decisions.md SW7): the swap links not counted yet, read only (profit.view)
         $r->add('GET', ProfitController::PATH . '/swaps', ProfitController::PERM, $profit->swaps(...));
+        // CW-1147 (docs/decisions.md RPL3-RPL7): Profit > Replacements, read only (profit.view), and its list as files
+        $r->add('GET', ProfitController::PATH . '/replacements', ProfitController::PERM, $profit->replacements(...));
+        $r->add('GET', ProfitController::PATH . '/replacements.csv', ProfitController::PERM, $profit->replacementsCsv(...));
+        $r->add('GET', ProfitController::PATH . '/replacements.xlsx', ProfitController::PERM, $profit->replacementsXlsx(...));
         // ---- CW-1198 (0088; docs/decisions.md OV9): the Dashboard, the Profit section's first page, read only (profit.view).
         $r->add('GET', ProfitController::PATH . '/dashboard', ProfitController::PERM, $profit->dashboard(...));
         // its tables, and Profit by day's and Profit by product's, as files (CW-1198, PLAN 5.5; the owner's Q1: downloads yes)

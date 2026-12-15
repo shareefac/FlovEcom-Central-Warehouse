@@ -245,6 +245,8 @@ final class Sections
             'profit_orders' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/orders', 'match' => ['/ui/profit/orders*']]]],
             // the swap release (docs/decisions.md SW7): the swap links a shop sent that are not counted yet
             'profit_swaps' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/swaps', 'match' => ['/ui/profit/swaps*']]]],
+            // CW-1147 (docs/decisions.md RPL3): what replacements cost us, by courier, reason and who paid (and its list as files)
+            'profit_replacements' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/replacements', 'match' => ['/ui/profit/replacements*']]]],
             'profit_no_cost' => ['pages' => [['perm' => 'profit.view', 'path' => '/ui/profit/no-cost', 'match' => ['/ui/profit/no-cost*']]]],
             // 0077 (docs/decisions.md DL23): the carriers' bills, looked at by Finance and the Delivery bills job (who also uploads).
             'profit_delivery' => ['pages' => [['perm' => 'delivery.view', 'path' => '/ui/profit/delivery', 'match' => ['/ui/profit/delivery', '/ui/profit/delivery/*']]]],

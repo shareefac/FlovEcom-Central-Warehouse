@@ -24,6 +24,10 @@ use CW\Reservations;
  * at most MAX_DISCOUNTS, every field checked (a bad one = 400 bad_snapshot naming it, discounts[2].code); an entry keeps only its own
  * fields. No name or e-mail can be kept: a code is only that shape.
  *
+ * CW-1147 (docs/decisions.md RPL2; CONTRACT change 10): the optional `replacement` object of a replacement order ({kind: free | paid, reason: a
+ * word of the shops' list or null, of: the order it replaces or null}). Absent or null: no key in the normalised body (its hash unchanged); a
+ * note or any other key is never kept.
+ *
  * No free text is ever kept (the final review of 6d59eda, b-HIGH2; docs/decisions.md PR96): every text field takes only the shapes the
  * connector really sends. The four ids are the connector's own shapes (connector 0.4.17; the Codex check of the fix round, F12 PARTLY,
  * PR153), refused otherwise (they are keys): the order ref and a line_id the shop's number with a proto copy's store prefix at most, a
@@ -108,6 +112,13 @@ final class SnapshotBody
     public const MAX_REPLACES = 10;
     /** The swap release (SW1): the words of a swap's and a cancel's `reason`; any other string is kept as `other`. */
     public const REASONS = ['not_on_shelf', 'damaged', 'other'];
+    /** CW-1147 (docs/decisions.md RPL2; CONTRACT change 10): the kinds of the optional `replacement` object (the shop's FREE clone, its PAID office order). */
+    public const REPLACEMENT_KINDS = ['free', 'paid'];
+    /**
+     * CW-1147 (RPL2): the words of a replacement's `reason`: the shops' own list (App office_replacement_words.php orp_reasons(), live 14 Dec 2026);
+     * any other string is kept as `other` (no free text is ever kept). The same list, in this order, is sale_order.repl_reason's ENUM (0104).
+     */
+    public const REPLACEMENT_REASONS = ['lost', 'damaged', 'faulty', 'wrong_item', 'missing', 'goodwill', 'other'];
     /** A paid or label time may be at most this far after CW's clock (the shops' clocks drift a little). */
     public const MAX_AHEAD_SEC = Clock::MAX_AHEAD_SEC;
     /**
@@ -307,7 +318,44 @@ final class SnapshotBody
         } elseif (array_key_exists('discounts_as_of', $raw)) {
             throw self::bad('discounts_as_of', 'discounts_as_of goes only with a discounts list');
         }
+        // CW-1147 (docs/decisions.md RPL2; CONTRACT change 10): the optional `replacement` object only when sent and not null (absent or null: no key,
+        // so every body CW holds keeps exactly its shape and its hash)
+        if (($raw['replacement'] ?? null) !== null) {
+            $out['replacement'] = self::replacement($raw['replacement'], $parent);
+        }
         return $out;
+    }
+
+    /**
+     * CW-1147 (RPL2): the `replacement` object checked and normalised to {kind, reason, of}, in that order; every other key (a note) is never kept.
+     * kind: free or paid, exactly (400 replacement.kind otherwise); reason: absent or null = none, else one word of REPLACEMENT_REASONS, any other
+     * string `other` (400 replacement.reason for anything that is not a string); of: absent or null = none, else the order it replaces in the
+     * parent_ref shape (400 replacement.of), never another order than a parent_ref sent beside it (one replacement replaces one order). That `of` is
+     * not the order itself is checked by OrderSnapshots::accept (it knows the ref).
+     *
+     * @return array{kind: string, reason: ?string, of: ?string}
+     */
+    private static function replacement(mixed $r, ?string $parent): array
+    {
+        if (!is_array($r) || (array_is_list($r) && $r !== [])) {
+            throw self::bad('replacement', 'replacement must be an object or null');
+        }
+        $kind = $r['kind'] ?? null;
+        if (!is_string($kind) || !in_array($kind, self::REPLACEMENT_KINDS, true)) {
+            throw self::bad('replacement.kind', 'replacement.kind must be free or paid');
+        }
+        $reason = $r['reason'] ?? null;
+        if ($reason !== null && !is_string($reason)) {
+            throw self::bad('replacement.reason', 'replacement.reason must be one word: ' . implode(', ', self::REPLACEMENT_REASONS) . ', or null');
+        }
+        $of = $r['of'] ?? null;
+        if ($of !== null) {
+            $of = self::ref($of, 'replacement.of', self::PARENT_REF, self::PARENT_WORDS);
+            if ($parent !== null && strcasecmp($of, $parent) !== 0) {
+                throw self::bad('replacement.of', 'replacement.of must be the parent_ref when both are sent');
+            }
+        }
+        return ['kind' => $kind, 'reason' => $reason === null ? null : (in_array($reason, self::REPLACEMENT_REASONS, true) ? $reason : 'other'), 'of' => $of];
     }
 
     /**
@@ -501,6 +549,10 @@ final class SnapshotBody
         }
         if (property_exists($o, 'delivery') && $o->delivery !== null && !$o->delivery instanceof \stdClass) {
             throw self::bad('delivery', 'delivery must be an object or null');
+        }
+        // CW-1147 (RPL2): `replacement` is an object or null (a JSON list [] would decode like {})
+        if (property_exists($o, 'replacement') && $o->replacement !== null && !$o->replacement instanceof \stdClass) {
+            throw self::bad('replacement', 'replacement must be an object or null');
         }
         // The swap release (SW1): a line's `replaces` is a JSON list ({"0": "8812345"} would decode as one)
         if (property_exists($o, 'lines') && is_array($o->lines)) {
