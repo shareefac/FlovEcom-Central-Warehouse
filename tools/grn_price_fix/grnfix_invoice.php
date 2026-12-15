@@ -15,7 +15,7 @@
 // The list (--file): "GRN number<TAB>receipt line<TAB>CW code<TAB>posted unit cost<TAB>new unit cost<TAB>SINV number<TAB>invoice line" and, only
 // for a line whose new price is not the slip's, an 8th column "other" (refused unless --allow-other). Read strictly (GrnFixInvoice::parse).
 // ONE transaction, the cost job's lock held for the whole run (busy: exit 4). The WHOLE list is refused, nothing written (exit 2), naming each
-// problem, unless, under the receipts' and the invoices' document rows (FOR UPDATE: a reversal of either, and a credit note made against the
+// problem, unless, under the invoices' and the receipts' document rows (FOR UPDATE, in that order: a reversal of either, and a credit note made against the
 // invoice, wait for this run) and the items' item_cost rows (FOR UPDATE), EVERY line:
 //   - the receipt is a POSTED goods receipt (not reversed) whose goods_receipt_invoice names EXACTLY the list's invoice (a receipt made from
 //     it: "no invoice link" otherwise: an invoice made from a receipt after the goods is refused here);
@@ -289,8 +289,17 @@ final class GrnFixInvoice
                 if ($db->value('SELECT 1 FROM receipt_cost_fix WHERE run_id = ? LIMIT 1 FOR SHARE', [$run]) !== null) {
                     throw new GrnFixRefused(["the run id {$run} was used before (a committed fix or undo run): give a new one"]);
                 }
-                // 1. The receipts and the invoices, FOR UPDATE to the commit: a reversal of either, and a credit note made against an invoice (its
-                //    foreign key takes the invoice's row), wait for this run.
+                // 1. The invoices, then the receipts (the order an invoice's reversal takes them: Documents::reverse, then InvoiceMatch::lockReceipts),
+                //    FOR UPDATE to the commit: a reversal of either, and a credit note made against an invoice (its foreign key takes the invoice's
+                //    row), wait for this run.
+                $sinvNos = array_values(array_unique(array_column($p['lines'], 'sinv')));
+                $invs = [];
+                foreach (array_chunk($sinvNos, 500) as $chunk) {
+                    foreach ($db->all("SELECT d.id, d.number, d.status, si.kind, si.origin FROM document d JOIN supplier_invoice si ON si.document_id = d.id "
+                        . "WHERE d.doc_type = 'SINV' AND d.number IN (" . $in($chunk) . ') ORDER BY d.id FOR UPDATE OF d', $chunk) as $r) {
+                        $invs[(string) $r['number']] = $r;
+                    }
+                }
                 $grnNos = array_values(array_unique(array_column($p['lines'], 'grn')));
                 $grns = [];
                 foreach (array_chunk($grnNos, 500) as $chunk) {
@@ -298,14 +307,6 @@ final class GrnFixInvoice
                         . "ON gri.grn_document_id = d.id LEFT JOIN document sd ON sd.id = gri.sinv_document_id WHERE d.doc_type = 'GRN' AND d.number IN (" . $in($chunk) . ') '
                         . 'ORDER BY d.id FOR UPDATE OF d', $chunk) as $r) {
                         $grns[(string) $r['number']] = $r;
-                    }
-                }
-                $sinvNos = array_values(array_unique(array_column($p['lines'], 'sinv')));
-                $invs = [];
-                foreach (array_chunk($sinvNos, 500) as $chunk) {
-                    foreach ($db->all("SELECT d.id, d.number, d.status, si.kind, si.origin FROM document d JOIN supplier_invoice si ON si.document_id = d.id "
-                        . "WHERE d.doc_type = 'SINV' AND d.number IN (" . $in($chunk) . ') ORDER BY d.id FOR UPDATE OF d', $chunk) as $r) {
-                        $invs[(string) $r['number']] = $r;
                     }
                 }
                 $reversed = [];

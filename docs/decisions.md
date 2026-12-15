@@ -24881,7 +24881,7 @@ runs once, by hand, at a quiet hour with --hold-sec=30, the tool prints the real
 2 Dec 2026): a slow reservation is never a lost sale. Making those channel writes NOWAIT, or moving the allocations' foreign-key writes out of
 the guarded transaction, would change every delivery write and the relay: not for this fix.
 
-## Under-priced Goods In lines: their order price for the buying prices (branch `cw-grn-price-fix-8dec`, builder G1, 8 Dec 2026; RCF1-RCF6; migration 0098)
+## Under-priced Goods In lines: their order price for the buying prices (branch `cw-grn-price-fix-8dec`, builder G1, 8 Dec 2026; RCF1-RCF6; migration 0098; RCF8 CW-1267: migration 0103)
 
 **RCF1. The problem and the owner's word.** 115 lines (112 items) of 26 posted receipts (23 Nov - 7 Dec; BH DISTRIBUTION LTD, ANGEL,
 UNIVERSAL; each against a purchase order, none with a supplier invoice in CW) were keyed with ONE item's price as the price of a pack of N
@@ -24937,6 +24937,40 @@ corrected price.
 - M4: a receipt with ANY supplier invoice or credit note not cancelled naming it (a draft too) is refused; the receipts are read FOR UPDATE,
   so a new invoice line or receipt link naming one (their foreign key) waits for the run, and the links are read locking.
 - L1: each FIXED line names its fix id. L2: the timing line says the lock's wait, the transaction and the cost job's lock held.
+
+
+**RCF8. CW-1267 (14 Dec 2026, branch `cw1267-invoice-cost-fix` on the live 84f2dc2d; migration 0103; tools/grn_price_fix/DESIGN.md "Invoice
+mode"): a Goods In unit-price correction that wins over its supplier invoice's price.** The owner (CW chat, 14 Dec ~23:3x UK): "Fix them", then
+"Yes, build it". The case: SINV-000616 (final 18 Nov, before the goods) and GRN-000008 (made from it) lines 32 and 38 (CW-013005, CW-013138) were
+BOTH keyed 10 packs x 5 at £2.90 (50 units at 58p) for 2 boxes of 5 (10 pods at £2.90): the money right, the unit price 1/5; a count (CNT-000300,
+2 Dec) took the phantom pods out. "Invoice price wins" takes the receipt's price from the invoice line (receiptBasis), so RCF's `fix` cannot reach
+it, and a staff redo would take the counted-out pods out twice.
+- The row: receipt_cost_fix.kind `fix_invoice` (0103: the ENUM's new value at the end; sinv_document_id + sinv_line_no, the invoice line it
+  overrides, NULL for `fix` and `undo`, in columns so the CHECK can require them for it and forbid them for the others; ONE ALTER, ALGORITHM =
+  COPY: MySQL 8.4 refuses INSTANT and INPLACE for a column a CHECK names and for adding a CHECK, measured on the test box; 115 rows on
+  production, 36 ms at that size on the box). Newest row in force, as RCF2.
+- The engine (CostEngine): a `fix_invoice` in force gives its unit_cost as the receipt line's own price (receiptUnitCost, as a `fix`), over the
+  landed price of the invoice line it names for that receipt line's units (receiptBasis: an invoice final before the goods; the receipt of the
+  rest path too) and over that invoice line's price for its delivery (documentEvents: an invoice after the goods: its event moves nothing back).
+  Its credits, its take-back and every other invoice keep today's rules: a credit of the line comes off on top of the fixed price (its money); a
+  receipt taken back leaves at the fixed price; an invoice it does not name wins on top, as for a `fix`; a re-posted invoice is a new document
+  it does not name. An invoice whose goods a receipt took in cannot be reversed (PJ4: 409 arrived); after a take-back its reversal moves nothing.
+  `fix` and `undo` rows are read exactly as before (the override is only for a `fix_invoice` naming that very invoice line; a `fix`'s note
+  words unchanged); the old rows and an invoice that came after an old `fix` (invoice price wins on top) are tested unchanged.
+- Nothing else reads the new kind (RCF3, RCF6): the receipt and invoice pages, the stock rows, CW's stock average (report_item, CostHints: the
+  item page's average cost, stock value by CW's average, the starting prices of write-offs, hand-overs, take-backs, trade sales and returns)
+  keep the posted 58p; the invoice's money (lines, totals, VAT, what is owed) is never changed.
+- The tool: fix_grn_prices.php --with-invoice [--allow-other] (grnfix_invoice.php, loaded only in that mode; the old mode's code unchanged): the
+  lead's list "GRN, receipt line, CW code, posted unit cost, new unit cost, SINV, invoice line" (an 8th column `other` for a price that is not the
+  slip's, only with --allow-other), refused whole unless every line is a posted receipt made from exactly that posted invoice (goods lines only,
+  not a copy), the same item on one line of each, keyed the same way (unit cost, units a pack, pack price, units; the landed price that unit
+  cost), nothing else touching the line (no credit note, a draft too; no receipt of the rest; no other invoice of the receipt line), the slip
+  (new = the receipt line's pack price = posted x N, N > 1, within 0.0001), no correction in force, every stock row read by the cost job and
+  priced from that invoice line. Then RCF4's flow: rows + audit rows (receipt_cost.invoice_fixed) + CostEngine::rebuild(), the forecast, the
+  re-cost by the run, check COMPLETE (a fix_invoice checked like a fix), the undo (fix and fix_invoice rows alike).
+- The way back: the release before IGNORES a `fix_invoice` row (it takes the newest row only when it is a `fix`); so (1) the rows are undone
+  first (undo_grn_prices.php, the re-cost and the check of the undo run), THEN (2) the rollback build (branch cw1267-rollback: 84f2dc2d + 0103 byte
+  for byte; no grant change); the bare 84f2dc2d refuses the schema (a migration it has no file for).
 
 ## Goods in: the box price follows the items a pack, and a price far from the order is asked once (CW-1237, branch `cw-grn-pack-price-8dec-r2`, 8 Dec 2026; GIP1-GIP5; migration 0099)
 
