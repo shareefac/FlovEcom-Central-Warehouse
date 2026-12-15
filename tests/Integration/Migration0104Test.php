@@ -11,7 +11,7 @@ use CW\Tests\Support\IntegrationTestCase;
 use CW\Tests\Support\MigrationFixture;
 
 /**
- * 0104 (CW-1147 part 1, docs/decisions.md RPL8): sale_order gains repl_kind, repl_reason and repl_of (NULL on every row there is) in ONE
+ * 0104 (CW-1147 part 1, docs/decisions.md RPL2b, RPL8, RPL9): sale_order gains repl_kind, repl_reason and repl_of (NULL on every row there is) in ONE
  * ALTER, ALGORITHM = INSTANT, and the index ix_sale_order_repl (repl_kind, day) INPLACE with no lock; on top of CW-1267's 0103 (main 9390c583).
  * Nothing else changes (no table, no other column or key, no setting, no grant: sale_order stays select, insert, update); every existing row is
  * kept exactly; a second run does nothing; the release before's own insert (naming none of them) still passes; timed at production's size

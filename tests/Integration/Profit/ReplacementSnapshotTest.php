@@ -116,7 +116,7 @@ final class ReplacementSnapshotTest extends StockTestCase
         self::assertSame(['free', 'lost', '9100004'], self::repl($ch, '9100005'));
         self::assertSame(['paid', 'other', '9100004'], self::repl($ch, '9100006'), 'any other word: other');
         $body = json_decode((string) self::$db->value("SELECT body FROM order_snapshot WHERE channel_id = ? AND order_ref = '9100005'", [$ch]), true);
-        self::assertSame(['kind' => 'free', 'reason' => 'lost', 'of' => '9100004'], $body['replacement'] ?? null);
+        self::assertEquals(['kind' => 'free', 'reason' => 'lost', 'of' => '9100004'], $body['replacement'] ?? null, 'the stored body (canonical JSON: its keys sorted)');
         self::assertStringNotContainsString('Jane', (string) self::$db->value("SELECT body FROM order_snapshot WHERE channel_id = ? AND order_ref = '9100005'", [$ch]));
         self::assertSame(['result' => 'same', 'version' => 1001, 'replacement_kept' => true],
             $s->store($ch, '9100005', self::resend(1001, ['replacement' => ['kind' => 'free', 'reason' => 'lost', 'of' => '9100004']]), 'api'), 'the same again: same, kept');

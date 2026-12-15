@@ -25071,3 +25071,92 @@ script: the r4 copy of the harness (`runs/js_r4/run_gp.js`: gi_script set, the s
 Round 5 (Codex's re-check of 0e88438e; red on 0e88438e, green on the r4 branch): `testBackOnItsStoredPackKeepsTheStoredPrice` (£1.00 per 3 -> 1 ->
 the box cleared: £1.00; £0.40 typed for 1: £1.20 per 3), `testTheStampIsOfTheExactFigures` (£0.0001 -> £0.0004 a pack of 1,000 against £0:
 another stamp, the earlier tick refused). app.js unchanged.
+
+## Profit > Replacements, part 1: CW only (CW-1147, branch `cw1147-replacements`, 15 Dec 2026; RPL1-RPL10; migration 0104)
+
+The owner (CW chat, 15 Dec 2026 ~15:3x UK), asked whether to build "a CW profit page showing replacement cost by reason and by courier" now or
+in January: "Build it now". Built from the lead's brief `cw_work/cw1147_replacements/BRIEF_BUILDER.md` on main 9390c583.
+
+**RPL1. What there was.** Vape and Go's "Send replacement" (App T-835 part 3, live 14 Dec 2026, `office_replacement.php`) makes two kinds, each
+with one `orders_replacements` row: FREE = the Clone shape (ord_is_cloned = the order replaced: CW's re-send, `parent_ref`, PR8, PR129: no
+money in, its cost on the first order) with a reason from the shop's list (orp_reasons(): lost, damaged, faulty, wrong_item, missing, goodwill,
+other) and a free-text note; PAID = an ordinary paid office order (ord_is_cloned and ord_parent_Id NULL, `ord_replaces_ord_id` = the order
+replaced) with NO reason (the shop asks one only for the free kind). CW's snapshot carries neither the kind nor the reason, and a PAID
+replacement has no `parent_ref`: in CW it is an ordinary sale that no field links to the order it replaces. Production, 15 Dec 2026 (read only):
+248 re-sends since 28 Oct (Vape and Go 229, Electrofag 3, Vape Big 16), 52 of their originals not in CW (placed before CW's start); their
+originals' outgoing parcels: Royal Mail 149, DPD 47, hand-marked 4 (and 16 return labels); 3 originals went with two couriers.
+
+**RPL2. The snapshot's optional `replacement` object (CONTRACT.md change 10; SnapshotBody::replacement).** `{"kind": "free" | "paid",
+"reason": <word> | null, "of": "<order ref>" | null}`. Absent or null: NO key in the normalised body, so every body CW holds today keeps
+exactly its shape and its hash (a resend of it is `same`); a shop that never sends it changes nothing. kind exactly free or paid (else 400
+bad_snapshot `replacement.kind`); reason one word of SnapshotBody::REPLACEMENT_REASONS = the shop's own list (the brief named five; the
+shop's list also has `missing` and `goodwill`, which would otherwise have become `other` and hidden a packing fault: kept as the shop has
+them), any other string `other`, anything that is not a string 400 `replacement.reason`; of in parent_ref's shape (400 `replacement.of`), never
+the order itself (OrderSnapshots::accept), never another order than a parent_ref sent beside it. `of` is the field the brief did not name:
+the PAID kind has no parent_ref, so without it part 2 could not link a paid replacement to its original without another CW release. The note,
+and any other key, is never kept (free text; PR96). A list, a string or a number in its place: 400 `replacement` (checkJsonShapes too: a JSON
+`[]` decodes like `{}`). A `stored` or `same` answer to a body with the object says `"replacement_kept": true` (as `links_kept`: the
+connector knows CW KEPT it; a CW before this release answers without it). The object is content: it is in the hash, and a body that differs
+only in it is worked out again (OrderSnapshots::sameMoney leaves only the discounts list out).
+
+**RPL2b. Where it is kept: three nullable columns of sale_order, not a side table.** `repl_kind` ENUM(free, paid), `repl_reason` ENUM(the
+seven words), `repl_of` VARCHAR(64): what the NEWEST worked-out snapshot's object says, NULL when it has none (a pure function of the body, like
+every other column of the row: a later snapshot without the object, or a re-cost from the stored body, gives exactly what that body says).
+Why the row and not a side table: OrderSnapshots::apply already writes the whole sale_order row in one upsert under the order's guards and
+transaction, so the columns cost no statement, no lock and no new grant; a side table would need its own write (and a rule for "no object
+any more") on every snapshot of every order. 0104 adds them by ALGORITHM = INSTANT (metadata only; the statement fails rather than copy) and
+`ix_sale_order_repl (repl_kind, day)` INPLACE with no lock, for the page's read of the replacements that have no parent_ref. They are never
+money: no figure, day summary, margin, re-send cost or check reads them.
+
+**RPL3. The page.** Profit > Replacements (`/ui/profit/replacements`, profit.view, after Swap links to look at in the menu; the Profit pages'
+shop choice; the days as Real profit: this month unless asked, the reports' choices or From / To, at most reports.sales_max_days). A
+replacement is an order of the days, on its PAID UK day (`sale_order.day`, the day the day summaries count a re-send on; an order not paid is
+not listed), that is a re-send (parent_ref set; read per shop by ix_sale_order_parent: 2 ms for a month on production, against 285 ms by the
+day index) or whose snapshot sent the object (repl_kind set, no parent_ref; ix_sale_order_repl). Profit\Replacements::read, in ONE snapshot
+(ProfitDays::snapshot), gives the rows, the total, the three groupings and the count with no reason; the page shows the total, by courier, by
+reason, free or paid (a group with none is not drawn) and the list, newest first (paid time, shop, order), at most 300 rows (the files hold
+them all: GET .csv and .xlsx, the list's columns plus whether free / paid was sent, the estimated part of the postage, "not billed yet" and
+"not complete"). Each order opens its own page; an original not in CW is named as the shop sent it, "not in CW".
+
+**RPL4. The figures (every one the Profit pages already hold; no new rule of money).** Per replacement: units and goods cost are OURS (the
+order's less the selling shop's own goods: ProfitViews::split's rule); postage = its carrier bills (the live matched and collection lines and
+the live pooled allocations on it: DeliveryBills::orderCost's two reads, for many orders at once) + while the delivery estimate is on, the
+estimate of its parcels not billed yet (Part A: each parcel's rate in THE evaluation of the page's snapshot, DeliveryEstimates::evaluate; Part B,
+Royal Mail's charges per account and service day, is on no order and is not in it), shown with "estimated"; a parcel the estimate could not
+price (with the estimate off: a DPD or Royal Mail parcel and nothing billed on the order) says "not billed yet" and adds nothing; paid by the
+customer = our goods sold less the refunds kept on the order + delivery charged less refunded, all without VAT (0 on every re-send: PR129);
+net cost to us = goods cost + postage - paid (a paid replacement can be below 0). "not complete" while one of our units has no buying price or
+waits for it. Each grouping adds up to the total, penny for penny (ReplacementsTest).
+
+**RPL5. The courier of an order (Replacements::courier).** Its outgoing parcels: not removed, not a return label (orl:), not a label that
+never went (cancelled, void, failed, error, rejected); each carrier word as a courier (dpd and dpd_local DPD; royal_mail; evri and hermes
+Evri; parcel2go; in_store and collection "Collected in store"; manual "Marked as sent by hand"; any other "Another courier"). A hand-marked row
+counts only when nothing else does; two couriers or more: "Several couriers". No parcel: its delivery method's name (DPD..., Royal Mail...,
+EVRI..., In Store...); else "Not known". By courier groups by the ORIGINAL order's (parent_ref, else replacement.of; not in CW: "Original order
+not in CW"); the list also shows the replacement's own.
+
+**RPL6. Reason and who paid.** The reason as sent; none: "Not recorded yet", and one plain line on the page says how many have none and why
+(the shops do not send it yet; it comes with a later shop update). Free or paid as sent, else worked out (paid > 0: customer paid; else free),
+marked "worked out" with a line saying so (a re-send never counts its price as money in, so a re-send shows free).
+
+**RPL7. Known limits (for the lead).** (a) Until part 2, a PAID replacement is invisible here (no parent_ref, no object): the page lists the
+re-sends only, all "free (worked out)", reason "Not recorded yet". (b) The shop records no reason for its PAID kind, so even after part 2 a
+paid replacement says "Not recorded yet" unless the shop asks for one (an owner's choice). (c) A replacement of a replacement is grouped by
+the courier of the order it names (the parcel that went wrong), not of the first order of its chain (PR143 is about cost, not couriers).
+
+**RPL8. Nothing else changes.** profit_day, profit_item_day, owner_day_fact, every sale_order and sale_line figure, the first order's re-send
+cost and margin, Profit by order and the summary are the same with the object, without it and after it is taken away
+(ReplacementSnapshotTest compares every row and the views, and ProfitDays::differences is empty); a body without it is stored with exactly the
+hash it had (ReplacementSnapshotParseTest). 0104 timed at 72,000 orders on the test box (Migration0104Test; production 70,710 on 15 Dec).
+
+**RPL9. Go-live and the way back.** Migrate 0104 with the release (`install_cron.sh --migrate`, as every migration; two statements, each only
+while its column / index is missing). The way back is the ROLLBACK build, branch `cw1147-rollback` = main 9390c583 + migrations/0104 byte for
+byte (no grant change: sale_order stays select, insert, update; RollbackReleaseTest names 0104); the columns and the index stay, unused (the
+release before writes sale_order naming its own columns only, so its rows keep what these hold until this release works the order out again).
+
+**RPL10. Part 2, the next step (NOT in this build; with the next shop connector release, no CW release needed).** The connector (App
+src/central_warehouse/snapshot.php) adds `replacement` to the snapshot of an order that is an `orders_replacements.orp_new_ord_id`: kind =
+orp_kind (free | paid), reason = orp_reason (null for paid), of = orp_of_ord_id as cw_snapshot_ref (equal to parent_ref for a free one); never
+orp_note or orp_reference. It reads `replacement_kept` in the answer and sends the order again while it is missing (a CW before this release).
+When it goes live, a re-send of an order already in CW is "stored" once (its hash now holds the object). A backfill of the replacements made
+since 14 Dec (a few) lets the page show their reasons.

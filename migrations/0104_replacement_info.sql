@@ -1,4 +1,4 @@
--- 0104_replacement_info.sql — CW-1147 part 1 (docs/decisions.md RPL1-RPL9): Profit > Replacements, and the order snapshot's optional
+-- 0104_replacement_info.sql — CW-1147 part 1 (docs/decisions.md RPL1-RPL10): Profit > Replacements, and the order snapshot's optional
 -- `replacement` object kept now, so the shop connector can send it later (part 2) with no CW release. The owner, CW chat 15 Dec 2026 ~15:3x UK,
 -- asked whether to build "a CW profit page showing replacement cost by reason and by courier" now or in January: "Build it now".
 --

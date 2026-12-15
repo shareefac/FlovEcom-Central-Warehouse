@@ -3015,6 +3015,16 @@ write-once storage), so the way back does not need CW on the day. It is set up w
 - By hand (read only): `php bin/paypal_fees.php --account=vapeandgo --status` says "closed by a person: N"; the nightly check PP7 says a closed
   row that no longer matches its choice (it should never happen: a choice that no longer holds is made void at the row's decision).
 
+## Profit > Replacements (CW-1147 part 1, 0104; `docs/decisions.md` RPL1-RPL10)
+
+- The page reads only: the re-sends (parent_ref) and the orders whose snapshot sent a `replacement` object, on their paid day, with goods cost,
+  postage (bills, else the estimate while it is on), paid by the customer and net cost; by the original's courier, reason and who paid. Its list
+  as files: `/ui/profit/replacements.csv` and `.xlsx` (the page's shop and days).
+- No shop sends the `replacement` object yet (part 2, the connector): every row says "Not recorded yet" and "free (worked out)", and a PAID
+  replacement (an ordinary office order) is not listed until the connector names the order it replaces.
+- Nothing to run: no job, no setting. The way back is the rollback build `cw1147-rollback` (main 9390c583 + 0104 byte for byte); 0104's columns
+  and index stay, unused.
+
 ## The production server (`deploy/production/`; go-live plan "Ops and security for I-Day")
 
 | What | Where |
