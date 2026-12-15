@@ -3256,7 +3256,8 @@ final class Words
         'expenses' => 'An **expense** is an invoice you add, for ONE shop: its amount without VAT and its VAT as printed (type its total with VAT and the form '
             . 'suggests the split at the shops\' rate; check it against the invoice: CW saves the amounts the boxes show). '
             . 'It goes in the profit on its **invoice date**, without VAT. A **credit note** is ticked as one: typed as printed, it comes off that shop\'s '
-            . 'expenses. A **regular cost** has no invoice: it goes out every week, month or year, includes VAT at the shops\' rate (now %s) unless it is marked **No VAT**, and its '
+            . 'expenses. The monthly Global Payments card invoice is entered on **Card fees**, never as an expense. '
+            . 'A **regular cost** goes out every week, month or year (with or without an invoice), includes VAT at the shops\' rate (now %s) unless it is marked **No VAT**, and its '
             . 'cost without VAT is shared out **per day**: a weekly cost over its 7 days, a monthly cost over the days of its month, a yearly cost over the days of its year. '
             . 'Each line is rounded to the penny once per period, so the days of a month add up to the month exactly. **Real profit** is sales less '
             . 'refunds, less what the goods cost, plus delivery charged, less the carriers\' bills, payment fees, expenses and regular costs.',
@@ -12240,7 +12241,11 @@ final class Words
         'how_counts' => 'How it is shared out: only the cost without VAT comes off the profit (a line that includes %1$s VAT holds amount x %1$s / (100%% + %1$s) of VAT). '
             . 'A weekly cost is shared over its 7 days, a monthly cost over the days of its month, a yearly cost over the days of its year (365, or 366). '
             . 'Example: Unit 1 £207.69 a week includes %2$s VAT, so its cost is %3$s a week = about %4$s a day, and November (30 days) shows %5$s.',
-        'invoice_note' => 'A cost with an invoice (Starlink, the Global Payments invoice) goes in Expenses with its PDF. When an amount changes, open its '
+        // CW-1269 (15 Dec 2026): the monthly costs moved here on the owner's word (25 Nov: Starlink, Website search, Tabsyst) and the Global
+        // Payments card invoice on Profit > Card fees (CW-1174) - the old text sent both to Expenses.
+        'invoice_note' => 'A one-off cost with an invoice goes in Expenses with its PDF. A cost that comes every week, month or year goes here, also when '
+            . 'it has an invoice (Starlink, Tabsyst). The monthly Global Payments card invoice goes on Profit › Card fees, never in Expenses; only the '
+            . 'fixed charge of a card account that takes no payments (the Vape and Go MOTO account) goes here. When an amount changes, open its '
             . 'line and use "The amount changes": past days keep the old amount.',
         'deleted_banner' => 'This regular cost was deleted: it is in the profit on no day.',
         // A line continuing another, deleted (the Fable review of 70ab3d2, M1).
