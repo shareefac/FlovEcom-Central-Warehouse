@@ -120,7 +120,7 @@ $kindNotSent = array_filter($r['rows'], static fn (array $w): bool => !$w['kind_
     <tr>
       <th scope="row"><?= $day($w['day']) ?></th>
       <td data-label="<?= $word('PROFIT', 'repl_col_shop') ?>"><?= $e($w['store']) ?></td>
-      <td data-label="<?= $word('PROFIT', 'repl_col_orig') ?>"><?php if ($w['orig_href'] !== null): ?><a href="<?= $e($w['orig_href']) ?>"><?= $e($w['orig_no'] !== null && $w['orig_no'] !== '' ? $w['orig_no'] : $w['orig_ref']) ?></a><?php elseif ($w['orig_ref'] !== null): ?><?= $e($w['orig_ref']) ?> <span class="muted"><?= $word('PROFIT', 'repl_not_in_cw') ?></span><?php else: ?><span class="muted"><?= $word('PROFIT', 'repl_not_sent') ?></span><?php endif; ?></td>
+      <td data-label="<?= $word('PROFIT', 'repl_col_orig') ?>"><?php if ($w['orig_href'] !== null): ?><a href="<?= $e($w['orig_href']) ?>"><?= $e(\CW\Ui\Controller\ProfitController::replacementOriginal($w)) ?></a><?php elseif ($w['orig_ref'] !== null): ?><?= $e($w['orig_ref']) ?> <span class="muted"><?= $word('PROFIT', 'repl_not_in_cw') ?></span><?php else: ?><span class="muted"><?= $word('PROFIT', 'repl_not_sent') ?></span><?php endif; ?></td>
       <td data-label="<?= $word('PROFIT', 'repl_col_repl') ?>"><a href="<?= $e($w['href']) ?>"><?= $e($w['no'] !== '' ? $w['no'] : $w['ref']) ?></a></td>
       <td data-label="<?= $word('PROFIT', 'repl_col_reason') ?>"><?= $e(\CW\Ui\Controller\ProfitController::replacementWords('reason', $w['reason'] ?? 'none')) ?></td>
       <td data-label="<?= $word('PROFIT', 'repl_col_kind_one') ?>"><?= $e(\CW\Ui\Controller\ProfitController::replacementWords('kind', $w['kind'])) ?><?php if (!$w['kind_sent']): ?> <span class="muted"><?= $word('PROFIT', 'repl_worked_out') ?></span><?php endif; ?></td>

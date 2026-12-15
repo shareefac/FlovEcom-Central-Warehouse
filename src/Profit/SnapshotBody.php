@@ -462,6 +462,23 @@ final class SnapshotBody
         return in_array($v, self::REASONS, true) ? $v : 'other';
     }
 
+    /**
+     * An order never names itself: parent_ref (the third final review, b-L1, PR154) and replacement.of (CW-1147, RPL2; the final review C5) name
+     * ANOTHER order of the store (without case, as the key compares). ONE check for the API and the bulk files, the dry run included
+     * (OrderSnapshots::accept, SnapshotImport's pass): 400 bad_snapshot naming the field.
+     *
+     * @param array<string, mixed> $body the normalised body (parse())
+     */
+    public static function notItself(array $body, string $ref): void
+    {
+        if (strcasecmp((string) $body['parent_ref'], $ref) === 0) {
+            throw self::bad('parent_ref', 'parent_ref must be another order');
+        }
+        if (($body['replacement']['of'] ?? null) !== null && strcasecmp((string) $body['replacement']['of'], $ref) === 0) {
+            throw self::bad('replacement.of', 'replacement.of must be another order');
+        }
+    }
+
     /** sha256 of the normalised content without its version (and without any `ref` of a bulk line). */
     public static function hash(array $body): string
     {

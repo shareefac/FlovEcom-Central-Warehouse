@@ -554,7 +554,7 @@ final class ProfitController
         $out = $fmt === 'xlsx' ? new \CW\Output\XlsxWriter($cols) : new \CW\Output\CsvWriter($cols);
         $yes = static fn (bool $b): string => Words::PROFIT[$b ? 'repl_yes' : 'repl_no'];
         foreach ($r['rows'] as $w) {
-            $out->add([$w['day'], $w['store'], (string) ($w['orig_no'] ?? $w['orig_ref'] ?? ''), $w['no'] !== '' ? $w['no'] : $w['ref'], self::replacementWords('reason', $w['reason'] ?? 'none'),
+            $out->add([$w['day'], $w['store'], self::replacementOriginal($w), $w['no'] !== '' ? $w['no'] : $w['ref'], self::replacementWords('reason', $w['reason'] ?? 'none'),
                 self::replacementWords('kind', $w['kind']), $yes($w['kind_sent']), self::replacementWords('courier', $w['orig_courier']),
                 self::replacementWords('courier', $w['own_courier']), $w['units'], ProfitViews::gbp($w['cost']), ProfitViews::gbp($w['postage']), ProfitViews::gbp($w['est']),
                 $yes($w['waiting']), ProfitViews::gbp($w['paid']), ProfitViews::gbp($w['net']), $yes($w['incomplete'])]);
@@ -564,6 +564,17 @@ final class ProfitController
             $out->add([Words::PROFIT['est_updating'], ...array_fill(0, count($cols) - 1, null)]);
         }
         return self::file($out, $fmt, 'replacements-' . $from . '-' . $to);
+    }
+
+    /**
+     * How the page and the files name a replacement's original (the final review C6: one rule): its order number when it has one, else the shop's
+     * ref of it, else "" (none sent).
+     *
+     * @param array<string, mixed> $w a row of Replacements::read
+     */
+    public static function replacementOriginal(array $w): string
+    {
+        return $w['orig_no'] !== null && $w['orig_no'] !== '' ? (string) $w['orig_no'] : (string) ($w['orig_ref'] ?? '');
     }
 
     /** A replacement's words of the page and the files: its reason, its kind or a courier (Words::PROFIT repl_<what>_<code>). */

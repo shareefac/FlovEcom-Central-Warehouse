@@ -25092,7 +25092,8 @@ exactly its shape and its hash (a resend of it is `same`); a shop that never sen
 bad_snapshot `replacement.kind`); reason one word of SnapshotBody::REPLACEMENT_REASONS = the shop's own list (the brief named five; the
 shop's list also has `missing` and `goodwill`, which would otherwise have become `other` and hidden a packing fault: kept as the shop has
 them), any other string `other`, anything that is not a string 400 `replacement.reason`; of in parent_ref's shape (400 `replacement.of`), never
-the order itself (OrderSnapshots::accept), never another order than a parent_ref sent beside it. `of` is the field the brief did not name:
+the order itself (SnapshotBody::notItself, the ONE check of the API and of the bulk files' dry run, with parent_ref's: the final review C5),
+never another order than a parent_ref sent beside it. `of` is the field the brief did not name:
 the PAID kind has no parent_ref, so without it part 2 could not link a paid replacement to its original without another CW release. The note,
 and any other key, is never kept (free text; PR96). A list, a string or a number in its place: 400 `replacement` (checkJsonShapes too: a JSON
 `[]` decodes like `{}`). A `stored` or `same` answer to a body with the object says `"replacement_kept": true` (as `links_kept`: the
@@ -25112,25 +25113,32 @@ money: no figure, day summary, margin, re-send cost or check reads them.
 shop choice; the days as Real profit: this month unless asked, the reports' choices or From / To, at most reports.sales_max_days). A
 replacement is an order of the days, on its PAID UK day (`sale_order.day`, the day the day summaries count a re-send on; an order not paid is
 not listed), that is a re-send (parent_ref set; read per shop by ix_sale_order_parent: 2 ms for a month on production, against 285 ms by the
-day index) or whose snapshot sent the object (repl_kind set, no parent_ref; ix_sale_order_repl). Profit\Replacements::read, in ONE snapshot
+day index) or whose snapshot sent the object (repl_kind set, no parent_ref; ix_sale_order_repl). One with no units (every line cancelled: the
+day summaries count no re-send then, ProfitDays) is listed only when it cost us something: goods or an item sent in place of one of its lines,
+postage billed or estimated, or a parcel not billed yet (the final review C3; production 15 Dec: 4 re-sends with no units). Profit\Replacements::read, in ONE snapshot
 (ProfitDays::snapshot), gives the rows, the total, the three groupings and the count with no reason; the page shows the total, by courier, by
 reason, free or paid (a group with none is not drawn) and the list, newest first (paid time, shop, order), at most 300 rows (the files hold
 them all: GET .csv and .xlsx, the list's columns plus whether free / paid was sent, the estimated part of the postage, "not billed yet" and
 "not complete"). Each order opens its own page; an original not in CW is named as the shop sent it, "not in CW".
 
-**RPL4. The figures (every one the Profit pages already hold; no new rule of money).** Per replacement: units and goods cost are OURS (the
-order's less the selling shop's own goods: ProfitViews::split's rule); postage = its carrier bills (the live matched and collection lines and
+**RPL4. The figures (every one the Profit pages already hold; no new rule of money).** Per replacement: units are OURS (the order's less the
+selling shop's own goods: ProfitViews::split's rule); goods cost is what the profit counts for a re-send (OrderSnapshots::resendFigures): its
+cost and the cost of the items sent in place of its lines, less the selling shop's own goods of both, (cost + swap_cost) - (own_cost +
+swap_own_cost) (the final review C2; production 15 Dec: one re-send with a swap cost of 120p); postage = its carrier bills (the live matched and collection lines and
 the live pooled allocations on it: DeliveryBills::orderCost's two reads, for many orders at once) + while the delivery estimate is on, the
 estimate of its parcels not billed yet (Part A: each parcel's rate in THE evaluation of the page's snapshot, DeliveryEstimates::evaluate; Part B,
 Royal Mail's charges per account and service day, is on no order and is not in it), shown with "estimated"; a parcel the estimate could not
 price (with the estimate off: a DPD or Royal Mail parcel and nothing billed on the order) says "not billed yet" and adds nothing; paid by the
-customer = our goods sold less the refunds kept on the order + delivery charged less refunded, all without VAT (0 on every re-send: PR129);
-net cost to us = goods cost + postage - paid (a paid replacement can be below 0). "not complete" while one of our units has no buying price or
-waits for it. Each grouping adds up to the total, penny for penny (ReplacementsTest).
+customer = our goods sold, ONCE less our share of the refunds kept on the order, + delivery charged less refunded, all without VAT (0 on every
+re-send: PR129): sale_ex - own_sale_ex + own_refund_ex + delivery_ex, since sale_order.sale_ex is already net of the order's refund and
+own_sale_ex is before it (the final review C1: the first build took the refund off twice; GBP 12.00 goods with VAT, GBP 6.00 refunded: paid
+GBP 5.00, not 0); net cost to us = goods cost + postage - paid (a paid replacement can be below 0). "not complete" while one of our units has
+no buying price or waits for it, or one of our items sent in place of its lines has no known cost (swap_open - swap_own_open, C2). Each grouping adds up to the total, penny for penny (ReplacementsTest).
 
 **RPL5. The courier of an order (Replacements::courier).** Its outgoing parcels: not removed, not a return label (orl:), not a label that
 never went (cancelled, void, failed, error, rejected); each carrier word as a courier (dpd and dpd_local DPD; royal_mail; evri and hermes
-Evri; parcel2go; in_store and collection "Collected in store"; manual "Marked as sent by hand"; any other "Another courier"). A hand-marked row
+Evri; parcel2go; in_store and collection "Collected in store"; manual, or no carrier with sale_parcel.is_manual = 1 (as DeliveryEstimates,
+LabelDestinations and RoyalMailLook read it; the final review C4), "Marked as sent by hand"; any other "Another courier"). A hand-marked row
 counts only when nothing else does; two couriers or more: "Several couriers". No parcel: its delivery method's name (DPD..., Royal Mail...,
 EVRI..., In Store...); else "Not known". By courier groups by the ORIGINAL order's (parent_ref, else replacement.of; not in CW: "Original order
 not in CW"); the list also shows the replacement's own.
@@ -25159,4 +25167,13 @@ src/central_warehouse/snapshot.php) adds `replacement` to the snapshot of an ord
 orp_kind (free | paid), reason = orp_reason (null for paid), of = orp_of_ord_id as cw_snapshot_ref (equal to parent_ref for a free one); never
 orp_note or orp_reference. It reads `replacement_kept` in the answer and sends the order again while it is missing (a CW before this release).
 When it goes live, a re-send of an order already in CW is "stored" once (its hash now holds the object). A backfill of the replacements made
-since 14 Dec (a few) lets the page show their reasons.
+since 14 Dec (a few) lets the page show their reasons. Part 2 must NOT go out while CW runs the rollback build (cw1147-rollback): that build
+answers without `replacement_kept` and drops the object (the final review, D3).
+
+**RPL11. The final review of 0ee52fdf (Codex gpt-6.3-astra, `cw_work/cw1147_replacements/review_final/astra_final.txt`; the lead's decisions
+`review_final/FINAL_DECISIONS.md`).** Fixed, each shown failing first on 8549323d (`cw_work/cw1147_replacements/logs/fixred.log`) and then
+green: C1 paid counted the order's refund twice (RPL4); C2 the goods cost left out the items sent in place of its lines (RPL4); C3 a
+replacement with no units and no cost was listed (RPL3); C4 a hand-marked row with no carrier read as another courier (RPL5); C5 the bulk
+files' dry run took an order replacing itself (RPL2); C6 the files named an original with no order number blank (one rule with the page:
+ProfitController::replacementOriginal); C7 Migration0104Test's fingerprint held only the first rows (GROUP_CONCAT's limit; now every row, in
+PHP). Dismissed by the lead with the reasons in FINAL_DECISIONS.md: D1-D5.

@@ -283,10 +283,9 @@ final class SnapshotImport
                     }
                     SnapshotBody::checkJsonShapes($line);
                     $body = SnapshotBody::parse($o, $now, $money);
-                    // An order that names itself as its first order: refused in the dry run as in the write (the third final review, b-L1, PR154).
-                    if (strcasecmp((string) $body['parent_ref'], $ref) === 0) {
-                        throw new CwException('bad_snapshot', 'parent_ref must be another order', 400, ['field' => 'parent_ref']);
-                    }
+                    // An order that names itself as its first order (the third final review, b-L1, PR154) or as the order it replaces (CW-1147, the final
+                    // review C5): refused in the dry run as in the write, by the API's own check.
+                    SnapshotBody::notItself($body, $ref);
                     $read['orders']++;
                     $read['lines'] += count($body['lines']);
                     foreach ($body['lines'] as $l) {

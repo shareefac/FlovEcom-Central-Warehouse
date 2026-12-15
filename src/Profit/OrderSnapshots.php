@@ -175,13 +175,8 @@ final class OrderSnapshots
         $ref = SnapshotBody::orderRef($ref, 'ref');
         $now = ($this->clock)();
         $body = SnapshotBody::parse($raw, $now, $money !== null);
-        if (strcasecmp((string) $body['parent_ref'], $ref) === 0) {
-            throw new CwException('bad_snapshot', 'parent_ref must be another order', 400, ['field' => 'parent_ref']);
-        }
-        // CW-1147 (docs/decisions.md RPL2): the order a replacement replaces is another order
-        if (($body['replacement']['of'] ?? null) !== null && strcasecmp((string) $body['replacement']['of'], $ref) === 0) {
-            throw new CwException('bad_snapshot', 'replacement.of must be another order', 400, ['field' => 'replacement.of']);
-        }
+        // its parent_ref and the order it replaces (CW-1147, RPL2) are other orders: the one check the bulk files' dry run makes too (the final review C5)
+        SnapshotBody::notItself($body, $ref);
         // The backfill's boundary on the live feed too (PR154): an order CW never held (placed before the store's first reservation) is not
         // counted, its returns are booked through the historical path, which the profit does not match. CW-1230 (MC4): a money channel's boundary
         // is its money switch's day (an order placed before that UK day: out_of_range).

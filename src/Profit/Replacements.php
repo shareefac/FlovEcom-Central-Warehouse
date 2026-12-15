@@ -15,11 +15,15 @@ use CW\Db;
  *    ix_sale_order_parent; or
  *  - an order whose snapshot sent a `replacement` object (repl_kind set; the shop's PAID kind is an ordinary office order naming the order it
  *    replaces in replacement.of), read by ix_sale_order_repl (0104).
- * Per replacement: its units and OUR goods cost (cost less the selling shop's own goods: ProfitViews::split's rule), its postage (its own carrier
+ * A replacement with no units (every line cancelled: no re-send in the day summaries) is listed only when it cost us something (goods, an item
+ * sent in place of one of its lines, postage billed, estimated or still to come); the final review C3.
+ * Per replacement: its units and OUR goods cost as the profit counts a re-send's (OrderSnapshots::resendFigures: its cost and the items sent in
+ * place of its lines, less the selling shop's own goods of both; the final review C2), its postage (its own carrier
  * bills: DeliveryBills::orderCost's two reads; and, while the delivery estimate is on, its parcels' estimate from THE evaluation of the page's
- * snapshot, marked), what the customer paid without VAT (our goods sold less the refunds kept on the order, and delivery charged less refunded:
- * 0 on every re-send, PR129), and the net cost to us = goods cost + postage - paid. The original order = parent_ref, else replacement.of; its
- * courier from its outgoing parcels (courier()), else its delivery method. The reason as sent (none: "not recorded yet"); free or paid as sent,
+ * snapshot, marked), what the customer paid without VAT (our goods sold, once, less our share of the refunds kept on the order: sale_ex is
+ * already net of them; and delivery charged less refunded: 0 on every re-send, PR129; the final review C1), and the net cost to us = goods
+ * cost + postage - paid. The original order = parent_ref, else replacement.of; its courier from its outgoing parcels (courier()), else its
+ * delivery method. The reason as sent (none: "not recorded yet"); free or paid as sent,
  * else worked out (paid > 0). Every grouping adds up to the total, penny for penny.
  *
  * Call it inside ProfitDays::snapshot (the evaluation refuses to run outside one): every read sees one moment.
@@ -52,6 +56,7 @@ final class Replacements
         $views = new ProfitViews($db);
         $stores = array_column($views->stores(), 'name', 'id');
         $cols = 'o.channel_id, o.order_ref, o.order_no, o.day, o.paid_at, o.parent_ref, o.repl_kind, o.repl_reason, o.repl_of, o.units, o.own_units, o.cost, o.own_cost, '
+            . 'o.swap_cost, o.swap_own_cost, o.swap_open, o.swap_own_open, '
             . 'o.units_no_cost, o.own_no_cost, o.sale_ex, o.own_sale_ex, o.order_refund_ex, o.own_refund_ex, o.delivery_ex, o.delivery_method';
         $found = [];
         foreach (array_keys($stores) as $ch) {
@@ -97,7 +102,8 @@ final class Replacements
                 }
             }
             foreach (array_chunk(array_values(array_unique([...$list, ...($origRefs[$ch] ?? [])])), self::CHUNK) as $chunk) {
-                foreach ($db->all('SELECT order_ref, parcel_ref, carrier, status, removed_at FROM sale_parcel WHERE channel_id = ? AND order_ref IN (' . self::marks($chunk) . ')',
+                foreach ($db->all('SELECT order_ref, parcel_ref, carrier, is_manual, status, removed_at FROM sale_parcel WHERE channel_id = ? AND order_ref IN ('
+                    . self::marks($chunk) . ')',
                     [$ch, ...$chunk]) as $p) {
                     $parcels[$ch . '|' . strtolower((string) $p['order_ref'])][] = $p;
                 }
@@ -149,11 +155,21 @@ final class Replacements
             $b = $billed[$k] ?? 0;
             $e = $est[$k] ?? 0;
             // a parcel of a carrier whose bills CW reads, with nothing billed on the order: "not billed yet" (with the estimate on: one it could not price)
-            $waiting = $estOn ? isset($noRate[$k]) : $b === 0 && array_filter($own, static fn (array $p): bool => in_array(self::CARRIER[strtolower((string) $p['carrier'])]
-                ?? 'other', ['dpd', 'royal_mail'], true)) !== [];
+            $waiting = $estOn ? isset($noRate[$k]) : $b === 0 && array_filter($own, static fn (array $p): bool => in_array(self::carrierOf($p), ['dpd', 'royal_mail'], true))
+                !== [];
             $units = (int) $o['units'] - (int) $o['own_units'];
-            $cost = (int) $o['cost'] - (int) $o['own_cost'];
-            $paid = ((int) $o['sale_ex'] - (int) $o['own_sale_ex']) - ((int) $o['order_refund_ex'] - (int) $o['own_refund_ex']) + (int) $o['delivery_ex'];
+            // our goods cost as the profit counts a re-send's (OrderSnapshots::resendFigures; the final review C2): its own cost and the items sent in
+            // place of its lines (swap_cost), less the selling shop's own goods of both
+            $cost = ((int) $o['cost'] + (int) $o['swap_cost']) - ((int) $o['own_cost'] + (int) $o['swap_own_cost']);
+            // a replacement with no units that cost us nothing (no goods, no swap, no postage billed, estimated or still to come) is no replacement
+            // here, as the day summaries count no re-send with no units (ProfitDays: resends only with units; the final review C3)
+            if ((int) $o['units'] <= 0 && $cost === 0 && $b === 0 && $e === 0 && !$waiting) {
+                continue;
+            }
+            // what the customer paid, ours, without VAT (the final review C1): sale_ex is ALREADY net of the order-level refund (OrderSnapshots::totals)
+            // and own_sale_ex is before it (own_refund_ex its share): our goods sold = sale_ex - (own_sale_ex - own_refund_ex); delivery charged less
+            // refunded
+            $paid = (int) $o['sale_ex'] - (int) $o['own_sale_ex'] + (int) $o['own_refund_ex'] + (int) $o['delivery_ex'];
             $kindSent = $o['repl_kind'] !== null;
             $rows[] = [
                 'store_id' => $ch, 'store' => (string) ($stores[$ch] ?? $ch), 'ref' => (string) $o['order_ref'], 'no' => (string) $o['order_no'], 'day' => (string) $o['day'],
@@ -165,7 +181,9 @@ final class Replacements
                 'kind' => $kindSent ? (string) $o['repl_kind'] : ($paid > 0 ? 'paid' : 'free'), 'kind_sent' => $kindSent,
                 'units' => $units, 'cost' => $cost, 'billed' => $b, 'est' => $e, 'postage' => $b + $e, 'waiting' => $waiting, 'paid' => $paid,
                 'net' => $cost + $b + $e - $paid,
-                'incomplete' => (int) $o['units_no_cost'] - (int) $o['own_no_cost'] > 0 || ($waitingLines[$k] ?? 0) > 0,
+                // (the final review C2: an item of ours sent in place of one of its lines with no known cost too, as resendFigures' open)
+                'incomplete' => (int) $o['units_no_cost'] - (int) $o['own_no_cost'] > 0 || ($waitingLines[$k] ?? 0) > 0
+                    || (int) $o['swap_open'] - (int) $o['swap_own_open'] > 0,
             ];
         }
         $total = self::zero();
@@ -185,16 +203,17 @@ final class Replacements
     }
 
     /**
-     * The courier an order went with: its outgoing parcels' (outgoing()) carriers as couriers; a hand-marked row ("Mark as dispatched") counts only
+     * The courier an order went with: its outgoing parcels' (outgoing()) carriers as couriers (carrierOf()); a hand-marked row ("Mark as dispatched":
+     * carrier manual, or no carrier with the manual flag) counts only
      * when nothing else does; two couriers or more: "several". No parcel: its delivery method's name (SnapshotBody::SERVICE_NAMES); else "none".
      *
-     * @param list<array<string, mixed>> $parcels its sale_parcel rows (parcel_ref, carrier, status, removed_at)
+     * @param list<array<string, mixed>> $parcels its sale_parcel rows (parcel_ref, carrier, is_manual, status, removed_at)
      */
     public static function courier(array $parcels, ?string $method): string
     {
         $seen = [];
         foreach (self::outgoing($parcels) as $p) {
-            $seen[self::CARRIER[strtolower((string) $p['carrier'])] ?? 'other'] = true;
+            $seen[self::carrierOf($p)] = true;
         }
         if (count($seen) > 1) {
             unset($seen['manual']);
@@ -226,6 +245,18 @@ final class Replacements
     {
         return array_values(array_filter($parcels, static fn (array $p): bool => $p['removed_at'] === null
             && !str_starts_with(strtolower((string) $p['parcel_ref']), 'orl:') && !in_array(strtolower((string) $p['status']), self::DEAD, true)));
+    }
+
+    /**
+     * A parcel's courier: its carrier word's (CARRIER), any other word "other"; a row with no carrier and the manual flag is a hand-marked
+     * dispatch, "manual" (the final review C4: as DeliveryEstimates, LabelDestinations and RoyalMailLook read sale_parcel.is_manual).
+     *
+     * @param array<string, mixed> $p
+     */
+    private static function carrierOf(array $p): string
+    {
+        $c = strtolower(trim((string) $p['carrier']));
+        return $c === '' && (int) ($p['is_manual'] ?? 0) === 1 ? 'manual' : (self::CARRIER[$c] ?? 'other');
     }
 
     /** The order a replacement replaces: its parent_ref (a re-send), else what its snapshot named (replacement.of); null: not known. */

@@ -46,12 +46,26 @@ final class Migration0104Test extends IntegrationTestCase
         ];
     }
 
-    /** sha256 of every sale_order row's columns before 0104, in key order (the old rows kept exactly). */
+    /**
+     * sha256 of every sale_order row's columns before 0104, in key order (the old rows kept exactly), worked out in PHP a page at a time (the final
+     * review C7: GROUP_CONCAT stops at group_concat_max_len, 1,024 bytes by default, so it held only the first rows).
+     */
     private static function rowsHash(Db $db): string
     {
-        return (string) $db->value("SELECT SHA2(GROUP_CONCAT(CONCAT_WS('|', channel_id, order_ref, order_no, IFNULL(paid_at, '-'), IFNULL(day, '-'), IFNULL(parent_ref, '-'), "
-            . 'units, cost, sale_ex, delivery_ex, resends, resend_cost, IFNULL(margin_bp, \'-\'), snapshot_version, first_at, updated_at) ORDER BY channel_id, order_ref '
-            . 'SEPARATOR \'\n\'), 256) FROM sale_order');
+        $h = hash_init('sha256');
+        $after = [0, ''];
+        do {
+            $rows = $db->all('SELECT channel_id, order_ref, order_no, paid_at, day, parent_ref, units, cost, sale_ex, delivery_ex, resends, resend_cost, margin_bp, '
+                . 'snapshot_version, first_at, updated_at FROM sale_order WHERE (channel_id, order_ref) > (?, ?) ORDER BY channel_id, order_ref LIMIT 5000', $after);
+            foreach ($rows as $r) {
+                hash_update($h, implode('|', array_map(static fn (mixed $v): string => $v === null ? '-' : (string) $v, $r)) . "\n");
+            }
+            $last = end($rows);
+            if ($last !== false) {
+                $after = [(int) $last['channel_id'], (string) $last['order_ref']];
+            }
+        } while (count($rows) === 5000);
+        return hash_final($h);
     }
 
     public function testThreeColumnsAndAnIndexOnTopOf0103TheRowsKeptAndItRunsAgainCleanly(): void
