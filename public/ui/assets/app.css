@@ -4499,7 +4499,7 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
 .chat-meta { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: 18px; color: var(--ink-muted); font: 400 11px/16px var(--font); }
 .chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 /* my Edit and Delete: two small icons in the time line (the owner, 16 Dec 2026: "edit , dleete make it small icon") */
-.chat-tools { display: inline-flex; margin: -6px -6px -6px 2px; }
+.chat-tools { display: inline-flex; margin: 0 -6px 0 2px; } /* its own room in the time line: never over the text above (the look's review) */
 .chat-tool { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink-muted);
   cursor: pointer; }
 .chat-tool svg { width: 16px; height: 16px; }

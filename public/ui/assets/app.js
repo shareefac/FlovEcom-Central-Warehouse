@@ -6995,7 +6995,8 @@
     // A person's round mark: their initials (two words: the first letters of both), its colour fixed by their staff id.
     var initials = function (name) {
       var p = String(name || '').trim().split(/\s+/).filter(function (x) { return x !== ''; });
-      return (p.length > 1 ? p[0].charAt(0) + p[1].charAt(0) : (p[0] || '?').charAt(0)).toUpperCase();
+      var first = function (x) { return Array.from(x)[0] || ''; }; // a whole character (one beyond U+FFFF too: the look's review)
+      return (p.length > 1 ? first(p[0]) + first(p[1]) : first(p[0] || '?')).toUpperCase();
     };
     var tell = function (text, info) {
       if (!note) {
@@ -8212,6 +8213,8 @@
       li.setAttribute('data-p', m.p);
       if (m.mine !== 1 && m.by !== me && open && open.kind === 'team') {
         li.appendChild(make('span', 'chat-name', nameOf(m)));
+      } else {
+        li.appendChild(make('span', 'visually-hidden', nameOf(m))); // "You", or the partner: a screen reader tells in from out (the look's review)
       }
       if (m.d === 1) {
         li.appendChild(make('div', 'chat-text', w('deleted')));
@@ -8330,10 +8333,22 @@
     };
 
     // ---- edit and delete my own message within the 10 minutes (counted down from the answer's arrival)
+    // A message's own part by its class: a direct child only (a file card inside the message has a time line of its own: the look's review).
+    var ownPart = function (el, cls) {
+      for (var c = el ? el.firstChild : null; c; c = c.nextSibling) {
+        if (c.classList && c.classList.contains(cls)) {
+          return c;
+        }
+      }
+      return null;
+    };
+    var ownTools = function (li) {
+      return ownPart(ownPart(li, 'chat-meta'), 'chat-tools');
+    };
     var editMsg = function (li, m) {
       gesture();
       var mine = open;
-      var t = li.querySelector('.chat-text');
+      var t = ownPart(li, 'chat-text');
       var area = make('textarea', 'chat-edit-box');
       area.value = m.t;
       area.maxLength = maxChars;
@@ -8366,14 +8381,14 @@
         area.blur();
         drawOpen(false);
       }));
-      var old = li.querySelector('.chat-tools');
+      var old = ownTools(li);
       if (old && old.parentNode) {
         old.parentNode.removeChild(old);
       }
       if (t) {
         li.replaceChild(area, t);
       } else {
-        li.insertBefore(area, li.querySelector('.chat-meta'));
+        li.insertBefore(area, ownPart(li, 'chat-meta')); // a message that is only a file: the box above its time line
       }
       li.appendChild(tools);
       area.focus();
@@ -8381,7 +8396,7 @@
     var askDelete = function (li, m) {
       gesture();
       var mine = open;
-      var old = li.querySelector('.chat-tools');
+      var old = ownTools(li);
       var tools = make('div', 'chat-confirm');
       tools.appendChild(make('span', 'chat-ask', w('delete_ask')));
       tools.appendChild(button('chat-small risky', w('delete_yes'), function () {
