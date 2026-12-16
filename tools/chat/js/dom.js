@@ -75,7 +75,8 @@ class El {
   hasAttribute(n) { return n in this.attrs; }
   removeAttribute(n) { delete this.attrs[n]; }
   appendChild(c) { if (c.parentNode) { c.parentNode.removeChild(c); } c.parentNode = this; this.children.push(c); return c; }
-  insertBefore(c, ref) { if (c.parentNode) { c.parentNode.removeChild(c); } c.parentNode = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
+  insertBefore(c, ref) { if (ref && this.children.indexOf(ref) < 0) { const e = new Error('NotFoundError: the node before which the new node is to be inserted is not a child of this node'); e.name = 'NotFoundError'; throw e; } // as the DOM does (CW-1271's look review)
+    if (c.parentNode) { c.parentNode.removeChild(c); } c.parentNode = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
   removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) { this.children.splice(i, 1); } c.parentNode = null; return c; }
   all() { const out = []; const walk = (e) => { e.children.forEach((c) => { out.push(c); walk(c); }); }; walk(this); return out; }
   contains(e) { for (let p = e; p; p = p.parentNode) { if (p === this) { return true; } } return false; }

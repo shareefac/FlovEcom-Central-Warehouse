@@ -130,6 +130,14 @@ final class ChatScreensTest extends ChatTestCase
         self::assertStringContainsString('overflow-y: hidden', $t[1], 'no scrollbar while the text fits (the script turns it on past the box\'s height)');
     }
 
+    /** The look's review: my Edit and Delete icons take their own room in the time line (no negative margin above or below: never over the text). */
+    public function testTheIconsNeverOverlapTheTextAbove(): void
+    {
+        $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
+        self::assertSame(1, preg_match('/^\.chat-tools \{([^}]*)\}/m', $css, $r));
+        self::assertDoesNotMatchRegularExpression('/margin:\s*-|margin-(top|bottom):\s*-/', $r[1], 'no negative margin on top or bottom');
+    }
+
     public function testThePrintRuleAndThePhoneSheet(): void
     {
         $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');

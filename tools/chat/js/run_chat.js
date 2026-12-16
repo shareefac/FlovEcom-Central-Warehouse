@@ -1028,8 +1028,10 @@ const btnOf = (root, words) => root.all().find((e) => e.tagName === 'BUTTON' && 
       && edit.getAttribute('title') === 'W-Edit' && del.getAttribute('title') === 'W-Delete' && edit.all().some((e) => e.tagName === 'SVG'), edit && edit.attrs);
     check('LK3 ... in the bubble\'s time line', edit && edit.parentNode && edit.parentNode.parentNode && edit.parentNode.parentNode.cls().includes('chat-meta'));
     const bubbles = W.body.all().filter((e) => e.cls().includes('chat-msg'));
-    check('LK4 a team message from someone else names them; mine does not', bubbles.length === 2 && text(bubbles[0]).includes('Fazil') && !text(bubbles[1]).includes('W-You'),
-      bubbles.map(text));
+    const hiddenName = (b) => b.all().filter((e) => e.cls().includes('visually-hidden')).map(text).join('');
+    const shownName = (b) => b.all().filter((e) => e.cls().includes('chat-name')).map(text).join('');
+    check('LK4 a team message from someone else names them; mine says "You" to a screen reader only', bubbles.length === 2 && shownName(bubbles[0]) === 'Fazil'
+      && shownName(bubbles[1]) === '' && hiddenName(bubbles[1]) === 'W-You', bubbles.map((b) => [shownName(b), hiddenName(b)]));
     del.click();
     const yes = btnOf(W.body, 'W-yes');
     check('LK5 Delete asks first, inline, in words', !!yes && text(W.body).includes('W-ask') && !btnOf(W.body, 'W-Delete'), text(W.body));
@@ -1055,6 +1057,50 @@ const btnOf = (root, words) => root.all().find((e) => e.tagName === 'BUTTON' && 
     await flush();
     await W.reply(W.last('/ui/chat/send'), { msg: msg({ p: '0'.repeat(31) + '9', n: 9, r: 9, by: ME, mine: 1, t: 'x' }) });
     check('LK6 sent: the emptied box is one row again, no scrollbar', W.box.value === '' && W.box.style.height === '44px' && W.box.style.overflowY === 'hidden', W.box.style);
+    W.done();
+  });
+  // ---- the look's review (Codex astra on 9e163f85..20e9e11a): a file-only message of mine can be edited; a private message says its author to a
+  // screen reader; initials take a whole first character ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, (p) => (p.url === '/ui/chat/people' ? { me: ME, people: [{ id: 3, name: 'Fazil', on: true }, { id: 4, name: '\u{1D4D0}nna Ray', on: true }] } : auto(p)));
+    const anna = W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('nna Ray'));
+    const mark = anna && anna.all().find((e) => e.cls().includes('chat-av'));
+    check('LR4 initials take a whole first character', mark && text(mark) === '\u{1D4D0}R', mark && text(mark));
+    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 2, more: false, msgs: [msg({ n: 1, r: 1, t: 'from Fazil' }),
+      msg({ p: '0'.repeat(31) + '2', n: 2, r: 2, by: ME, mine: 1, s: 300, t: '', f: { k: 'c'.repeat(32), n: 'list.pdf', kind: 'file', x: 'pdf', z: 2048, th: 0 } })] }));
+    const bubbles = W.body.all().filter((e) => e.cls().includes('chat-msg'));
+    check('LR2 a private chat: no name shown, each says its author to a screen reader', bubbles.length === 2
+      && bubbles.every((b) => !b.all().some((e) => e.cls().includes('chat-name')))
+      && bubbles[0].all().some((e) => e.cls().includes('visually-hidden') && text(e) === 'Fazil') && bubbles[1].all().some((e) => e.cls().includes('visually-hidden') && text(e) === 'W-You'),
+      bubbles.map(text));
+    let threw = null;
+    try {
+      btnOf(W.body, 'W-Edit').click();
+    } catch (e) {
+      threw = e;
+    }
+    const area = W.body.all().find((e) => e.tagName === 'TEXTAREA');
+    check('LR1 editing my message that is only a file works (no error, a box to type in)', threw === null && !!area, threw && String(threw));
+    if (area) {
+      area.value = 'the list';
+      btnOf(W.body, 'W-Save').click();
+      await flush();
+      const ed = W.last('/ui/chat/edit');
+      check('LR1 ... its Save sends the edit', ed && ed.body.text === 'the list', ed && ed.body);
+      await W.reply(ed, { msg: msg({ p: '0'.repeat(31) + '2', n: 2, r: 3, by: ME, mine: 1, s: 280, e: 1, t: 'the list', f: { k: 'c'.repeat(32), n: 'list.pdf', kind: 'file', x: 'pdf', z: 2048, th: 0 } }) });
+      check('LR1 ... and the message is drawn again with its file', text(W.body).includes('the list') && text(W.body).includes('list.pdf') && !W.body.all().some((e) => e.tagName === 'TEXTAREA'), text(W.body));
+    }
+    let threw2 = null;
+    try {
+      btnOf(W.body, 'W-Delete').click();
+      btnOf(W.body, 'W-Cancel').click();
+    } catch (e) {
+      threw2 = e;
+    }
+    check('LR1 ... its Delete asks and Cancel puts the icons back', threw2 === null && !!btnOf(W.body, 'W-Delete'), threw2 && String(threw2));
     W.done();
   });
   console.log(`PASS: ${passes} FAIL: ${fails}`);
