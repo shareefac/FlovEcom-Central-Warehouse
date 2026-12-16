@@ -20,6 +20,7 @@ final class ChatFilesTest extends ChatTestCase
     protected function tearDown(): void
     {
         ChatController::$afterSend = null;
+        ChatController::$beforeSend = null;
         parent::tearDown();
     }
 
@@ -226,6 +227,20 @@ final class ChatFilesTest extends ChatTestCase
         self::assertSame(500, $f['r']->status);
         self::assertCount(1, glob($this->chatDir . '/chat-*') ?: [], 'no row: the new file went');
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM chat_upload'), 'its reservation went too');
+        // the same key and file sent twice at the same moment: the twin's commit wins, this request answers the same message and drops its own copy
+        $key = bin2hex(random_bytes(16));
+        $pdf = $this->tmpFile(self::pdfBytes() . '  ');
+        $twin = null;
+        ChatController::$beforeSend = function () use ($web, $key, $pdf, &$twin): void {
+            ChatController::$beforeSend = null;
+            $twin = $this->chatSend($web, 'team', 'Twins', ['path' => $pdf, 'name' => 'twin.pdf'], $key);
+        };
+        $one = $this->chatSend($web, 'team', 'Twins', ['path' => $pdf, 'name' => 'twin.pdf'], $key);
+        self::assertSame([200, 200], [$twin['r']->status, $one['r']->status]);
+        self::assertSame($twin['j']['msg']['p'], $one['j']['msg']['p'], 'one message');
+        self::assertCount(2, glob($this->chatDir . '/chat-*') ?: [], 'the first test file and the twin\'s: this request\'s copy went');
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM chat_upload'));
+        self::assertSame(200, $web->get('/ui/chat/file', ['t' => $one['j']['msg']['f']['k']])->status);
     }
 
     public function testThePoolTheCapAndThumbnails(): void

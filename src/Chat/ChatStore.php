@@ -92,7 +92,7 @@ final class ChatStore
      * Sends one message (PLAN 1.3, 1.4, 2.2, 2.3): $file is a file already written to the folder (ChatFiles::put) with its reservation.
      *
      * @param array{name: string, sha256: string, bytes: int, thumb: ?array{name: string, sha256: string, bytes: int}, mime: string, kind: string,
-     *              orig: string, reservation: int}|null $file
+     *              orig: string, reservation: int, token: string}|null $file the token made by the caller, so it can tell its own file from another
      * @param list<int> $mentions already filtered (mentions())
      * @return array{id: int, pub: string, no: int, rev: int, conversation: int, token: ?string}
      */
@@ -132,7 +132,7 @@ final class ChatStore
                 [$pub, $convId, $no, $rev, $me, $key, $fp, $text, $mentions === [] ? null : json_encode($mentions, JSON_THROW_ON_ERROR)]);
             $token = null;
             if ($file !== null) {
-                $token = bin2hex(random_bytes(16));
+                $token = $file['token'];
                 $thumb = $file['thumb'];
                 $db->exec('INSERT INTO chat_file (message_id, token, stored_as, thumb_as, name, mime, kind, size_bytes, sha256, thumb_bytes, thumb_sha256, created_at) '
                     . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(6))', [$id, $token, $file['name'], $thumb['name'] ?? null, $file['orig'], $file['mime'], $file['kind'],

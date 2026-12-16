@@ -50,8 +50,9 @@ final class ChatController
     public const ROUTES = [['POST', '/ui/chat/poll', true], ['GET', '/ui/chat/people', true], ['POST', '/ui/chat/history', true], ['POST', '/ui/chat/send', false],
         ['POST', '/ui/chat/edit', false], ['POST', '/ui/chat/delete', false], ['POST', '/ui/chat/read', true], ['GET', '/ui/chat/file', true], ['POST', '/ui/chat/go', false]];
     private const C = '/^(team|p[1-9][0-9]{0,9})$/D';
-    /** Tests only: runs right after a send's commit, as if its answer were lost there (M5). */
+    /** Tests only: runs right after a send's commit, as if its answer were lost there (M5); and right before it (a racing twin). */
     public static ?\Closure $afterSend = null;
+    public static ?\Closure $beforeSend = null;
 
     public static function routes(Router $r): void
     {
@@ -142,16 +143,20 @@ final class ChatController
                         throw $e;
                     }
                     $file = $put + ['thumb' => $thumb, 'mime' => $kind['mime'], 'kind' => $kind['kind'], 'orig' => \CW\Files\FileStore::cleanName($up['name']),
-                        'reservation' => $reservation];
+                        'reservation' => $reservation, 'token' => bin2hex(random_bytes(16))];
                 }
                 try {
+                    if (self::$beforeSend !== null) {
+                        (self::$beforeSend)(); // tests: the same key sent at the same moment by another request
+                    }
                     $store->send($me, $c, $text, $file, $key, $mentions, $fp);
                     if (self::$afterSend !== null) {
                         (self::$afterSend)(); // tests: the commit's answer lost (M5)
                     }
                 } catch (\Throwable $e) {
-                    // A commit whose answer is lost (M5): the row is looked for before the file is touched. There: it was sent (the same key
-                    // and fingerprint), the file is kept. Not there: the file goes. The look-up fails too: the file stays for the orphan sweep.
+                    // A commit whose answer is lost (M5): the row is looked for before the file is touched. There with THIS file (its token):
+                    // it was sent, the file is kept. There with another (the same key sent twice at once: the other request's): the same
+                    // message, this file goes. Not there: the file goes. The look-up fails too: the file stays for the orphan sweep.
                     $known = true;
                     try {
                         $row = ChatAccess::mine($ctx->db, $me, $key);
@@ -160,7 +165,7 @@ final class ChatController
                         $known = false;
                     }
                     if ($row !== null && hash_equals((string) $row['request_fp'], $fp)) {
-                        if ($file !== null && ($row['f_token'] ?? null) === null) {
+                        if ($file !== null && ($row['f_token'] ?? null) !== $file['token']) {
                             self::dropFile($ctx, $dir, $file);
                         }
                         return ['msg' => ChatView::message($row, $me)];
@@ -327,7 +332,7 @@ final class ChatController
         return $v !== null && preg_match('/^(0|[1-9][0-9]{0,17})$/D', $v) === 1 ? (int) $v : 0;
     }
 
-    /** @param array{name: string, thumb: ?array{name: string}, reservation: int} $file */
+    /** @param array{name: string, thumb: ?array{name: string}, reservation: int, token: string} $file */
     private static function dropFile(Context $ctx, string $dir, array $file): void
     {
         try {
