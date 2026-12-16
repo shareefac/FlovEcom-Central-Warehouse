@@ -31,6 +31,9 @@ final class ChatPollTest extends ChatTestCase
         self::assertSame([7, 1, $first['r']], [$open['gen'], count($open['msgs']), $open['after']], 'the history\'s cursor: the conversation\'s seq in the same snapshot');
         $store = new \CW\Chat\ChatStore(self::$db, str_repeat('k', 32));
         for ($i = 1; $i <= 150; $i++) {
+            if ($i % 25 === 0) {
+                self::$db->exec('UPDATE chat_message SET created_at = created_at - INTERVAL 2 MINUTE WHERE sender_id = ?', [$a['id']]); // under the flood guard
+            }
             $store->send($a['id'], 'team', "m {$i}", null, bin2hex(random_bytes(16)), [], str_repeat("\0", 32));
         }
         $p1 = $this->chatPoll($webB, 'team', $open['after'], 7);

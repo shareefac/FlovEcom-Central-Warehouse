@@ -44,11 +44,13 @@ final class ChatScreensTest extends ChatTestCase
             self::assertMatchesRegularExpression('/^[1-9][0-9]*$/', $w->getAttribute('data-chat-' . $k), $k);
         }
         self::assertMatchesRegularExpression('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/', $w->getAttribute('data-chat-today'), 'today in the UK');
-        // the prefixes this reader may open: a buyer opens orders, items; not goods in or invoices
+        // the prefixes this reader may open: exactly those whose page the buyer's job opens (orders and items, here)
         $prefixes = explode(' ', $w->getAttribute('data-chat-prefixes'));
+        $want = array_keys(array_filter(\CW\Chat\ChatLinks::TYPES, static fn (string $perm): bool => \CW\Auth\Permissions::can(['buyer'], $perm)));
+        $want[] = 'CW';
+        self::assertSame($want, $prefixes);
         self::assertContains('PO', $prefixes);
-        self::assertContains('CW', $prefixes);
-        self::assertNotContains('SINV', $prefixes);
+        self::assertNotContains('TRF', $prefixes, 'a stock record\'s page is not the buyer\'s');
         foreach (Words::CHAT as $code => $text) {
             self::assertSame($text, $w->getAttribute('data-chat-w-' . str_replace('_', '-', $code)), $code);
         }

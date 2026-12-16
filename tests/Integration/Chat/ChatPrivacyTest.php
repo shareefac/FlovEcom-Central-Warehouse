@@ -36,7 +36,8 @@ final class ChatPrivacyTest extends ChatTestCase
     {
         $x = $this->mohToFazil();
         $made = bin2hex(random_bytes(16));
-        $others = ['Safwan' => 'viewer', 'Shareef' => ['admin', 'reviewer', 'people_manager'], 'Audrey' => 'auditor', 'Anna' => 'accountant'];
+        // (admin cannot be combined with reviewer or people_manager: each its own account, as the jobs allow)
+        $others = ['Safwan' => 'viewer', 'Shareef' => 'admin', 'Rita' => 'reviewer', 'Pam' => 'people_manager', 'Audrey' => 'auditor', 'Anna' => 'accountant'];
         foreach ($others as $name => $roles) {
             $who = $this->person($roles, $name);
             $web = $this->in($who);
@@ -115,7 +116,7 @@ final class ChatPrivacyTest extends ChatTestCase
         // a page whose session ended: the sign-in page's back= is the page, never a chat address
         $u = $this->person('viewer', 'Safwan');
         $in = $this->in($u);
-        self::$db->exec('UPDATE staff_session SET revoked = 1 WHERE staff_user_id = ?', [$u['id']]);
+        self::$db->exec('UPDATE staff_session SET revoked = 1, revoked_at = NOW(6) WHERE staff_user_id = ?', [$u['id']]);
         $r = $in->post('/ui/chat/send', ['csrf' => 'x', 'c' => 'team', 'k' => str_repeat('b', 32), 'text' => 'x'], ['referer' => 'http://cw-ui.review.invalid/ui/chat/poll']);
         self::assertSame(401, $r->status);
         self::assertStringNotContainsString('/ui/chat', (string) $r->location());

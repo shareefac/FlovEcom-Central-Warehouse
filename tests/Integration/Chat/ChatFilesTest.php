@@ -20,8 +20,6 @@ final class ChatFilesTest extends ChatTestCase
     protected function tearDown(): void
     {
         ChatController::$afterSend = null;
-        putenv('CW_AI_SPOOL_DIR');
-        putenv('CW_FILE_STORE_DIR');
         parent::tearDown();
     }
 
@@ -179,14 +177,15 @@ final class ChatFilesTest extends ChatTestCase
         } finally {
             unlink($link);
         }
-        putenv('CW_AI_SPOOL_DIR=' . $parent);
-        self::assertSame('chat_folder', ChatFiles::check($db, $this->chatDir), 'inside the Claude reader\'s spool');
-        putenv('CW_AI_SPOOL_DIR=' . $this->chatDir . '/spool');
-        self::assertSame('chat_folder', ChatFiles::check($db, $this->chatDir), 'around the spool');
-        putenv('CW_AI_SPOOL_DIR');
-        putenv('CW_FILE_STORE_DIR=' . $this->chatDir);
-        self::assertSame('chat_folder', ChatFiles::check($db, $this->chatDir), 'the document store itself');
-        putenv('CW_FILE_STORE_DIR');
+        // the places it keeps clear of: the Claude reader's spool, the document store, the code, a web root (configured ones: others())
+        $others = ChatFiles::others();
+        self::assertContains(\CW\Ai\DocumentReader::spoolDir(), $others);
+        self::assertContains((string) realpath(dirname(__DIR__, 3)), $others, 'the code');
+        self::assertContains('/var/www', $others);
+        self::assertSame('chat_folder', ChatFiles::check($db, $this->chatDir, [$parent]), 'inside the Claude reader\'s spool (or the store)');
+        self::assertSame('chat_folder', ChatFiles::check($db, $this->chatDir, [$this->chatDir . '/spool']), 'around the spool');
+        self::assertSame('chat_folder', ChatFiles::check($db, $this->chatDir, [$this->chatDir]), 'the document store itself');
+        self::assertNull(ChatFiles::check($db, $this->chatDir, ['/var/www', $parent . '/other-store']), 'beside another store: fine');
         self::assertSame('chat_folder', ChatFiles::check($db, dirname(__DIR__, 3) . '/src'), 'inside the code');
         self::assertSame('chat_folder', ChatFiles::check($db, '/no/such/folder'));
         chmod($this->chatDir, 0755);
@@ -242,7 +241,7 @@ final class ChatFilesTest extends ChatTestCase
         $other->value('SELECT RELEASE_ALL_LOCKS()');
         // the cap: a file that would go over it
         self::chatSetting('chat.files_max_mb', '100');
-        self::$db->exec('INSERT INTO chat_upload (staff_user_id, bytes, made_at) SELECT id, 104857000, NOW(6) FROM staff_user LIMIT 1');
+        self::$db->exec('INSERT INTO chat_upload (staff_user_id, bytes, made_at) SELECT id, 104857600, NOW(6) FROM staff_user LIMIT 1'); // the whole cap held
         $full = $this->chatSend($web, 'team', '', ['path' => $this->tmpFile(self::pdfBytes()), 'name' => 'a.pdf']);
         self::assertSame([409, 'chat_store_full'], [$full['r']->status, $full['j']['error']]);
         self::$db->exec('DELETE FROM chat_upload');

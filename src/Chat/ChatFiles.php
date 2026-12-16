@@ -78,8 +78,10 @@ final class ChatFiles
     /**
      * The folder checks (PLAN 2.6; also the go-live kit's): null when $dir may be written and deleted in, else why not: chat_folder (missing,
      * a link in its path, open to others, or overlapping another store, the code or a web root) or chat_folder_unmarked.
+     *
+     * @param list<string>|null $others the places to keep clear of (null: others(), from the configuration)
      */
-    public static function check(Db $db, ?string $dir = null): ?string
+    public static function check(Db $db, ?string $dir = null, ?array $others = null): ?string
     {
         $dir ??= self::dir();
         if ($dir === '' || $dir[0] !== '/' || !is_dir($dir) || realpath($dir) !== $dir) {
@@ -91,7 +93,7 @@ final class ChatFiles
         if ($perms === false || ($perms & 0077) !== 0 || ($euid !== null && $euid !== 0 && @fileowner($dir) !== $euid)) {
             return 'chat_folder';
         }
-        foreach (self::others() as $other) {
+        foreach ($others ?? self::others() as $other) {
             if ($dir === $other || str_starts_with($dir . '/', $other . '/') || str_starts_with($other . '/', $dir . '/')) {
                 return 'chat_folder';
             }
