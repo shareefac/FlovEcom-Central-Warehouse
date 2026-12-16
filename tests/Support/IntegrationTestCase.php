@@ -68,6 +68,11 @@ abstract class IntegrationTestCase extends TestCase
             . "WHEN 'session.owner_idle_minutes' THEN CAST('1440' AS JSON) WHEN 'session.owner_absolute_hours' THEN CAST('168' AS JSON) "
             . "ELSE CAST('30' AS JSON) END WHERE setting_key IN ('staff.owner_view', 'session.owner_idle_minutes', 'session.owner_absolute_hours', "
             . "'profit.shop_choice_minutes')");
+        // CW-1271 (0105): the staff chat starts back at its seeded settings, off (a schema before 0105 has none of these rows: nothing changes).
+        self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'chat.mode' THEN CAST('\"off\"' AS JSON) WHEN 'chat.max_chars' THEN CAST('2000' AS JSON) "
+            . "WHEN 'chat.poll_seconds' THEN CAST('15' AS JSON) WHEN 'chat.open_seconds' THEN CAST('4' AS JSON) WHEN 'chat.hidden_seconds' THEN CAST('60' AS JSON) "
+            . "ELSE CAST('5000' AS JSON) END WHERE setting_key IN ('chat.mode', 'chat.max_chars', 'chat.poll_seconds', 'chat.open_seconds', 'chat.hidden_seconds', "
+            . "'chat.files_max_mb')");
         if (method_exists(\CW\Auth\Permissions::class, 'useLimited')) {
             \CW\Auth\Permissions::useLimited(false);
         }

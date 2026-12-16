@@ -36,6 +36,9 @@ final class OwnerViewRoutesTest extends OwnerViewTestCase
         'GET /ui/profit/regular' => 'READ', 'GET /ui/profit/regular/{id}' => 'READ',
         'GET /ui/profit/card-fees' => 'READ', 'GET /ui/profit/card-fees/{id}' => 'READ',
         'GET /ui/profit/paypal' => 'READ', // CW-1177 (PPF82): PayPal to look at, a Profit page like the others (its two POSTs are the Expenses job's)
+        // CW-1271 (the owner's Q1, 16 Dec 2026: "Yes, include Salman"): the staff chat, like everyone; nothing else opens
+        'POST /ui/chat/poll' => 'CHAT', 'GET /ui/chat/people' => 'CHAT', 'POST /ui/chat/history' => 'CHAT', 'POST /ui/chat/send' => 'CHAT', 'POST /ui/chat/edit' => 'CHAT',
+        'POST /ui/chat/delete' => 'CHAT', 'POST /ui/chat/read' => 'CHAT', 'GET /ui/chat/file' => 'CHAT', 'POST /ui/chat/go' => 'CHAT',
     ];
 
     public function testOnlyTheHandListedRoutesOpenAndEveryOtherIsRefused(): void
@@ -85,6 +88,12 @@ final class OwnerViewRoutesTest extends OwnerViewTestCase
             if ($class === 'HOME') {
                 self::assertSame(303, $r->status, "{$variant} {$key}: " . $r->describe());
                 self::assertSame('/ui/profit/dashboard', $r->location(), "{$variant} {$key}");
+                continue;
+            }
+            if ($class === 'CHAT') {
+                // the chat's routes answer him like anyone (chat.mode is off here: {"mode": "off"}, or the file's 404), never 403
+                self::assertNotSame(403, $r->status, "{$variant} {$key}: " . $r->describe());
+                self::assertLessThan(500, $r->status, "{$variant} {$key}: " . $r->describe());
                 continue;
             }
             if ($class === 'READ') {

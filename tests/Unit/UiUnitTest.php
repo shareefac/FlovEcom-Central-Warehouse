@@ -519,7 +519,9 @@ final class UiUnitTest extends TestCase
                 $passive[] = $route->method . ' ' . $route->pattern;
             }
         }
-        self::assertSame(['POST /ui/purchasing/orders/{id}/live', 'GET /ui/purchasing/orders/{id}/live/doc'], $passive);
+        // CW-1271 (PLAN section 2's table, H2): the staff chat's requests the page sends by itself, passive too
+        self::assertSame(['POST /ui/purchasing/orders/{id}/live', 'GET /ui/purchasing/orders/{id}/live/doc', 'POST /ui/chat/poll', 'GET /ui/chat/people',
+            'POST /ui/chat/history', 'POST /ui/chat/read', 'GET /ui/chat/file'], $passive);
     }
 
     /**
@@ -1161,7 +1163,7 @@ final class UiUnitTest extends TestCase
         self::assertStringContainsString("(base.indexOf('/ui/purchasing/orders/products?') !== 0 && base.indexOf('/ui/purchasing/invoices/products?') !== 0)", $js);
         self::assertStringContainsString("each(document.querySelectorAll('select[data-pi-from]'), function (from) {", $js);
         self::assertStringContainsString("each(document.querySelectorAll('input[data-pi-due]'), function (due) {", $js);
-        self::assertSame(2, preg_match_all('/\bfetch\s*\(/', $js), 'still the fragments\' one fetch (and the poll of who is here on a draft order, LV21)');
+        self::assertSame(3, preg_match_all('/\bfetch\s*\(/', $js), 'still the fragments\' one fetch (and the poll of who is here on a draft order, LV21; the staff chat\'s one, CW-1271)');
         // The Codex review of 6418b15, finding 4 (driven in node: runs/pione_js_harness/): the due date is filled only while the box is empty
         // or holds the date the page filled; a date typed, or the box cleared by the person, is theirs; due_shown follows what it shows.
         self::assertStringContainsString("if (typed || days === null || !m || (due.value !== '' && due.value !== auto)) {", $js);
@@ -1655,7 +1657,20 @@ final class UiUnitTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/\b(XMLHttpRequest|WebSocket|EventSource)\b/', $js, 'no other way to the network');
         // Who is here (live drafts step 3b, docs/decisions.md LV18): the draft's poll is the second fetch and the one beacon (the page left), both
         // in the block "live" only, both to the page's own poll address (testWhoIsHereIsOneBlockWithItsWordsFromThePage).
-        self::assertSame(2, preg_match_all('/\bfetch\s*\(/', $js), 'two fetches: the fragments\' and the poll of who is here');
+        self::assertSame(3, preg_match_all('/\bfetch\s*\(/', $js), 'three fetches: the fragments\', the poll of who is here and the staff chat\'s (CW-1271)');
+        // The staff chat (CW-1271, PLAN 7.2): its one fetch is in its own block, only to the chat's own routes listed there (a whole-address check
+        // before every request); no beacon of its own.
+        $cfrom = (int) strpos($js, '  // chat: the staff chat');
+        $chat = substr($js, $cfrom, (int) strpos($js, '  // (chat ends here)') - $cfrom);
+        self::assertGreaterThan(1000, strlen($chat));
+        self::assertSame(1, preg_match_all('/\bfetch\s*\(/', $chat), 'the chat\'s one fetch');
+        self::assertSame(0, preg_match_all('/\bsendBeacon\s*\(/', $chat));
+        self::assertStringContainsString("var CHAT_URL = { poll: '/ui/chat/poll', people: '/ui/chat/people', history: '/ui/chat/history', send: '/ui/chat/send', edit: '/ui/chat/edit',\n"
+            . "    del: '/ui/chat/delete', read: '/ui/chat/read', file: '/ui/chat/file', go: '/ui/chat/go' };", $chat);
+        self::assertStringContainsString("if (stopped || !(url === CHAT_URL.poll || url === CHAT_URL.people || url === CHAT_URL.history || url === CHAT_URL.send || url === CHAT_URL.edit\n"
+            . "        || url === CHAT_URL.del || url === CHAT_URL.read || url === CHAT_URL.go)) {", $chat, 'only the chat\'s own routes');
+        self::assertStringContainsString("var CHAT_FILE = /^\\/ui\\/chat\\/file\\?t=[0-9a-f]{32}(&v=thumb)?$/;", $chat, 'a file only by its token');
+        self::assertStringContainsString("redirect: 'manual', cache: 'no-store' })", $chat, 'a redirect (the session ended) is never followed');
         self::assertSame(1, preg_match_all('/\bsendBeacon\s*\(/', $js), 'one beacon: the poll\'s goodbye');
         $from = (int) strpos($js, '  // live drafts');
         $live = substr($js, $from, (int) strpos($js, '  // (live ends here)') - $from);

@@ -51,6 +51,7 @@ final class UiTemplatesTest extends TestCase
             'po_products', // the purchase order's product box: its choices (docs/decisions.md PX8)
             'po_paper_head', 'po_paper_lines', 'po_paper_line', 'po_paper_foot', 'po_cards', // the order's paper, a draft's boxes in place (docs/decisions.md LP1)
             'live_attrs', 'live_here', // who is here on a draft order: the script's poll and words, the chips' place (docs/decisions.md LV18)
+            'chat_widget', // the staff chat's bubble and panel (CW-1271, PLAN 4.1)
             'invoice_edit', 'doc_totals', 'doc_party', 'doc_bar', // the supplier invoice on one page and the shared document pieces (docs/decisions.md PV)
             'po_action', 'si_action', // the approved design: one action of a saved order or invoice, in its bar or under More (docs/decisions.md PV19)
             'store_new_preview', // Store Products' "Create new warehouse products for these" (docs/decisions.md NF7)

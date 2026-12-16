@@ -198,6 +198,10 @@ final class GrantsTest extends IntegrationTestCase
         self::assertSame(['Select', 'Insert'], Grants::desired('incident'));
         self::assertSame(['status', 'resolution', 'resolved_by', 'resolved_actor', 'resolved_at'], array_keys(Grants::desiredColumns('incident')));
         self::assertSame(Grants::FULL, Grants::desired('grn_line'));
+        // CW-1271 (0105): the staff chat's six tables: written, edited, deleted (a message's 12 months, a delete, the queue of files to unlink)
+        foreach (['chat_conversation', 'chat_message', 'chat_file', 'chat_read', 'chat_upload', 'chat_file_gone'] as $t) {
+            self::assertSame(Grants::FULL, Grants::desired($t), $t);
+        }
         // 0018 (IM10, I151): an item's mode on a site is changed, never removed; its log is append-only.
         self::assertSame(['Select', 'Insert', 'Update'], Grants::desired('item_channel_mode'));
         self::assertSame(['Select', 'Insert'], Grants::desired('item_channel_mode_log'));
