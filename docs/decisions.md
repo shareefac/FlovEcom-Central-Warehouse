@@ -25518,7 +25518,7 @@ their way; the 2 GiB floor counts the uploads on their way too.
 **CH55 (M17, M21).** The send takes an upload place before hashing a file, refuses a sender over the minute's limit before any file work, and in
 its transaction, after the conversation's lock, locks the sender's, the other person's and the mentioned people's staff rows in id order (one
 order for every send: no deadlock), checks each again (switched off meanwhile: refused, or not mentioned) and counts the minute again under the
-sender's lock (exact across rooms). **CH56 (M18).** A read pings the other tabs at most once in 5 s; a hidden tab ignores pings (keeps its pace),
+sender's lock (exact across rooms). (Fix round 2 changed this: CH67, CH69.) **CH56 (M18).** A read pings the other tabs at most once in 5 s; a hidden tab ignores pings (keeps its pace),
 a shown one takes one at most every 5 s. **CH57 (M19).** Every storage call is guarded; the hook's carry, due, took and wipe never throw into the
 live poll. **CH58 (M20).** Ui\Kernel resolves a passive route's session without touching it and touches it (Sessions::touch) only after the
 request's origin and token passed, when it says active=1: a refused post never extends a session (ChatReviewFixesTest). **CH59 (M22).** The
@@ -25532,3 +25532,75 @@ was re-cut (tip d5a49d40: 0c3b36dd + the new 0105 byte for byte). The route list
 OwnerViewRoutesTest, UiUnitTest's passive list) holds POST /ui/chat/ticket. The JS harness has a check (red first) for H1-H5, H7, M8-M10, M18,
 M19, M22, M23, L24 and L25 (118 checks green); the existing live, save, kg, gw and ct harnesses pass on the new app.js (aj: its one known failure,
 the same on live 0c3b36dd).
+
+### Fix round 2: Codex astra's targeted re-read of f2bebc85 (review_final/astra_reread.txt; the lead's FINAL_DECISIONS.md, all 23 accepted)
+
+**CH63 (#1, H7). The deadline covers the whole answer; the privacy time has its own timer.** A chat request's deadline (data-chat-max-ms) now
+settles it whatever the network does, its body's read too (a race with the request's own end: an answer whose body never ends is given up, even
+with no AbortController). Besides, the privacy time (the session's idle limit) has its own timer, set when the chat starts and set again ONLY by a
+good poll answer (the account's, the generation's): with every other timer and request stuck, the page still wipes in time.
+
+**CH64 (#2, H4). One place for every save and read of a page.** fragment() (the page's one reader: the whole order's Save, a box saved by
+itself, the live document, the quick boxes) wipes the staff chat (chatHook.wipe) on a redirect not followed, a followed redirect that lands on
+the sign-in page, a 401 or a 403, BEFORE anything else is looked at (the editor's answers, a live box's refusal, a lock). A 404 of a quick box
+is no session matter: the chat stays.
+
+**CH65 (#3, H2).** wipe() empties what it hides: the private chat's sentence (the partner's name), the number link (removed with its address), the
+box's active option; drawList empties the sentence too. Tested: after a wipe no staff name, no chat text and no chat link stays anywhere in
+the widget.
+
+**CH66 (#4, #16, H6). The Office check reads the main part.** The package's relationship to its main part is known by its exact type
+(transitional or strict Open XML), never by its last part; the main part is read as far as its root (64 KiB at most, any encoding: a long
+document is not read whole) and its root must be its type's (workbook / document in the spreadsheetml / wordprocessingml namespace, transitional
+or strict), with no DOCTYPE before it; an empty part or one that is not XML is refused. Every XML part read whole ([Content_Types].xml, every
+.rels) is refused when its PARSED document has a DOCTYPE (UTF-16 hides none) or declares an encoding other than UTF-8 or UTF-16. A suffix or a
+part whose type is declared twice (any case, with or without its slash) is refused.
+
+**CH67 (#5, M21). Staff rows first, shared.** A send locks the people it names (sender, the other person, the mentioned) in staff id order
+FIRST, with SHARED locks, checks them, counts the minute, and only then makes or locks the conversation. Shared, because the foreign keys of the
+rows a send writes take shared locks on people's rows too (the conversation's two people; every read row's person): two new private chats sharing
+a person deadlocked on an exclusive lock (3 deadlocks in the red run), and the first green run showed the other shape (a team send writing the
+read row of a sender whose own send held that sender's row exclusively while waiting for the room: 4 sends failed after every retry). Staff
+administration, which locks a person's row to change it, still waits for the send (M21 holds). The minute's limit is exact through the sender's
+allowance (CH69); the count inside the transaction is a second look. A wait for a person's row too long (1205), or a deadlock past Db's own
+retries, is tried once more (ChatRaceTest: a row held 1.6 s by another connection, a 1 s wait).
+
+**CH68 (#6). Raw lists are cut while read.** ChatPolicy::split reads a comma-separated field piece by piece (the first N pieces, each at most 64
+bytes; never an array of every piece nor a copy of the rest): the mention ids (40 pieces read, 20 kept, before the transaction) and the ticket
+tokens (40). 200,000 ids cost no more memory than 20.
+
+**CH69 (#13, M17). A sender's allowance before any work.** After the key look-up (by the key alone, so only a replay is hashed first), the send
+takes the sender's allowance under the sender's own named lock: the minute's sends plus the allowances still out (sends begun in the last
+minute) stay under 30, else 429 before any hashing or copying. The allowance is a chat_upload row of 0 bytes: a file's reservation puts its bytes
+on it (ChatFiles::reserve onto), the message's transaction deletes it, a failed send gives it back, the nightly clean-up takes a crashed one's
+after RESERVATION_MINUTES. Two uploads at the minute's last send: the second is refused before it copies anything. No change to 0105.
+
+**CH70 (#14, M14).** drop() looks a missing name up by reading the folder as a stream (never its whole listing); the orphan sweep looks at the
+clock every 64 folder entries whatever they are (a long run of old .part files stops in time); old tickets go in chunks (the clean-up's chunk),
+the clock looked at before each. **CH71 (#15, M16).** A send that fails after its file was stored unlinks it; a name it cannot unlink is queued
+in chat_file_gone WITH its bytes (still counted against the cap) BEFORE the reservation goes; when even that fails the reservation stays for the
+clean-up.
+
+**CH72 (#7, #8, #9, #11, #12; the page).** A thumbnail is drawn inside a button made with its message (one click or key, one download, however
+often it was drawn). Every photo waiting gets its ticket: asks of at most 40 of one kind, two on their way at a time, until none waits; a refused
+ask is asked again after 2, 4, 6 s; a picture that does not load asks a new ticket (three times at most). A message past the 12 months leaves the
+page at once (its row removed even while an edit has the focus); a conversation left with Back, a room changed and a deleted message let their
+pictures go. An opening history that fails says so with a Try again and is asked again by itself after 2, 4, 8, 16, 30 and 30 s (a refusal in
+words is not). A send's answer empties the composer of the same conversation opened again meanwhile (the same draft).
+
+**CH73 (#10, #19).** The read marker goes only through messages drawn AND delivered without a gap from the opening snapshot (the snapshot's and
+each complete poll's last number; my own send's answer proves nothing about the messages before it). A read's answer changes the counts only
+while its conversation is still open and no newer poll answer came meanwhile.
+
+**CH74 (#17, #18, #20).** Only a tab that can play asks for the sound's lock (a tab that cannot only writes the first count, without the lock); a
+lock held by another tab at that moment is asked again (400 ms, three times); the counter is kept in the tab's memory too, so a storage that
+refuses still lets the sound play. ONE rule for every chat answer: a redirect, 401 or 403; a 400 or 404 that is not the chat's own refusal; the
+poll's own 400 or 404; chat_bad or chat_not_person anywhere: wipe; anything else is said in words (a number not found keeps the chat). The live
+poll's chat part carries the status its own poll would have answered ({"error", "status"}), so the same rule applies to it. A ping from another
+tab never wakes a tab that is hidden OR idle (the same test as the pace).
+
+**CH75 (#21, #22, #23).** The panel's height and max-height subtract the lift (a floating bar never pushes its header off the screen). The
+12 months' cut the poll and the history say is the database's own sum (UNIX_TIMESTAMP(NOW(6) - INTERVAL 12 MONTH): on 29 February MySQL says
+28 February, PHP 1 March). Every answer of GET /ui/chat/file, a refusal and a signed-out 401 too, says Referrer-Policy: no-referrer (Ui\Kernel
+handle(), for that path only). Red first: ChatReviewFixes2Test, ChatRaceTest (2 new), ChatPollTest (status) and the harness's R2 checks (31);
+the Office fixtures of ChatFilesTest and ChatReviewFixesTest got real main-part roots.

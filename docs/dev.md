@@ -1643,7 +1643,7 @@ The poll of an open draft order and the rule that it keeps no session alive. Not
 | `tests/Unit/P2g{Api,Csv,Invoice}Test.php`, `tests/Integration/Profit/Parcel2GoTest.php`, `tests/Integration/UiKernel/Parcel2GoScreensTest.php`, `Migration0085Test` | the tests (Parcel2Go never called: `tests/Support/{P2gFixtures,FakeP2gHttp,FakePdfText}.php`) |
 
 
-## The staff chat (CW-1271, 0105; `docs/decisions.md` CH1-CH40)
+## The staff chat (CW-1271, 0105; `docs/decisions.md` CH1-CH75)
 
 | Where | What |
 |---|---|
