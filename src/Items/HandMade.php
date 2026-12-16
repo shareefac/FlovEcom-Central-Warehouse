@@ -100,7 +100,7 @@ final class HandMade
         }
         $familyId = isset($in['family_id']) && $in['family_id'] !== null ? (int) $in['family_id'] : null;
         $anyway = ($in['anyway'] ?? false) === true;
-        return $this->db->transaction(function (Db $db) use ($caller, $card, $itemCard, $barcode, $units, $familyId, $anyway): array {
+        return $this->db->transaction(function (Db $db) use ($caller, $card, $itemCard, $checkedCard, $barcode, $units, $familyId, $anyway): array {
             $me = ItemCards::editor($db, $caller, 'items.create');
             // The name's guard row first (insert, or update when it exists): two makings of one name at the same moment wait for
             // each other here, so the second reads the first below (READ COMMITTED: a fresh read) and is told the same item exists.
