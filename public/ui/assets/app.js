@@ -6976,30 +6976,14 @@
       b.addEventListener('click', fn);
       return b;
     };
-    // The look (the owner, 16 Dec 2026: "edit , dleete make it small icon"): small inline SVG icons (no file, no other origin); an icon button
-    // keeps its words as its label and title, so a screen reader and a pointer's hover say what it does.
-    var ICONS = {
-      pencil: ['M4 20h4L18.5 9.5l-4-4L4 16v4z', 'M13.5 6.5l4 4'],
-      bin: ['M5 7h14', 'M9 7V4h6v3', 'M6.5 7l1 13h9l1-13', 'M10 11v6', 'M14 11v6'],
-      group: ['M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5', 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M16 13.6c2.6.4 5 2.3 5 5.4', 'M15.5 10.8a2.6 2.6 0 0 0 0-5.1']
-    };
+    // The look (the owner, 16 Dec 2026: "edit , dleete make it small icon"): small icons, drawn by the page itself (inline SVG in the widget's
+    // own markup, copied here: no file, no other address); an icon button keeps its words as its label and title, so a screen reader and a
+    // pointer's hover say what it does.
     var icon = function (name) {
-      var NS = 'http://www.w3.org/2000/svg';
-      var svg = document.createElementNS(NS, 'svg');
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('fill', 'none');
-      svg.setAttribute('stroke', 'currentColor');
-      svg.setAttribute('stroke-width', '2');
-      svg.setAttribute('stroke-linecap', 'round');
-      svg.setAttribute('stroke-linejoin', 'round');
-      svg.setAttribute('aria-hidden', 'true');
-      svg.setAttribute('focusable', 'false');
-      each(ICONS[name] || [], function (d) {
-        var path = document.createElementNS(NS, 'path');
-        path.setAttribute('d', d);
-        svg.appendChild(path);
-      });
-      return svg;
+      var src = root.querySelector('[data-chat-icons] [data-chat-icon="' + name + '"]');
+      var copy = src ? src.cloneNode(true) : make('span');
+      copy.removeAttribute('data-chat-icon');
+      return copy;
     };
     var iconButton = function (cls, words, name, fn) {
       var b = button('chat-tool' + (cls ? ' ' + cls : ''), null, fn);

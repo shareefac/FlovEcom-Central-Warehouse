@@ -95,7 +95,9 @@ const world = (opts = {}) => {
     el('button', { type: 'submit' }), el('ul', { 'data-chat-mentions': '', hidden: '' })]);
   const panel = el('section', { 'data-chat-panel': '', hidden: '' }, [el('button', { 'data-chat-back': '', hidden: '' }), el('h2', { 'data-chat-title': '' }),
     el('button', { 'data-chat-sound': '' }), el('button', { 'data-chat-close': '' }), el('p', { 'data-chat-sub': '', hidden: '' }), body, note, form]);
-  const root = el('div', attrs, [bubble, panel]);
+  // the icons the widget's markup holds for the script to copy (the chat's look, 16 Dec 2026)
+  const icons = el('div', { 'data-chat-icons': '', hidden: '' }, ['pencil', 'bin', 'group'].map((n) => el('svg', { 'data-chat-icon': n, 'aria-hidden': 'true' }, [el('path', { d: 'M0 0' })])));
+  const root = el('div', attrs, [icons, bubble, panel]);
   const signout = el('form', { class: 'signout' });
   document.body.appendChild(signout);
   const bars = el('div', {});
