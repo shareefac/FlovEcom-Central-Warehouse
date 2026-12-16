@@ -15,15 +15,18 @@
 --  * chat_read          each person's place in each chat: the highest number read, the unread counter and the "new private message or
 --                       mention" counter (notify_seq: the sound). Kept in the write transactions, so a poll counts nothing.
 --  * chat_upload        a file being stored, its bytes held against the folder's cap until its message is in (M14).
---  * chat_file_gone     names on disk still to unlink (a deleted or expired message's files; retried every night: H9).
+--  * chat_file_gone     names on disk still to unlink (a deleted or expired message's files; retried every night: H9), with their bytes (they
+--                       still take room until they are gone: M16 of the final review).
+--  * chat_ticket        a single-use download ticket of 60 seconds for one person and one file (the final review's H5: no file's own token is
+--                       ever an address); only its sha256 is kept; old ones go in the nightly clean-up.
 --  * six settings (chat.*), each with its config_change baseline (dev.md rule 5); chat.mode is off: nothing shows until it is switched on.
 -- The 12 months and the 10 minutes are the owner's own choices: constants in the code (ChatPolicy::KEEP_MONTHS, EDIT_MINUTES), never settings.
--- Grants: the six tables are the app login's SELECT, INSERT, UPDATE, DELETE (Grants::desired: none is append-only or never-deleted).
+-- Grants: the seven tables are the app login's SELECT, INSERT, UPDATE, DELETE (Grants::desired: none is append-only or never-deleted).
 --
 -- HOW IT IS APPLIED (with the code, in one `install_cron.sh --migrate` run, as every migration): CREATE TABLE IF NOT EXISTS for each table, then
 -- guarded INSERTs (the team room, the settings, their baselines). No existing table is altered, nothing is rebuilt or locked; milliseconds. A
 -- second run changes nothing.
--- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the six tables, the team row and the six settings. The release before never reads them, but it
+-- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the seven tables, the team row and the six settings. The release before never reads them, but it
 -- refuses a schema holding a migration it has no file for, so the way back is the ROLLBACK build (branch staff-chat-rollback: the release
 -- before + this file byte for byte), never the release before itself. The normal way back is chat.mode off (instant, keeps everything).
 
@@ -127,12 +130,28 @@ CREATE TABLE IF NOT EXISTS chat_upload (
 
 CREATE TABLE IF NOT EXISTS chat_file_gone (
   stored_as VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  bytes     BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'its size: it counts against chat.files_max_mb until it is unlinked',
   queued_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   tries     SMALLINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (stored_as),
   CONSTRAINT ck_chat_file_gone_name CHECK (REGEXP_LIKE(stored_as, '^chat-[0-9a-f]{32}(-t)?$', 'c'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='chat files still to unlink from the chat folder (0105; retried every night)';
+
+CREATE TABLE IF NOT EXISTS chat_ticket (
+  ticket_hash   BINARY(32) NOT NULL COMMENT 'sha256 of the ticket: the ticket itself is never kept',
+  staff_user_id INT UNSIGNED NOT NULL COMMENT 'the one person it serves',
+  file_token    CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'the file (checked again when it is served)',
+  thumb         TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: the thumbnail',
+  expires_at    DATETIME(6) NOT NULL,
+  used_at       DATETIME(6) NULL,
+  created_at    DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (ticket_hash),
+  KEY ix_chat_ticket_created (created_at),
+  CONSTRAINT fk_chat_ticket_staff FOREIGN KEY (staff_user_id) REFERENCES staff_user (id),
+  CONSTRAINT ck_chat_ticket CHECK (REGEXP_LIKE(file_token, '^[0-9a-f]{32}$', 'c') AND thumb IN (0, 1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='single-use download tickets of the staff chat, 60 seconds each (0105; the final review H5)';
 
 INSERT INTO chat_conversation (kind, created_at) VALUES ('team', NOW(6)) ON DUPLICATE KEY UPDATE kind = kind;
 

@@ -84,12 +84,14 @@ final class ChatUnitTest extends TestCase
 
     public function testMentionsAreKeptByIdOnlyWhileTheirLabelIsInTheText(): void
     {
-        $people = [['id' => 3, 'name' => 'Sam (sam1)', 'on' => true], ['id' => 4, 'name' => 'Sam (sam2)', 'on' => true], ['id' => 5, 'name' => 'Rasheed', 'on' => true],
-            ['id' => 6, 'name' => 'Old', 'on' => false]];
-        self::assertSame([4, 5], ChatStore::mentions('5,4,4,9,6', '@Sam (sam2) and @rasheed and @Old', $people, 1));
-        self::assertSame([], ChatStore::mentions('3', 'Sam without the at', $people, 1));
-        self::assertSame([], ChatStore::mentions('1', '@Me', [['id' => 1, 'name' => 'Me', 'on' => true]], 1), 'never myself');
-        self::assertSame([], ChatStore::mentions('x,,3;', '', $people, 1));
+        $labels = [3 => 'Sam (sam1)', 4 => 'Sam (sam2)', 5 => 'Rasheed', 6 => 'Old', 1 => 'Me'];
+        $eligible = [1, 3, 4, 5];
+        self::assertSame([4, 5], ChatStore::mentions('5,4,4,9,6', '@Sam (sam2) and @rasheed and @Old', $labels, $eligible, 1), 'by id, once, only chat persons');
+        self::assertSame([], ChatStore::mentions('3', 'Sam without the at', $labels, $eligible, 1));
+        self::assertSame([], ChatStore::mentions('1', '@Me', $labels, $eligible, 1), 'never myself');
+        self::assertSame([], ChatStore::mentions('x,,3;', '', $labels, $eligible, 1));
+        self::assertSame([3], ChatStore::mentions([3, 3], '@Sam (sam1)', $labels, $eligible, 1), 'ids given as a list too');
+        self::assertSame([3, 7], ChatStore::ids(' 3,7,3,0,x,07 '));
     }
 
     public function testTheLinkPrefixesMatchThePagesTheyOpen(): void

@@ -186,6 +186,15 @@ final class Sessions
     }
 
     /**
+     * Marks a live session seen now (a passive request that says the person did something, once its origin and token passed: Ui\Kernel::
+     * guarded; CW-1271, the final review's M20).
+     */
+    public function touch(string $sessionId): void
+    {
+        $this->db->exec('UPDATE staff_session SET last_seen_at = NOW(6) WHERE id = ? AND revoked = 0', [$sessionId]);
+    }
+
+    /**
      * The SQL condition of a live session row (alias $alias, '' for none) under the limits in force: not revoked, the second factor
      * done, seen within the idle limit, younger than the absolute limit. The limits are whole numbers (limits()), never typed text.
      */

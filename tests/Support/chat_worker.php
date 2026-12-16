@@ -37,9 +37,10 @@ foreach ($job['ops'] as $op) {
                     $r = $store->send((int) $op['me'], (string) $op['c'], (string) $op['text'], null, (string) $op['key'], [], $fp);
                     $out[] = ['op' => 'send', 'status' => 200, 'no' => $r['no'], 'rev' => $r['rev'], 'conv' => $r['conversation'], 'pub' => $r['pub']];
                 } catch (\Throwable $e) {
-                    $row = ChatAccess::mine($db, (int) $op['me'], (string) $op['key']);
-                    if ($row !== null && hash_equals((string) $row['request_fp'], $fp)) {
-                        $out[] = ['op' => 'send', 'status' => 200, 'replayed' => true, 'no' => (int) $row['msg_no'], 'rev' => (int) $row['rev'], 'pub' => (string) $row['pub']];
+                    $row = ChatAccess::keyed($db, (int) $op['me'], (string) $op['key']);
+                    $m = $row !== null && hash_equals($row['request_fp'], $fp) ? ChatAccess::message($db, (int) $op['me'], $row['pub']) : null;
+                    if ($m !== null) {
+                        $out[] = ['op' => 'send', 'status' => 200, 'replayed' => true, 'no' => (int) $m['msg_no'], 'rev' => (int) $m['rev'], 'pub' => (string) $m['pub']];
                         break;
                     }
                     throw $e;

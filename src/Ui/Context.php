@@ -366,7 +366,10 @@ final class Context
     private function chatFrame(StaffIdentity $who): ?array
     {
         try {
-            return \CW\Chat\ChatWidget::frame($this->db, $who);
+            // the session's idle limit for this person (the stricter of the two for a limited job): read once per request already
+            $l = $this->sessions()->limits();
+            $idle = \CW\Auth\Permissions::hasLimited($who->roles) ? min($l['idle'], $l['owner_idle']) : $l['idle'];
+            return \CW\Chat\ChatWidget::frame($this->db, $who, (int) $idle);
         } catch (\Throwable $e) {
             $this->log('chat frame chat_failed ' . (new \ReflectionClass($e))->getShortName());
             return null;

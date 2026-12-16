@@ -12,6 +12,7 @@ use CW\Chat\ChatPeople;
 use CW\Chat\ChatPoll;
 use CW\Chat\ChatPolicy;
 use CW\Chat\ChatStore;
+use CW\Chat\ChatTickets;
 use CW\Chat\ChatView;
 use CW\CwException;
 use CW\Ui\Context;
@@ -35,7 +36,8 @@ use CW\Ui\Words;
  *   POST /ui/chat/edit               my message's new text, within the 10 minutes, with the revision the page shows
  *   POST /ui/chat/delete             my message, within the 10 minutes
  *   POST /ui/chat/read      passive  the highest number shown in an open conversation
- *   GET  /ui/chat/file?t=   passive  a file or (v=thumb) its thumbnail, by its random token (the only chat address with a query)
+ *   POST /ui/chat/ticket    passive  single-use download tickets for files (their tokens in the body: H5 of the final review)
+ *   GET  /ui/chat/file?t=   passive  a file or its thumbnail, by a single-use ticket (the only chat address with a query)
  *   POST /ui/chat/go                 a CW number's page ({"to": path}), checked against the reader's permission
  *
  * Passive (the plan review's H2): what the page sends by itself never keeps a person signed in; only a send, an edit, a delete or a link
@@ -48,7 +50,8 @@ final class ChatController
     public const PATH = '/ui/chat';
     /** The routes: [method, path, passive]. Kernel::LIMITED_ANY names each by hand. */
     public const ROUTES = [['POST', '/ui/chat/poll', true], ['GET', '/ui/chat/people', true], ['POST', '/ui/chat/history', true], ['POST', '/ui/chat/send', false],
-        ['POST', '/ui/chat/edit', false], ['POST', '/ui/chat/delete', false], ['POST', '/ui/chat/read', true], ['GET', '/ui/chat/file', true], ['POST', '/ui/chat/go', false]];
+        ['POST', '/ui/chat/edit', false], ['POST', '/ui/chat/delete', false], ['POST', '/ui/chat/read', true], ['POST', '/ui/chat/ticket', true],
+        ['GET', '/ui/chat/file', true], ['POST', '/ui/chat/go', false]];
     private const C = '/^(team|p[1-9][0-9]{0,9})$/D';
     /** Tests only: runs right after a send's commit, as if its answer were lost there (M5); and right before it (a racing twin). */
     public static ?\Closure $afterSend = null;
@@ -58,7 +61,8 @@ final class ChatController
     {
         $c = new self();
         $handlers = ['/ui/chat/poll' => $c->poll(...), '/ui/chat/people' => $c->people(...), '/ui/chat/history' => $c->history(...), '/ui/chat/send' => $c->send(...),
-            '/ui/chat/edit' => $c->edit(...), '/ui/chat/delete' => $c->delete(...), '/ui/chat/read' => $c->read(...), '/ui/chat/file' => $c->file(...),
+            '/ui/chat/edit' => $c->edit(...), '/ui/chat/delete' => $c->delete(...), '/ui/chat/read' => $c->read(...), '/ui/chat/ticket' => $c->ticket(...),
+            '/ui/chat/file' => $c->file(...),
             '/ui/chat/go' => $c->go(...)];
         foreach (self::ROUTES as [$method, $path, $passive]) {
             $r->add($method, $path, Route::ANY, $handlers[$path], $passive);
@@ -110,24 +114,27 @@ final class ChatController
                 throw ChatErrors::refuse('chat_not_found', 404);
             }
             $store = new ChatStore($ctx->db, $ctx->chatKey());
-            $uploadSha = $up === null ? null : (string) hash_file('sha256', $up['path'], true);
-            $fp = $store->fingerprint($c, $text, $uploadSha);
-            // One effect per send (2.2): the same key again is the same message (a double click, a retry after a lost answer), before any
-            // file is touched; the same key with something else is refused.
-            $prev = ChatAccess::mine($ctx->db, $me, $key);
-            if ($prev !== null) {
-                if (!hash_equals((string) $prev['request_fp'], $fp)) {
-                    throw ChatErrors::refuse('chat_key_reused', 409);
-                }
-                return ['msg' => ChatView::message($prev, $me)];
-            }
-            $mentions = $c === 'team' ? ChatStore::mentions($req->field('mentions'), $text, ChatPeople::listFor($ctx->db, $me), $me) : [];
             $file = null;
             $slot = null;
             $dir = ChatFiles::dir();
             try {
+                // the upload's place first: no file is even hashed outside the two places (the final review's M17)
                 if ($up !== null) {
                     $slot = ChatFiles::slot($ctx->db) ?? throw ChatErrors::refuse('chat_busy', 503);
+                }
+                $uploadSha = $up === null ? null : (string) hash_file('sha256', $up['path'], true);
+                $fp = $store->fingerprint($c, $text, $uploadSha);
+                // One effect per send (2.2): the same key again is the same message (a double click, a retry after a lost answer), before any
+                // file is touched; the same key with something else is refused; a message past its 12 months is never shown again (M12).
+                $prev = ChatAccess::keyed($ctx->db, $me, $key);
+                if ($prev !== null) {
+                    return ['msg' => self::sent($ctx, $prev, $fp, $me)];
+                }
+                // over the minute's sends already: refused before any file work (the send counts again under the sender's lock: M17)
+                if (ChatStore::flooded($ctx->db, $me)) {
+                    throw ChatErrors::refuse('chat_flood', 429);
+                }
+                if ($up !== null) {
                     $why = ChatFiles::check($ctx->db, $dir);
                     if ($why !== null) {
                         throw ChatErrors::refuse('chat_folder', 503);
@@ -147,9 +154,10 @@ final class ChatController
                 }
                 try {
                     if (self::$beforeSend !== null) {
-                        (self::$beforeSend)(); // tests: the same key sent at the same moment by another request
+                        (self::$beforeSend)(); // tests: the same key sent at the same moment by another request; a person switched off meanwhile
                     }
-                    $store->send($me, $c, $text, $file, $key, $mentions, $fp);
+                    // the mention ids as sent: the send filters them under its locks (M21)
+                    $store->send($me, $c, $text, $file, $key, $c === 'team' ? $req->field('mentions') : null, $fp);
                     if (self::$afterSend !== null) {
                         (self::$afterSend)(); // tests: the commit's answer lost (M5)
                     }
@@ -159,16 +167,18 @@ final class ChatController
                     // message, this file goes. Not there: the file goes. The look-up fails too: the file stays for the orphan sweep.
                     $known = true;
                     try {
-                        $row = ChatAccess::mine($ctx->db, $me, $key);
+                        $row = ChatAccess::keyed($ctx->db, $me, $key);
+                        $shown = $row !== null && hash_equals($row['request_fp'], $fp) ? ChatAccess::message($ctx->db, $me, $row['pub']) : null;
                     } catch (\Throwable) {
                         $row = null;
+                        $shown = null;
                         $known = false;
                     }
-                    if ($row !== null && hash_equals((string) $row['request_fp'], $fp)) {
-                        if ($file !== null && ($row['f_token'] ?? null) !== $file['token']) {
+                    if ($shown !== null) {
+                        if ($file !== null && ($shown['f_token'] ?? null) !== $file['token']) {
                             self::dropFile($ctx, $dir, $file);
                         }
-                        return ['msg' => ChatView::message($row, $me)];
+                        return ['msg' => ChatView::message($shown, $me, ChatPeople::labels($ctx->db))];
                     }
                     if ($file !== null && $known) {
                         self::dropFile($ctx, $dir, $file);
@@ -180,9 +190,25 @@ final class ChatController
                     ChatFiles::release($ctx->db, $slot);
                 }
             }
-            $row = ChatAccess::mine($ctx->db, $me, $key) ?? throw ChatErrors::refuse('chat_failed', 500);
-            return ['msg' => ChatView::message($row, $me)];
+            $row = ChatAccess::keyed($ctx->db, $me, $key) ?? throw ChatErrors::refuse('chat_failed', 500);
+            return ['msg' => self::sent($ctx, $row, $fp, $me)];
         });
+    }
+
+    /**
+     * My message sent with a key, as the page gets it: the same fingerprint or 409 chat_key_reused; past its 12 months 409 chat_gone (its
+     * content is read only through ChatAccess::message, which keeps the rule: M12).
+     *
+     * @param array{pub: string, request_fp: string, live: bool} $row
+     * @return array<string, mixed>
+     */
+    private static function sent(Context $ctx, array $row, string $fp, int $me): array
+    {
+        if (!hash_equals($row['request_fp'], $fp)) {
+            throw ChatErrors::refuse('chat_key_reused', 409);
+        }
+        $m = $row['live'] ? ChatAccess::message($ctx->db, $me, $row['pub']) : null;
+        return $m === null ? throw ChatErrors::refuse('chat_gone', 409) : ChatView::message($m, $me, ChatPeople::labels($ctx->db));
     }
 
     public function edit(Context $ctx): HtmlResponse
@@ -192,7 +218,7 @@ final class ChatController
             $rev = self::int($ctx->req->field('r'));
             (new ChatStore($ctx->db, $ctx->chatKey()))->edit($me, $pub, $rev, $ctx->req->field('text') ?? '', $ctx->req->field('mentions'), $s['max_chars']);
             $row = ChatAccess::message($ctx->db, $me, $pub) ?? throw ChatErrors::refuse('chat_not_found', 404);
-            return ['msg' => ChatView::message($row, $me)];
+            return ['msg' => ChatView::message($row, $me, ChatPeople::labels($ctx->db))];
         });
     }
 
@@ -206,7 +232,7 @@ final class ChatController
                 ChatFiles::forget($ctx->db, ChatFiles::drop(ChatFiles::dir(), $done['names']));
             }
             $row = ChatAccess::message($ctx->db, $me, $pub) ?? throw ChatErrors::refuse('chat_not_found', 404);
-            return ['msg' => ChatView::message($row, $me)];
+            return ['msg' => ChatView::message($row, $me, ChatPeople::labels($ctx->db))];
         });
     }
 
@@ -228,9 +254,22 @@ final class ChatController
     }
 
     /**
-     * GET /ui/chat/file?t=<token>[&v=thumb]: the file (or its thumbnail) of a message the reader may see, not deleted, under 12 months, as a
-     * hardened download (attachment, CSP sandbox; the kernel adds nosniff and no-store): a regular file of its recorded size and sha256 only.
-     * Not visible, no such file, a deleted message ("This file was deleted"), chat.mode off: the same 404 page.
+     * POST /ui/chat/ticket (passive; the final review's H5): single-use download tickets for files the reader may open (k: up to 40 tokens,
+     * comma-separated; v=thumb for their thumbnails): {"tickets": {token: ticket}}; a file not visible gets none, exactly as a made-up one.
+     */
+    public function ticket(Context $ctx): HtmlResponse
+    {
+        return $this->answer($ctx, 'ticket', static function (array $s, int $me) use ($ctx): array {
+            $tokens = array_values(array_filter(array_map('trim', explode(',', (string) $ctx->req->field('k'))), static fn (string $t): bool => preg_match('/^[0-9a-f]{32}$/D', $t) === 1));
+            return ['tickets' => (object) ChatTickets::mint($ctx->db, $me, $tokens, $ctx->req->field('v') === 'thumb')];
+        });
+    }
+
+    /**
+     * GET /ui/chat/file?t=<ticket>: the file (or the thumbnail) a single-use ticket of this person names (H5: the file's own token is never an
+     * address), checked again: the message visible, not deleted, under 12 months; a hardened download (attachment, CSP sandbox; the kernel adds
+     * nosniff and no-store; no referrer), a regular file of its recorded size and sha256 only. No ticket, another person's, used, expired, a
+     * file deleted meanwhile ("This file was deleted"), chat.mode off: the same 404 page.
      */
     public function file(Context $ctx): HtmlResponse
     {
@@ -239,8 +278,9 @@ final class ChatController
                 if (ChatPolicy::settings($ctx->db)['mode'] !== 'on' || !ChatPeople::is($ctx->db, $ctx->me()->id)) {
                     throw ChatErrors::refuse('chat_not_found', 404);
                 }
-                $f = ChatAccess::file($ctx->db, $ctx->me()->id, (string) $ctx->req->param('t')) ?? throw ChatErrors::refuse('chat_not_found', 404);
-                $thumb = $ctx->req->param('v') === 'thumb';
+                $t = ChatTickets::take($ctx->db, $ctx->me()->id, (string) $ctx->req->param('t')) ?? throw ChatErrors::refuse('chat_not_found', 404);
+                $f = ChatAccess::file($ctx->db, $ctx->me()->id, $t['token']) ?? throw ChatErrors::refuse('chat_not_found', 404);
+                $thumb = $t['thumb'];
                 if ($thumb && ($f['thumb_as'] === null || $f['thumb_sha256'] === null || $f['thumb_bytes'] === null)) {
                     throw ChatErrors::refuse('chat_not_found', 404);
                 }
@@ -250,10 +290,12 @@ final class ChatController
                 }
                 if ($thumb) {
                     $bytes = ChatFiles::read($dir, (string) $f['thumb_as'], (int) $f['thumb_bytes'], (string) $f['thumb_sha256']);
-                    return FilesController::download($bytes, 'image/jpeg', ChatFiles::downloadName($f['name'], 'jpg'));
+                    $res = FilesController::download($bytes, 'image/jpeg', ChatFiles::downloadName($f['name'], 'jpg'));
+                } else {
+                    $bytes = ChatFiles::read($dir, $f['stored_as'], $f['size'], $f['sha256']);
+                    $res = FilesController::download($bytes, $f['mime'], ChatFiles::downloadName($f['name'], ChatFiles::TYPES[$f['mime']]['ext'] ?? 'bin'));
                 }
-                $bytes = ChatFiles::read($dir, $f['stored_as'], $f['size'], $f['sha256']);
-                return FilesController::download($bytes, $f['mime'], ChatFiles::downloadName($f['name'], ChatFiles::TYPES[$f['mime']]['ext'] ?? 'bin'));
+                return $res->withHeader('Referrer-Policy', 'no-referrer');
             }, static fn (string $m) => $ctx->log($m));
         } catch (CwException $e) {
             if ($e->errorCode === 'chat_file_bad') {

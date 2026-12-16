@@ -60,6 +60,8 @@ final class ChatFiles
 
     /** Tests switch GD off (null: as PHP has it). */
     public static ?bool $gd = null;
+    /** Tests give the disk's free bytes (null: disk_free_space of the folder). @var (\Closure(): float)|null */
+    public static ?\Closure $freeSpace = null;
 
     /** The folder the configuration names (PLAN 2.6). */
     public static function dir(): string
@@ -89,9 +91,10 @@ final class ChatFiles
             return 'chat_folder';
         }
         $perms = @fileperms($dir);
-        // only its owner may open it; the owner is the process (the web's www-data), or the process is root (the nightly clean-up's cron)
+        // only its owner may open it, and its owner fully (read, write, enter: the final review's M15); the owner is the process (the web's
+        // www-data), or the process is root (the nightly clean-up's cron)
         $euid = function_exists('posix_geteuid') ? posix_geteuid() : null;
-        if ($perms === false || ($perms & 0077) !== 0 || ($euid !== null && $euid !== 0 && @fileowner($dir) !== $euid)) {
+        if ($perms === false || ($perms & 0077) !== 0 || ($perms & 0700) !== 0700 || ($euid !== null && $euid !== 0 && @fileowner($dir) !== $euid)) {
             return 'chat_folder';
         }
         foreach ($others ?? self::others() as $other) {
@@ -99,9 +102,14 @@ final class ChatFiles
                 return 'chat_folder';
             }
         }
+        // the marker: a small regular file (never a link: looked at before it is opened, M15) naming this schema
+        $st = @lstat($dir . '/' . self::MARKER);
+        if (!is_array($st) || ($st['mode'] & 0170000) !== 0100000 || (int) $st['size'] > 200) {
+            return 'chat_folder_unmarked';
+        }
         $marker = @file_get_contents($dir . '/' . self::MARKER, false, null, 0, 200);
         $schema = (string) $db->value('SELECT DATABASE()');
-        if (!is_string($marker) || trim($marker) !== $schema || $schema === '' || is_link($dir . '/' . self::MARKER)) {
+        if (!is_string($marker) || trim($marker) !== $schema || $schema === '') {
             return 'chat_folder_unmarked';
         }
         return null;
@@ -185,7 +193,37 @@ final class ChatFiles
         throw ChatErrors::refuse('chat_type', 415);
     }
 
-    /** The bounded Office check of a ZIP (PLAN 2.5, H11): the workbook or document type, else a refusal. */
+    private const NS_TYPES = 'http://schemas.openxmlformats.org/package/2006/content-types';
+    private const NS_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+    /** At most this many relationship parts, each at most ZIP_TYPES_BYTES. */
+    private const RELS_MAX = 400;
+    /** Content types that bring code, active controls, embedded objects or links to other files: refused as such (chat_type_macro). */
+    private const TYPES_ACTIVE = '#macroenabled|vbaproject|vbadata|\bvba|activex|oleobject|externallink|connections\+xml|querytable|/msword|'
+        . 'vnd\.ms-excel(\.sheet|\.addin|$)|vnd\.ms-powerpoint|presentationml|spreadsheetml\.sheet$|wordprocessingml\.document$|\.package$|x-ole|ms-office\.vba#';
+    /** The content types a clean workbook or document holds (anything else is refused: chat_type). */
+    private const TYPES_ALLOWED = '#^(application/xml|text/xml'
+        . '|application/vnd\.openxmlformats-package\.(relationships\+xml|core-properties\+xml|digital-signature-origin|digital-signature-xmlsignature\+xml)'
+        . '|application/vnd\.openxmlformats-officedocument\.(extended-properties|custom-properties|customxmlproperties|theme|themeoverride|drawing|vmldrawing|obfuscatedfont)(\+xml)?'
+        . '|application/vnd\.openxmlformats-officedocument\.drawingml\.[a-z0-9.]+\+xml'
+        . '|application/vnd\.openxmlformats-officedocument\.spreadsheetml\.(sheet\.main|worksheet|chartsheet|dialogsheet|styles|sharedstrings|calcchain|comments|table'
+        . '|tablesinglecells|pivottable|pivotcachedefinition|pivotcacherecords|sheetmetadata|volatiledependencies|revisionheaders|revisionlog|usernames|printersettings)(\+xml)?'
+        . '|application/vnd\.openxmlformats-officedocument\.wordprocessingml\.(document\.main|document\.glossary|styles|settings|websettings|fonttable|numbering|footnotes'
+        . '|endnotes|header|footer|comments|commentsextended|commentsids|people|printersettings)(\+xml)?'
+        . '|application/vnd\.ms-excel\.(threadedcomments|person)\+xml|application/vnd\.ms-office\.(chartstyle|chartcolorstyle|chartex)\+xml'
+        . '|application/vnd\.ms-word\.(commentsextended|commentsids|commentsextensible|people|styleswitheffects)\+xml'
+        . '|image/(png|jpeg|jpg|gif|bmp|tiff|x-emf|x-wmf|x-png))$#';
+    /** Relationship types (their last part) that bring code, controls, embedded objects, other documents or other files: refused. */
+    private const RELS_ACTIVE = ['oleobject', 'package', 'activex', 'activexcontrol', 'activexcontrolbinary', 'control', 'vbaproject', 'vbadata', 'wordvbadata',
+        'externallink', 'externallinkpath', 'attachedtemplate', 'subdocument', 'afchunk', 'frame', 'keymapcustomizations', 'oleobjectbinary', 'connections', 'querytable'];
+
+    /**
+     * The bounded Office check of a ZIP (PLAN 2.5, H11; rewritten for the final review's H6): the workbook or document type, else a refusal.
+     * Every entry is bounded and named once; [Content_Types].xml is read with its namespace (a prefixed declaration counts as any other); every
+     * part has a content type, from a short list of what a clean workbook or document holds; every relationship part is read (bounded) and
+     * none may bring code, a control, an embedded object, another document or a file from elsewhere (only a hyperlink may point outside); the
+     * package's own relationship names exactly one main part, present, of the workbook's or the document's main type. Active things are
+     * refused wherever they are and whatever they are called.
+     */
     private static function office(string $path): string
     {
         $z = new \ZipArchive();
@@ -197,7 +235,7 @@ final class ChatFiles
             if ($n < 1 || $n > self::ZIP_ENTRIES) {
                 throw ChatErrors::refuse('chat_type', 415);
             }
-            $seen = [];
+            $parts = []; // lower-cased name => the name as stored
             $total = 0;
             $macro = false;
             for ($i = 0; $i < $n; $i++) {
@@ -205,17 +243,21 @@ final class ChatFiles
                 if (!is_array($st) || !is_string($st['name'] ?? null)) {
                     throw ChatErrors::refuse('chat_type', 415);
                 }
-                $lower = strtolower($st['name']);
-                if (isset($seen[$lower]) || str_contains($lower, '\\') || str_contains($lower, '..')) {
+                $name = $st['name'];
+                $lower = strtolower($name);
+                if (isset($parts[$lower]) || str_contains($lower, '\\') || str_contains($lower, '..') || str_starts_with($lower, '/')) {
                     throw ChatErrors::refuse('chat_type', 415); // a name twice (any case), or a path that climbs: not one clear package
                 }
-                $seen[$lower] = true;
                 $size = (int) ($st['size'] ?? 0);
                 $total += $size;
                 $packed = (int) ($st['comp_size'] ?? 0);
                 if ($total > self::ZIP_TOTAL || ($size > 1_048_576 && ($packed === 0 || intdiv($size, max(1, $packed)) > self::ZIP_RATIO))) {
                     throw ChatErrors::refuse('chat_type', 415);
                 }
+                if (str_ends_with($name, '/')) {
+                    continue; // a folder entry: no part
+                }
+                $parts[$lower] = $name;
                 if (str_contains($lower, 'vbaproject') || str_contains($lower, 'vbadata') || preg_match('#(^|/)(activex|embeddings)/#', $lower) === 1
                     || str_starts_with($lower, 'xl/externallinks/')) {
                     $macro = true;
@@ -224,43 +266,112 @@ final class ChatFiles
             if ($macro) {
                 throw ChatErrors::refuse('chat_type_macro', 415);
             }
-            $types = $z->locateName('[Content_Types].xml');
-            $st = $types === false ? false : $z->statIndex($types);
-            if (!is_array($st) || (int) $st['size'] < 1 || (int) $st['size'] > self::ZIP_TYPES_BYTES) {
-                throw ChatErrors::refuse('chat_type', 415);
-            }
-            $xml = $z->getFromIndex($types, self::ZIP_TYPES_BYTES);
-            if (!is_string($xml) || stripos($xml, '<!DOCTYPE') !== false || stripos($xml, '<!ENTITY') !== false) {
-                throw ChatErrors::refuse('chat_type', 415);
-            }
-            $prev = libxml_use_internal_errors(true);
-            try {
-                $doc = simplexml_load_string($xml, \SimpleXMLElement::class, LIBXML_NONET);
-            } finally {
-                libxml_clear_errors();
-                libxml_use_internal_errors($prev);
-            }
-            if (!$doc instanceof \SimpleXMLElement) {
-                throw ChatErrors::refuse('chat_type', 415);
-            }
-            $mains = [];
-            foreach ($doc->children() as $el) {
-                $type = strtolower(trim((string) ($el['ContentType'] ?? '')));
-                if (str_contains($type, 'macroenabled') || str_contains($type, 'vbaproject') || str_contains($type, 'activex') || str_contains($type, 'ms-office.vba')
-                    || str_contains($type, 'externallink') || str_contains($type, 'oleobject')) {
+            // the content types, read with their namespace
+            $types = self::xml($z, '[Content_Types].xml', self::NS_TYPES, 'Types') ?? throw ChatErrors::refuse('chat_type', 415);
+            $defaults = [];
+            $overrides = [];
+            foreach ($types->documentElement->childNodes as $el) {
+                if (!$el instanceof \DOMElement) {
+                    continue;
+                }
+                if ($el->namespaceURI !== self::NS_TYPES || !in_array($el->localName, ['Default', 'Override'], true)) {
+                    throw ChatErrors::refuse('chat_type', 415); // anything else in the parts list: not one clear package
+                }
+                $type = strtolower(trim($el->getAttribute('ContentType')));
+                if ($type === '') {
+                    throw ChatErrors::refuse('chat_type', 415);
+                }
+                if (preg_match(self::TYPES_ACTIVE, $type) === 1) {
                     throw ChatErrors::refuse('chat_type_macro', 415);
                 }
-                if ($el->getName() === 'Override' && ($type === self::WORKBOOK_MAIN || $type === self::DOCUMENT_MAIN || str_ends_with($type, '.template.main+xml'))) {
-                    $mains[] = [$type, ltrim((string) ($el['PartName'] ?? ''), '/')];
+                if ($el->localName === 'Default') {
+                    $defaults[strtolower($el->getAttribute('Extension'))] = $type;
+                } else {
+                    $overrides[strtolower(ltrim($el->getAttribute('PartName'), '/'))] = $type;
                 }
             }
-            if (count($mains) !== 1 || !in_array($mains[0][0], [self::WORKBOOK_MAIN, self::DOCUMENT_MAIN], true) || $z->locateName($mains[0][1]) === false) {
-                throw ChatErrors::refuse('chat_type', 415); // neither, both, a template, or a main part that is not there: not one clear file
+            // every relationship part: nothing active, nothing from elsewhere but a hyperlink
+            $rels = 0;
+            foreach ($parts as $lower => $name) {
+                if (!str_ends_with($lower, '.rels')) {
+                    continue;
+                }
+                if (++$rels > self::RELS_MAX) {
+                    throw ChatErrors::refuse('chat_type', 415);
+                }
+                $doc = self::xml($z, $name, self::NS_RELS, 'Relationships') ?? throw ChatErrors::refuse('chat_type', 415);
+                foreach ($doc->documentElement->childNodes as $el) {
+                    if (!$el instanceof \DOMElement) {
+                        continue;
+                    }
+                    if ($el->namespaceURI !== self::NS_RELS || $el->localName !== 'Relationship') {
+                        throw ChatErrors::refuse('chat_type', 415);
+                    }
+                    $kind = strtolower((string) preg_replace('#^.*/#', '', trim($el->getAttribute('Type'))));
+                    if (in_array($kind, self::RELS_ACTIVE, true)) {
+                        throw ChatErrors::refuse('chat_type_macro', 415);
+                    }
+                    if (strcasecmp(trim($el->getAttribute('TargetMode')), 'External') === 0 && $kind !== 'hyperlink') {
+                        throw ChatErrors::refuse('chat_type_macro', 415); // a template, an image, a file from elsewhere
+                    }
+                }
             }
-            return $mains[0][0] === self::WORKBOOK_MAIN ? self::XLSX : self::DOCX;
+            // every part has an allowed content type
+            $mains = [];
+            foreach ($parts as $lower => $name) {
+                if ($lower === '[content_types].xml') {
+                    continue;
+                }
+                $ext = strtolower((string) pathinfo($lower, PATHINFO_EXTENSION));
+                $type = $overrides[$lower] ?? $defaults[$ext] ?? null;
+                if ($type === null || preg_match(self::TYPES_ALLOWED, $type) !== 1) {
+                    throw ChatErrors::refuse('chat_type', 415);
+                }
+                if ($type === self::WORKBOOK_MAIN || $type === self::DOCUMENT_MAIN) {
+                    $mains[] = [$lower, $type];
+                }
+            }
+            // exactly one main part, the one the package's own relationship names
+            $root = isset($parts['_rels/.rels']) ? self::xml($z, $parts['_rels/.rels'], self::NS_RELS, 'Relationships') : null;
+            $targets = [];
+            foreach ($root?->documentElement->childNodes ?? [] as $el) {
+                if ($el instanceof \DOMElement && str_ends_with(strtolower(trim($el->getAttribute('Type'))), '/officedocument')) {
+                    $targets[] = strtolower(ltrim(trim($el->getAttribute('Target')), '/'));
+                }
+            }
+            if (count($mains) !== 1 || count($targets) !== 1 || $targets[0] !== $mains[0][0]) {
+                throw ChatErrors::refuse('chat_type', 415); // neither, both, or not the part the package names: not one clear file
+            }
+            return $mains[0][1] === self::WORKBOOK_MAIN ? self::XLSX : self::DOCX;
         } finally {
             $z->close();
         }
+    }
+
+    /** A bounded XML part with no DOCTYPE, whose root is {$ns}$root (any prefix), or null. */
+    private static function xml(\ZipArchive $z, string $name, string $ns, string $root): ?\DOMDocument
+    {
+        $i = $z->locateName($name);
+        $st = $i === false ? false : $z->statIndex($i);
+        if (!is_array($st) || (int) $st['size'] < 1 || (int) $st['size'] > self::ZIP_TYPES_BYTES) {
+            return null;
+        }
+        $xml = $z->getFromIndex($i, self::ZIP_TYPES_BYTES);
+        if (!is_string($xml) || stripos($xml, '<!DOCTYPE') !== false || stripos($xml, '<!ENTITY') !== false) {
+            return null;
+        }
+        $doc = new \DOMDocument();
+        $prev = libxml_use_internal_errors(true);
+        try {
+            $ok = $doc->loadXML($xml, LIBXML_NONET);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($prev);
+        }
+        if ($ok !== true || $doc->documentElement === null || $doc->documentElement->namespaceURI !== $ns || $doc->documentElement->localName !== $root) {
+            return null;
+        }
+        return $doc;
     }
 
     /**
@@ -399,12 +510,25 @@ final class ChatFiles
     public static function drop(string $dir, array $names): array
     {
         $gone = [];
+        $listing = null;
         foreach ($names as $name) {
             if (preg_match(self::NAME, $name) !== 1) {
                 continue;
             }
             $path = $dir . '/' . $name;
-            if (@lstat($path) === false || @unlink($path)) {
+            clearstatcache(true, $path);
+            if (@lstat($path) !== false) {
+                if (@unlink($path)) {
+                    $gone[] = $name;
+                }
+                continue;
+            }
+            // lstat failed: gone only when the folder can be listed and does not hold the name; any doubt keeps the name queued (M15)
+            if ($listing === null) {
+                $list = @scandir($dir);
+                $listing = is_array($list) ? array_flip($list) : false;
+            }
+            if ($listing !== false && !isset($listing[$name])) {
                 $gone[] = $name;
             }
         }
@@ -412,27 +536,96 @@ final class ChatFiles
     }
 
     /**
-     * The orphan sweep (PLAN 6.7; lessons 14, 36, 43): chat- names and their .part files older than ORPHAN_HOURS that no row names, only in
-     * the checked, marked folder; nothing else in it is touched.
+     * The orphan sweep (PLAN 6.7; lessons 14, 36, 43; the final review's M14): chat- names older than ORPHAN_HOURS that no row names (a file
+     * row, or the queue of names to unlink, which its own timed loop takes), and .part files older than that, only in the checked, marked
+     * folder; nothing else in it is touched. The folder is read as a stream, the names looked up in batches, the time limit checked before
+     * every batch: never all names in memory, never past the clean-up's time.
      *
-     * @param array<string, true> $named every stored_as / thumb_as a row names
+     * @param \Closure(): int $tick the monotonic clock (ns)
+     * @return array{removed: int, done: bool}
      */
-    public static function sweep(string $dir, array $named, int $now, bool $dryRun): int
+    public static function sweep(Db $db, string $dir, int $now, \Closure $tick, int $deadline): array
     {
         $n = 0;
         $cut = $now - ChatPolicy::ORPHAN_HOURS * 3600;
-        foreach (scandir($dir) ?: [] as $f) {
-            if (preg_match(self::SWEEPABLE, $f) !== 1 || isset($named[$f])) {
-                continue;
+        if ($tick() >= $deadline) {
+            return ['removed' => 0, 'done' => false];
+        }
+        $h = @opendir($dir);
+        if ($h === false) {
+            return ['removed' => 0, 'done' => false];
+        }
+        $batch = [];
+        $flush = function () use ($db, $dir, &$batch, &$n): void {
+            if ($batch === []) {
+                return;
             }
-            $st = @lstat($dir . '/' . $f);
-            if (!is_array($st) || (int) $st['mtime'] >= $cut) {
-                continue;
+            $names = array_keys($batch);
+            $in = implode(', ', array_fill(0, count($names), '?'));
+            $named = array_flip(array_map('strval', $db->column("SELECT stored_as FROM chat_file WHERE stored_as IN ({$in}) UNION ALL "
+                . "SELECT thumb_as FROM chat_file WHERE thumb_as IN ({$in}) UNION ALL SELECT stored_as FROM chat_file_gone WHERE stored_as IN ({$in})",
+                [...$names, ...$names, ...$names])));
+            foreach ($names as $f) {
+                if (!isset($named[$f]) && @unlink($dir . '/' . $f)) {
+                    $n++;
+                }
             }
-            if ($dryRun || @unlink($dir . '/' . $f)) {
+            $batch = [];
+        };
+        $done = true;
+        try {
+            while (($f = readdir($h)) !== false) {
+                if (preg_match(self::SWEEPABLE, $f) !== 1) {
+                    continue;
+                }
+                $st = @lstat($dir . '/' . $f);
+                if (!is_array($st) || (int) $st['mtime'] >= $cut || ($st['mode'] & 0170000) !== 0100000) {
+                    continue;
+                }
+                if (str_ends_with($f, '.part')) {
+                    if (@unlink($dir . '/' . $f)) {
+                        $n++; // a write that never finished: no row ever names a .part
+                    }
+                    continue;
+                }
+                $batch[$f] = true;
+                if (count($batch) >= 500) {
+                    if ($tick() >= $deadline) {
+                        $done = false;
+                        break;
+                    }
+                    $flush();
+                }
+            }
+            if ($done) {
+                if ($tick() >= $deadline) {
+                    $done = false;
+                } else {
+                    $flush();
+                }
+            }
+        } finally {
+            closedir($h);
+        }
+        return ['removed' => $n, 'done' => $done];
+    }
+
+    /** What the sweep would take (the dry run): old chat- and .part names in the folder, counted only. */
+    public static function sweepCount(string $dir, int $now): int
+    {
+        $n = 0;
+        $cut = $now - ChatPolicy::ORPHAN_HOURS * 3600;
+        $h = @opendir($dir);
+        if ($h === false) {
+            return 0;
+        }
+        while (($f = readdir($h)) !== false) {
+            $st = preg_match(self::SWEEPABLE, $f) === 1 ? @lstat($dir . '/' . $f) : false;
+            if (is_array($st) && (int) $st['mtime'] < $cut) {
                 $n++;
             }
         }
+        closedir($h);
         return $n;
     }
 
@@ -461,10 +654,15 @@ final class ChatFiles
             throw ChatErrors::refuse('chat_busy', 503);
         }
         try {
-            $used = (int) $db->value('SELECT (SELECT COALESCE(SUM(size_bytes + COALESCE(thumb_bytes, 0)), 0) FROM chat_file) '
-                . '+ (SELECT COALESCE(SUM(bytes), 0) FROM chat_upload WHERE made_at > NOW(6) - INTERVAL ' . ChatPolicy::RESERVATION_MINUTES . ' MINUTE)');
-            $free = @disk_free_space($dir);
-            if ($used + $bytes > $capMb * 1_048_576 || $free === false || $free - $bytes < ChatPolicy::FREE_FLOOR_BYTES) {
+            // the stored files, the files still waiting to be unlinked (they take their room until they are gone), and the uploads on their
+            // way (reserved, not yet on the disk: the free space does not show them yet) all count (the final review's M16)
+            $r = (array) $db->one('SELECT (SELECT COALESCE(SUM(size_bytes + COALESCE(thumb_bytes, 0)), 0) FROM chat_file) '
+                . '+ (SELECT COALESCE(SUM(bytes), 0) FROM chat_file_gone) AS stored, '
+                . '(SELECT COALESCE(SUM(bytes), 0) FROM chat_upload WHERE made_at > NOW(6) - INTERVAL ' . ChatPolicy::RESERVATION_MINUTES . ' MINUTE) AS coming');
+            $stored = (int) $r['stored'];
+            $coming = (int) $r['coming'];
+            $free = self::$freeSpace !== null ? (self::$freeSpace)() : @disk_free_space($dir);
+            if ($stored + $coming + $bytes > $capMb * 1_048_576 || $free === false || $free - $coming - $bytes < ChatPolicy::FREE_FLOOR_BYTES) {
                 throw ChatErrors::refuse('chat_store_full', 409);
             }
             return $db->insert('INSERT INTO chat_upload (staff_user_id, bytes, made_at) VALUES (?, ?, NOW(6))', [$me, $bytes]);

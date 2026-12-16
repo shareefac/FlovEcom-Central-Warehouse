@@ -6780,31 +6780,39 @@
       new window.ResizeObserver(lift).observe(footBar.closest('.page') || work); // a fold opened, a line added
     }
   }
-  // chat: the staff chat (CW-1271; PLAN 4.1-4.14; docs/decisions.md CH1-CH40; the owner, 16 Dec 2026: "i want you to add an internal chat for
+  // chat: the staff chat (CW-1271; PLAN 4.1-4.14; docs/decisions.md CH1-CH65; the owner, 16 Dec 2026: "i want you to add an internal chat for
   // cw. so users can chat in between. a flaoting widget"). Started on the element that carries data-chat (the layout draws it only for a
   // signed-in chat person while chat.mode is on). Everything it needs is printed there: the chat's addresses (each checked against its own
-  // route here: nothing else is ever asked), the session's token (the form's csrf field), the paces and the rhythm, the reader's staff id,
-  // the CW number prefixes the reader may open, the longest text and file, and every word (data-chat-w-*, data-chat-e-*).
+  // route here: nothing else is ever asked), the session's token (the form's csrf field), the paces and the rhythm, the privacy time (the
+  // session's idle limit), the reader's staff id, the CW number prefixes the reader may open, the longest text and file, and every word.
   //  - ONE scheduler (4.5, 4.6): the chat keeps its own due time (its pace: a chat open in a shown tab, the panel shut, the tab hidden or no
   //    key or mouse for data-chat-idle-ms); while a live draft page's poll runs, that poll carries the chat when it is due (chatHook: the live
   //    block asks due(), sends the fields, hands its answer's `chat` to took()), so a draft page sends one request a tick; when live stops,
   //    pauses, hides, leaves, or twice answers without the chat it asked for, the chat's own timer (one setTimeout) runs again. Never two
-  //    chat polls out. No answer, an error or a slow answer: the wait doubles up to data-chat-max-ms.
-  //  - Every request the page sends by itself is passive (the poll, the read marker, the people, the history, thumbnails); the poll says
-  //    active=1 only after a real chat gesture (typing in the box, send, edit, delete, attach), at most once in data-chat-active-ms.
-  //  - The session lost (H3): a 401, a 403, an answer for another account, a sign-out in another tab (localStorage "cw-chat-out"): the
-  //    widget empties itself at once (messages, photos, the box's text and file, everything in memory), ignores late answers, stops, forgets
-  //    its sound marker, and says only the signed-out sentence. Back/forward cache and a tab shown again: nothing shows until a fresh poll
-  //    of the same account answers.
-  //  - Messages are merged by their random id (pub) and replaced only by a higher revision (M7); text goes in as text nodes only; CW numbers
-  //    of the reader's prefixes become buttons that POST the number to /ui/chat/go (never in a URL, H4).
+  //    chat polls out. A poll is given up at data-chat-max-ms; no answer, an error or a slow answer doubles the wait up to the same.
+  //  - Every request the page sends by itself is passive (the poll, the read marker, the people, the history, the download tickets); the
+  //    poll says active=1 only after a real chat gesture (typing in the box, send, edit, delete, attach), at most once in data-chat-active-ms.
+  //  - ONE wipe() (the final review's H2-H4, H7): the panel, the list, the names, every draft and file, the photos, the counts and the tab
+  //    title's number are emptied, every request on its way is given up, the generation moves on (late answers dropped), the timers stop, the
+  //    sound marker goes, and only the signed-out sentence stays. On: a 401, a 403, a redirect, an answer for another account, a 400 or 404 of
+  //    the poll or one that is not the chat's own refusal (the way back has no chat), a sign-out here or in another tab, a live poll's or a
+  //    draft save's signing out or refusal (chatHook.wipe), and no good poll for the session's idle limit (a PC left disconnected).
+  //  - Put away (pagehide) or shown again: the whole panel is concealed and only a poll asked AFTER that, for the same account, shows it again.
+  //  - One composer state PER conversation (H1): its text, its file, its mentions and its retry key; another room never carries a file; a draft
+  //    is emptied by its answer only if it is still the one sent.
+  //  - Messages are merged by their random id (pub) and replaced only by a higher revision; an answer for a conversation no longer open is
+  //    dropped (M8); the open chat is polled only after its opening snapshot answered, and "Show earlier" goes by the history's own cursor
+  //    (M9); the read marker moves only through messages drawn and is sent again after a failure (M10); messages past the 12 months the
+  //    poll names are dropped (M13). Text goes in as text nodes; CW numbers of the reader's prefixes become buttons that POST the number to
+  //    /ui/chat/go (never in a URL, H4 of the plan review). A file's token is never an address: a single-use ticket is asked by a POST (H5).
   //  - The sound (4.8): Web Audio, two soft notes, after the person's first key or tap; for a NEW private message or mention outside the
-  //    conversation open in a shown, focused tab; one tab plays (Web Locks, else a localStorage lease); localStorage keeps one number per
-  //    staff id ("cw-chat-heard-<id>"), removed at sign-out.
+  //    conversation open in a shown, focused tab; only a tab that can play takes the shared counter, which never moves back (M22); one tab
+  //    plays (Web Locks, else a localStorage lease); localStorage keeps one number per staff id, removed at sign-out. A storage that refuses
+  //    never stops the chat or a live poll (M19).
   var chatHook = null;
   var CHAT_URL = { poll: '/ui/chat/poll', people: '/ui/chat/people', history: '/ui/chat/history', send: '/ui/chat/send', edit: '/ui/chat/edit',
-    del: '/ui/chat/delete', read: '/ui/chat/read', file: '/ui/chat/file', go: '/ui/chat/go' };
-  var CHAT_FILE = /^\/ui\/chat\/file\?t=[0-9a-f]{32}(&v=thumb)?$/;
+    del: '/ui/chat/delete', read: '/ui/chat/read', ticket: '/ui/chat/ticket', file: '/ui/chat/file', go: '/ui/chat/go' };
+  var CHAT_FILE = /^\/ui\/chat\/file\?t=[0-9a-f]{32}$/;
   var chatStart = function (root) {
     var attr = function (n) { return root.getAttribute('data-chat-' + n) || ''; };
     var num = function (n) {
@@ -6813,7 +6821,7 @@
     };
     var me = num('me');
     var known = true;
-    each(['poll', 'people', 'history', 'send', 'edit', 'read', 'file', 'go'], function (k) { known = known && attr(k) === CHAT_URL[k]; });
+    each(['poll', 'people', 'history', 'send', 'edit', 'read', 'ticket', 'file', 'go'], function (k) { known = known && attr(k) === CHAT_URL[k]; });
     known = known && attr('delete') === CHAT_URL.del;
     var pace = { shut: num('shut-ms'), open: num('open-ms'), hidden: num('hidden-ms') };
     var idleMs = num('idle-ms');
@@ -6823,6 +6831,7 @@
     var jitterMs = num('jitter-ms');
     var maxChars = num('max-chars');
     var maxBytes = num('max-bytes');
+    var privacyMs = num('privacy-ms');
     var today = attr('today');
     var bubble = root.querySelector('[data-chat-bubble]');
     var count = root.querySelector('[data-chat-count]');
@@ -6839,8 +6848,8 @@
     var fileIn = root.querySelector('[data-chat-file]');
     var picked = root.querySelector('[data-chat-picked]');
     var mentionList = root.querySelector('[data-chat-mentions]');
-    if (!me || !known || !pace.shut || !pace.open || !pace.hidden || !idleMs || !activeMs || !maxMs || !slowMs || !maxChars || !maxBytes || !bubble || !count
-      || !panel || !body || !form || !box || !fileIn || !window.fetch || !window.URLSearchParams || !window.FormData || !window.JSON || !window.Promise) {
+    if (!me || !known || !pace.shut || !pace.open || !pace.hidden || !idleMs || !activeMs || !maxMs || !slowMs || !maxChars || !maxBytes || !privacyMs || !bubble
+      || !count || !panel || !body || !form || !box || !fileIn || !window.fetch || !window.URLSearchParams || !window.FormData || !window.JSON || !window.Promise) {
       return;
     }
     var w = function (code) { return attr('w-' + code.replace(/_/g, '-')); };
@@ -6854,44 +6863,78 @@
     };
     var prefixes = attr('prefixes').split(' ').filter(function (p) { return /^[A-Z]{2,4}$/.test(p); });
     var numberRe = prefixes.length > 0 ? new RegExp('\\b((?:' + prefixes.join('|') + ')-[0-9]{6,10})\\b', 'g') : null;
+    // The browser's storage, guarded: a storage that refuses (full, private mode) never stops the chat or the live poll (M19).
     var store = null;
     try {
       store = window.localStorage;
     } catch (e) {
       store = null;
     }
+    var sget = function (k) {
+      try {
+        return store ? store.getItem(k) : null;
+      } catch (e) {
+        return null;
+      }
+    };
+    var sset = function (k, v) {
+      try {
+        if (store) {
+          store.setItem(k, v);
+        }
+      } catch (e) {
+        // nothing kept: the chat goes on
+      }
+    };
+    var sdel = function (k) {
+      try {
+        if (store) {
+          store.removeItem(k);
+        }
+      } catch (e) {
+        // nothing to remove
+      }
+    };
     var heardKey = 'cw-chat-heard-' + me;
     var soundKey = 'cw-chat-sound-' + me;
     var coarse = window.matchMedia ? window.matchMedia('(pointer: coarse)').matches : false;
 
     // ---- state
-    var gen = 1; // moves on at every wipe: an answer of an older generation is dropped
+    var gen = 1; // moves on at every wipe and every veil: an answer of an older generation is dropped
     var stopped = false;
-    var veiled = false; // the panel shows nothing until a fresh poll of this account answers (pageshow, a tab shown again)
+    var veiled = false; // the panel concealed until a poll asked after the veil answers for this account
+    var wasOpen = false;
     var people = {}; // staff id -> { name, on }
     var peopleAsked = 0;
     var list = []; // the poll's conversations
     var notifyBy = null; // c -> the notify counter of the last answer (null: no answer yet)
-    var open = null; // { c, kind, with, msgs: {pub: msg}, after, more, oldest, read, loading }
+    var lastTotal = -1; // the sum of the notify counters of the last answer
+    var open = null; // { c, kind, with, msgs: {pub: msg}, after, more, oldest, read, shown, loading }
     var view = 'list';
     var dueAt = 0;
     var timer = 0;
     var own = false; // the chat's own poll is on its way
+    var ownTag = 0; // which own poll that is (a veil or a wipe gives the next one its own)
     var asked = false; // a live poll carrying the chat is on its way
     var carried = false; // the live poll carries the chat now
     var misses = 0;
     var backoff = 0;
     var lastInput = Date.now();
+    var lastGood = Date.now(); // the last good poll answer (the privacy time counts from it)
     var gestureAt = 0; // the last real chat gesture
     var activeSent = 0;
     var unread = 0;
+    var cut = 0; // where the owner's 12 months begin (unix seconds), from the poll
     var baseTitle = document.title.replace(/^\([0-9]+\+?\) /, '');
-    var mentionPick = {}; // label -> staff id, chosen in the @ list
-    var sendKey = null; // the key of the message being sent (kept for "Send again": the same key is the same message)
+    var drafts = {}; // c -> { text, file, picks: {label: id}, key, sending }
+    var flights = []; // every request on its way: { ctl, timer }
+    var photos = {}; // token + ('t' | 'f') -> img (a ticket asked once; the same picture when the chat is drawn again)
+    var wanted = []; // photos still to ask a ticket for: [token, thumb, img]
     var toolsTimer = 0;
     var audio = null;
     var goLink = null;
     var tabId = '';
+    var lastPing = 0;
 
     var hidden = function () { return document.visibilityState === 'hidden'; };
     var focused = function () { return !hidden() && (!document.hasFocus || document.hasFocus()); };
@@ -6934,38 +6977,85 @@
       var f = form.querySelector('input[name="csrf"]');
       return f ? f.value : '';
     };
-    var nameOf = function (id) {
-      if (id === me) {
+    var nameOf = function (m) {
+      if (m.mine === 1 || m.by === me) {
         return w('you');
       }
-      return people[id] ? people[id].name : '';
+      if (typeof m.who === 'string' && m.who !== '') {
+        return m.who; // every message carries its author's label (L25)
+      }
+      return people[m.by] ? people[m.by].name : '';
+    };
+    var draftOf = function (c) {
+      if (!drafts[c]) {
+        drafts[c] = { text: '', file: null, picks: {}, key: null, sending: false };
+      }
+      return drafts[c];
     };
 
     // ---- the network: ONE fetch, only to the chat's own routes; a redirect is never followed (the session ended)
-    var call = function (url, data, method) {
+    var forget = function (f) {
+      if (f.timer) {
+        window.clearTimeout(f.timer);
+      }
+      flights = flights.filter(function (x) { return x !== f; });
+    };
+    var abortAll = function () {
+      each(flights.slice(), function (f) {
+        forget(f);
+        if (f.ctl) {
+          try {
+            f.ctl.abort();
+          } catch (e) {
+            // already done
+          }
+        }
+      });
+      flights = [];
+    };
+    // opts: deadline (ms: the request is given up then), poll (a 400 or 404 means the chat is gone: wipe)
+    var call = function (url, data, method, opts) {
       if (stopped || !(url === CHAT_URL.poll || url === CHAT_URL.people || url === CHAT_URL.history || url === CHAT_URL.send || url === CHAT_URL.edit
-        || url === CHAT_URL.del || url === CHAT_URL.read || url === CHAT_URL.go)) {
+        || url === CHAT_URL.del || url === CHAT_URL.read || url === CHAT_URL.ticket || url === CHAT_URL.go)) {
         return Promise.reject(new Error('chat'));
       }
       var g = gen;
+      var o = opts || {};
       if (data) {
         data.append('csrf', csrf());
       }
-      return window.fetch(url, { credentials: 'same-origin', method: method || 'POST', headers: { Accept: 'application/json' }, body: data || undefined,
-        redirect: 'manual', cache: 'no-store' })
+      var f = { ctl: window.AbortController ? new window.AbortController() : null, timer: 0 };
+      flights.push(f);
+      if (o.deadline && f.ctl) {
+        f.timer = window.setTimeout(function () {
+          f.timer = 0;
+          f.ctl.abort();
+        }, o.deadline);
+      }
+      return window.fetch(url, { credentials: 'same-origin', signal: f.ctl ? f.ctl.signal : undefined, method: method || 'POST', headers: { Accept: 'application/json' },
+        body: data || undefined, redirect: 'manual', cache: 'no-store' })
         .then(function (r) {
+          forget(f);
           if (g !== gen || stopped) {
             throw new Error('stale');
           }
-          if (r.type === 'opaqueredirect' || r.redirected || Math.floor(r.status / 100) === 3 || r.status === 401 || r.status === 403) {
+          if (r.type === 'opaqueredirect' || r.redirected || Math.floor(r.status / 100) === 3 || r.status === 401 || r.status === 403
+            || (o.poll && (r.status === 400 || r.status === 404))) {
             wipe();
             throw new Error('out');
           }
           return r.json().then(function (j) { return { status: r.status, j: j }; }, function () { return { status: r.status, j: null }; });
+        }, function (e) {
+          forget(f);
+          throw e;
         })
         .then(function (x) {
           if (g !== gen || stopped) {
             throw new Error('stale');
+          }
+          if ((x.status === 400 || x.status === 404) && !(x.j && typeof x.j.error === 'string')) {
+            wipe(); // not the chat's own refusal: the chat is not there (the way back)
+            throw new Error('out');
           }
           if (x.j && typeof x.j.me === 'number' && x.j.me !== me) {
             wipe();
@@ -6979,25 +7069,58 @@
         });
     };
 
-    // ---- the sound (4.8)
-    var soundOn = function () { return !store || store.getItem(soundKey) !== 'off'; };
+    // ---- the sound (4.8, M22)
+    var soundOn = function () { return sget(soundKey) !== 'off'; };
     var drawSound = function () {
       if (soundBtn) {
         soundBtn.textContent = soundOn() ? w('sound_on') : w('sound_off');
         soundBtn.setAttribute('aria-pressed', soundOn() ? 'true' : 'false');
       }
     };
+    var underLock = function (run) {
+      var nav = window.navigator || {};
+      if (nav.locks && nav.locks.request) {
+        try {
+          nav.locks.request('cw-chat-sound-' + me, { ifAvailable: true }, function (lock) {
+            if (lock && !stopped) {
+              run();
+            }
+          });
+        } catch (e) {
+          run();
+        }
+        return;
+      }
+      var parts = (sget('cw-chat-lease-' + me) || '').split(' ');
+      if (parts.length === 2 && parts[0] !== tabId && parseInt(parts[1], 10) > Date.now()) {
+        return; // another tab holds the lease: it plays
+      }
+      sset('cw-chat-lease-' + me, tabId + ' ' + (Date.now() + 3000));
+      run();
+    };
     var wake = function (ev) {
       if (ev.isTrusted === false || audio) {
         return;
       }
       var Ctx = window.AudioContext || window.webkitAudioContext;
-      if (Ctx) {
-        try {
-          audio = new Ctx();
-        } catch (e) {
-          audio = null;
-        }
+      if (!Ctx) {
+        return;
+      }
+      try {
+        audio = new Ctx();
+      } catch (e) {
+        audio = null;
+        return;
+      }
+      // this tab can play from now on: what came before is heard (a backlog never sounds), only what comes next does
+      var seen = lastTotal;
+      if (seen >= 0) {
+        underLock(function () {
+          var was = parseInt(sget(heardKey) || '', 10);
+          if (!isFinite(was) || seen > was) {
+            sset(heardKey, String(seen));
+          }
+        });
       }
     };
     var beep = function () {
@@ -7023,45 +7146,22 @@
         // no sound: the number still shows
       }
     };
+    // The shared counter only ever moves up; the first answer in this browser sets it without a sound; only a tab that can play takes a
+    // growth (so a background tab with no sound never swallows one: M22).
     var heard = function (total, grew) {
-      var run = function () {
-        if (!store) {
-          if (grew) {
-            beep();
-          }
+      underLock(function () {
+        var was = parseInt(sget(heardKey) || '', 10);
+        if (!isFinite(was)) {
+          sset(heardKey, String(total));
           return;
         }
-        var was = parseInt(store.getItem(heardKey) || '', 10);
-        if (!isFinite(was) || total < was) {
-          store.setItem(heardKey, String(total)); // the first answer in this browser, or the counters of another account: nothing to sound
-          return;
-        }
-        if (total > was) {
-          store.setItem(heardKey, String(total));
+        if (total > was && audio) {
+          sset(heardKey, String(total));
           if (grew) {
             beep();
           }
         }
-      };
-      var nav = window.navigator || {};
-      if (nav.locks && nav.locks.request) {
-        nav.locks.request('cw-chat-sound-' + me, { ifAvailable: true }, function (lock) {
-          if (lock && !stopped) {
-            run();
-          }
-        });
-        return;
-      }
-      if (store) {
-        var lease = store.getItem('cw-chat-lease-' + me) || '';
-        var parts = lease.split(' ');
-        var mine = tabId + ' ' + (Date.now() + 3000);
-        if (parts.length === 2 && parts[0] !== tabId && parseInt(parts[1], 10) > Date.now()) {
-          return; // another tab holds the lease: it plays
-        }
-        store.setItem('cw-chat-lease-' + me, mine);
-      }
-      run();
+      });
     };
     tabId = hex().slice(0, 16);
 
@@ -7080,7 +7180,7 @@
       drawCount();
     };
 
-    // ---- the session lost: wipe, never keep (4.14)
+    // ---- ONE wipe (4.14; the final review's H2-H4, H7)
     var stopTimers = function () {
       if (timer) {
         window.clearTimeout(timer);
@@ -7091,12 +7191,16 @@
         toolsTimer = 0;
       }
     };
-    var wipe = function () {
-      stopped = true;
-      gen += 1;
-      stopTimers();
-      carried = false;
-      clear(body);
+    var clearPhotos = function () {
+      for (var k in photos) {
+        if (Object.prototype.hasOwnProperty.call(photos, k)) {
+          photos[k].removeAttribute('src');
+        }
+      }
+      photos = {};
+      wanted = [];
+    };
+    var clearComposer = function () {
       box.value = '';
       fileIn.value = '';
       if (picked) {
@@ -7107,17 +7211,27 @@
         clear(mentionList);
         mentionList.hidden = true;
       }
+    };
+    var wipe = function () {
+      stopped = true;
+      gen += 1;
+      abortAll();
+      stopTimers();
+      carried = false;
+      asked = false;
+      own = false;
+      ownTag += 1;
+      clear(body);
+      clearComposer();
+      clearPhotos();
+      drafts = {};
       people = {};
       list = [];
       open = null;
       notifyBy = null;
-      mentionPick = {};
-      sendKey = null;
       unread = 0;
       drawCount();
-      if (store) {
-        store.removeItem(heardKey);
-      }
+      sdel(heardKey);
       form.hidden = true;
       if (sub) {
         sub.hidden = true;
@@ -7128,12 +7242,47 @@
       if (titleEl) {
         titleEl.textContent = w('title');
       }
+      if (veiled) {
+        veiled = false;
+        panel.hidden = !wasOpen;
+      }
       tell(w('signed_out'), true);
     };
     var off = function () {
       wipe();
       root.hidden = true;
       document.body.classList.remove('chat-on');
+    };
+    // No good poll for the session's idle limit (a PC whose network went): nothing private stays on the screen (H7).
+    var privacyGone = function () {
+      if (!stopped && Date.now() - lastGood > privacyMs) {
+        wipe();
+        return true;
+      }
+      return stopped;
+    };
+    // Put away or shown again: the whole panel concealed; only a poll asked after this, for this account, shows it again (H2).
+    var veil = function () {
+      if (stopped) {
+        return;
+      }
+      if (!veiled) {
+        wasOpen = isOpen();
+        veiled = true;
+      }
+      panel.hidden = true;
+      bubble.setAttribute('aria-expanded', 'false');
+      gen += 1; // every answer asked before is dropped
+      own = false;
+      ownTag += 1;
+    };
+    var unveil = function () {
+      veiled = false;
+      panel.hidden = !wasOpen;
+      bubble.setAttribute('aria-expanded', wasOpen ? 'true' : 'false');
+      if (open && open.loading) {
+        history(null); // its opening snapshot was asked before the veil: again
+      }
     };
 
     // ---- the scheduler (4.5, 4.6)
@@ -7144,7 +7293,7 @@
       return isOpen() && view === 'conv' && open ? pace.open : pace.shut;
     };
     var plan = function (wait) {
-      if (stopped) {
+      if (privacyGone()) {
         return;
       }
       var step = wait === undefined ? paceNow() : wait;
@@ -7165,21 +7314,17 @@
         }, Math.max(0, dueAt - Date.now()));
       }
     };
+    // The poll's fields: the open conversation only once its opening snapshot answered (M9).
     var fields = function (prefix) {
-      var out = [];
-      out.push([prefix + 'c', open ? open.c : '']);
-      out.push([prefix + 'after', String(open ? open.after : 0)]);
-      out.push([prefix + 'gen', String(gen)]);
-      return out;
+      var ready = open && !open.loading;
+      return [[prefix + 'c', ready ? open.c : ''], [prefix + 'after', String(ready ? open.after : 0)], [prefix + 'gen', String(gen)]];
     };
     var ownPoll = function () {
-      if (stopped || own || asked) {
-        return;
-      }
-      if (carried) {
+      if (stopped || own || asked || carried || privacyGone()) {
         return;
       }
       own = true;
+      var tag = ++ownTag;
       var data = new window.URLSearchParams();
       each(fields(''), function (kv) { data.append(kv[0], kv[1]); });
       var now = Date.now();
@@ -7189,32 +7334,28 @@
       }
       data.append('active', act ? '1' : '0');
       var started = Date.now();
-      call(CHAT_URL.poll, data).then(function (x) {
-        own = false;
+      call(CHAT_URL.poll, data, 'POST', { deadline: maxMs, poll: true }).then(function (x) {
+        if (tag === ownTag) {
+          own = false;
+        }
         if (x.status !== 200 || !x.j) {
-          if (x.status === 400 || x.status === 404) {
-            stopQuietly();
-            return;
-          }
           throw new Error('later');
         }
         took(x.j, Date.now() - started > slowMs);
       }).catch(function (e) {
+        if (tag !== ownTag) {
+          return; // a poll of before a veil: the one asked since decides
+        }
         own = false;
-        if (stopped) {
+        if (stopped || String(e && e.message) === 'stale') {
+          if (!stopped && !timer && !carried) {
+            plan(0); // a poll of before a veil: the fresh one goes now
+          }
           return;
         }
         backoff = Math.min(maxMs, backoff > 0 ? backoff * 2 : paceNow() * 2);
-        if (veiled) {
-          tell(w('failed'), true);
-        }
         plan();
-        return e;
       });
-    };
-    var stopQuietly = function () {
-      stopped = true;
-      stopTimers();
     };
     // An answer of the poll (the chat's own, or the part a live poll carried).
     var took = function (j, slow) {
@@ -7239,14 +7380,13 @@
         return;
       }
       if (j.gen !== gen) {
-        plan();
+        plan(veiled ? 0 : undefined);
         return;
       }
+      lastGood = Date.now();
       backoff = slow ? Math.min(maxMs, Math.max(backoff * 2, paceNow() * 2)) : 0;
       if (veiled) {
-        veiled = false;
-        body.hidden = false;
-        tell('');
+        unveil();
       }
       if (j.pace && typeof j.pace === 'object') {
         each(['shut', 'open', 'hidden'], function (k) {
@@ -7254,6 +7394,9 @@
             pace[k] = j.pace[k];
           }
         });
+      }
+      if (typeof j.cut === 'number') {
+        cut = j.cut;
       }
       var grew = false;
       var before = notifyBy;
@@ -7279,20 +7422,24 @@
         }
       });
       notifyBy = nowBy;
+      lastTotal = total;
       heard(total, grew);
       drawCount();
       var more = false;
-      if (j.open && open && j.open.c === open.c && Array.isArray(j.open.msgs)) {
-        merge(j.open.msgs);
+      var dropped = expire();
+      if (j.open && open && !open.loading && j.open.c === open.c && Array.isArray(j.open.msgs)) {
+        merge(open, j.open.msgs, false);
         if (typeof j.open.after === 'number' && j.open.after > open.after) {
           open.after = j.open.after;
         }
         more = j.open.more === true;
-        if (j.open.msgs.length > 0) {
+        if (j.open.msgs.length > 0 || dropped) {
           drawOpen(false);
         }
-        markRead();
+      } else if (dropped) {
+        drawOpen(false);
       }
+      markRead();
       if (view === 'list' && isOpen()) {
         drawList();
       }
@@ -7301,10 +7448,42 @@
       }
       plan(more ? 0 : undefined);
     };
+    // Messages past the owner's 12 months (the poll's cut) leave the page, their photos too (M13).
+    var expire = function () {
+      if (!open || !cut) {
+        return false;
+      }
+      var gone = false;
+      for (var k in open.msgs) {
+        if (Object.prototype.hasOwnProperty.call(open.msgs, k) && typeof open.msgs[k].ts === 'number' && open.msgs[k].ts > 0 && open.msgs[k].ts < cut) {
+          var f = open.msgs[k].f;
+          if (f && typeof f.k === 'string') {
+            each(['t', 'f'], function (v) {
+              if (photos[f.k + v]) {
+                photos[f.k + v].removeAttribute('src');
+                delete photos[f.k + v];
+              }
+            });
+          }
+          delete open.msgs[k];
+          gone = true;
+        }
+      }
+      return gone;
+    };
 
+    var safe = function (fn) {
+      return function () {
+        try {
+          return fn.apply(null, arguments);
+        } catch (e) {
+          return null; // the chat never breaks the page or the live poll (M19)
+        }
+      };
+    };
     chatHook = {
       // the live poll tells whether it carries the chat now (it runs, is shown and not paused)
-      carry: function (on) {
+      carry: safe(function (on) {
         if (stopped) {
           return;
         }
@@ -7318,17 +7497,17 @@
         if (was && !carried && !asked) {
           plan(Math.max(0, dueAt - Date.now()));
         }
-      },
+      }),
       // the fields the live poll adds when the chat is due (null: not due, or a chat poll is out)
-      due: function () {
-        if (!carried || stopped || own || asked || Date.now() < dueAt) {
+      due: safe(function () {
+        if (!carried || stopped || own || asked || Date.now() < dueAt || privacyGone()) {
           return null;
         }
         asked = true;
         return fields('chat_');
-      },
-      // the live poll's answer: its `chat` part (null: none came, or the poll failed)
-      took: function (part, out) {
+      }),
+      // the live poll's answer: its `chat` part (null: none came, or the poll failed); out: the live poll was signed out
+      took: safe(function (part, out) {
         if (!asked) {
           return;
         }
@@ -7347,7 +7526,9 @@
           carried = false; // twice without the chat: its own poll again
         }
         plan(misses >= 2 ? 0 : undefined);
-      }
+      }),
+      // the live poll or a draft's save was signed out or refused: the chat goes too, asked or not (H4)
+      wipe: safe(function () { wipe(); })
     };
 
     // ---- the people (names for the list, the @ picker)
@@ -7400,7 +7581,7 @@
       return li;
     };
     var drawList = function () {
-      if (veiled || stopped) {
+      if (stopped) {
         return;
       }
       view = 'list';
@@ -7437,12 +7618,52 @@
       body.appendChild(pl);
     };
 
+    // ---- the composer of each conversation (H1)
+    var drawPicked = function () {
+      if (!picked) {
+        return;
+      }
+      clear(picked);
+      var d = open ? draftOf(open.c) : null;
+      var f = d ? d.file : null;
+      picked.hidden = !f;
+      if (!f) {
+        return;
+      }
+      picked.appendChild(make('span', 'chat-fname', f.name + ' (' + sizeWord(f.size) + ')'));
+      var x = button('chat-icon', '×', function () {
+        if (open) {
+          var dd = draftOf(open.c);
+          dd.file = null;
+          dd.key = null;
+        }
+        drawPicked();
+      });
+      x.setAttribute('aria-label', w('remove_file'));
+      picked.appendChild(x);
+    };
+    var keepDraft = function () {
+      if (open) {
+        draftOf(open.c).text = box.value;
+      }
+    };
+    var showDraft = function () {
+      var d = open ? draftOf(open.c) : null;
+      box.value = d ? d.text : '';
+      fileIn.value = '';
+      if (mentionList) {
+        clear(mentionList);
+        mentionList.hidden = true;
+      }
+      drawPicked();
+    };
+
     // ---- a conversation (4.2, 4.7)
     var drawHead = function () {
       if (!open) {
         return;
       }
-      var name = open.kind === 'team' ? w('team') : nameOf(open.with);
+      var name = open.kind === 'team' ? w('team') : (people[open.with] ? people[open.with].name : '');
       if (titleEl) {
         titleEl.textContent = name;
       }
@@ -7458,8 +7679,9 @@
       if (stopped) {
         return;
       }
+      keepDraft();
       var withId = c === 'team' ? 0 : parseInt(c.slice(1), 10);
-      open = { c: c, kind: c === 'team' ? 'team' : 'private', with: withId, msgs: {}, after: 0, more: false, oldest: 0, read: 0, loading: true, due: [] };
+      open = { c: c, kind: c === 'team' ? 'team' : 'private', with: withId, msgs: {}, after: 0, more: false, oldest: 0, read: 0, shown: 0, loading: true };
       view = 'conv';
       clear(body);
       tell('');
@@ -7467,8 +7689,8 @@
         backBtn.hidden = false;
       }
       drawHead();
-      var loading = make('p', 'chat-day', w('loading'));
-      body.appendChild(loading);
+      showDraft();
+      body.appendChild(make('p', 'chat-day', w('loading')));
       history(null);
       if (form.hidden) {
         (backBtn || closeBtn).focus();
@@ -7489,17 +7711,21 @@
       }
       call(CHAT_URL.history, data).then(function (x) {
         if (open !== mine || !x.j || x.status !== 200 || x.j.c !== mine.c || x.j.gen !== gen) {
-          if (x.status === 400 || x.status === 404) {
+          if (open === mine && (x.status === 400 || x.status === 404)) {
             tell(err(x.j && x.j.error));
           }
           return;
         }
-        merge(Array.isArray(x.j.msgs) ? x.j.msgs : []);
+        if (typeof x.j.cut === 'number') {
+          cut = x.j.cut;
+        }
+        merge(mine, Array.isArray(x.j.msgs) ? x.j.msgs : [], true);
         if (!before && typeof x.j.after === 'number') {
           mine.after = Math.max(mine.after, x.j.after);
         }
         mine.more = x.j.more === true;
         mine.loading = false;
+        expire();
         drawOpen(!before);
         markRead();
         plan();
@@ -7509,9 +7735,10 @@
         }
       });
     };
-    // Merge by pub: a message is replaced only by a higher revision (M7); an answer for another conversation never comes here.
-    var merge = function (msgs) {
-      if (!open) {
+    // Merge by pub into the conversation they were asked for: a message is replaced only by a higher revision (M7); the history's own
+    // cursor (oldest) moves only with the history's answers (M9).
+    var merge = function (into, msgs, fromHistory) {
+      if (!into) {
         return;
       }
       var at = window.performance && window.performance.now ? window.performance.now() : Date.now();
@@ -7519,15 +7746,15 @@
         if (!m || typeof m.p !== 'string' || !/^[0-9a-f]{32}$/.test(m.p) || typeof m.n !== 'number' || typeof m.r !== 'number') {
           return;
         }
-        var had = open.msgs[m.p];
+        if (fromHistory && (!into.oldest || m.n < into.oldest)) {
+          into.oldest = m.n;
+        }
+        var had = into.msgs[m.p];
         if (had && had.r >= m.r) {
           return;
         }
         m.until = m.mine === 1 && m.d !== 1 && m.s > 0 ? at + m.s * 1000 : 0;
-        open.msgs[m.p] = m;
-        if (!open.oldest || m.n < open.oldest) {
-          open.oldest = m.n;
-        }
+        into.msgs[m.p] = m;
       });
     };
     var ordered = function () {
@@ -7556,11 +7783,64 @@
     var sizeWord = function (z) {
       return z >= 1048576 ? fill(w('size_mb'), [(z / 1048576).toFixed(1)]) : fill(w('size_kb'), [Math.max(1, Math.round(z / 1024))]);
     };
-    var fileUrl = function (k, thumb) {
-      var u = CHAT_URL.file + '?t=' + k + (thumb ? '&v=thumb' : '');
-      return CHAT_FILE.test(u) ? u : '';
+    // A file's picture by a single-use ticket (H5): asked once (in one POST for the chat's photos), the same element when drawn again.
+    var photo = function (token, thumb, alt) {
+      var k = token + (thumb ? 't' : 'f');
+      if (!photos[k]) {
+        var img = make('img', 'chat-thumb');
+        img.alt = alt;
+        photos[k] = img;
+        wanted.push([token, thumb, img]);
+      }
+      return photos[k];
     };
-    // The text as text nodes, CW numbers of the reader's prefixes as buttons (4.11); nothing is ever drawn from markup.
+    var askTickets = function () {
+      each([true, false], function (thumb) {
+        var these = wanted.filter(function (x) { return x[1] === thumb; }).slice(0, 40);
+        if (these.length === 0) {
+          return;
+        }
+        wanted = wanted.filter(function (x) { return these.indexOf(x) < 0; });
+        var data = new window.URLSearchParams();
+        data.append('k', these.map(function (x) { return x[0]; }).join(','));
+        data.append('v', thumb ? 'thumb' : '');
+        call(CHAT_URL.ticket, data).then(function (x) {
+          var t = x.status === 200 && x.j && x.j.tickets && typeof x.j.tickets === 'object' ? x.j.tickets : {};
+          each(these, function (it) {
+            var u = typeof t[it[0]] === 'string' ? CHAT_URL.file + '?t=' + t[it[0]] : '';
+            if (CHAT_FILE.test(u) && photos[it[0] + (it[1] ? 't' : 'f')] === it[2]) {
+              it[2].src = u;
+            }
+          });
+        }).catch(function () {
+          each(these, function (it) { delete photos[it[0] + (it[1] ? 't' : 'f')]; }); // asked again at the next drawing
+        });
+      });
+    };
+    // The whole file, downloaded by a single-use ticket through a link (the page's guard lets a download through).
+    var download = function (token) {
+      var data = new window.URLSearchParams();
+      data.append('k', token);
+      data.append('v', '');
+      gesture();
+      call(CHAT_URL.ticket, data).then(function (x) {
+        var t = x.status === 200 && x.j && x.j.tickets ? x.j.tickets[token] : null;
+        var u = typeof t === 'string' ? CHAT_URL.file + '?t=' + t : '';
+        if (!CHAT_FILE.test(u)) {
+          tell(err('chat_not_found'));
+          return;
+        }
+        var a = make('a', 'visually-hidden');
+        a.setAttribute('download', '');
+        a.setAttribute('href', u);
+        a.setAttribute('tabindex', '-1');
+        root.appendChild(a);
+        a.click();
+        root.removeChild(a);
+      }).catch(function () {
+        tell(w('failed'), true);
+      });
+    };
     // A web address stays plain text whole, numbers in it too (PLAN 2.8).
     var WEB = /\b(?:https?:\/\/|www\.)\S+/gi;
     var numbersInto = function (el, part) {
@@ -7622,20 +7902,10 @@
       });
     };
     var fileView = function (li, f) {
-      var url = fileUrl(f.k, false);
-      if (!url) {
-        return;
-      }
       if (f.kind === 'photo' && f.th === 1) {
-        var a = make('a', 'chat-photo');
-        a.href = url;
-        a.setAttribute('download', '');
-        var img = make('img', 'chat-thumb');
-        img.alt = f.n;
-        img.loading = 'lazy';
-        img.src = fileUrl(f.k, true);
-        a.appendChild(img);
-        li.appendChild(a);
+        var img = photo(f.k, true, f.n);
+        img.addEventListener('click', function () { download(f.k); });
+        li.appendChild(img);
         return;
       }
       var card = make('div', 'chat-file-card');
@@ -7643,16 +7913,11 @@
       card.appendChild(make('span', 'chat-meta', (w('type_' + f.x) || f.x) + ', ' + sizeWord(f.z)));
       if (f.kind === 'photo') {
         card.appendChild(button('', w('show_photo'), function () {
-          var img2 = make('img', 'chat-thumb');
-          img2.alt = f.n;
-          img2.src = url;
-          card.parentNode.replaceChild(img2, card);
+          card.parentNode.replaceChild(photo(f.k, false, f.n), card);
+          askTickets();
         }));
       } else {
-        var open2 = make('a', '', w('open_file'));
-        open2.href = url;
-        open2.setAttribute('download', '');
-        card.appendChild(open2);
+        card.appendChild(button('', w('open_file'), function () { download(f.k); }));
       }
       li.appendChild(card);
     };
@@ -7660,7 +7925,7 @@
       var li = make('li', 'chat-msg' + (m.mine === 1 ? ' mine' : '') + (m.m === 1 ? ' mention' : '') + (m.d === 1 ? ' gone' : ''));
       li.setAttribute('data-p', m.p);
       var meta = make('span', 'chat-meta');
-      meta.appendChild(make('span', 'chat-name', nameOf(m.by)));
+      meta.appendChild(make('span', 'chat-name', nameOf(m)));
       meta.appendChild(document.createTextNode(' ' + m.at + (m.e === 1 ? ' · ' + w('edited') : '')));
       li.appendChild(meta);
       if (m.d === 1) {
@@ -7672,7 +7937,7 @@
         textInto(t, m.t);
         li.appendChild(t);
       }
-      if (m.f && typeof m.f.k === 'string') {
+      if (m.f && typeof m.f.k === 'string' && /^[0-9a-f]{32}$/.test(m.f.k)) {
         fileView(li, m.f);
       }
       if (m.until > clock) {
@@ -7684,13 +7949,13 @@
       return li;
     };
     var drawOpen = function (toEnd) {
-      if (!open || veiled || stopped || view !== 'conv') {
+      if (!open || stopped || view !== 'conv') {
         return;
       }
       var atEnd = toEnd || body.scrollHeight - body.scrollTop - body.clientHeight < 40;
       var keepFocus = document.activeElement && body.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA';
       if (keepFocus) {
-        return; // an edit is being typed: the next answer draws it
+        return; // an edit is being typed: the next answer draws it (and only what is drawn counts as read: M10)
       }
       clear(body);
       if (open.more) {
@@ -7702,6 +7967,7 @@
       var clock = window.performance && window.performance.now ? window.performance.now() : Date.now();
       var lastDay = '';
       var next = 0;
+      var top = 0;
       var all = ordered();
       if (all.length === 0 && !open.loading) {
         log.appendChild(make('li', 'chat-day', w('empty')));
@@ -7712,11 +7978,14 @@
           lastDay = m.day;
         }
         log.appendChild(msgView(m, clock));
+        top = Math.max(top, m.n);
         if (m.until > clock && (next === 0 || m.until < next)) {
           next = m.until;
         }
       });
       body.appendChild(log);
+      open.shown = Math.max(open.shown, top);
+      askTickets();
       if (atEnd) {
         body.scrollTop = body.scrollHeight;
       }
@@ -7731,44 +8000,45 @@
         }, Math.max(250, next - clock + 50));
       }
     };
+    // The read marker: through the messages actually drawn, of the conversation open when it was sent; a failure sends it again (M10).
     var markRead = function () {
-      if (!open || !isOpen() || view !== 'conv' || !focused() || veiled) {
+      if (!open || !isOpen() || view !== 'conv' || !focused() || veiled || open.loading) {
         return;
       }
-      var top = 0;
-      var all = ordered();
-      for (var i = 0; i < all.length; i++) {
-        top = Math.max(top, all[i].n);
-      }
-      if (top <= open.read) {
+      var mine = open;
+      var top = mine.shown;
+      if (top <= mine.read) {
         return;
       }
-      open.read = top;
+      var was = mine.read;
+      mine.read = top;
       var data = new window.URLSearchParams();
-      data.append('c', open.c);
+      data.append('c', mine.c);
       data.append('n', String(top));
       call(CHAT_URL.read, data).then(function (x) {
-        if (x.status === 200 && x.j && typeof x.j.unread === 'number') {
-          var row = rowOf(open ? open.c : '');
-          if (row) {
-            unread -= row.unread - x.j.unread;
-            row.unread = x.j.unread;
-            drawCount();
-          }
-          if (store) {
-            store.setItem('cw-chat-ping', String(Date.now())); // the other tabs look again now
-          }
+        if (x.status !== 200 || !x.j || typeof x.j.unread !== 'number') {
+          mine.read = Math.min(mine.read, was);
+          return;
+        }
+        var row = rowOf(mine.c);
+        if (row) {
+          unread -= row.unread - x.j.unread;
+          row.unread = x.j.unread;
+          drawCount();
+        }
+        if (Date.now() - lastPing > 5000) {
+          lastPing = Date.now();
+          sset('cw-chat-ping', String(lastPing)); // the other tabs look again (each at most once in a few seconds: M18)
         }
       }).catch(function () {
-        if (open) {
-          open.read = 0;
-        }
+        mine.read = Math.min(mine.read, was);
       });
     };
 
     // ---- edit and delete my own message within the 10 minutes (counted down from the answer's arrival)
     var editMsg = function (li, m) {
       gesture();
+      var mine = open;
       var t = li.querySelector('.chat-text');
       var area = make('textarea', 'chat-edit-box');
       area.value = m.t;
@@ -7780,16 +8050,23 @@
         data.append('m', m.p);
         data.append('r', String(m.r));
         data.append('text', area.value);
-        data.append('mentions', mentionIds(area.value).join(','));
+        data.append('mentions', ''); // an edit has its own picks (none): the message keeps its own mentions while their names stay (L24)
         call(CHAT_URL.edit, data).then(function (x) {
+          if (open !== mine) {
+            return; // another conversation is open now: this answer is not for it (M8)
+          }
           if (x.status === 200 && x.j && x.j.msg) {
             area.blur();
-            merge([x.j.msg]);
+            merge(mine, [x.j.msg], false);
             drawOpen(false);
             return;
           }
           tell(err(x.j && x.j.error));
-        }).catch(function () { tell(w('failed'), true); });
+        }).catch(function () {
+          if (open === mine) {
+            tell(w('failed'), true);
+          }
+        });
       }));
       tools.appendChild(button('', w('cancel'), function () {
         area.blur();
@@ -7810,6 +8087,7 @@
     };
     var askDelete = function (li, m) {
       gesture();
+      var mine = open;
       var old = li.querySelector('.chat-tools');
       var tools = make('div', 'chat-tools');
       tools.appendChild(make('span', '', w('delete_ask')));
@@ -7819,13 +8097,20 @@
         data.append('m', m.p);
         data.append('r', String(m.r));
         call(CHAT_URL.del, data).then(function (x) {
+          if (open !== mine) {
+            return; // M8
+          }
           if (x.status === 200 && x.j && x.j.msg) {
-            merge([x.j.msg]);
+            merge(mine, [x.j.msg], false);
             drawOpen(false);
             return;
           }
           tell(err(x.j && x.j.error));
-        }).catch(function () { tell(w('failed'), true); });
+        }).catch(function () {
+          if (open === mine) {
+            tell(w('failed'), true);
+          }
+        });
       }));
       tools.appendChild(button('', w('cancel'), function () { drawOpen(false); }));
       if (old) {
@@ -7838,42 +8123,31 @@
       gestureAt = Date.now();
       lastInput = gestureAt;
     };
-    var mentionIds = function (text) {
+    var mentionIds = function (d, text) {
       var out = [];
       if (!open || open.kind !== 'team') {
         return out;
       }
-      for (var label in mentionPick) {
-        if (Object.prototype.hasOwnProperty.call(mentionPick, label) && text.indexOf('@' + label) !== -1 && out.indexOf(mentionPick[label]) === -1) {
-          out.push(mentionPick[label]);
+      for (var label in d.picks) {
+        if (Object.prototype.hasOwnProperty.call(d.picks, label) && text.indexOf('@' + label) !== -1 && out.indexOf(d.picks[label]) === -1) {
+          out.push(d.picks[label]);
         }
       }
       return out;
     };
-    var drawPicked = function () {
-      if (!picked) {
-        return;
-      }
-      clear(picked);
-      var f = fileIn.files && fileIn.files[0];
-      picked.hidden = !f;
-      if (!f) {
-        return;
-      }
-      picked.appendChild(make('span', 'chat-fname', f.name + ' (' + sizeWord(f.size) + ')'));
-      picked.appendChild(button('chat-icon', '×', function () {
-        fileIn.value = '';
-        drawPicked();
-      }));
-      picked.lastChild.setAttribute('aria-label', w('remove_file'));
-    };
-    var sending = false;
     var send = function () {
-      if (stopped || sending || !open || form.hidden) {
+      if (stopped || !open || form.hidden) {
         return;
       }
-      var text = box.value;
-      var f = fileIn.files && fileIn.files[0] ? fileIn.files[0] : null;
+      var mine = open;
+      var c = mine.c;
+      var d = draftOf(c);
+      d.text = box.value;
+      if (d.sending) {
+        return;
+      }
+      var text = d.text;
+      var f = d.file;
       if (text.trim() === '' && !f) {
         return;
       }
@@ -7886,36 +8160,46 @@
         return;
       }
       gesture();
-      sending = true;
-      sendKey = sendKey || hex();
+      d.sending = true;
+      d.key = d.key || hex();
       var data = new window.FormData();
-      data.append('c', open.c);
-      data.append('k', sendKey);
+      data.append('c', c);
+      data.append('k', d.key);
       data.append('text', text);
-      data.append('mentions', mentionIds(text).join(','));
+      data.append('mentions', mentionIds(d, text).join(','));
       if (f) {
         data.append('file', f, f.name);
       }
-      var mine = open;
       tell(w('sending'), true);
       call(CHAT_URL.send, data).then(function (x) {
-        sending = false;
+        d.sending = false;
         if (x.status === 200 && x.j && x.j.msg) {
-          sendKey = null;
-          box.value = '';
-          fileIn.value = '';
-          mentionPick = {};
-          drawPicked();
-          tell('');
+          // the draft is emptied only if it is still the one sent (a word typed meanwhile is kept)
+          if (d.text === text && d.file === f) {
+            d.text = '';
+            d.file = null;
+            d.picks = {};
+            d.key = null;
+            if (open === mine) {
+              box.value = '';
+              drawPicked();
+            }
+          } else {
+            d.key = null;
+          }
           if (open === mine) {
-            merge([x.j.msg]);
+            tell('');
+            merge(mine, [x.j.msg], false);
             drawOpen(true);
             plan(0);
           }
           return;
         }
         if (x.status === 409 && x.j && x.j.error === 'chat_key_reused') {
-          sendKey = null;
+          d.key = null;
+        }
+        if (open !== mine) {
+          return;
         }
         if (x.status >= 500 && x.j && x.j.error !== 'chat_folder' && x.j.error !== 'chat_busy') {
           notSent();
@@ -7923,8 +8207,8 @@
         }
         tell(err(x.j && x.j.error));
       }).catch(function (e) {
-        sending = false;
-        if (!stopped && String(e && e.message) !== 'stale') {
+        d.sending = false;
+        if (!stopped && open === mine && String(e && e.message) !== 'stale') {
           notSent();
         }
       });
@@ -7980,14 +8264,16 @@
     };
     var pickMention = function (id) {
       var label = people[id] ? people[id].name : '';
-      if (label === '') {
+      if (label === '' || !open) {
         return;
       }
       var at = box.selectionStart || 0;
       var upto = box.value.slice(0, at).replace(/@([^\s@]{0,30})$/, '@' + label + ' ');
       box.value = upto + box.value.slice(at);
       box.selectionStart = box.selectionEnd = upto.length;
-      mentionPick[label] = id;
+      var d = draftOf(open.c);
+      d.picks[label] = id;
+      d.text = box.value;
       mentionAt = -1;
       drawMentions();
       box.focus();
@@ -7998,7 +8284,11 @@
       }
       box.style.height = 'auto';
       box.style.height = Math.min(120, box.scrollHeight) + 'px';
-      sendKey = null;
+      if (open) {
+        var d = draftOf(open.c);
+        d.text = box.value;
+        d.key = null;
+      }
       drawMentions();
     });
     box.addEventListener('keydown', function (ev) {
@@ -8026,14 +8316,21 @@
         send();
       }
     });
+    // A chosen file belongs to the conversation open now, never to the input (which is emptied at once: H1).
     fileIn.addEventListener('change', function () {
       gesture();
-      sendKey = null;
-      var f = fileIn.files && fileIn.files[0];
-      if (f && f.size > maxBytes) {
-        fileIn.value = '';
+      var f = fileIn.files && fileIn.files[0] ? fileIn.files[0] : null;
+      fileIn.value = '';
+      if (!open || !f) {
+        drawPicked();
+        return;
+      }
+      var d = draftOf(open.c);
+      d.key = null;
+      if (f.size > maxBytes) {
         tell(fill(w('too_big'), [Math.round(maxBytes / 1048576)]));
       } else {
+        d.file = f;
         tell('');
       }
       drawPicked();
@@ -8045,6 +8342,9 @@
 
     // ---- the panel: a dialog that is not modal; Esc shuts it and the focus goes back to the bubble (4.12)
     var show = function () {
+      if (veiled) {
+        return;
+      }
       panel.hidden = false;
       bubble.setAttribute('aria-expanded', 'true');
       if (open && view === 'conv') {
@@ -8082,8 +8382,10 @@
     }
     if (backBtn) {
       backBtn.addEventListener('click', function () {
+        keepDraft();
         open = null;
         tell('');
+        clearComposer();
         drawList();
         var b = body.querySelector('button');
         if (b) {
@@ -8094,9 +8396,7 @@
     }
     if (soundBtn) {
       soundBtn.addEventListener('click', function () {
-        if (store) {
-          store.setItem(soundKey, soundOn() ? 'off' : 'on');
-        }
+        sset(soundKey, soundOn() ? 'off' : 'on');
         drawSound();
       });
     }
@@ -8109,7 +8409,7 @@
       ev.stopPropagation();
     });
 
-    // ---- above the page's own bars (4.4): the bubble stands 12 px above the highest bar shown at the bottom; the toast above the bubble
+    // ---- above the page's own bars (4.4; M23): the bubble stands 12 px above the highest bar shown near the bottom, a floating one too
     var BARS = '.tabbar, .doc-bar, .decide-bar, .item-bar, .actions.sticky, .bulkbar, .aj-foot';
     var liftFrame = 0;
     var lift = function () {
@@ -8118,11 +8418,11 @@
       var h = window.innerHeight;
       var top = 0;
       each(document.querySelectorAll(BARS), function (bar) {
-        if (bar.offsetParent === null && window.getComputedStyle(bar).position !== 'fixed') {
+        if (bar.hidden || (bar.offsetParent === null && window.getComputedStyle(bar).position !== 'fixed')) {
           return;
         }
         var r = bar.getBoundingClientRect();
-        if (r.height > 0 && r.top < h && r.bottom >= h - 2) {
+        if (r.height > 0 && r.top < h && r.bottom > h - 160) {
           top = Math.max(top, h - r.top);
         }
       });
@@ -8137,6 +8437,10 @@
     window.addEventListener('scroll', liftSoon, { passive: true });
     if (window.ResizeObserver) {
       new window.ResizeObserver(liftSoon).observe(document.body);
+    }
+    if (window.MutationObserver) {
+      // a bar that appears or goes (rows ticked, a save's bar, the bulk bar) moves the bubble at once
+      new window.MutationObserver(liftSoon).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden'] });
     }
 
     // ---- the person, the tab, the other tabs
@@ -8158,32 +8462,32 @@
         return;
       }
       if (!hidden()) {
-        veiled = true; // nothing shows until a fresh poll of this account answers (4.14)
-        body.hidden = true;
+        veil(); // nothing shows until a fresh poll of this account answers (4.14)
         plan(0);
       }
     });
+    window.addEventListener('pagehide', function () {
+      veil(); // concealed before the page is kept in the back/forward cache (H2)
+    });
     window.addEventListener('pageshow', function (ev) {
       if (ev.persisted && !stopped) {
-        veiled = true;
-        body.hidden = true;
+        veil();
         plan(0);
       }
     });
     window.addEventListener('storage', function (ev) {
       if (ev.key === 'cw-chat-out' && ev.newValue) {
         wipe();
-      } else if (ev.key === 'cw-chat-ping' && !carried && !own && !stopped) {
+      } else if (ev.key === 'cw-chat-ping' && !carried && !own && !stopped && !hidden() && Date.now() - lastPing > 5000) {
+        lastPing = Date.now(); // a hidden tab keeps its pace; a shown one looks again at most once in a few seconds (M18)
         plan(0);
       }
     });
     each(document.querySelectorAll('form.signout'), function (f) {
       f.addEventListener('submit', function () {
-        if (store) {
-          store.setItem('cw-chat-out', String(Date.now()));
-          store.removeItem('cw-chat-out');
-          store.removeItem(heardKey);
-        }
+        sset('cw-chat-out', String(Date.now()));
+        sdel('cw-chat-out');
+        wipe(); // here too, at once (H2)
       });
     });
     document.addEventListener('kg-swapped', retitle);
@@ -8577,6 +8881,9 @@
       drawNote();
     };
     var signedOut = function () {
+      if (chatOf()) {
+        chatOf().wipe(); // the staff chat goes with the session, asked on this poll or not (CW-1271, the final review's H4)
+      }
       note = { key: 'out', fill: function (el) {
         el.appendChild(make('span', [], say('signed-out')));
         if (login.indexOf('/ui/login') === 0) {
@@ -8785,6 +9092,9 @@
           cancel();
           if (chatAsk && chatOf()) {
             chatOf().took(j && j.out !== true && j.refused !== true ? j.chat : null, !!(j && j.out === true));
+          }
+          if (j && j.refused === true && chatOf()) {
+            chatOf().wipe(); // a 400, 403 or 404 of this poll: the staff chat goes too (H4)
           }
           if (stopped || left) {
             return;
@@ -9104,6 +9414,9 @@
             }
             if (!on || locked) {
               return;
+            }
+            if (e && (e.status === 401 || e.status === 403) && chatOf()) {
+              chatOf().wipe(); // the staff chat goes with the session (H4)
             }
             if (e && e.status >= 400 && e.status < 500) {
               // An answer that is no fragment (a request CW cannot take): never tried again; its boxes stay not saved.

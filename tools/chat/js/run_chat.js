@@ -128,7 +128,7 @@ const boot = async (W, make) => { await answerAll(W, make || auto); W.advance(60
 const answerAll = async (W, make) => { for (let i = 0; i < 20; i++) { const o = W.open(); if (o.length === 0) { return; } for (const p of o) { await W.reply(p, make(p)); } } };
 const ticketsFor = (p) => { const out = {}; (p.body.k || '').split(',').filter(Boolean).forEach((k, i) => { out[k] = 'f'.repeat(30) + String(10 + i); }); return { tickets: out }; };
 const auto = (p) => (p.url === '/ui/chat/people' ? people : (p.url === '/ui/chat/history' ? { me: ME, gen: 1, c: p.body.c, msgs: [], more: false, after: 0, last: 0 }
-  : (p.url === '/ui/chat/ticket' ? ticketsFor(p) : poll())));
+  : (p.url === '/ui/chat/ticket' ? ticketsFor(p) : poll({ gen: Number((p.body && p.body.gen) || 1) }))));
 const text = (e) => e._text + e.children.map(text).join('');
 
 (async () => {
@@ -234,12 +234,15 @@ const text = (e) => e._text + e.children.map(text).join('');
   }
   {
     const W = world();
+    await boot(W);
+    W.bubble.click();
     await answerAll(W, auto);
     W.fire('pageshow', { persisted: true });
     W.advance(0);
-    check('4 back/forward cache: nothing shown until a fresh poll answers', W.body.hidden === true && W.open().length === 1);
-    await W.reply(W.last('/ui/chat/poll'), poll());
-    check('4 the fresh poll of the same account: shown again', W.body.hidden === false);
+    check('4 back/forward cache: the panel concealed until a fresh poll answers', W.panel.hidden === true && W.open().length === 1, [W.panel.hidden, W.open().length]);
+    const fresh = W.last('/ui/chat/poll');
+    await W.reply(fresh, poll({ gen: Number(fresh.body.gen) }));
+    check('4 the fresh poll of the same account: shown again', W.panel.hidden === false);
     W.done();
   }
   // ---- 5. The sound (4.8): after a gesture; a NEW private message or mention outside the open chat; one tab; per staff id -------------
@@ -249,7 +252,7 @@ const text = (e) => e._text + e.children.map(text).join('');
     check('5 the first answer sets the marker, no sound', W.store['cw-chat-heard-7'] === '0' && W.beeps.length === 0, W.store);
     W.advance(16000);
     await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], notify: 1 }));
-    check('5 before any key or tap: no sound, the marker moves', W.beeps.length === 0 && W.store['cw-chat-heard-7'] === '1', [W.beeps.length, W.store]);
+    check('5 before any key or tap: no sound, the marker left for a tab that can play (M22)', W.beeps.length === 0 && W.store['cw-chat-heard-7'] === '0', [W.beeps.length, W.store]);
     W.key();
     W.advance(16000);
     await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 2, notify: 2 }], notify: 2 }));
@@ -276,7 +279,7 @@ const text = (e) => e._text + e.children.map(text).join('');
     check('6 hidden: the hidden pace (60 s)', W.nextAt() === 60000 || W.nextAt() === 59000 || W.nextAt() === 61000, W.nextAt());
     W.document.visibilityState = 'visible';
     W.document.listeners.filter((l) => l.t === 'visibilitychange').forEach((l) => l.fn(new Ev('visibilitychange')));
-    check('6 shown again: veiled until a poll answers, which goes at once', W.body.hidden === true && W.nextAt() === 0, [W.body.hidden, W.nextAt()]);
+    check('6 shown again: concealed until a poll answers, which goes at once', W.panel.hidden === true && W.nextAt() === 0, [W.panel.hidden, W.nextAt()]);
     W.done();
   }
   // ---- 7. A live draft page: ONE request a tick; the chat rides the live poll when due; the handoff both ways (4.6) ----------------------

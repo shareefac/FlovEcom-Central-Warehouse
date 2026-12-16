@@ -53,7 +53,7 @@ final class ChatPrivacyTest extends ChatTestCase
                 // the download ticket asked for the hidden file and for a made-up one: the same answer (no ticket)
                 $th = $web->post('/ui/chat/ticket', ['csrf' => $t, 'k' => $x['token'], 'v' => $v]);
                 $tm = $web->post('/ui/chat/ticket', ['csrf' => $t, 'k' => $made, 'v' => $v]);
-                self::assertSame([200, '{"tickets":[]}'], [$th->status, $th->body], "{$name} ticket {$v}");
+                self::assertSame([200, '{"tickets":{}}'], [$th->status, $th->body], "{$name} ticket {$v}");
                 self::assertSame($tm->body, $th->body, "{$name} ticket {$v}: hidden = made-up");
                 $hid = $this->fetchFile($web, $x['token'], $v === 'thumb');
                 $mad = $this->fetchFile($web, $made, $v === 'thumb');

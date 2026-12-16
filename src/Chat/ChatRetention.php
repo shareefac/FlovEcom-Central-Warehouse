@@ -12,7 +12,7 @@ use CW\Db;
  *   rows     in chunks, one transaction each: the file names of messages sent more than KEEP_MONTHS ago are queued in chat_file_gone, then
  *            those messages go (their file rows by cascade). This runs EVEN WHEN THE FOLDER IS MISSING: the names wait in the queue. The
  *            conversations touched have their unread counters counted again. Conversation rows and read markers stay (a few dozen rows).
- *   holds    space reservations older than an hour (a crashed upload's) go.
+ *   holds    space reservations older than an hour (a crashed upload's) go, and download tickets older than an hour (ChatTickets).
  *   files    only when the folder passes ChatFiles::check (its own realpath, the owner's only, clear of every other store, marked with this
  *            schema): each queued name is unlinked (a name already gone counts) and leaves the queue; one that cannot be unlinked stays, its
  *            tries counted, for the next night. Then the orphan sweep: chat- names and .part files older than a day that no row names.
@@ -57,10 +57,10 @@ final class ChatRetention
             $in = implode(', ', array_fill(0, count($ids), '?'));
             $removed += $db->transaction(static function (Db $db) use ($ids, $in): int {
                 // the names first (durable, lesson 14), then the rows; a file row goes with its message (ON DELETE CASCADE)
-                $db->exec("INSERT INTO chat_file_gone (stored_as, queued_at, tries) SELECT f.stored_as, NOW(6), 0 FROM chat_file f WHERE f.message_id IN ({$in}) "
-                    . 'ON DUPLICATE KEY UPDATE tries = chat_file_gone.tries', $ids);
-                $db->exec("INSERT INTO chat_file_gone (stored_as, queued_at, tries) SELECT f.thumb_as, NOW(6), 0 FROM chat_file f WHERE f.message_id IN ({$in}) "
-                    . 'AND f.thumb_as IS NOT NULL ON DUPLICATE KEY UPDATE tries = chat_file_gone.tries', $ids);
+                $db->exec("INSERT INTO chat_file_gone (stored_as, bytes, queued_at, tries) SELECT f.stored_as, f.size_bytes, NOW(6), 0 FROM chat_file f "
+                    . "WHERE f.message_id IN ({$in}) ON DUPLICATE KEY UPDATE tries = chat_file_gone.tries", $ids);
+                $db->exec("INSERT INTO chat_file_gone (stored_as, bytes, queued_at, tries) SELECT f.thumb_as, f.thumb_bytes, NOW(6), 0 FROM chat_file f "
+                    . "WHERE f.message_id IN ({$in}) AND f.thumb_as IS NOT NULL ON DUPLICATE KEY UPDATE tries = chat_file_gone.tries", $ids);
                 return $db->exec("DELETE FROM chat_message WHERE id IN ({$in})", $ids);
             });
             if (count($rows) < $chunk) {
@@ -71,6 +71,7 @@ final class ChatRetention
             ChatStore::recount($db, $conv);
         }
         $db->exec('DELETE FROM chat_upload WHERE made_at < NOW(6) - INTERVAL ' . ChatPolicy::RESERVATION_MINUTES . ' MINUTE');
+        ChatTickets::purge($db);
 
         $why = ChatFiles::check($db, $dir);
         if ($why !== null) {
@@ -103,14 +104,12 @@ final class ChatRetention
                 $db->exec("UPDATE chat_file_gone SET tries = LEAST(tries + 1, 65535) WHERE stored_as IN ({$in})", $kept);
             }
         }
-        $named = [];
-        foreach ($db->column('SELECT stored_as FROM chat_file UNION ALL SELECT thumb_as FROM chat_file WHERE thumb_as IS NOT NULL') as $n) {
-            $named[(string) $n] = true;
-        }
-        $unlinked += ChatFiles::sweep($dir, $named, time(), false);
+        // the orphan sweep: streamed, in batches, within the same time limit, never a name still queued (M14)
+        $swept = $filesDone ? ChatFiles::sweep($db, $dir, time(), $tick, $deadline) : ['removed' => 0, 'done' => false];
+        $unlinked += $swept['removed'];
         $waiting = (int) $db->value('SELECT COUNT(*) FROM chat_file_gone');
         return ['chat_messages' => ['cutoff' => $cut, 'removed' => $removed, 'done' => $done],
-            'chat_files' => ['cutoff' => $cut, 'removed' => $unlinked, 'done' => $filesDone && $waiting === 0]
+            'chat_files' => ['cutoff' => $cut, 'removed' => $unlinked, 'done' => $filesDone && $swept['done'] && $waiting === 0]
                 + ($waiting === 0 ? [] : ['kept_reason' => $waiting . ' file(s) could not be removed yet: tried again next night'])];
     }
 

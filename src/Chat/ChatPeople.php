@@ -60,37 +60,55 @@ final class ChatPeople
     }
 
     /**
-     * The people a person may see in the chat: every chat person, plus anyone no longer one with whom $me has a private chat (shown last,
-     * marked off), each with the label everyone sees: the display name, and "Name (username)" where two shown share a name (M11).
+     * Every person's label, the SAME for every reader (the final review's M11: never worked out from a reader's own private chats, which would
+     * tell who chats with whom): the display name, and "Name (part of the username before the @)" where two accounts of any state share the
+     * name; the whole username where those still clash (CH39). One read of the staff list (a few dozen rows).
      *
-     * @return list<array{id: int, name: string, on: bool}>
+     * @return array<int, string> staff id => label
      */
-    public static function listFor(Db $db, int $me): array
+    public static function labels(Db $db): array
     {
-        $rows = $db->all('SELECT u.id, u.display_name, u.username, ' . self::sql() . ' AS on_ FROM staff_user u WHERE ' . self::sql()
-            . ' OR u.id IN (SELECT IF(c.user_lo = ?, c.user_hi, c.user_lo) FROM chat_conversation c WHERE c.kind = \'private\' AND (c.user_lo = ? OR c.user_hi = ?))',
-            [$me, $me, $me]);
+        $rows = $db->all('SELECT id, display_name, username FROM staff_user ORDER BY id');
         $names = [];
         foreach ($rows as $r) {
             $k = mb_strtolower(trim((string) $r['display_name']));
             $names[$k] = ($names[$k] ?? 0) + 1;
         }
         $out = [];
-        $labels = [];
+        $count = [];
+        $users = [];
         foreach ($rows as $r) {
             $name = trim((string) $r['display_name']);
-            // the username is the e-mail address on most accounts (StaffAdmin::create): only its part before the @ is shown (CH39)
             $user = (string) $r['username'];
             $short = str_contains($user, '@') ? (string) strstr($user, '@', true) : $user;
             $label = ($names[mb_strtolower($name)] ?? 0) > 1 ? $name . ' (' . $short . ')' : $name;
-            $labels[mb_strtolower($label)] = ($labels[mb_strtolower($label)] ?? 0) + 1;
-            $out[] = ['id' => (int) $r['id'], 'name' => $label, 'on' => (int) $r['on_'] === 1, 'user' => $user];
+            $out[(int) $r['id']] = $label;
+            $users[(int) $r['id']] = [$name, $user];
+            $count[mb_strtolower($label)] = ($count[mb_strtolower($label)] ?? 0) + 1;
         }
-        foreach ($out as $i => $p) {
-            if ($labels[mb_strtolower($p['name'])] > 1) {
-                $out[$i]['name'] = trim((string) preg_replace('/ \([^()]*\)$/', '', $p['name'])) . ' (' . $p['user'] . ')'; // still two: the whole username
+        foreach ($out as $id => $label) {
+            if ($count[mb_strtolower($label)] > 1) {
+                $out[$id] = $users[$id][0] . ' (' . $users[$id][1] . ')'; // still two: the whole username
             }
-            unset($out[$i]['user']);
+        }
+        return $out;
+    }
+
+    /**
+     * The people a person may see in the chat: every chat person, plus anyone no longer one with whom $me has a private chat (shown last,
+     * marked off), each with the label everyone sees (labels()).
+     *
+     * @return list<array{id: int, name: string, on: bool}>
+     */
+    public static function listFor(Db $db, int $me): array
+    {
+        $rows = $db->all('SELECT u.id, ' . self::sql() . ' AS on_ FROM staff_user u WHERE ' . self::sql()
+            . ' OR u.id IN (SELECT IF(c.user_lo = ?, c.user_hi, c.user_lo) FROM chat_conversation c WHERE c.kind = \'private\' AND (c.user_lo = ? OR c.user_hi = ?))',
+            [$me, $me, $me]);
+        $labels = self::labels($db);
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['id' => (int) $r['id'], 'name' => $labels[(int) $r['id']] ?? '', 'on' => (int) $r['on_'] === 1];
         }
         usort($out, static fn (array $a, array $b): int => [$a['on'] ? 0 : 1, mb_strtolower($a['name']), $a['id']] <=> [$b['on'] ? 0 : 1, mb_strtolower($b['name']), $b['id']]);
         return $out;

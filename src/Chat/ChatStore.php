@@ -53,28 +53,44 @@ final class ChatStore
     }
 
     /**
-     * Mention ids as sent ("3,7"), kept only when that person is a chat person of the team room and the text still holds "@<their label>"
-     * (PLAN 4.10, M11). Private chats mention nobody.
+     * Mention ids as sent ("3,7", or a list), kept only when that person is a chat person now ($eligible) and the text still holds
+     * "@<their label>" (PLAN 4.10, M11; labels from ChatPeople::labels, the same for every reader). Private chats mention nobody.
      *
-     * @param list<array{id: int, name: string, on: bool}> $people ChatPeople::listFor
+     * @param string|list<int>|null $sent
+     * @param array<int, string> $labels
+     * @param list<int> $eligible
      * @return list<int> sorted
      */
-    public static function mentions(?string $sent, string $text, array $people, int $me): array
+    public static function mentions(string|array|null $sent, string $text, array $labels, array $eligible, int $me): array
     {
         $out = [];
-        foreach (explode(',', (string) $sent) as $raw) {
-            $id = preg_match('/^[1-9][0-9]{0,9}$/D', trim($raw)) === 1 ? (int) trim($raw) : 0;
-            if ($id === 0 || $id === $me || in_array($id, $out, true)) {
-                continue;
-            }
-            foreach ($people as $p) {
-                if ($p['id'] === $id && $p['on'] && mb_stripos($text, '@' . $p['name'], 0, 'UTF-8') !== false) {
-                    $out[] = $id;
-                }
+        foreach (self::ids($sent) as $id) {
+            if ($id !== $me && in_array($id, $eligible, true) && isset($labels[$id]) && $labels[$id] !== ''
+                && mb_stripos($text, '@' . $labels[$id], 0, 'UTF-8') !== false) {
+                $out[] = $id;
             }
         }
         sort($out);
+        return array_slice(array_values(array_unique($out)), 0, 20);
+    }
+
+    /** Staff ids as sent ("3,7") or given, each once, at most 20. @param string|list<int>|null $sent @return list<int> */
+    public static function ids(string|array|null $sent): array
+    {
+        $out = [];
+        foreach (is_array($sent) ? $sent : explode(',', (string) $sent) as $raw) {
+            $raw = trim((string) $raw);
+            if (preg_match('/^[1-9][0-9]{0,9}$/D', $raw) === 1 && !in_array((int) $raw, $out, true)) {
+                $out[] = (int) $raw;
+            }
+        }
         return array_slice($out, 0, 20);
+    }
+
+    /** Whether $me has sent the minute's most already (read before any file work; the send checks again under the sender's lock: M17). */
+    public static function flooded(Db $db, int $me): bool
+    {
+        return (int) $db->value('SELECT COUNT(*) FROM chat_message WHERE sender_id = ? AND created_at > NOW(6) - INTERVAL 1 MINUTE', [$me]) >= ChatPolicy::FLOOD_PER_MINUTE;
     }
 
     /** The team room's id, made when missing (TestDb::clean empties it; F12). */
@@ -93,35 +109,43 @@ final class ChatStore
      *
      * @param array{name: string, sha256: string, bytes: int, thumb: ?array{name: string, sha256: string, bytes: int}, mime: string, kind: string,
      *              orig: string, reservation: int, token: string}|null $file the token made by the caller, so it can tell its own file from another
-     * @param list<int> $mentions already filtered (mentions())
+     * @param string|list<int>|null $mentionsSent the ids the page sent: filtered here, under the locks (M21)
      * @return array{id: int, pub: string, no: int, rev: int, conversation: int, token: ?string}
      */
-    public function send(int $me, string $c, string $text, ?array $file, string $key, array $mentions, string $fp): array
+    public function send(int $me, string $c, string $text, ?array $file, string $key, string|array|null $mentionsSent, string $fp): array
     {
-        return $this->db->transaction(function (Db $db) use ($me, $c, $text, $file, $key, $mentions, $fp): array {
-            if (!ChatPeople::is($db, $me)) {
-                throw ChatErrors::refuse('chat_person_off', 409);
-            }
+        return $this->db->transaction(function (Db $db) use ($me, $c, $text, $file, $key, $mentionsSent, $fp): array {
+            $other = null;
             if ($c === 'team') {
                 $convId = self::teamId($db);
-                $others = array_values(array_filter(ChatPeople::all($db), static fn (int $id): bool => $id !== $me));
             } else {
                 $pair = ChatAccess::pair($me, $c) ?? throw ChatErrors::refuse('chat_not_found', 404);
                 $other = $pair[0] === $me ? $pair[1] : $pair[0];
-                if (!ChatPeople::is($db, $other)) {
+                if ($db->value('SELECT 1 FROM staff_user WHERE id = ?', [$other]) === null) {
                     throw ChatErrors::refuse('chat_person_off', 409);
                 }
                 // the first private message by both people at once: one row (M4); its id whether made now or there already
                 $db->exec("INSERT INTO chat_conversation (kind, user_lo, user_hi, created_at) VALUES ('private', ?, ?, NOW(6)) "
                     . 'ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)', [$pair[0], $pair[1]]);
                 $convId = (int) $db->value('SELECT LAST_INSERT_ID()');
-                $others = [$other];
-                $mentions = [];
             }
             $db->one('SELECT id FROM chat_conversation WHERE id = ? FOR UPDATE', [$convId]);
-            if ((int) $db->value('SELECT COUNT(*) FROM chat_message WHERE sender_id = ? AND created_at > NOW(6) - INTERVAL 1 MINUTE', [$me]) >= ChatPolicy::FLOOD_PER_MINUTE) {
+            // The people this message names, locked in staff id order (one order for every send: no deadlock) and read again under the
+            // locks (the final review's M21): the sender (whose lock also makes the minute's count exact across rooms: M17), the other
+            // person of a private chat, the people mentioned. Switched off meanwhile: refused, or not mentioned.
+            $candidates = $c === 'team' ? self::ids($mentionsSent) : [];
+            $lock = array_values(array_unique(array_merge([$me], $other === null ? [] : [$other], $candidates)));
+            sort($lock);
+            $db->all('SELECT id FROM staff_user WHERE id IN (' . implode(', ', array_fill(0, count($lock), '?')) . ') ORDER BY id FOR UPDATE', $lock);
+            $eligible = ChatPeople::which($db, $lock);
+            if (!in_array($me, $eligible, true) || ($other !== null && !in_array($other, $eligible, true))) {
+                throw ChatErrors::refuse('chat_person_off', 409);
+            }
+            if (self::flooded($db, $me)) {
                 throw ChatErrors::refuse('chat_flood', 429);
             }
+            $mentions = $candidates === [] ? [] : self::mentions($candidates, $text, ChatPeople::labels($db), $eligible, $me);
+            $others = $other !== null ? [$other] : array_values(array_filter(ChatPeople::all($db), static fn (int $id): bool => $id !== $me));
             $db->exec('UPDATE chat_conversation SET seq = seq + 1, last_no = last_no + 1 WHERE id = ?', [$convId]);
             $at = (array) $db->one('SELECT seq, last_no FROM chat_conversation WHERE id = ?', [$convId]);
             $rev = (int) $at['seq'];
@@ -169,7 +193,11 @@ final class ChatStore
         if ($text === '' && $msg['f_token'] === null) {
             throw ChatErrors::refuse('chat_empty', 400);
         }
-        $mentions = $msg['c_kind'] === 'team' ? self::mentions($mentionsSent, $text, ChatPeople::listFor($this->db, $me), $me) : [];
+        // the message's own mentions stay while their label is still in the text; an edit adds only the ids it sent itself (L24)
+        $stored = is_string($msg['mentions'] ?? null) ? json_decode((string) $msg['mentions'], true) : [];
+        $candidates = array_values(array_unique(array_merge(is_array($stored) ? array_map('intval', $stored) : [], self::ids($mentionsSent))));
+        $mentions = $msg['c_kind'] === 'team' && $candidates !== []
+            ? self::mentions($candidates, $text, ChatPeople::labels($this->db), ChatPeople::which($this->db, $candidates), $me) : [];
         return $this->change($me, $msg, $rev, static function (Db $db, int $id, int $newRev) use ($me, $rev, $text, $mentions): int {
             return $db->exec('UPDATE chat_message SET body = ?, mentions = ?, edited_at = NOW(6), rev = ? WHERE id = ? AND sender_id = ? AND rev = ? AND deleted_at IS NULL AND '
                 . ChatPolicy::editSql('created_at'), [$text, $mentions === [] ? null : json_encode($mentions, JSON_THROW_ON_ERROR), $newRev, $id, $me, $rev]);
@@ -193,11 +221,14 @@ final class ChatStore
             if ($n !== 1) {
                 return $n;
             }
-            $f = $db->one('SELECT id, stored_as, thumb_as FROM chat_file WHERE message_id = ? FOR UPDATE', [$id]);
+            $f = $db->one('SELECT id, stored_as, thumb_as, size_bytes, thumb_bytes FROM chat_file WHERE message_id = ? FOR UPDATE', [$id]);
             if ($f !== null) {
-                $names = array_values(array_filter([(string) $f['stored_as'], $f['thumb_as'] === null ? null : (string) $f['thumb_as']]));
-                foreach ($names as $name) {
-                    $db->exec('INSERT INTO chat_file_gone (stored_as, queued_at, tries) VALUES (?, NOW(6), 0) ON DUPLICATE KEY UPDATE stored_as = stored_as', [$name]);
+                $sizes = [(string) $f['stored_as'] => (int) $f['size_bytes']] + ($f['thumb_as'] === null ? [] : [(string) $f['thumb_as'] => (int) $f['thumb_bytes']]);
+                $names = array_keys($sizes);
+                foreach ($sizes as $name => $bytes) {
+                    // its bytes still count against the cap until it is unlinked (M16)
+                    $db->exec('INSERT INTO chat_file_gone (stored_as, bytes, queued_at, tries) VALUES (?, ?, NOW(6), 0) ON DUPLICATE KEY UPDATE stored_as = stored_as',
+                        [$name, $bytes]);
                 }
                 $db->exec('DELETE FROM chat_file WHERE id = ?', [(int) $f['id']]);
             }

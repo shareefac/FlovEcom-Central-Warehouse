@@ -43,13 +43,23 @@ final class ChatFilesTest extends ChatTestCase
         return $p;
     }
 
+    private const RELS = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+
+    /** The package's own relationship to its main part, as Office writes it. */
+    private static function rootRels(string $target): string
+    {
+        return self::RELS . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="' . $target . '"/></Relationships>';
+    }
+
     /** A workbook as Excel orders it ([Content_Types].xml first), with extra types and parts. @param array<string, string> $parts */
     private function workbook(string $main = self::WB, string $types = '', array $parts = [], bool $libreOrder = false): string
     {
-        $ct = self::CT_HEAD . '<Override PartName="/xl/workbook.xml" ContentType="' . $main . '"/>' . $types . '</Types>';
-        $base = ['_rels/.rels' => '<Relationships/>', 'xl/workbook.xml' => '<workbook/>', 'xl/worksheets/sheet1.xml' => '<worksheet/>'];
-        $entries = $libreOrder ? ['xl/_rels/workbook.xml.rels' => '<Relationships/>'] + $base + $parts + ['[Content_Types].xml' => $ct]
-            : ['[Content_Types].xml' => $ct] + $base + $parts;
+        $ct = self::CT_HEAD . '<Override PartName="/xl/workbook.xml" ContentType="' . $main . '"/>'
+            . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' . $types . '</Types>';
+        $wbRels = self::RELS . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>';
+        $base = ['_rels/.rels' => self::rootRels('xl/workbook.xml'), 'xl/workbook.xml' => '<workbook/>', 'xl/worksheets/sheet1.xml' => '<worksheet/>'];
+        $entries = $libreOrder ? ['xl/_rels/workbook.xml.rels' => $wbRels] + $base + $parts + ['[Content_Types].xml' => $ct]
+            : ['[Content_Types].xml' => $ct] + $base + ['xl/_rels/workbook.xml.rels' => $wbRels] + $parts;
         return $this->zip($entries);
     }
 
@@ -63,9 +73,11 @@ final class ChatFilesTest extends ChatTestCase
         $cases = [
             'openspout xlsx' => [$openspout, 'a.xlsx', 'file', ChatFiles::XLSX],
             'Excel order' => [$this->workbook(), 'b.xlsx', 'file', ChatFiles::XLSX],
-            'LibreOffice order' => [$this->workbook(self::WB, '', ['xl/comments1.xml' => '<comments/>', 'xl/drawings/vmlDrawing1.vml' => '<xml/>'], true), 'c.xlsx', 'file', ChatFiles::XLSX],
+            'LibreOffice order' => [$this->workbook(self::WB, '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
+                . '<Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>',
+                ['xl/comments1.xml' => '<comments/>', 'xl/drawings/vmlDrawing1.vml' => '<xml/>'], true), 'c.xlsx', 'file', ChatFiles::XLSX],
             'docx' => [$this->zip(['[Content_Types].xml' => self::CT_HEAD . '<Override PartName="/word/document.xml" ContentType="' . self::DOC . '"/></Types>',
-                '_rels/.rels' => '<Relationships/>', 'word/document.xml' => '<w:document/>']), 'd.docx', 'file', ChatFiles::DOCX],
+                '_rels/.rels' => self::rootRels('word/document.xml'), 'word/document.xml' => '<w:document/>']), 'd.docx', 'file', ChatFiles::DOCX],
             'pdf' => [$this->tmpFile(self::pdfBytes()), 'e.pdf', 'file', 'application/pdf'],
             'csv' => [$this->tmpFile("code,qty\nCW-000123,4\n"), 'f.csv', 'file', 'text/csv'],
             'txt' => [$this->tmpFile("A made-up note.\n"), 'g.txt', 'file', 'text/plain'],

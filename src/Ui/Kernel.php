@@ -117,7 +117,7 @@ final class Kernel
     public const LIMITED_ANY = ['GET /ui', 'GET /ui/', 'GET /ui/password', 'POST /ui/password', 'POST /ui/logout', 'GET /ui/profit/not-billed',
         // CW-1271 (the owner's Q1, 16 Dec 2026 11:15 UK: "Yes, include Salman"): the staff chat's routes, nothing else (ChatPolicy::LIMITED_IN_CHAT)
         'POST /ui/chat/poll', 'GET /ui/chat/people', 'POST /ui/chat/history', 'POST /ui/chat/send', 'POST /ui/chat/edit', 'POST /ui/chat/delete',
-        'POST /ui/chat/read', 'GET /ui/chat/file', 'POST /ui/chat/go'];
+        'POST /ui/chat/read', 'POST /ui/chat/ticket', 'GET /ui/chat/file', 'POST /ui/chat/go'];
 
     private const BUSY_CODES = [1205, 1213];
     private const UNAVAILABLE_CODES = [1040, 1044, 1045, 1049, 1203, 2002, 2003, 2005, 2006, 2013];
@@ -205,11 +205,14 @@ final class Kernel
     {
         $r->withHeader('Content-Security-Policy', self::CSP)
             ->withHeader('X-Content-Type-Options', 'nosniff')
-            ->withHeader('X-Frame-Options', 'DENY')
+            ->withHeader('X-Frame-Options', 'DENY');
+        if ($r->header('Referrer-Policy') === null) {
             // Not 'no-referrer': under it a browser sends `Origin: null` on the page's own form posts (Fetch
-            // spec), so checkOrigin() refused every sign-in from a real browser (U24).
-            ->withHeader('Referrer-Policy', 'same-origin')
-            ->withHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+            // spec), so checkOrigin() refused every sign-in from a real browser (U24). (A staff chat file, a download, sets its own,
+            // no-referrer: CW-1271, the final review's H5.)
+            $r->withHeader('Referrer-Policy', 'same-origin');
+        }
+        $r->withHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
             ->withHeader('Cross-Origin-Opener-Policy', 'same-origin')
             ->withHeader('Cross-Origin-Resource-Policy', 'same-origin');
         if ($r->header('Cache-Control') === null) {
@@ -249,8 +252,9 @@ final class Kernel
 
         // One Sessions for the request: its limits (the settings session.*) are read once (SL2), here and by the controllers (Context).
         $sessions = new Sessions($db);
-        // A passive route (the poll of who is here on a draft) marks the session seen only when it says the person did something (LV4).
-        $who = $sessions->resolve($req->cookie(self::SESSION_COOKIE), !$route->passive || $req->field('active') === '1');
+        // A passive route (the poll of who is here on a draft) marks the session seen only when it says the person did something (LV4), and
+        // only once its origin and token have passed (guarded(); CW-1271, the final review's M20): a refused post never extends a session.
+        $who = $sessions->resolve($req->cookie(self::SESSION_COOKIE), !$route->passive);
         $this->deadCookie = $who === null && $req->cookie(self::SESSION_COOKIE) !== null;
         $pre = $req->cookie(self::PRE_COOKIE);
         $pre = $pre !== null && preg_match('/^[A-Za-z0-9_-]{43}$/D', $pre) === 1 ? $pre : null;
@@ -384,6 +388,9 @@ final class Kernel
                     return (new AuthController())->expired($ctx);
                 }
                 throw new CwException('csrf', Words::error('csrf'), 403);
+            }
+            if ($route->passive && $who !== null && $req->field('active') === '1') {
+                $ctx->sessions()->touch($who->sessionId); // the person did something: seen now, after the checks (M20)
             }
         }
         return ($route->handler)($ctx);

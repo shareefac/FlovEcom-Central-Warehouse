@@ -64,7 +64,8 @@ final class ChatPoll
                 }
             }
             $on = array_flip(ChatPeople::which($db, $others));
-            $out = ['me' => $me, 'gen' => $in['gen'], 'mode' => 'on', 'pace' => self::pace($s), 'list' => [], 'unread' => 0, 'notify' => 0];
+            // cut: where the owner's 12 months begin now, so a page left open drops what passed them (the final review's M13)
+            $out = ['me' => $me, 'gen' => $in['gen'], 'mode' => 'on', 'pace' => self::pace($s), 'list' => [], 'unread' => 0, 'notify' => 0, 'cut' => ChatView::cut()];
             foreach ($list as $conv) {
                 $c = ChatAccess::nameOf($conv, $me);
                 $with = $conv['kind'] === 'team' ? 0 : (int) substr($c, 1);
@@ -85,8 +86,9 @@ final class ChatPoll
                     $rows = ChatAccess::after($db, $me, $conv['id'], $in['after'], ChatPolicy::POLL_PAGE);
                     $open['more'] = count($rows) > ChatPolicy::POLL_PAGE;
                     $rows = array_slice($rows, 0, ChatPolicy::POLL_PAGE);
+                    $labels = $rows === [] ? [] : ChatPeople::labels($db);
                     foreach ($rows as $r) {
-                        $open['msgs'][] = ChatView::message($r, $me);
+                        $open['msgs'][] = ChatView::message($r, $me, $labels);
                         $open['after'] = (int) $r['rev'];
                     }
                     $open['last'] = $conv['last_no'];
@@ -117,9 +119,11 @@ final class ChatPoll
             }
             $rows = ChatAccess::before($db, $me, $conv['id'], $before, ChatPolicy::HISTORY_PAGE);
             $out['more'] = count($rows) > ChatPolicy::HISTORY_PAGE;
+            $labels = $rows === [] ? [] : ChatPeople::labels($db);
             foreach (array_reverse(array_slice($rows, 0, ChatPolicy::HISTORY_PAGE)) as $r) {
-                $out['msgs'][] = ChatView::message($r, $me);
+                $out['msgs'][] = ChatView::message($r, $me, $labels);
             }
+            $out['cut'] = ChatView::cut();
             return $out;
         });
     }

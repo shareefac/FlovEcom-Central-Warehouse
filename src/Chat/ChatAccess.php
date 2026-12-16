@@ -23,6 +23,7 @@ final class ChatAccess
     public const VIS = "(c.kind = 'team' OR c.user_lo = ? OR c.user_hi = ?)";
     /** What a page may be shown of a message (and its file), plus the seconds left of its 10 minutes by the database's clock. */
     private const MSG = 'm.id, m.pub, m.conversation_id, m.msg_no, m.rev, m.sender_id, m.body, m.mentions, m.created_at, m.edited_at, m.deleted_at, '
+        . 'UNIX_TIMESTAMP(m.created_at) AS ts, '
         . 'GREATEST(0, TIMESTAMPDIFF(SECOND, NOW(6), m.created_at + INTERVAL ' . ChatPolicy::EDIT_MINUTES . ' MINUTE)) AS edit_s, '
         . 'f.token AS f_token, f.name AS f_name, f.mime AS f_mime, f.kind AS f_kind, f.size_bytes AS f_size, (f.thumb_as IS NOT NULL) AS f_thumb';
 
@@ -116,12 +117,18 @@ final class ChatAccess
             . 'LEFT JOIN chat_file f ON f.message_id = m.id WHERE m.pub = ? AND ' . self::VIS . ' AND ' . ChatPolicy::keepSql('m.created_at'), [$pub, $me, $me]);
     }
 
-    /** My own message sent with page key $key (a send repeated), with its fingerprint and conversation. @return array<string, mixed>|null */
-    public static function mine(Db $db, int $me, string $key): ?array
+    /**
+     * My own message sent with page key $key (a send repeated, or one whose answer was lost): ONLY what tells a repeat (its public id, its
+     * fingerprint and whether it is still within the 12 months), never its content (the final review's M12: the content is read with
+     * message(), which keeps the 12-month rule).
+     *
+     * @return array{pub: string, request_fp: string, live: bool}|null
+     */
+    public static function keyed(Db $db, int $me, string $key): ?array
     {
-        return $db->one('SELECT ' . self::MSG . ', m.request_fp, c.kind AS c_kind, c.user_lo AS c_lo, c.user_hi AS c_hi FROM chat_message m '
-            . 'JOIN chat_conversation c ON c.id = m.conversation_id LEFT JOIN chat_file f ON f.message_id = m.id WHERE m.sender_id = ? AND m.client_key = ? AND '
-            . self::VIS, [$me, $key, $me, $me]);
+        $r = $db->one('SELECT m.pub, m.request_fp, (' . ChatPolicy::keepSql('m.created_at') . ') AS live_ FROM chat_message m '
+            . 'JOIN chat_conversation c ON c.id = m.conversation_id WHERE m.sender_id = ? AND m.client_key = ? AND ' . self::VIS, [$me, $key, $me, $me]);
+        return $r === null ? null : ['pub' => (string) $r['pub'], 'request_fp' => (string) $r['request_fp'], 'live' => (int) $r['live_'] === 1];
     }
 
     /**
