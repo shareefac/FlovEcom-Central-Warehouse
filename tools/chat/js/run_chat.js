@@ -45,9 +45,10 @@ const world = (opts = {}) => {
   w.performance = { now: () => clock };
   w.AbortController = AbortController;
   const store = {};
-  w.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+  w.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { if (opts.badStore) { throw new Error('quota'); } store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; } };
   let lockHeld = false;
-  w.navigator = { locks: { request: (name, o, fn) => { const got = !lockHeld; if (got) { lockHeld = true; } return Promise.resolve(fn(got ? { name } : null)).then((v) => { if (got) { lockHeld = false; } return v; }); } },
+  w.navigator = opts.noLocks ? { sendBeacon: () => true } : { locks: { request: (name, o, fn) => { const got = !lockHeld; if (got) { lockHeld = true; } return Promise.resolve(fn(got ? { name } : null)).then((v) => { if (got) { lockHeld = false; } return v; }); } },
     sendBeacon: () => true };
   const beeps = [];
   w.AudioContext = function () { this.currentTime = 0; this.destination = {}; this.createOscillator = () => ({ frequency: {}, connect() {}, start: (t) => beeps.push(t), stop() {} });
@@ -71,6 +72,7 @@ const world = (opts = {}) => {
   Math.random = () => 0.5;
   const attrs = { 'data-chat': '', hidden: '', 'data-chat-me': String(ME), 'data-chat-poll': '/ui/chat/poll', 'data-chat-people': '/ui/chat/people', 'data-chat-history': '/ui/chat/history',
     'data-chat-send': '/ui/chat/send', 'data-chat-edit': '/ui/chat/edit', 'data-chat-delete': '/ui/chat/delete', 'data-chat-read': '/ui/chat/read', 'data-chat-file': '/ui/chat/file',
+    'data-chat-ticket': '/ui/chat/ticket', 'data-chat-privacy-ms': String(opts.privacy || 1800000),
     'data-chat-go': '/ui/chat/go', 'data-chat-shut-ms': '15000', 'data-chat-open-ms': '4000', 'data-chat-hidden-ms': '60000', 'data-chat-idle-ms': '120000',
     'data-chat-active-ms': '60000', 'data-chat-max-ms': '30000', 'data-chat-slow-ms': '2000', 'data-chat-jitter-ms': '1000', 'data-chat-edit-s': '600',
     'data-chat-max-chars': '2000', 'data-chat-max-bytes': '10485760', 'data-chat-prefixes': opts.prefixes === undefined ? 'PO GRN CW' : opts.prefixes, 'data-chat-today': '2026-12-16',
@@ -124,7 +126,9 @@ const poll = (o = {}) => Object.assign({ me: ME, gen: 1, mode: 'on', pace: { shu
 const people = { me: ME, people: [{ id: 3, name: 'Fazil', on: true }, { id: 4, name: 'Moh', on: true }] };
 const boot = async (W, make) => { await answerAll(W, make || auto); W.advance(600); await answerAll(W, make || auto); };
 const answerAll = async (W, make) => { for (let i = 0; i < 20; i++) { const o = W.open(); if (o.length === 0) { return; } for (const p of o) { await W.reply(p, make(p)); } } };
-const auto = (p) => (p.url === '/ui/chat/people' ? people : (p.url === '/ui/chat/history' ? { me: ME, gen: 1, c: p.body.c, msgs: [], more: false, after: 0, last: 0 } : poll()));
+const ticketsFor = (p) => { const out = {}; (p.body.k || '').split(',').filter(Boolean).forEach((k, i) => { out[k] = 'f'.repeat(30) + String(10 + i); }); return { tickets: out }; };
+const auto = (p) => (p.url === '/ui/chat/people' ? people : (p.url === '/ui/chat/history' ? { me: ME, gen: 1, c: p.body.c, msgs: [], more: false, after: 0, last: 0 }
+  : (p.url === '/ui/chat/ticket' ? ticketsFor(p) : poll())));
 const text = (e) => e._text + e.children.map(text).join('');
 
 (async () => {
@@ -166,15 +170,18 @@ const text = (e) => e._text + e.children.map(text).join('');
     const links = W.body.all().filter((e) => e.cls().includes('chat-link'));
     check('2 links only for the page\'s prefixes', links.map(text).join(',') === 'PO-000123,GRN-000216', links.map(text));
     check('2 the text is text nodes and buttons, never markup', W.body.all().every((e) => !('innerHTML' in e.attrs)));
+    const tk = W.reqs.find((r) => r.url === '/ui/chat/ticket');
+    check('2 a photo: its thumbnail asked by a ticket (POST, the token in the body)', tk && tk.body.k === 'a'.repeat(32) && tk.body.v === 'thumb' && tk.opts.method === 'POST', tk && tk.body);
     const img = W.body.all().find((e) => e.tagName === 'IMG');
-    check('2 a photo: its thumbnail by token, lazily', img && img.attrs.src === undefined && img.src === '/ui/chat/file?t=' + 'a'.repeat(32) + '&v=thumb' && img.loading === 'lazy', img && [img.src, img.loading]);
+    check('2 ... then shown by its single-use ticket, never the token', img && img.src === '/ui/chat/file?t=' + 'f'.repeat(30) + '10', img && img.src);
+    check('2 no address holds the file\'s token', W.reqs.every((r) => r.url.indexOf('a'.repeat(32)) < 0));
     links[0].click();
     await flush();
     const go = W.last('/ui/chat/go');
     check('2 a number is sent in the body, never the URL', go && go.url === '/ui/chat/go' && go.body.n === 'PO-000123', go && go.body);
     await W.reply(go, { to: '/ui/purchasing/orders/12' });
     const allUrls = W.reqs.map((r) => r.url);
-    check('2 every address is one of the chat\'s, with no number or id', allUrls.every((u) => /^\/ui\/chat\/(poll|people|history|send|edit|delete|read|go)$/.test(u)), allUrls);
+    check('2 every address is one of the chat\'s, with no number or id', allUrls.every((u) => /^\/ui\/chat\/(poll|people|history|send|edit|delete|read|ticket|go)$/.test(u)), allUrls);
     check('2 the read marker: the highest number shown, in the body', W.reqs.some((r) => r.url === '/ui/chat/read' && r.body.c === 'team' && r.body.n === '2'), W.reqs.filter((r) => r.url === '/ui/chat/read').map((r) => r.body));
     check('2 my own message has Edit and Delete while its seconds last', text(W.body).includes('W-Edit') && text(W.body).includes('W-Delete'));
     W.advance(301000);
@@ -371,6 +378,272 @@ const text = (e) => e._text + e.children.map(text).join('');
     check('10 {"mode":"off"}: the widget goes, nothing more is sent', W.root.hidden === true && W.pending() === 0);
     W.done();
   }
+  // each check below runs on its own: a script error in one is a FAIL of it, never the end of the run
+  const section = async (fn) => { try { await fn(); } catch (e) { check('a section ran without an error', false, String(e && e.stack).slice(0, 400)); } };
+  // ======== The final review of b3a581b7 (Codex astra; the lead's FINAL_DECISIONS.md), written red first ========
+  const openRoom = async (W, name, hist) => {
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes(name)).click();
+    await answerAll(W, (p) => (p.url === '/ui/chat/history' && hist ? hist(p) : auto(p)));
+  };
+  const back = (W) => { W.panel.all().find((e) => e.attrs['data-chat-back'] !== undefined).click(); };
+  const pick = (W, name) => { W.fileIn.files = [{ name, size: 1000 }]; W.fileIn.dispatchEvent(new Ev('change', { bubbles: true })); };
+  const typeBox = (W, t) => { W.box.value = t; W.box.selectionStart = t.length; W.box.dispatchEvent(new Ev('input', { bubbles: true })); };
+  // ---- H1: one composer per conversation: a private draft and its file never go to another room ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil');
+    typeBox(W, 'secret words');
+    pick(W, 'secret.pdf');
+    check('H1 the private draft and its file show', W.box.value === 'secret words' && text(W.form).includes('secret.pdf'), text(W.form));
+    back(W);
+    await openRoom(W, 'W-Team room');
+    check('H1 another room: an empty box, no file', W.box.value === '' && !text(W.form).includes('secret.pdf'), [W.box.value, text(W.form)]);
+    typeBox(W, 'hello team');
+    W.box.dispatchEvent(new Ev('keydown', { bubbles: true, key: 'Enter' }));
+    await flush();
+    const s = W.last('/ui/chat/send');
+    check('H1 the team send carries no private file and its own text', s && s.body.c === 'team' && s.body.text === 'hello team' && !('file' in s.body), s && s.body);
+    await W.reply(s, { msg: msg({ p: '0'.repeat(31) + '9', n: 9, r: 9, by: ME, mine: 1, t: 'hello team' }) });
+    back(W);
+    await openRoom(W, 'Fazil');
+    check('H1 back in the private chat: its own draft and file again', W.box.value === 'secret words' && text(W.form).includes('secret.pdf'), [W.box.value, text(W.form)]);
+    W.box.dispatchEvent(new Ev('keydown', { bubbles: true, key: 'Enter' }));
+    await flush();
+    const s2 = W.last('/ui/chat/send');
+    check('H1 the private send carries its file', s2 && s2.body.c === 'p3' && s2.body.file === '[file]', s2 && s2.body);
+    typeBox(W, 'secret words and more');
+    await W.reply(s2, { msg: msg({ p: '0'.repeat(31) + 'a', n: 10, r: 10, by: ME, mine: 1, t: 'secret words' }) });
+    check('H1 a draft changed while it was sent is kept', W.box.value === 'secret words and more', W.box.value);
+    W.done();
+  });
+  // ---- H2: a tab put away is concealed whole; only a poll asked afterwards shows it again; a local sign-out wipes here too ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 1, more: false, msgs: [msg({ t: 'private words' })] }));
+    pick(W, 'private.pdf');
+    W.advance(4100);
+    const early = W.last('/ui/chat/poll');
+    W.fire('pagehide', { persisted: true });
+    check('H2 put away: the whole panel concealed (partner, draft, file)', W.panel.hidden === true, W.panel.hidden);
+    W.fire('pageshow', { persisted: true });
+    check('H2 restored: still concealed', W.panel.hidden === true);
+    await W.reply(early, poll({ open: { c: 'p3', msgs: [], after: 5 } }));
+    check('H2 a poll asked before it was put away never shows it again', W.panel.hidden === true);
+    W.advance(10);
+    const fresh = W.last('/ui/chat/poll');
+    check('H2 a fresh poll goes', fresh && fresh !== early && !fresh.settled);
+    await W.reply(fresh, poll({ gen: Number(fresh.body.gen) }));
+    check('H2 the fresh poll of the same account shows it again', W.panel.hidden === false && text(W.body).includes('private words'), text(W.body));
+    W.signout.dispatchEvent(new Ev('submit', { bubbles: true }));
+    check('H2 a sign-out in this tab wipes here too', !text(W.body).includes('private words') && text(W.note) === 'W-signed out' && !text(W.form).includes('private.pdf'));
+    W.done();
+  });
+  // ---- H3: a terminal answer of the poll (404, 400: the way back has no chat) wipes, never just stops ----
+  for (const code of [404, 400]) { await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 1, more: false, msgs: [msg({ t: 'private words' })] }));
+    W.advance(4100);
+    await W.reply(W.last('/ui/chat/poll'), null, code);
+    check(`H3 a poll ${code}: wiped`, !text(W.body).includes('private words') && text(W.note) === 'W-signed out' && W.pending() === 0, [text(W.body), W.pending()]);
+    W.done();
+  }); }
+  // ---- H4: a live poll's 401 or 403 wipes the chat, chat asked or not ----
+  for (const code of [401, 403]) { await section(async () => {
+    const W = world({ live: true });
+    const isLive = (r) => r.url === '/ui/purchasing/orders/41/live';
+    await boot(W, (p) => (isLive(p) ? { v: 5, status: 'draft', mode: 'presence', poll_ms: 3000, here: [], chat: poll() } : auto(p)));
+    W.bubble.click();
+    await answerAll(W, (p) => (isLive(p) ? { v: 5, status: 'draft', mode: 'presence', poll_ms: 3000, here: [] } : auto(p)));
+    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 1, more: false, msgs: [msg({ t: 'private words' })] }));
+    for (let i = 0; i < 5; i++) {
+      W.advance(3000);
+      const l = W.open().find((r) => isLive(r) && r.body.chat !== '1');
+      if (l) {
+        await W.reply(l, null, code);
+        break;
+      }
+      await answerAll(W, (p) => (isLive(p) ? { v: 5, status: 'draft', mode: 'presence', poll_ms: 3000, here: [], chat: p.body.chat === '1' ? poll() : undefined } : auto(p)));
+    }
+    check(`H4 a live ${code} without the chat asked: the chat wiped`, !text(W.body).includes('private words') && text(W.note) === 'W-signed out', text(W.body));
+    W.done();
+  }); }
+  // ---- H5: thumbnails asked once by ticket and kept across redraws ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    const photo = msg({ t: '', f: { k: 'b'.repeat(32), n: 'shelf.png', kind: 'photo', x: 'png', z: 2048, th: 1 } });
+    await openRoom(W, 'W-Team room', () => ({ me: ME, gen: 1, c: 'team', after: 5, last: 1, more: false, msgs: [photo] }));
+    const tickets = () => W.reqs.filter((r) => r.url === '/ui/chat/ticket').length;
+    const n1 = tickets();
+    W.advance(4100);
+    await W.reply(W.last('/ui/chat/poll'), poll({ open: { c: 'team', msgs: [msg({ p: '0'.repeat(31) + '5', n: 2, r: 6, t: 'more' })], after: 6 } }));
+    await answerAll(W, auto);
+    check('H5 one ticket for a photo, the same picture kept when the chat is drawn again', n1 === 1 && tickets() === 1, [n1, tickets()]);
+    W.done();
+  });
+  // ---- H7: a stalled poll is given up after its deadline; no good poll for the session's idle limit: wiped ----
+  await section(async () => {
+    const W = world({ privacy: 120000 });
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 1, more: false, msgs: [msg({ t: 'private words' })] }));
+    W.advance(4100);
+    const stalled = W.last('/ui/chat/poll');
+    W.advance(30000);
+    await flush();
+    check('H7 a stalled poll is given up at its deadline', stalled.settled === true);
+    for (let i = 0; i < 10; i++) {
+      W.advance(31000);
+      for (const p of W.open()) { p.reject(new Error('offline')); }
+      await flush();
+    }
+    check('H7 no good poll for the idle limit: wiped', !text(W.body).includes('private words') && text(W.note) === 'W-signed out', text(W.body));
+    W.done();
+  });
+  // ---- M8: an answer for the chat that was open when it was asked never lands in another ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    const mine = msg({ p: '0'.repeat(31) + '4', n: 41, r: 41, by: ME, mine: 1, s: 300, t: 'private 41' });
+    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 41, last: 41, more: false, msgs: [mine] }));
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e) === 'W-Edit').click();
+    W.body.all().find((e) => e.tagName === 'TEXTAREA').value = 'private 41 edited';
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e) === 'W-Save').click();
+    await flush();
+    const ed = W.last('/ui/chat/edit');
+    check('L24 an edit sends its own picks, never the box\'s', ed && ed.body.mentions === '', ed && ed.body);
+    back(W);
+    await openRoom(W, 'W-Team room');
+    await W.reply(ed, { msg: Object.assign({}, mine, { r: 50, t: 'private 41 edited', e: 1 }) });
+    const reads = W.reqs.filter((r) => r.url === '/ui/chat/read' && r.body.c === 'team').map((r) => r.body.n);
+    check('M8 the private edit never shows under the team room', !text(W.body).includes('private 41'), text(W.body));
+    check('M8 nor moves the team room\'s read marker', reads.every((n) => n !== '41'), reads);
+    W.done();
+  });
+  // ---- M9: the open chat is not polled until its opening snapshot answered; "Show earlier" goes by the history's own cursor ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('W-Team room')).click();
+    W.advance(5000);
+    const pl = W.last('/ui/chat/poll');
+    check('M9 while the history loads, the poll does not ask for the open chat', pl && pl.body.c === '', pl && pl.body);
+    await W.reply(pl, poll());
+    const h = W.last('/ui/chat/history');
+    await W.reply(h, { me: ME, gen: 1, c: 'team', after: 300, last: 250, more: true, msgs: [221, 222].map((n) => msg({ p: n.toString(16).padStart(32, '0'), n, r: n })) });
+    W.advance(4100);
+    await W.reply(W.last('/ui/chat/poll'), poll({ open: { c: 'team', msgs: [msg({ p: '1'.padStart(32, '0'), n: 1, r: 301, t: 'old edited' })], after: 301 } }));
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e) === 'W-earlier').click();
+    await flush();
+    check('M9 "Show earlier" asks before the oldest the history gave', W.last('/ui/chat/history').body.before === '221', W.last('/ui/chat/history').body);
+    W.done();
+  });
+  // ---- M10: read only through what was shown; a failed read is sent again ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 5, more: false, msgs: [msg({ n: 5, r: 5 })] }));
+    const r1 = W.last('/ui/chat/read');
+    await W.reply(r1, { error: 'chat_busy' }, 503);
+    W.advance(4100);
+    await W.reply(W.last('/ui/chat/poll'), poll());
+    await answerAll(W, auto);
+    const again = W.reqs.filter((r) => r.url === '/ui/chat/read');
+    check('M10 a failed read is sent again', again.length >= 2 && again[again.length - 1].body.n === '5', again.map((r) => r.body));
+    W.done();
+  });
+  // ---- M18: a read in another tab never wakes a hidden tab; pings are taken once a few seconds ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.document.visibilityState = 'hidden';
+    W.document.listeners.filter((l) => l.t === 'visibilitychange').forEach((l) => l.fn(new Ev('visibilitychange')));
+    W.advance(16000);
+    await answerAll(W, auto);
+    const n = W.reqs.filter((r) => r.url === '/ui/chat/poll').length;
+    for (let i = 0; i < 15; i++) {
+      W.fire('storage', { key: 'cw-chat-ping', newValue: String(i) });
+      W.advance(4000);
+      await answerAll(W, auto);
+    }
+    const m = W.reqs.filter((r) => r.url === '/ui/chat/poll').length - n;
+    check('M18 a hidden tab keeps its slow pace through pings', m <= 1, m);
+    W.done();
+  });
+  // ---- M19: storage that fails and no Web Locks never break the chat or the live poll ----
+  await section(async () => {
+    const W = world({ live: true, badStore: true, noLocks: true });
+    const isLive = (r) => r.url === '/ui/purchasing/orders/41/live';
+    let threw = null;
+    try {
+      await boot(W, (p) => (isLive(p) ? { v: 5, status: 'draft', mode: 'presence', poll_ms: 3000, here: [], chat: poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], notify: 1 }) } : auto(p)));
+      for (let i = 0; i < 8; i++) {
+        W.advance(3000);
+        await answerAll(W, (p) => (isLive(p) ? { v: 5, status: 'draft', mode: 'off' } : auto(p)));
+      }
+    } catch (e) {
+      threw = e;
+    }
+    check('M19 nothing thrown', threw === null, threw && String(threw));
+    W.advance(16000);
+    check('M19 live switched off was still taken: the chat polls by itself', W.open().some((r) => r.url === '/ui/chat/poll'), W.open().map((r) => r.url));
+    W.done();
+  });
+  // ---- M22: a tab that cannot play never claims the sound; after its first key a backlog never sounds, the next message does ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.advance(16000);
+    await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], notify: 1 }));
+    check('M22 no sound yet and the counter left for a tab that can play', W.beeps.length === 0 && W.store['cw-chat-heard-7'] === '0', W.store);
+    W.key();
+    check('M22 at its first key the backlog is heard (no sound for it)', W.store['cw-chat-heard-7'] === '1' && W.beeps.length === 0, [W.store, W.beeps.length]);
+    W.advance(16000);
+    await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 2, notify: 2 }], notify: 2 }));
+    check('M22 the next message sounds', W.beeps.length === 2, W.beeps.length);
+    W.advance(16000);
+    await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], notify: 1 }));
+    check('M22 an older answer never moves the counter back', W.store['cw-chat-heard-7'] === '2', W.store);
+    W.done();
+  });
+  // ---- M23: a floating bar above the bottom edge lifts the bubble too ----
+  await section(async () => {
+    const W = world();
+    const bar = el('div', { class: 'bulkbar floating' });
+    bar.getBoundingClientRect = () => ({ left: 300, right: 900, top: 700, bottom: 760, width: 600, height: 60 });
+    W.document.body.appendChild(bar);
+    W.fire('resize');
+    check('M23 the bubble stands above a floating bulk bar', W.document.documentElement.lift === '88px', W.document.documentElement.lift);
+    W.done();
+  });
+  // ---- L25: a message names its author even when the people list does not ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'W-Team room', () => ({ me: ME, gen: 1, c: 'team', after: 5, last: 1, more: false, msgs: [msg({ by: 99, who: 'Old Sam' })] }));
+    check('L25 a former person\'s message keeps its name', text(W.body).includes('Old Sam'), text(W.body));
+    W.done();
+  });
   console.log(`PASS: ${passes} FAIL: ${fails}`);
   process.exit(fails > 0 ? 1 : 0);
 })().catch((e) => { console.log('FAIL harness: ' + (e && e.stack)); process.exit(1); });

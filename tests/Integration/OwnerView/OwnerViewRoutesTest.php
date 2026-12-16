@@ -38,7 +38,7 @@ final class OwnerViewRoutesTest extends OwnerViewTestCase
         'GET /ui/profit/paypal' => 'READ', // CW-1177 (PPF82): PayPal to look at, a Profit page like the others (its two POSTs are the Expenses job's)
         // CW-1271 (the owner's Q1, 16 Dec 2026: "Yes, include Salman"): the staff chat, like everyone; nothing else opens
         'POST /ui/chat/poll' => 'CHAT', 'GET /ui/chat/people' => 'CHAT', 'POST /ui/chat/history' => 'CHAT', 'POST /ui/chat/send' => 'CHAT', 'POST /ui/chat/edit' => 'CHAT',
-        'POST /ui/chat/delete' => 'CHAT', 'POST /ui/chat/read' => 'CHAT', 'GET /ui/chat/file' => 'CHAT', 'POST /ui/chat/go' => 'CHAT',
+        'POST /ui/chat/delete' => 'CHAT', 'POST /ui/chat/read' => 'CHAT', 'POST /ui/chat/ticket' => 'CHAT', 'GET /ui/chat/file' => 'CHAT', 'POST /ui/chat/go' => 'CHAT',
     ];
 
     public function testOnlyTheHandListedRoutesOpenAndEveryOtherIsRefused(): void

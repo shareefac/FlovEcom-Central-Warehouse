@@ -33,13 +33,14 @@ final class ChatScreensTest extends ChatTestCase
         self::assertNotNull($w);
         self::assertTrue($w->hasAttribute('hidden'), 'hidden until the script starts it');
         foreach (['poll' => '/ui/chat/poll', 'people' => '/ui/chat/people', 'history' => '/ui/chat/history', 'send' => '/ui/chat/send', 'edit' => '/ui/chat/edit',
-            'delete' => '/ui/chat/delete', 'read' => '/ui/chat/read', 'file' => '/ui/chat/file', 'go' => '/ui/chat/go'] as $k => $url) {
+            'delete' => '/ui/chat/delete', 'read' => '/ui/chat/read', 'ticket' => '/ui/chat/ticket', 'file' => '/ui/chat/file', 'go' => '/ui/chat/go'] as $k => $url) {
             self::assertSame($url, $w->getAttribute('data-chat-' . $k));
         }
         self::assertSame((string) $u['id'], $w->getAttribute('data-chat-me'));
         self::assertSame(['15000', '4000', '60000'], [$w->getAttribute('data-chat-shut-ms'), $w->getAttribute('data-chat-open-ms'), $w->getAttribute('data-chat-hidden-ms')]);
         self::assertSame(['600', '2000', (string) \CW\Ui\UiRequest::MAX_UPLOAD_BYTES], [$w->getAttribute('data-chat-edit-s'), $w->getAttribute('data-chat-max-chars'),
             $w->getAttribute('data-chat-max-bytes')]);
+        self::assertSame((string) (30 * 60 * 1000), $w->getAttribute('data-chat-privacy-ms'), 'H7: the session\'s idle limit, the page\'s privacy time');
         foreach (['idle-ms', 'active-ms', 'max-ms', 'slow-ms', 'jitter-ms'] as $k) {
             self::assertMatchesRegularExpression('/^[1-9][0-9]*$/', $w->getAttribute('data-chat-' . $k), $k);
         }

@@ -133,7 +133,7 @@ final class ChatStoreTest extends ChatTestCase
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM chat_file_gone'));
         self::assertSame(0, $this->unread($b['id']), 'one unread fewer');
         $ben = $this->in($b);
-        self::assertSame(404, $ben->get('/ui/chat/file', ['t' => $m['f']['k']])->status, 'This file was deleted');
+        self::assertSame(404, $this->fetchFile($ben, $m['f']['k'])->status, 'This file was deleted');
         $again = $this->chatPost($web, '/ui/chat/delete', ['m' => $m['p'], 'r' => (string) $d['msg']['r']]);
         self::assertSame([409, 'chat_gone'], [$again->status, self::json($again)['error']]);
     }

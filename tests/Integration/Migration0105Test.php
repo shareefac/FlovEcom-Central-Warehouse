@@ -11,14 +11,14 @@ use CW\Tests\Support\IntegrationTestCase;
 use CW\Tests\Support\MigrationFixture;
 
 /**
- * 0105 (CW-1271, the staff chat; PLAN section 1, 1.1, 1.2, 7.3 Migration0105Test): six new tables, their checks, the team room, six settings
+ * 0105 (CW-1271, the staff chat; PLAN section 1, 1.1, 1.2, 7.3 Migration0105Test): seven new tables (the download tickets of H5 too), their checks, the team room, six settings
  * each with its baseline; nothing existing altered; a second run changes nothing; the release before's own statements still run on the new
  * schema; the app login gets select, insert, update, delete on the six (none is append-only or never-deleted).
  */
 final class Migration0105Test extends IntegrationTestCase
 {
     private const FILE = '0105_staff_chat.sql';
-    private const TABLES = ['chat_conversation', 'chat_file', 'chat_file_gone', 'chat_message', 'chat_read', 'chat_upload'];
+    private const TABLES = ['chat_conversation', 'chat_file', 'chat_file_gone', 'chat_message', 'chat_read', 'chat_ticket', 'chat_upload'];
 
     private ?string $dir = null;
 
@@ -49,7 +49,7 @@ final class Migration0105Test extends IntegrationTestCase
         $sql = (string) file_get_contents(dirname(__DIR__, 2) . '/migrations/' . self::FILE);
         $code = (string) preg_replace('/^--.*$/m', '', $sql);
         self::assertDoesNotMatchRegularExpression('/\bALTER\s+TABLE\b|\bDROP\b|\bDELETE\s+FROM\b|\bUPDATE\s+\w+\s+SET\b/i', $code, 'nothing existing altered, dropped or deleted');
-        self::assertSame(6, preg_match_all('/CREATE TABLE IF NOT EXISTS chat_/', $code));
+        self::assertSame(7, preg_match_all('/CREATE TABLE IF NOT EXISTS chat_/', $code), 'seven tables (the download tickets: H5)');
         self::assertStringContainsString('HOW IT IS APPLIED', $sql);
         self::assertStringContainsString('WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND', $sql);
         $files = array_map('basename', glob(dirname(__DIR__, 2) . '/migrations/*.sql') ?: []);
@@ -101,6 +101,9 @@ final class Migration0105Test extends IntegrationTestCase
         self::assertSame(3819, self::mysqlError(static fn () => $db->exec('INSERT INTO chat_file (message_id, token, stored_as, name, mime, kind, size_bytes, sha256) VALUES '
             . "(?, ?, '../etc/passwd', 'n', 'application/pdf', 'file', 1, ?)", [$m, str_repeat('c', 32), str_repeat("\0", 32)])), 'names on disk: chat-<32 hex> only');
         self::assertSame(3819, self::mysqlError(static fn () => $db->exec("INSERT INTO chat_file_gone (stored_as) VALUES ('notes.txt')")));
+        self::assertContains('chat_file_gone.bytes:bigint unsigned:NO', $after['cols'], 'a file waiting to be unlinked still counts against the cap (M16)');
+        self::assertSame(3819, self::mysqlError(static fn () => $db->exec("INSERT INTO chat_ticket (ticket_hash, staff_user_id, file_token, thumb, expires_at) VALUES (?, ?, 'NOTHEX', 0, NOW(6))",
+            [str_repeat("\0", 32), $lo])), 'a ticket names a file by its token only');
         // the file goes with its message
         $db->exec('INSERT INTO chat_file (message_id, token, stored_as, name, mime, kind, size_bytes, sha256) VALUES (?, ?, ?, \'n\', \'application/pdf\', \'file\', 1, ?)',
             [$m, str_repeat('c', 32), 'chat-' . str_repeat('d', 32), str_repeat("\0", 32)]);

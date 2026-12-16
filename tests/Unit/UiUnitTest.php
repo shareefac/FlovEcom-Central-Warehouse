@@ -521,7 +521,7 @@ final class UiUnitTest extends TestCase
         }
         // CW-1271 (PLAN section 2's table, H2): the staff chat's requests the page sends by itself, passive too
         self::assertSame(['POST /ui/purchasing/orders/{id}/live', 'GET /ui/purchasing/orders/{id}/live/doc', 'POST /ui/chat/poll', 'GET /ui/chat/people',
-            'POST /ui/chat/history', 'POST /ui/chat/read', 'GET /ui/chat/file'], $passive);
+            'POST /ui/chat/history', 'POST /ui/chat/read', 'POST /ui/chat/ticket', 'GET /ui/chat/file'], $passive);
     }
 
     /**
@@ -1666,10 +1666,10 @@ final class UiUnitTest extends TestCase
         self::assertSame(1, preg_match_all('/\bfetch\s*\(/', $chat), 'the chat\'s one fetch');
         self::assertSame(0, preg_match_all('/\bsendBeacon\s*\(/', $chat));
         self::assertStringContainsString("var CHAT_URL = { poll: '/ui/chat/poll', people: '/ui/chat/people', history: '/ui/chat/history', send: '/ui/chat/send', edit: '/ui/chat/edit',\n"
-            . "    del: '/ui/chat/delete', read: '/ui/chat/read', file: '/ui/chat/file', go: '/ui/chat/go' };", $chat);
+            . "    del: '/ui/chat/delete', read: '/ui/chat/read', ticket: '/ui/chat/ticket', file: '/ui/chat/file', go: '/ui/chat/go' };", $chat);
         self::assertStringContainsString("if (stopped || !(url === CHAT_URL.poll || url === CHAT_URL.people || url === CHAT_URL.history || url === CHAT_URL.send || url === CHAT_URL.edit\n"
-            . "        || url === CHAT_URL.del || url === CHAT_URL.read || url === CHAT_URL.go)) {", $chat, 'only the chat\'s own routes');
-        self::assertStringContainsString("var CHAT_FILE = /^\\/ui\\/chat\\/file\\?t=[0-9a-f]{32}(&v=thumb)?$/;", $chat, 'a file only by its token');
+            . "        || url === CHAT_URL.del || url === CHAT_URL.read || url === CHAT_URL.ticket || url === CHAT_URL.go)) {", $chat, 'only the chat\'s own routes');
+        self::assertStringContainsString("var CHAT_FILE = /^\\/ui\\/chat\\/file\\?t=[0-9a-f]{32}$/;", $chat, 'a file only by a single-use ticket (H5)');
         self::assertStringContainsString("redirect: 'manual', cache: 'no-store' })", $chat, 'a redirect (the session ended) is never followed');
         self::assertSame(1, preg_match_all('/\bsendBeacon\s*\(/', $js), 'one beacon: the poll\'s goodbye');
         $from = (int) strpos($js, '  // live drafts');

@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class ChatFenceTest extends TestCase
 {
-    private const TABLES = '/\bchat_(conversation|message|file|read|upload|file_gone)\b/';
+    private const TABLES = '/\bchat_(conversation|message|file|read|upload|file_gone|ticket)\b/';
     /** The files outside src/Chat that may name CW\Chat, and why. */
     private const USERS = [
         'src/Ui/Controller/ChatController.php' => 'the chat\'s routes',

@@ -124,6 +124,17 @@ abstract class ChatTestCase extends OwnerViewTestCase
         return self::json($r);
     }
 
+    /**
+     * A chat file as the page gets it (CW-1271 H5): a single-use download ticket asked by a POST (the file's token in the body, never a URL),
+     * then the GET of that ticket. A file the person may not open gets no ticket: the GET then asks with a made-up one (the same 404).
+     */
+    protected function fetchFile(KernelBrowser $web, string $token, bool $thumb = false): UiResponse
+    {
+        $r = $this->chatPost($web, '/ui/chat/ticket', ['k' => $token, 'v' => $thumb ? 'thumb' : '']);
+        $ticket = $r->status === 200 ? (self::json($r)['tickets'][$token] ?? null) : null;
+        return $web->get('/ui/chat/file', ['t' => is_string($ticket) ? $ticket : bin2hex(random_bytes(16))]);
+    }
+
     /** A made-up file in the test's temporary folder (never customer data). */
     protected function tmpFile(string $bytes, string $suffix = ''): string
     {

@@ -144,7 +144,7 @@ final class ChatFilesTest extends ChatTestCase
         $name = str_repeat('é', 120) . str_repeat('n', 10) . '.html'; // 255 bytes: an unsafe suffix the cut must not keep
         self::assertSame(255, strlen($name));
         $m = $this->chatSend($web, 'team', 'a note', ['path' => $this->tmpFile("plain words\n"), 'name' => $name])['j']['msg'];
-        $f = $web->get('/ui/chat/file', ['t' => $m['f']['k']]);
+        $f = $this->fetchFile($web, $m['f']['k']);
         self::assertSame(200, $f->status);
         self::assertSame('text/plain', explode(';', (string) $f->header('content-type'))[0]);
         self::assertStringStartsWith('attachment; ', (string) $f->header('content-disposition'));
@@ -157,13 +157,13 @@ final class ChatFilesTest extends ChatTestCase
         $path = $this->chatDir . '/' . $stored;
         $good = (string) file_get_contents($path);
         file_put_contents($path, strtoupper($good));
-        self::assertSame(500, $web->get('/ui/chat/file', ['t' => $m['f']['k']])->status, 'same size, other bytes');
+        self::assertSame(500, $this->fetchFile($web, $m['f']['k'])->status, 'same size, other bytes');
         unlink($path);
         $elsewhere = $this->tmpFile($good);
         symlink($elsewhere, $path);
-        self::assertSame(500, $web->get('/ui/chat/file', ['t' => $m['f']['k']])->status, 'a link');
+        self::assertSame(500, $this->fetchFile($web, $m['f']['k'])->status, 'a link');
         unlink($path);
-        self::assertSame(404, $web->get('/ui/chat/file', ['t' => $m['f']['k']])->status, 'gone from disk');
+        self::assertSame(404, $this->fetchFile($web, $m['f']['k'])->status, 'gone from disk');
     }
 
     public function testTheFolderChecks(): void
@@ -216,7 +216,7 @@ final class ChatFilesTest extends ChatTestCase
         self::assertSame(1, $calls);
         self::assertSame(200, $m['r']->status, 'the row was there: the message as sent');
         self::assertCount(1, glob($this->chatDir . '/chat-*') ?: [], 'its file kept');
-        self::assertSame(200, $web->get('/ui/chat/file', ['t' => $m['j']['msg']['f']['k']])->status);
+        self::assertSame(200, $this->fetchFile($web, $m['j']['msg']['f']['k'])->status);
         ChatController::$afterSend = null;
         self::$db->exec('RENAME TABLE chat_read TO chat_read_away');
         try {
@@ -240,7 +240,7 @@ final class ChatFilesTest extends ChatTestCase
         self::assertSame($twin['j']['msg']['p'], $one['j']['msg']['p'], 'one message');
         self::assertCount(2, glob($this->chatDir . '/chat-*') ?: [], 'the first test file and the twin\'s: this request\'s copy went');
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM chat_upload'));
-        self::assertSame(200, $web->get('/ui/chat/file', ['t' => $one['j']['msg']['f']['k']])->status);
+        self::assertSame(200, $this->fetchFile($web, $one['j']['msg']['f']['k'])->status);
     }
 
     public function testThePoolTheCapAndThumbnails(): void
@@ -264,7 +264,7 @@ final class ChatFilesTest extends ChatTestCase
         if (ChatFiles::canThumb()) {
             $m = $this->chatSend($web, 'team', '', ['path' => $this->tmpFile(self::pngBytes(1200, 900)), 'name' => 'shelf.png'])['j']['msg'];
             self::assertSame([1, 'photo'], [$m['f']['th'], $m['f']['kind']]);
-            $t = $web->get('/ui/chat/file', ['t' => $m['f']['k'], 'v' => 'thumb']);
+            $t = $this->fetchFile($web, $m['f']['k'], true);
             self::assertSame('image/jpeg', explode(';', (string) $t->header('content-type'))[0]);
             $size = getimagesizefromstring($t->body);
             self::assertIsArray($size);
@@ -274,7 +274,7 @@ final class ChatFilesTest extends ChatTestCase
         ChatFiles::$gd = false;
         $n = $this->chatSend($web, 'team', '', ['path' => $this->tmpFile(self::pngBytes(30, 20)), 'name' => 'no-gd.png'])['j']['msg'];
         self::assertSame([0, 'photo'], [$n['f']['th'], $n['f']['kind']]);
-        self::assertSame(404, $web->get('/ui/chat/file', ['t' => $n['f']['k'], 'v' => 'thumb'])->status);
+        self::assertSame(404, $this->fetchFile($web, $n['f']['k'], true)->status);
         ChatFiles::$gd = null;
         // a photo above 25 megapixels: never decoded, no thumbnail (its header says 6000 x 5000)
         $ihdr = pack('N', 6000) . pack('N', 5000) . "\x08\x02\x00\x00\x00";

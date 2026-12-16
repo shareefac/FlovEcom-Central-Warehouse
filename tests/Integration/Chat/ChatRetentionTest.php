@@ -41,7 +41,7 @@ final class ChatRetentionTest extends ChatTestCase
         $x = $this->twoMessages();
         $h = self::json($this->chatPost($x['webB'], '/ui/chat/history', ['c' => 'p' . (int) self::$db->value('SELECT sender_id FROM chat_message WHERE pub = ?', [$x['new']['p']]), 'gen' => '1']));
         self::assertSame(['New words'], array_column($h['msgs'], 't'), 'past 12 months: never shown, even before the night\'s run (H9)');
-        self::assertSame(404, $x['webB']->get('/ui/chat/file', ['t' => $x['old']['f']['k']])->status);
+        self::assertSame(404, $this->fetchFile($x['webB'], $x['old']['f']['k'])->status);
         $names = array_map('strval', self::$db->column('SELECT f.stored_as FROM chat_file f JOIN chat_message m ON m.id = f.message_id WHERE m.pub = ? '
             . 'UNION ALL SELECT f.thumb_as FROM chat_file f JOIN chat_message m ON m.id = f.message_id WHERE m.pub = ? AND f.thumb_as IS NOT NULL', [$x['old']['p'], $x['old']['p']]));
         self::assertNotSame([], $names);

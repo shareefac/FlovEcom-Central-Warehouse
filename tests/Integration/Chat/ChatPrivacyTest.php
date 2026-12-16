@@ -50,8 +50,13 @@ final class ChatPrivacyTest extends ChatTestCase
                 self::assertSame([$mad->status, $mad->body], [$hid->status, $hid->body], "{$name} {$path}: hidden = made-up");
             }
             foreach (['', 'thumb'] as $v) {
-                $hid = $web->get('/ui/chat/file', ['t' => $x['token'], 'v' => $v === '' ? null : $v]);
-                $mad = $web->get('/ui/chat/file', ['t' => $made, 'v' => $v === '' ? null : $v]);
+                // the download ticket asked for the hidden file and for a made-up one: the same answer (no ticket)
+                $th = $web->post('/ui/chat/ticket', ['csrf' => $t, 'k' => $x['token'], 'v' => $v]);
+                $tm = $web->post('/ui/chat/ticket', ['csrf' => $t, 'k' => $made, 'v' => $v]);
+                self::assertSame([200, '{"tickets":[]}'], [$th->status, $th->body], "{$name} ticket {$v}");
+                self::assertSame($tm->body, $th->body, "{$name} ticket {$v}: hidden = made-up");
+                $hid = $this->fetchFile($web, $x['token'], $v === 'thumb');
+                $mad = $this->fetchFile($web, $made, $v === 'thumb');
                 self::assertSame(404, $hid->status, "{$name} file {$v}");
                 $strip = static fn (string $b): string => (string) preg_replace('/[0-9a-f]{16}/', 'RID', $b);
                 self::assertSame($strip($mad->body), $strip($hid->body), "{$name} file {$v}: hidden = made-up");
@@ -78,7 +83,7 @@ final class ChatPrivacyTest extends ChatTestCase
         $fazil = $this->in($x['fazil']);
         $h = self::json($this->chatPost($fazil, '/ui/chat/history', ['c' => 'p' . $x['moh']['id'], 'gen' => '1']));
         self::assertSame([$x['text']], array_column($h['msgs'], 't'));
-        $file = $fazil->get('/ui/chat/file', ['t' => $x['token']]);
+        $file = $this->fetchFile($fazil, $x['token']);
         self::assertSame([200, self::pdfBytes()], [$file->status, $file->body]);
     }
 
@@ -172,7 +177,7 @@ final class ChatPrivacyTest extends ChatTestCase
         $token = $sent['j']['msg']['f']['k'];
         $stored = (string) self::$db->value('SELECT stored_as FROM chat_file WHERE token = ?', [$token]);
         file_put_contents($this->chatDir . '/' . $stored, 'tampered');
-        $bad = $fazil->get('/ui/chat/file', ['t' => $token]);
+        $bad = $this->fetchFile($fazil, $token);
         self::assertSame(500, $bad->status);
         $zip = $this->chatSend($fazil, 'team', 'Zip secret 7781', ['path' => $this->tmpFile("PK\x03\x04broken-archive"), 'name' => 'Broken secret.xlsx']);
         self::assertSame(415, $zip['r']->status);

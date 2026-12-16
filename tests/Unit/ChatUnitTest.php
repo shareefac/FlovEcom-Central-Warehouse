@@ -167,7 +167,8 @@ final class ChatUnitTest extends TestCase
         }
         self::assertSame(['POST /ui/chat/poll' => [Route::ANY, true], 'GET /ui/chat/people' => [Route::ANY, true], 'POST /ui/chat/history' => [Route::ANY, true],
             'POST /ui/chat/send' => [Route::ANY, false], 'POST /ui/chat/edit' => [Route::ANY, false], 'POST /ui/chat/delete' => [Route::ANY, false],
-            'POST /ui/chat/read' => [Route::ANY, true], 'GET /ui/chat/file' => [Route::ANY, true], 'POST /ui/chat/go' => [Route::ANY, false]], $chat);
+            'POST /ui/chat/read' => [Route::ANY, true], 'POST /ui/chat/ticket' => [Route::ANY, true], 'GET /ui/chat/file' => [Route::ANY, true],
+            'POST /ui/chat/go' => [Route::ANY, false]], $chat);
         foreach (array_keys($chat) as $key) {
             self::assertContains($key, Kernel::LIMITED_ANY, "{$key}: Q1 yes, listed by hand");
         }

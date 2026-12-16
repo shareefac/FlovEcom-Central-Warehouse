@@ -89,7 +89,7 @@ final class ChatPollTest extends ChatTestCase
         $t = $this->chatToken($web);
         foreach (\CW\Ui\Controller\ChatController::ROUTES as [$method, $path]) {
             if ($path === '/ui/chat/file') {
-                self::assertSame(404, $web->get($path, ['t' => $m['f']['k']])->status);
+                self::assertSame(404, $web->get($path, ['t' => bin2hex(random_bytes(16))])->status);
                 continue;
             }
             $r = $method === 'GET' ? $web->get($path) : $web->post($path, ['csrf' => $t, 'c' => 'team', 'k' => bin2hex(random_bytes(16)), 'text' => 'x', 'm' => $m['p'], 'r' => '1', 'n' => 'PO-000001']);
@@ -99,7 +99,7 @@ final class ChatPollTest extends ChatTestCase
         self::assertSame(0, (new \DOMXPath($web->get('/ui/password')->dom()))->query('//*[@data-chat]')->length, 'no bubble while off');
         self::chatSetting('chat.mode', '"on"');
         self::assertSame(1, (new \DOMXPath($web->get('/ui/password')->dom()))->query('//*[@data-chat]')->length, 'back on: everything comes back');
-        self::assertSame(200, $web->get('/ui/chat/file', ['t' => $m['f']['k']])->status);
+        self::assertSame(200, $this->fetchFile($web, $m['f']['k'])->status);
     }
 
     /** @return int a draft purchase order */
@@ -165,12 +165,13 @@ final class ChatPollTest extends ChatTestCase
         $t = $this->chatToken($webB);
         self::$db->exec('UPDATE staff_session SET last_seen_at = NOW(6) - INTERVAL 20 MINUTE WHERE id = ?', [$sid]);
         $seen = (string) self::$db->value('SELECT last_seen_at FROM staff_session WHERE id = ?', [$sid]);
-        // the poll, the people, the history, the read marker and the photo: the page's own requests move nothing
+        // the poll, the people, the history, the read marker, the photo's ticket and the photo: the page's own requests move nothing
         $webB->post('/ui/chat/poll', ['csrf' => $t, 'c' => 'p' . $a['id'], 'after' => '0', 'gen' => '1']);
         $webB->get('/ui/chat/people');
         $webB->post('/ui/chat/history', ['csrf' => $t, 'c' => 'p' . $a['id'], 'gen' => '1']);
         $webB->post('/ui/chat/read', ['csrf' => $t, 'c' => 'p' . $a['id'], 'n' => '1']);
-        $webB->get('/ui/chat/file', ['t' => $m['f']['k'], 'v' => \CW\Chat\ChatFiles::canThumb() ? 'thumb' : null]);
+        $tk = self::json($webB->post('/ui/chat/ticket', ['csrf' => $t, 'k' => $m['f']['k'], 'v' => \CW\Chat\ChatFiles::canThumb() ? 'thumb' : '']))['tickets'];
+        self::assertSame(200, $webB->get('/ui/chat/file', ['t' => (string) ($tk[$m['f']['k']] ?? '')])->status);
         self::assertSame($seen, (string) self::$db->value('SELECT last_seen_at FROM staff_session WHERE id = ?', [$sid]), 'still 20 minutes ago');
         // messages keep arriving and the page keeps polling: past the idle limit the person is signed out all the same (H2)
         self::$db->exec('UPDATE staff_session SET last_seen_at = NOW(6) - INTERVAL 31 MINUTE WHERE id = ?', [$sid]);
