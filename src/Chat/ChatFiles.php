@@ -657,9 +657,9 @@ final class ChatFiles
             // the stored files, the files still waiting to be unlinked (they take their room until they are gone), and the uploads on their
             // way (reserved, not yet on the disk: the free space does not show them yet) all count (the final review's M16)
             $r = (array) $db->one('SELECT (SELECT COALESCE(SUM(size_bytes + COALESCE(thumb_bytes, 0)), 0) FROM chat_file) '
-                . '+ (SELECT COALESCE(SUM(bytes), 0) FROM chat_file_gone) AS stored, '
+                . '+ (SELECT COALESCE(SUM(bytes), 0) FROM chat_file_gone) AS on_disk, '
                 . '(SELECT COALESCE(SUM(bytes), 0) FROM chat_upload WHERE made_at > NOW(6) - INTERVAL ' . ChatPolicy::RESERVATION_MINUTES . ' MINUTE) AS coming');
-            $stored = (int) $r['stored'];
+            $stored = (int) $r['on_disk'];
             $coming = (int) $r['coming'];
             $free = self::$freeSpace !== null ? (self::$freeSpace)() : @disk_free_space($dir);
             if ($stored + $coming + $bytes > $capMb * 1_048_576 || $free === false || $free - $coming - $bytes < ChatPolicy::FREE_FLOOR_BYTES) {
