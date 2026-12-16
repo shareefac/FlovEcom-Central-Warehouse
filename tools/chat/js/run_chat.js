@@ -310,6 +310,8 @@ const text = (e) => e._text + e.children.map(text).join('');
   {
     const W = world({ live: true });
     const isLive = (r) => r.url === '/ui/purchasing/orders/41/live';
+    await answerAll(W, auto);
+    W.advance(10);
     await answerAll(W, (p) => (isLive(p) ? { v: 5, status: 'draft', mode: 'off' } : auto(p)));
     W.advance(16000);
     check('7 live switched off: the chat polls by itself', W.open().some((r) => r.url === '/ui/chat/poll'), W.open().map((r) => r.url));
