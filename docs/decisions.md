@@ -25611,3 +25611,8 @@ every section (13938a82; SectionsTest green). Every app.js harness under cw_work
 0c3b36dd (none fails on the tip alone). The slot ui HTTP tests (PLAN 7.4) could not run: the test box has no Apache, php-fpm or ui vhost
 (the ui slot is installed only on the practice site, where no test runs); the headers are checked in the kernel's own answers
 (ChatReviewFixesTest, ChatReviewFixes2Test); on the wire they are left to the lead (the practice-site step, or a ui vhost on the test box).
+
+**CH77. On the new live main.** CW-1272 went live at 14:46 UK on 16 Dec 2026 as main c3976e2e (0c3b36dd + the new item's duty answer; no
+migration). staff-chat was rebased onto it: one conflict, in this file (both sections appended at its end: both kept, CW-1272's first);
+Words.php merged by itself (the CARD keys and the CHAT words). The rollback source staff-chat-rollback was cut again: c3976e2e + 0105 byte for
+byte (sha256 a5c728dd...669f), tip d69ec851. Targeted tests on the rebased tip: logs/rebase1_793a085d.log, OK (175 tests).
