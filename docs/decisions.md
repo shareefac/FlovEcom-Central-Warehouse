@@ -25616,3 +25616,15 @@ every section (13938a82; SectionsTest green). Every app.js harness under cw_work
 migration). staff-chat was rebased onto it: one conflict, in this file (both sections appended at its end: both kept, CW-1272's first);
 Words.php merged by itself (the CARD keys and the CHAT words). The rollback source staff-chat-rollback was cut again: c3976e2e + 0105 byte for
 byte (sha256 a5c728dd...669f), tip d69ec851. Targeted tests on the rebased tip: logs/rebase1_793a085d.log, OK (175 tests).
+
+**CH78. The look (the owner, CW chat 16 Dec 2026 16:2x UK: "edit , dleete make it small icon. same sound on make it an icon small"; on the
+list "this doesnt look good the dessing").** The head's sound switch is a small round speaker icon (struck through when off) that says its
+state as label and title; the list's rows carry a round mark (the team room's group icon and its note; a person's initials in one of seven
+soft colours fixed by their staff id), the name (bold when unread), a muted line and the unread number, 56 px rows with thin separators;
+messages are bubbles (mine on the right in the light brand colour, the others' on the left in light grey, another person's name on a team
+message), the time small at the foot with my Edit and Delete as two 16 px icons in 28 px targets (32 px on a phone) while the 10 minutes last;
+Delete asks inline, in words; Save and Cancel are small, under the box; the box has a paperclip and a round paper-plane Send. Icons are inline
+SVG in the widget's markup that the script copies (the CSP's default-src 'self'; app.js names no other address). Corners keep the owner's
+6 Nov rule (KG12: tokens, at most 8 px; a true circle for round marks and icon buttons), so the text box keeps the field's 4 px corner rather
+than a rounder one. No server field or query was added; every behaviour unchanged (the JS harness finds a button by its words: its text or
+its label).
