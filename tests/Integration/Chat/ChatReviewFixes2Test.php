@@ -314,6 +314,30 @@ final class ChatReviewFixes2Test extends ChatTestCase
         self::assertNotSame((new \DateTimeImmutable('@' . $now))->modify('-12 months')->getTimestamp(), $want, 'PHP\'s own sum would differ on this day');
     }
 
+    /**
+     * Live 16 Dec 2026 (chat.mode on 16:06 UK): staff whose session idle limit is 30 days (session.idle_minutes 43200) got 2,592,000,000 ms as
+     * the page's privacy time, above the longest timer a browser keeps (2^31 - 1 ms): the browser fired it at once and the chat wiped itself
+     * before its first poll. The privacy time is capped at that longest timer; a usual limit is unchanged.
+     */
+    public function testThePrivacyTimeNeverPassesTheBrowsersLongestTimer(): void
+    {
+        $u = $this->person('buyer', 'Bea');
+        $who = new \CW\Auth\StaffIdentity((int) $u['id'], 'bea@cw.test', 'Bea', ['buyer'], false, str_repeat('a', 64));
+        self::assertSame(1_800_000, \CW\Chat\ChatWidget::frame(self::$db, $who, 1800)['privacy_ms'] ?? null, 'the usual 30 minutes, unchanged');
+        self::assertSame(86_400_000, \CW\Chat\ChatWidget::frame(self::$db, $who, 1440 * 60)['privacy_ms'] ?? null, 'a day, unchanged');
+        self::assertSame(2_147_483_647, \CW\Chat\ChatWidget::frame(self::$db, $who, 43_200 * 60)['privacy_ms'] ?? null, '30 days: the longest timer');
+        $saved = (string) self::$db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'session.idle_minutes'");
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('43200' AS JSON) WHERE setting_key = 'session.idle_minutes'");
+        try {
+            $page = $this->in($u)->get('/ui/');
+            self::assertSame(200, $page->status);
+            self::assertSame(1, preg_match('/data-chat-privacy-ms="([0-9]+)"/', $page->body, $m), 'the widget is drawn');
+            self::assertLessThanOrEqual(2_147_483_647, (int) $m[1], 'the page never gets a privacy time a browser fires at once');
+        } finally {
+            self::$db->exec('UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = \'session.idle_minutes\'', [$saved]);
+        }
+    }
+
     /** #23: every answer of the file route keeps the ticket out of the next page's referrer, a refusal too. */
     public function testEveryAnswerOfTheFileRouteSaysNoReferrer(): void
     {

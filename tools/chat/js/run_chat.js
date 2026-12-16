@@ -35,7 +35,8 @@ const world = (opts = {}) => {
   let timers = [];
   let maxPending = 0;
   let ids = 0;
-  w.setTimeout = (fn, ms) => { const t = { fn, at: clock + (ms || 0), id: ++ids }; timers.push(t); maxPending = Math.max(maxPending, timers.length); return t.id; };
+  // as browsers do: a delay above 2^31 - 1 ms is not kept, the timer fires at once (the live fault of 16 Dec 2026: a 30-day privacy time)
+  w.setTimeout = (fn, ms) => { const t = { fn, at: clock + (ms > 2147483647 ? 0 : (ms || 0)), id: ++ids }; timers.push(t); maxPending = Math.max(maxPending, timers.length); return t.id; };
   w.clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id); };
   const winListeners = {};
   w.addEventListener = (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); };
@@ -983,6 +984,17 @@ const text = (e) => e._text + e.children.map(text).join('');
     }
     const m = W.reqs.filter((r) => r.url === '/ui/chat/poll').length - n;
     check('R2-20 an idle shown tab keeps its idle pace through pings (one a minute)', m <= 2, m);
+    W.done();
+  });
+  // ---- live 16 Dec 2026: a session idle limit of 30 days (privacy time 2,592,000,000 ms, above a browser's longest timer) never wipes at start ----
+  await section(async () => {
+    const W = world({ privacy: 2592000000 });
+    await boot(W);
+    check('L1 a 30-day privacy time: the chat is not wiped at start', text(W.note) !== 'W-signed out' && !W.root.hidden, text(W.note));
+    check('L1 ... and its first poll is sent', W.reqs.some((r) => r.url === '/ui/chat/poll'), W.reqs.map((r) => r.url));
+    W.advance(16000);
+    await answerAll(W, auto);
+    check('L1 ... and it goes on polling', W.reqs.filter((r) => r.url === '/ui/chat/poll').length >= 2 && text(W.note) !== 'W-signed out', W.reqs.filter((r) => r.url === '/ui/chat/poll').length);
     W.done();
   });
   console.log(`PASS: ${passes} FAIL: ${fails}`);
