@@ -92,8 +92,8 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * append-only table: no table, no grant change; the release before ignores a fix_invoice row). Profit > Replacements (CW-1147 part 1,
      * docs/decisions.md RPL9) goes live on top of main 9390c583 (CW-1267 and CW-1269), whose migrations stop at 0103; its rollback source (branch
      * cw1147-rollback) is that commit's code with 0104 added, byte for byte (three nullable columns and an index of sale_order: no table, no grant
-     * change; the release before never reads them). The staff chat (CW-1271, docs/decisions.md CH36) goes live on top of main 0c3b36dd (CW-1147
-     * part 1, live 15 Dec 2026), whose migrations stop at 0104; its rollback source (branch staff-chat-rollback) is that commit's code with 0105
+     * change; the release before never reads them). The staff chat (CW-1271, docs/decisions.md CH36) goes live on top of main c3976e2e (CW-1272,
+     * live 16 Dec 2026, no migration of its own, on CW-1147 part 1's 0c3b36dd), whose migrations stop at 0104; its rollback source (branch staff-chat-rollback) is that commit's code with 0105
      * added, byte for byte (seven new tables the release before never reads, the team row, six settings: their grants are the default full rights,
      * which the release before's Grants class gives them too; no entry to carry). */
     public const ROLLBACK_FILES = ['0105_staff_chat.sql'];
