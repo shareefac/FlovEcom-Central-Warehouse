@@ -25604,3 +25604,10 @@ tab never wakes a tab that is hidden OR idle (the same test as the pace).
 28 February, PHP 1 March). Every answer of GET /ui/chat/file, a refusal and a signed-out 401 too, says Referrer-Policy: no-referrer (Ui\Kernel
 handle(), for that path only). Red first: ChatReviewFixes2Test, ChatRaceTest (2 new), ChatPollTest (status) and the harness's R2 checks (31);
 the Office fixtures of ChatFilesTest and ChatReviewFixesTest got real main-part roots.
+
+**CH76. B8 (once, on bc87ae34).** The full suite in three parts on the CW test box (slots chfa/chfb/chfc): one failure, SectionsTest asked a
+section of GET /ui/chat/people; the chat's GET routes (the people as JSON, a file by its ticket) are no pages and now join the routes outside
+every section (13938a82; SectionsTest green). Every app.js harness under cw_work/runs gives the same results on the tip as on live main
+0c3b36dd (none fails on the tip alone). The slot ui HTTP tests (PLAN 7.4) could not run: the test box has no Apache, php-fpm or ui vhost
+(the ui slot is installed only on the practice site, where no test runs); the headers are checked in the kernel's own answers
+(ChatReviewFixesTest, ChatReviewFixes2Test); on the wire they are left to the lead (the practice-site step, or a ui vhost on the test box).
