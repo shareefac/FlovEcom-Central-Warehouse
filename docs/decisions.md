@@ -25178,7 +25178,7 @@ files' dry run took an order replacing itself (RPL2); C6 the files named an orig
 ProfitController::replacementOriginal); C7 Migration0104Test's fingerprint held only the first rows (GROUP_CONCAT's limit; now every row, in
 PHP). Dismissed by the lead with the reasons in FINAL_DECISIONS.md: D1-D5.
 
-## New items get "Vaping duty applies: No" when they are made (CW-1272, branch `cw-newitem-noduty`, 16 Dec 2026; I180-I182; no migration)
+## New items get "Vaping duty applies: No" when they are made (CW-1272, branch `cw-newitem-noduty`, 16 Dec 2026; I180-I183; no migration)
 
 The owner (CW chat, 16 Dec 2026): Goods In asked for a duty stamp on lines whose item had no product card, because an item without a
 duty answer is treated as duty-liable (I119, `ReceiptPlan`). Every older item has a card with duty "no" (the 16 Nov import); items made
@@ -25201,7 +25201,7 @@ page's history says it in words (`Words::CARD['h_new_item']`). No feed row: a ca
 (I113), so no site stock changes; it is written before any feed row of the decision (M4). A making rolled back (a refusal later in the
 same transaction, or an outer transaction) leaves neither the item nor its card. An item made by hand: the person's card fields are
 saved on top (`ItemCards::save` naming the version the mint made, `mintByHand()['card_version']`): a duty typed there replaces "no",
-an empty one keeps it (the Add item form's "Not known yet" sends nothing, so it leaves "no").
+"Not known yet" chosen saves it as not known (I183), an empty one (or none) keeps "no".
 
 **I181. Why the default asks no permission.** Every other card write goes through `ItemCards::editor()` (catalogue.edit, I101). The
 default does not: the one making the item may hold no catalogue.edit (a mapper deciding `new_item`; the store-choice job, which is no
@@ -25222,3 +25222,14 @@ path: a mapper's new item, an approved one, a split to a new item, the store-cho
 without typed fields; a card that exists is never overwritten; outside a transaction it refuses; a rollback leaves neither),
 `Receiving\NewItemNoStampTest` (ReceiptPlan), `UiKernel\NewItemDutyScreensTest` (the item page and the card form); `Items\HandMadeTest`
 updated (the bare item has its card; the typed card is version 2).
+
+**I183. Add item says what the new item gets (the lead's decision, 16 Dec 2026, on the builder's open point).** Products > Add item's duty
+answer started at "Not known yet", which sent nothing, so after I180 an item made with it untouched got "no" under a "not known" answer.
+Now the form shows what the item gets: the duty answer starts at "No" (`HandMadeController::blank()`), and "Not known yet" sends a value of
+its own (`unknown`, `HandMadeController::DUTY_UNKNOWN`), which the controller passes as `HandMade::DUTY_NOT_KNOWN`: HandMade saves it over
+the new item's card as not known (version 2, kind `change`, duty no -> NULL), so Goods In checks the stamp, as the person asked. An empty or
+missing duty is no answer: the card keeps "no" (a caller that sends no card, the purchase order's and the invoice's "+ Add new item",
+whose small form has no duty answer). The legal fold still opens only when something in it was typed: for the duty, its "Yes" or its "Not
+known yet", not the "No" it starts at. The labels are unchanged (Yes / No / Not known yet: each says what it saves); the card form of an
+existing item is unchanged ("Not known yet" there sends empty, as before). Tests: `NewItemDutyScreensTest::testTheAddItemFormStartsWith
+DutyNoAndKeepsNotKnownYetWhenChosen`, `NewItemDutyDefaultTest::testDutyNotKnownChosenWhenMakingAnItemByHandIsSavedOverTheDefault`.

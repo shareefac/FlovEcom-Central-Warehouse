@@ -35,8 +35,13 @@ final class HandMadeController
     /** The product card's fields on this form: `c_<field>` (the card's brand and flavour are the box's, apart from the identity's). */
     public const CARD = ['product_type', 'liquid_ml', 'nicotine_mg', 'duty_liable', 'single_use', 'ecid', 'manufacturer', 'brand', 'flavour', 'discontinued'];
     public const NIC_TYPES = ['salt', 'freebase', 'zero'];
-    /** The form's yes / no answers (radios: yes, no, or "not known", which sends nothing). */
+    /**
+     * The form's yes / no answers (radios: yes, no, or "not known", which sends nothing). The duty's differ (CW-1272; docs/decisions.md I183):
+     * they start at "No", the owner's default for a new item, and "Not known yet" sends `unknown` (DUTY_UNKNOWN), a real answer.
+     */
     private const ANSWERS = ['c_duty_liable', 'c_single_use'];
+    /** What the duty's "Not known yet" sends (HandMade::DUTY_NOT_KNOWN for the service). */
+    public const DUTY_UNKNOWN = 'unknown';
 
     public function form(Context $ctx): HtmlResponse
     {
@@ -101,9 +106,10 @@ final class HandMadeController
         $field = is_string($error?->detail['field'] ?? null) ? (string) $error->detail['field'] : null;
         $v = $typed + self::blank();
         // A fold opens when what it holds was typed or refused (a refused form comes back with every value where it was). Typed text is typed
-        // whatever it says ("on" too, W11.15); a yes / no answer is given only by its yes or its no (its "not known" sends nothing).
+        // whatever it says ("on" too, W11.15); a yes / no answer is given only by its yes or its no (its "not known" sends nothing); the duty's
+        // "No" is where it starts (I183), so only its "Yes" or its "Not known yet" is given.
         $typedIn = static fn (array $names): bool => array_filter($names, static fn (string $n): bool => in_array($n, self::ANSWERS, true)
-            ? in_array($v[$n], ['yes', 'no'], true) : $v[$n] !== '') !== [];
+            ? in_array($v[$n], $n === 'c_duty_liable' ? ['yes', self::DUTY_UNKNOWN] : ['yes', 'no'], true) : $v[$n] !== '') !== [];
         $legal = array_map(static fn (string $f): string => 'c_' . $f, array_values(array_diff(self::CARD, ['discontinued'])));
         $buying = ['pack_units', 'family', 'c_discontinued'];
         return $ctx->page('item_new', [
@@ -174,6 +180,7 @@ final class HandMadeController
         foreach (self::CARD as $f) {
             $out['c_' . $f] = '';
         }
+        $out['c_duty_liable'] = 'no'; // the owner's default for a new item (CW-1272, I183): the form shows what the item gets
         return $out + ['barcode' => '', 'barcode_units' => '1', 'family' => '', 'anyway' => ''];
     }
 
@@ -209,6 +216,9 @@ final class HandMadeController
             $v = $typed['c_' . $f];
             if ($f === 'discontinued') {
                 $v = $v === 'yes' ? 'yes' : 'no';
+            }
+            if ($f === 'duty_liable' && $v === self::DUTY_UNKNOWN) {
+                $v = HandMade::DUTY_NOT_KNOWN; // "Not known yet" chosen: saved over the default (I183); an empty duty (nothing sent) keeps "No"
             }
             $item[$f] = $v;
         }

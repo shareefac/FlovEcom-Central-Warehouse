@@ -115,8 +115,8 @@
       <fieldset class="doc-wide">
         <legend><?= $word('CARD', 'duty') ?></legend>
         <label class="choice"><input type="radio" name="c_duty_liable" value="yes"<?php if ($v['c_duty_liable'] === 'yes'): ?> checked<?php endif; ?>> <?= $word('CARD', 'duty_yes') ?> <span class="hint"><?= $word('CARD', 'duty_yes_hint') ?></span></label>
-        <label class="choice"><input type="radio" name="c_duty_liable" value="no"<?php if ($v['c_duty_liable'] === 'no'): ?> checked<?php endif; ?>> <?= $word('CARD', 'no') ?></label>
-        <label class="choice"><input type="radio" name="c_duty_liable" value=""<?php if ($v['c_duty_liable'] !== 'yes' && $v['c_duty_liable'] !== 'no'): ?> checked<?php endif; ?>> <?= $word('CARD', 'unknown') ?></label>
+        <label class="choice"><input type="radio" name="c_duty_liable" value="no"<?php if ($v['c_duty_liable'] !== 'yes' && $v['c_duty_liable'] !== 'unknown'): ?> checked<?php endif; ?>> <?= $word('CARD', 'no') ?></label>
+        <label class="choice"><input type="radio" name="c_duty_liable" value="unknown"<?php if ($v['c_duty_liable'] === 'unknown'): ?> checked<?php endif; ?>> <?= $word('CARD', 'unknown') ?></label>
       </fieldset>
       <fieldset class="doc-wide">
         <legend><?= $word('CARD', 'single') ?></legend>

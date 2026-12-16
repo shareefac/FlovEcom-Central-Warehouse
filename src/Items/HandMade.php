@@ -50,6 +50,11 @@ final class HandMade
     public const STATES = ['not_asked', 'waiting', 'checked'];
     /** The identity fields compared by "the same item" (DecisionService::CARD_FIELDS but the name, compared on its own). */
     public const IDENTITY = ['brand', 'strength_mg', 'nic_type', 'line', 'form', 'flavour', 'volume_ml', 'puffs', 'pack_units'];
+    /**
+     * item_card.duty_liable of "Not known yet" chosen on Add item (CW-1272; docs/decisions.md I183, the lead's decision of 16 Dec 2026): a
+     * real answer, saved over the new item's "No" as not known. An empty duty (or none) is no answer: the card keeps "No".
+     */
+    public const DUTY_NOT_KNOWN = 'not known';
 
     private readonly DecisionService $ds;
 
@@ -62,7 +67,7 @@ final class HandMade
      * Makes an item by hand. $in:
      *   card          identity fields (DecisionService::CARD_FIELDS; name required)
      *   item_card     the item card's fields (ItemCards::FIELDS; empty ones are not saved: the new item's card keeps them "not known",
-     *                 and its vaping duty "No", I180), optional
+     *                 and its vaping duty "No", I180; duty_liable DUTY_NOT_KNOWN saves the duty as not known, I183), optional
      *   barcode       optional; barcode_units: its units per scan (default 1)
      *   family_id     optional (a family switched on)
      *   anyway        true: the person saw the items of the same name and identity and says this is a different one
@@ -75,9 +80,18 @@ final class HandMade
         // A field left blank is "not known" (a name of spaces is no name: 422 name_required).
         $card = DecisionService::cardFrom([], [], array_map(static fn (mixed $v): mixed => is_string($v) && trim($v) === '' ? null : $v,
             is_array($in['card'] ?? null) ? $in['card'] : []));
-        $itemCard = is_array($in['item_card'] ?? null) ? array_filter($in['item_card'], static fn (mixed $v): bool => $v !== null && $v !== '') : [];
+        $typedCard = is_array($in['item_card'] ?? null) ? $in['item_card'] : [];
+        // "Not known yet" chosen for the duty (I183): kept out of the check (it is no yes / no), then saved as empty, which the card reads as not known.
+        $dutyNotKnown = ($typedCard['duty_liable'] ?? null) === self::DUTY_NOT_KNOWN;
+        if ($dutyNotKnown) {
+            unset($typedCard['duty_liable']);
+        }
+        $itemCard = array_filter($typedCard, static fn (mixed $v): bool => $v !== null && $v !== '');
         if ($itemCard !== []) {
             ItemCards::check($itemCard);
+        }
+        if ($dutyNotKnown) {
+            $itemCard['duty_liable'] = '';
         }
         $rawBarcode = trim((string) ($in['barcode'] ?? ''));
         $barcode = $rawBarcode === '' ? null : ItemBarcodes::parse($rawBarcode);
