@@ -1333,7 +1333,8 @@ final class UiTemplatesTest extends TestCase
      */
     public function testNoViewUsesARemovedClass(): void
     {
-        $own = ['grp-toggle', 'side-link', 'bulkbar-close', 'po-default']; // a group's fold, the person's menu, the bulk bar's x, the hidden default
+        $own = ['grp-toggle', 'side-link', 'bulkbar-close', 'po-default', // a group's fold, the person's menu, the bulk bar's x, the hidden default
+            'chat-bubble', 'chat-icon', 'chat-sound']; // CW-1271: the staff chat's round bubble and its panel's head controls (their own look)
         $tones = Words::TONES;
         $checked = 0;
         foreach (self::templates() as $name => $src) {

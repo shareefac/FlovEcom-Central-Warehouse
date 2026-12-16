@@ -32,7 +32,8 @@ const world = (opts = {}) => {
   let clock = 5_000_000;
   let timers = [];
   let maxPending = 0;
-  w.setTimeout = (fn, ms) => { const t = { fn, at: clock + (ms || 0), id: Math.random() }; timers.push(t); maxPending = Math.max(maxPending, timers.length); return t.id; };
+  let ids = 0;
+  w.setTimeout = (fn, ms) => { const t = { fn, at: clock + (ms || 0), id: ++ids }; timers.push(t); maxPending = Math.max(maxPending, timers.length); return t.id; };
   w.clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id); };
   const winListeners = {};
   w.addEventListener = (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); };
@@ -121,6 +122,7 @@ const msg = (o) => Object.assign({ p: '0'.repeat(31) + '1', n: 1, r: 1, by: 3, m
 const poll = (o = {}) => Object.assign({ me: ME, gen: 1, mode: 'on', pace: { shut: 15000, open: 4000, hidden: 60000 }, list: [{ c: 'team', kind: 'team', with: 0, unread: 0, notify: 0, last: 0 }],
   unread: 0, notify: 0 }, o);
 const people = { me: ME, people: [{ id: 3, name: 'Fazil', on: true }, { id: 4, name: 'Moh', on: true }] };
+const boot = async (W, make) => { await answerAll(W, make || auto); W.advance(600); await answerAll(W, make || auto); };
 const answerAll = async (W, make) => { for (let i = 0; i < 20; i++) { const o = W.open(); if (o.length === 0) { return; } for (const p of o) { await W.reply(p, make(p)); } } };
 const auto = (p) => (p.url === '/ui/chat/people' ? people : (p.url === '/ui/chat/history' ? { me: ME, gen: 1, c: p.body.c, msgs: [], more: false, after: 0, last: 0 } : poll()));
 const text = (e) => e._text + e.children.map(text).join('');
@@ -236,7 +238,7 @@ const text = (e) => e._text + e.children.map(text).join('');
   // ---- 5. The sound (4.8): after a gesture; a NEW private message or mention outside the open chat; one tab; per staff id -------------
   {
     const W = world();
-    await answerAll(W, auto);
+    await boot(W);
     check('5 the first answer sets the marker, no sound', W.store['cw-chat-heard-7'] === '0' && W.beeps.length === 0, W.store);
     W.advance(16000);
     await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], notify: 1 }));
@@ -363,7 +365,7 @@ const text = (e) => e._text + e.children.map(text).join('');
   // ---- 10. chat.mode off: the widget goes ---------------------------------------------------------------------------------------------------------
   {
     const W = world();
-    await answerAll(W, (p) => (p.url === '/ui/chat/poll' ? { mode: 'off' } : auto(p)));
+    await boot(W, (p) => (p.url === '/ui/chat/poll' ? { mode: 'off' } : auto(p)));
     check('10 {"mode":"off"}: the widget goes, nothing more is sent', W.root.hidden === true && W.pending() === 0);
     W.done();
   }

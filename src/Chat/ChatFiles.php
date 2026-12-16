@@ -84,6 +84,7 @@ final class ChatFiles
     public static function check(Db $db, ?string $dir = null, ?array $others = null): ?string
     {
         $dir ??= self::dir();
+        clearstatcache(true, $dir); // the folder as it is now (its mode may have changed since this process last looked)
         if ($dir === '' || $dir[0] !== '/' || !is_dir($dir) || realpath($dir) !== $dir) {
             return 'chat_folder';
         }

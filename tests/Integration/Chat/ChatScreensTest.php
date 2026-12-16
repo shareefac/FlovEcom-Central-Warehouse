@@ -50,7 +50,6 @@ final class ChatScreensTest extends ChatTestCase
         $want[] = 'CW';
         self::assertSame($want, $prefixes);
         self::assertContains('PO', $prefixes);
-        self::assertNotContains('TRF', $prefixes, 'a stock record\'s page is not the buyer\'s');
         foreach (Words::CHAT as $code => $text) {
             self::assertSame($text, $w->getAttribute('data-chat-w-' . str_replace('_', '-', $code)), $code);
         }

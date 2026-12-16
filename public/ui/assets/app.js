@@ -7561,22 +7561,38 @@
       return CHAT_FILE.test(u) ? u : '';
     };
     // The text as text nodes, CW numbers of the reader's prefixes as buttons (4.11); nothing is ever drawn from markup.
+    // A web address stays plain text whole, numbers in it too (PLAN 2.8).
+    var WEB = /\b(?:https?:\/\/|www\.)\S+/gi;
+    var numbersInto = function (el, part) {
+      var last = 0;
+      part.replace(numberRe, function (all, n, at) {
+        if (at > last) {
+          el.appendChild(document.createTextNode(part.slice(last, at)));
+        }
+        el.appendChild(button('chat-link', n, function () { go(n); }));
+        last = at + all.length;
+        return all;
+      });
+      if (last < part.length) {
+        el.appendChild(document.createTextNode(part.slice(last)));
+      }
+    };
     var textInto = function (el, text) {
       if (!numberRe) {
         el.appendChild(document.createTextNode(text));
         return;
       }
       var last = 0;
-      text.replace(numberRe, function (all, n, at) {
+      text.replace(WEB, function (all, at) {
         if (at > last) {
-          el.appendChild(document.createTextNode(text.slice(last, at)));
+          numbersInto(el, text.slice(last, at));
         }
-        el.appendChild(button('chat-link', n, function () { go(n); }));
+        el.appendChild(document.createTextNode(all));
         last = at + all.length;
         return all;
       });
       if (last < text.length) {
-        el.appendChild(document.createTextNode(text.slice(last)));
+        numbersInto(el, text.slice(last));
       }
     };
     var go = function (n) {
