@@ -311,6 +311,12 @@ final class LiveController
                 $answer['changed'] = ['by' => $last['name'], 'at' => Html::clock($last['at']), 'you' => $last['staff_user_id'] === $me->id];
             }
         }
+        // The staff chat rides this poll when it is due (CW-1271, PLAN 2.11, 4.6: one request a tick on a draft page): the page asks with chat=1
+        // and the chat's own fields; the chat's part is its answer, {"mode": "off"} or {"error": code}, never a failure of this poll. Run
+        // after the live part has finished (ChatController::livePart).
+        if ($ctx->req->field('chat') === '1') {
+            $answer['chat'] = ChatController::livePart($ctx);
+        }
         return $ctx->json($answer);
     }
 }

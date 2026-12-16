@@ -34,7 +34,7 @@ final class Words
         'PAGE_TITLE', 'BAND', 'BAND_TITLE', 'BAND_HELP', 'BAND_HELP_RULES', 'LANE', 'AI', 'FLAG', 'VETO', 'BAND_REASON', 'FIELD_STATE', 'NEEDS_SECOND', 'ACTION',
         'DECISION_STATE', 'LISTING_STATUS', 'POLICY', 'STOCK', 'SAMPLE_STATE', 'SAMPLE_RESULT', 'PO_STATE', 'SEND_VIA', 'REASON', 'SUPPLIER_STATUS',
         'CHECK_REASON', 'CHECK_KIND', 'REVIEW_STATE', 'TASK_STATE', 'DOC_STATUS', 'REORDER_FLAG', 'SETTING', 'ERROR_TITLE', 'ERROR', 'UI', 'HOME',
-        'SIGN_IN', 'REFUSAL', 'DOC_TYPE', 'DOC_TYPES', 'CHECK_STATE', 'CHECKS', 'RECORDS', 'RECORD', 'DRAFT', 'LIVE', 'LIVE_SAVE', 'RECORD_NOTICE', 'COMPANY', 'COMPANY_NOTICE',
+        'SIGN_IN', 'REFUSAL', 'DOC_TYPE', 'DOC_TYPES', 'CHECK_STATE', 'CHECKS', 'RECORDS', 'RECORD', 'DRAFT', 'LIVE', 'LIVE_SAVE', 'CHAT', 'CHAT_ERROR', 'RECORD_NOTICE', 'COMPANY', 'COMPANY_NOTICE',
         'SETTINGS_PAGE', 'REASON_USE', 'SETTING_TOPIC', 'SETTING_HELP', 'STAFF', 'STAFF_NOTICE', 'SPOT', 'FIELD', 'FORM_VALUE', 'NIC_TYPE', 'AI_FIELD',
         'AI_FIELD_STATE', 'ACTION_DONE', 'MOVEMENT', 'ORIGIN', 'QUEUE', 'LISTING', 'MATCH', 'PENDING', 'MATCH_NOTICE', 'MATCH_ERROR', 'SAMPLE', 'SAMPLE_FIT', 'DUPS',
         'DUP_NOTICE', 'DUP_ERROR', 'SEARCH', 'FIND', 'ITEM', 'PO', 'PO_FILTER', 'PO_SOURCE', 'ORDERS', 'ORDER', 'PO_STEP', 'PO_NOTICE', 'BUY_ERROR', 'PO_WARN', 'PO_ADD', 'PO_ONE', 'PI_ONE', 'DOC', 'DOC_LIST', 'DOC_GRID', 'KEYS', 'REORDER', 'WHY',
@@ -2927,6 +2927,13 @@ final class Words
         'live.poll_seconds' => 'Seconds between two checks while others have the draft open',
         'live.alone_seconds' => 'Seconds between two checks while nobody else has it open',
         'live.gone_seconds' => 'Seconds before a person who left is no longer shown',
+        // The staff chat (0105; CW-1271, docs/decisions.md CH3).
+        'chat.mode' => 'Staff chat',
+        'chat.max_chars' => 'Longest chat message, in characters',
+        'chat.poll_seconds' => 'Seconds between chat checks while the chat is shut',
+        'chat.open_seconds' => 'Seconds between chat checks while a chat is open',
+        'chat.hidden_seconds' => 'Seconds between chat checks while away',
+        'chat.files_max_mb' => 'Most space for chat photos and files, in MB',
         'company.legal_name' => 'Company name (legal)',
         'company.trading_name' => 'Trading name',
         'company.address' => 'Registered address',
@@ -3981,6 +3988,100 @@ final class Words
     ];
 
     /**
+     * The staff chat's words (CW-1271; PLAN 4.13; dev.md rule 17): every word the chat widget shows, printed into the page as
+     * data-chat-w-<code> (the script holds none). Plain words: "Team room", "Message deleted", "edited".
+     */
+    public const CHAT = [
+        'bubble' => 'Chat',
+        'bubble_one' => 'Chat, 1 new message',
+        'bubble_many' => 'Chat, %s new messages',
+        'title' => 'Chat',
+        'team' => 'Team room',
+        'team_note' => 'Everyone in the chat reads the team room.',
+        'private_note' => 'Only you and %s read this chat.',
+        'people' => 'People',
+        'off_mark' => 'no longer in the chat',
+        'off_sentence' => '%s is no longer in the chat. You can read this chat, but you cannot send to them.',
+        'back' => 'Back to the chats',
+        'close' => 'Close the chat',
+        'earlier' => 'Show earlier messages',
+        'empty' => 'No messages yet.',
+        'deleted' => 'Message deleted',
+        'edited' => 'edited',
+        'you' => 'You',
+        'edit' => 'Edit',
+        'delete' => 'Delete',
+        'save' => 'Save',
+        'cancel' => 'Cancel',
+        'delete_ask' => 'Delete this message? Everyone in this chat sees "Message deleted" instead.',
+        'delete_yes' => 'Yes, delete it',
+        'placeholder' => 'Write a message',
+        'placeholder_team' => 'Write to everyone. Type @ to mention someone.',
+        'send' => 'Send',
+        'attach' => 'Attach a photo or file',
+        'remove_file' => 'Remove the file',
+        'sending' => 'Sending…',
+        'not_sent' => 'Not sent.',
+        'send_again' => 'Send again',
+        'photo' => 'Photo',
+        'show_photo' => 'Show the photo',
+        'open_file' => 'Open',
+        'type_pdf' => 'PDF',
+        'type_xlsx' => 'Excel',
+        'type_docx' => 'Word',
+        'type_csv' => 'CSV',
+        'type_txt' => 'Text',
+        'type_jpg' => 'Photo',
+        'type_png' => 'Photo',
+        'type_webp' => 'Photo',
+        'size_kb' => '%s KB',
+        'size_mb' => '%s MB',
+        'unread' => '%s unread',
+        'chat_with' => 'Chat with %s',
+        'today' => 'Today',
+        'yesterday' => 'Yesterday',
+        'mention_list' => 'People you can mention',
+        'sound_on' => 'Sound on',
+        'sound_off' => 'Sound off',
+        'signed_out' => 'You were signed out; your unsent text was cleared.',
+        'failed' => 'The chat cannot be reached just now. It tries again by itself.',
+        'loading' => 'Loading…',
+        'too_big' => 'The file is larger than %s MB.',
+        'too_long' => 'The message is too long: %s characters at most.',
+        'link_failed' => 'That number cannot be opened from here.',
+    ];
+
+    /** The staff chat's refusals, by code (CW-1271; dev.md rule 18): what the widget says when the server refuses. */
+    public const CHAT_ERROR = [
+        'chat_not_found' => 'That is not there any more. It may have been deleted.',
+        'chat_not_person' => 'You are not in the chat.',
+        'chat_person_off' => 'This person is no longer in the chat: your message was not sent.',
+        'chat_bad' => 'The chat could not read that. Reload the page and try again.',
+        'chat_text_bad' => 'The text could not be read. Type it again.',
+        'chat_text_long' => 'The message is too long. Make it shorter.',
+        'chat_empty' => 'Type a message or choose a file.',
+        'chat_key_reused' => 'This message was already sent with other words. Reload the page.',
+        'chat_flood' => 'Too many messages in one minute. Wait a moment.',
+        'chat_not_yours' => 'You can only change your own messages.',
+        'chat_gone' => 'This message was deleted.',
+        'chat_changed' => 'This message was changed in another tab meanwhile. Look at it again.',
+        'chat_edit_closed' => 'A message can be changed or deleted for 10 minutes after it was sent. This one can no longer be.',
+        'chat_store_full' => 'The chat has no room for more files now. Text still sends. Tell ' . self::ASK . '.',
+        'chat_busy' => 'The chat is busy. Try again in a moment.',
+        'chat_folder' => 'Files cannot be sent just now. Text still sends. Tell ' . self::ASK . '.',
+        'chat_file_big' => 'The file is larger than 10 MB.',
+        'chat_file_empty' => 'The file is empty.',
+        'chat_file_failed' => 'The file did not arrive whole. Choose it again.',
+        'chat_type' => 'This kind of file cannot be sent. Send a photo (JPEG, PNG or WebP), a PDF, an Excel or Word file (.xlsx, .docx), a CSV or a text file.',
+        'chat_type_legacy' => 'Old Excel and Word files (.xls, .doc) cannot be sent. Save it as .xlsx or .docx and send it again.',
+        'chat_type_heic' => 'An iPhone HEIC photo cannot be sent. Send it as a JPEG.',
+        'chat_type_macro' => 'This Office file holds macros, links to other files or objects inside it, which cannot be checked safely. Save it as a plain '
+            . '.xlsx or .docx and send it again.',
+        'chat_file_bad' => 'This file cannot be opened: it changed on the server. Tell ' . self::ASK . '.',
+        'chat_failed' => 'Something went wrong. Try again.',
+    ];
+
+    /**
      * The server's words of a draft order saved box by box (live.mode on; the live drafts plan, sections 4 and 5; docs/decisions.md LS12):
      * the choices of a clash on a line or a box, the changes said to the other open pages, the History card's lines and their fold, Confirm.
      */
@@ -4462,6 +4563,7 @@ final class Words
         'erp_copy' => 'Invoices from ERPNext', // CW-917 (0060, EC2)
         'live' => 'Working together', // who is here on a draft order (0070, LV9)
         'ai' => 'Claude reads uploads', // 0082 (AI7)
+        'chat' => 'Staff chat', // CW-1271 (0105, CH3)
     ];
 
     /** app_setting key => what the setting does, in words (the migration's description is the fallback). */
@@ -4538,6 +4640,18 @@ final class Words
         'stock.adjust_opens_on' => 'A new adjustment (Stock > Adjustments) opens with this reason chosen for every line. The person can still choose another. '
             . 'Only a reason offered on stock corrections can be chosen here (Settings > Reasons). None: the person chooses each time. If the reason is '
             . 'switched off later, or is no longer offered on stock corrections, the page opens on Data correction again.',
+        // The staff chat (0105; CW-1271, docs/decisions.md CH3). The 12 months and the 10 minutes are the owner's own choices: fixed, not here.
+        'chat.mode' => '"off": no chat bubble on any page, and every chat address refuses; the messages and files are kept, and the nightly clean-up '
+            . 'still deletes them 12 months after they were sent. "on": a chat bubble at the bottom right of every page for everyone signed in: the '
+            . 'team room and private chats between two people. Switching it off hides the chat at each page\'s next check.',
+        'chat.max_chars' => 'The longest message a person can send. A longer one is refused and stays in the box.',
+        'chat.poll_seconds' => 'While the chat panel is shut, each open page checks this often for new messages (the number on the bubble and the '
+            . 'sound). Fewer seconds: messages show sooner. More seconds: less work for the server.',
+        'chat.open_seconds' => 'While a chat is open on the screen, the page checks this often, so a conversation reads like a live chat.',
+        'chat.hidden_seconds' => 'While the page is hidden (another tab or window) or nobody has used the key or the mouse for two minutes, the page '
+            . 'checks only this often. It still checks, so the sound can tell someone working in another window.',
+        'chat.files_max_mb' => 'The most space the chat\'s photos and files may take on the server. A file that would go over it is refused with '
+            . 'words; text still sends. Files go with their message after 12 months.',
         // Who is here on a draft order (0070; docs/decisions.md LV9).
         'live.mode' => '"off": nobody sees who else has a draft order open, and the pages do not check. "presence": a draft order shows who else has it '
             . 'open, and the line and box each person is in, in their own colour; a person who can only look is shown as looking; changes are saved with '

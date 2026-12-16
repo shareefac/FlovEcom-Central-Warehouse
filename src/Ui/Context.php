@@ -112,6 +112,19 @@ final class Context
         return $this->codeOff[0];
     }
 
+    /**
+     * The staff chat's own key for its request fingerprints (CW-1271, PLAN 2.2): derived from ui_secret_key with its own context, so the key
+     * that seals the sign-in codes never meets the chat's; the key itself never leaves this class.
+     */
+    public function chatKey(): string
+    {
+        $master = base64_decode($this->secretKey, true);
+        if ($master === false || $master === '') {
+            throw new \LogicException('no ui_secret_key for the chat');
+        }
+        return hash_hkdf('sha256', $master, 32, 'cw-chat-request-fp-v1');
+    }
+
     /** The box that seals TOTP secrets (app.env ui_secret_key). */
     public function secretBox(): SecretBox
     {
@@ -344,7 +357,20 @@ final class Context
             'testSystem' => $this->testSystem,
             'switchedOff' => $who === null ? null : Words::switchedOffNote($who->roles),
             'newDoc' => self::newDoc($roles, $this->req->path),
+            // The staff chat's bubble (CW-1271, PLAN 4.1): a signed-in person, not in the forced password change, chat.mode on, a chat person.
+            'chat' => $who === null || $forced ? null : $this->chatFrame($who),
         ];
+    }
+
+    /** @return array<string, mixed>|null the chat widget's data (Chat\ChatWidget::frame), null when not drawn; a failed read never breaks the page */
+    private function chatFrame(StaffIdentity $who): ?array
+    {
+        try {
+            return \CW\Chat\ChatWidget::frame($this->db, $who);
+        } catch (\Throwable $e) {
+            $this->log('chat frame chat_failed ' . (new \ReflectionClass($e))->getShortName());
+            return null;
+        }
     }
 
     /**

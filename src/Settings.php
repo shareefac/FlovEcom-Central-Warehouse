@@ -360,6 +360,14 @@ final class Settings
         'live.poll_seconds' => ['min' => 2, 'max' => 10],
         'live.alone_seconds' => ['min' => 5, 'max' => 60],
         'live.gone_seconds' => ['min' => 25, 'max' => 300],
+        // ---- The staff chat (0105; CW-1271, docs/decisions.md CH3; Chat\ChatPolicy): off or on; the longest message; the paces while shut, open and
+        // away; the chat folder's cap. The owner's 12 months and 10 minutes are constants (ChatPolicy), never settings.
+        'chat.mode' => ['in' => ['off', 'on']],
+        'chat.max_chars' => ['min' => 200, 'max' => 4000],
+        'chat.poll_seconds' => ['min' => 5, 'max' => 60],
+        'chat.open_seconds' => ['min' => 2, 'max' => 15],
+        'chat.hidden_seconds' => ['min' => 15, 'max' => 300],
+        'chat.files_max_mb' => ['min' => 100, 'max' => 50_000],
         // ---- "Claude reads the upload" (0082; docs/decisions.md AI7, AI8): the API key in its own form (pasted from the Anthropic console; empty: off),
         // the model by its id, the effort as the API names it, the month's limit and the model's two prices in pounds.
         'ai.anthropic_api_key' => ['pattern' => '/^(sk-ant-[A-Za-z0-9_-]{20,200})?$/D',

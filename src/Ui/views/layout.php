@@ -147,6 +147,9 @@ $kbGroups = [
 <?php endforeach; ?>
   </div>
 </div>
+<?php if (($chat ?? null) !== null): ?>
+<?= $partial('chat_widget', ['chat' => $chat]) ?>
+<?php endif; ?>
 <?php else: ?>
 <main id="main" class="main bare" tabindex="-1">
   <div class="page">

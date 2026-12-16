@@ -27,6 +27,8 @@ use CW\Settings;
  *                  housekeeping.draft_change_keep_days (90; 7 at the least) whose document is no longer a draft (confirmed, cancelled,
  *                  reversed) and has not changed for as long. A draft's own rows stay however old: its History and Undo read them. The audit log keeps one row per
  *                  person per draft per hour.
+ *   chat_messages  the staff chat (0105, CW-1271; Chat\ChatRetention): messages sent more than 12 months ago (the owner's choice, a constant),
+ *   chat_files     their file names queued first, then unlinked only in the checked, marked chat folder; the orphan sweep there.
  *
  * In chunks of housekeeping.chunk_rows, each its own autocommit DELETE … ORDER BY … LIMIT on the table's time index, oldest first,
  * until nothing is left or housekeeping.max_seconds have passed (the rest goes the next night). The time is checked before EVERY chunk,
@@ -102,6 +104,17 @@ final class Housekeeping
         $gone = "created_at < ? AND NOT EXISTS (SELECT 1 FROM document d WHERE d.id = draft_change.record_id AND (d.status = 'draft' OR d.updated_at >= ?))";
         $out['draft_change'] = $this->prune('draft_change', 'DELETE FROM draft_change WHERE ' . $gone . ' ORDER BY created_at LIMIT ' . $chunk,
             'SELECT COUNT(*) FROM draft_change WHERE ' . $gone, [$cut, $cut], $cut, $chunk, $deadline, $dryRun);
+
+        // The staff chat (CW-1271; Chat\ChatRetention): messages and their files 12 months after they were sent (the owner's choice), the names on
+        // disk queued first and unlinked only in the checked, marked chat folder; a failure here is reported by its code and ends nothing else.
+        try {
+            $out += \CW\Chat\ChatErrors::run('housekeeping', fn (): array => \CW\Chat\ChatRetention::run($this->db, $chunk, $deadline, $this->tick, $dryRun),
+                static function (string $m): void {
+                    error_log('[cw-housekeeping] ' . $m);
+                });
+        } catch (\CW\CwException $e) {
+            $out['chat_messages'] = ['cutoff' => '', 'removed' => 0, 'kept_reason' => 'the chat part stopped: ' . $e->errorCode, 'done' => false];
+        }
         return $out;
     }
 

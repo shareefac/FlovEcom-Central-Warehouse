@@ -111,20 +111,8 @@ final class ReviewsController
                 'subject' => 'document', 'kind' => (string) $r['kind'], 'task_id' => (int) $r['task_id'], 'document_id' => $doc->id,
                 'label' => Words::docTitle($doc->docType, $doc->number, $r['supplier_name'] === null ? null : (string) $r['supplier_name'],
                     $doc->isReversal() ? (string) ($r['cancels_number'] ?? '#' . $doc->reversesId) : null, $r['type_name'] === null ? null : (string) $r['type_name']),
-                'type' => $doc->docType, 'href' => match ($doc->docType) {
-                    'PO' => '/ui/purchasing/orders/' . ($doc->reversesId ?? $doc->id),
-                    // A receipt (IM6, I141) and its reversal are decided on the receipt's page in Receiving.
-                    'GRN' => '/ui/receiving/' . ($doc->reversesId ?? $doc->id),
-                    // Pack C: a supplier invoice, credit note or return on its own page in Purchasing.
-                    'SINV', 'SCN', 'DN' => self::purchasingPath($doc->docType, $doc->id),
-                    // Pack H: a hand-over, and a cancellation of one, on its own page in Stock > Hand-overs.
-                    'TRD' => \CW\Handovers\Handovers::PATH . '/' . $doc->id,
-                    // CW-1259: a take-back, and a cancellation of one, on its own page in Sales › Trade sales › Take back.
-                    'TRB' => \CW\Handovers\Handovers::TAKEBACK_PATH . '/' . $doc->id,
-                    // A stock record (pack A1), and a cancellation of one, on its own page in Stock.
-                    default => StockOps::kindOf($doc->docType) !== null ? StockOps::PATHS[(string) StockOps::kindOf($doc->docType)] . '/' . $doc->id
-                        : '/ui/documents/' . $doc->id,
-                },
+                // The document's page (one rule with the staff chat's CW numbers: Ui\DocLinks; CW-1271 PLAN 2.8).
+                'type' => $doc->docType, 'href' => \CW\Ui\DocLinks::path($doc->docType, $doc->id, $doc->reversesId),
                 'reason' => (string) $r['task_reason'], 'money' => $isPo && $r['po_net'] !== null ? (string) $r['po_net'] : null,
                 'items' => !$isPo && $r['units'] !== null ? (int) $r['units'] : null, 'opened_by' => $r['opened_by_name'],
                 'opened_at' => $r['opened_at'], 'due_at' => $r['due_at'], 'overdue' => (string) $r['due_at'] < $now, 'refusal' => Words::refusal($no),
@@ -269,10 +257,6 @@ final class ReviewsController
     /** Pack C: the page of a supplier invoice, credit note or return (each record, a cancellation too, has its own). */
     private static function purchasingPath(string $type, int $id): string
     {
-        return match ($type) {
-            'SINV' => \CW\Invoices\SupplierInvoices::PATHS['invoice'],
-            'SCN' => \CW\Invoices\SupplierInvoices::PATHS['credit_note'],
-            default => \CW\Invoices\SupplierReturns::PATH,
-        } . '/' . $id;
+        return \CW\Ui\DocLinks::purchasingPath($type, $id);
     }
 }

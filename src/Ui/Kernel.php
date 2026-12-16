@@ -19,6 +19,7 @@ use CW\Ui\Controller\ArrivalsController;
 use CW\Ui\Controller\AuthController;
 use CW\Ui\Controller\BarcodesController;
 use CW\Ui\Controller\BulkController;
+use CW\Ui\Controller\ChatController;
 use CW\Ui\Controller\ByItemBulkController;
 use CW\Ui\Controller\ByProductController;
 use CW\Ui\Controller\CompanyController;
@@ -113,7 +114,10 @@ final class Kernel
      * to the first page of their menu), their own password and sign-out, and Profit > Delivery not billed yet (its page asks profit.view
      * itself). Every other ANY route answers them 403 (Kernel::guarded).
      */
-    public const LIMITED_ANY = ['GET /ui', 'GET /ui/', 'GET /ui/password', 'POST /ui/password', 'POST /ui/logout', 'GET /ui/profit/not-billed'];
+    public const LIMITED_ANY = ['GET /ui', 'GET /ui/', 'GET /ui/password', 'POST /ui/password', 'POST /ui/logout', 'GET /ui/profit/not-billed',
+        // CW-1271 (the owner's Q1, 16 Dec 2026 11:15 UK: "Yes, include Salman"): the staff chat's routes, nothing else (ChatPolicy::LIMITED_IN_CHAT)
+        'POST /ui/chat/poll', 'GET /ui/chat/people', 'POST /ui/chat/history', 'POST /ui/chat/send', 'POST /ui/chat/edit', 'POST /ui/chat/delete',
+        'POST /ui/chat/read', 'GET /ui/chat/file', 'POST /ui/chat/go'];
 
     private const BUSY_CODES = [1205, 1213];
     private const UNAVAILABLE_CODES = [1040, 1044, 1045, 1049, 1203, 2002, 2003, 2005, 2006, 2013];
@@ -319,7 +323,9 @@ final class Kernel
                 return HtmlResponse::redirect(($req->path === '/ui/login' ? AuthController::safeBack($req->param('back')) : null) ?? '/ui/');
             }
         } else {
-            if ($route->passive && ($who === null || $who->mustChangePassword)) {
+            // The staff chat's routes (CW-1271, PLAN 3.4 item 2) answer the page's script like a passive route, sent by itself or not: 401, never
+            // the sign-in page, so no chat address ever goes into its back=.
+            if (($route->passive || str_starts_with($route->pattern, ChatController::PATH . '/')) && ($who === null || $who->mustChangePassword)) {
                 // A passive route (the poll of who is here) is never sent on to the sign-in or the password page: a page's goodbye
                 // (navigator.sendBeacon) follows redirects, and the page it lands on would mark a session seen (the Codex review of
                 // c62e742, a2; docs/decisions.md LV26). The page's script reads 401 as signed out. handle() still clears a dead cookie.
@@ -979,6 +985,8 @@ final class Kernel
         // Approvals › Waiting for you (docs/decisions.md AV1-AV14): every record the person may answer on one page. Any signed-in person
         // asks; the page refuses whoever answers none of its kinds. Its answers are the forms of the kinds' own routes (above).
         \CW\Ui\Controller\InboxController::routes($r);
+        // The staff chat (CW-1271; docs/decisions.md CH1-CH40): every signed-in person, the business owner's job too (LIMITED_ANY).
+        ChatController::routes($r);
         return $this->router = $r;
     }
 
