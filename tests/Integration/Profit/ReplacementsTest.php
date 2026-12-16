@@ -119,6 +119,31 @@ final class ReplacementsTest extends EstTestCase
         self::assertSame(['707'], array_map('strval', array_column(self::read($this->vpg, '2026-11-10', '2026-11-10')['rows'], 'ref')), 'on its own paid day');
     }
 
+    /**
+     * RPL12 (the owner, CW chat 16 Dec 2026: "Yes, build both"): a replacement the shop sends as PAID with no reason is "Customer paid", its own
+     * row by reason, not "Not recorded yet"; a FREE one with no reason and a re-send with no replacement object stay "Not recorded yet", and only
+     * they count as having no reason.
+     */
+    public function testAPaidReplacementWithNoReasonIsCustomerPaid(): void
+    {
+        $this->fixtures();
+        self::money($this->vpg, '705', ['repl_reason' => null]); // P1: paid, no reason
+        self::money($this->vpg, '704', ['repl_reason' => null]); // R4: free, no reason
+        $r = self::read(null);
+        $rows = array_column($r['rows'], null, 'ref');
+        self::assertSame('customer_paid', $rows['705']['reason'], 'paid with no reason: customer paid');
+        self::assertNull($rows['704']['reason'], 'free with no reason: not recorded yet');
+        self::assertNull($rows['701']['reason'], 'a re-send with no replacement object: not recorded yet');
+        self::assertSame('Customer paid', \CW\Ui\Controller\ProfitController::replacementWords('reason', 'customer_paid'));
+        self::assertSame('Not recorded yet', \CW\Ui\Controller\ProfitController::replacementWords('reason', 'none'));
+        self::assertSame(['lost' => [1, 2, 500, 376, 376, 0, 876], 'customer_paid' => [1, 1, 400, 0, 0, 1250, -850], 'none' => [4, 4, 1442, 376, 0, 0, 1818]],
+            array_map(self::f(...), $r['by_reason']), 'its own row, before "Not recorded yet"');
+        foreach (['n', 'units', 'cost', 'postage', 'est', 'paid', 'net'] as $k) {
+            self::assertSame($r['total'][$k], array_sum(array_column($r['by_reason'], $k)), "by_reason: {$k} adds up to the total");
+        }
+        self::assertSame(4, $r['no_reason'], 'only those still not recorded count as having no reason');
+    }
+
     public function testWithTheEstimateOffAParcelNotBilledSaysSoAndCountsNothing(): void
     {
         $this->fixtures();
