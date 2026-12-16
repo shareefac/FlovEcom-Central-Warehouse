@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace CW\Tests\Integration\UiKernel;
 
+use CW\Auth\Permissions;
 use CW\Caller;
+use CW\Catalogue\ItemCards;
 use CW\Mapping\StoreChoices;
 use CW\Tests\Support\KernelUiTestCase;
 use CW\Ui\Words;
@@ -45,8 +47,20 @@ final class NewItemDutyScreensTest extends KernelUiTestCase
         self::assertSame(0, $xp->query('//details[@id="new-legal" and @open]')->length, 'the legal fold stays shut: "No" is the default, not something typed');
         $made = [];
         // (the single-use answer's "Not known yet" has the value "", which the test client sends as "on": a browser sends "")
-        foreach (['untouched' => [], 'not known' => ['c_duty_liable' => 'unknown'], 'yes' => ['c_duty_liable' => 'yes']] as $what => $over) {
-            $r = $web->post('/ui/items/new', ['name' => "Velo pouches {$what}", 'c_single_use' => ''] + $over + $web->get('/ui/items/new')->form('/ui/items/new', true));
+        $ways = [
+            'untouched' => static fn (array $f): array => $f,
+            'not known' => static fn (array $f): array => ['c_duty_liable' => 'unknown'] + $f,
+            'yes' => static fn (array $f): array => ['c_duty_liable' => 'yes'] + $f,
+            // An Add item form drawn before this release sends its "Not known yet" as empty: still not known (the review of 277e70a3, M2).
+            'sent empty' => static fn (array $f): array => ['c_duty_liable' => ''] + $f,
+            // No duty answer at all: "No".
+            'absent' => static function (array $f): array {
+                unset($f['c_duty_liable']);
+                return $f;
+            },
+        ];
+        foreach ($ways as $what => $way) {
+            $r = $web->post('/ui/items/new', $way(['name' => "Velo pouches {$what}", 'c_single_use' => ''] + $web->get('/ui/items/new')->form('/ui/items/new', true)));
             self::assertSame(303, $r->status, "{$what}: " . $r->describe());
             $made[$what] = (int) self::$db->value('SELECT id FROM sku WHERE name = ?', ["Velo pouches {$what}"]);
         }
@@ -54,6 +68,8 @@ final class NewItemDutyScreensTest extends KernelUiTestCase
         self::assertSame([1, 0], $card($made['untouched']), 'nothing touched: the default "No", nothing saved on top of it');
         self::assertSame([2, null], $card($made['not known']), '"Not known yet" chosen: saved over the default');
         self::assertSame([2, 1], $card($made['yes']));
+        self::assertSame([2, null], $card($made['sent empty']), 'an older form\'s "Not known yet" (sent empty) is not known too');
+        self::assertSame([1, 0], $card($made['absent']), 'no duty answer sent: the default "No"');
         $text = $web->get('/ui/items/' . $made['not known'])->text();
         self::assertStringContainsString(Words::CARD_FIELD['duty_liable'] . ' ' . Words::CARD['not_known'], $text);
         self::assertStringContainsString(Words::CARD['h_new_item'], $text, 'the history: the default, then the person\'s answer');
@@ -63,6 +79,61 @@ final class NewItemDutyScreensTest extends KernelUiTestCase
             + $web->get('/ui/items/new')->form('/ui/items/new', true));
         self::assertSame(422, $r->status, $r->describe());
         self::assertSame(1, (new \DOMXPath($r->dom()))->query('//details[@id="new-legal" and @open]//input[@name="c_duty_liable" and @value="unknown" and @checked]')->length);
+    }
+
+    /**
+     * The review of 277e70a3 (H1): a job given "items.create" without "catalogue.edit" on the Roles page (today the same jobs hold both) makes
+     * an item with nothing on its card changed: the form's "No" and "not discontinued" equal the new card and are no change, so no card
+     * permission is asked. A real change of the card still needs catalogue.edit: refused, and nothing is made.
+     */
+    public function testSomeoneWhoMayMakeItemsButNotChangeCardsMakesAnItemWithNothingTyped(): void
+    {
+        $saved = self::$db->value("SELECT roles FROM role_permission WHERE permission = 'items.create'");
+        self::$db->exec("INSERT INTO role_permission (permission, roles, updated_actor) VALUES ('items.create', 'mapping_lead,stock_controller,purchasing_manager,buyer', "
+            . "'system:migrate') AS n ON DUPLICATE KEY UPDATE roles = n.roles");
+        try {
+            $buyer = $this->uiUser('buyer');
+            self::refused(403, 'role_not_allowed', fn () => ItemCards::editor(self::$db, Caller::staff($buyer['id'])));
+            $web = $this->signIn($buyer);
+            $page = $web->get('/ui/items/new');
+            self::assertSame(200, $page->status, $page->describe());
+            $r = $web->post('/ui/items/new', ['name' => 'Velo pouches by a buyer', 'c_single_use' => ''] + $page->form('/ui/items/new', true));
+            self::assertSame(303, $r->status, $r->describe());
+            $sku = (int) self::$db->value("SELECT id FROM sku WHERE name = 'Velo pouches by a buyer'");
+            self::assertSame([1, 0, $buyer['id']], array_values(self::$db->one('SELECT version, duty_liable, updated_by FROM item_card WHERE sku_id = ?', [$sku])));
+            $skus = (int) self::$db->value('SELECT COUNT(*) FROM sku');
+            $r = $web->post('/ui/items/new', ['name' => 'Velo pouches typed by a buyer', 'c_single_use' => '', 'c_duty_liable' => 'yes']
+                + $web->get('/ui/items/new')->form('/ui/items/new', true));
+            self::assertSame(403, $r->status, $r->describe());
+            self::assertSame($skus, (int) self::$db->value('SELECT COUNT(*) FROM sku'), 'a refused card change makes nothing');
+        } finally {
+            if ($saved === null) {
+                self::$db->exec("DELETE FROM role_permission WHERE permission = 'items.create'");
+            } else {
+                self::$db->exec("UPDATE role_permission SET roles = ? WHERE permission = 'items.create'", [(string) $saved]);
+            }
+            Permissions::useStored(null);
+        }
+    }
+
+    /** The review of 277e70a3 (L4): "CW" is said for a job's write (a system actor with no person), never for a person whatever their name. */
+    public function testAPersonWhoseNameLooksLikeAJobIsNamedAsThePerson(): void
+    {
+        $shop = $this->site('vapeandgo');
+        $lid = $this->variant($shop, '8101', 'Velo Mighty Peppermint');
+        $svc = new StoreChoices(self::$db, $this->ds);
+        $svc->receive($shop, [['variant_id' => '8101', 'choice' => 'new', 'pack_of' => null, 'units' => null, 'staff' => ['id' => '17', 'name' => 'Aswin'],
+            'chosen_at' => '2026-12-16T10:42:00Z']]);
+        $svc->run(true);
+        $sku = (int) $this->link($lid)['sku_id'];
+        $odd = $this->uiUser('stock_controller');
+        self::$db->exec("UPDATE staff_user SET display_name = 'system:warehouse' WHERE id = ?", [$odd['id']]);
+        (new ItemCards(self::$db))->save(Caller::staff($odd['id']), $sku, 1, ['product_type' => 'accessory']);
+        $text = $this->signIn($this->uiUser('stock_controller'))->get("/ui/items/{$sku}")->text();
+        self::assertStringContainsString(self::changedBy('system:warehouse'), $text, 'the person, by their name');
+        self::assertStringNotContainsString(self::changedBy(Words::CARD['by_cw']), $text);
+        self::assertStringContainsString(' · system:warehouse: ', $text, 'the person\'s history line');
+        self::assertStringContainsString(' · ' . Words::CARD['by_cw'] . ': ' . Words::CARD['h_new_item'], $text, 'the job\'s line is CW\'s');
     }
 
     public function testANewItemsPageShowsItsCardWithDutyNoAndWhoMadeItInWords(): void

@@ -147,7 +147,10 @@ final class NewItemDutyDefaultTest extends MappingTestCase
         $coil = $hand->create($sc, ['card' => ['name' => 'Voopoo PnP coil 0.3'], 'item_card' => ['product_type' => 'coil', 'duty_liable' => '']]);
         foreach ([[$yes['sku_id'], 1, 'nic_salt'], [$coil['sku_id'], 0, 'coil']] as [$sku, $duty, $type]) {
             $c = self::$db->one('SELECT version, duty_liable, product_type, confirmed_at FROM item_card WHERE sku_id = ?', [$sku]);
-            self::assertSame([2, $duty, $type, null], [(int) $c['version'], (int) $c['duty_liable'], $c['product_type'], $c['confirmed_at']]);
+            // The duty as stored, NULL told apart from 0 (the review of 277e70a3, L5): another field typed never empties the default.
+            self::assertSame([2, $duty, $type, null], [$c['version'], $c['duty_liable'], $c['product_type'], $c['confirmed_at']]);
+            self::assertSame($duty, json_decode((string) self::$db->value('SELECT CAST(card AS CHAR) FROM item_card_change WHERE sku_id = ? AND version = 2', [$sku]), true)
+                ['duty_liable'], 'the history snapshot says the same');
             self::assertSame([[1, 'change'], [2, 'change']], array_map(static fn (array $h): array => [(int) $h['version'], $h['kind']],
                 self::$db->all('SELECT version, kind FROM item_card_change WHERE sku_id = ? ORDER BY version', [$sku])));
         }
@@ -171,6 +174,15 @@ final class NewItemDutyDefaultTest extends MappingTestCase
             (int) $x['staff_user_id']], $h));
         self::assertEquals(['default' => ItemCards::NEW_ITEM_DEFAULT], json_decode((string) $h[0]['detail'], true), 'the default first');
         self::assertEquals(['duty_liable' => ['before' => 0, 'after' => null]], json_decode((string) $h[1]['changes'], true), 'then the person\'s answer');
+        // Two audit rows (the review of 277e70a3, L6): the default (null -> 0, version 1), then the person's answer (0 -> null, version 2).
+        $audits = self::$db->all("SELECT actor, staff_user_id, CAST(detail AS CHAR) AS detail FROM audit_log WHERE action = 'item_card.change' AND entity_type = 'item_card' "
+            . 'AND entity_id = ? ORDER BY id', [(string) $r['sku_id']]);
+        self::assertSame([[$sc->actor, $sc->staffUserId], [$sc->actor, $sc->staffUserId]], array_map(static fn (array $a): array => [$a['actor'], $a['staff_user_id']], $audits));
+        $details = array_map(static fn (array $a): array => json_decode((string) $a['detail'], true), $audits);
+        self::assertSame([1, 2], array_column($details, 'version'));
+        self::assertEquals([['duty_liable' => ['before' => null, 'after' => 0]], ['duty_liable' => ['before' => 0, 'after' => null]]], array_column($details, 'changes'));
+        self::assertSame(0, $details[1]['changes']['duty_liable']['before']);
+        self::assertNull($details[1]['changes']['duty_liable']['after']);
         $rcv = (new ItemCompliance(self::$db))->receiving([$r['sku_id']])[$r['sku_id']];
         self::assertSame([true, true], [$rcv['stamp_required'], $rcv['duty_unknown']], 'Goods In checks the stamp, as the person asked');
         // A caller that sends no duty (empty, or none: the purchase order's "+ Add new item"): the default stays.

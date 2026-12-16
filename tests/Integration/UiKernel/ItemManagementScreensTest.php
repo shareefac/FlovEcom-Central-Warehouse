@@ -22,8 +22,12 @@ use CW\Ui\Words;
  */
 final class ItemManagementScreensTest extends KernelUiTestCase
 {
-    /** The product card's "not known" answers as a browser sends them (the test client sends "on" for a checked radio with value=""). */
-    private const NOT_KNOWN = ['c_duty_liable' => '', 'c_single_use' => ''];
+    /**
+     * The product card's "not known" answers as a browser sends them (the test client sends "on" for a checked radio with value=""). The duty
+     * answer is posted as the form draws it ("No", what a new item gets; CW-1272, docs/decisions.md I183): an empty duty is the "Not known
+     * yet" of a form drawn before that release, so it is not sent here, where nothing is meant.
+     */
+    private const NOT_KNOWN = ['c_single_use' => ''];
 
     protected function handlers(Db $db): array
     {
