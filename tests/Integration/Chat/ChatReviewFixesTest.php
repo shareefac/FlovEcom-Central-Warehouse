@@ -91,7 +91,7 @@ final class ChatReviewFixesTest extends ChatTestCase
             . '<' . $q . 'Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
             . $types . '</' . $q . 'Types>';
         return $this->zip(['[Content_Types].xml' => $ct, '_rels/.rels' => '<?xml version="1.0"?><Relationships xmlns="' . self::REL . '"><Relationship Id="rId1" Type="'
-            . self::OFFICE_DOC . '" Target="xl/workbook.xml"/></Relationships>', 'xl/workbook.xml' => '<workbook/>', 'xl/worksheets/sheet1.xml' => '<worksheet/>',
+            . self::OFFICE_DOC . '" Target="xl/workbook.xml"/></Relationships>', 'xl/workbook.xml' => '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>', 'xl/worksheets/sheet1.xml' => '<worksheet/>',
             'xl/_rels/workbook.xml.rels' => '<?xml version="1.0"?><Relationships xmlns="' . self::REL . '"><Relationship Id="rId1" '
             . 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' . $wbRels . '</Relationships>'] + $parts);
     }

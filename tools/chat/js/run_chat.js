@@ -11,6 +11,8 @@ const src = fs.readFileSync(process.argv[2], 'utf8');
 const cut = (from, to) => { const a = src.indexOf(from); const b = src.indexOf(to); if (a < 0 || b < 0) { throw new Error('markers not found: ' + from); } return src.slice(a, b); };
 const chatBlock = cut('  // chat: the staff chat', '  // (chat ends here)');
 const liveBlock = cut('  // live drafts', '  // (live ends here)');
+// the page's one fragment reader (its SENT, FRAGMENTS, LIVE_DOC, ALSO and fragment()): every save and fetch of a draft page goes through it (round 2, #2)
+const fragBlock = cut('  var SENT = {', "  // By Item's quick match");
 let fails = 0;
 let passes = 0;
 const check = (what, ok, detail) => { console.log((ok ? 'PASS ' : 'FAIL ') + what + (ok ? '' : '  -- ' + (detail === undefined ? '' : JSON.stringify(detail)))); if (ok) { passes++; } else { fails++; } };
@@ -24,7 +26,7 @@ const W_ = { bubble: 'W-Chat', 'bubble-one': 'W-1 new', 'bubble-many': 'W-%s new
   'placeholder-team': 'W-ph-team', send: 'W-Send', attach: 'W-attach', 'remove-file': 'W-remove', sending: 'W-sending', 'not-sent': 'W-not sent', 'send-again': 'W-again',
   'type-pdf': 'W-PDF', 'size-kb': '%s KB', 'size-mb': '%s MB', unread: '%s unread', today: 'W-Today', yesterday: 'W-Yesterday', 'sound-on': 'W-sound on',
   'sound-off': 'W-sound off', 'signed-out': 'W-signed out', failed: 'W-failed', loading: 'W-loading', 'too-big': 'W-big %s', 'too-long': 'W-long %s', 'link-failed': 'W-link failed',
-  'show-photo': 'W-show photo', 'open-file': 'W-Open' };
+  'show-photo': 'W-show photo', 'open-file': 'W-Open', retry: 'W-retry' };
 
 const world = (opts = {}) => {
   const document = D.setup();
@@ -43,12 +45,14 @@ const world = (opts = {}) => {
   w.Promise = Promise;
   w.crypto = nodeCrypto.webcrypto;
   w.performance = { now: () => clock };
-  w.AbortController = AbortController;
+  w.AbortController = opts.noAbort ? undefined : AbortController;
   const store = {};
   w.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { if (opts.badStore) { throw new Error('quota'); } store[k] = String(v); },
     removeItem: (k) => { delete store[k]; } };
   let lockHeld = false;
-  w.navigator = opts.noLocks ? { sendBeacon: () => true } : { locks: { request: (name, o, fn) => { const got = !lockHeld; if (got) { lockHeld = true; } return Promise.resolve(fn(got ? { name } : null)).then((v) => { if (got) { lockHeld = false; } return v; }); } },
+  let lockBusy = 0; // the next n asks find the lock held by another tab
+  let lockAsks = 0;
+  w.navigator = opts.noLocks ? { sendBeacon: () => true } : { locks: { request: (name, o, fn) => { lockAsks++; const got = !lockHeld && lockBusy <= 0; if (lockBusy > 0) { lockBusy--; } if (got) { lockHeld = true; } return Promise.resolve(fn(got ? { name } : null)).then((v) => { if (got) { lockHeld = false; } return v; }); } },
     sendBeacon: () => true };
   const beeps = [];
   w.AudioContext = function () { this.currentTime = 0; this.destination = {}; this.createOscillator = () => ({ frequency: {}, connect() {}, start: (t) => beeps.push(t), stop() {} });
@@ -103,9 +107,12 @@ const world = (opts = {}) => {
     document.body.appendChild(live);
   }
   document.body.appendChild(root);
-  new Function('window', 'document', 'each', chatBlock + liveBlock)(w, document, each); // eslint-disable-line no-new-func -- our own app.js, read from the repo
+  const made = new Function('window', 'document', 'each', 'sendOnce', chatBlock + liveBlock + (opts.frag ? fragBlock + '\n  return { fragment: fragment };' : ''))(w, document, each, () => {}); // eslint-disable-line no-new-func -- our own app.js, read from the repo
   const W = {
     document, w, root, bubble, count, panel, body, note, box, form, fileIn, signout, store, reqs, beeps, bars,
+    fragment: made ? made.fragment : null,
+    lockBusy: (n) => { lockBusy = n; },
+    lockAsks: () => lockAsks,
     pending: () => timers.length,
     maxPending: () => maxPending,
     now: () => clock,
@@ -647,6 +654,334 @@ const text = (e) => e._text + e.children.map(text).join('');
     await answerAll(W, auto);
     await openRoom(W, 'W-Team room', () => ({ me: ME, gen: 1, c: 'team', after: 5, last: 1, more: false, msgs: [msg({ by: 99, who: 'Old Sam' })] }));
     check('L25 a former person\'s message keeps its name', text(W.body).includes('Old Sam'), text(W.body));
+    W.done();
+  });
+  // ======== Fix round 2: Codex astra's targeted re-read of f2bebc85 (review_final/astra_reread.txt; the lead's FINAL_DECISIONS.md), red first ========
+  const privateRoom = (words) => () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 5, more: false, msgs: [msg({ n: 5, r: 5, t: words || 'private words' })] });
+  const wiped = (W) => text(W.note) === 'W-signed out' && !text(W.body).includes('private words');
+  const photoMsg = (n, k) => msg({ p: n.toString(16).padStart(32, '0'), n, r: n, t: '', f: { k, n: 'shelf' + n + '.png', kind: 'photo', x: 'png', z: 2048, th: 1 } });
+  const ticketAsks = (W, v) => W.reqs.filter((r) => r.url === '/ui/chat/ticket' && (v === undefined || r.body.v === v));
+  // ---- #1 H7: a poll whose answer stalls in its body is still given up at its deadline ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', privateRoom());
+    W.advance(4100);
+    const stalled = W.last('/ui/chat/poll');
+    stalled.resolve({ status: 200, type: 'basic', redirected: false, json: () => new Promise(() => {}) });
+    await flush();
+    W.advance(30000);
+    await flush();
+    W.advance(70000);
+    await flush();
+    check('R2-1 H7 a body that never ends is given up at the deadline: the next poll goes', W.last('/ui/chat/poll') !== stalled, W.reqs.filter((r) => r.url === '/ui/chat/poll').length);
+    W.done();
+  });
+  // ---- #1 H7: no AbortController and no answer at all: the privacy timer (reset only by a good poll) still wipes ----
+  await section(async () => {
+    const W = world({ privacy: 120000, noAbort: true });
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', privateRoom());
+    for (let i = 0; i < 14; i++) {
+      W.advance(10000);
+      await flush();
+    }
+    check('R2-1 H7 nothing answers for the privacy time: wiped', wiped(W), text(W.body));
+    W.done();
+  });
+  // ---- #2 H4: every save and fetch of a draft page goes through fragment(): a sign-in redirect, a 401 or a 403 there wipes the chat ----
+  for (const [what, url, marker, body, answer, out] of [
+    ['the whole order\'s Save followed to the sign-in page', '/ui/purchasing/orders', '[data-kg-editor]', 'form', { status: 200, redirected: true, url: 'https://cw.test/ui/login?why=lost' }, true],
+    ['the whole order\'s Save refused 403', '/ui/purchasing/orders', '[data-kg-editor]', 'form', { status: 403 }, true],
+    ['the live document read refused 403', '/ui/purchasing/orders/41/live/doc?since=5&tab=0123456789abcdef', '[data-live-fragment]', undefined, { status: 403 }, true],
+    ['a line saved by itself refused 403', '/ui/purchasing/orders/41/live/line', '[data-live-fragment]', 'form', { status: 403 }, true],
+    ['a line saved by itself answered 401', '/ui/purchasing/orders/41/live/line', '[data-live-fragment]', 'form', { status: 401 }, true],
+    ['a quick match not found (404): not the session', '/ui/review/products/12', '[data-qp-fragment]', undefined, { status: 404 }, false]]) {
+    await section(async () => {
+      const W = world({ frag: true });
+      await boot(W);
+      W.bubble.click();
+      await answerAll(W, auto);
+      await openRoom(W, 'Fazil', privateRoom());
+      let failed = false;
+      const done = W.fragment(url, marker, body === 'form' ? new W.w.URLSearchParams('qty=1') : undefined).catch(() => { failed = true; });
+      await flush();
+      const f = W.last(url);
+      await W.reply(f, null, answer.status, Object.assign({ redirected: false, url: 'https://cw.test' + url, text: () => Promise.resolve('<html><body>made up</body></html>') }, answer));
+      await done;
+      check(`R2-2 H4 ${what}: ${out ? 'the chat wiped' : 'the chat kept'}`, failed && wiped(W) === out, [failed, text(W.note), text(W.body)]);
+      W.done();
+    });
+  }
+  // ---- #3 H2: after a wipe no staff name and no chat text stays anywhere in the widget (the subtitle, the number's link) ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', privateRoom('private words PO-000123'));
+    W.body.all().find((e) => e.cls().includes('chat-link')).click();
+    await flush();
+    await W.reply(W.last('/ui/chat/go'), { to: '/ui/purchasing/orders/12' });
+    W.signout.dispatchEvent(new Ev('submit', { bubbles: true }));
+    const left = [W.root, ...W.root.all()].filter((e) => [e._text, ...Object.values(e.attrs)].some((v) => /Fazil|private words|PO-000123|orders\/12/.test(String(v))));
+    check('R2-3 H2 wiped: no name, no chat text, no link left in the widget', left.length === 0, left.map((e) => e.tagName + ' ' + e._text + ' ' + JSON.stringify(e.attrs)));
+    W.done();
+  });
+  // ---- #7: a photo's click asks ONE ticket however often it was drawn; it is a button (keys reach it) ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'W-Team room', () => ({ me: ME, gen: 1, c: 'team', after: 5, last: 1, more: false, msgs: [photoMsg(1, 'b'.repeat(32))] }));
+    for (let i = 0; i < 2; i++) {
+      W.advance(4100);
+      await W.reply(W.last('/ui/chat/poll'), poll({ open: { c: 'team', msgs: [msg({ p: (20 + i).toString(16).padStart(32, '0'), n: 2 + i, r: 6 + i, t: 'more ' + i })], after: 6 + i } }));
+      await answerAll(W, auto);
+    }
+    const img = W.body.all().find((e) => e.tagName === 'IMG');
+    const n = ticketAsks(W, '').length;
+    img.click();
+    await flush();
+    check('R2-7 one click on a photo drawn three times: one ticket', ticketAsks(W, '').length - n === 1, ticketAsks(W, '').length - n);
+    check('R2-7 the photo is inside a button', img.parentNode && img.parentNode.tagName === 'BUTTON', img.parentNode && img.parentNode.tagName);
+    W.done();
+  });
+  // ---- #8: 44 photos: every one gets its ticket (all batches); a refused ticket and a picture that fails to load are asked again ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    const many = [];
+    for (let n = 1; n <= 44; n++) {
+      many.push(photoMsg(n, n.toString(16).padStart(32, 'a')));
+    }
+    await openRoom(W, 'W-Team room', () => ({ me: ME, gen: 1, c: 'team', after: 50, last: 44, more: false, msgs: many }));
+    W.advance(3000);
+    await answerAll(W, auto);
+    const imgs = W.body.all().filter((e) => e.tagName === 'IMG');
+    check('R2-8 44 photos: all 44 shown', imgs.length === 44 && imgs.every((i) => typeof i.src === 'string' && i.src.indexOf('/ui/chat/file?t=') === 0), imgs.filter((i) => !i.src).length);
+    W.done();
+  });
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('W-Team room')).click();
+    await W.reply(W.last('/ui/chat/history'), { me: ME, gen: 1, c: 'team', after: 5, last: 1, more: false, msgs: [photoMsg(1, 'c'.repeat(32))] });
+    await W.reply(W.last('/ui/chat/ticket'), { error: 'chat_busy' }, 503);
+    W.advance(10000);
+    await answerAll(W, auto);
+    const img = W.body.all().find((e) => e.tagName === 'IMG');
+    check('R2-8 a ticket refused 503 is asked again', img && typeof img.src === 'string' && img.src.indexOf('/ui/chat/file?t=') === 0, img && img.src);
+    const n = ticketAsks(W, 'thumb').length;
+    img.dispatchEvent(new Ev('error'));
+    W.advance(10000);
+    await answerAll(W, auto);
+    check('R2-8 a picture that fails to load asks a new ticket', ticketAsks(W, 'thumb').length > n, ticketAsks(W, 'thumb').length - n);
+    W.done();
+  });
+  // ---- #9: a message past the 12 months leaves the page at once, even while an edit has the focus; Back lets the photos go ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 2, more: false, msgs: [msg({ n: 1, r: 1, t: 'expiring words', ts: 1000 }),
+      msg({ p: '0'.repeat(31) + '2', n: 2, r: 2, by: ME, mine: 1, s: 300, t: 'mine words', ts: 9e9 })] }));
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e) === 'W-Edit').click();
+    check('R2-9 (the edit has the focus)', W.document.activeElement && W.document.activeElement.tagName === 'TEXTAREA');
+    W.advance(4100);
+    await W.reply(W.last('/ui/chat/poll'), poll({ cut: 2000, open: { c: 'p3', msgs: [], after: 5, last: 2 } }));
+    check('R2-9 the expired message left the page though an edit has the focus', !text(W.body).includes('expiring words'), text(W.body));
+    W.done();
+  });
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'W-Team room', () => ({ me: ME, gen: 1, c: 'team', after: 5, last: 1, more: false, msgs: [photoMsg(1, 'd'.repeat(32))] }));
+    const n = ticketAsks(W).length;
+    back(W);
+    await openRoom(W, 'W-Team room', () => ({ me: ME, gen: 1, c: 'team', after: 5, last: 1, more: false, msgs: [photoMsg(1, 'd'.repeat(32))] }));
+    check('R2-9 Back let the room\'s photos go: opened again, the photo is asked again', ticketAsks(W).length > n, [n, ticketAsks(W).length]);
+    W.done();
+  });
+  // ---- #10: the read marker never jumps a message not yet delivered (my own send's number is no proof) ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('Fazil')).click();
+    await W.reply(W.last('/ui/chat/history'), privateRoom()());
+    await W.reply(W.last('/ui/chat/read'), { me: ME, unread: 0 });
+    W.advance(4100);
+    const older = W.last('/ui/chat/poll');
+    typeBox(W, 'mine');
+    W.box.dispatchEvent(new Ev('keydown', { bubbles: true, key: 'Enter' }));
+    await flush();
+    await W.reply(W.last('/ui/chat/send'), { msg: msg({ p: '0'.repeat(31) + '7', n: 7, r: 9, by: ME, mine: 1, t: 'mine' }) });
+    await W.reply(older, poll({ open: { c: 'p3', msgs: [], after: 5, last: 5 } }));
+    const reads = () => W.reqs.filter((r) => r.url === '/ui/chat/read').map((r) => Number(r.body.n));
+    check('R2-10 no read through 7 while 6 was never delivered', reads().every((n) => n <= 5), reads());
+    await answerAll(W, auto);
+    W.advance(4100);
+    await W.reply(W.last('/ui/chat/poll'), poll({ open: { c: 'p3', msgs: [msg({ p: '0'.repeat(31) + '6', n: 6, r: 8, t: 'six' })], after: 9, last: 7 } }));
+    check('R2-10 once 6 is shown: read through 7', reads().includes(7), reads());
+    W.done();
+  });
+  // ---- #11: an opening history that fails is asked again by itself (bounded), and a Try again is shown ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('Fazil')).click();
+    const h1 = W.last('/ui/chat/history');
+    await W.reply(h1, { error: 'chat_busy' }, 503);
+    check('R2-11 a Try again is shown', W.panel.all().some((e) => e.tagName === 'BUTTON' && text(e) === 'W-retry'), text(W.panel));
+    W.advance(30000);
+    await flush();
+    const h2 = W.last('/ui/chat/history');
+    check('R2-11 the opening history is asked again by itself', h2 !== h1 && h2.body.c === 'p3' && !h2.body.before, h2 && h2.body);
+    await W.reply(h2, privateRoom()());
+    check('R2-11 ... and the chat opens', text(W.body).includes('private words'), text(W.body));
+    W.done();
+  });
+  // ---- #12: the send's answer empties the composer of the same conversation opened again meanwhile ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil');
+    typeBox(W, 'secret words');
+    pick(W, 'secret.pdf');
+    W.box.dispatchEvent(new Ev('keydown', { bubbles: true, key: 'Enter' }));
+    await flush();
+    const s = W.last('/ui/chat/send');
+    back(W);
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('Fazil')).click();
+    await W.reply(W.last('/ui/chat/history'), privateRoom()());
+    await W.reply(s, { msg: msg({ p: '0'.repeat(31) + '8', n: 8, r: 8, by: ME, mine: 1, t: 'secret words', f: { k: 'e'.repeat(32), n: 'secret.pdf', kind: 'file', x: 'pdf', z: 1000, th: 0 } }) });
+    check('R2-12 the reopened composer is emptied by the answer', W.box.value === '' && !text(W.form).includes('secret.pdf'), [W.box.value, text(W.form)]);
+    W.done();
+  });
+  // ---- #17: the sound: a lock missed is tried again; a storage that refuses keeps the count in memory; a tab that cannot play never asks ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.key();
+    W.lockBusy(1);
+    W.advance(16000);
+    await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], notify: 1 }));
+    W.advance(2000);
+    await flush();
+    check('R2-17 a lock held by another tab at that moment: asked again, the sound plays', W.beeps.length === 2, W.beeps.length);
+    W.done();
+  });
+  await section(async () => {
+    const W = world({ badStore: true });
+    await boot(W);
+    W.key();
+    W.advance(16000);
+    await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], notify: 1 }));
+    W.advance(2000);
+    await flush();
+    check('R2-17 a storage that refuses: the count kept in memory, the sound plays', W.beeps.length === 2, W.beeps.length);
+    W.done();
+  });
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.advance(16000);
+    await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], notify: 1 }));
+    await flush();
+    check('R2-17 a tab that cannot play never asks for the lock', W.lockAsks() === 0, W.lockAsks());
+    W.done();
+  });
+  // ---- #18: one rule: the live poll's chat part refused as a poll would be (its status kept) wipes; a standalone 400 chat_bad too; a 404 of a link does not ----
+  await section(async () => {
+    const W = world({ live: true });
+    const isLive = (r) => r.url === '/ui/purchasing/orders/41/live';
+    await boot(W, (p) => (isLive(p) ? { v: 5, status: 'draft', mode: 'presence', poll_ms: 3000, here: [], chat: p.body.chat === '1' ? poll() : undefined } : auto(p)));
+    W.bubble.click();
+    await answerAll(W, (p) => (isLive(p) ? { v: 5, status: 'draft', mode: 'presence', poll_ms: 3000, here: [] } : auto(p)));
+    await openRoom(W, 'Fazil', privateRoom());
+    let hit = false;
+    for (let i = 0; i < 12 && !hit; i++) {
+      W.advance(3000);
+      for (const p of W.open()) {
+        if (isLive(p) && p.body.chat === '1') {
+          hit = true;
+          await W.reply(p, { v: 5, status: 'draft', mode: 'presence', poll_ms: 3000, here: [], chat: { error: 'chat_bad', status: 400 } });
+        } else {
+          await W.reply(p, isLive(p) ? { v: 5, status: 'draft', mode: 'presence', poll_ms: 3000, here: [] } : auto(p));
+        }
+      }
+    }
+    check('R2-18 the live poll\'s chat part refused 400: wiped as a poll of its own', hit && wiped(W), [hit, text(W.note)]);
+    W.done();
+  });
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'Fazil', privateRoom('private words PO-000123'));
+    W.body.all().find((e) => e.cls().includes('chat-link')).click();
+    await flush();
+    await W.reply(W.last('/ui/chat/go'), { error: 'chat_not_found' }, 404);
+    check('R2-18 a number not found (404 chat_not_found): words, the chat kept', !wiped(W) && text(W.note) === 'E-not found', text(W.note));
+    back(W);
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('Fazil')).click();
+    await W.reply(W.last('/ui/chat/history'), { error: 'chat_bad' }, 400);
+    check('R2-18 a standalone 400 chat_bad: wiped as the poll\'s', text(W.note) === 'W-signed out', text(W.note));
+    W.done();
+  });
+  // ---- #19: a late read answer never changes the counts after its conversation was left ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('Fazil')).click();
+    await W.reply(W.last('/ui/chat/history'), privateRoom()());
+    const r1 = W.last('/ui/chat/read');
+    back(W);
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('W-Team room')).click();
+    await W.reply(W.last('/ui/chat/history'), { me: ME, gen: 1, c: 'team', after: 5, last: 0, more: false, msgs: [] });
+    W.advance(4100);
+    await W.reply(W.last('/ui/chat/poll'), poll({ list: [{ c: 'team', kind: 'team', with: 0, unread: 0, notify: 0 }, { c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], unread: 1, notify: 1 }));
+    await W.reply(r1, { me: ME, unread: 0 });
+    check('R2-19 the newer private unread stays', text(W.count) === '1' && !W.count.hidden, text(W.count));
+    W.done();
+  });
+  // ---- #20: a ping from another tab never wakes a shown tab that is idle ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    for (let i = 0; i < 4; i++) {
+      W.advance(40000);
+      await answerAll(W, auto);
+    }
+    const n = W.reqs.filter((r) => r.url === '/ui/chat/poll').length;
+    for (let i = 0; i < 10; i++) {
+      W.fire('storage', { key: 'cw-chat-ping', newValue: String(i) });
+      W.advance(6000);
+      await answerAll(W, auto);
+    }
+    const m = W.reqs.filter((r) => r.url === '/ui/chat/poll').length - n;
+    check('R2-20 an idle shown tab keeps its idle pace through pings (one a minute)', m <= 2, m);
     W.done();
   });
   console.log(`PASS: ${passes} FAIL: ${fails}`);

@@ -13,9 +13,13 @@ use CW\Tests\Support\ChatTestCase;
  */
 final class ChatRaceTest extends ChatTestCase
 {
+    /** The deadlocks the workers of the last race() met (each retried by Db::transaction). */
+    private static int $deadlocks = 0;
+
     /** @param list<list<array<string, mixed>>> $jobs @return list<array<string, mixed>> */
     private static function race(array $jobs): array
     {
+        self::$deadlocks = 0;
         $start = microtime(true) + 1.5;
         $procs = [];
         foreach ($jobs as $i => $ops) {
@@ -37,6 +41,7 @@ final class ChatRaceTest extends ChatTestCase
             $line = json_decode(trim($stdout), true);
             self::assertTrue($code === 0 && is_array($line), "worker {$i}: exit {$code} " . substr($stderr . $stdout, 0, 1500));
             array_push($out, ...$line['results']);
+            self::$deadlocks += (int) ($line['deadlocks'] ?? 0);
         }
         return $out;
     }
@@ -101,6 +106,63 @@ final class ChatRaceTest extends ChatTestCase
             self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM chat_message WHERE client_key = ?', [$key]), "round {$round}: one key, one message");
             self::assertSame($res[2]['pub'], $res[3]['pub']);
         }
+    }
+
+    /**
+     * Fix round 2, #5 (Codex's re-read M21): new private chats that share a person, all at once. The send locks the staff rows it names (in id
+     * order) BEFORE it makes the conversation, so the conversation's foreign keys never hold a shared lock on a person that a twin send then
+     * wants to upgrade: no deadlock at all (each would be retried, but repeated ones failed requests).
+     */
+    public function testNewPrivateChatsSharingAPersonAtOnceNeverDeadlock(): void
+    {
+        $hosts = [];
+        for ($i = 0; $i < 6; $i++) {
+            $hosts[] = $this->person('viewer', "Host {$i}");
+        }
+        $jobs = [];
+        for ($w = 0; $w < 4; $w++) {
+            $me = $this->person('viewer', "Sender {$w}");
+            $ops = [];
+            foreach ($hosts as $h) {
+                $ops[] = ['op' => 'send', 'me' => $me['id'], 'c' => 'p' . $h['id'], 'text' => "first words {$w}", 'key' => bin2hex(random_bytes(16))];
+            }
+            $jobs[] = $ops;
+        }
+        $res = self::race($jobs);
+        self::assertSame(array_fill(0, 24, 200), array_column($res, 'status'), json_encode($res));
+        self::assertSame(0, self::$deadlocks, 'no send met a deadlock');
+        self::assertSame(24, (int) self::$db->value("SELECT COUNT(*) FROM chat_conversation WHERE kind = 'private'"));
+    }
+
+    /**
+     * Fix round 2, #5: a send that waits too long for a person's row (staff administration holding it) is tried once more instead of failing.
+     */
+    public function testASendThatWaitedTooLongForAPersonsRowIsTriedOnceMore(): void
+    {
+        $a = $this->person('viewer', 'Ann');
+        $b = $this->person('viewer', 'Ben');
+        $pipes = [];
+        $p = proc_open([PHP_BINARY, '-d', 'memory_limit=256M', dirname(__DIR__, 2) . '/Support/chat_worker.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($p);
+        $start = microtime(true) + 1.0;
+        fwrite($pipes[0], json_encode(['start' => $start, 'ops' => [['op' => 'hold', 'ids' => [$b['id']], 'seconds' => 1.6]]], JSON_THROW_ON_ERROR));
+        fclose($pipes[0]);
+        $wait = (int) self::$db->value('SELECT @@SESSION.innodb_lock_wait_timeout');
+        self::$db->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        try {
+            @time_sleep_until($start + 0.4);
+            $store = new \CW\Chat\ChatStore(self::$db, str_repeat('k', 32));
+            $r = $store->send($a['id'], 'p' . $b['id'], 'waited', null, bin2hex(random_bytes(16)), [], str_repeat("\0", 32));
+            self::assertSame(1, $r['no'], 'sent at the second try, once the row was free');
+        } finally {
+            self::$db->exec('SET SESSION innodb_lock_wait_timeout = ' . $wait);
+            $out = (string) stream_get_contents($pipes[1]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($p);
+        }
+        self::assertStringContainsString('"status":200', $out);
+        self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM chat_message'));
     }
 
     public function testTwoUploadsPastTheCapOneIsRefused(): void

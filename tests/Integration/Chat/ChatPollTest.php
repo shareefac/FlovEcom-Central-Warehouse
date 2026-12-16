@@ -143,12 +143,15 @@ final class ChatPollTest extends ChatTestCase
             self::$db->exec('RENAME TABLE chat_read TO chat_read_away');
             try {
                 $f = $live(['chat' => '1', 'chat_c' => '', 'chat_after' => '0', 'chat_gen' => '3']);
-                self::assertSame(['error' => 'chat_failed'], $f['chat'], 'a chat part that fails never breaks the live poll');
+                self::assertSame(['error' => 'chat_failed', 'status' => 500], $f['chat'], 'a chat part that fails never breaks the live poll (its status kept: round 2, #18)');
                 self::assertArrayHasKey('here', $f, 'the live part answered as ever');
             } finally {
                 self::$db->exec('RENAME TABLE chat_read_away TO chat_read');
             }
-            self::assertSame(['error' => 'chat_bad'], $live(['chat' => '1', 'chat_c' => 'room', 'chat_after' => '0', 'chat_gen' => '3'])['chat']);
+            self::assertSame(['error' => 'chat_bad', 'status' => 400], $live(['chat' => '1', 'chat_c' => 'room', 'chat_after' => '0', 'chat_gen' => '3'])['chat'],
+                'the refusal keeps the status a poll of its own would have answered, so the page wipes as it would there (round 2, #18)');
+            self::$db->exec("UPDATE staff_user SET email = CONCAT('gone-', id, '@cw.invalid') WHERE id = ?", [$buyer['id']]); // no longer a chat person
+            self::assertSame(['error' => 'chat_not_person', 'status' => 403], $live(['chat' => '1', 'chat_c' => '', 'chat_after' => '0', 'chat_gen' => '3'])['chat']);
         } finally {
             self::$db->exec("UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = 'live.mode'", [$saved]);
         }

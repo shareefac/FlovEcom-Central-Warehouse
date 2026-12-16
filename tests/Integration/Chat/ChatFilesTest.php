@@ -43,6 +43,10 @@ final class ChatFilesTest extends ChatTestCase
         return $p;
     }
 
+    /** A main part as Office writes its root (CW-1271 fix round 2, H6: the main part is read; its root and namespace must be its type's). */
+    private const WB_ROOT = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets/></workbook>';
+    private const DOC_ROOT = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>';
+
     private const RELS = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
 
     /** The package's own relationship to its main part, as Office writes it. */
@@ -57,7 +61,7 @@ final class ChatFilesTest extends ChatTestCase
         $ct = self::CT_HEAD . '<Override PartName="/xl/workbook.xml" ContentType="' . $main . '"/>'
             . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' . $types . '</Types>';
         $wbRels = self::RELS . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>';
-        $base = ['_rels/.rels' => self::rootRels('xl/workbook.xml'), 'xl/workbook.xml' => '<workbook/>', 'xl/worksheets/sheet1.xml' => '<worksheet/>'];
+        $base = ['_rels/.rels' => self::rootRels('xl/workbook.xml'), 'xl/workbook.xml' => self::WB_ROOT, 'xl/worksheets/sheet1.xml' => '<worksheet/>'];
         $entries = $libreOrder ? ['xl/_rels/workbook.xml.rels' => $wbRels] + $base + $parts + ['[Content_Types].xml' => $ct]
             : ['[Content_Types].xml' => $ct] + $base + ['xl/_rels/workbook.xml.rels' => $wbRels] + $parts;
         return $this->zip($entries);
@@ -77,7 +81,7 @@ final class ChatFilesTest extends ChatTestCase
                 . '<Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>',
                 ['xl/comments1.xml' => '<comments/>', 'xl/drawings/vmlDrawing1.vml' => '<xml/>'], true), 'c.xlsx', 'file', ChatFiles::XLSX],
             'docx' => [$this->zip(['[Content_Types].xml' => self::CT_HEAD . '<Override PartName="/word/document.xml" ContentType="' . self::DOC . '"/></Types>',
-                '_rels/.rels' => self::rootRels('word/document.xml'), 'word/document.xml' => '<w:document/>']), 'd.docx', 'file', ChatFiles::DOCX],
+                '_rels/.rels' => self::rootRels('word/document.xml'), 'word/document.xml' => self::DOC_ROOT]), 'd.docx', 'file', ChatFiles::DOCX],
             'pdf' => [$this->tmpFile(self::pdfBytes()), 'e.pdf', 'file', 'application/pdf'],
             'csv' => [$this->tmpFile("code,qty\nCW-000123,4\n"), 'f.csv', 'file', 'text/csv'],
             'txt' => [$this->tmpFile("A made-up note.\n"), 'g.txt', 'file', 'text/plain'],

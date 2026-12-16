@@ -8,6 +8,7 @@ declare(strict_types=1);
  *   send     {me, c, text, key}: ChatStore::send as the route runs it (the same key again: the stored message, when its fingerprint matches)
  *   watch    {me, c, seconds}: polls the conversation the way a page does (revision after its cursor, in a snapshot) and lists every revision seen
  *   reserve  {me, bytes, cap_mb, dir}: ChatFiles::reserve
+ *   hold     {ids, seconds}: holds those staff rows FOR UPDATE that long in one transaction (as staff administration does), then commits
  */
 
 use CW\Chat\ChatAccess;
@@ -78,6 +79,14 @@ foreach ($job['ops'] as $op) {
                 $id = ChatFiles::reserve($db, (string) $op['dir'], (int) $op['me'], (int) $op['bytes'], (int) $op['cap_mb']);
                 usleep(200_000);
                 $out[] = ['op' => 'reserve', 'status' => 200, 'id' => $id];
+                break;
+            case 'hold':
+                $db->transaction(static function (Db $db) use ($op): void {
+                    $ids = array_map('intval', $op['ids']);
+                    $db->all('SELECT id FROM staff_user WHERE id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ') ORDER BY id FOR UPDATE', $ids);
+                    usleep((int) ((float) $op['seconds'] * 1_000_000));
+                });
+                $out[] = ['op' => 'hold', 'status' => 200];
                 break;
             default:
                 throw new \InvalidArgumentException('unknown op');
