@@ -41,7 +41,8 @@ final class HandMadeTest extends MappingTestCase
             [$sku['code'], $sku['name'], $sku['brand'], (string) $sku['strength_mg'], (string) $sku['volume_ml'], $sku['flavour'], $sku['origin'],
                 $sku['origin_listing_id'], $sku['sell_policy']]);
         $card = self::$db->one('SELECT product_type, liquid_ml, nicotine_mg, duty_liable, manufacturer, version FROM item_card WHERE sku_id = ?', [$id]);
-        self::assertSame(['e_liquid', '10.0', '20.00', 1, 'Acme Ltd', 1],
+        // Version 2: the item was made with its card (vaping duty "no", CW-1272 I180) and the typed card was saved on top of it.
+        self::assertSame(['e_liquid', '10.0', '20.00', 1, 'Acme Ltd', 2],
             [$card['product_type'], (string) $card['liquid_ml'], (string) $card['nicotine_mg'], (int) $card['duty_liable'], $card['manufacturer'], (int) $card['version']]);
         self::assertSame([['5012345678900', 1, 1, 'manual']], array_map(static fn (array $b): array => [$b['barcode'], (int) $b['units_per_scan'], (int) $b['is_usable'], $b['source']],
             self::$db->all('SELECT barcode, units_per_scan, is_usable, source FROM sku_barcode WHERE sku_id = ?', [$id])));
@@ -54,7 +55,9 @@ final class HandMadeTest extends MappingTestCase
 
         // The name is the one field needed; a bad card value is refused with nothing made.
         $bare = $this->hand->create($sc, ['card' => ['name' => 'Just a name']]);
-        self::assertNull(self::$db->value('SELECT sku_id FROM item_card WHERE sku_id = ?', [$bare['sku_id']]), 'no card until something is entered');
+        // CW-1272 (I180): its card is made with it, "Vaping duty applies: No" and nothing else, not confirmed.
+        self::assertSame([1, 0, null, null], array_values(self::$db->one('SELECT version, duty_liable, product_type, confirmed_at FROM item_card WHERE sku_id = ?',
+            [$bare['sku_id']])));
         $count = (int) self::$db->value('SELECT COUNT(*) FROM sku');
         self::refused(422, 'name_required', fn () => $this->hand->create($sc, ['card' => ['name' => '  ']]));
         self::refused(422, 'card_invalid', fn () => $this->hand->create($sc, ['card' => ['name' => 'Bad card'], 'item_card' => ['liquid_ml' => 'lots']]));
