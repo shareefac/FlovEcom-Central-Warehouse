@@ -1037,6 +1037,26 @@ const btnOf = (root, words) => root.all().find((e) => e.tagName === 'BUTTON' && 
     check('LK5 ... Cancel: the icons again', !!btnOf(W.body, 'W-Delete') && !btnOf(W.body, 'W-yes'));
     W.done();
   });
+  // ---- the look: the box grows with its text up to its height, and only then scrolls (no scrollbar on an empty or short box) ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    await openRoom(W, 'W-Team room');
+    W.box.scrollHeight = 44;
+    typeBox(W, 'short');
+    check('LK6 a short text: the box fits it, no scrollbar', W.box.style.height === '44px' && W.box.style.overflowY === 'hidden', W.box.style);
+    W.box.scrollHeight = 300;
+    typeBox(W, 'a long text '.repeat(40));
+    check('LK6 past the box\'s height: it stops growing and scrolls', W.box.style.height === '120px' && W.box.style.overflowY === 'auto', W.box.style);
+    W.box.scrollHeight = 44;
+    W.box.dispatchEvent(new Ev('keydown', { bubbles: true, key: 'Enter' }));
+    await flush();
+    await W.reply(W.last('/ui/chat/send'), { msg: msg({ p: '0'.repeat(31) + '9', n: 9, r: 9, by: ME, mine: 1, t: 'x' }) });
+    check('LK6 sent: the emptied box is one row again, no scrollbar', W.box.value === '' && W.box.style.height === '44px' && W.box.style.overflowY === 'hidden', W.box.style);
+    W.done();
+  });
   console.log(`PASS: ${passes} FAIL: ${fails}`);
   process.exit(fails > 0 ? 1 : 0);
 })().catch((e) => { console.log('FAIL harness: ' + (e && e.stack)); process.exit(1); });

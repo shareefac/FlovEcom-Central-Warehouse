@@ -118,6 +118,18 @@ final class ChatScreensTest extends ChatTestCase
         self::assertSame(1, substr_count($src, '$db->'), 'ChatWidget::frame makes one statement');
     }
 
+    /** The owner's look, 16 Dec 2026: the empty one-row box shows its placeholder on one line (cut with an ellipsis), and no scrollbar while it is one row. */
+    public function testTheEmptyBoxShowsItsPlaceholderOnOneLine(): void
+    {
+        $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
+        self::assertSame(1, preg_match('/^\.chat-compose textarea::placeholder \{([^}]*)\}/m', $css, $p), 'a rule for the placeholder');
+        foreach (['white-space: nowrap', 'overflow: hidden', 'text-overflow: ellipsis'] as $want) {
+            self::assertStringContainsString($want, $p[1]);
+        }
+        self::assertSame(1, preg_match('/^\.chat-compose textarea \{([^}]*)\}/m', $css, $t));
+        self::assertStringContainsString('overflow-y: hidden', $t[1], 'no scrollbar while the text fits (the script turns it on past the box\'s height)');
+    }
+
     public function testThePrintRuleAndThePhoneSheet(): void
     {
         $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
