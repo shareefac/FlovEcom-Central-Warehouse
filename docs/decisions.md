@@ -25300,7 +25300,9 @@ is the file's (?t=<token>[&v=thumb]); history, read markers and CW numbers go in
 the sha256 of the file as uploaded, under a chat key derived from ui_secret_key (HKDF, its own context "cw-chat-request-fp-v1": Context::
 chatKey; the key itself never leaves Context). The same key with the same fingerprint is the stored message (nothing made twice, the retried
 file not kept); the same key with anything else 409 chat_key_reused. A commit whose answer is lost: the row is looked for before the file is
-touched (there: kept; not there: unlinked; the look-up fails: left for the orphan sweep). UNIQUE (sender_id, client_key) holds it under races.
+touched (there: kept; not there: unlinked; the look-up fails: left for the orphan sweep). UNIQUE (sender_id, client_key) holds it under races;
+the file's token is made by the route, so a request that loses the race of one key sent twice at once answers the twin's message and drops its
+own copy (ChatFilesTest, with the test seams ChatController::$beforeSend / $afterSend).
 
 **CH9. Numbers in commit order (1.3, lesson 41).** A send, an edit and a delete lock the conversation's row first (FOR UPDATE), move seq (and
 last_no for a send), then write. A message's msg_no and rev are given under that lock, so the poll's "rev after my cursor" never skips a late
@@ -25437,8 +25439,8 @@ login, the managed database's console, its backups): every chat's words, file na
 CW server: everything, the files too. A deleted or expired message is gone from CW at once or that night, but stays in the database's backups
 until they age out. A file downloaded on a shared PC stays in its Downloads folder.
 
-**CH35. Tests (PLAN 7, red first).** Red: logs/red_17e624bb.log (52 tests, 48 errors, 4 failures: nothing of the chat existed). Green on the
-tip: tests/Unit/ChatFenceTest, ChatUnitTest; tests/Integration/Chat/ChatPrivacyTest, ChatStoreTest, ChatRaceTest (tests/Support/chat_worker.php),
+**CH35. Tests (PLAN 7, red first).** Red: cw_work/cw_staff_chat/logs/red_17e624bb.log (52 tests, 48 errors, 4 failures: nothing of the chat
+existed). Green (logs green3, green4, green5, green6; js2, js3): tests/Unit/ChatFenceTest, ChatUnitTest; tests/Integration/Chat/ChatPrivacyTest, ChatStoreTest, ChatRaceTest (tests/Support/chat_worker.php),
 ChatPollTest, ChatFilesTest, ChatRetentionTest, ChatScreensTest; Migration0105Test; the JS harness tools/chat/js/run_chat.js (node + dom.js,
 copied from the countpick harness). Touched existing tests: UiUnitTest (three fetches, the passive routes), UiTemplatesTest (the partial, the
 chat's own controls), GrantsTest (the six tables full), OwnerViewRoutesTest (class CHAT), RollbackReleaseTest (0105), IntegrationTestCase (chat.*
