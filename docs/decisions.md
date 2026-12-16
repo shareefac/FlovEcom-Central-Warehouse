@@ -25178,6 +25178,13 @@ files' dry run took an order replacing itself (RPL2); C6 the files named an orig
 ProfitController::replacementOriginal); C7 Migration0104Test's fingerprint held only the first rows (GROUP_CONCAT's limit; now every row, in
 PHP). Dismissed by the lead with the reasons in FINAL_DECISIONS.md: D1-D5.
 
+**RPL12. A paid replacement with no reason is "Customer paid" (the owner, CW chat 16 Dec 2026 ~19:4x UK: "Yes, build both").** A replacement
+the shop sends as PAID (replacement.kind paid) with no reason shows the reason "Customer paid" (key customer_paid, Words::PROFIT
+repl_reason_customer_paid), on the page, in its by-reason group (its own row, before "Not recorded yet") and in the CSV / Excel files;
+only the replacements still "Not recorded yet" (a FREE one with no reason, a re-send with no replacement object: their kind worked out) count
+in the line "N of these M replacements have no reason yet". Replacements::read only (the row's reason); no API, snapshot, migration or money
+change.
+
 ## New items get "Vaping duty applies: No" when they are made (CW-1272, branch `cw-newitem-noduty`, 16 Dec 2026; I180-I184; no migration)
 
 The owner (CW chat, 16 Dec 2026): Goods In asked for a duty stamp on lines whose item had no product card, because an item without a

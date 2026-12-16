@@ -11993,6 +11993,7 @@ final class Words
         'repl_reason_missing' => 'Missing from the parcel',
         'repl_reason_goodwill' => 'Goodwill',
         'repl_reason_other' => 'Other',
+        'repl_reason_customer_paid' => 'Customer paid',
         'repl_reason_none' => 'Not recorded yet',
         'repl_kind_free' => 'Free',
         'repl_kind_paid' => 'Customer paid',

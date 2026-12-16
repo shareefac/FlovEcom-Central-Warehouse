@@ -23,7 +23,8 @@ use CW\Db;
  * snapshot, marked), what the customer paid without VAT (our goods sold, once, less our share of the refunds kept on the order: sale_ex is
  * already net of them; and delivery charged less refunded: 0 on every re-send, PR129; the final review C1), and the net cost to us = goods
  * cost + postage - paid. The original order = parent_ref, else replacement.of; its courier from its outgoing parcels (courier()), else its
- * delivery method. The reason as sent (none: "not recorded yet"); free or paid as sent,
+ * delivery method. The reason as sent; a replacement the shop sends as PAID with no reason: "customer paid" (RPL12); else none: "not recorded
+ * yet" (only these count as having no reason); free or paid as sent,
  * else worked out (paid > 0). Every grouping adds up to the total, penny for penny.
  *
  * Call it inside ProfitDays::snapshot (the evaluation refuses to run outside one): every read sees one moment.
@@ -32,8 +33,8 @@ final class Replacements
 {
     /** The couriers, in the order the page shows them. */
     public const COURIERS = ['dpd', 'royal_mail', 'evri', 'parcel2go', 'in_store', 'manual', 'other', 'several', 'none', 'not_in_cw'];
-    /** The reasons, in the order the page shows them ("none": not recorded yet). */
-    public const REASONS = [...SnapshotBody::REPLACEMENT_REASONS, 'none'];
+    /** The reasons, in the order the page shows them ("customer_paid": sent as paid with no reason, RPL12; "none": not recorded yet). */
+    public const REASONS = [...SnapshotBody::REPLACEMENT_REASONS, 'customer_paid', 'none'];
     public const KINDS = SnapshotBody::REPLACEMENT_KINDS;
     /** The most rows the page lists (newest first); the files hold them all. */
     public const LIST_LIMIT = 300;
@@ -177,7 +178,8 @@ final class Replacements
                 'orig_courier' => $origRef === null ? 'none' : ($orig === null ? 'not_in_cw' : self::courier($parcels[$ch . '|' . strtolower($origRef)] ?? [],
                     $orig['delivery_method'] === null ? null : (string) $orig['delivery_method'])),
                 'own_courier' => self::courier($parcels[$k] ?? [], $o['delivery_method'] === null ? null : (string) $o['delivery_method']),
-                'reason' => $o['repl_reason'] === null ? null : (string) $o['repl_reason'],
+                // the reason as sent; sent as PAID with none: the customer paid for it, which is why (RPL12: the owner, 16 Dec 2026); else none
+                'reason' => $o['repl_reason'] !== null ? (string) $o['repl_reason'] : ($kindSent && (string) $o['repl_kind'] === 'paid' ? 'customer_paid' : null),
                 'kind' => $kindSent ? (string) $o['repl_kind'] : ($paid > 0 ? 'paid' : 'free'), 'kind_sent' => $kindSent,
                 'units' => $units, 'cost' => $cost, 'billed' => $b, 'est' => $e, 'postage' => $b + $e, 'waiting' => $waiting, 'paid' => $paid,
                 'net' => $cost + $b + $e - $paid,
