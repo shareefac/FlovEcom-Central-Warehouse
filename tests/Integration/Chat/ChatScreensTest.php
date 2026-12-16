@@ -138,6 +138,17 @@ final class ChatScreensTest extends ChatTestCase
         self::assertDoesNotMatchRegularExpression('/margin:\s*-|margin-(top|bottom):\s*-/', $r[1], 'no negative margin on top or bottom');
     }
 
+    /** The owner on the preview (16 Dec 2026): "can make the icons smaller and increase the width on text box": the paperclip 30 px, Send 32 px (both 34 px on a phone), 4 px apart. */
+    public function testTheBoxsIconsAreSmallAndTheBoxGetsTheRoom(): void
+    {
+        $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
+        $rule = static fn (string $sel): string => preg_match('/^' . preg_quote($sel, '/') . ' \{([^}]*)\}/m', $css, $m) === 1 ? $m[1] : '';
+        self::assertStringContainsString('width: 30px; height: 30px;', $rule('.chat-attach'));
+        self::assertStringContainsString('width: 32px; min-width: 32px; height: 32px; min-height: 32px;', $rule('.chat-send.btn'));
+        self::assertStringContainsString('gap: 4px;', $rule('.chat-compose'));
+        self::assertSame(1, preg_match('/@media \(max-width: 699\.98px\) \{[^@]*\.chat-attach, \.chat-send\.btn \{ width: 34px; min-width: 34px; height: 34px; min-height: 34px;/s', $css), '34 px on a phone');
+    }
+
     public function testThePrintRuleAndThePhoneSheet(): void
     {
         $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
