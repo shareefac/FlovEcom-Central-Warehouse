@@ -119,6 +119,15 @@ final class SectionsTest extends TestCase
     public function testEveryStaffPageBelongsToItsSectionAndEntry(): void
     {
         $outside = ['/ui/login', '/ui/logout', '/ui/enrol', '/ui/new-code', '/ui/password'];
+        // The staff chat's GET routes (CW-1271: the people as JSON, a file by its ticket) are no pages: the widget is on every page, its
+        // answers belong to no section.
+        foreach (\CW\Ui\Controller\ChatController::ROUTES as [$method, $path]) {
+            if ($method === 'GET') {
+                $outside[] = $path;
+            }
+        }
+        self::assertContains('/ui/chat/people', $outside);
+        self::assertContains('/ui/chat/file', $outside);
         foreach (self::gets() as $pattern => $access) {
             $path = str_replace('{id}', '12', $pattern);
             $here = Sections::locate($path, $pattern === '/ui/review' ? ['queue' => 'Key'] : []);
