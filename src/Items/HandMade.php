@@ -30,8 +30,9 @@ use CW\Matching\Gtin;
  *      `waiting` for a second person's check afterwards (it is usable at once: a check after, never a block, so goods-in never waits);
  *   4. the barcode (ItemBarcodes::add, units per scan as typed), the family (Families::assign), then the item card (ItemCards::save,
  *      kind `change`): the card last, because a card whose block changes writes the stock feed, the last lock of a transaction. The mint
- *      of step 2 made the card already, "Vaping duty applies: No" (CW-1272; docs/decisions.md I180): the save names its version, so a
- *      duty typed here replaces the default and a field left empty keeps what the card has.
+ *      of step 2 made the card already, "Vaping duty applies: No" (CW-1272; docs/decisions.md I180): only the fields that differ from it
+ *      are saved (none: no save, so no card permission is asked), naming its version, so a duty typed here replaces the default and a
+ *      field left empty keeps what the card has.
  * Audit item.create (with the card, the barcode, the family, whether `anyway` was ticked and the other items it named).
  *
  * Who: items.create (the catalogue team: mapping_lead, stock_controller, purchasing_manager), never admin; the barcode and the card
@@ -87,12 +88,10 @@ final class HandMade
             unset($typedCard['duty_liable']);
         }
         $itemCard = array_filter($typedCard, static fn (mixed $v): bool => $v !== null && $v !== '');
-        if ($itemCard !== []) {
-            ItemCards::check($itemCard);
-        }
         if ($dutyNotKnown) {
             $itemCard['duty_liable'] = '';
         }
+        $checkedCard = $itemCard === [] ? [] : ItemCards::check($itemCard);
         $rawBarcode = trim((string) ($in['barcode'] ?? ''));
         $barcode = $rawBarcode === '' ? null : ItemBarcodes::parse($rawBarcode);
         $units = (int) ($in['barcode_units'] ?? 1);
@@ -131,9 +130,14 @@ final class HandMade
             if ($familyId !== null) {
                 (new Families($db))->assign($caller, $sku['id'], $familyId, null);
             }
-            if ($itemCard !== []) {
-                // On top of the card the mint made ("Vaping duty applies: No", CW-1272 I180): a duty typed here replaces it, an empty one keeps it.
-                (new ItemCards($db))->save($caller, $sku['id'], $sku['card_version'], $itemCard);
+            // On top of the card the mint made ("Vaping duty applies: No", CW-1272 I180): only what differs from it is saved, so the form's "No"
+            // and "not discontinued" are no change and ask no card permission (someone with items.create but not catalogue.edit still makes the
+            // item: the final review of 277e70a3, H1); a real change is a save, which needs catalogue.edit. A duty typed here replaces "No".
+            $cards = new ItemCards($db);
+            $now = $cards->card($sku['id']);
+            $changed = array_filter($itemCard, static fn (string $k): bool => $checkedCard[$k] !== $now[$k], ARRAY_FILTER_USE_KEY);
+            if ($changed !== []) {
+                $cards->save($caller, $sku['id'], $sku['card_version'], $changed);
             }
             Audit::write($db, $caller, 'item.create', 'sku', (string) $sku['id'], null, ['code' => $sku['code'], 'card' => $sku['card'],
                 'item_card' => $itemCard === [] ? null : array_keys($itemCard), 'barcode' => $barcode, 'barcode_units' => $barcode === null ? null : $units,

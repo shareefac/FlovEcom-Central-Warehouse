@@ -305,17 +305,20 @@ final class ItemCards
     }
 
     /**
-     * The card's history, newest first: version, kind, changes (field => [before, after]), detail, who (name or actor), when.
+     * The card's history, newest first: version, kind, changes (field => [before, after]), detail, who (name or actor), when, and the actor
+     * and staff user as stored.
      *
      * @return list<array<string, mixed>>
      */
     public function history(int $skuId, int $limit = self::HISTORY_LIMIT): array
     {
         $out = [];
-        foreach ($this->db->all('SELECT h.version, h.kind, h.changes, h.detail, h.actor, h.created_at, u.display_name FROM item_card_change h '
+        foreach ($this->db->all('SELECT h.version, h.kind, h.changes, h.detail, h.actor, h.staff_user_id, h.created_at, u.display_name FROM item_card_change h '
             . 'LEFT JOIN staff_user u ON u.id = h.staff_user_id WHERE h.sku_id = ? ORDER BY h.version DESC LIMIT ' . max(1, min(500, $limit)), [$skuId]) as $r) {
             $out[] = ['version' => (int) $r['version'], 'kind' => (string) $r['kind'], 'changes' => self::json($r['changes']), 'detail' => self::json($r['detail']),
-                'who' => $r['display_name'] !== null ? (string) $r['display_name'] : (string) $r['actor'], 'at' => (string) $r['created_at']];
+                'who' => $r['display_name'] !== null ? (string) $r['display_name'] : (string) $r['actor'], 'at' => (string) $r['created_at'],
+                // Who wrote it as stored (a job: a system actor with no person, CW-1272): screens name a job without reading a person's name.
+                'actor' => (string) $r['actor'], 'staff_user_id' => $r['staff_user_id'] === null ? null : (int) $r['staff_user_id']];
         }
         return $out;
     }

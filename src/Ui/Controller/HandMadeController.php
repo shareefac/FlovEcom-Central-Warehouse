@@ -37,7 +37,8 @@ final class HandMadeController
     public const NIC_TYPES = ['salt', 'freebase', 'zero'];
     /**
      * The form's yes / no answers (radios: yes, no, or "not known", which sends nothing). The duty's differ (CW-1272; docs/decisions.md I183):
-     * they start at "No", the owner's default for a new item, and "Not known yet" sends `unknown` (DUTY_UNKNOWN), a real answer.
+     * they start at "No", the owner's default for a new item, and "Not known yet" sends `unknown` (DUTY_UNKNOWN), a real answer; an empty duty
+     * (an older form's "Not known yet") is read as it, and no duty sent as "No" (posted()).
      */
     private const ANSWERS = ['c_duty_liable', 'c_single_use'];
     /** What the duty's "Not known yet" sends (HandMade::DUTY_NOT_KNOWN for the service). */
@@ -192,6 +193,10 @@ final class HandMadeController
             $out[$f] = trim($req->field($f) ?? '');
         }
         $out['c_discontinued'] = $out['c_discontinued'] === 'yes' ? 'yes' : '';
+        // The duty (I183): no answer sent is "No", the owner's default; an empty one is the "Not known yet" of a form drawn before this release
+        // (its radio sent "", the final review of 277e70a3, M2), so it is not known, as the person chose.
+        $duty = $req->field('c_duty_liable');
+        $out['c_duty_liable'] = $duty === null ? 'no' : (trim($duty) === '' ? self::DUTY_UNKNOWN : trim($duty));
         $out['anyway'] = $out['anyway'] === '1' ? '1' : '';
         if ($out['barcode_units'] === '') {
             $out['barcode_units'] = '1';
@@ -218,7 +223,7 @@ final class HandMadeController
                 $v = $v === 'yes' ? 'yes' : 'no';
             }
             if ($f === 'duty_liable' && $v === self::DUTY_UNKNOWN) {
-                $v = HandMade::DUTY_NOT_KNOWN; // "Not known yet" chosen: saved over the default (I183); an empty duty (nothing sent) keeps "No"
+                $v = HandMade::DUTY_NOT_KNOWN; // "Not known yet" chosen (or sent empty by an older form): saved over the default (I183)
             }
             $item[$f] = $v;
         }

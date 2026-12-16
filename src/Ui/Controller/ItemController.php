@@ -380,8 +380,8 @@ final class ItemController
             'card' => [
                 'exists' => $exists, 'version' => $card['version'], 'state' => $state, 'values' => $values, 'discontinued' => (int) ($card['discontinued'] ?? 0) === 1,
                 'confirmed_by' => $card['confirmed_by_name'] ?? ($card['confirmed_actor'] ?? null), 'confirmed_at' => $card['confirmed_at'],
-                'first_confirmed_at' => $card['first_confirmed_at'], 'updated_by' => $card['updated_by_name']
-                    ?? ($card['updated_actor'] === null ? null : self::cardWho((string) $card['updated_actor'])),
+                'first_confirmed_at' => $card['first_confirmed_at'], 'updated_by' => $card['updated_actor'] === null ? null
+                    : self::cardWho($card['updated_by'], (string) $card['updated_actor'], (string) ($card['updated_by_name'] ?? $card['updated_actor'])),
                 'updated_at' => $card['updated_at'],
             ],
             'rules' => [
@@ -418,7 +418,7 @@ final class ItemController
                     // A new product's card, made with it (CW-1272, docs/decisions.md I180): said as the owner's default, not as someone's answer.
                     default => isset($h['detail']['default']) ? Words::CARD['h_new_item'] : implode('; ', $parts),
                 };
-                return ['version' => $h['version'], 'what' => $what, 'who' => self::cardWho($h['who']), 'at' => $h['at']];
+                return ['version' => $h['version'], 'what' => $what, 'who' => self::cardWho($h['staff_user_id'], $h['actor'], $h['who']), 'at' => $h['at']];
             }, $svc->history($id, 20)), (new ItemNames($ctx->db))->history($id, 20)),
         ];
     }
@@ -780,12 +780,13 @@ final class ItemController
     }
 
     /**
-     * Who wrote a product card, in words: the person's name as it is; a job (`system:…`, the store-choice job making a new product with its
-     * card, CW-1272) as CW, never its code.
+     * Who wrote a product card, in words: a job (a `system:…` actor with no person: the store-choice job making a new product with its card,
+     * CW-1272) as CW, never its code; anyone else as $shown (the person's name, else the actor). Decided from what is stored, never from a
+     * name (a person called "system:…" is that person: the final review of 277e70a3, L4).
      */
-    private static function cardWho(string $who): string
+    private static function cardWho(?int $staffUserId, string $actor, string $shown): string
     {
-        return str_starts_with($who, 'system:') ? Words::CARD['by_cw'] : $who;
+        return $staffUserId === null && str_starts_with($actor, 'system:') ? Words::CARD['by_cw'] : $shown;
     }
 
     private static function historyValue(string $field, mixed $v): string

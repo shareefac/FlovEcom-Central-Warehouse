@@ -25178,7 +25178,7 @@ files' dry run took an order replacing itself (RPL2); C6 the files named an orig
 ProfitController::replacementOriginal); C7 Migration0104Test's fingerprint held only the first rows (GROUP_CONCAT's limit; now every row, in
 PHP). Dismissed by the lead with the reasons in FINAL_DECISIONS.md: D1-D5.
 
-## New items get "Vaping duty applies: No" when they are made (CW-1272, branch `cw-newitem-noduty`, 16 Dec 2026; I180-I183; no migration)
+## New items get "Vaping duty applies: No" when they are made (CW-1272, branch `cw-newitem-noduty`, 16 Dec 2026; I180-I184; no migration)
 
 The owner (CW chat, 16 Dec 2026): Goods In asked for a duty stamp on lines whose item had no product card, because an item without a
 duty answer is treated as duty-liable (I119, `ReceiptPlan`). Every older item has a card with duty "no" (the 16 Nov import); items made
@@ -25227,9 +25227,25 @@ updated (the bare item has its card; the typed card is version 2).
 answer started at "Not known yet", which sent nothing, so after I180 an item made with it untouched got "no" under a "not known" answer.
 Now the form shows what the item gets: the duty answer starts at "No" (`HandMadeController::blank()`), and "Not known yet" sends a value of
 its own (`unknown`, `HandMadeController::DUTY_UNKNOWN`), which the controller passes as `HandMade::DUTY_NOT_KNOWN`: HandMade saves it over
-the new item's card as not known (version 2, kind `change`, duty no -> NULL), so Goods In checks the stamp, as the person asked. An empty or
-missing duty is no answer: the card keeps "no" (a caller that sends no card, the purchase order's and the invoice's "+ Add new item",
-whose small form has no duty answer). The legal fold still opens only when something in it was typed: for the duty, its "Yes" or its "Not
+the new item's card as not known (version 2, kind `change`, duty no -> NULL), so Goods In checks the stamp, as the person asked. A form
+that sends no duty answer gets "no"; one that sends it EMPTY is an Add item form drawn before this release, whose "Not known yet" sent "",
+so it is read as not known (I184). At the service, an empty or missing `item_card.duty_liable` is no answer and keeps "no" (a caller that
+sends no card: the purchase order's and the invoice's "+ Add new item", whose small form has no duty answer). The legal fold still opens only when something in it was typed: for the duty, its "Yes" or its "Not
 known yet", not the "No" it starts at. The labels are unchanged (Yes / No / Not known yet: each says what it saves); the card form of an
 existing item is unchanged ("Not known yet" there sends empty, as before). Tests: `NewItemDutyScreensTest::testTheAddItemFormStartsWith
 DutyNoAndKeepsNotKnownYetWhenChosen`, `NewItemDutyDefaultTest::testDutyNotKnownChosenWhenMakingAnItemByHandIsSavedOverTheDefault`.
+
+**I184. The final review of 277e70a3 (Codex gpt-6.3-astra, `cw_work/cw_newitem_noduty/review_final/astra_final.txt`; the lead's decisions
+`review_final/FINAL_DECISIONS.md`).** Each shown failing first on 277e70a3 (`logs/red3_2396a732.log`), then green. (1, High) Add item
+called `ItemCards::save` with the form's "No" and "not discontinued", which equal the new card, and `save()` asks catalogue.edit before it
+finds nothing changed: a job given items.create without catalogue.edit on the Roles page (none today: the same three jobs hold both) could
+not make an item. HandMade now saves only the typed values that differ from the card the mint made (checked values compared with the card);
+none: no save, no card permission asked; a real change still needs catalogue.edit (403, nothing made). (2, Medium) An Add item form drawn
+before this release sends its "Not known yet" as an empty duty: `HandMadeController::posted()` reads an empty duty as not known, and a duty
+not sent at all as "no"; ItemManagementScreensTest and ProductPatternsScreensTest no longer post an empty duty where they mean nothing.
+(4, Low) The item page said "CW" for any writer whose NAME began "system:": it now decides from the stored actor and staff user
+(`ItemCards::history()` returns them; `ItemController::cardWho`): a job is a `system:` actor with no person. (5, 6, Low) The tests compare
+the duty NULL v 0 strictly (and the history snapshot), and check the two `item_card.change` audit rows of an item made with "Not known yet"
+(version 1 null -> 0, version 2 0 -> null, both the person's). (3, Medium) A note only, as the lead decided: a barcode typed or prefilled
+on Add item or "+ Add new item" is written by `ItemBarcodes::add`, which asks catalogue.edit; this is older than this change and the roles
+coincide today; for the tracker, no change now.
