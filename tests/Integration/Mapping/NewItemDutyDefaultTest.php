@@ -154,6 +154,34 @@ final class NewItemDutyDefaultTest extends MappingTestCase
         self::assertSame([], CatalogueInvariants::check(self::$db));
     }
 
+    /**
+     * The lead's decision (16 Dec 2026): on Add item, "Not known yet" is a real answer (HandMade::DUTY_NOT_KNOWN), saved over the new item's
+     * "No" as not known, so Goods In checks its stamp as the person asked; a caller that sends no duty keeps the default.
+     */
+    public function testDutyNotKnownChosenWhenMakingAnItemByHandIsSavedOverTheDefault(): void
+    {
+        $hand = new HandMade(self::$db, $this->ds);
+        $sc = $this->staffUser('stock_controller');
+        $r = $hand->create($sc, ['card' => ['name' => 'Oxva Origin pod 0.8'], 'item_card' => ['duty_liable' => HandMade::DUTY_NOT_KNOWN, 'discontinued' => 'no']]);
+        $c = self::$db->one('SELECT version, duty_liable, confirmed_at FROM item_card WHERE sku_id = ?', [$r['sku_id']]);
+        self::assertSame([2, null, null], [(int) $c['version'], $c['duty_liable'], $c['confirmed_at']]);
+        $h = self::$db->all('SELECT version, kind, CAST(changes AS CHAR) AS changes, CAST(detail AS CHAR) AS detail, staff_user_id FROM item_card_change WHERE sku_id = ? '
+            . 'ORDER BY version', [$r['sku_id']]);
+        self::assertSame([[1, 'change', $sc->staffUserId], [2, 'change', $sc->staffUserId]], array_map(static fn (array $x): array => [(int) $x['version'], $x['kind'],
+            (int) $x['staff_user_id']], $h));
+        self::assertEquals(['default' => ItemCards::NEW_ITEM_DEFAULT], json_decode((string) $h[0]['detail'], true), 'the default first');
+        self::assertEquals(['duty_liable' => ['before' => 0, 'after' => null]], json_decode((string) $h[1]['changes'], true), 'then the person\'s answer');
+        $rcv = (new ItemCompliance(self::$db))->receiving([$r['sku_id']])[$r['sku_id']];
+        self::assertSame([true, true], [$rcv['stamp_required'], $rcv['duty_unknown']], 'Goods In checks the stamp, as the person asked');
+        // A caller that sends no duty (empty, or none: the purchase order's "+ Add new item"): the default stays.
+        $none = $hand->create($sc, ['card' => ['name' => 'Oxva Origin pod 1.0'], 'item_card' => ['duty_liable' => '']]);
+        self::assertDefaultCard($none['sku_id'], $sc);
+        // Any other word is refused, and nothing is made.
+        $skus = self::counts()['skus'];
+        self::refused(422, 'card_invalid', fn () => $hand->create($sc, ['card' => ['name' => 'Oxva Origin pod 1.2'], 'item_card' => ['duty_liable' => 'perhaps']]));
+        self::assertSame($skus, self::counts()['skus']);
+    }
+
     public function testACardThatExistsIsNeverOverwrittenAndTheDefaultIsWrittenOnlyWithTheItem(): void
     {
         $mapper = $this->staffUser('mapper');
