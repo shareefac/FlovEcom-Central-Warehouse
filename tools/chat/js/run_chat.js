@@ -114,6 +114,7 @@ const world = (opts = {}) => {
     lockBusy: (n) => { lockBusy = n; },
     lockAsks: () => lockAsks,
     pending: () => timers.length,
+    soon: (ms) => timers.filter((t) => t.at - clock < ms).length, // timers due within ms (the privacy timer of round 2 is due at its full time)
     maxPending: () => maxPending,
     now: () => clock,
     nextAt: () => (timers.length ? Math.min(...timers.map((t) => t.at)) - clock : null),
@@ -144,7 +145,7 @@ const text = (e) => e._text + e.children.map(text).join('');
     const W = world();
     check('1 the widget shows', !W.root.hidden && W.document.body.cls().includes('chat-on'));
     check('1 the people asked at once (GET, passive)', W.reqs.length === 1 && W.reqs[0].url === '/ui/chat/people' && W.reqs[0].opts.method === 'GET', W.reqs.map((r) => r.url));
-    check('1 one timer for the poll', W.pending() === 1, W.pending());
+    check('1 one timer for the poll (and the privacy timer at its full time)', W.soon(1800000) === 1 && W.pending() === 2, [W.soon(1800000), W.pending()]);
     await W.reply(W.reqs[0], people);
     W.advance(600);
     const p = W.last('/ui/chat/poll');
@@ -153,7 +154,7 @@ const text = (e) => e._text + e.children.map(text).join('');
     await W.reply(p, poll({ list: [{ c: 'team', kind: 'team', with: 0, unread: 2, notify: 0 }, { c: 'p3', kind: 'private', with: 3, unread: 1, notify: 1 }], unread: 3, notify: 1 }));
     check('1 the number on the bubble and the tab title', text(W.count) === '3' && !W.count.hidden && W.document.title === '(3) Page - Central Warehouse', [text(W.count), W.document.title]);
     check('1 the bubble says it in words', W.bubble.getAttribute('aria-label') === 'W-3 new', W.bubble.getAttribute('aria-label'));
-    check('1 the next poll at the shut pace (15 s, jitter spread)', W.pending() === 1 && W.nextAt() === 15000, W.nextAt());
+    check('1 the next poll at the shut pace (15 s, jitter spread)', W.soon(1800000) === 1 && W.nextAt() === 15000, W.nextAt());
     W.advance(15000);
     check('1 one poll at a time', W.open().length === 1);
     W.advance(20000);

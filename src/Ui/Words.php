@@ -4046,6 +4046,7 @@ final class Words
         'signed_out' => 'You were signed out; your unsent text was cleared.',
         'failed' => 'The chat cannot be reached just now. It tries again by itself.',
         'loading' => 'Loading…',
+        'retry' => 'Try again',
         'too_big' => 'The file is larger than %s MB.',
         'too_long' => 'The message is too long: %s characters at most.',
         'link_failed' => 'That number cannot be opened from here.',

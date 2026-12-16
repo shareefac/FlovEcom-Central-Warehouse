@@ -64,9 +64,23 @@ final class ChatTickets
         return $r === null ? null : ['token' => (string) $r['file_token'], 'thumb' => (int) $r['thumb'] === 1];
     }
 
-    /** The nightly clean-up: tickets older than an hour (used or not). */
-    public static function purge(Db $db): int
+    /**
+     * The nightly clean-up: tickets older than an hour (used or not), in chunks of $chunk, the clean-up's clock looked at before each (the
+     * re-read's #14: never one unbounded delete past the time limit).
+     *
+     * @param \Closure(): int $tick the monotonic clock (ns)
+     */
+    public static function purge(Db $db, int $chunk, \Closure $tick, int $deadline): int
     {
-        return $db->exec('DELETE FROM chat_ticket WHERE created_at < NOW(6) - INTERVAL 1 HOUR');
+        $n = 0;
+        $chunk = max(1, $chunk);
+        while ($tick() < $deadline) {
+            $gone = $db->exec('DELETE FROM chat_ticket WHERE created_at < NOW(6) - INTERVAL 1 HOUR ORDER BY created_at LIMIT ' . $chunk);
+            $n += $gone;
+            if ($gone < $chunk) {
+                break;
+            }
+        }
+        return $n;
     }
 }

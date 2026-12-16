@@ -36,6 +36,8 @@ final class ChatFiles
     public const MARKER = '.cw-chat-owner';
     public const NAME = '/^chat-[0-9a-f]{32}(-t)?$/D';
     private const SWEEPABLE = '/^chat-[0-9a-f]{32}(-t)?(\.part)?$/D';
+    /** The sweep looks at the clock every this many folder entries (the re-read's #14). */
+    private const SWEEP_LOOK = 64;
 
     /** The sniffed types allowed, with the download's suffix and the kind (B1: the box's libmagic 5.45, the same as production). */
     public const TYPES = [
@@ -212,6 +214,16 @@ final class ChatFiles
         . '|application/vnd\.ms-excel\.(threadedcomments|person)\+xml|application/vnd\.ms-office\.(chartstyle|chartcolorstyle|chartex)\+xml'
         . '|application/vnd\.ms-word\.(commentsextended|commentsids|commentsextensible|people|styleswitheffects)\+xml'
         . '|image/(png|jpeg|jpg|gif|bmp|tiff|x-emf|x-wmf|x-png))$#';
+    /** The package's relationship to its main part, exactly (transitional and strict Open XML; the re-read's #4: never by its last part). */
+    private const MAIN_RELS = ['http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument',
+        'http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument'];
+    /** Each main type's root element and its namespaces (transitional, strict): the main part is read as far as its root (the re-read's #4). */
+    private const MAIN_ROOTS = [
+        self::WORKBOOK_MAIN => ['workbook', ['http://schemas.openxmlformats.org/spreadsheetml/2006/main', 'http://purl.oclc.org/ooxml/spreadsheetml/main']],
+        self::DOCUMENT_MAIN => ['document', ['http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'http://purl.oclc.org/ooxml/wordprocessingml/main']],
+    ];
+    /** How much of the main part is read to find its root. */
+    private const MAIN_HEAD_BYTES = 65_536;
     /** Relationship types (their last part) that bring code, controls, embedded objects, other documents or other files: refused. */
     private const RELS_ACTIVE = ['oleobject', 'package', 'activex', 'activexcontrol', 'activexcontrolbinary', 'control', 'vbaproject', 'vbadata', 'wordvbadata',
         'externallink', 'externallinkpath', 'attachedtemplate', 'subdocument', 'afchunk', 'frame', 'keymapcustomizations', 'oleobjectbinary', 'connections', 'querytable'];
@@ -221,7 +233,9 @@ final class ChatFiles
      * Every entry is bounded and named once; [Content_Types].xml is read with its namespace (a prefixed declaration counts as any other); every
      * part has a content type, from a short list of what a clean workbook or document holds; every relationship part is read (bounded) and
      * none may bring code, a control, an embedded object, another document or a file from elsewhere (only a hyperlink may point outside); the
-     * package's own relationship names exactly one main part, present, of the workbook's or the document's main type. Active things are
+     * package's own relationship (its exact type) names exactly one main part, present, of the workbook's or the document's main type, whose
+     * root is that type's (read as far as its root). Every XML part read is UTF-8 or UTF-16 and has no DOCTYPE (looked for in the parsed
+     * document, whatever its encoding); a type declared twice for one name or suffix is refused (the re-read's #4, #16). Active things are
      * refused wherever they are and whatever they are called.
      */
     private static function office(string $path): string
@@ -284,10 +298,19 @@ final class ChatFiles
                 if (preg_match(self::TYPES_ACTIVE, $type) === 1) {
                     throw ChatErrors::refuse('chat_type_macro', 415);
                 }
+                // a suffix or a part declared twice (any case, with or without its slash) is not one clear package (#16)
                 if ($el->localName === 'Default') {
-                    $defaults[strtolower($el->getAttribute('Extension'))] = $type;
+                    $ext = strtolower(trim($el->getAttribute('Extension')));
+                    if (isset($defaults[$ext])) {
+                        throw ChatErrors::refuse('chat_type', 415);
+                    }
+                    $defaults[$ext] = $type;
                 } else {
-                    $overrides[strtolower(ltrim($el->getAttribute('PartName'), '/'))] = $type;
+                    $part = strtolower(ltrim(trim($el->getAttribute('PartName')), '/'));
+                    if (isset($overrides[$part])) {
+                        throw ChatErrors::refuse('chat_type', 415);
+                    }
+                    $overrides[$part] = $type;
                 }
             }
             // every relationship part: nothing active, nothing from elsewhere but a hyperlink
@@ -335,12 +358,16 @@ final class ChatFiles
             $root = isset($parts['_rels/.rels']) ? self::xml($z, $parts['_rels/.rels'], self::NS_RELS, 'Relationships') : null;
             $targets = [];
             foreach ($root?->documentElement->childNodes ?? [] as $el) {
-                if ($el instanceof \DOMElement && str_ends_with(strtolower(trim($el->getAttribute('Type'))), '/officedocument')) {
+                if ($el instanceof \DOMElement && in_array(trim($el->getAttribute('Type')), self::MAIN_RELS, true)) {
                     $targets[] = strtolower(ltrim(trim($el->getAttribute('Target')), '/'));
                 }
             }
             if (count($mains) !== 1 || count($targets) !== 1 || $targets[0] !== $mains[0][0]) {
                 throw ChatErrors::refuse('chat_type', 415); // neither, both, or not the part the package names: not one clear file
+            }
+            [$rootName, $rootNs] = self::MAIN_ROOTS[$mains[0][1]];
+            if (!self::rootIs($z, $parts[$mains[0][0]], $rootName, $rootNs)) {
+                throw ChatErrors::refuse('chat_type', 415); // empty, not XML, a DOCTYPE, or not its type's root: not that file
             }
             return $mains[0][1] === self::WORKBOOK_MAIN ? self::XLSX : self::DOCX;
         } finally {
@@ -348,7 +375,44 @@ final class ChatFiles
         }
     }
 
-    /** A bounded XML part with no DOCTYPE, whose root is {$ns}$root (any prefix), or null. */
+    /**
+     * Whether a (main) part's root element is $root in one of $ns: read as far as its root only (MAIN_HEAD_BYTES at most, any encoding), with
+     * no DOCTYPE before it (the re-read's #4: an empty part, one that is not XML or one of another type's root is not that file).
+     *
+     * @param list<string> $ns
+     */
+    private static function rootIs(\ZipArchive $z, string $name, string $root, array $ns): bool
+    {
+        $head = $z->getFromName($name, self::MAIN_HEAD_BYTES);
+        if (!is_string($head) || $head === '') {
+            return false;
+        }
+        $prev = libxml_use_internal_errors(true);
+        $r = new \XMLReader();
+        try {
+            if (!@$r->XML($head, null, LIBXML_NONET)) {
+                return false;
+            }
+            while (@$r->read()) {
+                if ($r->nodeType === \XMLReader::DOC_TYPE) {
+                    return false;
+                }
+                if ($r->nodeType === \XMLReader::ELEMENT) {
+                    return $r->localName === $root && in_array((string) $r->namespaceURI, $ns, true);
+                }
+            }
+            return false;
+        } finally {
+            $r->close();
+            libxml_clear_errors();
+            libxml_use_internal_errors($prev);
+        }
+    }
+
+    /**
+     * A bounded XML part with no DOCTYPE, whose root is {$ns}$root (any prefix), or null. The DOCTYPE is looked for in the PARSED document too,
+     * so no encoding hides it, and only UTF-8 and UTF-16 are read (the re-read's #16; Open XML allows only those two).
+     */
     private static function xml(\ZipArchive $z, string $name, string $ns, string $root): ?\DOMDocument
     {
         $i = $z->locateName($name);
@@ -368,7 +432,8 @@ final class ChatFiles
             libxml_clear_errors();
             libxml_use_internal_errors($prev);
         }
-        if ($ok !== true || $doc->documentElement === null || $doc->documentElement->namespaceURI !== $ns || $doc->documentElement->localName !== $root) {
+        if ($ok !== true || $doc->doctype !== null || $doc->documentElement === null || $doc->documentElement->namespaceURI !== $ns
+            || $doc->documentElement->localName !== $root || !in_array(strtolower((string) $doc->xmlEncoding), ['', 'utf-8', 'utf-16'], true)) {
             return null;
         }
         return $doc;
@@ -510,7 +575,7 @@ final class ChatFiles
     public static function drop(string $dir, array $names): array
     {
         $gone = [];
-        $listing = null;
+        $unsure = [];
         foreach ($names as $name) {
             if (preg_match(self::NAME, $name) !== 1) {
                 continue;
@@ -523,13 +588,18 @@ final class ChatFiles
                 }
                 continue;
             }
-            // lstat failed: gone only when the folder can be listed and does not hold the name; any doubt keeps the name queued (M15)
-            if ($listing === null) {
-                $list = @scandir($dir);
-                $listing = is_array($list) ? array_flip($list) : false;
-            }
-            if ($listing !== false && !isset($listing[$name])) {
-                $gone[] = $name;
+            $unsure[$name] = true;
+        }
+        // lstat failed: gone only when the folder can be read to its end and does not hold the name; any doubt keeps the name queued (M15).
+        // The folder is read as a stream, one name at a time (the re-read's #14: never its whole listing in memory).
+        if ($unsure !== []) {
+            $h = @opendir($dir);
+            if ($h !== false) {
+                while (($f = @readdir($h)) !== false) {
+                    unset($unsure[$f]);
+                }
+                closedir($h);
+                array_push($gone, ...array_map('strval', array_keys($unsure)));
             }
         }
         return $gone;
@@ -539,7 +609,7 @@ final class ChatFiles
      * The orphan sweep (PLAN 6.7; lessons 14, 36, 43; the final review's M14): chat- names older than ORPHAN_HOURS that no row names (a file
      * row, or the queue of names to unlink, which its own timed loop takes), and .part files older than that, only in the checked, marked
      * folder; nothing else in it is touched. The folder is read as a stream, the names looked up in batches, the time limit checked before
-     * every batch: never all names in memory, never past the clean-up's time.
+     * every batch and every SWEEP_LOOK entries read, whatever they are (the re-read's #14): never all names in memory, never past the time.
      *
      * @param \Closure(): int $tick the monotonic clock (ns)
      * @return array{removed: int, done: bool}
@@ -573,8 +643,13 @@ final class ChatFiles
             $batch = [];
         };
         $done = true;
+        $read = 0;
         try {
             while (($f = readdir($h)) !== false) {
+                if (++$read % self::SWEEP_LOOK === 0 && $tick() >= $deadline) {
+                    $done = false;
+                    break;
+                }
                 if (preg_match(self::SWEEPABLE, $f) !== 1) {
                     continue;
                 }
@@ -645,9 +720,10 @@ final class ChatFiles
 
     /**
      * Reserves $bytes against the folder's cap and the disk's floor (PLAN 2.3, M14), under the space lock: the stored files, the live
-     * reservations and this file stay under chat.files_max_mb, and 2 GiB stay free. 409 chat_store_full, 503 chat_busy.
+     * reservations and this file stay under chat.files_max_mb, and 2 GiB stay free. 409 chat_store_full, 503 chat_busy. $onto: the sender's
+     * allowance (ChatStore::allow, a row of 0 bytes) that takes the bytes, so one row goes with the message (the re-read's #13).
      */
-    public static function reserve(Db $db, string $dir, int $me, int $bytes, int $capMb): int
+    public static function reserve(Db $db, string $dir, int $me, int $bytes, int $capMb, ?int $onto = null): int
     {
         $lock = ChatPolicy::lockName($db, 'space');
         if ((int) $db->value('SELECT GET_LOCK(?, 5)', [$lock]) !== 1) {
@@ -664,6 +740,9 @@ final class ChatFiles
             $free = self::$freeSpace !== null ? (self::$freeSpace)() : @disk_free_space($dir);
             if ($stored + $coming + $bytes > $capMb * 1_048_576 || $free === false || $free - $coming - $bytes < ChatPolicy::FREE_FLOOR_BYTES) {
                 throw ChatErrors::refuse('chat_store_full', 409);
+            }
+            if ($onto !== null && $db->exec('UPDATE chat_upload SET bytes = ? WHERE id = ? AND staff_user_id = ? AND bytes = 0', [$bytes, $onto, $me]) === 1) {
+                return $onto;
             }
             return $db->insert('INSERT INTO chat_upload (staff_user_id, bytes, made_at) VALUES (?, ?, NOW(6))', [$me, $bytes]);
         } finally {
@@ -687,6 +766,20 @@ final class ChatFiles
     public static function unreserve(Db $db, int $id): void
     {
         $db->exec('DELETE FROM chat_upload WHERE id = ?', [$id]);
+    }
+
+    /**
+     * Names that could not be unlinked now, with their bytes: into the queue of files to unlink (they keep counting against the cap until they
+     * are gone; the nightly run retries them). @param array<string, int> $sizes name => bytes
+     */
+    public static function queue(Db $db, array $sizes): void
+    {
+        foreach ($sizes as $name => $bytes) {
+            if (preg_match(self::NAME, (string) $name) === 1) {
+                $db->exec('INSERT INTO chat_file_gone (stored_as, bytes, queued_at, tries) VALUES (?, ?, NOW(6), 0) ON DUPLICATE KEY UPDATE stored_as = stored_as',
+                    [(string) $name, $bytes]);
+            }
+        }
     }
 
     /** Names unlinked: out of the queue of files still to unlink. @param list<string> $names */

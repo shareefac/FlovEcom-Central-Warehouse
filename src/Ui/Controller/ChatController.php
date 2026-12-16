@@ -116,55 +116,54 @@ final class ChatController
             $store = new ChatStore($ctx->db, $ctx->chatKey());
             $file = null;
             $slot = null;
+            $allowance = null;
             $dir = ChatFiles::dir();
             try {
                 // the upload's place first: no file is even hashed outside the two places (the final review's M17)
                 if ($up !== null) {
                     $slot = ChatFiles::slot($ctx->db) ?? throw ChatErrors::refuse('chat_busy', 503);
                 }
-                $uploadSha = $up === null ? null : (string) hash_file('sha256', $up['path'], true);
-                $fp = $store->fingerprint($c, $text, $uploadSha);
-                // One effect per send (2.2): the same key again is the same message (a double click, a retry after a lost answer), before any
-                // file is touched; the same key with something else is refused; a message past its 12 months is never shown again (M12).
+                // One effect per send (2.2): the same key again is the same message (a double click, a retry after a lost answer), looked up by
+                // its key alone before any work, so only a replay is hashed before the sender's allowance (the re-read's #13); the same key
+                // with something else is refused; a message past its 12 months is never shown again (M12).
                 $prev = ChatAccess::keyed($ctx->db, $me, $key);
                 if ($prev !== null) {
+                    $fp = $store->fingerprint($c, $text, $up === null ? null : (string) hash_file('sha256', $up['path'], true));
                     return ['msg' => self::sent($ctx, $prev, $fp, $me)];
                 }
-                // over the minute's sends already: refused before any file work (the send counts again under the sender's lock: M17)
-                if (ChatStore::flooded($ctx->db, $me)) {
-                    throw ChatErrors::refuse('chat_flood', 429);
-                }
+                // the sender's allowance, taken before any work on the file: the minute's sends and those still on their way stay under the
+                // limit, so two uploads at the minute's last send never both hash and copy their file (the re-read's #13); given back below
+                // when the send fails
+                $allowance = ChatStore::allow($ctx->db, $me);
+                $fp = $store->fingerprint($c, $text, $up === null ? null : (string) hash_file('sha256', $up['path'], true));
                 if ($up !== null) {
-                    $why = ChatFiles::check($ctx->db, $dir);
-                    if ($why !== null) {
+                    if (ChatFiles::check($ctx->db, $dir) !== null) {
                         throw ChatErrors::refuse('chat_folder', 503);
                     }
                     $kind = ChatFiles::classify($up['path'], $up['name']);
                     $size = (int) filesize($up['path']);
-                    $reservation = ChatFiles::reserve($ctx->db, $dir, $me, $size + ($kind['kind'] === 'photo' ? 262_144 : 0), $s['files_max_mb']);
-                    try {
-                        $put = ChatFiles::put($dir, $up['path']);
-                        $thumb = $kind['kind'] === 'photo' ? ChatFiles::thumbnail($dir, $dir . '/' . $put['name'], $kind['mime']) : null;
-                    } catch (\Throwable $e) {
-                        ChatFiles::unreserve($ctx->db, $reservation);
-                        throw $e;
-                    }
+                    // the file's bytes held on the allowance's own row: the message's transaction deletes the one row
+                    ChatFiles::reserve($ctx->db, $dir, $me, $size + ($kind['kind'] === 'photo' ? 262_144 : 0), $s['files_max_mb'], $allowance);
+                    $put = ChatFiles::put($dir, $up['path']);
+                    $thumb = $kind['kind'] === 'photo' ? ChatFiles::thumbnail($dir, $dir . '/' . $put['name'], $kind['mime']) : null;
                     $file = $put + ['thumb' => $thumb, 'mime' => $kind['mime'], 'kind' => $kind['kind'], 'orig' => \CW\Files\FileStore::cleanName($up['name']),
-                        'reservation' => $reservation, 'token' => bin2hex(random_bytes(16))];
+                        'reservation' => $allowance, 'token' => bin2hex(random_bytes(16))];
                 }
                 try {
                     if (self::$beforeSend !== null) {
                         (self::$beforeSend)(); // tests: the same key sent at the same moment by another request; a person switched off meanwhile
                     }
                     // the mention ids as sent: the send filters them under its locks (M21)
-                    $store->send($me, $c, $text, $file, $key, $c === 'team' ? $req->field('mentions') : null, $fp);
+                    $store->send($me, $c, $text, $file, $key, $c === 'team' ? $req->field('mentions') : null, $fp, $allowance);
+                    $allowance = null; // gone with the message
                     if (self::$afterSend !== null) {
                         (self::$afterSend)(); // tests: the commit's answer lost (M5)
                     }
                 } catch (\Throwable $e) {
                     // A commit whose answer is lost (M5): the row is looked for before the file is touched. There with THIS file (its token):
                     // it was sent, the file is kept. There with another (the same key sent twice at once: the other request's): the same
-                    // message, this file goes. Not there: the file goes. The look-up fails too: the file stays for the orphan sweep.
+                    // message, this file goes. Not there: the file goes. The look-up fails too: the file stays for the orphan sweep, its
+                    // reservation for the clean-up (RESERVATION_MINUTES).
                     $known = true;
                     try {
                         $row = ChatAccess::keyed($ctx->db, $me, $key);
@@ -174,18 +173,26 @@ final class ChatController
                         $shown = null;
                         $known = false;
                     }
-                    if ($shown !== null) {
-                        if ($file !== null && ($shown['f_token'] ?? null) !== $file['token']) {
-                            self::dropFile($ctx, $dir, $file);
-                        }
-                        return ['msg' => ChatView::message($shown, $me, ChatPeople::labels($ctx->db))];
+                    $mine = $shown !== null && $file !== null && ($shown['f_token'] ?? null) === $file['token'];
+                    if ($file !== null && $known && !$mine && !self::dropFile($ctx, $dir, $file)) {
+                        $allowance = null; // its file could not be queued: the reservation stays (the clean-up takes it)
                     }
-                    if ($file !== null && $known) {
-                        self::dropFile($ctx, $dir, $file);
+                    if (!$known) {
+                        $allowance = null;
+                    }
+                    if ($shown !== null) {
+                        return ['msg' => ChatView::message($shown, $me, ChatPeople::labels($ctx->db))];
                     }
                     throw $e;
                 }
             } finally {
+                if ($allowance !== null) {
+                    try {
+                        ChatFiles::unreserve($ctx->db, $allowance); // a send that failed gives its allowance back (#13)
+                    } catch (\Throwable) {
+                        // the clean-up takes it after RESERVATION_MINUTES
+                    }
+                }
                 if ($slot !== null) {
                     ChatFiles::release($ctx->db, $slot);
                 }
@@ -260,7 +267,8 @@ final class ChatController
     public function ticket(Context $ctx): HtmlResponse
     {
         return $this->answer($ctx, 'ticket', static function (array $s, int $me) use ($ctx): array {
-            $tokens = array_values(array_filter(array_map('trim', explode(',', (string) $ctx->req->field('k'))), static fn (string $t): bool => preg_match('/^[0-9a-f]{32}$/D', $t) === 1));
+            // the field read only as far as its first MAX_PER_ASK pieces (the re-read's #6)
+            $tokens = array_values(array_filter(ChatPolicy::split($ctx->req->field('k'), ChatTickets::MAX_PER_ASK), static fn (string $t): bool => preg_match('/^[0-9a-f]{32}$/D', $t) === 1));
             return ['tickets' => (object) ChatTickets::mint($ctx->db, $me, $tokens, $ctx->req->field('v') === 'thumb')];
         });
     }
@@ -308,7 +316,7 @@ final class ChatController
 
     /**
      * The chat's part of a live draft page's poll (PLAN 2.11, 4.6; LiveController::beat): the poll's answer, {"mode": "off"}, or
-     * {"error": code} (logged by its code), never an exception: a chat part that fails never breaks the live poll. It runs after the live
+     * {"error": code, "status": the status the poll's own route would have answered} (logged by its code), never an exception: a chat part that fails never breaks the live poll. It runs after the live
      * part has finished, on the request's connection, only when no transaction is open on it (ChatPoll::snapshot; lesson 62; CH13).
      *
      * @return array<string, mixed>
@@ -323,12 +331,13 @@ final class ChatController
                 }
                 $me = $ctx->me()->id;
                 if (!ChatPeople::is($ctx->db, $me)) {
-                    return ['error' => 'chat_not_person'];
+                    return ['error' => 'chat_not_person', 'status' => 403];
                 }
                 return ChatPoll::answer($ctx->db, $me, self::pollIn($ctx->req->field('chat_c'), $ctx->req->field('chat_after'), $ctx->req->field('chat_gen')), $s);
             }, static fn (string $m) => $ctx->log($m));
         } catch (CwException $e) {
-            return ['error' => $e->errorCode];
+            // with the status its own poll would have answered: the page applies the same rule to both (the re-read's #18)
+            return ['error' => $e->errorCode, 'status' => $e->httpStatus];
         }
     }
 
@@ -374,14 +383,23 @@ final class ChatController
         return $v !== null && preg_match('/^(0|[1-9][0-9]{0,17})$/D', $v) === 1 ? (int) $v : 0;
     }
 
-    /** @param array{name: string, thumb: ?array{name: string}, reservation: int, token: string} $file */
-    private static function dropFile(Context $ctx, string $dir, array $file): void
+    /**
+     * A file stored for a send that did not go in: unlinked; a name that could not be (and its bytes) waits in the queue of names to unlink,
+     * still counted against the cap, BEFORE the reservation goes (the re-read's #15). False when even that failed (the reservation then stays
+     * for the clean-up, the file for the orphan sweep).
+     *
+     * @param array{name: string, bytes: int, thumb: ?array{name: string, bytes: int}, reservation: int, token: string} $file
+     */
+    private static function dropFile(Context $ctx, string $dir, array $file): bool
     {
         try {
-            ChatFiles::drop($dir, array_values(array_filter([$file['name'], $file['thumb']['name'] ?? null])));
+            $sizes = [$file['name'] => $file['bytes']] + ($file['thumb'] === null ? [] : [$file['thumb']['name'] => $file['thumb']['bytes']]);
+            $gone = ChatFiles::drop($dir, array_keys($sizes));
+            ChatFiles::queue($ctx->db, array_diff_key($sizes, array_flip($gone)));
             ChatFiles::unreserve($ctx->db, $file['reservation']);
+            return true;
         } catch (\Throwable) {
-            // the orphan sweep and the stale-reservation clean-up take it the next night
+            return false;
         }
     }
 }

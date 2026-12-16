@@ -105,6 +105,37 @@ final class ChatPolicy
         return $column . ' > NOW(6) - INTERVAL ' . self::EDIT_MINUTES . ' MINUTE';
     }
 
+    /**
+     * The first $max non-empty pieces of a comma-separated field, each trimmed (the re-read's #6): read piece by piece, so a long field is never
+     * split whole (no array of every piece, no copy of the rest); a piece longer than 64 bytes (no id or token is) is skipped unread.
+     *
+     * @return list<string>
+     */
+    public static function split(?string $raw, int $max): array
+    {
+        $out = [];
+        if ($raw === null || $max < 1) {
+            return $out;
+        }
+        $len = strlen($raw);
+        $at = 0;
+        while (count($out) < $max) {
+            $comma = strpos($raw, ',', $at);
+            $end = $comma === false ? $len : $comma;
+            if ($end - $at <= 64) {
+                $piece = trim(substr($raw, $at, $end - $at));
+                if ($piece !== '') {
+                    $out[] = $piece;
+                }
+            }
+            if ($comma === false) {
+                break;
+            }
+            $at = $comma + 1;
+        }
+        return $out;
+    }
+
     /** A named lock's name, bound to this schema (the test slots share one MySQL server; lessons 27, 58). */
     public static function lockName(Db $db, string $what): string
     {

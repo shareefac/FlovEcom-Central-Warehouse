@@ -71,7 +71,7 @@ final class ChatRetention
             ChatStore::recount($db, $conv);
         }
         $db->exec('DELETE FROM chat_upload WHERE made_at < NOW(6) - INTERVAL ' . ChatPolicy::RESERVATION_MINUTES . ' MINUTE');
-        ChatTickets::purge($db);
+        ChatTickets::purge($db, $chunk, $tick, $deadline);
 
         $why = ChatFiles::check($db, $dir);
         if ($why !== null) {

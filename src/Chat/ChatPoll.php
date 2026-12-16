@@ -65,7 +65,7 @@ final class ChatPoll
             }
             $on = array_flip(ChatPeople::which($db, $others));
             // cut: where the owner's 12 months begin now, so a page left open drops what passed them (the final review's M13)
-            $out = ['me' => $me, 'gen' => $in['gen'], 'mode' => 'on', 'pace' => self::pace($s), 'list' => [], 'unread' => 0, 'notify' => 0, 'cut' => ChatView::cut()];
+            $out = ['me' => $me, 'gen' => $in['gen'], 'mode' => 'on', 'pace' => self::pace($s), 'list' => [], 'unread' => 0, 'notify' => 0, 'cut' => ChatView::cut($db)];
             foreach ($list as $conv) {
                 $c = ChatAccess::nameOf($conv, $me);
                 $with = $conv['kind'] === 'team' ? 0 : (int) substr($c, 1);
@@ -123,7 +123,7 @@ final class ChatPoll
             foreach (array_reverse(array_slice($rows, 0, ChatPolicy::HISTORY_PAGE)) as $r) {
                 $out['msgs'][] = ChatView::message($r, $me, $labels);
             }
-            $out['cut'] = ChatView::cut();
+            $out['cut'] = ChatView::cut($db);
             return $out;
         });
     }

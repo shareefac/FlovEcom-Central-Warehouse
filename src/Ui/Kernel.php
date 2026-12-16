@@ -198,6 +198,11 @@ final class Kernel
         if ($this->deadCookie && !self::setsCookie($response, self::SESSION_COOKIE)) {
             $response->withoutCookie(self::SESSION_COOKIE, $req->secure);
         }
+        // Every answer of the staff chat's file route, a refusal too, sends no referrer: its address holds a download ticket (CW-1271, the
+        // re-read's #23)
+        if ($req->path === '/ui/chat/file' && $response->header('Referrer-Policy') === null) {
+            $response->withHeader('Referrer-Policy', 'no-referrer');
+        }
         return self::secure($response, $req->secure)->withHeader('X-Request-Id', $rid);
     }
 
@@ -208,8 +213,8 @@ final class Kernel
             ->withHeader('X-Frame-Options', 'DENY');
         if ($r->header('Referrer-Policy') === null) {
             // Not 'no-referrer': under it a browser sends `Origin: null` on the page's own form posts (Fetch
-            // spec), so checkOrigin() refused every sign-in from a real browser (U24). (A staff chat file, a download, sets its own,
-            // no-referrer: CW-1271, the final review's H5.)
+            // spec), so checkOrigin() refused every sign-in from a real browser (U24). (Every answer of the staff chat's file route has its
+            // own, no-referrer: CW-1271, handle() above.)
             $r->withHeader('Referrer-Policy', 'same-origin');
         }
         $r->withHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')

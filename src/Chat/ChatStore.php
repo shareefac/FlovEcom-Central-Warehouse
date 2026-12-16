@@ -74,11 +74,14 @@ final class ChatStore
         return array_slice(array_values(array_unique($out)), 0, 20);
     }
 
-    /** Staff ids as sent ("3,7") or given, each once, at most 20. @param string|list<int>|null $sent @return list<int> */
+    /**
+     * Staff ids as sent ("3,7") or given, each once, at most 20: the field is read only as far as its first 40 pieces (the re-read's #6: a long
+     * field is never split whole). @param string|list<int>|null $sent @return list<int>
+     */
     public static function ids(string|array|null $sent): array
     {
         $out = [];
-        foreach (is_array($sent) ? $sent : explode(',', (string) $sent) as $raw) {
+        foreach (is_array($sent) ? array_slice($sent, 0, 40) : ChatPolicy::split($sent, 40) as $raw) {
             $raw = trim((string) $raw);
             if (preg_match('/^[1-9][0-9]{0,9}$/D', $raw) === 1 && !in_array((int) $raw, $out, true)) {
                 $out[] = (int) $raw;
@@ -87,10 +90,46 @@ final class ChatStore
         return array_slice($out, 0, 20);
     }
 
-    /** Whether $me has sent the minute's most already (read before any file work; the send checks again under the sender's lock: M17). */
+    /** Whether $me has sent the minute's most already (the send checks again under the sender's lock: M17). */
     public static function flooded(Db $db, int $me): bool
     {
         return (int) $db->value('SELECT COUNT(*) FROM chat_message WHERE sender_id = ? AND created_at > NOW(6) - INTERVAL 1 MINUTE', [$me]) >= ChatPolicy::FLOOD_PER_MINUTE;
+    }
+
+    /**
+     * A sender's allowance for one send, taken before any work on it (the re-read's #13): under the sender's own named lock, the minute's sends
+     * and the allowances still out (sends begun in the last minute, not yet in) stay under FLOOD_PER_MINUTE, else 429 chat_flood; 503 chat_busy
+     * when the lock cannot be had. The allowance is a chat_upload row of 0 bytes: a file's send puts its bytes on it (ChatFiles::reserve), the
+     * send's transaction deletes it with the message; a send that fails gives it back (ChatFiles::unreserve); a crashed one's goes after
+     * RESERVATION_MINUTES (housekeeping). It is the sender's own row: two senders never wait for each other.
+     */
+    public static function allow(Db $db, int $me): int
+    {
+        $lock = ChatPolicy::lockName($db, 'send' . $me);
+        if ((int) $db->value('SELECT GET_LOCK(?, 5)', [$lock]) !== 1) {
+            throw ChatErrors::refuse('chat_busy', 503);
+        }
+        try {
+            $n = (int) $db->value('SELECT (SELECT COUNT(*) FROM chat_message WHERE sender_id = ? AND created_at > NOW(6) - INTERVAL 1 MINUTE) '
+                . '+ (SELECT COUNT(*) FROM chat_upload WHERE staff_user_id = ? AND made_at > NOW(6) - INTERVAL 1 MINUTE)', [$me, $me]);
+            if ($n >= ChatPolicy::FLOOD_PER_MINUTE) {
+                throw ChatErrors::refuse('chat_flood', 429);
+            }
+            return $db->insert('INSERT INTO chat_upload (staff_user_id, bytes, made_at) VALUES (?, 0, NOW(6))', [$me]);
+        } finally {
+            $db->value('SELECT RELEASE_LOCK(?)', [$lock]);
+        }
+    }
+
+    /** A wait for a row too long (1205) or a deadlock past the retries of Db::transaction (1213): the send is tried once more (#5). */
+    private static function lockTrouble(\Throwable $e): bool
+    {
+        for ($cur = $e; $cur !== null; $cur = $cur->getPrevious()) {
+            if (in_array(Db::driverCode($cur), [1205, 1213], true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The team room's id, made when missing (TestDb::clean empties it; F12). */
@@ -109,77 +148,107 @@ final class ChatStore
      *
      * @param array{name: string, sha256: string, bytes: int, thumb: ?array{name: string, sha256: string, bytes: int}, mime: string, kind: string,
      *              orig: string, reservation: int, token: string}|null $file the token made by the caller, so it can tell its own file from another
-     * @param string|list<int>|null $mentionsSent the ids the page sent: filtered here, under the locks (M21)
+     * @param string|list<int>|null $mentionsSent the ids the page sent: at most 20, read before the transaction (the re-read's #6), filtered
+     *                                           under the locks (M21)
+     * @param int|null $allowance the sender's allowance (allow(), or the file's reservation): deleted with the message
      * @return array{id: int, pub: string, no: int, rev: int, conversation: int, token: ?string}
      */
-    public function send(int $me, string $c, string $text, ?array $file, string $key, string|array|null $mentionsSent, string $fp): array
+    public function send(int $me, string $c, string $text, ?array $file, string $key, string|array|null $mentionsSent, string $fp, ?int $allowance = null): array
     {
-        return $this->db->transaction(function (Db $db) use ($me, $c, $text, $file, $key, $mentionsSent, $fp): array {
-            $other = null;
-            if ($c === 'team') {
-                $convId = self::teamId($db);
-            } else {
-                $pair = ChatAccess::pair($me, $c) ?? throw ChatErrors::refuse('chat_not_found', 404);
-                $other = $pair[0] === $me ? $pair[1] : $pair[0];
-                if ($db->value('SELECT 1 FROM staff_user WHERE id = ?', [$other]) === null) {
-                    throw ChatErrors::refuse('chat_person_off', 409);
+        $other = null;
+        if ($c !== 'team') {
+            $pair = ChatAccess::pair($me, $c) ?? throw ChatErrors::refuse('chat_not_found', 404);
+            $other = $pair[0] === $me ? $pair[1] : $pair[0];
+        }
+        $candidates = $c === 'team' ? self::ids($mentionsSent) : [];
+        // The people this message names: the sender (whose lock also makes the minute's count exact across rooms: M17), the other person of a
+        // private chat, the people mentioned; locked in staff id order.
+        $lock = array_values(array_unique(array_merge([$me], $other === null ? [] : [$other], $candidates)));
+        sort($lock);
+        for ($try = 0; ; $try++) {
+            try {
+                return $this->db->transaction(fn (Db $db): array => $this->sendIn($db, $me, $c, $text, $file, $key, $candidates, $fp, $other, $lock, $allowance));
+            } catch (\Throwable $e) {
+                // a wait for a person's row too long, or a deadlock past Db's own retries: once more (the re-read's #5)
+                if ($try === 0 && self::lockTrouble($e)) {
+                    usleep(random_int(20_000, 60_000));
+                    continue;
                 }
-                // the first private message by both people at once: one row (M4); its id whether made now or there already
-                $db->exec("INSERT INTO chat_conversation (kind, user_lo, user_hi, created_at) VALUES ('private', ?, ?, NOW(6)) "
-                    . 'ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)', [$pair[0], $pair[1]]);
-                $convId = (int) $db->value('SELECT LAST_INSERT_ID()');
+                throw $e;
             }
-            $db->one('SELECT id FROM chat_conversation WHERE id = ? FOR UPDATE', [$convId]);
-            // The people this message names, locked in staff id order (one order for every send: no deadlock) and read again under the
-            // locks (the final review's M21): the sender (whose lock also makes the minute's count exact across rooms: M17), the other
-            // person of a private chat, the people mentioned. Switched off meanwhile: refused, or not mentioned.
-            $candidates = $c === 'team' ? self::ids($mentionsSent) : [];
-            $lock = array_values(array_unique(array_merge([$me], $other === null ? [] : [$other], $candidates)));
-            sort($lock);
-            $db->all('SELECT id FROM staff_user WHERE id IN (' . implode(', ', array_fill(0, count($lock), '?')) . ') ORDER BY id FOR UPDATE', $lock);
-            $eligible = ChatPeople::which($db, $lock);
-            if (!in_array($me, $eligible, true) || ($other !== null && !in_array($other, $eligible, true))) {
-                throw ChatErrors::refuse('chat_person_off', 409);
+        }
+    }
+
+    /**
+     * The send's transaction. The people's rows are locked FIRST, in staff id order, and read again under the locks (the final review's M21);
+     * only then is the conversation made or locked (the re-read's #5): the conversation's foreign keys never take a shared lock on a person
+     * another send then wants to lock (two new private chats sharing a person deadlocked so). Switched off meanwhile: refused, or not mentioned.
+     *
+     * @param array{name: string, sha256: string, bytes: int, thumb: ?array{name: string, sha256: string, bytes: int}, mime: string, kind: string,
+     *              orig: string, reservation: int, token: string}|null $file
+     * @param list<int> $candidates
+     * @param list<int> $lock
+     * @return array{id: int, pub: string, no: int, rev: int, conversation: int, token: ?string}
+     */
+    private function sendIn(Db $db, int $me, string $c, string $text, ?array $file, string $key, array $candidates, string $fp, ?int $other, array $lock,
+        ?int $allowance): array
+    {
+        $rows = $db->column('SELECT id FROM staff_user WHERE id IN (' . implode(', ', array_fill(0, count($lock), '?')) . ') ORDER BY id FOR UPDATE', $lock);
+        $eligible = ChatPeople::which($db, $lock);
+        if (!in_array($me, $eligible, true) || ($other !== null && (!in_array($other, array_map('intval', $rows), true) || !in_array($other, $eligible, true)))) {
+            throw ChatErrors::refuse('chat_person_off', 409);
+        }
+        if (self::flooded($db, $me)) {
+            throw ChatErrors::refuse('chat_flood', 429);
+        }
+        if ($other === null) {
+            $convId = self::teamId($db);
+        } else {
+            // the first private message by both people at once: one row (M4); its id whether made now or there already
+            $db->exec("INSERT INTO chat_conversation (kind, user_lo, user_hi, created_at) VALUES ('private', ?, ?, NOW(6)) "
+                . 'ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)', [min($me, $other), max($me, $other)]);
+            $convId = (int) $db->value('SELECT LAST_INSERT_ID()');
+        }
+        $db->one('SELECT id FROM chat_conversation WHERE id = ? FOR UPDATE', [$convId]);
+        $mentions = $candidates === [] ? [] : self::mentions($candidates, $text, ChatPeople::labels($db), $eligible, $me);
+        $others = $other !== null ? [$other] : array_values(array_filter(ChatPeople::all($db), static fn (int $id): bool => $id !== $me));
+        $db->exec('UPDATE chat_conversation SET seq = seq + 1, last_no = last_no + 1 WHERE id = ?', [$convId]);
+        $at = (array) $db->one('SELECT seq, last_no FROM chat_conversation WHERE id = ?', [$convId]);
+        $rev = (int) $at['seq'];
+        $no = (int) $at['last_no'];
+        $pub = bin2hex(random_bytes(16));
+        $id = $db->insert('INSERT INTO chat_message (pub, conversation_id, msg_no, rev, sender_id, client_key, request_fp, body, mentions, created_at) '
+            . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(6))',
+            [$pub, $convId, $no, $rev, $me, $key, $fp, $text, $mentions === [] ? null : json_encode($mentions, JSON_THROW_ON_ERROR)]);
+        $token = null;
+        if ($file !== null) {
+            $token = $file['token'];
+            $thumb = $file['thumb'];
+            $db->exec('INSERT INTO chat_file (message_id, token, stored_as, thumb_as, name, mime, kind, size_bytes, sha256, thumb_bytes, thumb_sha256, created_at) '
+                . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(6))', [$id, $token, $file['name'], $thumb['name'] ?? null, $file['orig'], $file['mime'], $file['kind'],
+                    $file['bytes'], $file['sha256'], $thumb['bytes'] ?? null, $thumb['sha256'] ?? null]);
+        }
+        // the sender's allowance (and a file's reservation, the same row) goes with the message (the re-read's #13)
+        $done = array_values(array_unique(array_filter([$allowance, $file['reservation'] ?? null], static fn (?int $v): bool => $v !== null)));
+        if ($done !== []) {
+            $db->exec('DELETE FROM chat_upload WHERE id IN (' . implode(', ', array_fill(0, count($done), '?')) . ')', $done);
+        }
+        // The read rows (1.4): +1 unread for every other chat person; the sound's counter only for a private message or a NEW mention; a
+        // person CW sees for the first time starts just before this message (their enrolment, M9). Staff id order.
+        sort($others);
+        if ($others !== []) {
+            $values = [];
+            $params = [];
+            foreach ($others as $o) {
+                $values[] = '(?, ?, ?, 1, ?, NOW(6))';
+                array_push($params, $o, $convId, $no - 1, $c !== 'team' || in_array($o, $mentions, true) ? 1 : 0);
             }
-            if (self::flooded($db, $me)) {
-                throw ChatErrors::refuse('chat_flood', 429);
-            }
-            $mentions = $candidates === [] ? [] : self::mentions($candidates, $text, ChatPeople::labels($db), $eligible, $me);
-            $others = $other !== null ? [$other] : array_values(array_filter(ChatPeople::all($db), static fn (int $id): bool => $id !== $me));
-            $db->exec('UPDATE chat_conversation SET seq = seq + 1, last_no = last_no + 1 WHERE id = ?', [$convId]);
-            $at = (array) $db->one('SELECT seq, last_no FROM chat_conversation WHERE id = ?', [$convId]);
-            $rev = (int) $at['seq'];
-            $no = (int) $at['last_no'];
-            $pub = bin2hex(random_bytes(16));
-            $id = $db->insert('INSERT INTO chat_message (pub, conversation_id, msg_no, rev, sender_id, client_key, request_fp, body, mentions, created_at) '
-                . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(6))',
-                [$pub, $convId, $no, $rev, $me, $key, $fp, $text, $mentions === [] ? null : json_encode($mentions, JSON_THROW_ON_ERROR)]);
-            $token = null;
-            if ($file !== null) {
-                $token = $file['token'];
-                $thumb = $file['thumb'];
-                $db->exec('INSERT INTO chat_file (message_id, token, stored_as, thumb_as, name, mime, kind, size_bytes, sha256, thumb_bytes, thumb_sha256, created_at) '
-                    . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(6))', [$id, $token, $file['name'], $thumb['name'] ?? null, $file['orig'], $file['mime'], $file['kind'],
-                        $file['bytes'], $file['sha256'], $thumb['bytes'] ?? null, $thumb['sha256'] ?? null]);
-                $db->exec('DELETE FROM chat_upload WHERE id = ?', [$file['reservation']]);
-            }
-            // The read rows (1.4): +1 unread for every other chat person; the sound's counter only for a private message or a NEW mention; a
-            // person CW sees for the first time starts just before this message (their enrolment, M9). Staff id order.
-            sort($others);
-            if ($others !== []) {
-                $values = [];
-                $params = [];
-                foreach ($others as $o) {
-                    $values[] = '(?, ?, ?, 1, ?, NOW(6))';
-                    array_push($params, $o, $convId, $no - 1, $c !== 'team' || in_array($o, $mentions, true) ? 1 : 0);
-                }
-                $db->exec('INSERT INTO chat_read (staff_user_id, conversation_id, last_read_no, unread, notify_seq, updated_at) VALUES ' . implode(', ', $values)
-                    . ' AS n ON DUPLICATE KEY UPDATE unread = chat_read.unread + 1, notify_seq = chat_read.notify_seq + n.notify_seq, updated_at = n.updated_at', $params);
-            }
-            $db->exec('INSERT INTO chat_read (staff_user_id, conversation_id, last_read_no, unread, notify_seq, updated_at) VALUES (?, ?, ?, 0, 0, NOW(6)) '
-                . 'AS n ON DUPLICATE KEY UPDATE staff_user_id = chat_read.staff_user_id', [$me, $convId, $no]);
-            return ['id' => $id, 'pub' => $pub, 'no' => $no, 'rev' => $rev, 'conversation' => $convId, 'token' => $token];
-        });
+            $db->exec('INSERT INTO chat_read (staff_user_id, conversation_id, last_read_no, unread, notify_seq, updated_at) VALUES ' . implode(', ', $values)
+                . ' AS n ON DUPLICATE KEY UPDATE unread = chat_read.unread + 1, notify_seq = chat_read.notify_seq + n.notify_seq, updated_at = n.updated_at', $params);
+        }
+        $db->exec('INSERT INTO chat_read (staff_user_id, conversation_id, last_read_no, unread, notify_seq, updated_at) VALUES (?, ?, ?, 0, 0, NOW(6)) '
+            . 'AS n ON DUPLICATE KEY UPDATE staff_user_id = chat_read.staff_user_id', [$me, $convId, $no]);
+        return ['id' => $id, 'pub' => $pub, 'no' => $no, 'rev' => $rev, 'conversation' => $convId, 'token' => $token];
     }
 
     /**

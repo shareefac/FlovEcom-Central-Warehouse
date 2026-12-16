@@ -46,10 +46,14 @@ final class ChatView
         return (new \DateTimeImmutable($db, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/London'));
     }
 
-    /** Where the owner's 12 months begin now (unix seconds): the poll says it, so a page left open drops older messages (M13). */
-    public static function cut(): int
+    /**
+     * Where the owner's 12 months begin now (unix seconds): the poll says it, so a page left open drops older messages (M13). The database's
+     * own sum, the same expression every read keeps to (ChatPolicy::keepSql): on 29 February MySQL says 28 February a year before where PHP
+     * would say 1 March (the re-read's #22).
+     */
+    public static function cut(\CW\Db $db): int
     {
-        return (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->modify('-' . ChatPolicy::KEEP_MONTHS . ' months')->getTimestamp();
+        return (int) floor((float) $db->value('SELECT UNIX_TIMESTAMP(NOW(6) - INTERVAL ' . ChatPolicy::KEEP_MONTHS . ' MONTH)'));
     }
 
     /** Today in the UK (the page shows a message's day only when it is not today). */

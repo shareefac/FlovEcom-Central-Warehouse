@@ -4442,8 +4442,8 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
 .chat-mark::after { content: ""; position: absolute; left: 4px; bottom: -5px; border: 5px solid transparent; border-top-color: #fff; border-left-color: #fff; }
 .chat-count { position: absolute; top: -4px; right: -4px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--r-pill); background: var(--st-red); color: #fff;
   font: 700 12px/22px var(--font); text-align: center; box-shadow: 0 0 0 2px #fff; }
-.chat-panel { position: absolute; right: 0; bottom: 68px; display: flex; flex-direction: column; width: 380px; height: min(560px, calc(100vh - 120px));
-  max-height: calc(100vh / var(--zoom, 1) - 120px); border-radius: var(--r-16); background: var(--card); box-shadow: var(--shadow-float); overflow: hidden; }
+.chat-panel { position: absolute; right: 0; bottom: 68px; display: flex; flex-direction: column; width: 380px; height: min(560px, calc(100vh - 120px - var(--chat-lift, 0px)));
+  max-height: calc(100vh / var(--zoom, 1) - 120px - var(--chat-lift, 0px)); border-radius: var(--r-16); background: var(--card); box-shadow: var(--shadow-float); overflow: hidden; }
 .chat-head { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--hairline); }
 .chat-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--ink); font: 600 16px/22px var(--font); text-overflow: ellipsis; white-space: nowrap; }
 .chat-icon { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-12); background: transparent; color: var(--ink);
@@ -4476,6 +4476,8 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
   font: 500 12px/18px var(--font); cursor: pointer; }
 .chat-more { justify-self: center; }
 .chat-thumb { display: block; max-width: 100%; max-height: 240px; margin-top: 4px; border-radius: var(--r-12); cursor: pointer; }
+.chat-photo { display: block; max-width: 100%; padding: 0; border: 0; border-radius: var(--r-12); background: none; cursor: pointer; }
+.chat-photo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chat-file-card { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--hairline); border-radius: var(--r-12); background: var(--card); }
 .chat-file-card .chat-fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-edit-box { width: 100%; min-height: 60px; font: inherit; }

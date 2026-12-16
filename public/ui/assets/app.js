@@ -353,6 +353,14 @@
         signal: live ? signal : undefined })
       .then(function (r) {
         status = r.status;
+        // ONE place for every save and read of the page (CW-1271, the staff chat; the re-read's #2): a session that ended (a redirect not
+        // followed, one followed to the sign-in page, a 401) or refused (403) takes the staff chat with it, before anything else is looked at
+        // (the editor's own answers, a live box's refusal, a lock).
+        var toSignIn = r.redirected === true && /^(?:[a-z][a-z0-9+.-]*:\/\/[^\/]*)?\/ui\/login(?:[?#]|$)/i.test(String(r.url || ''));
+        if ((r.type === 'opaqueredirect' || Math.floor(r.status / 100) === 3 || r.status === 401 || r.status === 403 || toSignIn)
+          && typeof chatOf === 'function' && chatOf()) {
+          chatOf().wipe();
+        }
         if (live && (r.type === 'opaqueredirect' || r.status === 401 || Math.floor(r.status / 100) === 3)) {
           var gone = new Error('signed out');
           gone.out = true;
@@ -6935,6 +6943,14 @@
     var goLink = null;
     var tabId = '';
     var lastPing = 0;
+    var privacyTimer = 0; // the privacy time's own timer: set again only by a good poll answer (the re-read's #1)
+    var historyTimer = 0; // an opening history asked again after a failure (#11)
+    var ticketTimer = 0; // photos asked again after a refused ticket or a picture that did not load (#8)
+    var ticketsOut = 0; // ticket asks on their way (at most two at once)
+    var later = []; // photos to ask again when ticketTimer fires: [token, thumb, img, tries]
+    var soundTimer = 0; // a sound's lock asked again (#17)
+    var memHeard = -1; // the shared sound counter, kept here too: a storage that refuses still counts (#17)
+    var polled = 0; // poll answers taken: a read marker's answer older than the last one changes no count (#19)
 
     var hidden = function () { return document.visibilityState === 'hidden'; };
     var focused = function () { return !hidden() && (!document.hasFocus || document.hasFocus()); };
@@ -7010,10 +7026,22 @@
             // already done
           }
         }
+        f.kill(new Error('stale')); // its answer, whenever it comes, changes nothing
       });
       flights = [];
     };
-    // opts: deadline (ms: the request is given up then), poll (a 400 or 404 means the chat is gone: wipe)
+    // ONE rule for every answer of the chat (the agreed rule of the final review, H2-H4; the re-read's #18): a redirect, a 401 or a 403 is the
+    // session gone; a 400 or 404 that is not the chat's own refusal is no chat there (the way back); the poll's own 400 or 404 (its own, or the
+    // part a live poll carried with its status) and the chat's refusals chat_bad and chat_not_person anywhere: the chat cannot go on. Each wipes.
+    // Any other refusal (a number not found, a message no longer there, the minute's limit) is said in words.
+    var terminal = function (status, j, poll) {
+      var own = !!(j && typeof j.error === 'string');
+      if (status === 401 || status === 403 || ((status === 400 || status === 404) && (poll || !own))) {
+        return true;
+      }
+      return own && (j.error === 'chat_bad' || j.error === 'chat_not_person');
+    };
+    // opts: deadline (ms: the request is given up then, its answer's body too: the re-read's #1), poll (the poll's own answer: a 400 or 404 wipes)
     var call = function (url, data, method, opts) {
       if (stopped || !(url === CHAT_URL.poll || url === CHAT_URL.people || url === CHAT_URL.history || url === CHAT_URL.send || url === CHAT_URL.edit
         || url === CHAT_URL.del || url === CHAT_URL.read || url === CHAT_URL.ticket || url === CHAT_URL.go)) {
@@ -7024,37 +7052,52 @@
       if (data) {
         data.append('csrf', csrf());
       }
-      var f = { ctl: window.AbortController ? new window.AbortController() : null, timer: 0 };
+      var f = { ctl: window.AbortController ? new window.AbortController() : null, timer: 0, kill: null };
+      // the request's end, whatever the network does: its deadline (or a wipe) settles it, its body's read too (an answer whose body never
+      // ends is given up at the same deadline: the re-read's #1)
+      var dead = new Promise(function (resolve, reject) { f.kill = reject; });
+      dead.catch(function () {
+        return null; // nobody waits on it any more
+      });
+      var race = function (p) { return Promise.race([p, dead]); };
       flights.push(f);
-      if (o.deadline && f.ctl) {
+      if (o.deadline) {
         f.timer = window.setTimeout(function () {
           f.timer = 0;
-          f.ctl.abort();
+          if (f.ctl) {
+            try {
+              f.ctl.abort();
+            } catch (e) {
+              // already done
+            }
+          }
+          f.kill(new Error('deadline'));
         }, o.deadline);
       }
-      return window.fetch(url, { credentials: 'same-origin', signal: f.ctl ? f.ctl.signal : undefined, method: method || 'POST', headers: { Accept: 'application/json' },
-        body: data || undefined, redirect: 'manual', cache: 'no-store' })
+      return race(window.fetch(url, { credentials: 'same-origin', signal: f.ctl ? f.ctl.signal : undefined, method: method || 'POST', headers: { Accept: 'application/json' },
+        body: data || undefined, redirect: 'manual', cache: 'no-store' }))
         .then(function (r) {
-          forget(f);
           if (g !== gen || stopped) {
             throw new Error('stale');
           }
-          if (r.type === 'opaqueredirect' || r.redirected || Math.floor(r.status / 100) === 3 || r.status === 401 || r.status === 403
-            || (o.poll && (r.status === 400 || r.status === 404))) {
+          if (r.type === 'opaqueredirect' || r.redirected || Math.floor(r.status / 100) === 3 || r.status === 401 || r.status === 403) {
             wipe();
             throw new Error('out');
           }
-          return r.json().then(function (j) { return { status: r.status, j: j }; }, function () { return { status: r.status, j: null }; });
-        }, function (e) {
-          forget(f);
-          throw e;
+          return race(r.json()).then(function (j) { return { status: r.status, j: j }; }, function (e) {
+            if (String(e && e.message) === 'deadline' || String(e && e.message) === 'stale') {
+              throw e;
+            }
+            return { status: r.status, j: null }; // not JSON (the way back's page)
+          });
         })
         .then(function (x) {
+          forget(f);
           if (g !== gen || stopped) {
             throw new Error('stale');
           }
-          if ((x.status === 400 || x.status === 404) && !(x.j && typeof x.j.error === 'string')) {
-            wipe(); // not the chat's own refusal: the chat is not there (the way back)
+          if (terminal(x.status, x.j, !!o.poll)) {
+            wipe();
             throw new Error('out');
           }
           if (x.j && typeof x.j.me === 'number' && x.j.me !== me) {
@@ -7066,6 +7109,9 @@
             throw new Error('off');
           }
           return x;
+        }, function (e) {
+          forget(f);
+          throw e;
         });
     };
 
@@ -7077,13 +7123,19 @@
         soundBtn.setAttribute('aria-pressed', soundOn() ? 'true' : 'false');
       }
     };
-    var underLock = function (run) {
+    // run() under the one sound lock of this person's tabs; missed() when another tab holds it at that moment
+    var underLock = function (run, missed) {
       var nav = window.navigator || {};
       if (nav.locks && nav.locks.request) {
         try {
           nav.locks.request('cw-chat-sound-' + me, { ifAvailable: true }, function (lock) {
-            if (lock && !stopped) {
+            if (stopped) {
+              return;
+            }
+            if (lock) {
               run();
+            } else if (missed) {
+              missed();
             }
           });
         } catch (e) {
@@ -7093,10 +7145,25 @@
       }
       var parts = (sget('cw-chat-lease-' + me) || '').split(' ');
       if (parts.length === 2 && parts[0] !== tabId && parseInt(parts[1], 10) > Date.now()) {
-        return; // another tab holds the lease: it plays
+        if (missed) {
+          missed(); // another tab holds the lease now
+        }
+        return;
       }
       sset('cw-chat-lease-' + me, tabId + ' ' + (Date.now() + 3000));
       run();
+    };
+    // The shared counter: the browser's (other tabs move it) or, when the storage refuses, this tab's own (#17)
+    var readHeard = function () {
+      var v = parseInt(sget(heardKey) || '', 10);
+      if (!isFinite(v)) {
+        return memHeard >= 0 ? memHeard : NaN;
+      }
+      return Math.max(v, memHeard);
+    };
+    var writeHeard = function (v) {
+      memHeard = Math.max(memHeard, v);
+      sset(heardKey, String(v));
     };
     var wake = function (ev) {
       if (ev.isTrusted === false || audio) {
@@ -7116,9 +7183,9 @@
       var seen = lastTotal;
       if (seen >= 0) {
         underLock(function () {
-          var was = parseInt(sget(heardKey) || '', 10);
+          var was = readHeard();
           if (!isFinite(was) || seen > was) {
-            sset(heardKey, String(seen));
+            writeHeard(seen);
           }
         });
       }
@@ -7147,19 +7214,36 @@
       }
     };
     // The shared counter only ever moves up; the first answer in this browser sets it without a sound; only a tab that can play takes a
-    // growth (so a background tab with no sound never swallows one: M22).
-    var heard = function (total, grew) {
+    // growth (so a background tab with no sound never swallows one: M22), and only such a tab asks for the lock at all (the re-read's #17); a
+    // lock held by another tab at that moment is asked again shortly (that tab may have been busy with something else).
+    var heard = function (total, grew, tries) {
+      if (!audio) {
+        if (!isFinite(readHeard())) {
+          writeHeard(total); // the first count, no sound (a backlog never sounds); no lock taken from a tab that can play
+        }
+        return;
+      }
       underLock(function () {
-        var was = parseInt(sget(heardKey) || '', 10);
+        var was = readHeard();
         if (!isFinite(was)) {
-          sset(heardKey, String(total));
+          writeHeard(total);
           return;
         }
-        if (total > was && audio) {
-          sset(heardKey, String(total));
+        if (total > was) {
+          writeHeard(total);
           if (grew) {
             beep();
           }
+        }
+      }, function () {
+        if ((tries || 0) < 3) {
+          if (soundTimer) {
+            window.clearTimeout(soundTimer);
+          }
+          soundTimer = window.setTimeout(function () {
+            soundTimer = 0;
+            heard(total, grew, (tries || 0) + 1);
+          }, 400);
         }
       });
     };
@@ -7190,7 +7274,17 @@
         window.clearTimeout(toolsTimer);
         toolsTimer = 0;
       }
+      each([privacyTimer, historyTimer, ticketTimer, soundTimer], function (t) {
+        if (t) {
+          window.clearTimeout(t);
+        }
+      });
+      privacyTimer = 0;
+      historyTimer = 0;
+      ticketTimer = 0;
+      soundTimer = 0;
     };
+    // Every photo of the page lets go of its picture (a wipe; a conversation left: the re-read's #9); an ask on its way changes nothing then.
     var clearPhotos = function () {
       for (var k in photos) {
         if (Object.prototype.hasOwnProperty.call(photos, k)) {
@@ -7199,6 +7293,18 @@
       }
       photos = {};
       wanted = [];
+      later = [];
+    };
+    // One file's pictures let go (its message deleted or past the 12 months).
+    var dropPhotos = function (f) {
+      if (f && typeof f.k === 'string') {
+        each(['t', 'f'], function (v) {
+          if (photos[f.k + v]) {
+            photos[f.k + v].removeAttribute('src');
+            delete photos[f.k + v];
+          }
+        });
+      }
     };
     var clearComposer = function () {
       box.value = '';
@@ -7232,10 +7338,22 @@
       unread = 0;
       drawCount();
       sdel(heardKey);
+      memHeard = -1;
+      ticketsOut = 0;
       form.hidden = true;
+      // every text it hid is emptied too (the re-read's #3): the private chat's sentence with the partner's name, the number's link
       if (sub) {
+        sub.textContent = '';
         sub.hidden = true;
       }
+      if (goLink) {
+        if (goLink.parentNode) {
+          goLink.parentNode.removeChild(goLink);
+        }
+        goLink = null;
+      }
+      box.removeAttribute('aria-activedescendant');
+      box.placeholder = w('placeholder');
       if (backBtn) {
         backBtn.hidden = true;
       }
@@ -7253,7 +7371,19 @@
       root.hidden = true;
       document.body.classList.remove('chat-on');
     };
-    // No good poll for the session's idle limit (a PC whose network went): nothing private stays on the screen (H7).
+    // No good poll for the session's idle limit (a PC whose network went): nothing private stays on the screen (H7). Its own timer too, set
+    // again only by a good poll answer, so even with every other timer and request stuck the page wipes in time (the re-read's #1).
+    var armPrivacy = function () {
+      if (privacyTimer) {
+        window.clearTimeout(privacyTimer);
+      }
+      privacyTimer = window.setTimeout(function () {
+        privacyTimer = 0;
+        if (!stopped) {
+          wipe();
+        }
+      }, privacyMs);
+    };
     var privacyGone = function () {
       if (!stopped && Date.now() - lastGood > privacyMs) {
         wipe();
@@ -7371,7 +7501,8 @@
         return;
       }
       if (typeof j.error === 'string') {
-        if (j.error === 'chat_not_person') {
+        // a live poll's chat part keeps the status its own poll would have answered: the same rule as there (the re-read's #18)
+        if (terminal(typeof j.status === 'number' ? j.status : 200, j, true)) {
           wipe();
           return;
         }
@@ -7384,6 +7515,8 @@
         return;
       }
       lastGood = Date.now();
+      armPrivacy();
+      polled += 1;
       backoff = slow ? Math.min(maxMs, Math.max(backoff * 2, paceNow() * 2)) : 0;
       if (veiled) {
         unveil();
@@ -7433,6 +7566,10 @@
           open.after = j.open.after;
         }
         more = j.open.more === true;
+        if (!more && typeof j.open.last === 'number') {
+          open.upto = Math.max(open.upto, j.open.last); // every message up to the snapshot's last number came by the cursor (#10)
+        }
+        reach(open);
         if (j.open.msgs.length > 0 || dropped) {
           drawOpen(false);
         }
@@ -7448,7 +7585,8 @@
       }
       plan(more ? 0 : undefined);
     };
-    // Messages past the owner's 12 months (the poll's cut) leave the page, their photos too (M13).
+    // Messages past the owner's 12 months (the poll's cut) leave the page at once, their row and photos too (M13), even while an edit has
+    // the focus and the conversation is not drawn again (the re-read's #9).
     var expire = function () {
       if (!open || !cut) {
         return false;
@@ -7456,20 +7594,29 @@
       var gone = false;
       for (var k in open.msgs) {
         if (Object.prototype.hasOwnProperty.call(open.msgs, k) && typeof open.msgs[k].ts === 'number' && open.msgs[k].ts > 0 && open.msgs[k].ts < cut) {
-          var f = open.msgs[k].f;
-          if (f && typeof f.k === 'string') {
-            each(['t', 'f'], function (v) {
-              if (photos[f.k + v]) {
-                photos[f.k + v].removeAttribute('src');
-                delete photos[f.k + v];
-              }
-            });
-          }
+          dropPhotos(open.msgs[k].f);
           delete open.msgs[k];
+          var row = /^[0-9a-f]{32}$/.test(k) ? body.querySelector('li[data-p="' + k + '"]') : null;
+          if (row && row.parentNode) {
+            row.parentNode.removeChild(row);
+          }
           gone = true;
         }
       }
       return gone;
+    };
+    // The read marker's reach (#10): the conversation's messages delivered without a gap from its opening snapshot on (my own send's answer is
+    // no proof that the messages before it came).
+    var reach = function (o) {
+      var have = {};
+      for (var k in o.msgs) {
+        if (Object.prototype.hasOwnProperty.call(o.msgs, k)) {
+          have[o.msgs[k].n] = true;
+        }
+      }
+      while (have[o.upto + 1]) {
+        o.upto += 1;
+      }
     };
 
     var safe = function (fn) {
@@ -7594,6 +7741,7 @@
         titleEl.textContent = w('title');
       }
       if (sub) {
+        sub.textContent = '';
         sub.hidden = true;
       }
       var ul = make('ul', 'chat-list');
@@ -7680,8 +7828,9 @@
         return;
       }
       keepDraft();
+      clearPhotos();
       var withId = c === 'team' ? 0 : parseInt(c.slice(1), 10);
-      open = { c: c, kind: c === 'team' ? 'team' : 'private', with: withId, msgs: {}, after: 0, more: false, oldest: 0, read: 0, shown: 0, loading: true };
+      open = { c: c, kind: c === 'team' ? 'team' : 'private', with: withId, msgs: {}, after: 0, more: false, oldest: 0, read: 0, shown: 0, upto: 0, loading: true };
       view = 'conv';
       clear(body);
       tell('');
@@ -7698,7 +7847,9 @@
         box.focus();
       }
     };
-    var history = function (before) {
+    // A conversation's opening snapshot (before: null) or "Show earlier". One that fails (no answer, busy) says so with a Try again, and the
+    // opening one is asked again by itself after 2, 4, 8, 16, 30 and 30 seconds (the re-read's #11); a refusal in words is not asked again.
+    var history = function (before, tries) {
       if (!open) {
         return;
       }
@@ -7709,12 +7860,23 @@
       if (before) {
         data.append('before', String(before));
       }
-      call(CHAT_URL.history, data).then(function (x) {
-        if (open !== mine || !x.j || x.status !== 200 || x.j.c !== mine.c || x.j.gen !== gen) {
-          if (open === mine && (x.status === 400 || x.status === 404)) {
-            tell(err(x.j && x.j.error));
-          }
+      if (historyTimer) {
+        window.clearTimeout(historyTimer);
+        historyTimer = 0;
+      }
+      call(CHAT_URL.history, data, 'POST', { deadline: maxMs }).then(function (x) {
+        if (open !== mine) {
           return;
+        }
+        if (x.status !== 200 || !x.j) {
+          if (x.status < 500 && x.status !== 429 && x.j && typeof x.j.error === 'string') {
+            tell(err(x.j.error));
+            return;
+          }
+          throw new Error('later');
+        }
+        if (x.j.c !== mine.c || x.j.gen !== gen) {
+          return; // asked before a veil: the unveil asks again
         }
         if (typeof x.j.cut === 'number') {
           cut = x.j.cut;
@@ -7723,15 +7885,40 @@
         if (!before && typeof x.j.after === 'number') {
           mine.after = Math.max(mine.after, x.j.after);
         }
+        if (!before && typeof x.j.last === 'number') {
+          mine.upto = Math.max(mine.upto, x.j.last); // the snapshot's own messages: read through them once they are drawn
+        }
+        reach(mine);
         mine.more = x.j.more === true;
         mine.loading = false;
+        if (mine.failed) {
+          mine.failed = false;
+          tell(''); // its own failure's words go (nothing else said meanwhile)
+        }
         expire();
         drawOpen(!before);
         markRead();
         plan();
-      }).catch(function () {
-        if (open === mine) {
-          tell(w('failed'), true);
+      }).catch(function (e) {
+        var why = String(e && e.message);
+        if (open !== mine || stopped || why === 'out' || why === 'off' || why === 'stale') {
+          return;
+        }
+        mine.failed = true;
+        tell(w('failed'), true);
+        note.appendChild(document.createTextNode(' '));
+        note.appendChild(button('chat-link', w('retry'), function () {
+          tell('');
+          history(before, tries);
+        }));
+        var n = (tries || 0) + 1;
+        if (!before && mine.loading && n <= 6) {
+          historyTimer = window.setTimeout(function () {
+            historyTimer = 0;
+            if (open === mine && mine.loading && !stopped) {
+              history(null, n);
+            }
+          }, Math.min(30000, 2000 * Math.pow(2, n - 1)));
         }
       });
     };
@@ -7752,6 +7939,9 @@
         var had = into.msgs[m.p];
         if (had && had.r >= m.r) {
           return;
+        }
+        if (had && had.f && m.d === 1) {
+          dropPhotos(had.f); // deleted: its pictures go from the page too (the re-read's #9)
         }
         m.until = m.mine === 1 && m.d !== 1 && m.s > 0 ? at + m.s * 1000 : 0;
         into.msgs[m.p] = m;
@@ -7783,38 +7973,89 @@
     var sizeWord = function (z) {
       return z >= 1048576 ? fill(w('size_mb'), [(z / 1048576).toFixed(1)]) : fill(w('size_kb'), [Math.max(1, Math.round(z / 1024))]);
     };
-    // A file's picture by a single-use ticket (H5): asked once (in one POST for the chat's photos), the same element when drawn again.
+    // A file's picture by a single-use ticket (H5): asked once (in one POST for many of the chat's photos), the same element when drawn again.
+    // A picture that does not load (its ticket used or past its time) asks a new ticket, three times at most (the re-read's #8).
     var photo = function (token, thumb, alt) {
       var k = token + (thumb ? 't' : 'f');
       if (!photos[k]) {
         var img = make('img', 'chat-thumb');
         img.alt = alt;
         photos[k] = img;
-        wanted.push([token, thumb, img]);
+        wanted.push([token, thumb, img, 0]);
+        var tries = 0;
+        img.addEventListener('error', function () {
+          if (photos[k] === img && !stopped && tries < 3) {
+            tries += 1;
+            later.push([token, thumb, img, tries]);
+            ticketsSoon(1000 * tries);
+          }
+        });
       }
       return photos[k];
     };
+    var ticketsSoon = function (ms) {
+      if (ticketTimer || stopped) {
+        return;
+      }
+      ticketTimer = window.setTimeout(function () {
+        ticketTimer = 0;
+        wanted = wanted.concat(later.filter(function (it) { return photos[it[0] + (it[1] ? 't' : 'f')] === it[2]; }));
+        later = [];
+        askTickets();
+      }, ms);
+    };
+    // Every photo waiting gets its ticket (the re-read's #8): asks of at most 40 of one kind, two on their way at a time, until none waits; a
+    // refused or failed ask is tried again after 2, 4 and 6 seconds; a photo given no ticket in a good answer is not visible (none asked again).
     var askTickets = function () {
-      each([true, false], function (thumb) {
+      while (ticketsOut < 2 && wanted.length > 0 && !stopped) {
+        var thumb = wanted[0][1];
         var these = wanted.filter(function (x) { return x[1] === thumb; }).slice(0, 40);
-        if (these.length === 0) {
+        wanted = wanted.filter(function (x) { return these.indexOf(x) < 0; });
+        askBatch(these, thumb);
+      }
+    };
+    var askBatch = function (these, thumb) {
+      ticketsOut += 1;
+      var mine = function (it) { return photos[it[0] + (it[1] ? 't' : 'f')] === it[2]; };
+      var settle = function (missed) {
+        ticketsOut = Math.max(0, ticketsOut - 1);
+        if (stopped) {
           return;
         }
-        wanted = wanted.filter(function (x) { return these.indexOf(x) < 0; });
-        var data = new window.URLSearchParams();
-        data.append('k', these.map(function (x) { return x[0]; }).join(','));
-        data.append('v', thumb ? 'thumb' : '');
-        call(CHAT_URL.ticket, data).then(function (x) {
-          var t = x.status === 200 && x.j && x.j.tickets && typeof x.j.tickets === 'object' ? x.j.tickets : {};
-          each(these, function (it) {
-            var u = typeof t[it[0]] === 'string' ? CHAT_URL.file + '?t=' + t[it[0]] : '';
-            if (CHAT_FILE.test(u) && photos[it[0] + (it[1] ? 't' : 'f')] === it[2]) {
-              it[2].src = u;
-            }
-          });
-        }).catch(function () {
-          each(these, function (it) { delete photos[it[0] + (it[1] ? 't' : 'f')]; }); // asked again at the next drawing
+        var wait = 0;
+        each(missed, function (it) {
+          if (it[3] < 3) {
+            later.push([it[0], it[1], it[2], it[3] + 1]);
+            wait = Math.max(wait, 2000 * (it[3] + 1));
+          } else {
+            delete photos[it[0] + (it[1] ? 't' : 'f')]; // given up: asked afresh when the chat is drawn again
+          }
         });
+        if (wait > 0) {
+          ticketsSoon(wait);
+        }
+        askTickets();
+      };
+      var data = new window.URLSearchParams();
+      data.append('k', these.map(function (x) { return x[0]; }).join(','));
+      data.append('v', thumb ? 'thumb' : '');
+      call(CHAT_URL.ticket, data, 'POST', { deadline: maxMs }).then(function (x) {
+        var t = x.status === 200 && x.j && x.j.tickets && typeof x.j.tickets === 'object' ? x.j.tickets : {};
+        var missed = [];
+        each(these, function (it) {
+          if (!mine(it)) {
+            return; // let go meanwhile (a conversation left, a message deleted)
+          }
+          var u = typeof t[it[0]] === 'string' ? CHAT_URL.file + '?t=' + t[it[0]] : '';
+          if (CHAT_FILE.test(u)) {
+            it[2].src = u;
+          } else if (x.status !== 200) {
+            missed.push(it);
+          }
+        });
+        settle(missed);
+      }).catch(function () {
+        settle(these.filter(mine));
       });
     };
     // The whole file, downloaded by a single-use ticket through a link (the page's guard lets a download through).
@@ -7903,9 +8144,10 @@
     };
     var fileView = function (li, f) {
       if (f.kind === 'photo' && f.th === 1) {
-        var img = photo(f.k, true, f.n);
-        img.addEventListener('click', function () { download(f.k); });
-        li.appendChild(img);
+        // the thumbnail in a button drawn with the message: one click (or Enter, Space) one download, however often it was drawn (#7)
+        var b = button('chat-photo', null, function () { download(f.k); });
+        b.appendChild(photo(f.k, true, f.n));
+        li.appendChild(b);
         return;
       }
       var card = make('div', 'chat-file-card');
@@ -8000,17 +8242,20 @@
         }, Math.max(250, next - clock + 50));
       }
     };
-    // The read marker: through the messages actually drawn, of the conversation open when it was sent; a failure sends it again (M10).
+    // The read marker: through the messages actually drawn and delivered without a gap (#10), of the conversation open when it was sent; a
+    // failure sends it again (M10). Its answer moves the counts only while that conversation is still open and no newer poll answer came
+    // meanwhile (the re-read's #19: an older count never hides a newer message).
     var markRead = function () {
       if (!open || !isOpen() || view !== 'conv' || !focused() || veiled || open.loading) {
         return;
       }
       var mine = open;
-      var top = mine.shown;
+      var top = Math.min(mine.shown, mine.upto);
       if (top <= mine.read) {
         return;
       }
       var was = mine.read;
+      var seen = polled;
       mine.read = top;
       var data = new window.URLSearchParams();
       data.append('c', mine.c);
@@ -8018,6 +8263,9 @@
       call(CHAT_URL.read, data).then(function (x) {
         if (x.status !== 200 || !x.j || typeof x.j.unread !== 'number') {
           mine.read = Math.min(mine.read, was);
+          return;
+        }
+        if (open !== mine || polled !== seen) {
           return;
         }
         var row = rowOf(mine.c);
@@ -8139,8 +8387,7 @@
       if (stopped || !open || form.hidden) {
         return;
       }
-      var mine = open;
-      var c = mine.c;
+      var c = open.c;
       var d = draftOf(c);
       d.text = box.value;
       if (d.sending) {
@@ -8173,6 +8420,8 @@
       tell(w('sending'), true);
       call(CHAT_URL.send, data).then(function (x) {
         d.sending = false;
+        // the same conversation shown now, opened again meanwhile or not (the re-read's #12): its composer is this draft's
+        var here = open && open.c === c && drafts[c] === d ? open : null;
         if (x.status === 200 && x.j && x.j.msg) {
           // the draft is emptied only if it is still the one sent (a word typed meanwhile is kept)
           if (d.text === text && d.file === f) {
@@ -8180,17 +8429,19 @@
             d.file = null;
             d.picks = {};
             d.key = null;
-            if (open === mine) {
+            if (here) {
               box.value = '';
               drawPicked();
             }
           } else {
             d.key = null;
           }
-          if (open === mine) {
+          if (here) {
             tell('');
-            merge(mine, [x.j.msg], false);
-            drawOpen(true);
+            if (!here.loading) {
+              merge(here, [x.j.msg], false);
+              drawOpen(true);
+            }
             plan(0);
           }
           return;
@@ -8198,7 +8449,7 @@
         if (x.status === 409 && x.j && x.j.error === 'chat_key_reused') {
           d.key = null;
         }
-        if (open !== mine) {
+        if (!here) {
           return;
         }
         if (x.status >= 500 && x.j && x.j.error !== 'chat_folder' && x.j.error !== 'chat_busy') {
@@ -8208,7 +8459,7 @@
         tell(err(x.j && x.j.error));
       }).catch(function (e) {
         d.sending = false;
-        if (!stopped && open === mine && String(e && e.message) !== 'stale') {
+        if (!stopped && open && open.c === c && String(e && e.message) !== 'stale') {
           notSent();
         }
       });
@@ -8384,6 +8635,7 @@
       backBtn.addEventListener('click', function () {
         keepDraft();
         open = null;
+        clearPhotos(); // the room's pictures go with it (the re-read's #9)
         tell('');
         clearComposer();
         drawList();
@@ -8478,8 +8730,10 @@
     window.addEventListener('storage', function (ev) {
       if (ev.key === 'cw-chat-out' && ev.newValue) {
         wipe();
-      } else if (ev.key === 'cw-chat-ping' && !carried && !own && !stopped && !hidden() && Date.now() - lastPing > 5000) {
-        lastPing = Date.now(); // a hidden tab keeps its pace; a shown one looks again at most once in a few seconds (M18)
+      } else if (ev.key === 'cw-chat-ping' && !carried && !own && !stopped && !hidden() && Date.now() - lastInput < idleMs && Date.now() - lastPing > 5000) {
+        // a hidden tab and an idle one keep their pace (M18; the re-read's #20: the same test as paceNow); a shown one in use looks again at
+        // most once in a few seconds
+        lastPing = Date.now();
         plan(0);
       }
     });
@@ -8497,6 +8751,7 @@
     drawSound();
     drawCount();
     lift();
+    armPrivacy();
     loadPeople();
     plan(jitterMs > 0 ? Math.round(Math.random() * jitterMs) : 0);
   };
