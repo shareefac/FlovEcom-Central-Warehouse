@@ -25177,3 +25177,48 @@ replacement with no units and no cost was listed (RPL3); C4 a hand-marked row wi
 files' dry run took an order replacing itself (RPL2); C6 the files named an original with no order number blank (one rule with the page:
 ProfitController::replacementOriginal); C7 Migration0104Test's fingerprint held only the first rows (GROUP_CONCAT's limit; now every row, in
 PHP). Dismissed by the lead with the reasons in FINAL_DECISIONS.md: D1-D5.
+
+## New items get "Vaping duty applies: No" when they are made (CW-1272, branch `cw-newitem-noduty`, 16 Dec 2026; I180-I182; no migration)
+
+The owner (CW chat, 16 Dec 2026): Goods In asked for a duty stamp on lines whose item had no product card, because an item without a
+duty answer is treated as duty-liable (I119, `ReceiptPlan`). Every older item has a card with duty "no" (the 16 Nov import); items made
+since from a website page had none (85, set to "no" the same day, What's new #907). Asked "Should CW give new items 'no duty' by itself
+when they are made?", he answered "Yes, by default". Item-card series (I100-I124 of IM3); the numbers carry on after I179.
+
+**I180. Every new item is made with its card: duty "no", nothing else.** `DecisionService::mint()`, the one place that inserts a `sku`
+row (a `grep` of `src/`, `bin/`, `tools/`, `scripts/`, `deploy/` and `migrations/` finds no other INSERT INTO sku; the ERP and opening
+imports in `bin/` make no items), calls `ItemCards::newItemDefault()` right after the item's code is set, in the same transaction. So
+every path that makes an item gets it: a `new_item` decision (decide(): the matching pages, Store products, the screens' batches,
+New variants, Approvals > From the stores, the store-choice job `system:store_choice`; approve(): one that waited for a second matching
+lead), a split back to a new item (M33), the Vape and Go seed (`mintAndLink`, `bin/mint_vpg.php`) and an item made by hand
+(`mintByHand`: Products > Add item, the purchase order's and the invoice's "+ Add new item"). The card: version 1, `duty_liable` 0,
+`discontinued` 0, every other field empty, NOT confirmed (no confirmed_*); `updated_by` / `updated_actor` the one making the item
+(updated_by NULL for the job). One `item_card_change` row (kind `change`, changes duty_liable null -> 0, the card snapshot, detail
+`{"default": "new item default: no vaping duty (owner 16 Dec 2026)"}`, `ItemCards::NEW_ITEM_DEFAULT`) and one audit row
+`item_card.change` {kind change, version 1, changes, unconfirmed false, detail}, as a save writes them, so IC1/IC2 hold. The kind is
+`change` because the ENUM of 0016 has no other fitting kind and a new one needs a migration; the detail says what it is, and the item
+page's history says it in words (`Words::CARD['h_new_item']`). No feed row: a card nobody confirmed that breaks no rule blocks nothing
+(I113), so no site stock changes; it is written before any feed row of the decision (M4). A making rolled back (a refusal later in the
+same transaction, or an outer transaction) leaves neither the item nor its card. An item made by hand: the person's card fields are
+saved on top (`ItemCards::save` naming the version the mint made, `mintByHand()['card_version']`): a duty typed there replaces "no",
+an empty one keeps it (the Add item form's "Not known yet" sends nothing, so it leaves "no").
+
+**I181. Why the default asks no permission.** Every other card write goes through `ItemCards::editor()` (catalogue.edit, I101). The
+default does not: the one making the item may hold no catalogue.edit (a mapper deciding `new_item`; the store-choice job, which is no
+person at all; a role given items.create on the Roles page without catalogue.edit), and the owner's rule must never stop an item being
+made. It is not a person's answer about the box: it is the owner's standing answer for every new item, written once, at the making,
+and it refuses only a card that is already there (then it writes nothing: `newItemDefault()` answers null, and a duplicate key on the
+insert is read the same way). It runs only inside a transaction (else a `LogicException`): only `mint()` calls it. A person changes the
+card afterwards as any card, with catalogue.edit.
+
+**I182. What does not change, and the tests.** Existing items and their cards are untouched (no data change in this release). The card
+behaves as any card with only the duty filled in: it is "Not confirmed" (`CARD_STATE`), so the item cards list counts the item under
+"not confirmed" instead of "no card yet", and confirming it still needs the product type (I103); Reorder, the item page's rules and
+blocks are as for such a card. Goods In: `ItemCompliance::receiving()` reads duty 0, so the new item's line has `stamp_required` false and
+`duty_unknown` false and no duty warning; an older item without a card is asked as before (I119). Words: the card form's intro said
+nothing is filled in by itself; it now names the new product's duty. The item page names a job that wrote a card as "CW"
+(`Words::CARD['by_cw']`, as the stock history names `system:` actors), never its code. Tests: `Mapping\NewItemDutyDefaultTest` (each
+path: a mapper's new item, an approved one, a split to a new item, the store-choice job, the seed mint, an item made by hand with and
+without typed fields; a card that exists is never overwritten; outside a transaction it refuses; a rollback leaves neither),
+`Receiving\NewItemNoStampTest` (ReceiptPlan), `UiKernel\NewItemDutyScreensTest` (the item page and the card form); `Items\HandMadeTest`
+updated (the bare item has its card; the typed card is version 2).

@@ -29,7 +29,9 @@ use CW\Matching\Gtin;
  *   3. its row in item_by_hand: who made it and, while approvals.item_by_hand_check is on (OFF by default: extra approvals start off),
  *      `waiting` for a second person's check afterwards (it is usable at once: a check after, never a block, so goods-in never waits);
  *   4. the barcode (ItemBarcodes::add, units per scan as typed), the family (Families::assign), then the item card (ItemCards::save,
- *      kind `change`): the card last, because a card whose block changes writes the stock feed, the last lock of a transaction.
+ *      kind `change`): the card last, because a card whose block changes writes the stock feed, the last lock of a transaction. The mint
+ *      of step 2 made the card already, "Vaping duty applies: No" (CW-1272; docs/decisions.md I180): the save names its version, so a
+ *      duty typed here replaces the default and a field left empty keeps what the card has.
  * Audit item.create (with the card, the barcode, the family, whether `anyway` was ticked and the other items it named).
  *
  * Who: items.create (the catalogue team: mapping_lead, stock_controller, purchasing_manager), never admin; the barcode and the card
@@ -59,7 +61,8 @@ final class HandMade
     /**
      * Makes an item by hand. $in:
      *   card          identity fields (DecisionService::CARD_FIELDS; name required)
-     *   item_card     the item card's fields (ItemCards::FIELDS; empty ones are "not known"), optional
+     *   item_card     the item card's fields (ItemCards::FIELDS; empty ones are not saved: the new item's card keeps them "not known",
+     *                 and its vaping duty "No", I180), optional
      *   barcode       optional; barcode_units: its units per scan (default 1)
      *   family_id     optional (a family switched on)
      *   anyway        true: the person saw the items of the same name and identity and says this is a different one
@@ -115,7 +118,8 @@ final class HandMade
                 (new Families($db))->assign($caller, $sku['id'], $familyId, null);
             }
             if ($itemCard !== []) {
-                (new ItemCards($db))->save($caller, $sku['id'], 0, $itemCard);
+                // On top of the card the mint made ("Vaping duty applies: No", CW-1272 I180): a duty typed here replaces it, an empty one keeps it.
+                (new ItemCards($db))->save($caller, $sku['id'], $sku['card_version'], $itemCard);
             }
             Audit::write($db, $caller, 'item.create', 'sku', (string) $sku['id'], null, ['code' => $sku['code'], 'card' => $sku['card'],
                 'item_card' => $itemCard === [] ? null : array_keys($itemCard), 'barcode' => $barcode, 'barcode_units' => $barcode === null ? null : $units,

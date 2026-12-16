@@ -34,6 +34,9 @@ use CW\Staff\StaffRoles;
  *    edit breaks is a warning until a person confirms the card with it.
  *  - Audit: item_card.change {kind, version, changes, detail}, item_card.confirm {version, breaches, first}; the history row
  *    holds the whole card after the write (the invariants IC1-IC3 compare it with item_card).
+ *  - The one value not from a person (CW-1272; docs/decisions.md I180, I181): a NEW item's card, made with the item in the same
+ *    transaction by newItemDefault(), says "Vaping duty applies: No" (the owner, 16 Dec 2026, "Yes, by default"). It asks no
+ *    permission (the person making the item may hold no catalogue.edit) and never touches a card that exists.
  */
 final class ItemCards
 {
@@ -60,6 +63,11 @@ final class ItemCards
     public const MG_MAX_HUNDREDTHS = 10_000;  // 100.00 mg/ml
     public const TEXT_MAX = ['ecid' => 32, 'manufacturer' => 128, 'brand' => 128, 'flavour' => 255];
     public const HISTORY_LIMIT = 50;
+    /** The history and audit detail of a new item's card (newItemDefault(); docs/decisions.md I180). */
+    public const NEW_ITEM_DEFAULT = 'new item default: no vaping duty (owner 16 Dec 2026)';
+    /** The value columns a write sets (apply(), newItemDefault()). */
+    private const COLUMNS = ['product_type', 'liquid_ml', 'nicotine_mg', 'duty_liable', 'single_use', 'ecid', 'manufacturer', 'brand', 'flavour', 'flavour_status',
+        'discontinued'];
     /**
      * What a block stops TODAY, said wherever a block is announced (I121): the reorder list, "create draft PO", the approval of a
      * purchase order and, since IM6 (I-3, I139), the posting of a goods receipt. The website stock (IM10) does not ask yet: the
@@ -277,6 +285,26 @@ final class ItemCards
     }
 
     /**
+     * The card of a NEW item (CW-1272; docs/decisions.md I180, I181; the owner, 16 Dec 2026: "Yes, by default"): "Vaping duty applies: No"
+     * and nothing else (every other field empty, discontinued 0, NOT confirmed), version 1, with its history row (kind `change`, detail
+     * NEW_ITEM_DEFAULT) and its audit row (item_card.change), as a save writes them. Called by DecisionService::mint() only, inside the
+     * transaction that makes the item, so the item and its card are made, or rolled back, together.
+     *
+     * It does not ask editor(): the one making the item (a mapper, a buyer adding an item to an order, the store-choice job) may hold no
+     * catalogue.edit, and a new item must never be refused because of its card (I181). It refuses only a card that exists: then it writes
+     * nothing and answers null. No feed row: a card that is not confirmed and breaks no rule blocks nothing (I113), so no site stock moves.
+     *
+     * @return int|null the card's version (1), or null when the item had a card already (nothing written)
+     */
+    public static function newItemDefault(Db $db, Caller $caller, int $skuId): ?int
+    {
+        if (!$db->inTransaction()) {
+            throw new \LogicException('newItemDefault() runs inside the transaction that makes the item (DecisionService::mint)');
+        }
+        return (new self($db))->writeNewItemDefault($caller, $skuId);
+    }
+
+    /**
      * The card's history, newest first: version, kind, changes (field => [before, after]), detail, who (name or actor), when.
      *
      * @return list<array<string, mixed>>
@@ -442,7 +470,7 @@ final class ItemCards
         $next = $cur['version'] + 1;
         $now = $this->now();
         $me = (int) $caller->staffUserId;
-        $cols = ['product_type', 'liquid_ml', 'nicotine_mg', 'duty_liable', 'single_use', 'ecid', 'manufacturer', 'brand', 'flavour', 'flavour_status', 'discontinued'];
+        $cols = self::COLUMNS;
         $params = array_map(static fn (string $c): mixed => $new[$c], $cols);
         if ($cur['version'] === 0) {
             try {
@@ -466,6 +494,36 @@ final class ItemCards
             'unconfirmed' => $unconfirm] + ($detail === [] ? [] : ['detail' => $detail]));
         $this->noteBlock($cur, $after);
         return ['result' => 'saved', 'version' => $next, 'changed' => array_keys($changes), 'unconfirmed' => $unconfirm];
+    }
+
+    /**
+     * newItemDefault()'s write: the card row FOR UPDATE first (one there: nothing, null), then the row, its history and its audit, the
+     * values worked out by plan() as for any save (duty_liable 0 on a blank card). The person or job making the item is the card's
+     * updated_by / actor (updated_by NULL for a job: the store-choice job has no staff row).
+     */
+    private function writeNewItemDefault(Caller $caller, int $skuId): ?int
+    {
+        $db = $this->db;
+        if ($db->one('SELECT version FROM item_card WHERE sku_id = ? FOR UPDATE', [$skuId]) !== null) {
+            return null;
+        }
+        ['new' => $new, 'changes' => $changes] = self::plan(self::blankCard($skuId), ['duty_liable' => 0], 'change');
+        $now = $this->now();
+        $params = array_map(static fn (string $c): mixed => $new[$c], self::COLUMNS);
+        try {
+            $db->exec('INSERT INTO item_card (sku_id, version, ' . implode(', ', self::COLUMNS) . ', updated_by, updated_actor, updated_at, created_at) VALUES (?, 1, '
+                . implode(', ', array_fill(0, count(self::COLUMNS), '?')) . ', ?, ?, ?, ?)', [$skuId, ...$params, $caller->staffUserId, $caller->actor, $now, $now]);
+        } catch (\PDOException $e) {
+            if (Db::driverCode($e) !== 1062) {
+                throw $e;
+            }
+            return null; // a card made meanwhile (no row to lock before it): it stays as it is
+        }
+        $detail = ['default' => self::NEW_ITEM_DEFAULT];
+        $this->writeHistory($db, $caller, $skuId, 1, 'change', $changes, $this->rowFor($db, $skuId), $detail);
+        Audit::write($db, $caller, 'item_card.change', 'item_card', (string) $skuId, null, ['kind' => 'change', 'version' => 1, 'changes' => $changes,
+            'unconfirmed' => false, 'detail' => $detail]);
+        return 1;
     }
 
     /**

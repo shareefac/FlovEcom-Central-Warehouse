@@ -9096,13 +9096,16 @@ final class Words
         'h_confirmed_lifted' => 'confirmed (block lifted: %s)',
         'h_used' => 'used a suggestion: %s',
         'h_imported' => 'imported from a file: %s',
+        // A new product's card (CW-1272, docs/decisions.md I180): made with the product, by the owner's rule of 16 Dec 2026; a job that made it is "CW".
+        'h_new_item' => 'new product: vaping duty "No" to start with (the owner\'s rule for every new product)',
+        'by_cw' => 'CW',
         'h_empty' => '(empty)',
         'flavour_status' => 'flavour checked',
         // The form
         'form_title' => 'Product card of %s',
         'back' => 'Back to %s',
-        'form_intro' => 'Fill in what the box or the supplier says. Leave a field empty when nobody knows yet. Nothing here is filled in by itself: '
-            . 'suggestions are on the product page, each with its own button.',
+        'form_intro' => 'Fill in what the box or the supplier says. Leave a field empty when nobody knows yet. Nothing here is filled in by itself, '
+            . 'except that a new product starts with vaping duty "No" (the owner\'s rule): suggestions are on the product page, each with its own button.',
         'invalid' => 'Nothing was saved: some details need correcting (marked below).',
         'changed_meanwhile' => 'What changed meanwhile (your form still shows what you typed; saving it now replaces these):',
         'changed_line' => '%s: %s',

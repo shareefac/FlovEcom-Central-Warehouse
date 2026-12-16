@@ -345,10 +345,11 @@ final class DecisionService
      * origin `manual` and no listing, its code from the item number series (CW-%06d of its id, set in the same transaction, as
      * every mint, D4). Only the hand-made items service calls it (CW\Items\HandMade::create), inside its transaction and after its
      * own checks (the barcode, the same name and identity); this method checks the person again: staff, active, never admin,
-     * holding items.create (403 otherwise). No listing, no link, no stock: nothing of the matching changes.
+     * holding items.create (403 otherwise). No listing, no link, no stock: nothing of the matching changes. The mint makes its product
+     * card ("Vaping duty applies: No", I180); `card_version` is that card's version, the one a save of the person's card fields names.
      *
      * @param array<string, mixed> $card CARD_FIELDS => value (cardFrom()'s checks: 400 bad_card, 422 name_required)
-     * @return array{id: int, code: string, card: array<string, mixed>}
+     * @return array{id: int, code: string, card: array<string, mixed>, card_version: int}
      */
     public function mintByHand(Caller $caller, array $card): array
     {
@@ -357,8 +358,10 @@ final class DecisionService
         }
         \CW\Catalogue\ItemCards::editor($this->db, $caller, 'items.create');
         $clean = self::cardFrom([], [], $card);
-        $sku = $this->mint($clean, 'manual', null);
-        return ['id' => $sku['id'], 'code' => $sku['code'], 'card' => $clean];
+        $sku = $this->mint($caller, $clean, 'manual', null);
+        // The product card the mint made (CW-1272, I180): the hand-made items service saves the person's card fields on top of it.
+        $version = (int) ($this->db->value('SELECT version FROM item_card WHERE sku_id = ?', [$sku['id']]) ?? 0);
+        return ['id' => $sku['id'], 'code' => $sku['code'], 'card' => $clean, 'card_version' => $version];
     }
 
     /**
@@ -426,7 +429,7 @@ final class DecisionService
             $target = $this->validate($r, $l, null, false, true);
             $now = $this->now();
             if ($r['action'] === 'new_item' || ($r['action'] === 'split' && $r['split_to'] === 'new')) {
-                $target['sku'] = $this->mint($this->card($l['id'], $r['card']), 'new_item', $l['id']);
+                $target['sku'] = $this->mint($caller, $this->card($l['id'], $r['card']), 'new_item', $l['id']);
             }
             $n = $this->db->exec(
                 "UPDATE match_decision SET state = 'applied', applied_at = ?, second_by = ? WHERE id = ? AND state = 'pending_second'",
@@ -843,7 +846,7 @@ final class DecisionService
         if ($mint !== null || $action === 'new_item' || $splitNew) {
             $card = $mint !== null ? self::cardFrom([], [], $r['card']) : $this->card($l['id'], $r['card']);
             if ($state === 'applied') {
-                $target['sku'] = $this->mint($card, $mint ?? 'new_item', $l['id']);
+                $target['sku'] = $this->mint($caller, $card, $mint ?? 'new_item', $l['id']);
             }
         }
         $skuId = match ($action) {
@@ -1981,12 +1984,16 @@ final class DecisionService
     }
 
     /**
-     * Inserts a new item and sets its code in the same transaction (D4).
+     * Inserts a new item and sets its code in the same transaction (D4), and makes its product card: "Vaping duty applies: No"
+     * (ItemCards::newItemDefault, CW-1272; docs/decisions.md I180, I181: the owner's default for every new item, written as $caller
+     * without asking catalogue.edit, so it never stops an item being made). Every path that makes an item comes here: a `new_item`
+     * decision (decide(), approve(), the screens' batches, the store-choice job), a split to a new item, the seed mint (mintAndLink)
+     * and an item made by hand (mintByHand). Written before any feed row (M4: nothing is locked after the feed clock).
      *
      * @param array<string, mixed> $card
      * @return array{id: int, code: string, policy: string, merged_into: null}
      */
-    private function mint(array $card, string $origin, ?int $listingId): array
+    private function mint(Caller $caller, array $card, string $origin, ?int $listingId): array
     {
         $id = $this->db->insert(
             'INSERT INTO sku (name, brand, strength_mg, nic_type, line, form, flavour, volume_ml, puffs, pack_units, origin, origin_listing_id) '
@@ -1996,6 +2003,7 @@ final class DecisionService
         );
         $code = sprintf('CW-%06d', $id);
         $this->db->exec('UPDATE sku SET code = ? WHERE id = ?', [$code, $id]);
+        \CW\Catalogue\ItemCards::newItemDefault($this->db, $caller, $id);
         return ['id' => $id, 'code' => $code, 'policy' => 'legacy', 'merged_into' => null];
     }
 

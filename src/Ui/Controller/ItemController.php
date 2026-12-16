@@ -380,7 +380,9 @@ final class ItemController
             'card' => [
                 'exists' => $exists, 'version' => $card['version'], 'state' => $state, 'values' => $values, 'discontinued' => (int) ($card['discontinued'] ?? 0) === 1,
                 'confirmed_by' => $card['confirmed_by_name'] ?? ($card['confirmed_actor'] ?? null), 'confirmed_at' => $card['confirmed_at'],
-                'first_confirmed_at' => $card['first_confirmed_at'], 'updated_by' => $card['updated_by_name'] ?? $card['updated_actor'], 'updated_at' => $card['updated_at'],
+                'first_confirmed_at' => $card['first_confirmed_at'], 'updated_by' => $card['updated_by_name']
+                    ?? ($card['updated_actor'] === null ? null : self::cardWho((string) $card['updated_actor'])),
+                'updated_at' => $card['updated_at'],
             ],
             'rules' => [
                 'level' => $st['level'],
@@ -413,9 +415,10 @@ final class ItemController
                     },
                     'accept' => Words::say('CARD', 'h_used', implode('; ', $parts)),
                     'import' => Words::say('CARD', 'h_imported', implode('; ', $parts)),
-                    default => implode('; ', $parts),
+                    // A new product's card, made with it (CW-1272, docs/decisions.md I180): said as the owner's default, not as someone's answer.
+                    default => isset($h['detail']['default']) ? Words::CARD['h_new_item'] : implode('; ', $parts),
                 };
-                return ['version' => $h['version'], 'what' => $what, 'who' => $h['who'], 'at' => $h['at']];
+                return ['version' => $h['version'], 'what' => $what, 'who' => self::cardWho($h['who']), 'at' => $h['at']];
             }, $svc->history($id, 20)), (new ItemNames($ctx->db))->history($id, 20)),
         ];
     }
@@ -774,6 +777,15 @@ final class ItemController
             return isset($m[3]) && $m[3] !== '' ? Words::say('CARD', 'src_listing', $m[3], $site, $m[2]) : Words::say('CARD', 'src_listing_untitled', $site, $m[2]);
         }
         return $src;
+    }
+
+    /**
+     * Who wrote a product card, in words: the person's name as it is; a job (`system:…`, the store-choice job making a new product with its
+     * card, CW-1272) as CW, never its code.
+     */
+    private static function cardWho(string $who): string
+    {
+        return str_starts_with($who, 'system:') ? Words::CARD['by_cw'] : $who;
     }
 
     private static function historyValue(string $field, mixed $v): string
