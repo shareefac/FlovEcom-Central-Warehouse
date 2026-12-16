@@ -6976,6 +6976,43 @@
       b.addEventListener('click', fn);
       return b;
     };
+    // The look (the owner, 16 Dec 2026: "edit , dleete make it small icon"): small inline SVG icons (no file, no other origin); an icon button
+    // keeps its words as its label and title, so a screen reader and a pointer's hover say what it does.
+    var ICONS = {
+      pencil: ['M4 20h4L18.5 9.5l-4-4L4 16v4z', 'M13.5 6.5l4 4'],
+      bin: ['M5 7h14', 'M9 7V4h6v3', 'M6.5 7l1 13h9l1-13', 'M10 11v6', 'M14 11v6'],
+      group: ['M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5', 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M16 13.6c2.6.4 5 2.3 5 5.4', 'M15.5 10.8a2.6 2.6 0 0 0 0-5.1']
+    };
+    var icon = function (name) {
+      var NS = 'http://www.w3.org/2000/svg';
+      var svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('focusable', 'false');
+      each(ICONS[name] || [], function (d) {
+        var path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', d);
+        svg.appendChild(path);
+      });
+      return svg;
+    };
+    var iconButton = function (cls, words, name, fn) {
+      var b = button('chat-tool' + (cls ? ' ' + cls : ''), null, fn);
+      b.setAttribute('aria-label', words);
+      b.setAttribute('title', words);
+      b.appendChild(icon(name));
+      return b;
+    };
+    // A person's round mark: their initials (two words: the first letters of both), its colour fixed by their staff id.
+    var initials = function (name) {
+      var p = String(name || '').trim().split(/\s+/).filter(function (x) { return x !== ''; });
+      return (p.length > 1 ? p[0].charAt(0) + p[1].charAt(0) : (p[0] || '?').charAt(0)).toUpperCase();
+    };
     var tell = function (text, info) {
       if (!note) {
         return;
@@ -7119,8 +7156,11 @@
     var soundOn = function () { return sget(soundKey) !== 'off'; };
     var drawSound = function () {
       if (soundBtn) {
-        soundBtn.textContent = soundOn() ? w('sound_on') : w('sound_off');
+        var words = soundOn() ? w('sound_on') : w('sound_off');
+        soundBtn.setAttribute('aria-label', words); // the icon (speaker, or speaker struck through) says it in words too
+        soundBtn.setAttribute('title', words);
         soundBtn.setAttribute('aria-pressed', soundOn() ? 'true' : 'false');
+        soundBtn.classList.toggle('off', !soundOn());
       }
     };
     // run() under the one sound lock of this person's tabs; missed() when another tab holds it at that moment
@@ -7714,11 +7754,21 @@
     };
     var listRow = function (c, name, n, offPerson) {
       var li = make('li');
-      var b = button('chat-row' + (offPerson ? ' off' : ''), null, function () { openChat(c); });
-      b.appendChild(make('span', 'chat-who', name));
-      if (offPerson) {
-        b.appendChild(make('span', 'chat-off', w('off_mark')));
+      var b = button('chat-row' + (offPerson ? ' off' : '') + (n > 0 ? ' unread' : ''), null, function () { openChat(c); });
+      var av = make('span', 'chat-av ' + (c === 'team' ? 'team' : 'c' + (parseInt(c.slice(1), 10) % 7)));
+      av.setAttribute('aria-hidden', 'true');
+      if (c === 'team') {
+        av.appendChild(icon('group'));
+      } else {
+        av.textContent = initials(name);
       }
+      b.appendChild(av);
+      var line = make('span', 'chat-line');
+      line.appendChild(make('span', 'chat-who', name));
+      if (c === 'team' || offPerson) {
+        line.appendChild(make('span', 'chat-line2', c === 'team' ? w('team_note') : w('off_mark')));
+      }
+      b.appendChild(line);
       if (n > 0) {
         var badge = make('span', 'chat-n', n > 99 ? '99+' : n);
         badge.setAttribute('aria-hidden', 'true');
@@ -8155,40 +8205,44 @@
       card.appendChild(make('span', 'chat-fname', f.n));
       card.appendChild(make('span', 'chat-meta', (w('type_' + f.x) || f.x) + ', ' + sizeWord(f.z)));
       if (f.kind === 'photo') {
-        card.appendChild(button('', w('show_photo'), function () {
+        card.appendChild(button('chat-small', w('show_photo'), function () {
           card.parentNode.replaceChild(photo(f.k, false, f.n), card);
           askTickets();
         }));
       } else {
-        card.appendChild(button('', w('open_file'), function () { download(f.k); }));
+        card.appendChild(button('chat-small', w('open_file'), function () { download(f.k); }));
       }
       li.appendChild(card);
     };
+    // A message as a bubble: mine on the right, the others' on the left; in the team room another person's carries their name; the time
+    // (and "edited") in a small line at its foot, with my Edit and Delete as two small icons there while the 10 minutes last.
     var msgView = function (m, clock) {
       var li = make('li', 'chat-msg' + (m.mine === 1 ? ' mine' : '') + (m.m === 1 ? ' mention' : '') + (m.d === 1 ? ' gone' : ''));
       li.setAttribute('data-p', m.p);
-      var meta = make('span', 'chat-meta');
-      meta.appendChild(make('span', 'chat-name', nameOf(m)));
-      meta.appendChild(document.createTextNode(' ' + m.at + (m.e === 1 ? ' · ' + w('edited') : '')));
-      li.appendChild(meta);
+      if (m.mine !== 1 && m.by !== me && open && open.kind === 'team') {
+        li.appendChild(make('span', 'chat-name', nameOf(m)));
+      }
       if (m.d === 1) {
         li.appendChild(make('div', 'chat-text', w('deleted')));
-        return li;
+      } else {
+        if (m.t !== '') {
+          var t = make('div', 'chat-text');
+          textInto(t, m.t);
+          li.appendChild(t);
+        }
+        if (m.f && typeof m.f.k === 'string' && /^[0-9a-f]{32}$/.test(m.f.k)) {
+          fileView(li, m.f);
+        }
       }
-      if (m.t !== '') {
-        var t = make('div', 'chat-text');
-        textInto(t, m.t);
-        li.appendChild(t);
+      var meta = make('span', 'chat-meta');
+      meta.appendChild(make('span', 'chat-at', m.at + (m.e === 1 && m.d !== 1 ? ' · ' + w('edited') : '')));
+      if (m.d !== 1 && m.until > clock) {
+        var tools = make('span', 'chat-tools');
+        tools.appendChild(iconButton('', w('edit'), 'pencil', function () { editMsg(li, m); }));
+        tools.appendChild(iconButton('risky', w('delete'), 'bin', function () { askDelete(li, m); }));
+        meta.appendChild(tools);
       }
-      if (m.f && typeof m.f.k === 'string' && /^[0-9a-f]{32}$/.test(m.f.k)) {
-        fileView(li, m.f);
-      }
-      if (m.until > clock) {
-        var tools = make('div', 'chat-tools');
-        tools.appendChild(button('', w('edit'), function () { editMsg(li, m); }));
-        tools.appendChild(button('', w('delete'), function () { askDelete(li, m); }));
-        li.appendChild(tools);
-      }
+      li.appendChild(meta);
       return li;
     };
     var drawOpen = function (toEnd) {
@@ -8292,8 +8346,8 @@
       var area = make('textarea', 'chat-edit-box');
       area.value = m.t;
       area.maxLength = maxChars;
-      var tools = make('div', 'chat-tools');
-      tools.appendChild(button('', w('save'), function () {
+      var tools = make('div', 'chat-confirm');
+      tools.appendChild(button('chat-small primary', w('save'), function () {
         gesture();
         var data = new window.URLSearchParams();
         data.append('m', m.p);
@@ -8317,30 +8371,29 @@
           }
         });
       }));
-      tools.appendChild(button('', w('cancel'), function () {
+      tools.appendChild(button('chat-small', w('cancel'), function () {
         area.blur();
         drawOpen(false);
       }));
       var old = li.querySelector('.chat-tools');
+      if (old && old.parentNode) {
+        old.parentNode.removeChild(old);
+      }
       if (t) {
         li.replaceChild(area, t);
       } else {
-        li.appendChild(area);
+        li.insertBefore(area, li.querySelector('.chat-meta'));
       }
-      if (old) {
-        li.replaceChild(tools, old);
-      } else {
-        li.appendChild(tools);
-      }
+      li.appendChild(tools);
       area.focus();
     };
     var askDelete = function (li, m) {
       gesture();
       var mine = open;
       var old = li.querySelector('.chat-tools');
-      var tools = make('div', 'chat-tools');
-      tools.appendChild(make('span', '', w('delete_ask')));
-      tools.appendChild(button('', w('delete_yes'), function () {
+      var tools = make('div', 'chat-confirm');
+      tools.appendChild(make('span', 'chat-ask', w('delete_ask')));
+      tools.appendChild(button('chat-small risky', w('delete_yes'), function () {
         gesture();
         var data = new window.URLSearchParams();
         data.append('m', m.p);
@@ -8361,9 +8414,10 @@
           }
         });
       }));
-      tools.appendChild(button('', w('cancel'), function () { drawOpen(false); }));
-      if (old) {
-        li.replaceChild(tools, old);
+      tools.appendChild(button('chat-small', w('cancel'), function () { drawOpen(false); }));
+      if (old && old.parentNode) {
+        old.parentNode.removeChild(old);
+        li.appendChild(tools);
       }
     };
 

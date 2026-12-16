@@ -13,7 +13,7 @@ $cp = $chat['pace'];
     <header class="chat-head">
       <button type="button" class="chat-icon chat-back" data-chat-back hidden><span aria-hidden="true">&#8249;</span><span class="visually-hidden"><?= $word('CHAT', 'back') ?></span></button>
       <h2 class="chat-title" id="chat-title" data-chat-title><?= $word('CHAT', 'title') ?></h2>
-      <button type="button" class="chat-sound" data-chat-sound aria-pressed="true"><?= $word('CHAT', 'sound_on') ?></button>
+      <button type="button" class="chat-icon chat-sound" data-chat-sound aria-pressed="true" aria-label="<?= $word('CHAT', 'sound_on') ?>" title="<?= $word('CHAT', 'sound_on') ?>"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="chat-i-on" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="chat-i-off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
       <button type="button" class="chat-icon chat-close" data-chat-close><span aria-hidden="true">&#215;</span><span class="visually-hidden"><?= $word('CHAT', 'close') ?></span></button>
     </header>
     <p class="chat-sub" data-chat-sub hidden></p>
@@ -25,8 +25,8 @@ $cp = $chat['pace'];
       <div class="chat-compose">
         <label class="visually-hidden" for="chat-text"><?= $word('CHAT', 'placeholder') ?></label>
         <textarea id="chat-text" name="text" rows="1" maxlength="<?= $e($chat['max_chars']) ?>" data-chat-text placeholder="<?= $word('CHAT', 'placeholder') ?>" autocomplete="off"></textarea>
-        <label class="chat-attach" title="<?= $word('CHAT', 'attach') ?>"><span aria-hidden="true">+</span><span class="visually-hidden"><?= $word('CHAT', 'attach') ?></span><input type="file" name="file" data-chat-file accept="image/jpeg,image/png,image/webp,application/pdf,.xlsx,.docx,.csv,.txt"></label>
-        <button type="submit" class="btn chat-send" data-chat-submit><?= $word('CHAT', 'send') ?></button>
+        <label class="chat-attach" title="<?= $word('CHAT', 'attach') ?>"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.5 11.5l-8.2 8.2a5.2 5.2 0 0 1-7.4-7.4l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg><span class="visually-hidden"><?= $word('CHAT', 'attach') ?></span><input type="file" name="file" data-chat-file accept="image/jpeg,image/png,image/webp,application/pdf,.xlsx,.docx,.csv,.txt"></label>
+        <button type="submit" class="btn chat-send" data-chat-submit title="<?= $word('CHAT', 'send') ?>"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg><span class="visually-hidden"><?= $word('CHAT', 'send') ?></span></button>
       </div>
       <ul class="chat-mentions" id="chat-mentions" role="listbox" aria-label="<?= $word('CHAT', 'mention_list') ?>" data-chat-mentions hidden></ul>
     </form>
