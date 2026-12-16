@@ -7377,12 +7377,13 @@
       if (privacyTimer) {
         window.clearTimeout(privacyTimer);
       }
+      // never above 2^31 - 1 ms: a browser fires a longer timer AT ONCE (the live fault of 16 Dec 2026: a 30-day idle limit wiped at start)
       privacyTimer = window.setTimeout(function () {
         privacyTimer = 0;
         if (!stopped) {
           wipe();
         }
-      }, privacyMs);
+      }, Math.min(privacyMs, 2147483647));
     };
     var privacyGone = function () {
       if (!stopped && Date.now() - lastGood > privacyMs) {

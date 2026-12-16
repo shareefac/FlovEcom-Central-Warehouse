@@ -52,6 +52,9 @@ final class ChatPolicy
     public const BACKOFF_SECONDS = 30;
     public const SLOW_MS = 2000;
     public const JITTER_MS = 1000;
+    /** The longest privacy time the page is given (ms): 2^31 - 1, the longest timer a browser keeps; a longer setTimeout fires AT ONCE (the
+     * live fault of 16 Dec 2026: a 30-day session idle limit wiped every chat before its first poll). */
+    public const PRIVACY_MAX_MS = 2_147_483_647;
 
     /** The settings (0105, Settings::RULES) => their defaults: off until the owner's word. */
     public const SETTINGS = ['chat.mode' => 'off', 'chat.max_chars' => 2000, 'chat.poll_seconds' => 15, 'chat.open_seconds' => 4,

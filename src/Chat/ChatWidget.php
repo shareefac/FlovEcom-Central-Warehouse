@@ -16,7 +16,8 @@ use CW\Db;
 final class ChatWidget
 {
     /** @return array<string, mixed>|null */
-    /** @param int $idleSeconds the person's session idle limit: the page's privacy time (no good poll for that long: it wipes itself, H7) */
+    /** @param int $idleSeconds the person's session idle limit: the page's privacy time (no good poll for that long: it wipes itself, H7), at
+     *  most ChatPolicy::PRIVACY_MAX_MS (a browser fires a longer timer at once) */
     public static function frame(Db $db, StaffIdentity $who, int $idleSeconds = 1800): ?array
     {
         $r = $db->one('SELECT (SELECT JSON_OBJECTAGG(s.setting_key, CAST(s.value_json AS CHAR)) FROM app_setting s WHERE s.setting_key IN (?, ?, ?, ?, ?, ?)) AS s, '
@@ -32,6 +33,6 @@ final class ChatWidget
         return ['me' => $who->id, 'pace' => ChatPoll::pace($s), 'max_chars' => $s['max_chars'], 'max_bytes' => ChatPolicy::MAX_FILE_BYTES,
             'prefixes' => ChatLinks::prefixes($who), 'edit_s' => ChatPolicy::EDIT_MINUTES * 60, 'idle_ms' => ChatPolicy::IDLE_MS,
             'active_ms' => ChatPolicy::ACTIVE_SECONDS * 1000, 'max_ms' => ChatPolicy::BACKOFF_SECONDS * 1000, 'slow_ms' => ChatPolicy::SLOW_MS,
-            'jitter_ms' => ChatPolicy::JITTER_MS, 'today' => ChatView::today(), 'privacy_ms' => max(60, $idleSeconds) * 1000];
+            'jitter_ms' => ChatPolicy::JITTER_MS, 'today' => ChatView::today(), 'privacy_ms' => min(max(60, $idleSeconds) * 1000, ChatPolicy::PRIVACY_MAX_MS)];
     }
 }
