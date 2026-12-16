@@ -139,6 +139,8 @@ const ticketsFor = (p) => { const out = {}; (p.body.k || '').split(',').filter(B
 const auto = (p) => (p.url === '/ui/chat/people' ? people : (p.url === '/ui/chat/history' ? { me: ME, gen: 1, c: p.body.c, msgs: [], more: false, after: 0, last: 0 }
   : (p.url === '/ui/chat/ticket' ? ticketsFor(p) : (p.url === '/ui/chat/read' ? { me: ME, unread: 0 } : poll({ gen: Number((p.body && p.body.gen) || 1) })))));
 const text = (e) => e._text + e.children.map(text).join('');
+const said = (e) => e.attrs['aria-label'] || text(e); // a button's words: an icon button says them as its label (the chat's look, 16 Dec)
+const btnOf = (root, words) => root.all().find((e) => e.tagName === 'BUTTON' && said(e) === words);
 
 (async () => {
   // ---- 1. Start: shown, one timer for the poll, the people asked; the first poll's address and body ----------------------------------
@@ -192,10 +194,10 @@ const text = (e) => e._text + e.children.map(text).join('');
     const allUrls = W.reqs.map((r) => r.url);
     check('2 every address is one of the chat\'s, with no number or id', allUrls.every((u) => /^\/ui\/chat\/(poll|people|history|send|edit|delete|read|ticket|go)$/.test(u)), allUrls);
     check('2 the read marker: the highest number shown, in the body', W.reqs.some((r) => r.url === '/ui/chat/read' && r.body.c === 'team' && r.body.n === '2'), W.reqs.filter((r) => r.url === '/ui/chat/read').map((r) => r.body));
-    check('2 my own message has Edit and Delete while its seconds last', text(W.body).includes('W-Edit') && text(W.body).includes('W-Delete'));
+    check('2 my own message has Edit and Delete while its seconds last', !!btnOf(W.body, 'W-Edit') && !!btnOf(W.body, 'W-Delete'));
     W.advance(301000);
     await answerAll(W, auto);
-    check('2 after its 10 minutes (counted from the answer): no buttons', !text(W.body).includes('W-Edit'), text(W.body));
+    check('2 after its 10 minutes (counted from the answer): no buttons', !btnOf(W.body, 'W-Edit') && !btnOf(W.body, 'W-Delete'), text(W.body));
     W.done();
   }
   // ---- 3. Merge by revision; an old answer changes nothing; another generation is dropped (M7) ------------------------------------------
@@ -532,7 +534,7 @@ const text = (e) => e._text + e.children.map(text).join('');
     await answerAll(W, auto);
     const mine = msg({ p: '0'.repeat(31) + '4', n: 41, r: 41, by: ME, mine: 1, s: 300, t: 'private 41' });
     await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 41, last: 41, more: false, msgs: [mine] }));
-    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e) === 'W-Edit').click();
+    btnOf(W.body, 'W-Edit').click();
     W.body.all().find((e) => e.tagName === 'TEXTAREA').value = 'private 41 edited';
     W.body.all().find((e) => e.tagName === 'BUTTON' && text(e) === 'W-Save').click();
     await flush();
@@ -798,7 +800,7 @@ const text = (e) => e._text + e.children.map(text).join('');
     await answerAll(W, auto);
     await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 2, more: false, msgs: [msg({ n: 1, r: 1, t: 'expiring words', ts: 1000 }),
       msg({ p: '0'.repeat(31) + '2', n: 2, r: 2, by: ME, mine: 1, s: 300, t: 'mine words', ts: 9e9 })] }));
-    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e) === 'W-Edit').click();
+    btnOf(W.body, 'W-Edit').click();
     check('R2-9 (the edit has the focus)', W.document.activeElement && W.document.activeElement.tagName === 'TEXTAREA');
     W.advance(4100);
     await W.reply(W.last('/ui/chat/poll'), poll({ cut: 2000, open: { c: 'p3', msgs: [], after: 5, last: 2 } }));
@@ -995,6 +997,42 @@ const text = (e) => e._text + e.children.map(text).join('');
     W.advance(16000);
     await answerAll(W, auto);
     check('L1 ... and it goes on polling', W.reqs.filter((r) => r.url === '/ui/chat/poll').length >= 2 && text(W.note) !== 'W-signed out', W.reqs.filter((r) => r.url === '/ui/chat/poll').length);
+    W.done();
+  });
+  // ---- the look (the owner, 16 Dec 2026 16:2x UK: "edit , dleete make it small icon. same sound on make it an icon small"; on the list "this doesnt
+  // look good the dessing"): small icon buttons that keep their words as label and title; avatars; bubbles; every behaviour as before ----
+  await section(async () => {
+    const W = world();
+    await boot(W);
+    W.bubble.click();
+    await answerAll(W, auto);
+    const team = W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('W-Team room'));
+    const fazil = W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('Fazil'));
+    const av = (b) => b && b.all().find((e) => e.cls().includes('chat-av'));
+    check('LK1 the team row: a round icon and its note under the name', team && av(team) && av(team).all().some((e) => e.tagName === 'SVG') && text(team).includes('W-team note'),
+      team && text(team));
+    check('LK1 a person\'s row: an avatar of their initials, the same colour for the same id', fazil && av(fazil) && text(av(fazil)) === 'F' && av(fazil).cls().includes('c3')
+      && av(fazil).getAttribute('aria-hidden') === 'true', fazil && av(fazil) && av(fazil).attrs);
+    const sound = W.panel.all().find((e) => e.attrs['data-chat-sound'] !== undefined);
+    check('LK2 the sound switch: an icon that says its state as its label and title', sound.getAttribute('aria-label') === 'W-sound on' && sound.getAttribute('title') === 'W-sound on'
+      && sound.getAttribute('aria-pressed') === 'true' && text(sound) === '', [sound.attrs, text(sound)]);
+    sound.click();
+    check('LK2 ... pressed: off, in words too', sound.getAttribute('aria-label') === 'W-sound off' && sound.getAttribute('aria-pressed') === 'false' && sound.cls().includes('off'), sound.attrs);
+    await openRoom(W, 'W-Team room', () => ({ me: ME, gen: 1, c: 'team', after: 5, last: 2, more: false, msgs: [msg({ n: 1, r: 1, t: 'from Fazil', who: 'Fazil' }),
+      msg({ p: '0'.repeat(31) + '2', n: 2, r: 2, by: ME, mine: 1, s: 300, t: 'mine' })] }));
+    const edit = btnOf(W.body, 'W-Edit');
+    const del = btnOf(W.body, 'W-Delete');
+    check('LK3 Edit and Delete: small icon buttons, their words as label and title, no text', edit && del && edit.cls().includes('chat-tool') && text(edit) === '' && text(del) === ''
+      && edit.getAttribute('title') === 'W-Edit' && del.getAttribute('title') === 'W-Delete' && edit.all().some((e) => e.tagName === 'SVG'), edit && edit.attrs);
+    check('LK3 ... in the bubble\'s time line', edit && edit.parentNode && edit.parentNode.parentNode && edit.parentNode.parentNode.cls().includes('chat-meta'));
+    const bubbles = W.body.all().filter((e) => e.cls().includes('chat-msg'));
+    check('LK4 a team message from someone else names them; mine does not', bubbles.length === 2 && text(bubbles[0]).includes('Fazil') && !text(bubbles[1]).includes('W-You'),
+      bubbles.map(text));
+    del.click();
+    const yes = btnOf(W.body, 'W-yes');
+    check('LK5 Delete asks first, inline, in words', !!yes && text(W.body).includes('W-ask') && !btnOf(W.body, 'W-Delete'), text(W.body));
+    btnOf(W.body, 'W-Cancel').click();
+    check('LK5 ... Cancel: the icons again', !!btnOf(W.body, 'W-Delete') && !btnOf(W.body, 'W-yes'));
     W.done();
   });
   console.log(`PASS: ${passes} FAIL: ${fails}`);

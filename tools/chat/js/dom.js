@@ -179,6 +179,7 @@ function setup() {
   document.activeElement = document.body;
   document.createElement = (t) => new El(t);
   document.createTextNode = (t) => { const e = new El('#text'); e._text = String(t); return e; };
+  document.createElementNS = (ns, t) => { const e = new El(t); e.ns = ns; return e; }; // CW-1271's look: the chat's icons are inline SVG
   document.getElementById = (id) => document.body.all().find((e) => e.id === id) || null;
   global.document = document;
   Object.assign(win, {
