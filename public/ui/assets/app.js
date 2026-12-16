@@ -7830,9 +7830,16 @@
         draftOf(open.c).text = box.value;
       }
     };
+    // The box grows with its text up to 120 px and only then scrolls: no scrollbar on an empty or short box (the owner's look, 16 Dec 2026).
+    var fit = function () {
+      box.style.height = 'auto';
+      box.style.height = Math.min(120, box.scrollHeight) + 'px';
+      box.style.overflowY = box.scrollHeight > 120 ? 'auto' : 'hidden';
+    };
     var showDraft = function () {
       var d = open ? draftOf(open.c) : null;
       box.value = d ? d.text : '';
+      fit();
       fileIn.value = '';
       if (mentionList) {
         clear(mentionList);
@@ -8470,6 +8477,7 @@
             d.key = null;
             if (here) {
               box.value = '';
+              fit();
               drawPicked();
             }
           } else {
@@ -8572,8 +8580,7 @@
       if (ev.isTrusted !== false) {
         gesture();
       }
-      box.style.height = 'auto';
-      box.style.height = Math.min(120, box.scrollHeight) + 'px';
+      fit();
       if (open) {
         var d = draftOf(open.c);
         d.text = box.value;
