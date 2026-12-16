@@ -4525,22 +4525,24 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
 .chat-note { margin: 0; padding: 6px 14px; background: var(--sf-red); color: var(--sf-red-ink); font: 500 13px/18px var(--font); }
 .chat-note.info { background: var(--info-panel); color: var(--ink-body); }
 /* the box: the paperclip, the text, the paper plane (each says its words) */
-.chat-form { position: relative; padding: 8px 10px; border-top: 1px solid var(--hairline); background: var(--card); }
+.chat-form { position: relative; padding: 8px 6px 8px 10px; border-top: 1px solid var(--hairline); background: var(--card); }
 .chat-picked { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--ink-body); font: 400 13px/18px var(--font); }
-.chat-compose { display: flex; align-items: flex-end; gap: 6px; }
+.chat-compose { display: flex; align-items: flex-end; gap: 4px; }
 .chat-compose textarea { flex: 1; min-width: 0; max-height: 120px; padding: 8px 12px; overflow-y: hidden; border: 1px solid var(--hairline); border-radius: var(--r-10);
   background: var(--page-alt); resize: none; font: 400 16px/22px var(--font); }
 .chat-compose textarea::placeholder { overflow: hidden; color: var(--ink-muted); white-space: nowrap; text-overflow: ellipsis; }
 .chat-compose textarea:focus { background: var(--card); border-color: var(--accent); }
-.chat-attach { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; color: var(--ink-muted); cursor: pointer; }
+/* the owner on the preview, 16 Dec 2026: "can make the icons smaller and increase the width on text box" (centred on a one-row box, at its foot when it grows) */
+.chat-attach { position: relative; display: grid; place-items: center; flex: none; width: 30px; height: 30px; margin-bottom: 5px; border-radius: 50%; color: var(--ink-muted);
+  cursor: pointer; }
 .chat-attach:hover { background: var(--hover); color: var(--ink); }
-.chat-attach svg { width: 20px; height: 20px; }
+.chat-attach svg { width: 17px; height: 17px; }
 .chat-attach input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .chat-attach:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
-.chat-send.btn { display: grid; place-items: center; flex: none; width: 40px; min-width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 50%;
-  background: var(--accent); color: var(--on-fill); }
+.chat-send.btn { display: grid; place-items: center; flex: none; width: 32px; min-width: 32px; height: 32px; min-height: 32px; margin-bottom: 4px; padding: 0; border: 0;
+  border-radius: 50%; background: var(--accent); color: var(--on-fill); }
 .chat-send.btn:hover { background: var(--accent-hover); }
-.chat-send svg { width: 18px; height: 18px; }
+.chat-send svg { width: 15px; height: 15px; }
 .chat-mentions { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 4px); max-height: 180px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
   border-radius: var(--r-12); background: var(--card); box-shadow: var(--shadow-menu); }
 .chat-mentions li { padding: 6px 8px; border-radius: var(--r-8); cursor: pointer; }
@@ -4551,7 +4553,8 @@ body.chat-on p.notice.toast, body.chat-on p.toast { bottom: calc(96px + var(--ch
   .chat-widget { right: 16px; bottom: calc(16px + env(safe-area-inset-bottom) + var(--chat-lift, 0px)); }
   .chat-panel { position: fixed; inset: 0; width: auto; height: auto; max-height: none; padding: env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left); border-radius: 0; }
-  .chat-icon, .chat-attach, .chat-send.btn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; }
+  .chat-icon { width: 40px; min-width: 40px; height: 40px; min-height: 40px; }
+  .chat-attach, .chat-send.btn { width: 34px; min-width: 34px; height: 34px; min-height: 34px; margin-bottom: 3px; }
   .chat-tool { width: 32px; height: 32px; }
   .chat-small, .chat-more { min-height: 36px; }
   body:has(.work :is(input, textarea, select):focus) .chat-bubble { display: none; }
