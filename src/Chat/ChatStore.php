@@ -161,8 +161,7 @@ final class ChatStore
             $other = $pair[0] === $me ? $pair[1] : $pair[0];
         }
         $candidates = $c === 'team' ? self::ids($mentionsSent) : [];
-        // The people this message names: the sender (whose lock also makes the minute's count exact across rooms: M17), the other person of a
-        // private chat, the people mentioned; locked in staff id order.
+        // The people this message names: the sender, the other person of a private chat, the people mentioned; locked in staff id order.
         $lock = array_values(array_unique(array_merge([$me], $other === null ? [] : [$other], $candidates)));
         sort($lock);
         for ($try = 0; ; $try++) {
@@ -180,9 +179,13 @@ final class ChatStore
     }
 
     /**
-     * The send's transaction. The people's rows are locked FIRST, in staff id order, and read again under the locks (the final review's M21);
-     * only then is the conversation made or locked (the re-read's #5): the conversation's foreign keys never take a shared lock on a person
-     * another send then wants to lock (two new private chats sharing a person deadlocked so). Switched off meanwhile: refused, or not mentioned.
+     * The send's transaction. The people's rows are locked FIRST, in staff id order, SHARED, and read again under the locks (the final review's
+     * M21: staff administration, which locks a person's row to change it, waits for the send, so who is in the chat cannot change under it);
+     * only then is the conversation made or locked (the re-read's #5). Shared, because the foreign keys of the rows a send writes (the
+     * conversation's two people, every read row's person) take shared locks on people's rows too: an exclusive lock there met them (two new
+     * private chats sharing a person; a team send writing the read row of a person whose own send held that person's row: both deadlocked so).
+     * The minute's limit is exact through the sender's allowance (allow(), under the sender's own named lock); the count here is a second
+     * look. Switched off meanwhile: refused, or not mentioned.
      *
      * @param array{name: string, sha256: string, bytes: int, thumb: ?array{name: string, sha256: string, bytes: int}, mime: string, kind: string,
      *              orig: string, reservation: int, token: string}|null $file
@@ -193,7 +196,7 @@ final class ChatStore
     private function sendIn(Db $db, int $me, string $c, string $text, ?array $file, string $key, array $candidates, string $fp, ?int $other, array $lock,
         ?int $allowance): array
     {
-        $rows = $db->column('SELECT id FROM staff_user WHERE id IN (' . implode(', ', array_fill(0, count($lock), '?')) . ') ORDER BY id FOR UPDATE', $lock);
+        $rows = $db->column('SELECT id FROM staff_user WHERE id IN (' . implode(', ', array_fill(0, count($lock), '?')) . ') ORDER BY id FOR SHARE', $lock);
         $eligible = ChatPeople::which($db, $lock);
         if (!in_array($me, $eligible, true) || ($other !== null && (!in_array($other, array_map('intval', $rows), true) || !in_array($other, $eligible, true)))) {
             throw ChatErrors::refuse('chat_person_off', 409);
