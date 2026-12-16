@@ -25463,3 +25463,72 @@ still alike, the whole username. Mentions are kept by staff id.
 **CH40. For the lead.** The aj JS harness (cw_work/runs/countpick_js_harness/run_aj.js) fails one check on live 0c3b36dd's own app.js as on
 this branch's ("a line without its product ... then the save goes out"): not this change. B1 checked production's PHP 8.3.6 and file 5.45 read
 only (the same as the test box).
+
+**The final review of b3a581b7 (Codex gpt-6.3-astra, cw_work/cw_staff_chat/review_final/astra_final.txt: 7 High, 16 Medium, 2 Low; the lead's
+decisions review_final/FINAL_DECISIONS.md: all accepted).** Each shown failing first (logs/red2_8d8d9384.log: 12 tests, all red; logs/jsred2_8d8d9384.log:
+19 harness checks red), then fixed:
+
+**CH41 (H1). One composer per conversation.** The page keeps each conversation's draft (its text, its file, its mention picks, its retry key);
+the file input is emptied the moment a file is chosen (the file belongs to the open conversation, never to the input); another room shows its
+own draft, so a private file can never go to the team room; a draft is emptied by the send's answer only if it is still the one sent.
+
+**CH42 (H2, H3, H4, H7). ONE wipe().** It empties the panel, the list, the names, every draft and file, the photos (their addresses taken away),
+the counts and the tab title's number, gives up every request on its way, moves the generation on (late answers dropped), stops the timers,
+forgets the sound marker and shows only the signed-out sentence. Called on: a 401, a 403, a redirect, an answer for another account; ANY 400 or
+404 of the poll, and a 400 or 404 of any chat request that is not the chat's own JSON refusal (the way back has no chat routes); a sign-out in
+this tab (the form's submit) or another (localStorage); the live poll's sign-out or refusal and a draft save's 401 / 403 (chatHook.wipe, asked
+or not); and the privacy time: no good poll for the session's idle limit (data-chat-privacy-ms: session.idle_minutes, the stricter one for a
+limited job), so a PC whose network went shows nothing private past it. The poll is given up at data-chat-max-ms (an AbortController).
+
+**CH43 (H2). Concealed, then shown only by a fresh poll.** On pagehide (before the back/forward cache keeps the page), on pageshow (persisted) and
+when the tab is shown again the WHOLE panel is hidden (the partner's name, the draft, the chosen file too) and the generation moves on; only a poll
+asked after that, answering for the same account, shows it again.
+
+**CH44 (H5). Download tickets: no file token in any address.** POST /ui/chat/ticket (passive; the session's token checked) with up to 40 file
+tokens in the body answers single-use tickets for the files the reader may open (none for others, exactly as for a made-up token); GET
+/ui/chat/file?t=<ticket> serves the file or thumbnail once, for that person only, within 60 seconds (chat_ticket keeps only the ticket's sha256;
+the nightly clean-up removes tickets over an hour old), checking the file again; its answer says Referrer-Policy: no-referrer (Kernel::secure
+now leaves an answer's own policy). The page asks one ticket per photo for all the chat's photos in one POST and keeps each picture, so a
+redraw asks nothing again. The Apache log keeps only random single-use tickets. No Apache change.
+
+**CH45 (H6). The Office check, rewritten.** [Content_Types].xml and every relationship part (at most 400, each at most 1 MB, no DOCTYPE) are read
+with their namespaces (a prefixed declaration is read as any other); every part must have a content type from a short allow-list of what a
+clean workbook or document holds; a content type or relationship that brings code, an ActiveX control, an OLE or embedded object, another
+Office file, a data connection, an external link or an attached template is refused (chat_type_macro) wherever it is and whatever it is called;
+only a hyperlink may point outside; the package's own officeDocument relationship must name exactly the one main part of the workbook's or the
+document's main type. B1 again on the box (logs/b1probe2_a6d2cbc9.log): the LibreOffice-structured, openpyxl, openspout and Excel-ordered
+workbooks and the Word-ordered document pass; .xlsm, .docm, ActiveX, an external link and a vbaProject are refused.
+
+**CH46 (M8).** An edit's, a delete's or a read's answer is used only by the conversation open when it was sent. **CH47 (M9).** The open chat is
+polled only after its opening snapshot answered; "Show earlier" goes by the history's own cursor (the oldest number the history gave), never
+moved by polls. **CH48 (M10).** The read marker moves only through the messages actually drawn (not while an edit is typed) and is sent again
+after a failure (any non-200 answer). **CH49 (M11, L25).** Labels are worked out over every account (ChatPeople::labels), the same for every
+reader, never from a reader's own private chats; every message carries its author's label (a former person's team message keeps its name).
+**CH50 (M12).** A repeated send key finds only the message's id, fingerprint and whether it is within the 12 months (ChatAccess::keyed); its
+content is read through ChatAccess::message (the 12-month rule); past them: 409 chat_gone. **CH51 (M13).** The poll and the history say where
+the 12 months begin (cut, unix seconds) and every message its time (ts); a page left open drops older messages and their photos.
+
+**CH52 (M14).** The orphan sweep reads the folder as a stream, looks names up in batches of 500 (a file row or a queued name: never taken by the
+sweep), checks the clean-up's time limit before every batch, and runs only when the queue's own timed loop finished; old .part files go.
+**CH53 (M15).** The folder must be its owner's to read, write AND enter (0700 exactly); the marker is looked at (lstat: a small regular file,
+never a link) before it is opened; a name whose lstat fails is taken as gone only when the folder can be listed and does not hold it, else it
+stays queued. **CH54 (M16).** The cap counts the stored files, the files still to unlink (chat_file_gone.bytes, new in 0105) and the uploads on
+their way; the 2 GiB floor counts the uploads on their way too.
+
+**CH55 (M17, M21).** The send takes an upload place before hashing a file, refuses a sender over the minute's limit before any file work, and in
+its transaction, after the conversation's lock, locks the sender's, the other person's and the mentioned people's staff rows in id order (one
+order for every send: no deadlock), checks each again (switched off meanwhile: refused, or not mentioned) and counts the minute again under the
+sender's lock (exact across rooms). **CH56 (M18).** A read pings the other tabs at most once in 5 s; a hidden tab ignores pings (keeps its pace),
+a shown one takes one at most every 5 s. **CH57 (M19).** Every storage call is guarded; the hook's carry, due, took and wipe never throw into the
+live poll. **CH58 (M20).** Ui\Kernel resolves a passive route's session without touching it and touches it (Sessions::touch) only after the
+request's origin and token passed, when it says active=1: a refused post never extends a session (ChatReviewFixesTest). **CH59 (M22).** The
+shared sound counter only moves up; only a tab that can play takes a growth; a tab's first key marks what came before as heard (no backlog
+sound). **CH60 (M23).** The bubble is lifted above every bar within 160 px of the bottom (a floating bulk bar too) and moved again when bars
+appear or go (a MutationObserver on class and hidden). **CH61 (L24).** An edit sends no picks of its own; the message keeps its stored mentions
+while their label is still in the text.
+
+**CH62. Other changes of the round.** 0105 holds seven tables (chat_ticket added; chat_file_gone.bytes): the rollback branch staff-chat-rollback
+was re-cut (tip d5a49d40: 0c3b36dd + the new 0105 byte for byte). The route list (ChatController::ROUTES, Kernel::LIMITED_ANY,
+OwnerViewRoutesTest, UiUnitTest's passive list) holds POST /ui/chat/ticket. The JS harness has a check (red first) for H1-H5, H7, M8-M10, M18,
+M19, M22, M23, L24 and L25 (118 checks green); the existing live, save, kg, gw and ct harnesses pass on the new app.js (aj: its one known failure,
+the same on live 0c3b36dd).

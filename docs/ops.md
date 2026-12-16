@@ -3166,5 +3166,8 @@ nightly invariants empty and its pages open (`/root/cw_work/cw1259_shop_takeback
   who chats with whom and when. With root on the CW server: everything, the files too. Nobody's CW screen shows another pair's chat.
 - **Thumbnails.** Made only where PHP has GD; production has none (php8.3-gd not installed, 16 Dec 2026): photos show as cards with "Show the
   photo". Installing php8.3-gd (a server change: the owner's word) gives new photos thumbnails, nothing else changes.
+- **Files in the access log.** A chat file's address carries only a random single-use ticket of 60 seconds (chat_ticket; the nightly clean-up
+  removes tickets over an hour old), never the file's own token: the Apache log cannot link two people to one attachment.
+- **A PC left alone.** A page that gets no good poll for the session's idle limit wipes its chat by itself (nothing private stays on screen).
 - **Load.** Each open page polls: every 15 s with the panel shut, 4 s with a chat open, 60 s hidden or away (the three settings); a draft
   order's page sends its chat on its live poll. At most two uploads are worked on at once; 10 MiB a file; 30 sends a minute a person.

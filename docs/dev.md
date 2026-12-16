@@ -1647,17 +1647,18 @@ The poll of an open draft order and the rule that it keeps no session alive. Not
 
 | Where | What |
 |---|---|
-| `migrations/0105_staff_chat.sql` | six tables (chat_conversation, chat_message, chat_file, chat_read, chat_upload, chat_file_gone), the team room, six settings `chat.*` |
+| `migrations/0105_staff_chat.sql` | seven tables (chat_conversation, chat_message, chat_file, chat_read, chat_upload, chat_file_gone, chat_ticket), the team room, six settings `chat.*` |
 | `src/Chat/ChatPolicy.php` | the owner's constants (KEEP_MONTHS 12, EDIT_MINUTES 10), Q1 / Q2 switches, the paces and limits, the settings read |
 | `src/Chat/ChatAccess.php` | THE reader of chat rows for a person: the visibility fragment bound [me, me] by position, the 12-month rule |
 | `src/Chat/ChatPeople.php`, `ChatStore.php`, `ChatPoll.php`, `ChatView.php` | who is a chat person; send / edit / delete / read under the conversation's lock; the poll and history in one REPEATABLE READ snapshot; a message as the page gets it |
+| `src/Chat/ChatTickets.php` | single-use 60 s download tickets (POST /ui/chat/ticket; the file route serves only a ticket: CH44) |
 | `src/Chat/ChatFiles.php`, `ChatLinks.php`, `ChatRetention.php`, `ChatErrors.php`, `ChatWidget.php` | the folder, sniff and Office check, storing, thumbnails (GD only), downloads; CW numbers (with `src/Ui/DocLinks.php`); the nightly 12 months (Housekeeping); the code-only error boundary; the page frame's one statement |
-| `src/Ui/Controller/ChatController.php` | the nine routes (`ROUTES`), all `Route::ANY`, listed in `Kernel::LIMITED_ANY`; `livePart()` for `LiveController::beat` |
+| `src/Ui/Controller/ChatController.php` | the ten routes (`ROUTES`), all `Route::ANY`, listed in `Kernel::LIMITED_ANY`; `livePart()` for `LiveController::beat` |
 | `src/Ui/views/chat_widget.php`, `public/ui/assets/app.js` block "chat" (to "(chat ends here)"), `app.css` section "chat" | the widget; the live block reaches it as `chatOf()` |
 | `tests/Unit/Chat{Fence,Unit}Test.php`, `tests/Integration/Chat/*`, `tests/Integration/Migration0105Test.php`, `tests/Support/ChatTestCase.php`, `tests/Support/chat_worker.php` | the tests; ChatTestCase gives each test its own marked 0700 folder through `CW_CHAT_DIR` and removes it by name |
 | `tools/chat/js/run_chat.js`, `tools/chat/js/dom.js` | the JS harness: `node tools/chat/js/run_chat.js public/ui/assets/app.js` (node 18; on the test box `/root/poone_js/node`) |
 | `tools/chat/b1_probe.php` | B1: what finfo (and ChatFiles::classify) says about a folder of probe files |
 
-Rules for anyone changing it: nothing outside src/Chat (and 0105) names the six tables; only ChatAccess selects a text or a file's name; a new
+Rules for anyone changing it: nothing outside src/Chat (and 0105) names the seven tables; only ChatAccess selects a text or a file's name; a new
 user of src/Chat is added to ChatFenceTest's list with its reason; every chat refusal has its words in Words::CHAT_ERROR; no audit row, no
 FormOnce; a new chat route goes in ChatController::ROUTES, Kernel::LIMITED_ANY and OwnerViewRoutesTest's hand list.

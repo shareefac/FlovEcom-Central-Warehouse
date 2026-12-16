@@ -94,7 +94,7 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * cw1147-rollback) is that commit's code with 0104 added, byte for byte (three nullable columns and an index of sale_order: no table, no grant
      * change; the release before never reads them). The staff chat (CW-1271, docs/decisions.md CH36) goes live on top of main 0c3b36dd (CW-1147
      * part 1, live 15 Dec 2026), whose migrations stop at 0104; its rollback source (branch staff-chat-rollback) is that commit's code with 0105
-     * added, byte for byte (six new tables the release before never reads, the team row, six settings: their grants are the default full rights,
+     * added, byte for byte (seven new tables the release before never reads, the team row, six settings: their grants are the default full rights,
      * which the release before's Grants class gives them too; no entry to carry). */
     public const ROLLBACK_FILES = ['0105_staff_chat.sql'];
     /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259,
@@ -103,7 +103,7 @@ final class RollbackReleaseTest extends IntegrationTestCase
     public const ROLLBACK_GRANTS = [];
     /** CW-1211 (PG29): the tables of this release's migration files that the rollback source names in Grants::NO_DELETE (select, insert, update).
      * CW-1267: none (0103 makes no table; the rollback source, 84f2dc2d, already holds CW-1211's two). CW-1147: none (0104 makes no table). CW-1271: none
-     * (0105's six tables keep full rights). */
+     * (0105's seven tables keep full rights). */
     public const ROLLBACK_NO_DELETE = [];
     /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259,
      * CW-1211, CW-1267, CW-1147, CW-1271. */
