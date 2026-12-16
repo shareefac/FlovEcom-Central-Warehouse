@@ -25249,3 +25249,215 @@ the duty NULL v 0 strictly (and the history snapshot), and check the two `item_c
 (version 1 null -> 0, version 2 0 -> null, both the person's). (3, Medium) A note only, as the lead decided: a barcode typed or prefilled
 on Add item or "+ Add new item" is written by `ItemBarcodes::add`, which asks catalogue.edit; this is older than this change and the roles
 coincide today; for the tracker, no change now.
+
+## The staff chat: a floating chat widget for CW's staff (CW-1271, branch `staff-chat`, 16 Dec 2026; CH1-CH40; migration 0105)
+
+**CH1. The owner's words and choices.** CW chat, 16 Dec 2026 ~09:5x UK: "i want you to add an internal chat for cw. so users can chat in
+between. a flaoting widget". His answers, asked one by one (cw_work/cw_staff_chat/OWNER_CHOICES.md): (1) 10:04 "Team room + private": one team
+room for everyone and private 1-to-1 chats; (2) 10:06 "Only the two people": a private chat is seen only by its two people (no read-all for
+anyone); (3) 10:06 "pdf, excel files etc as well": text, photos and files, CW numbers as links; (4) 10:07 "Number + sound": an unread number on
+the bubble and the tab title, a soft sound for private messages and @mentions; (5) 10:07 "12 months": messages and files go 12 months after they
+were sent; (6) 10:08 "Yes, 10 minutes": a person may edit or delete their own message for 10 minutes; (7) 11:15 "Yes, include Salman": the
+business owner's job is in the chat, nothing else opens for it; (8) 11:39 "No, keep plain": the words and files are not sealed with a CW key.
+The spec is cw_work/cw_staff_chat/PLAN.md v2 (the lead's decisions on the Codex plan review: review_plan/PLAN_DECISIONS.md).
+
+**CH2. What it is.** A round bubble at the bottom right of every signed-in CW page (the layout's partial chat_widget, drawn only while
+chat.mode is on and the person is a chat person), opening a panel: the Team room, then the people A-Z (unread numbers), then a conversation
+(30 newest, "Show earlier", my own on the right, UK time, "edited", "Message deleted", photos and file cards, Edit / Delete for 10 minutes), the
+box (Enter sends on a computer, Shift+Enter a new line; only the button on a phone), Attach (one file), @ to mention in the team room. On a phone
+a full-screen sheet. Code: src/Chat (ChatPolicy, ChatAccess, ChatPeople, ChatStore, ChatPoll, ChatView, ChatFiles, ChatLinks, ChatRetention,
+ChatErrors, ChatWidget), src/Ui/Controller/ChatController.php (nine routes), app.js block "chat", app.css section "chat".
+
+**CH3. Six settings (0105), each with its baseline.** chat.mode off (the switch: off on deploy, the instant way back), chat.max_chars 2000
+(200-4000), chat.poll_seconds 15 (5-60, the panel shut), chat.open_seconds 4 (2-15, a chat open), chat.hidden_seconds 60 (15-300, the tab hidden
+or nobody at the keys for two minutes), chat.files_max_mb 5000 (100-50000, the folder's cap). Settings::RULES holds the ranges; a stored value
+outside reads as its default (ChatPolicy::settingsFrom). Settings › Staff chat.
+
+**CH4. The owner's two fixed choices are constants, never settings (the plan review's H10).** ChatPolicy::KEEP_MONTHS = 12 and EDIT_MINUTES =
+10, written into the SQL (the database's clock). ChatPolicy::LIMITED_IN_CHAT = true (Q1) and SEAL = false (Q2). Sealing at rest was offered to
+the owner (PLAN 2.13, the lead's pick) and he chose plain on 16 Dec 2026 at 11:39 UK ("No, keep plain"): no ChatSeal, no key check column, no
+rotation and no re-seal tool were built; the text and the file names are stored plain, the files 0600 in the 0700 folder; the sha256 of every
+stored file and the keyed request fingerprint stay.
+
+**CH5. Who is a chat person (ChatPeople::sql, one rule everywhere).** is_active = 1, totp_state 'own' (an account in sign-up or reset is not),
+not a placeholder (an e-mail under .invalid); owner_view does not exclude (Q1). Checked by the people list, the @ list, both polls, the page's
+frame, and inside the send's transaction for the caller, the other person and each mention. A person who stops being one keeps their rows:
+the other person reads their chat (marked "no longer in the chat", no box), and the sender keeps their own 10 minutes (M8).
+
+**CH6. "Only the two people" in one place (ChatAccess).** Every read of a chat row for a person carries `(c.kind = 'team' OR c.user_lo = ? OR
+c.user_hi = ?)` bound [me, me] by position (Db binds a named parameter once: F13) and, for messages and files, the 12-month rule; me is the
+session's person. No role or job is asked: an admin, a reviewer, a people manager, an auditor and an accountant are ordinary people here
+(ChatPrivacyTest). A file is reached only through its message and conversation (chat_file has no conversation id: H7). Nothing else reads the
+chat: only src/Chat and 0105 name its tables, only ChatAccess selects a text or a file name, src/Chat is used only by ChatController (and,
+through it, the live poll), Housekeeping and Context::frame (ChatFenceTest). No audit row and no FormOnce key for any chat action (F2, F3).
+
+**CH7. Nothing private in an address (H4).** A conversation is named "team" or "p<staff id>" (MY chat with that person: nobody can name another
+pair's); a message by its random pub (32 hex), a file by its random token; row ids never leave the server. The only chat address with a query
+is the file's (?t=<token>[&v=thumb]); history, read markers and CW numbers go in POST bodies. Not visible and no such thing take the same path
+(one read, no lock) and give the same 404 (byte for byte but the request id).
+
+**CH8. One effect per send (M5).** The page makes a 32-hex key per message; request_fp = HMAC-SHA256 of the conversation, the cleaned text and
+the sha256 of the file as uploaded, under a chat key derived from ui_secret_key (HKDF, its own context "cw-chat-request-fp-v1": Context::
+chatKey; the key itself never leaves Context). The same key with the same fingerprint is the stored message (nothing made twice, the retried
+file not kept); the same key with anything else 409 chat_key_reused. A commit whose answer is lost: the row is looked for before the file is
+touched (there: kept; not there: unlinked; the look-up fails: left for the orphan sweep). UNIQUE (sender_id, client_key) holds it under races.
+
+**CH9. Numbers in commit order (1.3, lesson 41).** A send, an edit and a delete lock the conversation's row first (FOR UPDATE), move seq (and
+last_no for a send), then write. A message's msg_no and rev are given under that lock, so the poll's "rev after my cursor" never skips a late
+commit (ChatRaceTest: 5 senders x 12 and a watcher). The first private message by both people at once makes one row (INSERT ... ON DUPLICATE KEY
+UPDATE id = LAST_INSERT_ID(id), then the lock: M4).
+
+**CH10. Counters, no COUNT on a poll (1.4, M9, M13).** chat_read.unread +1 for each other chat person at a send, -1 at a delete for those who
+had not read it, recounted exactly at a read (under the conversation's shared lock, so a send at the same moment counts once) and after the
+purge; notify_seq +1 only for a NEW private message or a NEW team message that mentions the person (an edit never: no sound for an edit). A
+person's first marker is made when CW first sees them as a chat person (their first poll, or a send while they are one), so earlier messages
+and mentions never count.
+
+**CH11. The 10 minutes (1.5, 1.6).** Edit and delete carry the revision the page shows; the UPDATE asks the sender, that revision, not deleted
+and created_at > NOW(6) - INTERVAL 10 MINUTE; no row: the transaction (with its seq bump) rolls back and one read says why (not mine, deleted,
+changed meanwhile, past the time). A delete empties the text and mentions, takes the file row and queues its names (chat_file_gone) in the same
+transaction, unlinks them after the commit. The page counts the seconds down from the answer's arrival (performance.now), never the PC clock.
+
+**CH12. The poll's snapshot needs REPEATABLE READ (departure from PLAN 2.12).** CW's sessions run READ-COMMITTED (Db.php), where MySQL ignores
+WITH CONSISTENT SNAPSHOT. ChatPoll::snapshot first says SET TRANSACTION ISOLATION LEVEL REPEATABLE READ (the next transaction only), then START
+TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT ... COMMIT (ChatPollTest proves a commit by another connection is not seen inside it).
+
+**CH13. The live poll's chat part runs on the request's own connection (departure from PLAN 2.12).** The plan asked for a short-lived second
+connection. The kernel's connection is persistent in production (Kernel::fromEnvironment): a second Db::connect in the same worker gets the same
+link back and its connect ROLLs BACK; a fresh non-persistent TLS connection to the managed database per tick per draft page costs more than it
+protects. Lesson 62's protection is kept instead: the chat part runs after live's part has finished, and ChatPoll::snapshot refuses (chat_busy)
+on a connection that holds a transaction (pdo_mysql reads the server's in-transaction flag), so it never commits a caller's work (ChatPollTest:
+called inside an open transaction, refused, the caller's rollback still works).
+
+**CH14. The chat's own folder (2.6, H8).** CW_CHAT_DIR (tests), else app.env chat_dir, else /var/lib/cw/chat. ChatFiles::check before any
+write or delete: its own realpath (no link in the path), a folder only its owner opens (0700; the owner is the process, or the process is root:
+the nightly clean-up's cron runs as root, cw-prod.cron line 51), never equal to, inside or around the document store, the Claude reader's spool,
+the code (and its releases folder) or /var/www, and the marker `.cw-chat-owner` naming this schema (the kit makes it). The mode is read afresh
+(clearstatcache). Names: chat-<32 hex>, chat-<32 hex>-t (thumbnail), .part while writing; the Claude reader's sweep takes only bare 32-hex names.
+A folder not fit: a file is refused in words (503 chat_folder), text still sends, rows still expire with their names queued.
+
+**CH15. Types from the bytes, and the Office check (2.5, H11; B1).** B1 ran finfo on the test box (PHP 8.3.6, file 5.45: the same versions as
+production, checked read only) over made-up files (cw_work/cw_staff_chat/notes/B1_finfo_probe_box.txt): an .xlsm and a .docm are named as plain
+OOXML by finfo, a CSV is text/plain, a legacy .xls is application/x-ole-storage (application/vnd.ms-excel on file 5.41), HEIC image/heic. So every
+ZIP is opened (bounded: 2,000 entries, 300 MB unpacked, a 1:1000 ratio for big entries, the parts list at most 1 MB with no DOCTYPE or entity)
+whatever finfo says, and must be exactly one clean workbook or exactly one clean document (one main part of the exact type, present). Refused
+with words: a macro part or type (vbaProject, macroEnabled), ActiveX, an external link part, an EMBEDDED OBJECT (xl/ or word/embeddings, an
+oleObject type: added here, CH15 departure: they can carry the same hidden code; tell the owner with the .xls point), a template, two main parts,
+a name twice (any case), a plain ZIP, an APK; legacy .xls/.doc (OLE) "save it as .xlsx / .docx"; HEIC "send it as a JPEG"; HTML, SVG, scripts,
+EXE, RAR, video. Photos JPEG/PNG/WebP must also read as that image (getimagesize). A CSV keeps .csv by its name, the bytes being plain text.
+
+**CH16. Download (2.7, H12, M15).** FilesController::download (attachment, filename*, CSP sandbox; the kernel adds nosniff and no-store) of a
+regular file (lstat: never a link) of the recorded size whose sha256 matches; else 500 chat_file_bad, logged by code, never served. The name:
+FileStore::cleanName, cut BEFORE the sniffed type's suffix is added, so the safe suffix survives the header's own clean (a 255-byte name ending
+.html downloads as ....txt).
+
+**CH17. Space and load (2.3, M14).** Under GET_LOCK (named with this schema: the test slots share one MySQL server), the stored bytes + live
+reservations + this file stay under chat.files_max_mb with 2 GiB free; a chat_upload row reserves the bytes before the file is moved in, the
+send's transaction deletes it (a failure too; housekeeping removes ones older than an hour). At most two chat uploads are worked on at once on
+the server (two named locks, taken without waiting; else 503 chat_busy "a moment"); 30 sends a minute per person (a stuck script stops there).
+
+**CH18. CW numbers as links (2.8, 4.11).** ChatLinks::TYPES maps each document prefix to its page's permission (checked against the router by
+ChatUnitTest); the page's document rule is shared with Approvals › Reviews (Ui\DocLinks::path, moved out of ReviewsController unchanged). The
+page prints only the prefixes the reader may open; a click POSTs the number to /ui/chat/go (checked again; "no such number" and "not yours" are
+one 404) and follows the answer through a link, so the unsaved-changes guard still asks first. A web address stays plain text whole.
+
+**CH19. The 12 months, nightly (1.7, H9; Housekeeping's chat part, ChatRetention).** In chunks, one transaction each: the file names of messages
+older than 12 months are queued (chat_file_gone), then the messages go (their file rows by cascade); this runs even when the folder is missing.
+The touched conversations' counters are counted again; stale reservations go. Then, only in a checked, marked folder, each queued name is
+unlinked (a name already gone counts) and leaves the queue; one that cannot be stays with its tries counted; then the orphan sweep (chat-
+names and .part files older than a day that no row names). Every read refuses content past 12 months anyway, so a night the job did not run
+never shows it. Its lines are chat_messages and chat_files (not the tables' names: the fence). A dry run counts.
+
+**CH20. The error boundary (2.10, M3).** Every way into the chat (each route, the live part, the housekeeping part) runs inside ChatErrors::run:
+any Throwable becomes a CwException with a code only (no message of the cause, no values, no previous exception); 1205/1213 become 503
+chat_busy; the log line says the place, the code, the cause's class and its MySQL number, never what was sent (ChatPrivacyTest forces a
+database failure, a changed file and a broken Office archive and reads the log).
+
+**CH21. Signed out: 401 on every chat route (3.4 item 2; departure in how).** Kernel::guarded answers 401 {"signed_out": true} to a passive
+route, and now also to any route under /ui/chat/ (send, edit, delete and go are not passive: a person's act keeps the session), so no chat
+address ever reaches the sign-in page's back= and the script never follows a redirect.
+
+**CH22. Passive (H2).** poll, people, history, read and file are passive routes: the page's own requests never keep a person signed in; the poll
+says active=1 only after a real chat gesture (typing in the box, send, edit, delete, attach), at most once a minute (ChatPollTest: messages
+keep coming and the page keeps polling, yet past the 30 minutes the person is signed out).
+
+**CH23. Q1: the business owner's job.** The nine chat routes are listed by hand in Kernel::LIMITED_ANY; OwnerViewRoutesTest names them (class
+CHAT); every other route stays refused to him.
+
+**CH24. One statement a page (4.1, 5.1).** Context::frame asks Chat\ChatWidget::frame: ONE statement (the six settings by key through
+JSON_OBJECTAGG, and the person's own row by key, with the chat-person rule), on or off; nothing else is read for the bubble. A failure there
+never breaks the page (logged by code, no bubble).
+
+**CH25. One scheduler on a page (4.5, 4.6, M12).** The chat keeps its own due time (its pace). On a draft order's page the live poll carries the
+chat when it is due (app.js chatHook: due() gives the chat's fields, took() the answer's `chat` part; LiveController::beat adds it, never
+failing the live poll: chat {"mode": "off"} is told from chat {"error": code}); when live stops, pauses, hides, leaves, or twice answers without
+the chat it asked for, the chat's own one timer runs again; never two chat polls out. The live block reaches the hook as `chatOf()` (typeof:
+the existing live harnesses, which load the live block alone, still pass).
+
+**CH26. Session loss: wipe, never keep (4.14, H3).** On a 401, a 403, a redirect, an answer for another account, a sign-out in another tab
+(localStorage "cw-chat-out", sent by the sign-out form) the widget empties itself (messages, photos, the box's text and file, memory), moves its
+generation on (late answers dropped), stops every timer, forgets its sound marker and shows only "You were signed out; your unsent text was
+cleared." After the back/forward cache or a tab shown again, nothing shows until a fresh poll of the same account answers.
+
+**CH27. Merge and read marker (4.7, 4.9, M7).** Messages are kept by pub and replaced only by a higher revision; an answer for another
+generation, account or conversation is dropped; the poll's cursor is the last revision delivered. A conversation open in a shown, focused tab
+sends /read with the highest number shown; other tabs learn at their next poll (a localStorage ping speeds it).
+
+**CH28. The sound (4.8, M9, M10).** Web Audio, two soft sine notes (about 0.25 s, gain 0.08), only after the person's first key or tap on the
+page; when a conversation's notify counter grows outside the conversation open in a shown focused tab; one tab plays (Web Locks
+"cw-chat-sound-<id>" ifAvailable, else a 3-second localStorage lease); localStorage "cw-chat-heard-<staff id>" holds one number, removed at
+sign-out and at a wipe. "Sound on / off" in the panel.
+
+**CH29. The rest of the page (4.3, 4.4, 4.10, 4.12, 4.13).** The tab title "(3) <title>" (put back after a save renames the tab); the bubble lifted
+12 px above the highest bar at the bottom (the phone's tab bar, a document's bar, a decide bar, a bulk bar...; --chat-lift) and the toast above the
+bubble; under the drawers and the keyboard panel; the panel's keys never reach the page's own (Ctrl+S, the grid's, ?); Esc shuts it and gives the
+focus back to the bubble; the @ list (Up, Down, Enter, Esc; by staff id); "Name (part of the username before the @)" when two people share a name
+(CH39); every word from Words::CHAT and Words::CHAT_ERROR printed on the widget.
+
+**CH30. Paper and phone.** The print block hides the whole widget, open or shut (H5); on a phone (699 px or less) the panel is a full-screen
+sheet with safe-area padding, 44 px targets, the box at 16 px (no zoom), and the bubble hides while a box of the page has the keyboard.
+
+**CH31. No GD on production: no thumbnails there (departure from PLAN 2.6, M13).** Read only on 16 Dec 2026: production's PHP has no GD
+(php8.3-gd is not installed; fpm and cli conf.d hold exif, fileinfo, zip only); the test box has it. ChatFiles makes a thumbnail only where GD
+is (ChatFiles::canThumb); without it a photo shows as a card with its name and size and "Show the photo" (the full photo loads on a click).
+Installing php8.3-gd on production (a server change: the owner's word) would give new photos thumbnails with no code change.
+
+**CH32. The tables as built (departures in detail from PLAN section 1).** The message number column is msg_no (NO is a keyword); UNIQUE
+(conversation_id, rev) and KEY (sender_id, created_at) (the flood guard) were added; chat_file carries kind and thumb_bytes; staff ids carry
+foreign keys to staff_user (never deleted); CHECKs pin every id and name on disk to its pattern and a deleted message to no text; no key_check
+column (CH4).
+
+**CH33. The way back.** Level 1: chat.mode off (instant; keeps the code, the data and the nightly delete). Level 2 (a broken site only): the
+rollback source, branch staff-chat-rollback = 0c3b36dd + migrations/0105_staff_chat.sql byte for byte (RollbackReleaseTest names it), built on
+production and switched in the CW-1147 way; while on it the nightly chat delete does not run, and `php bin/housekeeping.php` runs it at once
+when the tip is back. Nothing is ever dropped.
+
+**CH34. What a person with database or server access can still see (3.5, OP1 = no; told to the owner).** With the database only (the admin
+login, the managed database's console, its backups): every chat's words, file names, who chats with whom, when and how often. With root on the
+CW server: everything, the files too. A deleted or expired message is gone from CW at once or that night, but stays in the database's backups
+until they age out. A file downloaded on a shared PC stays in its Downloads folder.
+
+**CH35. Tests (PLAN 7, red first).** Red: logs/red_17e624bb.log (52 tests, 48 errors, 4 failures: nothing of the chat existed). Green on the
+tip: tests/Unit/ChatFenceTest, ChatUnitTest; tests/Integration/Chat/ChatPrivacyTest, ChatStoreTest, ChatRaceTest (tests/Support/chat_worker.php),
+ChatPollTest, ChatFilesTest, ChatRetentionTest, ChatScreensTest; Migration0105Test; the JS harness tools/chat/js/run_chat.js (node + dom.js,
+copied from the countpick harness). Touched existing tests: UiUnitTest (three fetches, the passive routes), UiTemplatesTest (the partial, the
+chat's own controls), GrantsTest (the six tables full), OwnerViewRoutesTest (class CHAT), RollbackReleaseTest (0105), IntegrationTestCase (chat.*
+put back after every test).
+
+**CH36. The rollback source.** Branch staff-chat-rollback (worktree cw_work/cw_staff_chat/wt_rollback) = 0c3b36dd with 0105 added byte for byte;
+no grant entry to carry (the six tables have the default full rights in the release before's Grants too).
+
+**CH37. Not in this round (the lead's word after the review, B8).** The full suite, the JS harnesses at full size, the slot ui HTTP tests (the
+file headers on the wire), the rollback trial, the practice site and its load test, the go-live kit (cw_work/cw_staff_chat/golive).
+
+**CH38. Honest limits.** PHP has received an upload's body before the handler runs: the two-upload pool bounds the work after it, the 10 MiB cap
+and the page's one upload at a time bound the receive. A hidden tab keeps polling at the hidden pace until the session ends (the sound is for a
+person in another window). The tab title's number is the page's own count; a second tab shows its own.
+
+**CH39. Two people with one name.** The people list, the @ list and the inserted text say "Name (x)" where x is the part of the username before
+the @ (the username is the e-mail address on accounts made by StaffAdmin::create; the whole address is not shown to colleagues); if two are
+still alike, the whole username. Mentions are kept by staff id.
+
+**CH40. For the lead.** The aj JS harness (cw_work/runs/countpick_js_harness/run_aj.js) fails one check on live 0c3b36dd's own app.js as on
+this branch's ("a line without its product ... then the save goes out"): not this change. B1 checked production's PHP 8.3.6 and file 5.45 read
+only (the same as the test box).

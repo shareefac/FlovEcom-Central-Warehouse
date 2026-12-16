@@ -3145,3 +3145,26 @@ source as of 11 Dec 2026. **Cut it again at kit time from whatever is live then*
 the same 0101 + the same change), and run its trial again: a schema with a posted take-back, a cancellation and a draft, the release before's
 nightly invariants empty and its pages open (`/root/cw_work/cw1259_shop_takeback/rbtest/`).
 
+
+## The staff chat (CW-1271, 0105; `docs/decisions.md` CH1-CH40)
+
+- **The switch.** `chat.mode` (Settings › Staff chat, or `php bin/settings.php --set=chat.mode --value=on|off --reason="..." --admin`). Off: no
+  bubble, every chat address refuses ({"mode":"off"}; the file 404), the data and the nightly delete stay. This is the normal way back (level 1).
+- **The folder.** app.env `chat_dir` (default `/var/lib/cw/chat`), www-data's, mode 0700, holding the marker `.cw-chat-owner` whose content is
+  the schema's name (`cw_prod`). Made as root BEFORE the install (the installer's smoke runs `housekeeping --dry-run`):
+  `install -d -o www-data -g www-data -m 0700 /var/lib/cw/chat` and the marker (0600, www-data). The web and the cron must see the same path
+  (only app.env decides; CW_CHAT_DIR is for tests). Without the folder or its marker: files are refused in words, text still sends, nothing is
+  deleted there, and the nightly line says how many file names wait.
+- **The 12 months.** `bin/housekeeping.php` (nightly, 03:37) removes messages sent more than 12 months ago in chunks (their file names queued in
+  chat_file_gone first), counts the unread again, removes upload reservations older than an hour, then unlinks the queued names and the
+  orphans (chat- names or .part files over a day old that no row names) in the checked, marked folder. Lines `chat_messages` and `chat_files`.
+  After a time on the rollback source (level 2), run `php bin/housekeeping.php --db=cw_prod` once when the tip is back.
+- **After ANY restore of the database (M16).** It can bring back deleted or expired messages, or rows whose files are gone. Keep `chat.mode`
+  off until `bin/housekeeping.php` has run (the purge; rows whose file is gone show "This file was deleted"; files with no row go with the
+  orphan sweep after a day), then switch it on. The database's backups keep deleted chat text until they age out.
+- **What the database and the server still show (the owner chose plain words, Q2).** With the database only: every chat's words, file names,
+  who chats with whom and when. With root on the CW server: everything, the files too. Nobody's CW screen shows another pair's chat.
+- **Thumbnails.** Made only where PHP has GD; production has none (php8.3-gd not installed, 16 Dec 2026): photos show as cards with "Show the
+  photo". Installing php8.3-gd (a server change: the owner's word) gives new photos thumbnails, nothing else changes.
+- **Load.** Each open page polls: every 15 s with the panel shut, 4 s with a chat open, 60 s hidden or away (the three settings); a draft
+  order's page sends its chat on its live poll. At most two uploads are worked on at once; 10 MiB a file; 30 sends a minute a person.

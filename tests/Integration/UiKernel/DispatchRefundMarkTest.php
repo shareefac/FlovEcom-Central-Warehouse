@@ -705,12 +705,13 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
     /**
      * The statement budget per job and page: the base page's, measured on 85b90ab3 at this size (the red run, 2 Dec 2026: warehouse 39 / 30 /
      * 30 / 39 / 39 / 38 / 38 / 37, manager 35 / 26 / 26 / 35 / 35 / 34 / 34 / 33), + 3 at most (siteStores, refundsHeld, the untied orders'
-     * read), never one a row.
+     * read), never one a row. CW-1271 (docs/decisions.md CH24): + 1 on every page, the page frame's ONE statement for the staff chat's bubble (the
+     * chat's settings and the person's own row, by key; read whether the chat is on or off).
      */
     private const BUDGET = [
-        'warehouse' => ['all stores' => 42, 'Vape and Go' => 33, 'Hayati' => 33, 'refunded only' => 42, 'refunded, next page' => 42, 'sent today' => 41,
-            'sent this week' => 41, 'undone' => 40],
-        'manager' => ['all stores' => 38, 'Vape and Go' => 29, 'Hayati' => 29, 'refunded only' => 38, 'refunded, next page' => 38, 'sent today' => 37,
-            'sent this week' => 37, 'undone' => 36],
+        'warehouse' => ['all stores' => 43, 'Vape and Go' => 34, 'Hayati' => 34, 'refunded only' => 43, 'refunded, next page' => 43, 'sent today' => 42,
+            'sent this week' => 42, 'undone' => 41],
+        'manager' => ['all stores' => 39, 'Vape and Go' => 30, 'Hayati' => 30, 'refunded only' => 39, 'refunded, next page' => 39, 'sent today' => 38,
+            'sent this week' => 38, 'undone' => 37],
     ];
 }

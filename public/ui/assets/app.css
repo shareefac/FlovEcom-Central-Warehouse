@@ -4484,7 +4484,7 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
 .chat-form { position: relative; border-top: 1px solid var(--hairline); padding: 8px 10px; }
 .chat-picked { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--ink-body); font: 400 13px/18px var(--font); }
 .chat-compose { display: flex; align-items: flex-end; gap: 6px; }
-.chat-compose textarea { flex: 1; min-width: 0; max-height: 120px; padding: 8px 10px; border: 1px solid var(--ink-faint); border-radius: var(--r-12); resize: none;
+.chat-compose textarea { flex: 1; min-width: 0; max-height: 120px; padding: 8px 10px; border: 1px solid var(--ink-faint); border-radius: var(--r-8); resize: none;
   font: 400 16px/22px var(--font); }
 .chat-attach { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--hairline); border-radius: var(--r-12);
   color: var(--ink); font: 500 22px/1 var(--font); cursor: pointer; }

@@ -76,10 +76,21 @@ final class ChatPeople
             $names[$k] = ($names[$k] ?? 0) + 1;
         }
         $out = [];
+        $labels = [];
         foreach ($rows as $r) {
             $name = trim((string) $r['display_name']);
-            $label = ($names[mb_strtolower($name)] ?? 0) > 1 ? $name . ' (' . (string) $r['username'] . ')' : $name;
-            $out[] = ['id' => (int) $r['id'], 'name' => $label, 'on' => (int) $r['on_'] === 1];
+            // the username is the e-mail address on most accounts (StaffAdmin::create): only its part before the @ is shown (CH39)
+            $user = (string) $r['username'];
+            $short = str_contains($user, '@') ? (string) strstr($user, '@', true) : $user;
+            $label = ($names[mb_strtolower($name)] ?? 0) > 1 ? $name . ' (' . $short . ')' : $name;
+            $labels[mb_strtolower($label)] = ($labels[mb_strtolower($label)] ?? 0) + 1;
+            $out[] = ['id' => (int) $r['id'], 'name' => $label, 'on' => (int) $r['on_'] === 1, 'user' => $user];
+        }
+        foreach ($out as $i => $p) {
+            if ($labels[mb_strtolower($p['name'])] > 1) {
+                $out[$i]['name'] = trim((string) preg_replace('/ \([^()]*\)$/', '', $p['name'])) . ' (' . $p['user'] . ')'; // still two: the whole username
+            }
+            unset($out[$i]['user']);
         }
         usort($out, static fn (array $a, array $b): int => [$a['on'] ? 0 : 1, mb_strtolower($a['name']), $a['id']] <=> [$b['on'] ? 0 : 1, mb_strtolower($b['name']), $b['id']]);
         return $out;
