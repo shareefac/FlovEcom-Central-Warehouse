@@ -128,7 +128,7 @@ const boot = async (W, make) => { await answerAll(W, make || auto); W.advance(60
 const answerAll = async (W, make) => { for (let i = 0; i < 20; i++) { const o = W.open(); if (o.length === 0) { return; } for (const p of o) { await W.reply(p, make(p)); } } };
 const ticketsFor = (p) => { const out = {}; (p.body.k || '').split(',').filter(Boolean).forEach((k, i) => { out[k] = 'f'.repeat(30) + String(10 + i); }); return { tickets: out }; };
 const auto = (p) => (p.url === '/ui/chat/people' ? people : (p.url === '/ui/chat/history' ? { me: ME, gen: 1, c: p.body.c, msgs: [], more: false, after: 0, last: 0 }
-  : (p.url === '/ui/chat/ticket' ? ticketsFor(p) : poll({ gen: Number((p.body && p.body.gen) || 1) }))));
+  : (p.url === '/ui/chat/ticket' ? ticketsFor(p) : (p.url === '/ui/chat/read' ? { me: ME, unread: 0 } : poll({ gen: Number((p.body && p.body.gen) || 1) })))));
 const text = (e) => e._text + e.children.map(text).join('');
 
 (async () => {
@@ -563,8 +563,10 @@ const text = (e) => e._text + e.children.map(text).join('');
     await boot(W);
     W.bubble.click();
     await answerAll(W, auto);
-    await openRoom(W, 'Fazil', () => ({ me: ME, gen: 1, c: 'p3', after: 5, last: 5, more: false, msgs: [msg({ n: 5, r: 5 })] }));
+    W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('Fazil')).click();
+    await W.reply(W.last('/ui/chat/history'), { me: ME, gen: 1, c: 'p3', after: 5, last: 5, more: false, msgs: [msg({ n: 5, r: 5 })] });
     const r1 = W.last('/ui/chat/read');
+    check('M10 the read marker: the number drawn', r1 && r1.body.n === '5', r1 && r1.body);
     await W.reply(r1, { error: 'chat_busy' }, 503);
     W.advance(4100);
     await W.reply(W.last('/ui/chat/poll'), poll());
