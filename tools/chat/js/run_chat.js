@@ -1063,9 +1063,10 @@ const btnOf = (root, words) => root.all().find((e) => e.tagName === 'BUTTON' && 
   // screen reader; initials take a whole first character ----
   await section(async () => {
     const W = world();
-    await boot(W);
+    const withAnna = (p) => (p.url === '/ui/chat/people' ? { me: ME, people: [{ id: 3, name: 'Fazil', on: true }, { id: 4, name: '\u{1D4D0}nna Ray', on: true }] } : auto(p));
+    await boot(W, withAnna); // the names come with the chat's start (asked again only after a minute)
     W.bubble.click();
-    await answerAll(W, (p) => (p.url === '/ui/chat/people' ? { me: ME, people: [{ id: 3, name: 'Fazil', on: true }, { id: 4, name: '\u{1D4D0}nna Ray', on: true }] } : auto(p)));
+    await answerAll(W, withAnna);
     const anna = W.body.all().find((e) => e.tagName === 'BUTTON' && text(e).includes('nna Ray'));
     const mark = anna && anna.all().find((e) => e.cls().includes('chat-av'));
     check('LR4 initials take a whole first character', mark && text(mark) === '\u{1D4D0}R', mark && text(mark));
