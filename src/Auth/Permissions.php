@@ -113,10 +113,10 @@ final class Permissions
      * permissions page says: the read drops it from any other task (sanitise()), the page refuses to give it one (problems():
      * `people_manager_job`), and it keeps these (staff.view REQUIRED, the rest LOCKED). CW-1277 (GV26; the owner, CW chat 17 Dec 2026:
      * "fazil should have the option regardless who havee done it"): the People manager = the owners' logins, and the one owner's act it
-     * adds, doc.GRN.cancel_any (cancel a draft delivery someone else keyed), works only beside doc.GRN.post, so a People manager who does
+     * adds, deliveries.cancel (cancel a draft delivery someone else keyed), works only beside doc.GRN.post, so a People manager who does
      * not receive goods still cancels nothing (GoodsReceipts::cancel / mayCancel ask for both).
      */
-    public const PEOPLE_MANAGER_TASKS = ['catalogue.view', 'staff.view', 'staff.manage', 'reference.view', 'doc.GRN.cancel_any'];
+    public const PEOPLE_MANAGER_TASKS = ['catalogue.view', 'staff.view', 'staff.manage', 'reference.view', 'deliveries.cancel'];
 
     /**
      * The guarded jobs (Admin\ApprovalRules::GUARDED_ROLES): giving one, setting a person up with one and resetting the sign-in of a
@@ -146,7 +146,7 @@ final class Permissions
         // CW-1277 (GV26; the owner, CW chat 17 Dec 2026: "fazil should have the option regardless who havee done it"): cancelling a draft
         // delivery someone else keyed, while they still receive goods. The People manager = the owners' logins (PEOPLE_MANAGER_TASKS, LOCKED);
         // it adds to doc.GRN.post (GoodsReceipts::cancel and ::mayCancel check both), never on its own.
-        'doc.GRN.cancel_any' => ['people_manager'],
+        'deliveries.cancel' => ['people_manager'],
         'doc.SINV.post' => ['purchasing_desk', 'purchasing_manager'],
         'doc.DN.post' => ['purchasing_desk', 'purchasing_manager'],
         'doc.CNT.post' => ['stock_controller', 'warehouse'],
@@ -427,7 +427,7 @@ final class Permissions
         // 0088: the scans and deleted records (OV7).
         'papers.view',
         // CW-1277 (GV26): the owners' cancel of anyone's draft delivery, held by the People manager only; no row (as papers.view: read as MAP).
-        'doc.GRN.cancel_any'];
+        'deliveries.cancel'];
     /**
      * The guarded jobs keep these whatever the screen says: an admin and a People manager see the people (production's row of 0034 for
      * staff.view names admin and auditor only: the People manager is added on the read, PM3); a reviewer can give the checks and the OKs.

@@ -53,7 +53,7 @@ final class RoleMapTest extends TestCase
         }
         foreach (Permissions::PEOPLE_MANAGER_TASKS as $perm) {
             if (!isset($seed[$perm])) {
-                // CW-1277 (GV26): doc.GRN.cancel_any came after 0034: no row, LOCKED, read as the code's map.
+                // CW-1277 (GV26): deliveries.cancel came after 0034: no row, LOCKED, read as the code's map.
                 self::assertContains($perm, Permissions::LOCKED, $perm);
                 continue;
             }
@@ -200,7 +200,7 @@ final class RoleMapTest extends TestCase
      */
     public function testThePeopleManagersTasksAreFixed(): void
     {
-        self::assertSame(['catalogue.view', 'staff.view', 'staff.manage', 'reference.view', 'doc.GRN.cancel_any'], Permissions::PEOPLE_MANAGER_TASKS,
+        self::assertSame(['catalogue.view', 'staff.view', 'staff.manage', 'reference.view', 'deliveries.cancel'], Permissions::PEOPLE_MANAGER_TASKS,
             'the people screens, what every job reads, and (CW-1277, GV26) the owners\' cancel of anyone\'s draft delivery');
         Permissions::useStored(self::seed());
         self::assertSame(Permissions::PEOPLE_MANAGER_TASKS, Permissions::permissionsOf(['people_manager']), "0034's rows, as on production");

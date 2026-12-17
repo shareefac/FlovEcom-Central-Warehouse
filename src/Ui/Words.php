@@ -206,7 +206,7 @@ final class Words
         'accountant' => 'Stock values and files for the accounts (coming later).',
         'auditor' => 'Can look at everything, including staff. Changes nothing.',
         'people_manager' => 'Adds staff, gives and takes their jobs, stops or lets them sign in and resets their sign-in. Goes with any other job, '
-            . 'never with Admin. Never changes their own access.',
+            . 'never with Admin. Never changes their own access. With a job that receives goods, also cancels anyone\'s delivery not booked in yet.',
         'finance' => 'Sees the profit on every order: what it sold for, what it cost to buy and the margin. Changes nothing.',
         'delivery_bills' => 'Uploads the carriers\' delivery bills (DPD), loads a corrected file of a bill, and undoes an upload. Sees the bills.',
         'expenses' => 'Adds the expenses (invoices with their PDF, each for one shop) and the regular costs (rent, leases and the like), changes and '
@@ -11332,7 +11332,7 @@ final class Words
         'accounts.view' => 'Look at stock values for the accounts (coming later)',
         'doc.PO.post' => 'Make, confirm, send, cancel and correct purchase orders',
         'doc.GRN.post' => 'Start, check and book in deliveries',
-        'doc.GRN.cancel_any' => 'Cancel any delivery not booked in yet, whoever keyed it (with the right to receive goods)',
+        'deliveries.cancel' => 'Cancel any delivery not booked in yet, whoever keyed it (with the right to receive goods)',
         'doc.SINV.post' => 'Book supplier invoices (Invoices)',
         'doc.DN.post' => 'Send goods back to suppliers (Returns)',
         'doc.CNT.post' => 'Count stock on the shelves and answer count differences',

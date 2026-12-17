@@ -230,7 +230,7 @@ final class PermissionsTest extends TestCase
      */
     public function testThePeopleManagerManagesPeopleAndNothingElse(): void
     {
-        self::assertSame(['catalogue.view', 'staff.view', 'staff.manage', 'reference.view', 'doc.GRN.cancel_any'], Permissions::permissionsOf(['people_manager']),
+        self::assertSame(['catalogue.view', 'staff.view', 'staff.manage', 'reference.view', 'deliveries.cancel'], Permissions::permissionsOf(['people_manager']),
             'the people screens, what every job reads, and (CW-1277, GV26) the owners\' cancel of anyone\'s draft delivery');
         // GV26: on its own it does nothing: cancelling is a goods-in act (doc.GRN.post), which the People manager alone does not hold.
         self::assertFalse(Permissions::can(['people_manager'], 'doc.GRN.post'));
@@ -248,7 +248,9 @@ final class PermissionsTest extends TestCase
         self::assertSame([], Permissions::switchedOff($owner), 'nothing is switched off: it is not Admin');
         $without = Permissions::permissionsOf(['stock_controller', 'reviewer', 'purchasing_manager', 'mapping_lead', 'accountant']);
         self::assertSame([], array_values(array_diff($without, Permissions::permissionsOf($owner))), 'he keeps every permission he had');
-        self::assertSame(['staff.view', 'staff.manage'], array_values(array_diff(Permissions::permissionsOf($owner), $without)), 'and gains the people screens');
+        // CW-1277 (GV26): and the owners' cancel of anyone's draft delivery (it works beside his doc.GRN.post).
+        self::assertSame(['staff.view', 'staff.manage', 'deliveries.cancel'], array_values(array_diff(Permissions::permissionsOf($owner), $without)),
+            'and gains the people screens and the owners\' cancel');
         foreach (['ADJ', 'PO', 'GRN', 'SINV', 'WO', 'CNT'] as $type) {
             self::assertTrue(Documents::mayPost($owner, $type), "the owner still posts {$type}");
             self::assertFalse(Documents::mayPost(['people_manager'], $type), "people_manager alone never posts {$type}");
