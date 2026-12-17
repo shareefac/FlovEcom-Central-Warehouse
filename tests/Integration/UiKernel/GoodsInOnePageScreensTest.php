@@ -935,6 +935,51 @@ final class GoodsInOnePageScreensTest extends KernelUiTestCase
     }
 
     /**
+     * CW-1277 (GV26; the owner, CW chat 17 Dec 2026: "fazil should have the option regardless who havee done it"): the owners (the people
+     * managers, who also receive goods) cancel any draft delivery, whoever keyed it and while the keyer still receives goods, with the reason
+     * as always, recorded for the keyer. Everyone else keeps GV17 / GV22: a purchasing manager or goods in is still refused while the keyer
+     * receives, and a people manager who does not receive goods gets no Cancel either.
+     */
+    public function testTheOwnersCancelAnyDraftDeliveryWhoeverKeyedIt(): void
+    {
+        $buyer = $this->uiUser('buyer');
+        $deskUser = $this->uiUser('purchasing_desk');
+        $s = $this->supplier($buyer['id'], 'Owner Cancels Ltd');
+        $coil = self::makeSku('Owner cancels coil');
+        $this->card($coil, false);
+        $id = $this->delivery($deskUser['id'], (int) $s['id'], [['sku_id' => $coil, 'packs' => 1]], 'OC-1');
+        // A purchasing manager (not a people manager): refused while the keyer still receives goods (GV22, unchanged).
+        $manager = $this->signIn($this->uiUser('purchasing_manager'));
+        self::assertFalse($manager->get("/ui/receiving/{$id}")->hasForm("/ui/receiving/{$id}/cancel"), 'still the keyer\'s for a purchasing manager');
+        $no = $manager->post("/ui/receiving/{$id}/cancel", ['csrf' => $this->token($manager), 'version' => (string) self::docVersion($id), 'reason' => 'not mine']);
+        self::assertSame(403, $no->status, $no->describe());
+        // A people manager who does not receive goods: no Cancel (cancelling is a goods-in act: doc.GRN.post first, as always).
+        $peopleOnly = $this->signIn($this->uiUser('people_manager'));
+        $no = $peopleOnly->post("/ui/receiving/{$id}/cancel", ['csrf' => $this->token($peopleOnly), 'version' => (string) self::docVersion($id), 'reason' => 'not mine']);
+        self::assertSame(403, $no->status, $no->describe());
+        self::assertSame('draft', self::$db->value('SELECT status FROM document WHERE id = ?', [$id]));
+        // The owner (people manager + purchasing manager, as Fazil and Shareef): Cancel under More, the reason needed, recorded for the keyer.
+        $ownerUser = $this->uiUser(['purchasing_manager', 'people_manager']);
+        $owner = $this->signIn($ownerUser);
+        $page = $owner->get("/ui/receiving/{$id}");
+        self::assertTrue($page->hasForm("/ui/receiving/{$id}/cancel"), 'Cancel under More for the owner, whoever keyed it');
+        $owner->post("/ui/receiving/{$id}/cancel", ['reason' => ''] + $page->form("/ui/receiving/{$id}/cancel"));
+        self::assertSame('draft', self::$db->value('SELECT status FROM document WHERE id = ?', [$id]), 'a reason is needed');
+        $ok = $owner->post("/ui/receiving/{$id}/cancel", ['reason' => 'duplicate of another delivery'] + $page->form("/ui/receiving/{$id}/cancel"));
+        self::assertSame("/ui/receiving/{$id}?notice=cancelled", $ok->location(), $ok->describe());
+        self::assertSame('cancelled', self::$db->value('SELECT status FROM document WHERE id = ?', [$id]));
+        self::assertNull(self::$db->value('SELECT invoice_key FROM goods_receipt WHERE document_id = ?', [$id]), 'its invoice number is free again');
+        $audit = json_decode((string) self::$db->value("SELECT detail FROM audit_log WHERE action = 'grn.cancel' AND entity_id = ? ORDER BY id DESC LIMIT 1", [(string) $id]), true);
+        self::assertSame(['duplicate of another delivery', $deskUser['id']], [$audit['reason'] ?? null, $audit['for_keyer'] ?? null], 'recorded for the keyer');
+        // Their own draft: cancelled as its keyer (no for_keyer), as always.
+        $own = $this->delivery($ownerUser['id'], (int) $s['id'], [['sku_id' => $coil, 'packs' => 1]], 'OC-2');
+        $page = $owner->get("/ui/receiving/{$own}");
+        $owner->post("/ui/receiving/{$own}/cancel", ['reason' => 'keyed by mistake'] + $page->form("/ui/receiving/{$own}/cancel"));
+        $audit = json_decode((string) self::$db->value("SELECT detail FROM audit_log WHERE action = 'grn.cancel' AND entity_id = ? ORDER BY id DESC LIMIT 1", [(string) $own]), true);
+        self::assertSame(['keyed by mistake', false], [$audit['reason'] ?? null, array_key_exists('for_keyer', $audit ?? [])]);
+    }
+
+    /**
      * The coordinator's phone check of 349dc13 (Chrome, 400 px wide; GV23-GV24): on a phone "Leave without saving" is in the page head, so the
      * bar holds only the words of what is left and its buttons (two rows at most); the line card keeps its check's words, the duty stamp
      * its label, and All fine and Problem side by side.
