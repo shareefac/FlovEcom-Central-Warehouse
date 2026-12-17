@@ -138,6 +138,10 @@ final class Permissions
         'accounts.view' => ['accountant', 'auditor'],
         'doc.PO.post' => ['buyer', 'purchasing_manager'],
         'doc.GRN.post' => ['goods_in', 'purchasing_desk', 'purchasing_manager'],
+        // CW-1277 (GV26; the owner, CW chat 17 Dec 2026: "fazil should have the option regardless who havee done it"): cancelling a draft
+        // delivery someone else keyed, while they still receive goods. The people managers = the owners' logins; it adds to doc.GRN.post
+        // (GoodsReceipts::cancel and ::mayCancel check both), never on its own.
+        'doc.GRN.cancel_any' => ['people_manager'],
         'doc.SINV.post' => ['purchasing_desk', 'purchasing_manager'],
         'doc.DN.post' => ['purchasing_desk', 'purchasing_manager'],
         'doc.CNT.post' => ['stock_controller', 'warehouse'],

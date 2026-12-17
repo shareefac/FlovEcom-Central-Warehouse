@@ -867,9 +867,10 @@ final class GoodsReceipts
             $row = $this->lockGrn($id);
             $forKeyer = null;
             if ($row['status'] === 'draft' && (int) ($row['created_by'] ?? 0) !== $me['id']) {
-                if (!$this->keyerLeft((int) ($row['created_by'] ?? 0), $me['roles'])) {
-                    throw new CwException('not_keyer_cancel', 'only the person who keyed a receipt cancels it (or, once they can no longer receive goods, '
-                        . 'the purchasing manager)', 403);
+                // GV26 (CW-1277): the owners (doc.GRN.cancel_any, beside poster()'s doc.GRN.post) cancel any draft, recorded for its keyer.
+                if (!Permissions::can($me['roles'], 'doc.GRN.cancel_any') && !$this->keyerLeft((int) ($row['created_by'] ?? 0), $me['roles'])) {
+                    throw new CwException('not_keyer_cancel', 'only the person who keyed a receipt cancels it, or the owners (or, once they can no longer '
+                        . 'receive goods, the purchasing manager)', 403);
                 }
                 $forKeyer = (int) $row['created_by'];
             }
@@ -887,7 +888,8 @@ final class GoodsReceipts
         if ($row === null || $row['doc_type'] !== 'GRN' || $row['status'] !== 'draft' || !Permissions::can($roles, 'doc.GRN.post') || in_array('admin', $roles, true)) {
             return false;
         }
-        return (int) ($row['created_by'] ?? 0) === $staffUserId || $this->keyerLeft((int) ($row['created_by'] ?? 0), $roles);
+        return (int) ($row['created_by'] ?? 0) === $staffUserId || Permissions::can($roles, 'doc.GRN.cancel_any')
+            || $this->keyerLeft((int) ($row['created_by'] ?? 0), $roles);
     }
 
     /**

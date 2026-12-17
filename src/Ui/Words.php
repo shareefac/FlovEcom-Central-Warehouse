@@ -10328,8 +10328,8 @@ final class Words
         'fine_needs_stamp' => 'Line %s: choose which duty stamp is on the pack, then press All fine. Nothing was saved.',
         'fine_no_stamp' => 'Line %s has no duty stamp, so it is not all fine: press Problem and write how many items have none. Nothing was saved.',
         'not_ready' => 'Not booked in: %s things must be settled first. They are listed under "Before it can be booked in".',
-        'not_keyer_cancel' => 'Only the person who keyed this delivery cancels it (once they no longer receive goods, the purchasing manager can). Nothing was '
-            . 'changed.',
+        'not_keyer_cancel' => 'Only the person who keyed this delivery cancels it, or the owners (once the keyer no longer receives goods, the purchasing '
+            . 'manager can too). Nothing was changed.',
         // The Codex review of 5c070f8 (GV19): one save's files too big together, or too many.
         'files_too_big' => 'Not saved: the photos and papers were too big together (at most %s MB in one save). Attach them one or two at a time.',
         'too_many_files' => 'Not saved: at most %s photos and papers go in one save. Attach the others after saving.',
@@ -11332,6 +11332,7 @@ final class Words
         'accounts.view' => 'Look at stock values for the accounts (coming later)',
         'doc.PO.post' => 'Make, confirm, send, cancel and correct purchase orders',
         'doc.GRN.post' => 'Start, check and book in deliveries',
+        'doc.GRN.cancel_any' => 'Cancel any delivery not booked in yet, whoever keyed it (with the right to receive goods)',
         'doc.SINV.post' => 'Book supplier invoices (Invoices)',
         'doc.DN.post' => 'Send goods back to suppliers (Returns)',
         'doc.CNT.post' => 'Count stock on the shelves and answer count differences',

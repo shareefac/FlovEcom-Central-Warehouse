@@ -13657,6 +13657,15 @@ Cancel under More to them only then (`GoodsReceipts::mayCancel()`, the same rule
 who receives goods; cancel still the keyer's).
 `testAKeyerWhoCanNoLongerReceiveLeavesTheDraftToThePurchasingManager`.
 
+**GV26. The owners cancel any draft delivery (CW-1277).** The owner, CW chat 17 Dec 2026, on a delivery keyed by Moh on 8 Dec and never booked
+in (a duplicate of GRN-000158), when the cancel was not offered to him: "fazil should have the option regardless who havee done it". A new
+permission `doc.GRN.cancel_any`, held by `people_manager` only (today the owners' two logins, staff 1 and 2; a guarded role), lets its holder
+cancel a draft someone else keyed, while that keyer still receives goods. It adds to `doc.GRN.post` and never stands alone: `poster()` and
+`mayCancel()` still ask for the right to receive goods first and still refuse admin (I12), so a people manager without it gets no Cancel. The
+reason stays required and the audit row `grn.cancel` records `for_keyer` (the keyer's staff id), as GV22. Everyone else keeps GV17 / GV22
+unchanged; the refusal's words (`not_keyer_cancel`) now name the owners too. A booked-in delivery is never cancelled (taken back instead).
+`testTheOwnersCancelAnyDraftDeliveryWhoeverKeyedIt` (red first: the owner had no Cancel).
+
 ### The coordinator's phone check of 349dc13 (Chrome, 400 px wide; branch `gi-fixes2`, its next commit, GV23-GV25)
 
 Shown failing first: `runs/gione_phone_red.log` (the new kernel test and the design test's new rules on 349dc13).
