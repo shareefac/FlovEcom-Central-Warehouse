@@ -219,6 +219,13 @@ final class RoleMapTest extends TestCase
         self::assertSame(['admin', 'auditor', 'people_manager'], Permissions::holders('staff.view'), 'always keeps it');
         self::assertSame(Permissions::PEOPLE_MANAGER_TASKS, Permissions::permissionsOf(['people_manager']));
         self::assertFalse(Permissions::can(['people_manager'], 'doc.ADJ.post'));
+        // CW-1277 (GV26; the final review, astra L2): a stored row can never hand the owners' cancel to a staff job: LOCKED, read as the code's map.
+        $stored['deliveries.cancel'] = ['purchasing_manager', 'goods_in'];
+        Permissions::useStored($stored);
+        self::assertSame(['people_manager'], Permissions::holders('deliveries.cancel'));
+        self::assertFalse(Permissions::can(['purchasing_manager', 'goods_in', 'purchasing_desk'], 'deliveries.cancel'));
+        self::assertTrue(Permissions::can(['people_manager'], 'deliveries.cancel'));
+        self::assertSame(['locked'], Permissions::problems('deliveries.cancel', ['purchasing_manager']));
 
         self::assertSame(['people_manager_job'], Permissions::problems('reorder.view', ['buyer', 'people_manager']));
         self::assertSame(['people_manager_job'], Permissions::problems('audit.view', ['admin', 'reviewer', 'people_manager']));

@@ -958,8 +958,9 @@ final class GoodsInOnePageScreensTest extends KernelUiTestCase
         $no = $peopleOnly->post("/ui/receiving/{$id}/cancel", ['csrf' => $this->token($peopleOnly), 'version' => (string) self::docVersion($id), 'reason' => 'not mine']);
         self::assertSame(403, $no->status, $no->describe());
         self::assertSame('draft', self::$db->value('SELECT status FROM document WHERE id = ?', [$id]));
-        // The owner (people manager + purchasing manager, as Fazil and Shareef): Cancel under More, the reason needed, recorded for the keyer.
-        $ownerUser = $this->uiUser(['purchasing_manager', 'people_manager']);
+        // The owner (a people manager who receives goods; goods_in, so no doc.PO.post: the final review, astra L3, no hidden need for the
+        // purchasing manager's rights): Cancel under More, the reason needed, recorded for the keyer.
+        $ownerUser = $this->uiUser(['goods_in', 'people_manager']);
         $owner = $this->signIn($ownerUser);
         $page = $owner->get("/ui/receiving/{$id}");
         self::assertTrue($page->hasForm("/ui/receiving/{$id}/cancel"), 'Cancel under More for the owner, whoever keyed it');

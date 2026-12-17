@@ -425,6 +425,32 @@ final class GoodsReceiptRulesTest extends ReceivingTestCase
         $this->refusedCode('not_draft', fn () => $this->grns->bench($other, $d->id, $this->docs->get($d->id)->version, [], []));
     }
 
+    /**
+     * CW-1277 (GV26; the final review, astra L3): the owners' cancel (a people manager who receives goods; goods_in here, so no doc.PO.post)
+     * cancels someone else's DRAFT delivery only: a booked-in one is refused (it is taken back instead), and so is any other kind of document.
+     */
+    public function testTheOwnersCancelIsForDraftDeliveriesOnly(): void
+    {
+        ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people();
+        $sku = self::makeSku('Owner cancels item');
+        $this->dry($sku);
+        $owner = $this->staffUser(['goods_in', 'people_manager']);
+        // A booked-in delivery keyed by the desk: refused, as for anyone.
+        $d = $this->receipt($desk, (int) $s['id'], [['sku_id' => $sku, 'packs' => 1]]);
+        $this->ready($desk, $d->id);
+        self::assertSame('posted', $this->post($desk, $d->id)->status);
+        $this->refusedCode('not_draft', fn () => $this->grns->cancel($owner, $d->id, $this->docs->get($d->id)->version, 'too late'));
+        // A purchase order is not a delivery.
+        $po = $this->approvedPoFor($buyer, (int) $s['id'], 1, 1)['doc'];
+        $this->refusedCode('unknown_receipt', fn () => $this->grns->cancel($owner, $po->id, $po->version, 'not a delivery'));
+        self::assertFalse($this->grns->mayCancel($owner->staffUserId, ['goods_in', 'people_manager'], $po->id));
+        // The desk's draft: cancelled by the owner, recorded for the desk; the same draft for a plain goods-in person: refused (GV17).
+        $draft = $this->receipt($desk, (int) $s['id'], [['sku_id' => $sku, 'packs' => 1]]);
+        $this->refusedCode('not_keyer_cancel', fn () => $this->grns->cancel($this->staffUser('goods_in'), $draft->id, $draft->version, 'not mine'));
+        self::assertTrue($this->grns->mayCancel($owner->staffUserId, ['goods_in', 'people_manager'], $draft->id));
+        self::assertSame('cancelled', $this->grns->cancel($owner, $draft->id, $this->docs->get($draft->id)->version, 'duplicate')->status);
+    }
+
     /** The person who did the bench check never reviews the receipt (I133); the review queue's count leaves it out; G8. */
     public function testTheBenchCheckerNeverReviewsTheReceipt(): void
     {

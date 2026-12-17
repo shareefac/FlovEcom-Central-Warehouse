@@ -11571,8 +11571,8 @@ final class Words
         'rules' => 'Rules that always apply',
         'rule_own' => 'Nobody approves or checks their own work.',
         'rule_admin' => 'Admin can only go with %s. While an account has Admin, its other jobs are switched off.',
-        'rule_people' => 'A People manager adds staff and looks after their jobs and sign-in, and does nothing else. It goes with any other job '
-            . 'but Admin, and nobody changes their own access.',
+        'rule_people' => 'A People manager adds staff and looks after their jobs and sign-in, and does nothing else but one owner\'s task: with a job '
+            . 'that receives goods, cancelling anyone\'s delivery not booked in yet. It goes with any other job but Admin, and nobody changes their own access.',
         'rule_settings' => 'Admins and Reviewers change settings, approval rules, reasons and warehouses. Admin still never makes, checks or approves stock records or matches.',
         'rule_approvals' => 'Which work waits for a second person is on the Approval rules page.',
         'by_job' => 'What each job may do',
@@ -11598,7 +11598,7 @@ final class Words
         'jobs' => 'Jobs that can do this',
         'jobs_hint' => 'Tick every job that should be able to do this.',
         'admin_never' => 'Admin never does other work.',
-        'people_manager_never' => 'A People manager only looks after staff access.',
+        'people_manager_never' => 'A People manager only looks after staff access (and cancels deliveries not booked in yet).',
         'owner_never' => 'Business owner (view only) only looks at the Profit section: it never gets this task.', // CW-1198 (OV2)
         'looks_only' => 'This job can only look.',
         'always' => 'This job always keeps it.',
@@ -11622,7 +11622,7 @@ final class Words
         'loosen_needs_reviewer' => 'Only a Reviewer gives a job something new to do. Nothing was saved. You can take things away.',
         'permission_locked' => 'This never changes on this page. Nothing was saved.',
         'acting_job' => 'Admin and the look-only jobs can never do this. Nothing was saved.',
-        'people_manager_job' => 'A People manager only looks after staff access: it can never do this. Nothing was saved.',
+        'people_manager_job' => 'A People manager only looks after staff access (and cancels deliveries not booked in yet): it can never do this. Nothing was saved.',
         // CW-1198 (0088, OV2): the business owner's job keeps its own three tasks and never gets another
         'owner_view_job' => 'Business owner (view only) only looks at the Profit section: it can never get another task. Nothing was saved.',
         'required_job' => '%s always keep this. Nothing was saved.',
