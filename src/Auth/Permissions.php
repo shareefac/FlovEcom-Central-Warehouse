@@ -29,6 +29,7 @@ use CW\CwException;
  * The People manager (0069; docs/decisions.md PM1-PM7; the owner, 16 Nov 2026: "i want you to build the option to create users, admin
  * roles etc for my cw account. so i can create users there"; 18 Nov 2026: "build it in so Fazil can create [staff] himself"): a job that
  * manages people (staff.view, staff.manage) and does nothing else, whatever the Roles and permissions page says (PEOPLE_MANAGER_TASKS,
+ * but for one owner's act since CW-1277 (GV26): cancelling a draft delivery someone else keyed, only together with doc.GRN.post;
  * sanitise(), problems()). It is NOT Admin: it may go with any working job, so the owner keeps posting and reviewing, and every "never
  * admin" rule (Documents::mayPost, the read fail-closed of an admin set) is unchanged; Admin still goes only with the look-only jobs (I12).
  */
@@ -58,7 +59,8 @@ final class Permissions
         'reviewer' => 'reviews documents posted by others, gives the blocking approvals',
         'accountant' => 'reads stock values, exports (I-5)',
         'auditor' => 'read-only everywhere, people and roles list',
-        'people_manager' => 'adds people, sets their jobs, switches them on/off and resets their sign-in; may be combined with any job',
+        'people_manager' => 'adds people, sets their jobs, switches them on/off and resets their sign-in; may be combined with any job; with the '
+            . 'right to receive goods, also cancels anyone\'s delivery not booked in yet (the owners, GV26)',
         'finance' => 'reads the profit on every order (0074): sale, buying cost, margin; changes nothing',
         'delivery_bills' => 'uploads the carriers\' delivery bills (DPD), replaces a bill with a corrected file, undoes an upload (0077)',
         'expenses' => 'adds, changes and deletes the expenses (invoices with their PDF) and the regular costs of each shop (0079)',
@@ -109,9 +111,12 @@ final class Permissions
     /**
      * Everything the People manager does (PM3): the people screens and what every job reads, and nothing else, whatever the Roles and
      * permissions page says: the read drops it from any other task (sanitise()), the page refuses to give it one (problems():
-     * `people_manager_job`), and it keeps these four (three are LOCKED, staff.view REQUIRED).
+     * `people_manager_job`), and it keeps these (staff.view REQUIRED, the rest LOCKED). CW-1277 (GV26; the owner, CW chat 17 Dec 2026:
+     * "fazil should have the option regardless who havee done it"): the People manager = the owners' logins, and the one owner's act it
+     * adds, doc.GRN.cancel_any (cancel a draft delivery someone else keyed), works only beside doc.GRN.post, so a People manager who does
+     * not receive goods still cancels nothing (GoodsReceipts::cancel / mayCancel ask for both).
      */
-    public const PEOPLE_MANAGER_TASKS = ['catalogue.view', 'staff.view', 'staff.manage', 'reference.view'];
+    public const PEOPLE_MANAGER_TASKS = ['catalogue.view', 'staff.view', 'staff.manage', 'reference.view', 'doc.GRN.cancel_any'];
 
     /**
      * The guarded jobs (Admin\ApprovalRules::GUARDED_ROLES): giving one, setting a person up with one and resetting the sign-in of a
@@ -139,8 +144,8 @@ final class Permissions
         'doc.PO.post' => ['buyer', 'purchasing_manager'],
         'doc.GRN.post' => ['goods_in', 'purchasing_desk', 'purchasing_manager'],
         // CW-1277 (GV26; the owner, CW chat 17 Dec 2026: "fazil should have the option regardless who havee done it"): cancelling a draft
-        // delivery someone else keyed, while they still receive goods. The people managers = the owners' logins; it adds to doc.GRN.post
-        // (GoodsReceipts::cancel and ::mayCancel check both), never on its own.
+        // delivery someone else keyed, while they still receive goods. The People manager = the owners' logins (PEOPLE_MANAGER_TASKS, LOCKED);
+        // it adds to doc.GRN.post (GoodsReceipts::cancel and ::mayCancel check both), never on its own.
         'doc.GRN.cancel_any' => ['people_manager'],
         'doc.SINV.post' => ['purchasing_desk', 'purchasing_manager'],
         'doc.DN.post' => ['purchasing_desk', 'purchasing_manager'],
@@ -420,7 +425,9 @@ final class Permissions
         // 0079: the expenses, held as MAP says whatever the Roles page or a stored row says, as the delivery bills' (docs/decisions.md EX12).
         'expenses.view', 'expenses.edit',
         // 0088: the scans and deleted records (OV7).
-        'papers.view'];
+        'papers.view',
+        // CW-1277 (GV26): the owners' cancel of anyone's draft delivery, held by the People manager only; no row (as papers.view: read as MAP).
+        'doc.GRN.cancel_any'];
     /**
      * The guarded jobs keep these whatever the screen says: an admin and a People manager see the people (production's row of 0034 for
      * staff.view names admin and auditor only: the People manager is added on the read, PM3); a reviewer can give the checks and the OKs.

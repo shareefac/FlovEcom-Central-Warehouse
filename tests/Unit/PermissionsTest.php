@@ -230,8 +230,10 @@ final class PermissionsTest extends TestCase
      */
     public function testThePeopleManagerManagesPeopleAndNothingElse(): void
     {
-        self::assertSame(['catalogue.view', 'staff.view', 'staff.manage', 'reference.view'], Permissions::permissionsOf(['people_manager']),
-            'the people screens, and what every job reads');
+        self::assertSame(['catalogue.view', 'staff.view', 'staff.manage', 'reference.view', 'doc.GRN.cancel_any'], Permissions::permissionsOf(['people_manager']),
+            'the people screens, what every job reads, and (CW-1277, GV26) the owners\' cancel of anyone\'s draft delivery');
+        // GV26: on its own it does nothing: cancelling is a goods-in act (doc.GRN.post), which the People manager alone does not hold.
+        self::assertFalse(Permissions::can(['people_manager'], 'doc.GRN.post'));
         self::assertSame(Permissions::PEOPLE_MANAGER_TASKS, Permissions::permissionsOf(['people_manager']));
         foreach (['staff.approve', 'settings.manage', 'audit.view', 'system.view', 'linking.view', 'documents.view', 'accounts.view', 'sales.view'] as $perm) {
             self::assertFalse(Permissions::can(['people_manager'], $perm), "people_manager never holds {$perm}");

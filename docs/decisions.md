@@ -13660,8 +13660,11 @@ who receives goods; cancel still the keyer's).
 **GV26. The owners cancel any draft delivery (CW-1277).** The owner, CW chat 17 Dec 2026, on a delivery keyed by Moh on 8 Dec and never booked
 in (a duplicate of GRN-000158), when the cancel was not offered to him: "fazil should have the option regardless who havee done it". A new
 permission `doc.GRN.cancel_any`, held by `people_manager` only (today the owners' two logins, staff 1 and 2; a guarded role), lets its holder
-cancel a draft someone else keyed, while that keyer still receives goods. It adds to `doc.GRN.post` and never stands alone: `poster()` and
-`mayCancel()` still ask for the right to receive goods first and still refuse admin (I12), so a people manager without it gets no Cancel. The
+cancel a draft someone else keyed, while that keyer still receives goods. It is the one owner's act added to the People manager's fixed tasks
+(`PEOPLE_MANAGER_TASKS`, PM3 otherwise unchanged) and LOCKED with no `role_permission` row (as `papers.view`, OV7: read as the code's map, never
+changed on the Roles page, so it can never be handed to the staff jobs everyone holds). It adds to `doc.GRN.post` and never stands alone:
+`poster()` and `mayCancel()` still ask for the right to receive goods first and still refuse admin (I12), so a people manager without it gets
+no Cancel. The
 reason stays required and the audit row `grn.cancel` records `for_keyer` (the keyer's staff id), as GV22. Everyone else keeps GV17 / GV22
 unchanged; the refusal's words (`not_keyer_cancel`) now name the owners too. A booked-in delivery is never cancelled (taken back instead).
 `testTheOwnersCancelAnyDraftDeliveryWhoeverKeyedIt` (red first: the owner had no Cancel).

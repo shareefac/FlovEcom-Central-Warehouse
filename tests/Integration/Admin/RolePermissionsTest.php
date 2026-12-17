@@ -72,10 +72,11 @@ final class RolePermissionsTest extends MappingTestCase
     public function testTheSeededTableIsTheCodeMapWithItsHistory(): void
     {
         // CW-1198 (0088, OV7): papers.view is LOCKED and has no row (a permission without one reads as the code says; never changed on the screen).
-        self::assertSame(array_values(array_diff(array_keys(Permissions::MAP), ['papers.view'])),
+        // CW-1277 (GV26): doc.GRN.cancel_any the same (LOCKED, no row).
+        self::assertSame(array_values(array_diff(array_keys(Permissions::MAP), ['papers.view', 'doc.GRN.cancel_any'])),
             array_values(array_intersect(array_keys(Permissions::MAP), array_keys($this->saved))));
         foreach (Permissions::MAP as $perm => $holders) {
-            if ($perm === 'papers.view') {
+            if ($perm === 'papers.view' || $perm === 'doc.GRN.cancel_any') {
                 continue;
             }
             // 0069 added people_manager after 0034 (PM3): its rows are left as they were; the code gives it its four tasks on the read.
