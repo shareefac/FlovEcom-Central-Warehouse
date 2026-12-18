@@ -25217,7 +25217,8 @@ the page's own two (`customer_paid`, `none`); ReplacementsTest holds it to every
 snapshot rule or other page changes: the reason is a label only (RPL8).
 
 **RPL16. Go-live and the way back.** Migrate 0106 with the release (`install_cron.sh --migrate`, as every migration): one ALTER of
-sale_order, ALGORITHM = INSTANT (a word added at the end of an ENUM is metadata only; the statement fails rather than copy), run only while the
+sale_order, ALGORITHM = INPLACE, LOCK = NONE (a word added at the end of an ENUM, its storage size kept, is metadata only: the same InnoDB
+table, never rebuilt, reads and writes go on; MySQL 8.4 refused ALGORITHM = INSTANT for it on the test box, error 1845), run only while the
 column holds 0104's list exactly; production 76,339 orders on 18 Dec 2026. The way back is the ROLLBACK build, branch `cw1278-rollback` = main
 5031924e (CW-1277, live 17 Dec 2026) + 0106 byte for byte (RollbackReleaseTest: BEFORE_LAST 0105, ROLLBACK_FILES 0106; no grant entry). After
 a rollback a row holding the eighth word keeps it and the page shows its key as its reason; nothing else reads it.
