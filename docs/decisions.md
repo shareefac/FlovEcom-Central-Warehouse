@@ -25833,3 +25833,12 @@ kind bond_hidden for each strict / stopped item now short here that the bond cov
 
 **BWS10. The site's stock log (PLAN s6.5).** SiteView::moves reads the ledger rows of FIGURE_ROWS; the two legs of a bond transfer (BPI-, BTO-,
 BCR- numbers) are ONE group by number: shown, they cancel out (no line: the figure did not move); not shown, the leg here is the line it was.
+
+**BWS11. The screens (PLAN s6.7; B2 round 2).** "What we can sell" is the shops' figure: here + the bond while the shops show it. For screens
+of one store: Availability::FIGURE_ROWS (Reports > Stock by store and its items, the store's "Existing item" free figure). For screens that speak
+for every shop at once: Availability::shopWarehouses() / shopWarehouseSql() (every warehouse some channel sells from, and every one shown on
+top): Stock by product's "available" (sorting, in / out counts) and its "in stock" tile, Home's units tile, Reports > Low stock, the Goods in
+stock hint's "free to sell". "Where it is" stays visible: Stock by product keeps one column per warehouse (the bond its own); the item page keeps
+one row per warehouse, its total is the shops' figure (a shown bond row loses the "not for sale" tag), "On the shelf" is only where it is sold
+from (the packer picks there) with "<the bond's name>: N" under it; Low stock and the Goods in hint add "<the bond's name>: N" beside the figure
+(shown or not). The bond's own name is data, so no new words are needed. Off: every screen is as before but the bond's line.
