@@ -18,7 +18,7 @@ $lines = $typed['lines'] ?? [];
 <?php if ($putIn): ?>
 <p class="note"><?= $say('BOND', 'put_in_until', \CW\Ui\Html::day($settings['until'])) ?></p>
 <?php elseif ($kind === 'take_out'): ?>
-<p class="note"><?= $release ? $word('BOND', 'take_out_release_hint') : $word('BOND', 'take_out_hint') ?></p>
+<p class="note"><?= $word('BOND', $release ? 'take_out_release_hint' : 'take_out_hint') ?></p>
 <?php endif; ?>
 <?php if ($items === []): ?>
 <?= $empty(\CW\Ui\Words::BOND['no_items'], \CW\Ui\Words::BOND['no_items_text'], '/ui/bond/items', \CW\Ui\Words::SEGMENT['bond_items']) ?>
@@ -79,7 +79,7 @@ $lines = $typed['lines'] ?? [];
   <p><button type="submit" class="btn ghost sm" name="action" value="more" formnovalidate><?= $word('BOND', 'more_lines') ?></button> <span class="muted"><?= $word('BOND', 'more_lines_hint') ?></span></p>
 <?php endif; ?>
 <?php if ($putIn): ?>
-  <label><?= $word('BOND', 'reason') ?> <span class="hint"><?= $canCorrect ? $word('BOND', 'second_put_in_hint') : $word('BOND', 'second_put_in_theirs') ?></span>
+  <label><?= $word('BOND', 'reason') ?> <span class="hint"><?= $word('BOND', $canCorrect ? 'second_put_in_hint' : 'second_put_in_theirs') ?></span>
     <input type="text" name="reason" value="<?= $e($typed['reason'] ?? '') ?>" maxlength="500" autocomplete="off">
   </label>
 <?php endif; ?>

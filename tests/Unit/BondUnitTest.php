@@ -96,7 +96,8 @@ final class BondUnitTest extends TestCase
         self::assertSame([], Sections::menu(['bond_keeper']));
         Permissions::useLimitedSwitches(['bond_keeper' => true]);
         self::assertSame(['bond'], array_column(Sections::menu(['bond_keeper']), 'key'));
-        $pages = static fn (array $roles): array => array_merge(...array_map(static fn (array $t): array => array_column($t['pages'], 'key'), Sections::visible($roles)['bond']));
+        $pages = static fn (array $roles): array => array_merge(...array_values(array_map(static fn (array $t): array => array_column($t['pages'], 'key'),
+            Sections::visible($roles)['bond'])));
         self::assertSame(['bond_by_place', 'bond_by_item', 'bond_journal', 'bond_put_ins', 'bond_take_outs', 'bond_moves', 'bond_counts', 'bond_release', 'bond_places',
             'bond_items'], $pages(['bond_keeper']));
         self::assertContains('bond_shops', $pages(['stock_controller']));

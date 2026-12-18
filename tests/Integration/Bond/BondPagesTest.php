@@ -73,7 +73,7 @@ final class BondPagesTest extends KernelUiTestCase
         // a name with an apostrophe and markup shows as text; a split moves nothing on an empty level
         $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'rename', 'place' => (string) self::place('A1-01'), 'name' => "Mr Blue's <b>shelf</b>", 'reason' => 'its item']);
         $shown = $web->get('/ui/bond/places');
-        self::assertStringContainsString('Mr Blue&#039;s &lt;b&gt;shelf&lt;/b&gt;', $shown->body);
+        self::assertStringContainsString('Mr Blue&apos;s &lt;b&gt;shelf&lt;/b&gt;', $shown->body);
         $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'split', 'place' => (string) self::place('A3-02'), 'spots' => '3', 'reason' => 'three flavours',
             'form_key' => bin2hex(random_bytes(16))]);
         self::assertSame(3, (int) self::$db->value("SELECT COUNT(*) FROM bond_place WHERE code LIKE 'A3-02-%'"));

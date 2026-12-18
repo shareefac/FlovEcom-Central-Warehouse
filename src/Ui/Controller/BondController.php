@@ -67,17 +67,17 @@ final class BondController
         $r->add('GET', "{$p}/journal", 'bond.view', $c->journal(...));
         $r->add('GET', "{$p}/journal.csv", 'bond.view', $c->journalCsv(...));
         foreach (self::RECORD_PATHS as $path => $kind) {
-            $r->add('GET', "{$p}/{$path}", 'bond.view', fn (Context $ctx): HtmlResponse => $this->records($ctx, $kind));
-            $r->add('GET', "{$p}/{$path}/new", 'bond.record', fn (Context $ctx): HtmlResponse => $this->newRecord($ctx, $kind));
-            $r->add('POST', "{$p}/{$path}", 'bond.record', fn (Context $ctx): HtmlResponse => $this->create($ctx, $kind));
-            $r->add('GET', "{$p}/{$path}/{id}", 'bond.view', fn (Context $ctx): HtmlResponse => $this->record($ctx, $kind));
+            $r->add('GET', "{$p}/{$path}", 'bond.view', fn (Context $ctx): HtmlResponse => $c->records($ctx, $kind));
+            $r->add('GET', "{$p}/{$path}/new", 'bond.record', fn (Context $ctx): HtmlResponse => $c->newRecord($ctx, $kind));
+            $r->add('POST', "{$p}/{$path}", 'bond.record', fn (Context $ctx): HtmlResponse => $c->create($ctx, $kind));
+            $r->add('GET', "{$p}/{$path}/{id}", 'bond.view', fn (Context $ctx): HtmlResponse => $c->record($ctx, $kind));
         }
         $r->add('GET', "{$p}/take-outs.csv", 'bond.view', $c->takeOutsCsv(...));
-        $r->add('GET', "{$p}/corrections/{id}", 'bond.view', fn (Context $ctx): HtmlResponse => $this->record($ctx, 'correction'));
+        $r->add('GET', "{$p}/corrections/{id}", 'bond.view', fn (Context $ctx): HtmlResponse => $c->record($ctx, 'correction'));
         $r->add('POST', "{$p}/lines/{id}/correct", 'bond.correct', $c->correct(...));
         $r->add('GET', "{$p}/counts", 'bond.view', $c->counts(...));
         $r->add('POST', "{$p}/counts", 'bond.record', $c->openCount(...));
-        $r->add('GET', "{$p}/counts/{id}", 'bond.view', fn (Context $ctx): HtmlResponse => $this->record($ctx, 'count'));
+        $r->add('GET', "{$p}/counts/{id}", 'bond.view', fn (Context $ctx): HtmlResponse => $c->record($ctx, 'count'));
         $r->add('POST', "{$p}/counts/{id}/post", 'bond.record', $c->postCount(...));
         $r->add('POST', "{$p}/counts/{id}/abandon", 'bond.record', $c->abandonCount(...));
         $r->add('GET', "{$p}/release", 'bond.view', $c->release(...));

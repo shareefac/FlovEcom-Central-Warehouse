@@ -20,7 +20,7 @@ $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal
 <?php if ($rec['place'] !== null): ?>
     <div><dt><?= $word('BOND', 'col_place') ?></dt><dd><code><?= $e($rec['place']) ?></code><?php if ($rec['place_name'] !== $rec['place']): ?> <?= $e((string) $rec['place_name']) ?><?php endif; ?></dd></div>
 <?php endif; ?>
-    <div><dt><?= $isCount ? $word('BOND', 'opened') : $word('BOND', 'made') ?></dt><dd><?= $when($rec['created_at']) ?> &middot; <?= $e($rec['created_by']) ?></dd></div>
+    <div><dt><?= $word('BOND', $isCount ? 'opened' : 'made') ?></dt><dd><?= $when($rec['created_at']) ?> &middot; <?= $e($rec['created_by']) ?></dd></div>
 <?php if ($rec['posted_at'] !== null && $isCount): ?>
     <div><dt><?= $word('BOND', 'decided') ?></dt><dd><?= $when($rec['posted_at']) ?> &middot; <?= $e((string) $rec['posted_by']) ?></dd></div>
 <?php endif; ?>
@@ -73,7 +73,7 @@ $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal
 <?php if ($isCount): ?>
         <td class="num" data-label="<?= $word('BOND', 'col_was') ?>"><?= $n((int) $l['expected']) ?></td>
         <td class="num" data-label="<?= $word('BOND', 'col_counted') ?>"><?= $n((int) $l['counted']) ?></td>
-        <td class="num chg<?php if ($l['qty'] !== 0): ?> <?= $l['qty'] > 0 ? 'up' : 'down' ?><?php endif; ?>" data-label="<?= $word('BOND', 'col_difference') ?>"><?= $e(($l['qty'] > 0 ? '+' : '') . \CW\Ui\Html::int($l['qty'])) ?></td>
+        <td class="num chg<?php if ($l['qty'] !== 0): ?> <?php if ($l['qty'] > 0): ?>up<?php else: ?>down<?php endif; ?><?php endif; ?>" data-label="<?= $word('BOND', 'col_difference') ?>"><?= $e(($l['qty'] > 0 ? '+' : '') . \CW\Ui\Html::int($l['qty'])) ?></td>
         <td data-label="<?= $word('BOND', 'reason') ?>"><?= $e((string) ($l['reason'] ?? '')) ?></td>
 <?php else: ?>
         <td data-label="<?= $word('BOND', 'col_from') ?>"><?php if ($l['from'] === null): ?><?= $word('BOND', 'here') ?><?php else: ?><code><?= $e($l['from']) ?></code><?php endif; ?></td>
@@ -87,7 +87,7 @@ $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal
       </tr>
 <?php if ($canCorrect && in_array($kind, ['put_in', 'take_out', 'move'], true) && $rec['status'] === 'posted' && $l['qty'] - $l['corrected'] > 0): ?>
       <tr class="bond-correct-row">
-        <td colspan="<?= $takeOut ? 7 : 6 ?>">
+        <td colspan="<?= $e($takeOut ? 7 : 6) ?>">
           <details class="fold"<?php if (($typed['line'] ?? null) === $l['id']): ?> open<?php endif; ?>>
             <summary><?= $say('BOND', 'correct_line', $l['line_no']) ?></summary>
             <form class="record bond-correct" method="post" action="<?= $u('/ui/bond/lines/' . $l['id'] . '/correct') ?>">

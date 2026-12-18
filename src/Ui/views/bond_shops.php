@@ -10,14 +10,14 @@ $on = (bool) ($state['on'] ?? false);
 <p class="error" role="alert" data-code="<?= $e($errorCode) ?>"><?= $e($error) ?></p>
 <?php endif; ?>
 <section class="card bond-shops" aria-label="<?= $word('BOND', 'facts') ?>">
-  <p><?= $on ? $word('BOND', 'shops_on_text') : $word('BOND', 'shops_off_text') ?></p>
+  <p><?= $word('BOND', $on ? 'shops_on_text' : 'shops_off_text') ?></p>
 <?php if ($last['at'] !== null): ?>
   <p class="muted"><?= $say('BOND', 'shops_last', (string) $last['by'], \CW\Ui\Html::when($last['at'])) ?><?php if ($last['reason'] !== null): ?> &middot; <?= $e($last['reason']) ?><?php endif; ?></p>
 <?php endif; ?>
 <?php if (($state['channels'] ?? []) !== []): ?>
   <ul class="plain">
 <?php foreach ($state['channels'] as $c): ?>
-    <li><?= $e((string) $c['name']) ?> &middot; <?= $c['shows'] ? $word('BOND', 'shows_yes') : $word('BOND', 'shows_no') ?></li>
+    <li><?= $e((string) $c['name']) ?> &middot; <?= $word('BOND', $c['shows'] ? 'shows_yes' : 'shows_no') ?></li>
 <?php endforeach; ?>
   </ul>
 <?php endif; ?>
@@ -28,9 +28,9 @@ $on = (bool) ($state['on'] ?? false);
 <form class="record bond-switch" method="post" action="<?= $u('/ui/bond/shops') ?>">
   <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
   <input type="hidden" name="seen" value="<?= $e((string) ($state['version'] ?? '')) ?>">
-  <input type="hidden" name="on" value="<?= $on ? '0' : '1' ?>">
-  <p class="hint"><?= $on ? $word('BOND', 'switch_off_hint') : $word('BOND', 'switch_on_hint') ?></p>
+  <input type="hidden" name="on" value="<?= $e($on ? '0' : '1') ?>">
+  <p class="hint"><?= $word('BOND', $on ? 'switch_off_hint' : 'switch_on_hint') ?></p>
   <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e((string) ($typed['reason'] ?? '')) ?></textarea></label>
-  <p class="actions"><button type="submit" class="btn<?= $on ? '' : ' primary' ?>"><?= $on ? $word('BOND', 'switch_off') : $word('BOND', 'switch_on') ?></button></p>
+  <p class="actions"><button type="submit" class="btn<?php if (!$on): ?> primary<?php endif; ?>"><?= $word('BOND', $on ? 'switch_off' : 'switch_on') ?></button></p>
 </form>
 <?php endif; ?>

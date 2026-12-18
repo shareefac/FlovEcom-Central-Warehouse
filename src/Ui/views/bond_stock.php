@@ -13,7 +13,11 @@ $byPlace = $by === 'place';
 </form>
 <p class="muted bond-totals"><?= $say('BOND', 'totals', $totals['units'], $totals['places'], $totals['items']) ?></p>
 <?php if ($rows === []): ?>
-<?= $q !== '' ? $empty(\CW\Ui\Words::BOND['none_found'], '', $byPlace ? '/ui/bond' : '/ui/bond/by-item', \CW\Ui\Words::BOND['clear']) : $empty(\CW\Ui\Words::BOND['empty'], \CW\Ui\Words::BOND['empty_text']) ?>
+<?php if ($q !== ''): ?>
+<?= $empty(\CW\Ui\Words::BOND['none_found'], '', $byPlace ? '/ui/bond' : '/ui/bond/by-item', \CW\Ui\Words::BOND['clear']) ?>
+<?php else: ?>
+<?= $empty(\CW\Ui\Words::BOND['empty'], \CW\Ui\Words::BOND['empty_text']) ?>
+<?php endif; ?>
 <?php else: ?>
 <div class="table-wrap">
 <table class="stack list bond-stock">

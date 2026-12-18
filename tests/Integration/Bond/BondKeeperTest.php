@@ -301,11 +301,12 @@ final class BondKeeperTest extends OwnerViewTestCase
         // A restore by SQL (keeper -> owner_view, both limited, hasLimited() true on both sides): the session issued for the keeper ends on sight.
         $web = $this->signIn($person);
         self::assertSame(2, (int) self::sessionRow($web)['for_limited']);
+        $sid = hash('sha256', (string) $web->cookies['cw_session']);
         self::$db->exec("UPDATE staff_role SET revoked_at = NOW(6) WHERE staff_user_id = ? AND role = 'bond_keeper' AND revoked_at IS NULL", [$person['id']]);
         self::$db->exec("INSERT INTO staff_role (staff_user_id, role) VALUES (?, 'owner_view')", [$person['id']]);
         $r = $web->get('/ui/profit/dashboard');
         self::assertSame(303, $r->status, 'a keeper\'s session never opens the owner\'s pages');
-        self::assertSame(1, (int) self::sessionRow($web)['revoked']);
+        self::assertSame(1, (int) self::$db->value('SELECT revoked FROM staff_session WHERE id = ?', [$sid]), 'the session ended on sight');
         self::assertSame(0, StaffAdmin::endSessionsOnLimitedChange(self::$db, new Sessions(self::$db), $person['id'], ['bond_keeper'], ['bond_keeper']));
     }
 

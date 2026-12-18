@@ -12,7 +12,7 @@ $items = $list['items'] ?? [];
 <?php elseif (($list['bond'] ?? null) === null): ?>
 <?= $partial('bond_none') ?>
 <?php else: ?>
-<p class="muted"><?= $list['shown'] ? $word('BOND', 'release_shown') : $word('BOND', 'release_hidden') ?></p>
+<p class="muted"><?= $word('BOND', $list['shown'] ? 'release_shown' : 'release_hidden') ?></p>
 <?php if ($items === []): ?>
 <?= $empty(\CW\Ui\Words::BOND['release_none'], '') ?>
 <?php else: ?>
