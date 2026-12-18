@@ -26056,7 +26056,8 @@ resync every shop). BondSwitch::set keeps null = no check for tools.
 
 **BW60. A reservation's warehouse is read in its own transaction; the bond only with it (#1).** Reservations::channel() reads a channel before the
 transaction; a move committed in between (and, with the switch on, the bond then shown with the new warehouse) paired the old warehouse with the
-bond. Now reserve, commit (both kinds) and the unit operations (cancel, ship, return, uncancel) read the channel's sellable warehouse again INSIDE
+bond. Now reserve, commit (both kinds), the opening orders and the unit operations (cancel, ship, unship, return, uncancel; not release, which
+frees held units where they are) read the channel's sellable warehouse again INSIDE
 their transaction, its channel_warehouse row FOR SHARE (lockedChannel(): after the idempotency claim, before the reservation rows; a move deletes
 and re-adds that row, so it waits, and a move in flight is waited for), and book there; the shown bond is added only to that warehouse's figure
 (shownOnHand($ch, $wh)), a hold's extension too (a hold made at MAIN2 before the channel moved to MAIN keeps MAIN2's own figure). Not the setting

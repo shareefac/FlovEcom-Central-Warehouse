@@ -1873,7 +1873,8 @@ final class Reservations
             $caller, $idemKey, 'reservation.opening_orders', '/v1/opening_orders', $request,
             'channel', $ch['code'],
             function (Db $db) use ($caller, $ch, $norm, $final, $idemKey, $t0n): OpResult {
-                // Lock order (R1): claim -> channel_opening -> reservations -> balances -> skus -> feed clock.
+                // Lock order (R1): claim -> the channel's sellable row (CW-1279 BW60) -> channel_opening -> reservations -> balances -> skus -> feed clock.
+                $ch = $this->lockedChannel($ch);
                 $db->exec('INSERT INTO channel_opening (channel_id) VALUES (?) ON DUPLICATE KEY UPDATE channel_id = channel_id', [$ch['id']]);
                 $opening = $db->one(
                     'SELECT t0_at, t0_last_order_id, t0_last_stock_log_id, opening_orders_at FROM channel_opening WHERE channel_id = ? FOR UPDATE',
