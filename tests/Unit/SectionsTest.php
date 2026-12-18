@@ -38,9 +38,10 @@ final class SectionsTest extends TestCase
     public function testEveryPageIsALiveRouteGuardedByTheSamePermissionWithItsWords(): void
     {
         $gets = self::gets();
-        self::assertSame(['home', 'approvals', 'items', 'inventory', 'purchases', 'sales', 'listings', 'reports', 'profit', 'settings'], array_keys(Sections::MAP));
-        self::assertSame(['Home', 'Approvals', 'Items', 'Inventory', 'Purchases', 'Sales', 'Store listings', 'Reports', 'Profit', 'Settings'], array_values(Words::SECTION),
-            'the standard inventory names of Sidebar.dc.html, in its order');
+        // CW-1279 (B3, docs/decisions.md BW27): the Bond section after Inventory, on purpose (the bonded warehouse; the bond keeper's only section)
+        self::assertSame(['home', 'approvals', 'items', 'inventory', 'bond', 'purchases', 'sales', 'listings', 'reports', 'profit', 'settings'], array_keys(Sections::MAP));
+        self::assertSame(['Home', 'Approvals', 'Items', 'Inventory', 'Bond', 'Purchases', 'Sales', 'Store listings', 'Reports', 'Profit', 'Settings'], array_values(Words::SECTION),
+            'the standard inventory names of Sidebar.dc.html, in its order, and the Bond');
         self::assertSame(['items', 'reports'], array_keys(array_filter(Sections::MAP, static fn (array $s): bool => ($s['gap'] ?? false) === true)),
             'a divider above Items and above Reports');
         self::assertSame(['home', 'receive', 'count', 'approvals'], array_keys(Sections::PHONE));
@@ -48,6 +49,15 @@ final class SectionsTest extends TestCase
         // CW-1198 (OV9): the bar of a person with no Home (the business owner's job)
         self::assertSame(['dashboard', 'real', 'products'], array_keys(Sections::PHONE_NO_HOME));
         self::assertSame(['Dashboard', 'Real profit', 'Products'], array_values(Words::NAV_NO_HOME));
+        // CW-1279 (BW26): the bar of the bond keeper (no Home, the Bond only)
+        self::assertSame(['bond_here', 'bond_out', 'bond_count'], array_keys(Sections::PHONE_BOND));
+        self::assertSame(['Bond stock', 'Take out', 'Count'], array_values(Words::NAV_BOND));
+        foreach ([...array_keys(Sections::PHONE_NO_HOME), ...array_keys(Sections::PHONE_BOND)] as $key) {
+            self::assertArrayHasKey($key, Sections::ICON, "{$key}: its icon");
+        }
+        foreach (Sections::PHONE_BOND as $key => [$s, $t]) {
+            self::assertTrue(isset(Sections::MAP[$s]['tabs'][$t]), $key);
+        }
         foreach (Sections::PHONE as $key => [$s, $t]) {
             self::assertArrayHasKey($s, Sections::MAP, $key);
             self::assertTrue($t === null || isset(Sections::MAP[$s]['tabs'][$t]), $key);

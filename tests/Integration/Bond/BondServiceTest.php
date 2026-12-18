@@ -60,7 +60,7 @@ final class BondServiceTest extends BondTestCase
         $other = $this->item('strict', 20);
         self::refused(409, 'not_admitted', fn () => $this->putIn($other, 'B1-01', 1));
         self::refused(409, 'short_here', fn () => $this->putIn($sku, 'B1-01', 21));
-        $keeper = $this->staffUser('bond_keeper');
+        $keeper = $this->keeper();
         $controller = $this->staffUser('stock_controller');
         $this->putIn($sku, 'B1-01', 5, $keeper);
         // A second put-in on the same level (a spot of it too: R3-1) is the stock controller's, with a reason.
@@ -130,7 +130,7 @@ final class BondServiceTest extends BondTestCase
         $this->putIn($sku, 'B1-01', 30);
         $t = $this->takeOut($sku, 'B1-01', 10);
         $lineId = (int) self::$db->value('SELECT id FROM bond_line WHERE doc_id = ?', [$t['doc_id']]);
-        self::refused(403, 'role_not_allowed', fn () => $this->bond->correct($this->staffUser('bond_keeper'), self::form(), $lineId, 4, 'typed ten, took six'));
+        self::refused(403, 'role_not_allowed', fn () => $this->bond->correct($this->keeper(), self::form(), $lineId, 4, 'typed ten, took six'));
         $r = $this->bond->correct($this->staffUser('stock_controller'), self::form(), $lineId, 4, 'typed ten, took six');
         self::assertSame(['BCR-000001', 4, 6], [$r['number'], $r['corrected'], $r['left']]);
         $this->assertBal(24, 0, 0, $sku, 'BOND');

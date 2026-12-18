@@ -57,6 +57,22 @@ abstract class BondTestCase extends MappingTestCase
         return $sku;
     }
 
+    /**
+     * The bond keeper's job switched on or off (staff.bond_keeper, 0107; CW-1279 BW22: off, the job holds nothing). IntegrationTestCase puts it
+     * back off before the next test.
+     */
+    protected static function switchKeeper(bool $on): void
+    {
+        self::$db->exec("UPDATE app_setting SET value_json = CAST(? AS JSON) WHERE setting_key = 'staff.bond_keeper'", [$on ? '"on"' : '"off"']);
+    }
+
+    /** A bond keeper (the job's switch on first): a person holding the job alone. */
+    protected function keeper(): Caller
+    {
+        self::switchKeeper(true);
+        return $this->staffUser('bond_keeper');
+    }
+
     protected static function held(string $code, int $sku): int
     {
         return (int) (self::$db->value('SELECT qty FROM bond_stock WHERE place_id = ? AND sku_id = ?', [self::place($code), $sku]) ?? 0);
