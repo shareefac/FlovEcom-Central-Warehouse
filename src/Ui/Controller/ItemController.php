@@ -254,7 +254,7 @@ final class ItemController
             ksort($dupGroups);
         }
         $cardVars = self::cardVars($ctx, $id, $canEdit);
-        $top = self::top($ctx, $id, $sku, $cardVars, $totals, $ledger);
+        $top = self::top($ctx, $id, $sku, $cardVars, $totals + ['shelf' => $shelf, 'bond' => $elsewhere], $ledger);
         $activeSupplies = $suppliers === null ? null : count(array_filter($suppliers, static fn (array $r): bool => $r['active']));
         $groupVars = self::groupVars($ctx, $id, $sku);
         return $ctx->page('item', $cardVars + $top + [
@@ -456,7 +456,8 @@ final class ItemController
      *
      * @param array<string, mixed> $sku Queries::sku()
      * @param array<string, mixed> $cardVars cardVars()
-     * @param array<string, int|string> $totals the sellable warehouses' sums
+     * @param array<string, mixed> $totals the shops' sums (CW-1279: the sellable warehouses and the bond while shown), with `shelf` (on hand
+     *        where it is sold from) and `bond` (the bond's units: name, on_hand)
      * @param list<array<string, mixed>> $ledger the recent movements as the page draws them
      * @return array<string, mixed>
      */
@@ -520,7 +521,7 @@ final class ItemController
             'top' => ['status' => $status, 'tone' => $tone, 'identity' => implode(' · ', $identity)],
             'actions' => $actions,
             'strip' => [
-                'shelf' => $shelf, 'bond' => $elsewhere, 'allocated' => (int) $totals['allocated'], 'held' => (int) $totals['held'], 'free' => (int) $totals['available'],
+                'shelf' => (int) $totals['shelf'], 'bond' => $totals['bond'], 'allocated' => (int) $totals['allocated'], 'held' => (int) $totals['held'], 'free' => (int) $totals['available'],
                 'incoming' => (int) $totals['incoming'], 'coming' => array_sum(array_column($coming, 'units')), 'first' => $coming[0] ?? null,
                 'canOpenPo' => $me->can('purchasing.view'), 'weekly' => $rate === null ? null : self::weekly((string) $rate, (int) $totals['available']),
             ],
