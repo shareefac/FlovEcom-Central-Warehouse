@@ -815,6 +815,11 @@ final class Settings
             // astra re-check of b581e70, K2; DL91), never by the settings screen or bin/settings.php
             throw new CwException('reserved_setting', 'delivery.rm_writes_held is set and cleared by the Royal Mail go-live kit only (under the bills\' lock)', 400);
         }
+        if ($key === \CW\Bond\BondSwitch::SETTING) {
+            // CW-1279 (R3-3; docs/decisions.md BWS4): the shops' view of the bond is switched by its own switch only (Bond > the switch,
+            // Bond\BondSwitch::set), which changes every channel's row and tells the shops in the same transaction under the same lock
+            throw new CwException('reserved_setting', \CW\Bond\BondSwitch::SETTING . ' is changed only by the switch "Show bond stock on the shops" (the Bond pages)', 400);
+        }
         $reason = \CW\Admin\ConfigHistory::reason($reason);
         return $this->db->transaction(function (Db $db) use ($caller, $key, $raw, $reason, $agreed, $seen): array {
             \CW\Admin\ConfigHistory::authorise($db, $caller);

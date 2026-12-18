@@ -55,6 +55,8 @@ final class SiteView
     public const MOVES_MAX_ROWS = 2000;
     /** How far before the first feed row of a page its ledger rows may lie (the rows of one transaction come before its feed row). */
     public const MOVES_MARGIN_SEC = 120;
+    /** CW-1279: the number of a bond record that moves stock between here and the bond (Bond\BondService::PREFIX put_in, take_out, correction). */
+    public const BOND_TRANSFER_REF = '/^B(PI|TO|CR)-[0-9]{6,}$/D';
 
     /**
      * The block of one listing (pure).
@@ -154,9 +156,12 @@ final class SiteView
     }
 
     /**
-     * The movements behind a page of changes (class docblock, `moves`): per item, the ledger rows of the channel's sellable
-     * warehouses created from $from - MOVES_MARGIN_SEC to $to that the site does not log itself, grouped by (type, ref), at most
-     * MOVES_PER_ITEM groups per item (the newest), at most MOVES_MAX_ROWS ledger rows read.
+     * The movements behind a page of changes (class docblock, `moves`): per item, the ledger rows of the warehouses the channel's figure
+     * counts (Availability::FIGURE_ROWS: the one it sells from, and the bond while it is shown, CW-1279 BWS10) created from $from - MOVES_MARGIN_SEC
+     * to $to that the site does not log itself, grouped by (type, ref), at most MOVES_PER_ITEM groups per item (the newest), at most
+     * MOVES_MAX_ROWS ledger rows read. The two legs of one of the bond's moves between the buildings (a put-in, a take-out, a correction of one:
+     * BOND_TRANSFER_REF) are ONE group by their number: with the bond shown they cancel out (the figure did not move, no line), without it the
+     * leg here is the line it always was.
      *
      * @param list<int> $skuIds
      * @return array<int, list<array{type: string, ref: ?string, units: int, last_id: int}>>
@@ -173,7 +178,7 @@ final class SiteView
             $rows = $db->all(
                 'SELECT l.id, l.sku_id, l.movement_type, COALESCE(l.doc_ref, l.order_ref) AS ref, '
                 . "IF(l.bucket IN ('on_hand', 'incoming'), l.qty_delta, -l.qty_delta) AS effect FROM stock_ledger l "
-                . 'JOIN channel_warehouse cw ON cw.warehouse_id = l.warehouse_id AND cw.channel_id = ? AND cw.is_sellable = 1 '
+                . 'JOIN channel_warehouse cw ON cw.warehouse_id = l.warehouse_id AND cw.channel_id = ? AND ' . \CW\Availability::FIGURE_ROWS . ' '
                 . 'WHERE l.created_at >= CAST(? AS DATETIME(6)) - INTERVAL ' . self::MOVES_MARGIN_SEC . " SECOND AND l.created_at <= CAST(? AS DATETIME(6)) AND l.sku_id IN ({$in}) "
                 . "AND l.movement_type NOT IN ({$sale}) ORDER BY l.id LIMIT " . self::MOVES_MAX_ROWS,
                 [$channelId, $from, $to, ...$chunk, ...self::SALE_TYPES],
@@ -183,8 +188,10 @@ final class SiteView
                 $sku = (int) $r['sku_id'];
                 $ref = $r['ref'] === null ? null : (string) $r['ref'];
                 $type = (string) $r['movement_type'];
-                // Orders' cancels and returns: one group per type (their refs are order numbers, many per page).
-                $k = in_array($type, ['cancel', 'uncancel', 'return'], true) ? $type : $type . "\0" . ($ref ?? '');
+                // Orders' cancels and returns: one group per type (their refs are order numbers, many per page). CW-1279: a bond transfer's two
+                // legs, one group by its number (the type of its first leg read).
+                $bondMove = in_array($type, ['transfer_out', 'transfer_in'], true) && $ref !== null && preg_match(self::BOND_TRANSFER_REF, $ref) === 1;
+                $k = in_array($type, ['cancel', 'uncancel', 'return'], true) ? $type : ($bondMove ? "bond\0" . $ref : $type . "\0" . ($ref ?? ''));
                 $g = $groups[$sku][$k] ?? ['type' => $type, 'ref' => in_array($type, ['cancel', 'uncancel', 'return'], true) ? null : $ref, 'units' => 0, 'last_id' => 0];
                 $g['units'] += (int) $r['effect'];
                 $g['last_id'] = max($g['last_id'], (int) $r['id']);

@@ -175,8 +175,9 @@ final class DocGrid
 
     /**
      * The current stock of a document's items (the owner, 6 Nov 2026: "in purchase order and purchase invoice need to show current item
-     * stock"; docs/decisions.md KG34): per item, on hand in the SELLABLE warehouses (the item page's "on hand") and what is on its way to
-     * them (its "incoming"), by the one existing reader (Purchasing::stockOf: one query for all the page's items, chunks of 1,000).
+     * stock"; docs/decisions.md KG34): per item, on hand in the SELLABLE warehouses and the bond (CW-1279 BWS6: the stock ours to sell, each
+     * warehouse once) and what is on its way to them (its "incoming"), by the one existing reader (Purchasing::stockOf: one query for all the
+     * page's items, chunks of 1,000).
      *
      * @param list<int|null> $skuIds
      * @return array<int, array{on_hand: int, coming: int}>

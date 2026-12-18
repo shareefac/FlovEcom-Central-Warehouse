@@ -22,7 +22,8 @@ use CW\Settings;
  *   R = supplier.review_days ?? reorder.default_review_days
  *   S = item.safety_days ?? brand.safety_days ?? reorder_supplier.safety_days (the main supplier's; pack G, PG6) ?? reorder.default_safety_days
  *   φ = item.demand_factor ?? brand.demand_factor ?? 1.00;  d = rate(s) × φ
- * then ReorderMath. Available A: `cw` = Σ sellable warehouses (on_hand - allocated - held); `site` = Σ over the item's
+ * then ReorderMath. Available A: `cw` = Σ sellable warehouses and the bond, each once (on_hand - allocated - held; Purchasing::stockOf,
+ * CW-1279 BWS6); `site` = Σ over the item's
  * vapeandgo listings of u × its usable site stock (sellable: max(0, stock); unsellable: 0; In-Stock mode or negative
  * flagged site_stock_unreliable, I78), labelled with its snapshot date. On order O = PurchaseOrders::onOrder;
  * in drafts D = PurchaseOrders::inDrafts (shown, never counted). Never suggested (k = 0, shown only with show=all):

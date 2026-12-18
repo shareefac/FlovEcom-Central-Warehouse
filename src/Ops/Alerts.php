@@ -58,6 +58,8 @@ use CW\Settings;
  *     est_cache_missing    the kept rows' table or the must-match revision's row missing or not readable by the app login (pages draw no estimate)
  *     est_listed           the last note's parcels billed not on their order or with their bill replaced or undone above delivery.est_alert_listed
  *     est_unread_old       an unread account's parcels (Q3) estimated for more than 90 days
+ *   the bonded warehouse, while there is one (CW-1279, docs/decisions.md BWS8; Bond\ReleaseList::health):
+ *     bond_release_waiting  a paid order here waiting longer than bond.release_alert_hours for stock to be taken out of the bond
  *   "Claude reads uploads", only while it is switched on (CW-1182, docs/decisions.md AI17; DocumentReader::health):
  *     ai_waiting         a document waiting more than 10 minutes to be read (the reader, bin/ai_read.php, is not running or is stuck)
  *     ai_reader_failed   the reader's last run failed (an error, or it never ended), until a run ends well
@@ -136,6 +138,10 @@ final class Alerts
         // Claude reads the upload (AI17): a document waiting too long, the reader's last run failed; quiet while reading is switched off
         foreach (\CW\Ai\DocumentReader::health($this->db, Clock::now()) as $p) {
             $out[] = $p + ['channel' => null, 'channel_id' => null, 'name' => null, 'mode' => null];
+        }
+        // CW-1279 (BWS8): paid orders waiting longer than bond.release_alert_hours for a take-out from the bond; quiet while there is no bond
+        foreach (\CW\Bond\ReleaseList::health($this->db, Clock::now()) as $p) {
+            $out[] = $p;
         }
         return $out;
     }

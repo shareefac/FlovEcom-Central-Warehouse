@@ -66,6 +66,8 @@ final class ChannelAdmin
         }
         $key = ApiKey::generate();
         $id = $this->db->transaction(function (Db $db) use ($code, $name, $warehouseCode, $ips, $mode, $ttlSec, $key, $types, $kind): int {
+            // CW-1279 (R3-3; docs/decisions.md BWS4): the bond switch's lock first; a new channel selling from MAIN while it is on shows the bond too
+            $bondOn = Bond\BondSwitch::shareLock($db);
             if ($db->value('SELECT id FROM channel WHERE code = ?', [$code]) !== null) {
                 throw new CwException('channel_exists', "channel {$code} already exists (use bin/rotate_key.php for a new key)", 409);
             }
@@ -92,6 +94,9 @@ final class ChannelAdmin
                     [$code, $name, $mode, ApiKey::hash($key), json_encode($ips, JSON_THROW_ON_ERROR), $ttlSec, json_encode($types, JSON_THROW_ON_ERROR), $kind],
                 );
             $db->exec('INSERT INTO channel_warehouse (channel_id, warehouse_id, is_sellable) VALUES (?, ?, 1)', [$id, (int) $wh['id']]);
+            if ($bondOn) {
+                Bond\BondSwitch::showOn($db, $id);
+            }
             Audit::write($db, Caller::system('channel_admin'), 'channel.create', 'channel', $code, null,
                 ['mode' => $mode, 'warehouse' => $warehouseCode, 'allowed_ips' => $ips, 'reserve_ttl_sec' => $ttlSec, 'movement_types' => $types]
                 + ($kind === ChannelKind::SITE ? [] : ['kind' => $kind]));

@@ -38,7 +38,10 @@ use DateTimeImmutable;
  * the value of the stock is IM8's business (Valuation.php), not this class's.
  *
  * flush() also raises the oversell flags of non-sale paths (R6): a strict/stopped item whose
- * availability at a sellable warehouse fell in this operation and ended below zero.
+ * availability at a sellable warehouse fell in this operation and ended below zero. CW-1279 (B2; PLAN s6.2, s6.4; R3-4; docs/decisions.md
+ * BWS2, BWS3, BWS9): "availability" is the figure the shops see: the sellable warehouse PLUS the bond while it is shown (per item, the NET change of
+ * both and their final sum, Codex #6); a move between here and the bond (a put-in, a take-out, a correction of one) is never flagged. A change
+ * at the bond writes the item's feed row whether or not a channel shows the bond (R3-4).
  *
  * The bonded warehouse (CW-1279, warehouse.kind = 'bond'; docs/decisions.md BW5; PLAN s5): apply() refuses every write to it (409
  * bond_warehouse), whoever calls; only applyBond(), with the pass only Bond\BondService draws, books there, and returns the ledger row's id
@@ -78,6 +81,8 @@ final class Stock
     private array $negChecked = [];
     /** @var array<string, array<string, mixed>> per balance: the last movement that lowered availability (R6) */
     private array $lastFall = [];
+    /** @var array<string, bool> CW-1279: balances this operation moved by a bond transfer (applyBond, a put-in / take-out leg or its correction) */
+    private array $bondTransfer = [];
     /** @var list<array{0: int, 1: int}> [sku_id, stock_ledger id] of this operation's on_hand rows, in apply (= ledger id) order */
     private array $valuePending = [];
     /** Db::transactionSerial() of the transaction that wrote $valuePending (I7: a rolled-back operation leaves stale entries) */
@@ -145,6 +150,7 @@ final class Stock
         $this->availDelta = [];
         $this->negChecked = [];
         $this->lastFall = [];
+        $this->bondTransfer = [];
 
         $uniq = [];
         foreach ($pairs as [$wh, $sku]) {
@@ -233,6 +239,10 @@ final class Stock
         }
         if (isset($m['unit_cost']) || isset($m['document_id']) || isset($m['channel_id'])) {
             throw new \LogicException('a bond record\'s row carries no cost, document or channel (BW5)');
+        }
+        if (in_array($m['type'], ['transfer_out', 'transfer_in'], true)) {
+            // CW-1279 B2 (BWS3): a leg of a move between here and the bond; never an oversell of its own (flagShortfalls)
+            $this->bondTransfer[self::key($warehouseId, $skuId)] = true;
         }
         return $this->write($warehouseId, $skuId, 'on_hand', $delta, $m, false)[1]
             ?? throw new \LogicException('a bond row was not written');
@@ -391,12 +401,15 @@ final class Stock
                 continue;
             }
             [$wh, $sku] = array_map('intval', explode(':', $k));
-            if ($this->isSellable($wh)) {
+            // CW-1279 (R3-4, Codex #5; BWS9): a change at the bond writes the item's row whether or not a channel shows it now (a switch committing
+            // meanwhile then never misses it; a row with no change of figure only makes the sites read the same value again)
+            if ($this->isSellable($wh) || $this->isBond($wh)) {
                 $skus[$sku] = true;
             }
         }
         $this->availDelta = [];
         $this->lastFall = [];
+        $this->bondTransfer = [];
         $ids = array_keys($skus);
         if ($ids === []) {
             return;
@@ -511,44 +524,87 @@ final class Stock
     }
 
     /**
-     * §4 "always flagged ... never silent" for every path other than a sale (R6): for each balance
-     * of this operation at a sellable warehouse whose availability FELL and ended below zero, on a
-     * strict or stopped item, one oversell_event. Kinds: count_short (a count found fewer units
-     * than are promised), reset_short (a dispatch reset before the count, reported after it),
-     * adopt_short (units sold while the listing was unlinked, adopted at link time) and
-     * movement_short (erp_sale, write_off, supplier_return, adjustment, transfer_out, ...).
-     * shortfall = min(fall, -available). Deduplicated per operation key and balance.
-     * The policy is read without a lock: setPolicy() locks the item's balances first, and this
+     * §4 "always flagged ... never silent" for every path other than a sale (R6): for each item of this operation whose availability FELL and
+     * ended below zero, on a strict or stopped item, one oversell_event. Kinds: count_short (a count found fewer units than are promised),
+     * reset_short (a dispatch reset before the count, reported after it), adopt_short (units sold while the listing was unlinked, adopted at
+     * link time) and movement_short (erp_sale, write_off, supplier_return, adjustment, transfer_out, ...). shortfall = min(fall, -available).
+     * Deduplicated per operation key and balance. The policy is read without a lock: setPolicy() locks the item's balances first, and this
      * operation holds them.
+     *
+     * CW-1279 (B2; PLAN s6.4; Codex #6; docs/decisions.md BWS2, BWS3): "availability" is the figure the shops see, judged at the sellable
+     * warehouse W: W plus every warehouse shown with it (shows_stock rows of the channels selling from W: the bond while the switch is on). Per
+     * item: the NET change of W and the shown bond in this operation, and their final SUM, computed before the filter: a fall of the bond (its
+     * count found less) is flagged though the bond stays above 0, a fall at W covered by the bond is not. The event stays on W's balance (where
+     * the orders are), available_after the shops' figure. The shown set is read only when a candidate needs it; the bond's figure of an item
+     * this operation did not lock is read without a lock (every bond record holds W's balance too, and this operation holds it). A leg of a
+     * move between here and the bond (a put-in, a take-out, a correction of one: applyBond's transfers) is never flagged, shown or not (the
+     * lead's decision on B1: the stock is still ours, the release list shows the orders it leaves short).
      */
     private function flagShortfalls(): void
     {
-        $cand = [];
+        $fell = [];
         foreach ($this->availDelta as $k => $d) {
             $m = $this->lastFall[$k] ?? null;
-            if ($d >= 0 || $m === null || in_array($m['type'], self::UNFLAGGED, true)) {
+            if ($d >= 0 || $m === null || in_array($m['type'], self::UNFLAGGED, true) || isset($this->bondTransfer[$k])) {
                 continue;
             }
             [$wh, $sku] = array_map('intval', explode(':', $k));
-            if (!$this->isSellable($wh) || $this->available($wh, $sku) >= 0) {
+            if ($this->isSellable($wh) || $this->isBond($wh)) {
+                $fell[$k] = [$wh, $sku];
+            }
+        }
+        if ($fell === []) {
+            return;
+        }
+        // The anchors: the sellable warehouse of each figure that may have gone below 0. Its own figure is the floor of the shops' (a shown
+        // bond's on hand is never below 0): at 0 or above, nothing to flag and nothing more to read.
+        $shown = null;
+        $cand = [];
+        foreach ($fell as [$wh, $sku]) {
+            if ($this->isSellable($wh)) {
+                if ($this->available($wh, $sku) < 0) {
+                    $cand[self::key($wh, $sku)] = [$wh, $sku];
+                }
                 continue;
             }
-            $cand[$k] = [$wh, $sku, $d, $m];
+            $shown ??= $this->shownBy();
+            foreach ($shown as $sell => $with) {
+                if (in_array($wh, $with, true) && isset($this->rows[self::key($sell, $sku)]) && $this->available($sell, $sku) < 0) {
+                    $cand[self::key($sell, $sku)] = [$sell, $sku];
+                }
+            }
         }
         if ($cand === []) {
             return;
         }
+        $shown ??= $this->shownBy();
         $skuIds = array_values(array_unique(array_map(static fn (array $c): int => $c[1], $cand)));
         $policy = [];
         foreach ($this->db->all('SELECT id, sell_policy FROM sku WHERE id IN (' . implode(',', array_fill(0, count($skuIds), '?')) . ')', $skuIds) as $r) {
             $policy[(int) $r['id']] = (string) $r['sell_policy'];
         }
-        foreach ($cand as [$wh, $sku, $d, $m]) {
+        foreach ($cand as [$wh, $sku]) {
             $p = $policy[$sku] ?? 'legacy';
             if (!in_array($p, ['strict', 'stopped'], true)) {
                 continue; // legacy: not protected yet; backorder: below zero is intended
             }
+            $k = self::key($wh, $sku);
+            $net = $this->availDelta[$k] ?? 0;
             $avail = $this->available($wh, $sku);
+            $m = isset($fell[$k]) ? $this->lastFall[$k] : null;
+            $with = [];
+            foreach ($shown[$wh] ?? [] as $b) {
+                $bk = self::key($b, $sku);
+                $net += $this->availDelta[$bk] ?? 0;
+                $with[$b] = isset($this->rows[$bk]) ? $this->available($b, $sku) : $this->unlockedAvailable($b, $sku);
+                $avail += $with[$b];
+                if ($m === null && isset($fell[$bk])) {
+                    $m = $this->lastFall[$bk];
+                }
+            }
+            if ($net >= 0 || $avail >= 0 || $m === null) {
+                continue;
+            }
             $kind = match ($m['type']) {
                 'count' => 'count_short',
                 'unship' => 'reset_short',
@@ -559,12 +615,35 @@ final class Stock
             $this->db->exec(
                 'INSERT INTO oversell_event (warehouse_id, sku_id, channel_id, reservation_id, order_ref, kind, shortfall, available_after, detail, dedupe_key) '
                 . 'VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id',
-                [$wh, $sku, $m['channel_id'] ?? null, $m['order_ref'] ?? null, $kind, min(-$d, -$avail), $avail,
-                    Idempotency::json(['policy' => $p, 'movement' => $m['type'], 'fall' => -$d, 'actor' => $m['actor'],
-                        'doc_ref' => $m['doc_ref'] ?? null, 'unit_id' => $m['unit_id'] ?? null, 'note' => $m['note'] ?? null]),
+                [$wh, $sku, $m['channel_id'] ?? null, $m['order_ref'] ?? null, $kind, min(-$net, -$avail), $avail,
+                    Idempotency::json(['policy' => $p, 'movement' => $m['type'], 'fall' => -$net, 'actor' => $m['actor'],
+                        'doc_ref' => $m['doc_ref'] ?? null, 'unit_id' => $m['unit_id'] ?? null, 'note' => $m['note'] ?? null]
+                        + ($with === [] ? [] : ['here' => $this->available($wh, $sku), 'shown' => $with])),
                     $opKey === null ? null : mb_strcut("{$kind}:{$m['actor']}:{$opKey}:{$wh}:{$sku}", 0, 191, 'UTF-8')],
             );
         }
+    }
+
+    /**
+     * CW-1279 (B2): per sellable warehouse, the warehouses shown with it (the shows_stock rows of the channels selling from it: the bond while
+     * the switch is on). Read when needed, never cached across operations (the switch may change between them).
+     *
+     * @return array<int, list<int>>
+     */
+    public function shownBy(): array
+    {
+        $out = [];
+        foreach ($this->db->all('SELECT DISTINCT c.warehouse_id AS sell, s.warehouse_id AS shown FROM channel_warehouse s '
+            . 'JOIN channel_warehouse c ON c.channel_id = s.channel_id AND c.is_sellable = 1 WHERE s.shows_stock = 1 ORDER BY sell, shown') as $r) {
+            $out[(int) $r['sell']][] = (int) $r['shown'];
+        }
+        return $out;
+    }
+
+    /** A balance's availability read without a lock (0 when it has no row): a shown bond's, under the lock of its sellable warehouse's balance. */
+    private function unlockedAvailable(int $warehouseId, int $skuId): int
+    {
+        return (int) ($this->db->value('SELECT on_hand + incoming - allocated - held FROM stock_balance WHERE warehouse_id = ? AND sku_id = ?', [$warehouseId, $skuId]) ?? 0);
     }
 
     /**
@@ -652,6 +731,10 @@ final class Stock
     /**
      * Points a channel at another sellable warehouse (v1: exactly one per channel, D9). Every
      * listing of the channel changes, so the feed tells the site to re-snapshot.
+     *
+     * CW-1279 (B2; R3-3, Codex #2; docs/decisions.md BWS4): first the bond switch's lock (its setting row, FOR SHARE: a move waits for the
+     * switch and the switch for every move, before any channel lock or the feed clock); a channel that shows the bond never moves (409
+     * shows_bond: switch the bond off the shops first); a channel moved TO the warehouse here while the switch is on shows the bond from then on.
      */
     public function assignSellableWarehouse(Caller $caller, int $channelId, string $warehouseCode, string $idemKey): OpResult
     {
@@ -659,6 +742,7 @@ final class Stock
             $caller, $idemKey, 'channel.warehouse', '/v1/channels/' . $channelId . '/warehouse',
             ['channel_id' => $channelId, 'warehouse' => $warehouseCode], 'channel', (string) $channelId,
             function (Db $db) use ($channelId, $warehouseCode): OpResult {
+                $bondOn = Bond\BondSwitch::shareLock($db);
                 if ($db->one('SELECT id FROM channel WHERE id = ? FOR UPDATE', [$channelId]) === null) {
                     throw new CwException('unknown_channel', 'no such channel', 404);
                 }
@@ -673,8 +757,15 @@ final class Stock
                 if ($from !== null && (int) $from === (int) $wh['id']) {
                     return OpResult::of(200, ['result' => 'unchanged', 'warehouse' => $warehouseCode]);
                 }
+                if ($db->value('SELECT 1 FROM channel_warehouse WHERE channel_id = ? AND shows_stock = 1 LIMIT 1', [$channelId]) !== null) {
+                    return OpResult::of(409, ['error' => 'shows_bond', 'message' => 'this channel\'s websites show the bond\'s stock (Show bond stock on the shops '
+                        . 'is on): it keeps selling from where it does until that is switched off']);
+                }
                 $db->exec('DELETE FROM channel_warehouse WHERE channel_id = ? AND is_sellable = 1', [$channelId]);
                 $db->exec('INSERT INTO channel_warehouse (channel_id, warehouse_id, is_sellable) VALUES (?, ?, 1)', [$channelId, (int) $wh['id']]);
+                if ($bondOn) {
+                    Bond\BondSwitch::showOn($db, $channelId);
+                }
                 $this->channelChanged($channelId, 'warehouse');
                 return OpResult::of(200, ['result' => 'changed', 'warehouse' => $warehouseCode, 'from_warehouse_id' => $from]);
             },

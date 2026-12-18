@@ -48,6 +48,7 @@ final class DeliveryEstimateRevisionGuardTest extends TestCase
             . '(store, which moves the revision on); a failed step B undoes it (abandon, sweep: they move it on)',
         'src/Profit/RoyalMailBills.php|setHold' => 'app_setting rm_writes_held (the Royal Mail go-live kit\'s hold): not an estimate setting',
         'src/Ai/AiSettings.php|restoreKeyRow' => 'app_setting of the AI reader (its key row): not an estimate setting',
+        'src/Bond/BondSwitch.php|set' => 'app_setting bond.shown_on_shops (CW-1279: whether the websites show the bond\'s stock): not an estimate setting',
         'src/ChannelAdmin.php|create' => 'a new channel: the estimate reads channel id and code only; the stamp\'s belt (shops) moves with a new one',
         'src/ChannelAdmin.php|rotateKey' => 'channel api_key_hash: not read by the estimate',
         'src/ChannelAdmin.php|configure' => 'channel mode, allowed IPs, site writer, movement types: not read by the estimate',

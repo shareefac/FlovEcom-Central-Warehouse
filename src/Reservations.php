@@ -170,7 +170,7 @@ final class Reservations
                     // CW-1193 (RV1): an extension is a change of the hold: its revision moves (a release decided before it is refused, RV3)
                     $this->db->exec('UPDATE reservation SET expires_at = ?, revision = revision + 1 WHERE id = ?', [Clock::db($expires), $res['id']]);
                     return OpResult::of(200, $base + ['result' => 'extended', 'status' => 'held', 'attempt' => $res['attempt'], 'revision' => $res['revision'] + 1,
-                        'expires_at' => Clock::iso(Clock::db($expires)), 'lines' => $this->heldViews($res['id'], $lines)]);
+                        'expires_at' => Clock::iso(Clock::db($expires)), 'lines' => $this->heldViews($res['id'], $lines, $ch['id'])]);
                 }
                 return OpResult::of(422, $base + ['error' => 'lines_changed', 'status' => 'held', 'attempt' => $res['attempt'], 'revision' => $res['revision'],
                     'expires_at' => self::holdExpiry($res), 'message' => 'the order is held with other lines; release it first']);
@@ -198,6 +198,8 @@ final class Reservations
         }
         $this->stock->lock($pairs);
         $skus = $this->lockSkus(array_column($pairs, 1));
+        // CW-1279 (B2; PLAN s6.3, Codex #3): the shown bond's units on top, read AFTER the balance locks (a bond record holds this balance too)
+        $shown = $this->shownOnHand($ch['id'], array_column($pairs, 1));
 
         $need = [];
         foreach ($lines as $line) {
@@ -218,7 +220,7 @@ final class Reservations
             }
             $sku = $l['sku_id'];
             $policy = $skus[$sku]['policy'];
-            $avail = $this->stock->available($wh, $sku);
+            $avail = $this->stock->available($wh, $sku) + ($shown[$sku] ?? 0);
             $problem = null;
             if ($refusable) {
                 // A legacy line is never refused (§2.3), even on a quarantined listing (R8).
@@ -270,7 +272,7 @@ final class Reservations
         foreach ($views as $i => $v) {
             if ($v['kind'] !== 'unlinked') {
                 $l = $snap[$v['variant_id']];
-                $views[$i]['available'] = self::listingUnits($this->stock->available($wh, (int) $l['sku_id']), $l['u']);
+                $views[$i]['available'] = self::listingUnits($this->stock->available($wh, (int) $l['sku_id']) + ($shown[(int) $l['sku_id']] ?? 0), $l['u']);
                 $views[$i]['result'] = 'held';
             }
         }
@@ -282,12 +284,15 @@ final class Reservations
      * The per-line payload of an extended hold (A17): the keys of a fresh hold's lines, in the same
      * order. Item, u and warehouse are the units' snapshot (what the hold sits on); kind (policy),
      * code, quarantined and available are read as they are now, without locks: an extension moves
-     * no bucket, and READ COMMITTED reads the latest committed balance.
+     * no bucket, and READ COMMITTED reads the latest committed balance. CW-1279 (B2; Codex #3): available
+     * is the shops' figure, the unit's warehouse plus the warehouses $channelId shows (the bond while the
+     * switch is on), summed in ONE statement per warehouse (one moment: a take-out in between is never
+     * counted twice or not at all).
      *
      * @param list<array{variant_id: string, qty: int, unit_ids: list<string>}> $lines
      * @return list<array<string, mixed>>
      */
-    private function heldViews(int $reservationId, array $lines): array
+    private function heldViews(int $reservationId, array $lines, int $channelId): array
     {
         $units = [];
         foreach ($this->unitsOf($reservationId) as $id => $u) {
@@ -326,13 +331,17 @@ final class Reservations
         foreach ($balances as [$wh, $sku]) {
             $byWarehouse[$wh][] = $sku;
         }
+        // CW-1279 (B2; Codex #3): the warehouses the channel shows on top (the bond while the switch is on), summed into each balance's figure in
+        // ONE statement (READ COMMITTED: one moment), so a take-out committing in between is never counted twice or not at all.
+        $shown = Availability::shownWarehouses($this->db, $channelId);
         $avail = [];
         foreach ($byWarehouse as $wh => $whSkus) {
+            $set = array_values(array_unique([(int) $wh, ...$shown]));
             foreach (array_chunk($whSkus, 1000) as $chunk) {
                 foreach ($this->db->all(
-                    'SELECT sku_id, on_hand + incoming - allocated - held AS available FROM stock_balance WHERE warehouse_id = ? AND sku_id IN ('
-                    . implode(',', array_fill(0, count($chunk), '?')) . ')',
-                    [$wh, ...$chunk],
+                    'SELECT sku_id, SUM(on_hand + incoming - allocated - held) AS available FROM stock_balance WHERE warehouse_id IN ('
+                    . implode(',', array_fill(0, count($set), '?')) . ') AND sku_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') GROUP BY sku_id',
+                    [...$set, ...$chunk],
                 ) as $r) {
                     $avail[Stock::key((int) $wh, (int) $r['sku_id'])] = (int) $r['available'];
                 }
@@ -677,10 +686,12 @@ final class Reservations
         };
         $oversell = [];
         $live = $ch['mode'] === 'live';
+        // CW-1279 (B2; PLAN s6.4): short is judged on the shops' figure, here plus the bond the channel shows (read after the balance locks)
+        $shown = $unheld === [] ? [] : $this->shownOnHand($ch['id'], array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($unheld)));
         foreach ($unheld as $k => $units) {
             [$wh, $sku] = array_map('intval', explode(':', $k));
             $policy = $skus[$sku]['policy'];
-            $avail = $this->stock->available($wh, $sku);
+            $avail = $this->stock->available($wh, $sku) + ($wh === $ch['warehouse_id'] ? ($shown[$sku] ?? 0) : 0);
             $quarantined = $unheldQuarantined[$k] ?? 0;
             if ($live && $policy === 'stopped') {
                 // A sale CW always refuses on a live site got through without a hold (an outage
@@ -863,8 +874,10 @@ final class Reservations
      * none) returns the stored result (the cancel happened). Under stock.cancel_reason_rule = on, a paid unit cancelled not restockable with the
      * reason not_on_shelf is judged from CW's own figures at its sale warehouse BEFORE this cancel, read under the balance lock (less the units
      * of the same item this call already took off the shelf before it: F5): stock on its way
-     * (incoming above 0) or nothing on the shelf (on hand 0 or below) = only freed (allocated -u, as a restockable cancel; no write-off, no VERIFY
-     * move, no mark; outcome on_its_way); else the rule above as before PLUS one Count today mark (count_review not_on_shelf, one open per
+     * (incoming above 0) or nothing on the shelf (on hand 0 or below) or - CW-1279 (R3-8; docs/decisions.md BWS5) - a pack bigger than what is
+     * on the shelf (u > on hand, whole packs) of an item the bond holds while the channel shows it (it waits for a take-out) = only freed
+     * (allocated -u, as a restockable cancel; no write-off, no VERIFY move, no mark; outcome on_its_way); else the rule above as before PLUS one
+     * Count today mark (count_review not_on_shelf, one open per
      * warehouse and item, a second report adds to it). The item stays on sale: no rule or mode of it is ever changed. The reason is written on the
      * cancel's own allocated row (NOTE_*, `reason_<word>`). damaged / other, a restockable cancel, a held unit, the rule off: as before. An
      * orders_only shop never gets here with a reason (the controller ignores it).
@@ -913,12 +926,16 @@ final class Reservations
                 $this->stock->lock($pairs);
                 // SW14: the figures each paid unit's balance had BEFORE this cancel (read under its lock, before any movement of this call)
                 $before = [];
+                $bondCover = [];
                 if ($judge) {
                     foreach ($units as $u) {
                         if ($u['sku_id'] !== null && $u['state'] === 'allocated') {
                             $before[Stock::key($u['warehouse_id'], $u['sku_id'])] ??= $this->stock->row($u['warehouse_id'], $u['sku_id']);
                         }
                     }
+                    // CW-1279 (B2; R3-8): the bond the channel shows, read after the balance locks: a pack bigger than what is here, of an item the
+                    // bond holds, is waiting for a take-out, not lost from the shelf
+                    $bondCover = $this->shownOnHand((int) $ctx['channel']['id'], array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($before)));
                 }
                 if ($skuIds !== []) {
                     $this->stock->lockValueClocks($skuIds);
@@ -954,7 +971,8 @@ final class Reservations
                         // so one call judges as the same cancels sent one by one)
                         $bKey = Stock::key($u['warehouse_id'], $u['sku_id']);
                         $b = $judge && $u['state'] === 'allocated' ? ($before[$bKey] ?? null) : null;
-                        $onItsWay = $b !== null && ($b['incoming'] > 0 || $b['on_hand'] <= 0);
+                        $onItsWay = $b !== null && ($b['incoming'] > 0 || $b['on_hand'] <= 0
+                            || ($u['warehouse_id'] === (int) $ctx['channel']['warehouse_id'] && ($bondCover[$u['sku_id']] ?? 0) > 0 && $u['u'] > $b['on_hand']));
                         $note = $reason === null ? null : ($b === null ? 'reason_' . $reason : ($onItsWay ? self::NOTE_ON_ITS_WAY : self::NOTE_TO_COUNT));
                         $m = $this->move('cancel', $caller, $orderRef, $id, $idemKey, $note);
                         $this->stock->apply($u['warehouse_id'], $u['sku_id'], $u['state'], -$u['u'], $m);
@@ -1701,10 +1719,12 @@ final class Reservations
     {
         $oversell = [];
         ksort($fallen, SORT_STRING);
+        // CW-1279 (B2; PLAN s6.4): the shops' figure, here plus the bond the channel shows (read after the balance locks)
+        $shown = $fallen === [] ? [] : $this->shownOnHand($ch['id'], array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($fallen)));
         foreach ($fallen as $k => $units) {
             [$wh, $sku] = array_map('intval', explode(':', $k));
             $policy = $skus[$sku]['policy'];
-            $avail = $this->stock->available($wh, $sku);
+            $avail = $this->stock->available($wh, $sku) + ($wh === $ch['warehouse_id'] ? ($shown[$sku] ?? 0) : 0);
             if (!in_array($policy, ['strict', 'stopped'], true) || $avail >= 0) {
                 continue; // legacy: today's behaviour; backorder: below zero is intended
             }
@@ -2126,6 +2146,36 @@ final class Reservations
         }
         return ['id' => (int) $row['id'], 'code' => (string) $row['code'], 'mode' => (string) $row['mode'],
             'ttl' => (int) $row['reserve_ttl_sec'], 'warehouse_id' => (int) $row['sell_warehouse_id'], 'kind' => ChannelKind::fromRow($row)];
+    }
+
+    /**
+     * CW-1279 (B2; PLAN s6.3, s6.4, R3-8; docs/decisions.md BWS2): per item, the units the channel's websites see ON TOP of where it sells from:
+     * the shown warehouses' on_hand + incoming - allocated - held (the bond's on hand while the switch is on; its other buckets are always 0),
+     * read without a lock AFTER the caller locked these items' balances here (every bond record locks the item's balance here too, so the bond's
+     * figure cannot move under the caller). [] when the channel shows nothing (one small read of its rows).
+     *
+     * @param list<int> $skuIds
+     * @return array<int, int>
+     */
+    private function shownOnHand(int $channelId, array $skuIds): array
+    {
+        $skuIds = array_values(array_unique(array_map('intval', $skuIds)));
+        if ($skuIds === []) {
+            return [];
+        }
+        $shown = Availability::shownWarehouses($this->db, $channelId);
+        if ($shown === []) {
+            return [];
+        }
+        $out = [];
+        foreach (array_chunk($skuIds, 1000) as $chunk) {
+            foreach ($this->db->all('SELECT sku_id, SUM(on_hand + incoming - allocated - held) AS a FROM stock_balance WHERE warehouse_id IN ('
+                . implode(',', array_fill(0, count($shown), '?')) . ') AND sku_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') GROUP BY sku_id',
+                [...$shown, ...$chunk]) as $r) {
+                $out[(int) $r['sku_id']] = (int) $r['a'];
+            }
+        }
+        return $out;
     }
 
     /** @param array{ttl: int} $ch */
