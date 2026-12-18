@@ -25218,12 +25218,17 @@ snapshot rule or other page changes: the reason is a label only (RPL8).
 
 **RPL16. Go-live and the way back.** Migrate 0106 with the release (`install_cron.sh --migrate`, as every migration): one ALTER of
 sale_order, ALGORITHM = COPY, LOCK = SHARED: MySQL 8.4 refuses ALGORITHM = INSTANT and ALGORITHM = INPLACE for a word added to this column's
-list (error 1845 on the test box, 18 Dec 2026; 0104 added the column INSTANT), so the table is copied once: reads go on, writes to sale_order
-(the order snapshots, the money job) wait for the copy and then go on, nothing refused or lost; timed in Migration0106Test at 80,000 orders
-(production 76,339 on 18 Dec 2026, 31 MB of rows + 21 MB of keys); the go-live runs it at a quiet moment. It runs only while the column
-holds 0104's list exactly. The way back is the ROLLBACK build, branch `cw1278-rollback` = main
-5031924e (CW-1277, live 17 Dec 2026) + 0106 byte for byte (RollbackReleaseTest: BEFORE_LAST 0105, ROLLBACK_FILES 0106; no grant entry). After
-a rollback a row holding the eighth word keeps it and the page shows its key as its reason; nothing else reads it.
+list (error 1845 on the test box, 18 Dec 2026; 0104 added the column INSTANT), so the table is copied once. CW is paused for it as for every
+`--migrate` install (install_cron.sh: public vhost off, php-fpm stopped, cron paused, running jobs waited for; the final review's M2): the
+shops keep selling and their connectors resend what CW could not take; the copy itself is seconds (Migration0106Test: 80,000 orders in 4.6 s
+on the test box; production 76,339 on 18 Dec 2026, 31 MB of rows + 21 MB of keys). Exactly one of three by the column's list now (the final
+review's M1): 0104's seven words: the ALTER; the eight already: nothing; anything else: the file stops (a select of the column
+cw_0106_stops_..., error 1054), nothing changed, 0106 not recorded. A stop or failure leaves the writers paused: fix and run
+`install_cron.sh --migrate` again, or the way back. The way back is the ROLLBACK build, branch `cw1278-rollback` = main 5031924e (CW-1277,
+live 17 Dec 2026) + 0106 byte for byte + this release's SnapshotBody::REPLACEMENT_REASONS line and Words label (the final review's M3: with
+the release before's seven-word list a shop's resend of an order holding the word would be a changed body, accepted, and turn it into
+`other`); RollbackReleaseTest: BEFORE_LAST 0105, ROLLBACK_FILES 0106, no grant entry. The kit checks the branch's diff from 5031924e is
+exactly those three. After a rollback the page lists the word after `other` (the release before's order) by its label.
 
 ## New items get "Vaping duty applies: No" when they are made (CW-1272, branch `cw-newitem-noduty`, 16 Dec 2026; I180-I184; no migration)
 

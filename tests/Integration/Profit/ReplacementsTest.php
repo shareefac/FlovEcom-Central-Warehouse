@@ -138,14 +138,13 @@ final class ReplacementsTest extends EstTestCase
             self::assertSame($r['total'][$k], array_sum(array_column($r['by_reason'], $k)), "by_reason: {$k} adds up to the total");
         }
         self::assertSame(3, $r['no_reason']);
-        $words = \CW\Profit\Replacements::REASONS;
-        self::assertSame(['customer_paid', 'none'], array_slice($words, -2), 'its own two last');
-        $shop = array_slice($words, 0, -2);
-        self::assertSame('other', end($shop), '"Other" after every named reason');
-        $sorted = \CW\Profit\SnapshotBody::REPLACEMENT_REASONS;
-        sort($sorted);
+        self::assertSame(['lost', 'damaged', 'faulty', 'wrong_item', 'missing', 'goodwill', 'returned_undelivered', 'other', 'customer_paid', 'none'],
+            \CW\Profit\Replacements::REASONS, 'the page\'s order: the named reasons, then "Other", then its own two');
+        $shop = array_slice(\CW\Profit\Replacements::REASONS, 0, -2);
+        $stored = \CW\Profit\SnapshotBody::REPLACEMENT_REASONS;
         sort($shop);
-        self::assertSame($sorted, $shop, 'every word of the snapshot\'s list, once');
+        sort($stored);
+        self::assertSame($stored, $shop, 'every word of the snapshot\'s list, once');
     }
 
     /**

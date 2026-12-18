@@ -100,7 +100,8 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * which the release before's Grants class gives them too; no entry to carry). The reason 'returned_undelivered' (CW-1278, docs/decisions.md
      * RPL16) goes live on top of main 5031924e (CW-1277, live 17 Dec 2026, no migration of its own), whose migrations stop at 0105; its rollback
      * source (branch cw1278-rollback) is that commit's code with 0106 added, byte for byte (one word added at the end of sale_order.repl_reason's
-     * list: no table, no grant change; the release before writes only its seven words and shows a stored eighth by its key). */
+     * list: no table, no grant change), AND this release's SnapshotBody::REPLACEMENT_REASONS line and its Words label (RPL16: a shop's resend
+     * keeps the word, never turns it into `other`). */
     public const ROLLBACK_FILES = ['0106_replacement_returned_undelivered.sql'];
     /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259,
      * CW-1211: none (the rollback source, 0104a5a3, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants

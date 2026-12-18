@@ -53,17 +53,15 @@ final class Migration0106Test extends IntegrationTestCase
         ];
     }
 
-    /** sha256 of every sale_order row (the repl columns with them), in key order, worked out in PHP a page at a time. */
+    /** sha256 of every sale_order row, EVERY column (as the server returns it, JSON per row: no two rows can read alike), in key order, a page at a time. */
     private static function rowsHash(Db $db): string
     {
         $h = hash_init('sha256');
         $after = [0, ''];
         do {
-            $rows = $db->all('SELECT channel_id, order_ref, order_no, paid_at, day, parent_ref, units, cost, sale_ex, delivery_ex, resends, resend_cost, margin_bp, '
-                . 'snapshot_version, first_at, updated_at, repl_kind, repl_reason, repl_of FROM sale_order WHERE (channel_id, order_ref) > (?, ?) '
-                . 'ORDER BY channel_id, order_ref LIMIT 5000', $after);
+            $rows = $db->all('SELECT * FROM sale_order WHERE (channel_id, order_ref) > (?, ?) ORDER BY channel_id, order_ref LIMIT 5000', $after);
             foreach ($rows as $r) {
-                hash_update($h, implode('|', array_map(static fn (mixed $v): string => $v === null ? '-' : (string) $v, $r)) . "\n");
+                hash_update($h, json_encode($r, JSON_THROW_ON_ERROR) . "\n");
             }
             $last = end($rows);
             if ($last !== false) {
@@ -114,7 +112,7 @@ final class Migration0106Test extends IntegrationTestCase
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $ms = intdiv(hrtime(true) - $t, 1_000_000);
         fwrite(STDERR, '[0106] applied to ' . self::ROWS . " orders in {$ms} ms\n");
-        self::assertLessThan(20_000, $ms, 'well under the migrator\'s 30 s metadata-lock wait (and the writers\' waits)');
+        self::assertLessThan(20_000, $ms, 'the copy\'s own time, measured (CW is paused for an install with --migrate: install_cron.sh)');
         $after = self::state($db);
         self::assertSame($rows, self::rowsHash($db), 'every row kept exactly, its reason with it');
         self::assertSame([self::AFTER], array_values(array_diff($after['cols'], $before['cols'])), 'the one column\'s list, nothing else');
@@ -124,10 +122,11 @@ final class Migration0106Test extends IntegrationTestCase
         self::assertSame($before['keys'], $after['keys'], 'no key');
         self::assertSame($before['checks'], $after['checks'], 'no rule');
         self::assertSame($before['settings'], $after['settings'], 'no setting');
-        // Again, statement by statement as the migrator runs it: nothing more.
+        // Again, statement by statement as the migrator runs it: the second of the three ways (nothing) is the one taken.
         foreach (SqlSplitter::split($sql) as $st) {
             $db->pdo()->exec($st);
         }
+        self::assertSame('DO 0', $db->value('SELECT @cw_0106_reason'), 'a second run does nothing');
         self::assertSame($after, self::state($db));
         self::assertSame($rows, self::rowsHash($db));
         // The release before's writes (its seven words) pass; the new word is kept; a word outside the list is refused (strict mode).
@@ -138,5 +137,22 @@ final class Migration0106Test extends IntegrationTestCase
         self::assertSame('returned_undelivered', $db->value("SELECT repl_reason FROM sale_order WHERE order_ref = '9'"));
         self::assertSame(1265, self::mysqlError(static fn () => $db->exec("UPDATE sale_order SET repl_reason = 'customer_paid' WHERE channel_id = ? AND order_ref = '9'", [$ch])),
             'customer_paid and none are the page\'s own, never stored');
+        // Any other list (here the eight words in another order): the file STOPS at its third statement and changes nothing.
+        $db->exec("ALTER TABLE sale_order MODIFY COLUMN repl_reason ENUM('other','lost','damaged','faulty','wrong_item','missing','goodwill','returned_undelivered') NULL "
+            . "COMMENT 'CW-1147: why, as the shop sent it (any other word = other); NULL: none sent'");
+        $odd = self::state($db);
+        $oddRows = self::rowsHash($db);
+        $stopped = null;
+        foreach (SqlSplitter::split($sql) as $i => $st) {
+            try {
+                $db->pdo()->exec($st);
+            } catch (\PDOException $e) {
+                $stopped = [$i, \CW\Db::driverCode($e), str_contains($e->getMessage(), 'cw_0106_stops_sale_order_repl_reason_is_not_0104s_list')];
+                break;
+            }
+        }
+        self::assertSame([2, 1054, true], $stopped, 'stopped at PREPARE, naming why');
+        self::assertSame($odd, self::state($db), 'nothing changed');
+        self::assertSame($oddRows, self::rowsHash($db));
     }
 }
