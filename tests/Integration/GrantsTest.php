@@ -217,7 +217,7 @@ final class GrantsTest extends IntegrationTestCase
         self::assertSame(['Select'], Grants::desired('warehouse'));
         self::assertSame(['code' => ['Insert'], 'name' => ['Insert', 'Update'], 'is_sellable' => ['Insert', 'Update'], 'is_active' => ['Insert', 'Update'],
             'stock_owner' => ['Insert', 'Update'], 'owner_entity' => ['Insert', 'Update'], 'note' => ['Insert', 'Update'], 'sort_order' => ['Insert'],
-            'updated_at' => ['Update']], Grants::desiredColumns('warehouse'));
+            'kind' => ['Insert'], 'updated_at' => ['Update']], Grants::desiredColumns('warehouse'), 'CW-1279 (0107, R3-11): whether it is the bond, added, never changed');
         self::assertSame(['Select', 'Insert'], Grants::desired('warehouse_location'));
         self::assertSame(['name', 'is_active', 'note'], array_keys(Grants::desiredColumns('warehouse_location')));
         self::assertSame(['Select', 'Insert'], Grants::desired('staff_role_request'));

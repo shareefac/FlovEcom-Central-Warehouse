@@ -168,7 +168,8 @@ final class PermissionsTest extends TestCase
         foreach (Permissions::ROLES as $role) {
             self::assertSame($role === 'reviewer', Permissions::can([$role], 'company.edit'), $role);
             self::assertSame($role === 'reviewer', Permissions::can([$role], 'company.confirm'), $role);
-            self::assertSame(!in_array($role, Permissions::LIMITED, true), Permissions::can([$role], 'reference.view'), "{$role} reads the company details (CW-1198: not the business owner's job)");
+            self::assertSame(!in_array($role, [...Permissions::LIMITED, Permissions::BOND_KEEPER], true), Permissions::can([$role], 'reference.view'),
+                "{$role} reads the company details (CW-1198: not the business owner's job; CW-1279: not the bond keeper's)");
         }
         self::assertTrue(Permissions::can(['reviewer', 'mapping_lead'], 'company.edit'), "the owner's roles on staging");
     }
@@ -179,7 +180,8 @@ final class PermissionsTest extends TestCase
         self::assertSame(['mapping_lead', 'stock_controller', 'purchasing_manager'], Permissions::MAP['catalogue.edit']);
         foreach (Permissions::ROLES as $role) {
             self::assertSame(in_array($role, ['mapping_lead', 'stock_controller', 'purchasing_manager'], true), Permissions::can([$role], 'catalogue.edit'), $role);
-            self::assertSame(!in_array($role, Permissions::LIMITED, true), Permissions::can([$role], 'catalogue.view'), "{$role} reads item cards (CW-1198: not the business owner's job)");
+            self::assertSame(!in_array($role, [...Permissions::LIMITED, Permissions::BOND_KEEPER], true), Permissions::can([$role], 'catalogue.view'),
+                "{$role} reads item cards (CW-1198: not the business owner's job; CW-1279: not the bond keeper's)");
         }
         self::assertFalse(Permissions::can(['admin', 'stock_controller'], 'catalogue.edit'), 'a set breaking the admin rule is read fail-closed');
     }

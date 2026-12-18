@@ -22,7 +22,7 @@ final class BondServiceTest extends BondTestCase
         $r = $this->bond->putIn(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B1-01'), 'qty' => 40],
             ['sku_id' => $sku, 'place_id' => self::place('B1-02'), 'qty' => 10]]);
         self::assertSame(['BPI-000001', 2, 2], [$r['number'], $r['lines'], $r['openings']]);
-        $this->assertBal(60, 0, 0, $sku);
+        $this->assertBal(50, 0, 0, $sku);
         $this->assertBal(40 + 10, 0, 0, $sku, 'BOND');
         self::assertSame([40, 10], [self::held('B1-01', $sku), self::held('B1-02', $sku)]);
         // The ledger: no document id, the bond's number, transfers both ways, one journal row per bond leg with both ledger ids.
@@ -36,7 +36,7 @@ final class BondServiceTest extends BondTestCase
         // Take-out: the snapshot of the line (10 ml, duty-liable, 22p per ml: 5 x 10 x 22 = 1,100p, rounded once), a trial before 1 Apr 2027.
         $t = $this->takeOut($sku, 'B1-01', 5);
         self::assertSame('BTO-000001', $t['number']);
-        $this->assertBal(65, 0, 0, $sku);
+        $this->assertBal(55, 0, 0, $sku);
         $this->assertBal(45, 0, 0, $sku, 'BOND');
         $line = self::$db->one('SELECT l.*, d.number FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id WHERE d.number = ?', ['BTO-000001']);
         self::assertSame(['10.0', 1, 22, 1100, 1], [(string) $line['liquid_ml'], (int) $line['duty_liable'], (int) $line['pence_per_ml'], (int) $line['duty_pence'], (int) $line['trial']]);
