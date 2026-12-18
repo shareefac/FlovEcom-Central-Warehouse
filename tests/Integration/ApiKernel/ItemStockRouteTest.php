@@ -435,8 +435,8 @@ final class ItemStockRouteTest extends ApiKernelTestCase
         $figure = array_values(array_filter($all, static fn (string $s): bool => str_contains($s, 'SUM(b.on_hand + b.incoming - b.allocated - b.held)')));
         self::assertCount(1, $figure, 'the figure in one statement');
         self::assertStringContainsString('(SELECT SUM(b.on_hand + b.incoming - b.allocated - b.held) FROM channel_warehouse cw    JOIN stock_balance b '
-            . 'ON b.warehouse_id = cw.warehouse_id AND b.sku_id = s.id    WHERE cw.channel_id = ? AND cw.is_sellable = 1)', $figure[0],
-            'the feed\'s own expression (Availability), for the item');
+            . 'ON b.warehouse_id = cw.warehouse_id AND b.sku_id = s.id    WHERE cw.channel_id = ? AND (cw.is_sellable = 1 OR cw.shows_stock = 1))', $figure[0],
+            'the feed\'s own expression (Availability), for the item (CW-1279 B2: the rows of the figure are the sellable one and the shown bond)');
         foreach ($all as $s) {
             self::assertDoesNotMatchRegularExpression('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b|FOR (UPDATE|SHARE)/i', $s, 'a read without locks: ' . $s);
         }
@@ -529,12 +529,13 @@ final class ItemStockRouteTest extends ApiKernelTestCase
         $sql = RecordingStatement::$sql;
         RecordingStatement::$sql = [];
         self::assertSame(3, $v[0]['available']);
-        // the text of Availability::values() at 46b0eaf4, byte for byte
+        // the text of Availability::values() at 46b0eaf4, byte for byte, but for its one change on purpose: CW-1279 B2 (PLAN s6.1) counts the rows
+        // of the channel that are sold from OR shown (the bond, while the switch is on): Availability::FIGURE_ROWS
         $expected = 'SELECT cl.id, cl.external_variant_id, cl.status, cl.units_per_item, '
             . "IF(cl.status IN ('mapped', 'quarantined'), cl.sku_id, NULL) AS sku_id, s.code, s.sell_policy, "
             . '(SELECT SUM(b.on_hand + b.incoming - b.allocated - b.held) FROM channel_warehouse cw '
             . '   JOIN stock_balance b ON b.warehouse_id = cw.warehouse_id AND b.sku_id = cl.sku_id '
-            . '   WHERE cw.channel_id = cl.channel_id AND cw.is_sellable = 1) AS avail '
+            . '   WHERE cw.channel_id = cl.channel_id AND (cw.is_sellable = 1 OR cw.shows_stock = 1)) AS avail '
             . "FROM channel_listing cl LEFT JOIN sku s ON s.id = cl.sku_id AND cl.status IN ('mapped', 'quarantined') "
             . 'WHERE cl.channel_id = ? AND cl.id IN (?) ORDER BY cl.id';
         self::assertContains($expected, $sql, "the feed's figure statement:\n" . implode("\n", $sql));
