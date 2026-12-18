@@ -25,6 +25,15 @@ abstract class IntegrationTestCase extends TestCase
         TestDb::clean(self::$db);
         // app_setting is a seed table clean() keeps: the one switch tests turn on starts back at its seeded off (MO4).
         self::askModeChanges(false);
+        // CW-1279 (0107, BW1): the bond's settings start back at their seeds, written by the migration (Migration0009Test reads every row's
+        // updated_actor): a bond test that turns the shops' switch or the keeper's job on never leaks it into the next class (a schema
+        // before 0107 has none of these rows: nothing changes).
+        self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'bond.shown_on_shops' THEN JSON_QUOTE('off') "
+            . "WHEN 'staff.bond_keeper' THEN JSON_QUOTE('off') WHEN 'bond.put_in_from_main_until' THEN JSON_QUOTE('2027-03-31') "
+            . "WHEN 'bond.duty_from' THEN JSON_QUOTE('2027-04-01') WHEN 'bond.rows_max' THEN CAST('8' AS JSON) "
+            . "WHEN 'bond.release_alert_hours' THEN CAST('4' AS JSON) END, updated_actor = 'system:migrate' "
+            . "WHERE setting_key IN ('bond.shown_on_shops', 'staff.bond_keeper', 'bond.put_in_from_main_until', 'bond.duty_from', 'bond.rows_max', "
+            . "'bond.release_alert_hours')");
         // The supplier detail switches (0062, SD1) start back at their seeded off, as their history says (the Codex review of 770dde7):
         // the supplier tests switch them on (SupplierTestCase).
         self::supplierNeeds(false);
