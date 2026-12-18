@@ -309,6 +309,25 @@ final class Availability
     }
 
     /**
+     * CW-1279 (B2; PLAN s6.7; docs/decisions.md BWS11): the warehouses the shops' figure counts, whatever the channel: every warehouse some channel
+     * sells from, and every one shown on top (shows_stock: the bond while the switch is on) - FIGURE_ROWS for the screens that speak for all the
+     * shops at once ("what we can sell": Stock, Home, Low stock, Goods in). By id; one small read.
+     *
+     * @return list<int>
+     */
+    public static function shopWarehouses(Db $db): array
+    {
+        return array_map('intval', $db->column('SELECT id FROM warehouse WHERE is_sellable = 1 UNION SELECT warehouse_id FROM channel_warehouse WHERE shows_stock = 1 ORDER BY 1'));
+    }
+
+    /** shopWarehouses() as SQL on a warehouse id column (ids from the database, never input): `<col> IN (...)`, or FALSE when there is none. */
+    public static function shopWarehouseSql(Db $db, string $column): string
+    {
+        $ids = self::shopWarehouses($db);
+        return $ids === [] ? 'FALSE' : $column . ' IN (' . implode(', ', $ids) . ')';
+    }
+
+    /**
      * CW-1279 (B2): the warehouses a channel's figure shows ON TOP of the one it sells from (shows_stock rows: the bond while the switch is on), by
      * id. Read without a lock: the reservation paths read it after their balance locks (a bond record holds the item's MAIN balance too, so the
      * bond's figure cannot move under them).

@@ -51,8 +51,18 @@ final class ReportViews
     }
 
     /**
+     * CW-1279 (BWS11): one item's units a store can sell, as SQL (a scalar subquery; $sku an SQL column, the store bound as `?`): on hand less
+     * reserved over the store's rows of its figure (Availability::FIGURE_ROWS: where it sells from, and the bond while the shops show it).
+     */
+    private static function storeFree(string $sku): string
+    {
+        return '(SELECT SUM(b.on_hand - b.allocated - b.held) FROM channel_warehouse cw JOIN stock_balance b ON b.warehouse_id = cw.warehouse_id AND b.sku_id = '
+            . $sku . ' WHERE cw.channel_id = ? AND ' . \CW\Availability::FIGURE_ROWS . ')';
+    }
+
+    /**
      * Per store: its matched products (each warehouse item once), how many have something to sell, how many not, and the units it can
-     * sell (each item's available units in the store's warehouse, above zero).
+     * sell (each item's available units in the store's warehouse, above zero; CW-1279: with the bond while the shops show it, storeFree()).
      *
      * @param list<array{id: int, warehouse_id: ?int}> $stores
      * @return array<int, array{matched: int, in: int, out: int, units: int}>
@@ -61,10 +71,9 @@ final class ReportViews
     {
         $out = [];
         foreach ($stores as $s) {
-            $r = $this->db->one('SELECT COUNT(*) AS matched, COALESCE(SUM(COALESCE(b.on_hand - b.allocated - b.held, 0) > 0), 0) AS in_n, '
-                . 'COALESCE(SUM(GREATEST(COALESCE(b.on_hand - b.allocated - b.held, 0), 0)), 0) AS units '
-                . "FROM (SELECT DISTINCT sku_id FROM channel_listing WHERE channel_id = ? AND status = 'mapped') m "
-                . 'LEFT JOIN stock_balance b ON b.warehouse_id = ? AND b.sku_id = m.sku_id', [$s['id'], $s['warehouse_id'] ?? 0]) ?? [];
+            $r = $this->db->one('SELECT COUNT(*) AS matched, COALESCE(SUM(x.a > 0), 0) AS in_n, COALESCE(SUM(GREATEST(x.a, 0)), 0) AS units '
+                . 'FROM (SELECT COALESCE(' . self::storeFree('m.sku_id') . ', 0) AS a '
+                . "FROM (SELECT DISTINCT sku_id FROM channel_listing WHERE channel_id = ? AND status = 'mapped') m) x", [$s['id'], $s['id']]) ?? [];
             $matched = (int) ($r['matched'] ?? 0);
             $in = $s['warehouse_id'] === null ? 0 : (int) ($r['in_n'] ?? 0);
             $out[$s['id']] = ['matched' => $matched, 'in' => $in, 'out' => $matched - $in, 'units' => $s['warehouse_id'] === null ? 0 : (int) ($r['units'] ?? 0)];
@@ -73,39 +82,42 @@ final class ReportViews
     }
 
     /**
-     * One store's matched products with what it can sell: the available units in the store's warehouse (on hand less reserved), the
-     * selling policy, and the biggest "1 sale = N units" of its listings. Out of stock first, then by name.
+     * One store's matched products with what it can sell: the available units in the store's warehouse (on hand less reserved; CW-1279: with
+     * the bond while the shops show it, storeFree(); $warehouseId is no longer read), the selling policy, and the biggest "1 sale = N units"
+     * of its listings. Out of stock first, then by name.
      *
      * @return array{rows: list<array<string, mixed>>, total: int, page: int, pages: int}
      */
     public function storeItems(int $storeId, ?int $warehouseId, string $q, string $show, int $page, ?int $limit = self::PAGE): array
     {
         [$where, $params] = StockViews::skuMatch($q, 's');
-        $inner = 'SELECT s.id AS sku_id, s.code, s.name, s.brand, s.sell_policy, COALESCE(b.on_hand - b.allocated - b.held, 0) AS available, '
+        $inner = 'SELECT s.id AS sku_id, s.code, s.name, s.brand, s.sell_policy, COALESCE(' . self::storeFree('s.id') . ', 0) AS available, '
             . 'MAX(cl.units_per_item) AS pack FROM channel_listing cl JOIN sku s ON s.id = cl.sku_id '
-            . 'LEFT JOIN stock_balance b ON b.warehouse_id = ? AND b.sku_id = cl.sku_id '
             . "WHERE cl.channel_id = ? AND cl.status = 'mapped'" . ($where === [] ? '' : ' AND ' . implode(' AND ', $where))
-            . ' GROUP BY s.id, s.code, s.name, s.brand, s.sell_policy, b.on_hand, b.allocated, b.held'
+            . ' GROUP BY s.id, s.code, s.name, s.brand, s.sell_policy'
             . ($show === 'in' ? ' HAVING available > 0' : ($show === 'out' ? ' HAVING available <= 0' : ''));
-        return $this->paged($inner, [$warehouseId ?? 0, $storeId, ...$params], 'available > 0, name, sku_id', $page, $limit);
+        return $this->paged($inner, [$storeId, $storeId, ...$params], 'available > 0, name, sku_id', $page, $limit);
     }
 
     // ---- Low Stock -----------------------------------------------------------------------------------------------------------------
 
     /**
      * The products the stores sell (matched on a store; not merged into another, not marked discontinued on their card) whose units
-     * the stores can sell (the sellable warehouses' on hand less reserved) are at or below their low level: their own "least stock to
-     * keep" (item_reorder.min_stock), else $default. `low`: above zero; `out`: zero or less. Fewest first. `low` and `out` count both
-     * lists (with the search).
+     * the stores can sell (the sellable warehouses' on hand less reserved; CW-1279 BWS11: and the bond's while the shops show it,
+     * Availability::shopWarehouses) are at or below their low level: their own "least stock to keep" (item_reorder.min_stock), else
+     * $default. `low`: above zero; `out`: zero or less. Fewest first. `low` and `out` count both lists (with the search). Each row also says
+     * `bond`: what the bond holds of it (shown or not: where it is), and the result the bond's name (null: no bond).
      *
      * @return array{rows: list<array<string, mixed>>, total: int, page: int, pages: int, low: int, out: int}
      */
     public function lowStock(string $show, string $q, int $default, int $page, ?int $limit = self::PAGE): array
     {
         [$where, $params] = StockViews::skuMatch($q, 's');
-        $sellable = array_map('intval', $this->db->column('SELECT id FROM warehouse WHERE is_sellable = 1'));
+        $sellable = \CW\Availability::shopWarehouses($this->db);
+        $bond = \CW\Bond\BondService::bondWarehouse($this->db);
         $inner = 'SELECT s.id AS sku_id, s.code, s.name, s.brand, COALESCE(SUM(b.on_hand - b.allocated - b.held), 0) AS available, o.min_stock, '
-            . 'COALESCE(o.min_stock, ?) AS low_at FROM sku s '
+            . 'COALESCE(o.min_stock, ?) AS low_at, '
+            . ($bond === null ? '0' : '(SELECT COALESCE(SUM(x.on_hand), 0) FROM stock_balance x WHERE x.warehouse_id = ' . $bond['id'] . ' AND x.sku_id = s.id)') . ' AS bond FROM sku s '
             . 'LEFT JOIN stock_balance b ON b.sku_id = s.id AND b.warehouse_id IN (' . ($sellable === [] ? '0' : implode(', ', $sellable)) . ') '
             . 'LEFT JOIN item_reorder o ON o.sku_id = s.id LEFT JOIN item_card c ON c.sku_id = s.id '
             . "WHERE s.merged_into_sku_id IS NULL AND COALESCE(c.discontinued, 0) = 0 AND EXISTS (SELECT 1 FROM channel_listing cl "
@@ -117,7 +129,7 @@ final class ReportViews
         $show = $show === 'out' ? 'out' : 'low';
         $r = $this->paged($inner, [$default, ...$params], 'available, name, sku_id', $page, $limit, $show === 'out' ? 'available <= 0' : 'available > 0',
             ['low' => 'available > 0', 'out' => 'available <= 0'], $show);
-        return $r + ['low' => $r['counts']['low'] ?? 0, 'out' => $r['counts']['out'] ?? 0];
+        return $r + ['low' => $r['counts']['low'] ?? 0, 'out' => $r['counts']['out'] ?? 0, 'bond_name' => $bond['name'] ?? null];
     }
 
     // ---- Stock Value ---------------------------------------------------------------------------------------------------------------

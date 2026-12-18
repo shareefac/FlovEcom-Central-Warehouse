@@ -2064,6 +2064,8 @@ final class ReceivingController
             [$id],
         );
         $stock = $ctx->goodsReceipts()->stockNow(array_map(static fn (array $r): int => (int) $r['sku_id'], $rows));
+        // CW-1279 (BWS11): the bond's name for "<bond>: N" beside a line's stock (where it is)
+        $bondName = (\CW\Bond\BondService::bondWarehouse($ctx->db) ?? ['name' => null])['name'];
         $out = [];
         foreach ($rows as $r) {
             $no = (int) $r['line_no'];
@@ -2073,7 +2075,7 @@ final class ReceivingController
             $r['packs_text'] = self::packsText((int) $r['packs'], (string) $r['purchase_unit'], (int) $r['units_per_pack']);
             $r['price'] = PoMath::price((string) $r['pack_price']);
             $r['net'] = PoMath::money(PoMath::e2((string) $r['amount']));
-            $r['stock'] = $stock[(int) $r['sku_id']] ?? ['on_hand' => 0, 'available' => 0];
+            $r['stock'] = ($stock[(int) $r['sku_id']] ?? ['on_hand' => 0, 'available' => 0, 'bond' => 0]) + ['bond_name' => $bondName];
             if ($p !== null) {
                 $r['split'] = $p['split'];
                 $r['stamp_req'] = $p['stamp_required'];
