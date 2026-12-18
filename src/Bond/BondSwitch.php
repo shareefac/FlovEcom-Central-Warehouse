@@ -24,9 +24,10 @@ use CW\Stock;
  * set() changes it (the Settings page and bin/settings.php refuse the key: 400 reserved_setting).
  *
  * Lock order (R3-3): the setting row (FOR UPDATE here; FOR SHARE by every channel's move and a new channel: Stock::assignSellableWarehouse,
- * ChannelAdmin::create through shareLock()) -> the channel rows (shared, by the foreign key of the rows written) -> switching off only: the
- * balances (MAIN and the bond) of every item the bond holds, Stock::lock -> the oversell rows -> the feed clock (channelChanged per channel, a full
- * re-snapshot of each, in the same transaction: Codex #5). So a channel never moves while the switch decides which channels show the bond, and the
+ * ChannelAdmin::create through shareLock()) -> the channel rows (shared, by the foreign key of the rows written) -> the setting's history
+ * (config_change has a key: written before any balance lock, I21) -> switching off only: the balances (MAIN and the bond) of every item the bond
+ * holds, Stock::lock -> the oversell rows -> the feed clock (channelChanged per channel, a full re-snapshot of each, in the same transaction:
+ * Codex #5). So a channel never moves while the switch decides which channels show the bond, and the
  * switch never sees half a move (two warehouses can never promise the same bond units: Codex #2).
  *
  * Switching OFF (R3-4): every item the bond holds is read again under its balance locks (a reservation or a commit of the item either committed

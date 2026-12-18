@@ -26,6 +26,8 @@ use DateTimeImmutable;
  *   suggest        min(paid_short, the bond's on hand): what the page offers to take out; the keeper picks the places (places: where it is).
  *
  * health() is bin/health_alert.php's BOND_RELEASE_WAITING: a paid order waiting longer than bond.release_alert_hours for a take-out.
+ * Reads: the items with their balances here (one statement), their places (one per 1,000 items), and the paid units of each SHORT item only
+ * (ix_reservation_unit_sku_state).
  */
 final class ReleaseList
 {
@@ -50,7 +52,7 @@ final class ReleaseList
     }
 
     /**
-     * The list (class docblock): every item the bond holds, or only $skuId (listed even when the bond holds none of it now). Waiting items first
+     * The list (class docblock): every item the bond holds, or only $skuId (listed while the bond has its balance, 0 included). Waiting items first
      * (the oldest waiting order first), then by code.
      *
      * @return array{bond: ?array{id: int, code: string}, shown: bool, at: string, items: list<array<string, mixed>>}
@@ -68,6 +70,14 @@ final class ReleaseList
             . 'LEFT JOIN stock_balance m ON m.warehouse_id = ? AND m.sku_id = b.sku_id WHERE b.warehouse_id = ? '
             . ($skuId === null ? 'AND b.on_hand > 0 ' : 'AND b.sku_id = ? ') . 'ORDER BY s.code',
             [$here, $bond['id'], ...($skuId === null ? [] : [$skuId])]);
+        // The places of every listed item in one read (never one per item).
+        $places = [];
+        foreach (array_chunk(array_map(static fn (array $r): int => (int) $r['id'], $rows), 1000) as $chunk) {
+            foreach ($this->db->all('SELECT s.sku_id, p.id, p.code, p.name, s.qty FROM bond_stock s JOIN bond_place p ON p.id = s.place_id WHERE p.warehouse_id = ? AND s.qty > 0 '
+                . 'AND s.sku_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') ORDER BY s.sku_id, p.code', [$bond['id'], ...$chunk]) as $p) {
+                $places[(int) $p['sku_id']][] = ['place_id' => (int) $p['id'], 'code' => (string) $p['code'], 'name' => (string) $p['name'], 'qty' => (int) $p['qty']];
+            }
+        }
         $items = [];
         foreach ($rows as $r) {
             $sku = (int) $r['id'];
@@ -84,9 +94,7 @@ final class ReleaseList
                 'suggest' => min($paid, max(0, $bondOnHand)),
                 'oldest_waiting_at' => $waiting === [] ? null : $waiting[0]['committed_at'],
                 'orders' => array_slice($waiting, 0, max(0, $ordersPerItem)),
-                'places' => array_map(static fn (array $p): array => ['place_id' => (int) $p['id'], 'code' => (string) $p['code'], 'name' => (string) $p['name'],
-                    'qty' => (int) $p['qty']], $this->db->all('SELECT p.id, p.code, p.name, s.qty FROM bond_stock s JOIN bond_place p ON p.id = s.place_id '
-                    . 'WHERE p.warehouse_id = ? AND s.sku_id = ? AND s.qty > 0 ORDER BY p.code', [$bond['id'], $sku])),
+                'places' => $places[$sku] ?? [],
             ];
         }
         usort($items, static fn (array $a, array $b): int => [$a['oldest_waiting_at'] === null, $a['oldest_waiting_at'] ?? '', $a['code']]

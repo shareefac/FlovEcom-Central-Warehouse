@@ -25770,3 +25770,66 @@ places = the bond's on hand, the bond's allocated / held / incoming 0; no stock 
 and its legs (here: the opposite delta); each line its exact legs; every line's hash; freezes and open counts agree; references kept without a
 key (I21). After every posting the touched pairs are checked in the posting's own transaction (\LogicException: nothing is kept). The
 shows_stock check is B2's.
+
+## The bonded warehouse, phase 1 selling side: the shops' figure, the switch, oversell, release list, buying (CW-1279, branch `cw1279-bond-b2`, builder B2, 18 Dec 2026; BWS1-BWS10; no migration)
+
+The owner, CW chat 18 Dec 2026: the websites show BOTH buildings ("this one. i am ok with the risk"); orders reserve, ship, cancel and return only
+here (MAIN). PLAN cw_work/cw1279_bond/PLAN.md s6, s7, s18 R3-3, R3-4, R3-8, R3-9; Codex round 1 #2 #3 #5 #6 #22 #23. Numbered BWS (selling) so
+they never clash with B1's BW1-BW14 or the pages' numbers.
+
+**BWS1. The figure (PLAN s6.1).** Availability::FIGURE_ROWS = `(cw.is_sellable = 1 OR cw.shows_stock = 1)`: the rows of a channel whose stock
+its figure counts, ONE text for availableSql() (the feed, /v1/changes, /v1/snapshot, /v1/availability, the site writer's qty, /v1/items/stock)
+and SiteView::moves. The bond adds its on hand (its allocated, held and incoming are always 0: BI2), so the expression stays the same sum.
+Availability::shownWarehouses() reads a channel's shown rows. Left MAIN-only on purpose: /v1/stock/peek (the packing shelf), CountToday, the
+negative on-hand reviews (per warehouse), Reservations::channel. ItemStockRouteTest's pinned text changes on purpose (HS3's "byte for byte"
+now includes FIGURE_ROWS). Production 18 Dec: 5 channel_warehouse rows, all sellable, all MAIN; no non-sellable row, so nothing changes until
+the switch is on.
+
+**BWS2. The shops' figure in the order paths (PLAN s6.3, s6.4; Codex #3, #6).** Reservations::shownOnHand() = the shown warehouses' figure,
+read without a lock AFTER the caller's MAIN balance locks (every bond record locks MAIN too, so it cannot move under them): the strict reserve
+check and its "only N left", applyCommit's oversell, flagUncancelShort; the hold extension (heldViews) reads MAIN + shown in ONE statement.
+Stock::flagShortfalls judges each item at its sellable warehouse W: the NET change of W and the bond shown with W in this operation, and their
+final SUM, before the filter (a bond count that finds less is flagged even though the bond stays above 0; a fall at W the bond covers is not).
+The event stays on W's balance, available_after the shops' figure, detail `here` + `shown`. Without a shown bond every path is exactly as before.
+
+**BWS3. A move between the buildings is never an oversell.** The legs of a put-in, a take-out and their corrections (Stock::applyBond with
+transfer_out / transfer_in) never raise movement_short, shown or not (the lead's decision on B1's report: the stock is ours, the release list
+shows the paid orders it leaves short). Shown, the net is 0 anyway; not shown, a put-in that leaves MAIN short is the staff's own choice.
+
+**BWS4. The switch (R3-3, Codex #2).** Bond\BondSwitch::set (bond.setup; a reason; the page's version, 409 changed_meanwhile): ONE setting
+bond.shown_on_shops; the shows_stock rows are derived: on = one row (channel, bond, not sellable, shows) for every channel selling from MAIN,
+off = none. Lock order: the setting row FOR UPDATE -> channel_warehouse rows -> the setting and its history (config_change has a key: before
+any balance lock, I21) -> (off) the balances of every item the bond holds -> oversell rows -> channelChanged per channel (feed clock last).
+Every channel's move (Stock::assignSellableWarehouse, ChannelAdmin::moveWarehouse) and a new channel (ChannelAdmin::create) take the same row
+FOR SHARE first: a channel that shows the bond never moves (409 shows_bond); a channel moved to MAIN or made on MAIN while the switch is on
+gets its row. Settings::change refuses the key (400 reserved_setting): only the switch changes it. BI9 every night: each shows row names the
+bond on a channel selling from MAIN, and the rows are what the setting says.
+
+**BWS5. Not on the shelf (R3-8).** Under stock.cancel_reason_rule (on in production, 18 Dec), a paid unit cancelled not restockable with the
+reason not_on_shelf is also "on its way" (only freed: no write-off, no VERIFY move, no mark) when its whole pack (units_per_item) is more than
+MAIN holds on the shelf AND the bond the channel shows holds the item: it waits for a take-out. An item the bond holds none of keeps the rule
+as before.
+
+**BWS6. Buying counts both buildings once (Codex #22).** Purchasing::STOCK_WAREHOUSES = `(w.is_sellable = 1 OR w.kind = 'bond')` (a join of
+warehouse, never of channel_warehouse: five channels showing the bond never count it five times), for stockOf() (the reorder list, DocGrid),
+report() (/v1/purchasing: on_hand / allocated / held / available include the bond, non_sellable_on_hand never does) and the purchase order
+editor's figure. Always, switch on or off: the bond's stock reaches the shops by a take-out. Incoming stays its own field. The reorder list's
+`site` mode is unchanged (it reads the website's own figure).
+
+**BWS7. Sold-out days (Codex #23).** SalesFold::foldStock: on a day at whose end the websites showed the bond (bond.shown_on_shops' history in
+config_change, read in the fold's snapshot), MAIN's figure is MAIN's + the bond's, both signed, under MAIN's key (DemandBuilder reads it as
+before: no bond rows in reorder_stock_day, no HAVING COUNT change). A day before the switch was first on is MAIN's alone, exactly as before.
+
+**BWS8. The release list and its alert (PLAN s7; R3-8, R3-9; round-2 #15).** Bond\ReleaseList::items(): per item the bond holds, paid_short =
+max(0, allocated - max(0, on hand)) (the same figure BondService::takeOut's release-list cap re-reads under the MAIN lock), the waiting paid
+orders and packs (whole packs, oldest paid first; a pack that does not fit waits, smaller ones after it may fit), holds apart, the deficit (MAIN
+on hand below 0) apart, suggest = min(paid_short, the bond's on hand), the places holding it. ReleaseList::health() is health_alert's
+BOND_RELEASE_WAITING (kind bond_release_waiting): a paid order waiting longer than bond.release_alert_hours (from when it was paid).
+
+**BWS9. Feed rows of the bond (R3-4, Codex #5).** Stock::flush writes the item's SKU feed row for any change at the bond (kind bond), whether or
+not a channel shows it: a switch committing at the same moment then never leaves a site with an old figure (a row with no change of figure only
+makes the site read the same value again). Switching OFF re-reads every item the bond holds under its balance locks and opens oversell_event
+kind bond_hidden for each strict / stopped item now short here that the bond covered (shortfall = min(the bond's on hand, -MAIN free)).
+
+**BWS10. The site's stock log (PLAN s6.5).** SiteView::moves reads the ledger rows of FIGURE_ROWS; the two legs of a bond transfer (BPI-, BTO-,
+BCR- numbers) are ONE group by number: shown, they cancel out (no line: the figure did not move); not shown, the leg here is the line it was.
