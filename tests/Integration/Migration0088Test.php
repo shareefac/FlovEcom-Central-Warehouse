@@ -68,7 +68,7 @@ final class Migration0088Test extends IntegrationTestCase
 
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $after = self::state($db);
-        self::assertSame("enum('" . implode("','", Permissions::ROLES) . "')", $after['enum'], 'the 19 jobs, owner_view last');
+        self::assertSame("enum('" . implode("','", array_slice(Permissions::ROLES, 0, 19)) . "')", $after['enum'], 'the 19 jobs, owner_view last (0107 adds one after it)');
         self::assertSame($roleNumber, (int) $db->value('SELECT role + 0 FROM staff_role WHERE staff_user_id = ?', [$staff]), 'a stored grant keeps its number');
         self::assertSame(['staff_session.code_at:datetime(6):YES', 'staff_session.for_limited:tinyint(1):NO', 'staff_session.pick_ms:bigint unsigned:YES',
             'staff_user.default_channel_id:smallint unsigned:YES'],

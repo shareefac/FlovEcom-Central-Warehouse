@@ -21,7 +21,7 @@ final class PermissionsTest extends TestCase
 {
     private const ROLES = ['viewer', 'mapper', 'mapping_lead', 'warehouse', 'manager', 'admin', 'buyer', 'purchasing_manager',
         'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'people_manager', 'finance', 'delivery_bills', 'expenses',
-        'owner_view'];
+        'owner_view', 'bond_keeper'];
 
     public function testTheFifteenRolesAndTheirDescriptionsAndGroups(): void
     {
@@ -60,8 +60,24 @@ final class PermissionsTest extends TestCase
         self::assertSame(array_slice(Permissions::ROLES, 0, 18), $enum('0079_expenses.sql'));
         self::assertSame('expenses', Permissions::ROLES[17]);
         // 0088 (CW-1198, docs/decisions.md OV1): owner_view after it, at the end again.
-        self::assertSame(Permissions::ROLES, $enum('0088_owner_view.sql'));
+        self::assertSame(array_slice(Permissions::ROLES, 0, 19), $enum('0088_owner_view.sql'));
         self::assertSame('owner_view', Permissions::ROLES[18]);
+        // CW-1279 (0107, docs/decisions.md BW6): bond_keeper after it, at the end again. It holds the bond's view and record only (its own
+        // ceiling, switch and pages are the pages' build) and is in no other job's list: not EVERYONE (no Home, items, stock or settings pages).
+        self::assertSame(Permissions::ROLES, $enum('0107_bonded_warehouse.sql'));
+        self::assertSame('bond_keeper', Permissions::ROLES[19]);
+        self::assertSame(['bond.view', 'bond.record'], Permissions::permissionsOf(['bond_keeper']));
+        self::assertSame(['stock_controller', 'bond_keeper'], Permissions::MAP['bond.record']);
+        self::assertSame(['stock_controller'], Permissions::MAP['bond.setup']);
+        self::assertSame(['stock_controller'], Permissions::MAP['bond.correct']);
+        self::assertNotContains('bond_keeper', Permissions::EVERYONE);
+        foreach (['bond.view', 'bond.record', 'bond.setup', 'bond.correct'] as $perm) {
+            self::assertNotContains($perm, Permissions::LOCKED, "{$perm}: a stored row (0107), the Roles page may move it");
+            if (!Permissions::isReadOnly($perm)) {
+                self::assertNotContains('admin', Permissions::sanitise($perm, ['admin', 'stock_controller']), "{$perm}: admin never acts");
+            }
+            self::assertNotContains('people_manager', Permissions::sanitise($perm, ['people_manager', 'stock_controller']), "{$perm}: never the People manager");
+        }
         self::assertSame(['catalogue.view', 'reference.view', 'profit.view', 'delivery.view', 'expenses.view', 'papers.view'], Permissions::permissionsOf(['finance']),
             'Finance looks at the profit, the delivery bills and the expenses (and, CW-1198 OV7, their scans and deleted records) and nothing else');
         self::assertSame(['finance', 'expenses', 'owner_view'], Permissions::MAP['expenses.view']);
@@ -103,7 +119,7 @@ final class PermissionsTest extends TestCase
         // Every job but the limited ones (CW-1198, OV2: the business owner's job has no Home, items, stock or settings pages).
         self::assertSame(Permissions::EVERYONE, Permissions::MAP['catalogue.view']);
         self::assertSame(Permissions::EVERYONE, Permissions::MAP['reference.view']);
-        self::assertSame(array_values(array_diff(Permissions::ROLES, Permissions::LIMITED)), Permissions::EVERYONE);
+        self::assertSame(array_values(array_diff(Permissions::ROLES, Permissions::LIMITED, [Permissions::BOND_KEEPER])), Permissions::EVERYONE);
         foreach (['buyer', 'purchasing_manager', 'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant'] as $new) {
             self::assertFalse(Permissions::can([$new], 'linking.view'), "{$new} never had the linking screens");
         }

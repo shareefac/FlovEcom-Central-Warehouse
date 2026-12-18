@@ -73,6 +73,11 @@ abstract class IntegrationTestCase extends TestCase
             . "WHEN 'chat.poll_seconds' THEN CAST('15' AS JSON) WHEN 'chat.open_seconds' THEN CAST('4' AS JSON) WHEN 'chat.hidden_seconds' THEN CAST('60' AS JSON) "
             . "ELSE CAST('5000' AS JSON) END WHERE setting_key IN ('chat.mode', 'chat.max_chars', 'chat.poll_seconds', 'chat.open_seconds', 'chat.hidden_seconds', "
             . "'chat.files_max_mb')");
+        // CW-1279 (0107, BW1): the bond's settings and its keeper's job start back as seeded (a schema before 0107 has none of these rows).
+        self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'bond.put_in_from_main_until' THEN CAST('\"2027-03-31\"' AS JSON) "
+            . "WHEN 'bond.duty_from' THEN CAST('\"2027-04-01\"' AS JSON) WHEN 'bond.rows_max' THEN CAST('8' AS JSON) WHEN 'bond.release_alert_hours' THEN CAST('4' AS JSON) "
+            . "ELSE CAST('\"off\"' AS JSON) END WHERE setting_key IN ('bond.shown_on_shops', 'bond.put_in_from_main_until', 'bond.duty_from', 'bond.rows_max', "
+            . "'bond.release_alert_hours', 'staff.bond_keeper')");
         if (method_exists(\CW\Auth\Permissions::class, 'useLimited')) {
             \CW\Auth\Permissions::useLimited(false);
         }
