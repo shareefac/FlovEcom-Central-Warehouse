@@ -3293,7 +3293,7 @@ final class Words
         'set_aside' => 'Some strong matches look doubtful, for example "mango ice" against "mango". They are set aside: a matching lead checks each one by hand, '
             . 'and they are never confirmed together with the rest.',
         'stock' => '**In the building:** what is on the shelves. **Sold, waiting to ship:** paid, not sent yet. '
-            . '**Reserved (not paid):** in a customer\'s checkout; it is freed if they do not pay. **Free to sell:** in the building, minus the two above.',
+            . '**Reserved (not paid):** in a customer\'s checkout; it is freed if they do not pay. **Free to sell:** in the building, minus the two above. **Total:** what the websites can sell: the warehouse here and, while the websites show it, the bond.',
         'reservations' => 'A **reservation** is the stock CW keeps for one order of a store, so that no other customer can buy it. '
             . '**Reserved (not paid):** the customer is in the checkout; the stock is kept until the time shown, then freed if nobody pays. '
             . '**Sold, waiting to ship:** the order is paid; the stock stays off sale until the store sends it. '
@@ -13394,7 +13394,7 @@ final class Words
         'tile_value' => 'Stock value at cost', // the Main board's first tile (DG5)
         'sub_value' => '%s items with stock',
         'tile_units' => 'Units on the shelf',
-        'sub_units' => 'In the warehouses that sell',
+        'sub_units' => 'What the websites can sell (here, and the bond while they show it)',
         'tile_inbox' => 'Waiting for your OK',
         'inbox_sub' => '%s %s',
         'tile_matches' => 'Listings to match',
