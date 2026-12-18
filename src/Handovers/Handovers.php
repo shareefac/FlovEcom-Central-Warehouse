@@ -438,7 +438,8 @@ final class Handovers
                 $this->db->all('SELECT id, kind, name, vat_code FROM counterparty WHERE is_active = 1'
                     . ($this->isTakeback() ? " AND kind IN ('" . implode("', '", TakebackHandler::CUSTOMER_KINDS) . "')" : '') . ' ORDER BY name')),
             'warehouses' => array_map(static fn (array $w): array => ['id' => (int) $w['id'], 'code' => (string) $w['code'], 'name' => (string) $w['name']],
-                $this->db->all("SELECT id, code, name FROM warehouse WHERE is_active = 1 AND stock_owner = 'own' ORDER BY sort_order, id")),
+                // CW-1279 (UX-1, BW67): never the bonded warehouse (a hand-over or a take-back there is refused; its stock leaves by a take-out)
+                $this->db->all("SELECT id, code, name FROM warehouse WHERE is_active = 1 AND stock_owner = 'own' AND kind <> 'bond' ORDER BY sort_order, id")),
             'vat_codes' => (new Counterparties($this->db))->vatCodes(),
             'company_vat_code' => ($company['vat_code'] ?? '') === '' ? null : (string) $company['vat_code'],
             'vat_registered' => $company['vat_registered'] ?? null,

@@ -161,7 +161,8 @@ final class Repacks
     public function choices(): array
     {
         return [
-            'warehouses' => $this->db->all('SELECT id, code, name FROM warehouse WHERE is_active = 1 ORDER BY sort_order, name'),
+            // CW-1279 (UX-1, BW67): never the bonded warehouse (a repack there is refused)
+            'warehouses' => $this->db->all("SELECT id, code, name FROM warehouse WHERE is_active = 1 AND kind <> 'bond' ORDER BY sort_order, name"),
             'packs' => $this->db->all('SELECT p.id, p.units, ps.code AS pack_code, ps.name AS pack_name, ss.code AS single_code, ss.name AS single_name FROM item_pack p '
                 . 'JOIN sku ps ON ps.id = p.pack_sku_id JOIN sku ss ON ss.id = p.single_sku_id WHERE p.is_active = 1 ORDER BY p.id DESC LIMIT 500'),
         ];

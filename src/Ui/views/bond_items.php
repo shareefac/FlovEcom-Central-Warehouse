@@ -62,7 +62,7 @@ $nextHref = ($list['more'] ?? false) ? \CW\Ui\Html::url('/ui/bond/items', array_
       <td>
 <?php if ($r['active']): ?>
         <details class="fold"<?php if ($mine): ?> open<?php endif; ?>>
-          <summary class="btn sm"><?= $word('BOND', 'change') ?></summary>
+          <summary><?= $word('BOND', 'change') ?><span class="visually-hidden">: <?= $e($r['code']) ?></span></summary>
           <form class="record" method="post" action="<?= $u('/ui/bond/items') ?>">
             <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
             <input type="hidden" name="sku" value="<?= $e($r['sku_id']) ?>">

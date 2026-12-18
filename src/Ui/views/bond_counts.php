@@ -3,6 +3,7 @@
 // decisions.md BW30): ONE place per sheet. "+ New count" (bond.record): pick a place; opening the sheet freezes it (nothing goes in or out of
 // it until the sheet is posted or abandoned). The sheets, open ones first: the number (it opens the sheet), the place, who, the differences.
 // A blind count (BW30, fix round 2 #16): the place list says no figure of what a place holds.
+// One way in (LOOK-4, BW66): "+ New bond count" in the head opens the form; it opens by itself only for a refused form (its error above it).
 ?>
 <?= $head(\CW\Ui\Words::MENU['bond_counts']) ?>
 <?php if ($bond === null): ?>
@@ -12,7 +13,7 @@
 <p class="error" role="alert" data-code="<?= $e($errorCode) ?>"><?= $e($error) ?></p>
 <?php endif; ?>
 <?php if ($canRecord): ?>
-<details class="fold new-order drawer" id="new"<?php if ($error !== null || $rows === []): ?> open<?php endif; ?>>
+<details class="fold new-order drawer" id="new"<?php if ($error !== null): ?> open<?php endif; ?>>
   <summary><?= $word('BOND', 'new_count') ?></summary>
   <form class="record bond-count-new" method="post" action="<?= $u('/ui/bond/counts') ?>">
     <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">

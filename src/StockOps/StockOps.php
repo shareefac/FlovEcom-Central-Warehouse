@@ -440,7 +440,9 @@ final class StockOps
             $places[(int) $p['warehouse_id']][] = ['id' => (int) $p['id'], 'code' => (string) $p['code'], 'name' => (string) $p['name']];
         }
         $warehouses = [];
-        foreach ($this->db->all('SELECT id, code, name, CAST(stock_owner AS CHAR) AS stock_owner, owner_entity, is_sellable FROM warehouse WHERE is_active = 1 ORDER BY sort_order, id') as $w) {
+        // CW-1279 (UX-1, BW67): never the bonded warehouse (posting refuses it, BondGuard; the Bond pages are its only way in)
+        foreach ($this->db->all("SELECT id, code, name, CAST(stock_owner AS CHAR) AS stock_owner, owner_entity, is_sellable FROM warehouse WHERE is_active = 1 AND kind <> 'bond' "
+            . 'ORDER BY sort_order, id') as $w) {
             $warehouses[] = ['id' => (int) $w['id'], 'code' => (string) $w['code'], 'name' => (string) $w['name'], 'own' => $w['stock_owner'] === 'own',
                 'entity' => $w['owner_entity'] === null ? null : (string) $w['owner_entity'], 'sellable' => (int) $w['is_sellable'] === 1,
                 'places' => $places[(int) $w['id']] ?? []];

@@ -443,7 +443,8 @@ final class SupplierReturns
     public function formChoices(): array
     {
         $warehouses = array_map(static fn (array $w): array => ['id' => (int) $w['id'], 'code' => (string) $w['code'], 'name' => (string) $w['name']],
-            $this->db->all("SELECT id, code, name FROM warehouse WHERE is_active = 1 AND stock_owner = 'own' ORDER BY sort_order, id"));
+            // CW-1279 (UX-1, BW67): never the bonded warehouse (a return from it is refused; its stock leaves by a take-out)
+            $this->db->all("SELECT id, code, name FROM warehouse WHERE is_active = 1 AND stock_owner = 'own' AND kind <> 'bond' ORDER BY sort_order, id"));
         $reasons = array_map(static fn (array $r): array => ['code' => (string) $r['code'], 'label' => (string) $r['label'], 'needs_note' => (int) $r['needs_note'] === 1],
             $this->db->all("SELECT code, label, needs_note FROM reason_code WHERE FIND_IN_SET('supplier_return', applies_to) > 0 AND is_active = 1 AND system_only = 0 "
                 . "AND direction <> 'increase' ORDER BY sort_order, code"));

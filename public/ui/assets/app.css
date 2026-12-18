@@ -2536,6 +2536,9 @@ td.late { color: var(--st-red); font-weight: 600; }
   table.stack.doc-lines td.num[data-label] > * { grid-column: 1; }
   table.stack.doc-lines td.num input { width: 100%; max-width: none; }
   table.stack.doc-lines tr.grp-add > td { grid-column: 1 / -1; }
+  /* The bond's line forms (CW-1279; docs/decisions.md BW65): one number a line, so it stays a label beside its box, not a third of the card */
+  table.stack.doc-lines.bond-lines td.num[data-label] { grid-column: 1 / -1; grid-template-columns: minmax(6.5rem, 38%) minmax(0, 1fr); gap: 12px; text-align: left; }
+  table.stack.doc-lines.bond-lines td.num[data-label] > * { grid-column: 2; }
 }
 /* The coordinator's Chrome check of 8f6fbb7 (PV27, PV29): a saved document's action bar is in the head, at its right beside the title
    (on a phone under it, from the left); the new invoice's head is the design's grid (the supplier beside its number, a draft's fixed
@@ -3208,6 +3211,10 @@ article.card.rp-paper { padding: 0; overflow: hidden; border-radius: var(--r-12)
 table.rp-table { width: 100%; border-collapse: collapse; font-size: 14px; border: 0; border-radius: 0; }
 table.rp-table + table.rp-table, .rp-paper > .table-wrap + .table-wrap { border-top: 1px solid var(--hairline); }
 .rp-paper > .table-wrap { border: 0; border-radius: 0; box-shadow: none; }
+/* A report's figure tiles inside its paper (the bond's HMRC page, CW-1279; docs/decisions.md BW65): the strip is the band under the paper's
+   head, not a second box inside it; a warning under the tiles keeps the paper's margin */
+.rp-paper > .rp-figs { margin: 0; border: 0; border-bottom: 1px solid var(--divider); border-radius: 0; }
+.rp-paper > :is(.error, .note, .alert) { margin: 12px 16px; }
 table.rp-table thead tr { background: var(--page-alt); }
 table.rp-table th, table.rp-table td { padding: 10px 16px; text-align: left; vertical-align: top; border: 0; background: none; }
 /* DL10 (CW-1245, owner 9 Dec 2026): the rule above made the sticky first column (tr > :first-child) see-through, so a report table that scrolls

@@ -4,8 +4,12 @@
 // the duty owed (only lines on or after bond.duty_from) and the trial's duty apart ("trial - no duty owed"). Then every take-out line (a
 // correction of one is a line of its own: units back into the bond, its duty given back): date, number, who, item, units, ml, place, duty.
 // The duty is the line's own, kept when it was posted (rounded once on the line). No prices, no costs.
+// The look round (LOOK-3, LOOK-8; docs/decisions.md BW65): the paper is the house report's: its own head (the company, the report's name, the
+// period, the duty's date), its figures as the report's tiles in one row inside it (.rp-figs, kept on this list page: the figures ARE this
+// report), the warning under them; a line's ml and duty are one cell style (the figure, or the muted word in its place).
 $line = $from !== null || $to !== null ? \CW\Ui\Words::say('RD_REPORTS', 'period_line', $from !== null ? \CW\Ui\Html::day($from) : '…', \CW\Ui\Html::day($to ?? date('Y-m-d')))
     : \CW\Ui\Words::BOND['all_time'];
+$more = [\CW\Ui\Words::say('BOND', 'duty_from_line', \CW\Ui\Html::day($dutyFrom))];
 $bar = $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null;
 ?>
 <?= $head(\CW\Ui\Words::MENU['bond_take_outs'], side: $bar) ?>
@@ -19,22 +23,19 @@ $bar = $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 
   <button type="submit" class="btn primary"><?= $word('RD_REPORTS', 'run') ?></button>
 </form>
 <article class="card rp-paper bond-hmrc" aria-label="<?= $word('RD_REPORTS', 'paper') ?>">
-  <header class="rp-paper-head">
-    <h2><?= $word('BOND', 'hmrc_title') ?></h2>
-    <p><?= $e($line) ?> &middot; <?= $say('BOND', 'duty_from_line', \CW\Ui\Html::day($dutyFrom)) ?></p>
-  </header>
-  <dl class="bond-figures">
-    <div><dt><?= $word('BOND', 'fig_lines') ?></dt><dd><?= $n($totals['lines']) ?></dd></div>
-    <div><dt><?= $word('BOND', 'fig_units') ?></dt><dd><?= $n($totals['units']) ?></dd></div>
-    <div><dt><?= $word('BOND', 'fig_ml') ?></dt><dd><?= $e(\CW\Bond\BondViews::tenths($totals['ml_tenths'])) ?></dd></div>
-    <div><dt><?= $word('BOND', 'fig_owed') ?></dt><dd><?= $money($totals['duty_owed'] / 100) ?></dd></div>
-    <div><dt><?= $word('BOND', 'fig_trial') ?></dt><dd><?= $money($totals['duty_trial'] / 100) ?> <span class="muted"><?= $word('BOND', 'trial_no_duty') ?></span></dd></div>
-  </dl>
+<?= $partial('report_paper_head', ['company' => $company, 'name' => \CW\Ui\Words::BOND['hmrc_title'], 'line' => $line, 'more' => $more]) ?>
+  <section class="doc-progress rp-figs rp-keep" aria-label="<?= $word('BOND', 'figures') ?>">
+    <div class="doc-step"><p class="doc-step-label"><?= $word('BOND', 'fig_lines') ?></p><p class="doc-step-big"><?= $n($totals['lines']) ?></p></div>
+    <div class="doc-step"><p class="doc-step-label"><?= $word('BOND', 'fig_units') ?></p><p class="doc-step-big"><?= $n($totals['units']) ?></p></div>
+    <div class="doc-step"><p class="doc-step-label"><?= $word('BOND', 'fig_ml') ?></p><p class="doc-step-big"><?= $e(\CW\Bond\BondViews::tenths($totals['ml_tenths'])) ?></p></div>
+    <div class="doc-step"><p class="doc-step-label"><?= $word('BOND', 'fig_owed') ?></p><p class="doc-step-big"><?= $money($totals['duty_owed'] / 100) ?></p></div>
+    <div class="doc-step"><p class="doc-step-label"><?= $word('BOND', 'fig_trial') ?></p><p class="doc-step-big"><?= $money($totals['duty_trial'] / 100) ?></p><p class="step-sub"><?= $word('BOND', 'trial_no_duty') ?></p></div>
+  </section>
 <?php if ($totals['unknown'] > 0): ?>
   <p class="error" role="alert"><?= $say('BOND', 'duty_unknown_lines', $totals['unknown']) ?></p>
 <?php endif; ?>
 <?php if ($lines === []): ?>
-<?= $empty(\CW\Ui\Words::BOND['none_take_out'], '', $canRecord ? '/ui/bond/take-outs/new' : null, $canRecord ? \CW\Ui\Words::BOND['new_take_out'] : null) ?>
+<?= $empty(\CW\Ui\Words::BOND['none_take_out'], '') ?>
 <?php else: ?>
   <div class="table-wrap">
   <table class="stack rp-table bond-take-outs">
@@ -58,7 +59,7 @@ $bar = $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 
         <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $e(($back ? '-' : '') . \CW\Ui\Html::int($l['qty'])) ?></td>
         <td class="num" data-label="<?= $word('BOND', 'col_ml') ?>"><?php if ($l['ml_total'] === null): ?><span class="muted"><?= $word('BOND', 'ml_unknown') ?></span><?php else: ?><?= $e(($back ? '-' : '') . $l['ml_total']) ?><?php endif; ?></td>
         <td data-label="<?= $word('BOND', 'col_place') ?>"><code><?= $e((string) ($back ? $l['to'] : $l['from'])) ?></code></td>
-        <td class="num" data-label="<?= $word('BOND', 'col_duty') ?>"><?php if ($l['duty_pence'] !== null): ?><?= $money($l['duty_pence'] / 100) ?><?php endif; ?><span class="o-sub"><?= $word('BOND_DUTY', $state) ?></span></td>
+        <td class="num" data-label="<?= $word('BOND', 'col_duty') ?>"><?php if ($l['duty_pence'] !== null): ?><?= $money($l['duty_pence'] / 100) ?><span class="o-sub"><?= $word('BOND_DUTY', $state) ?></span><?php else: ?><span class="muted"><?= $word('BOND_DUTY', $state) ?></span><?php endif; ?></td>
         <td data-label="<?= $word('BOND', 'col_who') ?>"><?= $e($l['who']) ?></td>
       </tr>
 <?php endforeach; ?>

@@ -1,7 +1,7 @@
 <?php
 // Bond > Put-ins and Moves (CW-1279; PLAN s9; docs/decisions.md BW27): the records of one kind, newest first: the number (it opens the record)
 // and its date, who, the items (the first three), the lines and units. One search and the period (UK days). The create button ("+ New ...")
-// sits in the page head, for whoever records (bond.record). Read only here.
+// sits in the page head, for whoever records (bond.record): the one way in (LOOK-4, BW66: the empty list repeats no button). Read only here.
 ?>
 <?= $head(\CW\Ui\Words::MENU[\CW\Ui\Controller\BondController::entry($kind)]) ?>
 <?php if ($bond === null): ?>
@@ -14,7 +14,7 @@
   <button type="submit" class="btn"><?= $word('BOND', 'show') ?></button>
 </form>
 <?php if ($rows === []): ?>
-<?= $empty(\CW\Ui\Words::BOND['none_' . $kind], '', $canRecord ? $path . '/new' : null, $canRecord ? \CW\Ui\Words::BOND['new_' . $kind] : null) ?>
+<?= $empty(\CW\Ui\Words::BOND['none_' . $kind], '') ?>
 <?php else: ?>
 <div class="table-wrap">
 <table class="stack list board bond-records">

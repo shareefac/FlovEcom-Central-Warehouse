@@ -91,7 +91,8 @@ final class CountsController
     {
         $me = $ctx->me();
         $canCount = Documents::mayPost($me->roles, CountSheets::TYPE);
-        $warehouses = $ctx->db->all('SELECT id, code, name, is_sellable FROM warehouse WHERE is_active = 1 ORDER BY sort_order, id');
+        // CW-1279 (UX-1, BW67): never the bonded warehouse (a count sheet here is refused there: the bond counts on its own pages)
+        $warehouses = $ctx->db->all("SELECT id, code, name, is_sellable FROM warehouse WHERE is_active = 1 AND kind <> 'bond' ORDER BY sort_order, id");
         $f = self::planFilters($ctx->req, $warehouses, $typed);
         $plan = new CountPlan($ctx->db);
         $days = max(1, Settings::number($ctx->db, 'counts.plan_days', 120));

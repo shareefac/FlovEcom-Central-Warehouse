@@ -1369,7 +1369,8 @@ final class BondService
     }
 
     /**
-     * Writes one line, once, with its snapshot (PLAN s2; #24, BW13): the card's ml and duty status, the rate, the duty of $dutyUnits units
+     * Writes one line, once, with its snapshot (PLAN s2; #24, BW13): the card's ml and the bond's duty status (BW64: liable when the card has ml,
+     * whatever its duty answer; not known without ml), the rate, the duty of $dutyUnits units
      * (signed: a correction of a take-out gives it back) rounded ONCE on the line (floor, as ReceiptMath rounds a unit), null when the card
      * does not make it knowable or no unit leaves duty suspension; the trial flag; the hash.
      *
@@ -1388,11 +1389,13 @@ final class BondService
         }
         $card = $db->one('SELECT liquid_ml, duty_liable, CAST(product_type AS CHAR) AS product_type FROM item_card WHERE sku_id = ?', [$l['sku_id']]);
         $ml = $card === null || $card['liquid_ml'] === null ? null : (string) $card['liquid_ml'];
-        $liable = $card === null || $card['duty_liable'] === null ? null : (int) $card['duty_liable'];
+        // DUTY-1 (BW64, the lead's decision 18 Dec 2026): every item the bond admits is a vaping liquid that owes duty when it leaves the bond, so a
+        // card with ml is duty-liable here WHATEVER its duty answer (every nic salt card on live says "No": the owner's 16 Dec default for Goods In,
+        // which this never changes). No ml: not known (liable only if the card says so; never "no duty"). A correction copies its line (BW34).
+        $liable = $ml !== null || ($card !== null && (int) ($card['duty_liable'] ?? 0) === 1) ? 1 : null;
         $duty = null;
         if ($dutyUnits !== null && $dutyUnits !== 0 && $ml !== null) {
-            $perUnit = ReceiptMath::dutyPencePerUnit(['product_type' => $card['product_type'], 'liquid_ml' => $ml, 'duty_liable' => $liable === null ? null : $liable === 1],
-                $snap['rate']);
+            $perUnit = ReceiptMath::dutyPencePerUnit(['product_type' => $card['product_type'], 'liquid_ml' => $ml, 'duty_liable' => true], $snap['rate']);
             if ($perUnit !== null) {
                 $sign = $dutyUnits < 0 ? -1 : 1;
                 $duty = $sign * intdiv(abs($dutyUnits) * ReceiptMath::mlTenths($ml) * $snap['rate'], 10);

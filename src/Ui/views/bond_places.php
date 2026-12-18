@@ -95,7 +95,7 @@ $free = array_values(array_filter($letters, static fn (array $l): bool => !$l['u
 <?php if ($canSetup): ?>
         <td>
           <details class="fold"<?php if ($mine): ?> open<?php endif; ?>>
-            <summary class="btn sm"><?= $word('BOND', 'change') ?></summary>
+            <summary><?= $word('BOND', 'change') ?><span class="visually-hidden">: <?= $e($p['code']) ?></span></summary>
             <form class="record" method="post" action="<?= $u('/ui/bond/places') ?>">
               <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
               <input type="hidden" name="place" value="<?= $e($p['id']) ?>">

@@ -26078,3 +26078,45 @@ for the lines (no read per correction).
 **BW63. 0107 checks a shows_stock it finds (#25, the migration part).** Its ALTER of channel_warehouse runs only while shows_stock is missing; a
 second statement now checks a column found already is 0107's whole (TINYINT(1) NOT NULL DEFAULT 0 and its enforced check ck_channel_warehouse_shows
 with 0107's clause): anything else stops the file there, nothing changed, 0107 not recorded. The rollback branch carries the same file byte for byte.
+
+## The bonded warehouse, phase 1: the look + duty round after the lead's Chrome check (CW-1279, branch `cw1279-bond`, 18 Dec 2026; BW64-BW67)
+
+The lead's Chrome check on the practice site (TEST_CASES.md, results) and the owner's own screenshot (LOOK-1): the Bond pages drew parts of their
+own where the house has one. Every fix uses the parts the other pages use; tests: tests/Integration/Bond/BondLookTest.php.
+
+**BW64. An admitted item owes duty on its ml, whatever its card's duty answer (DUTY-1, the lead's decision).** Every nic salt card on live says
+"Vaping duty applies: No" (the owner's 16 Dec default, so Goods In does not ask for stamps: 4,849 of 4,849). In the bond every ADMITTED item is a
+vaping liquid that owes duty when it leaves, so BondService::writeLine snapshots duty_liable = 1 whenever the card has ml (ReceiptMath then works
+the duty out as for a liable card: rate x ml, rounded once on the line; a dry type or a device kit with ml still gives none: "not known", BW54).
+No ml: liable only when the card says so, else NULL; either way "not known", never "no duty". The card, Goods In and stamps are untouched.
+Corrections still copy their original line (BW34): a line posted before this keeps its own snapshot. The HMRC page's warning now says "no ml on
+the item card, or its duty cannot be worked out" (the duty answer no longer matters). Example: 10 ml, answer "No", a take-out of 100 = 1,000.0 ml,
+GBP 220.00 at 22p (a trial before bond.duty_from, owed from it).
+
+**BW65. The Bond pages on the house's parts (LOOK-1, -2, -3, -5, -8).**
+- Folds (LOOK-1, the owner): "Change" on Places and Admitted items was a button (.btn) drawn inside the fold's own box: two frames. Now every
+  bond fold is the house fold (details.fold, its summary the fold's header: one frame), as "Put line N right", "Abandon this count" and
+  "Add to row A" already were and as the folds in other tables' cells are (stock accounts, balances, incidents); Change names its place or item
+  to a screen reader.
+- Record forms and the count sheet (LOOK-2, LOOK-5): the house's lines form, as a stock record's lines (.doc-lines-box > form.record.stock-lines:
+  as wide as the page, so the lines are as wide as the notice above them and no column is pushed past the card); the lines the house's document
+  lines (table.stack.doc-lines.kg-view: the line's number in its narrow c-no column, hidden on a phone); a units or counted box is the short
+  number box (input.short) right-aligned under its right-aligned heading (doc-lines); a put-in's reason and every note in the fields grid under the
+  lines (fieldset.doc-grid). On a phone a bond line has one number, so it stays a label beside its box (one rule, table.bond-lines), not the
+  house's third of a card meant for Qty, Price and Amount side by side. The count sheet's hint is "Only if different" (it fits a phone's box).
+- One cell style (LOOK-3): a line's ml and duty show the figure, or in its place the muted word at the row's size ("Not known" alike in both);
+  the duty's state (Owed, Trial: no duty owed) is the small line under a figure only.
+- The HMRC page (LOOK-8): the paper's head is the house report's (report_paper_head: the company, the report's name, the period, the duty's
+  date); its totals are the report's figure tiles (.doc-progress.rp-figs) in one row inside the paper, right under its head, kept on this list
+  page (.rp-keep: the figures are this report's point), the warning under them. Two shared rules: a figures strip inside a report paper is its band
+  (no second box), a notice inside the paper keeps its margin.
+
+**BW66. One way in (LOOK-4).** A list's create button is in its head (the house list pattern, DesignConformance): Bond counts' form opens by
+itself only for a refused form (its error above it), not because the list is empty; the empty lists of Put-ins, Moves and Take-outs no longer
+repeat "New ..." in their empty state; a new record's form draws no create button in its head (side: '', also when it comes back refused, whose
+address is the list's).
+
+**BW67. The stock records' forms never offer the bonded warehouse (UX-1).** Posting already refuses it (B1, BondGuard); now the pickers do not
+offer it: StockOps::formChoices (stock in, stock out, adjustments and the quick adjustment, transfers both ways, releases, their lists' warehouse
+filter), supplier returns, hand-overs and take-backs, repacks and Items to count (kind <> 'bond'). The Bond pages are its only way in. The count
+sheets' list filter (history, every warehouse ever) is left as it is: no count sheet can be at the bond.

@@ -5,6 +5,8 @@
 // difference needs one). Posting sets the place to what was counted; the difference is booked at the bond only. Abandon: with a reason.
 // Fix round 2 (#16, BW57): "was there" shows only when the service judged a COMPLETE count and found a difference with no reason ($reveal),
 // and only on the lines whose count differs; a sheet sent back for anything else keeps every typed line and shows no expected figure.
+// The look round (LOOK-5, docs/decisions.md BW65): the house's lines form, as the record forms: as wide as the page, a doc-lines table, the
+// counted boxes short numbers under their right heading, each Reason box the rest of its line (its hint whole, inside the table).
 $typedLines = $typed['lines'] ?? [];
 $reveal = (bool) ($reveal ?? false);
 $held = [];
@@ -36,7 +38,8 @@ if ($reveal) {
 }
 ?>
 <?php if ($canRecord): ?>
-<form class="record bond-count-sheet" method="post" action="<?= $u('/ui/bond/counts/' . $rec['id'] . '/post') ?>" data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>">
+<section class="doc-lines-box" aria-label="<?= $word('BOND', 'lines') ?>">
+<form class="record stock-lines bond-count-sheet" method="post" action="<?= $u('/ui/bond/counts/' . $rec['id'] . '/post') ?>" data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>">
   <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
   <input type="hidden" name="version" value="<?= $e($rec['version']) ?>">
   <input type="hidden" name="rows" value="<?= $e($i) ?>">
@@ -47,7 +50,7 @@ if ($reveal) {
   </datalist>
   <p class="note"><?= $word('BOND', 'count_sheet_hint') ?></p>
   <div class="table-wrap">
-  <table class="stack bond-count-table">
+  <table class="stack doc-lines kg-view bond-lines bond-count-table">
     <thead>
       <tr>
         <th scope="col"><?= $word('BOND', 'col_item') ?></th>
@@ -66,7 +69,7 @@ if ($reveal) {
 <?php if ($checked): ?>
         <td class="num" data-label="<?= $word('BOND', 'col_was') ?>"><?php if ($show): ?><?= $n($was) ?><?php endif; ?></td>
 <?php endif; ?>
-        <td class="num" data-label="<?= $word('BOND', 'col_counted') ?>"><input type="text" name="counted_<?= $e($n2) ?>" value="<?= $e((string) $t['counted']) ?>" inputmode="numeric" maxlength="7" autocomplete="off" aria-label="<?= $say('BOND', 'counted_line', $n2) ?>"></td>
+        <td class="num" data-label="<?= $word('BOND', 'col_counted') ?>"><input type="text" name="counted_<?= $e($n2) ?>" value="<?= $e((string) $t['counted']) ?>" class="short" inputmode="numeric" maxlength="7" autocomplete="off" aria-label="<?= $say('BOND', 'counted_line', $n2) ?>"></td>
         <td data-label="<?= $word('BOND', 'reason') ?>"><input type="text" name="reason_<?= $e($n2) ?>" value="<?= $e((string) $t['reason']) ?>" maxlength="500" autocomplete="off" placeholder="<?= $word('BOND', 'reason_if_different') ?>" aria-label="<?= $say('BOND', 'reason_line', $n2) ?>"></td>
       </tr>
 <?php endforeach; ?>
@@ -75,6 +78,7 @@ if ($reveal) {
   </div>
   <p class="actions"><button type="submit" class="btn primary"><?= $word('BOND', 'count_post') ?></button></p>
 </form>
+</section>
 <details class="fold bond-abandon"<?php if (isset($typed['abandon_reason'])): ?> open<?php endif; ?>>
   <summary><?= $word('BOND', 'count_abandon') ?></summary>
   <form class="record" method="post" action="<?= $u('/ui/bond/counts/' . $rec['id'] . '/abandon') ?>">

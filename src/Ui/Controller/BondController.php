@@ -184,6 +184,9 @@ final class BondController
     private function takeOuts(Context $ctx, BondViews $v, ?string $from, ?string $to, string $q, array $vars): HtmlResponse
     {
         $settings = $v->settings();
+        // The paper's head is the house report's (LOOK-8, BW65): the company first, as every report names it (ReportsController::shared)
+        $name = trim((string) ($ctx->company()->current()['legal_name'] ?? ''));
+        $vars['company'] = $name === '' ? Words::RD_REPORTS['cw'] : Words::say('RD_REPORTS', 'company_line', $name);
         return $ctx->page('bond_take_outs', $vars + ['lines' => $v->takeOutLines($from, $to, $q), 'totals' => $v->takeOutTotals($from, $to, $q), 'dutyFrom' => $settings['duty_from'],
             'csv' => Html::url(self::PATH . '/take-outs.csv', array_filter(['from' => $from, 'to' => $to, 'q' => $q === '' ? null : $q], static fn (mixed $x): bool => $x !== null)),
             'max' => BondViews::PAGE_ROWS], 200, ['title' => Words::MENU['bond_take_outs'], 'notice' => $vars['notice']]);

@@ -4,6 +4,8 @@
 // The stock controller (bond.correct) puts a line right from here: units and a reason (one record per form). A count: open, the sheet to fill
 // in (each item the place holds, and lines for items found; a difference needs a reason); posted, what was there, what was counted, the
 // difference and its reason, who decided; abandoned, why. Nothing is ever edited or deleted.
+// The look round (LOOK-1, LOOK-3; docs/decisions.md BW65): a line's ml and duty are one cell style: the figure, or the muted word in its place
+// ("Not known", the ml's alike); the duty's state is the small line under a figure only; "Put line N right" is the house fold.
 $kind = $rec['kind'];
 $open = $kind === 'count' && $rec['status'] === 'open';
 $takeOut = $kind === 'take_out';
@@ -81,7 +83,7 @@ $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal
         <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($l['qty']) ?><?php if ($l['corrected'] > 0): ?><span class="o-sub"><?= $say('BOND', 'corrected_n', $l['corrected']) ?></span><?php endif; ?></td>
         <td class="num" data-label="<?= $word('BOND', 'col_ml') ?>"><?php if ($l['ml_total'] === null): ?><span class="muted"><?= $word('BOND', 'ml_unknown') ?></span><?php else: ?><?= $e($l['ml_total']) ?><?php endif; ?></td>
 <?php if ($takeOut || $kind === 'correction'): ?>
-        <td class="num" data-label="<?= $word('BOND', 'col_duty') ?>"><?php if ($l['duty_pence'] !== null): ?><?= $money($l['duty_pence'] / 100) ?><?php endif; ?><span class="o-sub"><?= $word('BOND_DUTY', \CW\Ui\Controller\BondController::dutyState($l)) ?></span></td>
+        <td class="num" data-label="<?= $word('BOND', 'col_duty') ?>"><?php if ($l['duty_pence'] !== null): ?><?= $money($l['duty_pence'] / 100) ?><span class="o-sub"><?= $word('BOND_DUTY', \CW\Ui\Controller\BondController::dutyState($l)) ?></span><?php else: ?><span class="muted"><?= $word('BOND_DUTY', \CW\Ui\Controller\BondController::dutyState($l)) ?></span><?php endif; ?></td>
 <?php endif; ?>
 <?php endif; ?>
       </tr>
