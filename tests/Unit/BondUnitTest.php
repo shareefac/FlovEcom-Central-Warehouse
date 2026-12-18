@@ -117,6 +117,9 @@ final class BondUnitTest extends TestCase
         self::assertSame('not_liable', BondController::dutyState($l(false, '1.2', null, true)));
         self::assertSame('unknown', BondController::dutyState($l(null, '1.2', null, false)));
         self::assertSame('unknown', BondController::dutyState($l(true, null, null, false)));
+        // fix round 2 (#19, BW54): liable, ml known, no duty worked out (a device kit with ml): not known, never "no duty"; not liable: no duty
+        self::assertSame('unknown', BondController::dutyState($l(true, '2.0', null, false)));
+        self::assertSame('not_liable', BondController::dutyState($l(false, null, null, false)));
         self::assertSame(['2.64', '-0.52', '0.00', '1234.05'], [BondController::gbp(264), BondController::gbp(-52), BondController::gbp(0), BondController::gbp(123405)]);
         self::assertSame(['12.0', '-1,234.5'], [\CW\Bond\BondViews::tenths(120), \CW\Bond\BondViews::tenths(-12345)]);
         self::assertSame('12.0', \CW\Bond\BondViews::mlTotal(10, '1.2'));

@@ -21,10 +21,10 @@ final class ConfirmAllUnitTest extends TestCase
     private const AT = '2026-10-31 07:00:00.000000';
     private const LATER = '2026-10-31 07:26:00.000000';
 
-    /** @return array{on_hand: int, counted_at: ?string, links: int, fix_at: ?string} */
+    /** @return array{on_hand: int, counted_at: ?string, links: int, fix_at: ?string, bond: bool} */
     private static function facts(array $f = []): array
     {
-        return $f + ['on_hand' => 10, 'counted_at' => null, 'links' => 1, 'fix_at' => null];
+        return $f + ['on_hand' => 10, 'counted_at' => null, 'links' => 1, 'fix_at' => null, 'bond' => false];
     }
 
     private static function code(int $delta, array $facts = [], bool $newer = false, int $limit = 100): ?string
@@ -59,9 +59,10 @@ final class ConfirmAllUnitTest extends TestCase
 
     public function testTheFirstRuleThatAppliesIsTheReasonInTheBoardsOrder(): void
     {
-        self::assertSame(['counted', 'newer', 'big', 'below_zero', 'variants', 'fixed'], Corrections::NOT_READY);
-        // Every rule applies: a fall of 150 below zero, counted, newer, two website products, a fix after it. Each step takes the first away.
-        $facts = ['on_hand' => 20, 'counted_at' => self::LATER, 'links' => 3, 'fix_at' => self::LATER];
+        // CW-1279 fix round 2 (#13, BW61): an item with bond history first (confirm() refuses it for good)
+        self::assertSame(['bond', 'counted', 'newer', 'big', 'below_zero', 'variants', 'fixed'], Corrections::NOT_READY);
+        // Every rule applies: in the bond, a fall of 150 below zero, counted, newer, two website products, a fix after it. Each step takes the first away.
+        $facts = ['on_hand' => 20, 'counted_at' => self::LATER, 'links' => 3, 'fix_at' => self::LATER, 'bond' => true];
         $delta = -150;
         $newer = true;
         $limit = 100;
@@ -70,6 +71,7 @@ final class ConfirmAllUnitTest extends TestCase
             $why = Corrections::why(self::AT, ['delta' => $delta, 'newer' => $newer], self::facts($facts), $limit);
             $seen[] = $why['code'] ?? null;
             match ($expected) {
+                'bond' => $facts['bond'] = false,
                 'counted' => $facts['counted_at'] = null,
                 'newer' => $newer = false,
                 'big' => $limit = 1000,
@@ -107,7 +109,8 @@ final class ConfirmAllUnitTest extends TestCase
         $ready = static fn (int $set, int $delta): string => StoreQueuesController::confirmAllLine(['why' => null, 'proposed_qty' => $set, 'effect' => ['delta' => $delta]]);
         self::assertSame(['ERPNext set 22 · adds 22', 'ERPNext set 7 · takes off 3', 'ERPNext set 6 · no difference'], [$ready(22, 22), $ready(7, -3), $ready(6, 0)]);
         // The board's list, in its order, the limit from the setting.
-        self::assertSame(['Counted on the shelf after ERPNext set it (the count wins)', 'A newer ERPNext correction of the item was confirmed already',
+        self::assertSame(Words::CONFIRM_ALL['why_bond'], StoreQueuesController::confirmAllWhy(['code' => 'bond']));
+        self::assertSame([Words::CONFIRM_ALL['rule_bond'], 'Counted on the shelf after ERPNext set it (the count wins)', 'A newer ERPNext correction of the item was confirmed already',
             'Big change: over 250 units up or down', 'The item would go below zero', 'Sold as 2 or more variants: ERPNext set only one of them',
             'Made before a one-time stock fix for an item the fix set'], StoreQueuesController::confirmAllRules(250));
         // The setting: its rule, its words, under Messages from ERPNext with the other relay settings, in units.

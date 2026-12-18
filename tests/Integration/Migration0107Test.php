@@ -166,5 +166,31 @@ final class Migration0107Test extends IntegrationTestCase
         self::assertNull($db->value("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'warehouse' AND column_name = 'kind'"),
             'stopped before anything changed');
         self::assertNull($db->value("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'bond_place'"));
+
+        // Fix round 2 (Codex final #25): a channel_warehouse.shows_stock that is there already but not 0107's (another default, no check, a check
+        // of its own) stops the file at its second statement, nothing changed; 0107's own column and check run on (the run twice above).
+        $db->pdo()->exec("ALTER TABLE staff_role MODIFY COLUMN role ENUM('" . implode("','", array_slice(Permissions::ROLES, 0, 19)) . "') NOT NULL, ALGORITHM = COPY");
+        foreach (['ADD COLUMN shows_stock TINYINT(1) NOT NULL DEFAULT 1',
+            'ADD COLUMN shows_stock TINYINT(1) NOT NULL DEFAULT 0',
+            'ADD COLUMN shows_stock TINYINT(1) NOT NULL DEFAULT 0, ADD CONSTRAINT ck_channel_warehouse_shows CHECK (shows_stock IN (0, 1))'] as $odd) {
+            $db->pdo()->exec('ALTER TABLE channel_warehouse ' . $odd);
+            try {
+                foreach ($statements as $st) {
+                    $db->pdo()->exec($st);
+                }
+                self::fail("0107 ran on a shows_stock it does not know: {$odd}");
+            } catch (\PDOException $e) {
+                self::assertStringContainsString('cw_0107_stops_channel_warehouse_shows_stock_is_not_0107s', $e->getMessage(), $odd);
+            }
+            self::assertNull($db->value("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'warehouse' AND column_name = 'kind'"),
+                "stopped before anything changed: {$odd}");
+            $db->pdo()->exec('ALTER TABLE channel_warehouse ' . (str_contains($odd, 'CONSTRAINT') ? 'DROP CHECK ck_channel_warehouse_shows, ' : '') . 'DROP COLUMN shows_stock');
+        }
+        // 0107's own clause, as MySQL keeps it, is the one the file compares (its spaces and quotes aside).
+        foreach ($statements as $st) {
+            $db->pdo()->exec($st);
+        }
+        self::assertSame('((shows_stockin(0,1))and((shows_stock=0)or(is_sellable=0)))', (string) $db->value("SELECT REPLACE(REPLACE(check_clause, '`', ''), ' ', '') "
+            . "FROM information_schema.check_constraints WHERE constraint_schema = DATABASE() AND constraint_name = 'ck_channel_warehouse_shows'"));
     }
 }
