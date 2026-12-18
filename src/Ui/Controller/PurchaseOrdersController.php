@@ -1439,7 +1439,9 @@ final class PurchaseOrdersController
         $skus = array_values(array_unique(array_filter(array_map(static fn (array $l): int => (int) ($l['sku_id'] ?? 0), $lines))));
         $stock = [];
         if ($editor && $skus !== []) {
-            foreach ($db->all('SELECT b.sku_id, SUM(b.on_hand - b.allocated - b.held) AS a FROM stock_balance b JOIN warehouse w ON w.id = b.warehouse_id AND w.is_sellable = 1 '
+            // CW-1279 (B2, BWS6): the stock ours to sell, here and in the bond, each warehouse once (Purchasing::STOCK_WAREHOUSES)
+            foreach ($db->all('SELECT b.sku_id, SUM(b.on_hand - b.allocated - b.held) AS a FROM stock_balance b JOIN warehouse w ON w.id = b.warehouse_id AND '
+                . \CW\Purchasing::STOCK_WAREHOUSES . ' '
                 . 'WHERE b.sku_id IN (' . implode(', ', array_fill(0, count($skus), '?')) . ') GROUP BY b.sku_id', $skus) as $r) {
                 $stock[(int) $r['sku_id']] = (int) $r['a'];
             }

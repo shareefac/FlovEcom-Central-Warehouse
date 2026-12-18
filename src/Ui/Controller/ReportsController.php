@@ -246,7 +246,8 @@ final class ReportsController
             'f' => $f, 'default' => $default, 'counts' => ['low' => $result['low'], 'out' => $result['out']],
             'rows' => array_map(static fn (array $r): array => ['sku_id' => (int) $r['sku_id'], 'code' => (string) $r['code'], 'name' => (string) $r['name'],
                 'brand' => $r['brand'] === null ? null : (string) $r['brand'], 'available' => (int) $r['available'], 'low_at' => (int) $r['low_at'],
-                'own' => $r['min_stock'] !== null], $result['rows']),
+                'own' => $r['min_stock'] !== null, 'bond' => (int) ($r['bond'] ?? 0)], $result['rows']),
+            'bondName' => $result['bond_name'], // CW-1279 (BWS11): where the units are, beside each row's figure
             'total' => $result['total'], 'page_no' => $result['page'], 'pages' => $result['pages'],
             'canReorder' => $ctx->me()->can('reorder.view'),
             'csv_link' => Html::url('/ui/reports/low-stock.csv', $query), 'xlsx_link' => Html::url('/ui/reports/low-stock.xlsx', $query),

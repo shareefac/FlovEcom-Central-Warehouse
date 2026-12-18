@@ -35,7 +35,8 @@ final class StockViews
 
     /**
      * One page of products (design v4's "Stock by product"): one row per product with its on-hand figure in each warehouse, the
-     * reserved units (orders and checkouts) and what the websites can sell (the sellable warehouses' on hand less reserved), the ones
+     * reserved units (orders and checkouts) and what the websites can sell (the sellable warehouses' on hand less reserved; CW-1279 BWS11:
+     * the shops' figure, with the bond while they show it - its own column says how much is there), the ones
      * with nothing to sell first, then by name; and how many products of the whole list have something to sell and how many not.
      *
      * @param array{warehouse: ?int, q: string, show: string, page: int} $f
@@ -64,7 +65,7 @@ final class StockViews
             $cols .= ', SUM(CASE WHEN sb.warehouse_id = ' . (int) $w['id'] . ' THEN sb.on_hand ELSE 0 END) AS w_' . (int) $w['id'];
         }
         $inner = 'SELECT s.id AS sku_id, s.code, s.name, s.brand, SUM(sb.allocated + sb.held) AS reserved, '
-            . 'SUM(CASE WHEN w.is_sellable = 1 THEN sb.on_hand + sb.incoming - sb.allocated - sb.held ELSE 0 END) AS available' . $cols
+            . 'SUM(CASE WHEN ' . \CW\Availability::shopWarehouseSql($this->db, 'w.id') . ' THEN sb.on_hand + sb.incoming - sb.allocated - sb.held ELSE 0 END) AS available' . $cols
             . ' FROM stock_balance sb JOIN sku s ON s.id = sb.sku_id JOIN warehouse w ON w.id = sb.warehouse_id'
             . ($where === [] ? '' : ' WHERE ' . implode(' AND ', $where)) . ' GROUP BY s.id, s.code, s.name, s.brand'
             . ($having === [] ? '' : ' HAVING ' . implode(' AND ', $having));
@@ -77,15 +78,15 @@ final class StockViews
     }
 
     /**
-     * The four figures over the Stock tabs (design v4's tiles): warehouse products, products with something in a sellable warehouse,
-     * units in every warehouse, products with nothing to sell.
+     * The four figures over the Stock tabs (design v4's tiles): warehouse products, products with something in a sellable warehouse (CW-1279
+     * BWS11: or in the bond while the shops show it), units in every warehouse, products with nothing to sell.
      *
      * @return array{products: int, in_stock: int, units: int}
      */
     public function figures(): array
     {
         $r = $this->db->one('SELECT (SELECT COUNT(*) FROM sku WHERE merged_into_sku_id IS NULL) AS products, '
-            . '(SELECT COUNT(DISTINCT sb.sku_id) FROM stock_balance sb JOIN warehouse w ON w.id = sb.warehouse_id WHERE w.is_sellable = 1 AND sb.on_hand > 0) AS in_stock, '
+            . '(SELECT COUNT(DISTINCT sb.sku_id) FROM stock_balance sb WHERE ' . \CW\Availability::shopWarehouseSql($this->db, 'sb.warehouse_id') . ' AND sb.on_hand > 0) AS in_stock, '
             . '(SELECT COALESCE(SUM(on_hand), 0) FROM stock_balance) AS units') ?? [];
         return ['products' => (int) ($r['products'] ?? 0), 'in_stock' => (int) ($r['in_stock'] ?? 0), 'units' => (int) ($r['units'] ?? 0)];
     }

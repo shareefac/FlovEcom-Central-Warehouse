@@ -1083,23 +1083,29 @@ final class GoodsReceipts
     }
 
     /**
-     * Stock now of these items: on_hand at MAIN and the available units at the sellable warehouses.
+     * Stock now of these items: on_hand at MAIN (where the delivery goes), the available units the shops can sell (the sellable warehouses and,
+     * CW-1279 BWS11, the bond while the shops show it: Availability::shopWarehouses) and what the bond holds (`bond`: where it is, shown or not).
      *
      * @param list<int> $skuIds
-     * @return array<int, array{on_hand: int, available: int}>
+     * @return array<int, array{on_hand: int, available: int, bond: int}>
      */
     public function stockNow(array $skuIds): array
     {
         $ids = array_values(array_unique(array_map('intval', $skuIds)));
         $out = [];
         foreach ($ids as $id) {
-            $out[$id] = ['on_hand' => 0, 'available' => 0];
+            $out[$id] = ['on_hand' => 0, 'available' => 0, 'bond' => 0];
         }
+        if ($ids === []) {
+            return $out;
+        }
+        $shop = \CW\Availability::shopWarehouseSql($this->db, 'w.id');
         foreach (array_chunk($ids, 1000) as $chunk) {
-            foreach ($this->db->all('SELECT b.sku_id, SUM(IF(w.code = \'MAIN\', b.on_hand, 0)) AS on_hand, SUM(IF(w.is_sellable = 1, b.on_hand - b.allocated - b.held, 0)) AS available '
+            foreach ($this->db->all('SELECT b.sku_id, SUM(IF(w.code = \'MAIN\', b.on_hand, 0)) AS on_hand, SUM(IF(' . $shop . ', b.on_hand - b.allocated - b.held, 0)) AS available, '
+                . "SUM(IF(w.kind = 'bond', b.on_hand, 0)) AS bond "
                 . 'FROM stock_balance b JOIN warehouse w ON w.id = b.warehouse_id WHERE b.sku_id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ') GROUP BY b.sku_id',
                 $chunk) as $r) {
-                $out[(int) $r['sku_id']] = ['on_hand' => (int) $r['on_hand'], 'available' => (int) $r['available']];
+                $out[(int) $r['sku_id']] = ['on_hand' => (int) $r['on_hand'], 'available' => (int) $r['available'], 'bond' => (int) $r['bond']];
             }
         }
         return $out;

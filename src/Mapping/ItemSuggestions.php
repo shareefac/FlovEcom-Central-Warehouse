@@ -373,8 +373,8 @@ final class ItemSuggestions
     }
 
     /**
-     * Code, name and free to sell for the store (on hand + on its way - allocated - held, over the store's sellable warehouses;
-     * 0 without a balance), keyed by id.
+     * Code, name and free to sell for the store (on hand + on its way - allocated - held, over the store's sellable warehouses and, CW-1279
+     * BWS11, the bond while the shops show it: Availability::FIGURE_ROWS, the store's own figure; 0 without a balance), keyed by id.
      *
      * @param list<int> $ids
      * @return array<int, array{code: string, name: string, free: int}>
@@ -387,7 +387,7 @@ final class ItemSuggestions
         $in = implode(',', array_fill(0, count($ids), '?'));
         $free = [];
         foreach ($this->db->all("SELECT b.sku_id, SUM(b.on_hand + b.incoming - b.allocated - b.held) AS free FROM channel_warehouse cw "
-            . "JOIN stock_balance b ON b.warehouse_id = cw.warehouse_id WHERE cw.channel_id = ? AND cw.is_sellable = 1 AND b.sku_id IN ({$in}) GROUP BY b.sku_id",
+            . 'JOIN stock_balance b ON b.warehouse_id = cw.warehouse_id WHERE cw.channel_id = ? AND ' . \CW\Availability::FIGURE_ROWS . " AND b.sku_id IN ({$in}) GROUP BY b.sku_id",
             [$channelId, ...$ids]) as $r) {
             $free[(int) $r['sku_id']] = (int) $r['free'];
         }

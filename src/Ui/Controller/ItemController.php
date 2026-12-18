@@ -121,15 +121,26 @@ final class ItemController
         }
         $stock = [];
         $totals = ['on_hand' => 0, 'incoming' => 0, 'allocated' => 0, 'held' => 0, 'available' => 0];
+        // CW-1279 (BWS11): one row per warehouse as before; the total is the shops' figure (the warehouses sold from, and the bond while the shops
+        // show it: `shown`, never tagged "not for sale"); the shelf is only where it is sold from (the packer picks there), the bond's units beside it.
+        $shop = \CW\Availability::shopWarehouses($ctx->db);
+        $shelf = 0;
+        $elsewhere = [];
         foreach ($q->stockOf($id) as $b) {
+            $shown = !$b['is_sellable'] && in_array((int) $b['warehouse_id'], $shop, true);
             $stock[] = [
-                'code' => self::s($b['code']), 'name' => self::s($b['name']), 'sellable' => (bool) $b['is_sellable'], 'on_hand' => $b['on_hand'],
+                'code' => self::s($b['code']), 'name' => self::s($b['name']), 'sellable' => (bool) $b['is_sellable'], 'shown' => $shown, 'on_hand' => $b['on_hand'],
                 'allocated' => $b['allocated'], 'held' => $b['held'], 'incoming' => $b['incoming'], 'available' => $b['available'], 'counted_at' => self::s($b['counted_at']),
             ];
-            if ($b['is_sellable']) {
+            if ($b['is_sellable'] || $shown) {
                 foreach (array_keys($totals) as $k) {
                     $totals[$k] += (int) $b[$k];
                 }
+            }
+            if ($b['is_sellable']) {
+                $shelf += (int) $b['on_hand'];
+            } elseif (($b['kind'] ?? 'normal') === 'bond' && (int) $b['on_hand'] !== 0) {
+                $elsewhere[] = ['name' => self::s($b['name'] ?? $b['code']), 'on_hand' => (int) $b['on_hand']];
             }
         }
         $ledgerRows = $q->ledgerOf($id);
@@ -243,7 +254,7 @@ final class ItemController
             ksort($dupGroups);
         }
         $cardVars = self::cardVars($ctx, $id, $canEdit);
-        $top = self::top($ctx, $id, $sku, $cardVars, $totals, $ledger);
+        $top = self::top($ctx, $id, $sku, $cardVars, $totals + ['shelf' => $shelf, 'bond' => $elsewhere], $ledger);
         $activeSupplies = $suppliers === null ? null : count(array_filter($suppliers, static fn (array $r): bool => $r['active']));
         $groupVars = self::groupVars($ctx, $id, $sku);
         return $ctx->page('item', $cardVars + $top + [
@@ -445,7 +456,8 @@ final class ItemController
      *
      * @param array<string, mixed> $sku Queries::sku()
      * @param array<string, mixed> $cardVars cardVars()
-     * @param array<string, int|string> $totals the sellable warehouses' sums
+     * @param array<string, mixed> $totals the shops' sums (CW-1279: the sellable warehouses and the bond while shown), with `shelf` (on hand
+     *        where it is sold from) and `bond` (the bond's units: name, on_hand)
      * @param list<array<string, mixed>> $ledger the recent movements as the page draws them
      * @return array<string, mixed>
      */
@@ -509,7 +521,7 @@ final class ItemController
             'top' => ['status' => $status, 'tone' => $tone, 'identity' => implode(' · ', $identity)],
             'actions' => $actions,
             'strip' => [
-                'shelf' => (int) $totals['on_hand'], 'allocated' => (int) $totals['allocated'], 'held' => (int) $totals['held'], 'free' => (int) $totals['available'],
+                'shelf' => (int) $totals['shelf'], 'bond' => $totals['bond'], 'allocated' => (int) $totals['allocated'], 'held' => (int) $totals['held'], 'free' => (int) $totals['available'],
                 'incoming' => (int) $totals['incoming'], 'coming' => array_sum(array_column($coming, 'units')), 'first' => $coming[0] ?? null,
                 'canOpenPo' => $me->can('purchasing.view'), 'weekly' => $rate === null ? null : self::weekly((string) $rate, (int) $totals['available']),
             ],

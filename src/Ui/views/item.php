@@ -34,6 +34,9 @@
   <div class="doc-step">
     <p class="doc-step-label"><?= $word('ITEM', 'on_shelf') ?></p>
     <p class="doc-step-big"><?= $n($strip['shelf']) ?></p>
+<?php foreach ($strip['bond'] as $bw): ?>
+    <p class="step-sub item-bond"><?= $e($bw['name']) ?>: <?= $n($bw['on_hand']) ?></p>
+<?php endforeach; ?>
   </div>
   <div class="doc-step">
     <p class="doc-step-label"><?= $word('ITEM', 'held_orders') ?></p>
@@ -231,7 +234,7 @@
     <tbody>
 <?php foreach ($stock as $b): ?>
       <tr>
-        <th scope="row" class="c-head"><?= $e($b['name'] ?? $b['code']) ?><?php if (!$b['sellable']): ?> <span class="tag"><?= $word('ITEM', 'not_sellable') ?></span><?php endif; ?></th>
+        <th scope="row" class="c-head"><?= $e($b['name'] ?? $b['code']) ?><?php if (!$b['sellable'] && !$b['shown']): ?> <span class="tag"><?= $word('ITEM', 'not_sellable') ?></span><?php endif; ?></th>
         <td class="num" data-label="<?= $word('STOCK', 'on_hand') ?>"><?= $n($b['on_hand']) ?></td>
         <td class="num" data-label="<?= $word('STOCK', 'incoming') ?>"><?= $n($b['incoming']) ?></td>
         <td class="num" data-label="<?= $word('STOCK', 'allocated') ?>"><?= $n($b['allocated']) ?></td>

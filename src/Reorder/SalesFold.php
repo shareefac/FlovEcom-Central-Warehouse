@@ -33,7 +33,10 @@ use CW\Settings;
  *              day after the store's connect moment.
  *  foldStock() CW-1211 (PG25, D1): the UK days due of CW's own stock: per warehouse a store sells from, the items whose END-OF-DAY available
  *              (on_hand + incoming - allocated - held) was 0 or below (reorder_stock_day), from reorder.own_stock_from; worked out backwards
- *              from the balances now, in ONE read snapshot, by the ledger rows after each day's end (id ranges, as foldDay()).
+ *              from the balances now, in ONE read snapshot, by the ledger rows after each day's end (id ranges, as foldDay()). CW-1279 (B2;
+ *              Codex #23; docs/decisions.md BWS7): on a day the websites showed the bond at its end (bond.shown_on_shops' history), the
+ *              figure of the warehouse here (MAIN) is MAIN's PLUS the bond's, both signed (MAIN -3 and the bond 3 = 0: sold out), under
+ *              MAIN's key (so DemandBuilder reads it as before); a day before the switch is MAIN's alone, as it always was.
  *
  * CW-1211 (PG27, PG28, D4, D7): a day is folded with rule RULE: each (store, variant, day) also keeps `central`, its units in warehouse
  * units as sold (each unit's own units per sale), and a sale whose ORDER is older than its store's record (the order placed, else paid,
@@ -483,6 +486,14 @@ final class SalesFold
         try {
             $warehouses = array_map('intval', $this->db->column('SELECT DISTINCT warehouse_id FROM channel_warehouse WHERE is_sellable = 1 ORDER BY warehouse_id'));
             if ($warehouses !== []) {
+                // CW-1279 (BWS7): the bond's figure, kept beside MAIN's, when the websites ever showed it (read in the same snapshot)
+                [$here, $bond, $shown] = $this->shownHistory($warehouses);
+                $bondAvail = [];
+                if ($shown !== []) {
+                    foreach ($this->db->all('SELECT sku_id, on_hand + incoming - allocated - held AS a FROM stock_balance WHERE warehouse_id = ?', [$bond]) as $r) {
+                        $bondAvail[(int) $r['sku_id']] = (int) $r['a'];
+                    }
+                }
                 $win = implode(', ', array_fill(0, count($warehouses), '?'));
                 foreach ($this->db->all("SELECT warehouse_id, sku_id, on_hand + incoming - allocated - held AS a FROM stock_balance WHERE warehouse_id IN ({$win})", $warehouses) as $r) {
                     $avail[(int) $r['warehouse_id'] . ':' . (int) $r['sku_id']] = (int) $r['a'];
@@ -500,13 +511,22 @@ final class SalesFold
                 $upper = null; // the UTC end of the stretch read last (null: now)
                 foreach (array_reverse($days) as $day) {
                     $end = self::bounds($day)[1];
-                    $sum = $this->ledgerChange($warehouses, $end, $upper, $max);
+                    $sum = $this->ledgerChange($shown === [] ? $warehouses : [...$warehouses, $bond], $end, $upper, $max);
                     $read[$day] = $sum['rows'];
                     foreach ($sum['change'] as $k => $d) {
+                        if ($shown !== [] && str_starts_with($k, $bond . ':')) {
+                            $sku = (int) substr($k, strlen($bond . ':'));
+                            $bondAvail[$sku] = ($bondAvail[$sku] ?? 0) - $d;
+                            continue;
+                        }
                         $avail[$k] = ($avail[$k] ?? 0) - $d;
                     }
+                    $on = $shown !== [] && self::shownAt($shown, $end);
                     $oos = [];
                     foreach ($avail as $k => $a) {
+                        if ($on && str_starts_with($k, $here . ':')) {
+                            $a += $bondAvail[(int) substr($k, strlen($here . ':'))] ?? 0;
+                        }
                         if ($a < ($pack[$k] ?? 1)) {
                             $oos[$k] = $a;
                         }
@@ -549,6 +569,46 @@ final class SalesFold
             $out[] = ['date' => $ymd, 'oos' => count($oos)];
         }
         return ['days' => $out, 'balances' => count($avail), 'rows' => array_sum($read), 'ms' => intdiv(hrtime(true) - $t0, 1_000_000)];
+    }
+
+    /**
+     * CW-1279 (BWS7): [the id of the warehouse here (MAIN), the bond's id, the history of bond.shown_on_shops: list of [at (UTC DB time), on],
+     * oldest first] - the history empty (nothing to add on any day) when there is no bond, MAIN is no store's warehouse, or the switch was never
+     * on. Read in the caller's snapshot.
+     *
+     * @param list<int> $warehouses the stores' sellable warehouses
+     * @return array{0: int, 1: int, 2: list<array{0: string, 1: bool}>}
+     */
+    private function shownHistory(array $warehouses): array
+    {
+        $bond = (int) ($this->db->value("SELECT id FROM warehouse WHERE kind = 'bond'") ?? 0);
+        $here = (int) ($this->db->value('SELECT id FROM warehouse WHERE code = ?', [\CW\Bond\BondGuard::HERE]) ?? 0);
+        if ($bond === 0 || !in_array($here, $warehouses, true)) {
+            return [$here, $bond, []];
+        }
+        $out = [];
+        $ever = false;
+        foreach ($this->db->all("SELECT CAST(state AS CHAR) AS state, created_at FROM config_change WHERE subject_type = 'setting' AND subject_key = ? "
+            . 'ORDER BY created_at, version', [\CW\Bond\BondSwitch::SETTING]) as $r) {
+            $state = json_decode((string) $r['state'], true);
+            $on = is_array($state) && is_string($state['value'] ?? null) && json_decode($state['value'], true) === 'on';
+            $out[] = [(string) $r['created_at'], $on];
+            $ever = $ever || $on;
+        }
+        return [$here, $bond, $ever ? $out : []];
+    }
+
+    /** CW-1279 (BWS7): whether the websites showed the bond at $at (a UTC DB time): the switch's newest change before it (none: off). @param list<array{0: string, 1: bool}> $history */
+    private static function shownAt(array $history, string $at): bool
+    {
+        $on = false;
+        foreach ($history as [$when, $value]) {
+            if ($when >= $at) {
+                break;
+            }
+            $on = $value;
+        }
+        return $on;
     }
 
     /**

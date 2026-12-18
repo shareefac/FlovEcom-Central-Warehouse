@@ -23,6 +23,9 @@ use CW\Db;
  *  BI7. a frozen place names an open count of that place, and every open count freezes its place; nothing but a count is open; a record with
  *       its number's kind; the corrections of a line never add up to more than the line.
  *  BI8. the references the bond's tables keep without a key (I21): places, items, records and lines exist; an opening is on a level.
+ *  BI9. (CW-1279 B2, PLAN s12, R3-3; docs/decisions.md BWS4) every shows_stock row names the bond and belongs to a channel selling from the
+ *       warehouse here (MAIN); and the rows are what the switch says: bond.shown_on_shops on = every channel selling from MAIN shows the bond,
+ *       off = no channel shows anything (Bond\BondSwitch derives them; checked even before a bond exists).
  */
 final class BondInvariants
 {
@@ -34,15 +37,40 @@ final class BondInvariants
         if ($db->value("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bond_journal'") === null) {
             return [];
         }
+        $shows = self::shows($db);
         $bond = $db->value("SELECT id FROM warehouse WHERE kind = 'bond'");
         $places = (int) $db->value('SELECT COUNT(*) FROM bond_place');
         if ($bond === null && $places === 0) {
-            return [];
+            return $shows;
         }
         $bond = $bond === null ? 0 : (int) $bond;
         $here = (int) ($db->value('SELECT id FROM warehouse WHERE code = ?', [BondGuard::HERE]) ?? 0);
         return [...self::places($db), ...self::items($db, $bond), ...self::levels($db, $bond), ...self::ledger($db, $bond, $here), ...self::legs($db, $bond, $here),
-            ...self::hashes($db), ...self::records($db), ...self::references($db)];
+            ...self::hashes($db), ...self::records($db), ...self::references($db), ...$shows];
+    }
+
+    /** @return list<string> BI9 */
+    private static function shows(Db $db): array
+    {
+        $v = [];
+        foreach ($db->all("SELECT s.channel_id, w.code, w.kind, h.code AS sells FROM channel_warehouse s JOIN warehouse w ON w.id = s.warehouse_id "
+            . 'LEFT JOIN channel_warehouse c ON c.channel_id = s.channel_id AND c.is_sellable = 1 LEFT JOIN warehouse h ON h.id = c.warehouse_id '
+            . "WHERE s.shows_stock = 1 AND (w.kind <> 'bond' OR h.code IS NULL OR h.code <> ?) ORDER BY s.channel_id LIMIT " . self::MAX_PER_CHECK, [BondGuard::HERE]) as $r) {
+            $v[] = "BI9 channel {$r['channel_id']} shows {$r['code']} ({$r['kind']}) but sells from " . ($r['sells'] ?? 'nowhere') . ': only the bond, on a channel selling from '
+                . BondGuard::HERE;
+        }
+        if (BondSwitch::isOn($db)) {
+            foreach ($db->column('SELECT c.channel_id FROM channel_warehouse c JOIN warehouse h ON h.id = c.warehouse_id AND h.code = ? WHERE c.is_sellable = 1 '
+                . "AND NOT EXISTS (SELECT 1 FROM channel_warehouse s JOIN warehouse w ON w.id = s.warehouse_id AND w.kind = 'bond' WHERE s.channel_id = c.channel_id "
+                . 'AND s.shows_stock = 1) ORDER BY c.channel_id LIMIT ' . self::MAX_PER_CHECK, [BondGuard::HERE]) as $id) {
+                $v[] = "BI9 the bond is shown on the shops but channel {$id} (selling from " . BondGuard::HERE . ') does not show it';
+            }
+        } else {
+            foreach ($db->column('SELECT DISTINCT channel_id FROM channel_warehouse WHERE shows_stock = 1 ORDER BY channel_id LIMIT ' . self::MAX_PER_CHECK) as $id) {
+                $v[] = "BI9 the bond is off the shops but channel {$id} shows a warehouse on top";
+            }
+        }
+        return $v;
     }
 
     /** @return list<string> BI1 */

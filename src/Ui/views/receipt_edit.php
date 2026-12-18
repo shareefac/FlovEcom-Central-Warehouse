@@ -357,7 +357,7 @@ $buttons[] = ['value' => 'post', 'label' => $book, 'primary' => true];
                 <option value="<?= $e($mc) ?>"<?php if (($typed['line_' . $no . '_mode'] ?? $l['mode_choice']) === $mc): ?> selected<?php endif; ?>><?php if ($mc === 'default'): ?><?= $say('RECEIPT', 'mode_default', (string) ($l['mode_default']['mode'] ?? ''), \CW\Ui\Words::of('MODE_SOURCE', (string) ($l['mode_default']['source'] ?? 'fallback'))) ?><?php else: ?><?= $say('RECEIPT', 'mode_choice', $mc, \CW\Ui\Words::of('MODE_MEANING', $mc)) ?><?php endif; ?></option>
 <?php endforeach; ?>
               </select><?php else: ?><?= $e($l['mode_resolved']['mode'] ?? '') ?><?php endif; ?></td>
-            <td class="num" data-label="<?= $word('GI', 'col_stock') ?>"><?= $say('RECEIPT', 'stock_line', (int) $l['stock']['on_hand'], (int) $l['stock']['available']) ?></td>
+            <td class="num" data-label="<?= $word('GI', 'col_stock') ?>"><?= $say('RECEIPT', 'stock_line', (int) $l['stock']['on_hand'], (int) $l['stock']['available']) ?><?php if (($l['stock']['bond_name'] ?? null) !== null && (int) ($l['stock']['bond'] ?? 0) !== 0): ?><span class="o-sub"><?= $e($l['stock']['bond_name']) ?>: <?= $n((int) $l['stock']['bond']) ?></span><?php endif; ?></td>
           </tr>
 <?php endforeach; ?>
         </tbody>

@@ -73,8 +73,9 @@ final class Availability
     /**
      * The swap release (POST /v1/stock/peek; docs/decisions.md SW21-SW23): per variant of $channelId, what CW holds on the shelf (on_hand,
      * signed) and on its way (incoming, 0 or more), each in LISTING units (floor(central units / units_per_item), as `available`), summed over
-     * the channel's sellable warehouse(s) as `available` is; both null for a variant that is not linked (no listing of THIS channel: another
-     * store's variant is none of its; a listing not mapped or quarantined). ONE statement (uq_channel_listing_variant, then each linked item's
+     * the channel's sellable warehouse(s): the packing shelf, ONLY where the channel sells from, never the bond it may show (CW-1279 B2: so
+     * `available` may be larger than shelf + on_way by the bond's units; a packer picks only what is here); both null for a variant that is not
+     * linked (no listing of THIS channel: another store's variant is none of its; a listing not mapped or quarantined). ONE statement (uq_channel_listing_variant, then each linked item's
      * balances by their primary key), no lock, nothing written. In the order asked.
      *
      * @param list<string> $variantIds at most 200 (the controller's limit)
@@ -283,17 +284,59 @@ final class Availability
     }
 
     /**
-     * THE selling figure of one item for one channel, in central units, as SQL (a scalar subquery): SUM over the channel's sellable
-     * warehouse(s) of (on_hand + incoming - allocated - held) (PJ1; Stock::available is the same sum for one locked balance). NULL when the item
-     * has no balance there (a caller reads it as 0). $sku and $channel are SQL expressions (a column, or `?` bound by the caller), never input.
-     * One text for the feed (values(): every listing view of /v1/changes, /v1/snapshot, /v1/availability) and the orders_only item read
-     * (itemStock(), CW-1224 HS3), so the two can never tell a different figure; the feed's text is byte for byte the one before HS3.
+     * CW-1279 (B2; PLAN s6.1; docs/decisions.md BWS1): THE rows of a channel (channel_warehouse, alias cw) whose stock its figure counts: the
+     * warehouse it sells from (is_sellable, exactly one: D9) and every warehouse it SHOWS on top (shows_stock: the bonded warehouse while the
+     * switch "Show bond stock on the shops" is on, Bond\BondSwitch; never a sellable row, ck_channel_warehouse_shows). One text for every reader
+     * of the figure: availableSql() (the feed, /v1/changes, /v1/snapshot, /v1/availability, the site writer's qty, /v1/items/stock) and the site's
+     * stock log (SiteWriter\SiteView::moves). Orders still reserve, ship, cancel and return only where the channel sells from (Reservations).
+     */
+    public const FIGURE_ROWS = '(cw.is_sellable = 1 OR cw.shows_stock = 1)';
+
+    /**
+     * THE selling figure of one item for one channel, in central units, as SQL (a scalar subquery): SUM over the channel's FIGURE_ROWS
+     * warehouses (the one it sells from, and the bond while it is shown) of (on_hand + incoming - allocated - held) (PJ1; Stock::available is
+     * the same sum for one locked balance; the bond's allocated, held and incoming are always 0: Bond\BondInvariants BI2, so it adds its on hand).
+     * NULL when the item has no balance there (a caller reads it as 0). $sku and $channel are SQL expressions (a column, or `?` bound by the
+     * caller), never input. One text for the feed (values(): every listing view of /v1/changes, /v1/snapshot, /v1/availability) and the
+     * orders_only item read (itemStock(), CW-1224 HS3), so the two can never tell a different figure; the feed's text is the one before HS3 but
+     * for FIGURE_ROWS (CW-1279: ItemStockRouteTest pins it).
      */
     public static function availableSql(string $sku, string $channel): string
     {
         return '(SELECT SUM(b.on_hand + b.incoming - b.allocated - b.held) FROM channel_warehouse cw '
             . '   JOIN stock_balance b ON b.warehouse_id = cw.warehouse_id AND b.sku_id = ' . $sku . ' '
-            . '   WHERE cw.channel_id = ' . $channel . ' AND cw.is_sellable = 1)';
+            . '   WHERE cw.channel_id = ' . $channel . ' AND ' . self::FIGURE_ROWS . ')';
+    }
+
+    /**
+     * CW-1279 (B2; PLAN s6.7; docs/decisions.md BWS11): the warehouses the shops' figure counts, whatever the channel: every warehouse some channel
+     * sells from, and every one shown on top (shows_stock: the bond while the switch is on) - FIGURE_ROWS for the screens that speak for all the
+     * shops at once ("what we can sell": Stock, Home, Low stock, Goods in). By id; one small read.
+     *
+     * @return list<int>
+     */
+    public static function shopWarehouses(Db $db): array
+    {
+        return array_map('intval', $db->column('SELECT id FROM warehouse WHERE is_sellable = 1 UNION SELECT warehouse_id FROM channel_warehouse WHERE shows_stock = 1 ORDER BY 1'));
+    }
+
+    /** shopWarehouses() as SQL on a warehouse id column (ids from the database, never input): `<col> IN (...)`, or FALSE when there is none. */
+    public static function shopWarehouseSql(Db $db, string $column): string
+    {
+        $ids = self::shopWarehouses($db);
+        return $ids === [] ? 'FALSE' : $column . ' IN (' . implode(', ', $ids) . ')';
+    }
+
+    /**
+     * CW-1279 (B2): the warehouses a channel's figure shows ON TOP of the one it sells from (shows_stock rows: the bond while the switch is on), by
+     * id. Read without a lock: the reservation paths read it after their balance locks (a bond record holds the item's MAIN balance too, so the
+     * bond's figure cannot move under them).
+     *
+     * @return list<int>
+     */
+    public static function shownWarehouses(Db $db, int $channelId): array
+    {
+        return array_map('intval', $db->column('SELECT warehouse_id FROM channel_warehouse WHERE channel_id = ? AND shows_stock = 1 ORDER BY warehouse_id', [$channelId]));
     }
 
     /**

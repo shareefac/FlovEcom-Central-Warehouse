@@ -50,7 +50,7 @@ $more = [\CW\Ui\Words::say('RD_REPORTS', 'low_line', \CW\Ui\Html::int($counts['l
       <tr>
         <th scope="row"><a href="<?= $u('/ui/items/' . $r['sku_id']) ?>"><?= $e($r['name']) ?></a></th>
         <td class="muted" data-label="<?= $word('RD_REPORTS', 'cw_number') ?>"><?= $e($r['code']) ?></td>
-        <td class="num" data-label="<?= $word('REPORTS', 'store_units') ?>"><?= $n($r['available']) ?></td>
+        <td class="num" data-label="<?= $word('REPORTS', 'store_units') ?>"><?= $n($r['available']) ?><?php if ($bondName !== null && $r['bond'] !== 0): ?><span class="o-sub"><?= $e($bondName) ?>: <?= $n($r['bond']) ?></span><?php endif; ?></td>
         <td class="num" data-label="<?= $word('REPORTS', 'low_at') ?>"><?= $n($r['low_at']) ?><?php if ($r['own']): ?> <span class="tag info"><?= $word('REPORTS', 'own_level') ?></span><?php endif; ?></td>
 <?php if ($canReorder): ?>
         <td data-label="<?= $word('REPORTS', 'reorder') ?>"><a href="<?= $u('/ui/purchasing/reorder/items/' . $r['sku_id']) ?>"><?= $word('REPORTS', 'reorder') ?></a></td>
