@@ -194,7 +194,8 @@ final class MenusTest extends KernelUiTestCase
         $page = $both->get('/ui/review', ['queue' => 'Key']);
         self::assertSame(403, $page->status);
         self::assertStringContainsString('You work as: Buyer · Stock controller.', $page->text());
-        self::assertSame(['Home', 'Approvals', 'Items', 'Inventory', 'Purchases', 'Sales', 'Reports', 'Settings'], array_keys(self::nav($both->get('/ui/'))));
+        self::assertSame(['Home', 'Approvals', 'Items', 'Inventory', 'Bond', 'Purchases', 'Sales', 'Reports', 'Settings'], array_keys(self::nav($both->get('/ui/'))),
+            'the stock controller has the Bond (CW-1279)');
         self::assertSame(['Suppliers', 'Purchase orders', 'Goods received', 'Purchase invoices', 'Purchase returns', 'Reorder'], self::tabLabels($both->get('/ui/purchasing/orders')),
             'the stock controller reads the receipts and the issues (IM6, I141)');
         $cards = $both->get('/ui/items/cards');
@@ -207,7 +208,8 @@ final class MenusTest extends KernelUiTestCase
         // A stock controller alone: no purchase orders; the phone bar of Phone.dc.html.
         $stock = $this->signIn($this->uiUser('stock_controller'));
         $home = $stock->get('/ui/');
-        self::assertSame(['Home', 'Approvals', 'Items', 'Inventory', 'Purchases', 'Sales', 'Reports', 'Settings'], array_keys(self::nav($home)), 'pack E: the store reports');
+        self::assertSame(['Home', 'Approvals', 'Items', 'Inventory', 'Bond', 'Purchases', 'Sales', 'Reports', 'Settings'], array_keys(self::nav($home)),
+            'pack E: the store reports; CW-1279: the Bond');
         self::assertSame(['Suppliers', 'Goods received', 'Purchase returns'], self::tabLabels($stock->get('/ui/receiving')));
         self::assertSame(['Home', 'Receive', 'Count', 'Approvals', 'More'], array_column(self::tabs($home), 'label'));
     }
