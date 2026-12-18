@@ -153,7 +153,7 @@ final class BondFinalReview2Test extends BondTestCase
         $this->putIn($extra, 'B1-02', 2);
         self::refused(409, 'place_full', fn () => $this->bond->move(self::sys(), self::form(), [['sku_id' => $extra, 'from_place_id' => self::place('B1-02'),
             'to_place_id' => self::place('B1-01'), 'qty' => 1]]));
-        $this->putIn($full[0], 'B1-01', 1);
+        $this->putIn($full[0], 'B1-01', 1, null, 'more of the same box');
         // The full place counts on one sheet; an item found there beyond the limit is refused, a sheet longer than a count takes is refused whole.
         $sheet = $this->bond->openCount(self::sys(), self::form(), self::place('B1-01'));
         $lines = array_map(static fn (int $s): array => ['sku_id' => $s, 'counted' => $s === $full[0] ? 2 : 1], $full);

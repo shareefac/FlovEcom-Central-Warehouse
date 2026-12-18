@@ -155,6 +155,7 @@ final class BondPagesFix2Test extends KernelUiTestCase
     {
         $web = $this->signIn($this->uiUser('stock_controller'));
         $this->makeBond();
+        $this->admitted(5, 'Elux Mr Blue'); // the record forms list places once an item is admitted
         $this->svc->splitLevel(self::sys(), self::place('A1-03'), 2, 'two boxes side by side');
         self::assertNotContains('A1-03', self::countPlaces($web->get('/ui/bond/counts')), 'its spots on: they are counted, not it');
         $this->svc->setPlaceActive(self::sys(), self::place('A1-03-01'), false, 'not used');
