@@ -95,7 +95,7 @@ final class BondLookTest extends KernelUiTestCase
     }
 
     /** @return array<string, mixed> the record's one line */
-    private static function line(int $docId): array
+    private static function bondLine(int $docId): array
     {
         return self::$db->one('SELECT CAST(liquid_ml AS CHAR) AS liquid_ml, duty_liable, pence_per_ml, duty_pence, trial FROM bond_line WHERE doc_id = ?', [$docId])
             ?? self::fail("no line of {$docId}");
@@ -118,21 +118,21 @@ final class BondLookTest extends KernelUiTestCase
         $this->putIn($salt, 'A1-01', 250);
         $this->putIn($noMl, 'A1-02', 10);
         $this->putIn($bare, 'A1-03', 10);
-        self::assertSame(1, (int) self::line((int) self::$db->value("SELECT id FROM bond_doc WHERE kind = 'put_in' ORDER BY id LIMIT 1"))['duty_liable'],
+        self::assertSame(1, (int) self::bondLine((int) self::$db->value("SELECT id FROM bond_doc WHERE kind = 'put_in' ORDER BY id LIMIT 1"))['duty_liable'],
             'the put-in\'s snapshot says the item is duty-liable too (no duty on a put-in)');
 
         // Before bond.duty_from (1 Apr 2027): 100 x 10 ml x 22p = £220.00, a trial
         $trial = $this->takeOut($salt, 'A1-01', 100);
-        $l = self::line($trial['doc_id']);
+        $l = self::bondLine($trial['doc_id']);
         self::assertSame(['10.0', 1, 22, 22000, 1], [(string) $l['liquid_ml'], (int) $l['duty_liable'], (int) $l['pence_per_ml'], (int) $l['duty_pence'], (int) $l['trial']]);
         // From bond.duty_from: owed
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('2026-09-26') WHERE setting_key = 'bond.duty_from'");
         $owed = $this->takeOut($salt, 'A1-01', 100);
-        $l = self::line($owed['doc_id']);
+        $l = self::bondLine($owed['doc_id']);
         self::assertSame([1, 22000, 0], [(int) $l['duty_liable'], (int) $l['duty_pence'], (int) $l['trial']]);
         // No ml on the card (whatever its answer, or no card at all): its duty is not known, never "no duty"
         foreach ([$noMl => 'A1-02', $bare => 'A1-03'] as $sku => $code) {
-            $l = self::line($this->takeOut($sku, $code, 1)['doc_id']);
+            $l = self::bondLine($this->takeOut($sku, $code, 1)['doc_id']);
             self::assertNull($l['duty_pence'], 'no ml, no duty worked out');
             self::assertNull($l['liquid_ml']);
             self::assertSame('unknown', BondController::dutyState(['duty_liable' => $l['duty_liable'] === null ? null : (int) $l['duty_liable'] === 1, 'ml' => null,
@@ -141,7 +141,7 @@ final class BondLookTest extends KernelUiTestCase
         // A correction copies its line (BW34): what it gives back is the line's own duty
         $lineId = (int) self::$db->value('SELECT id FROM bond_line WHERE doc_id = ?', [$trial['doc_id']]);
         $c = $this->svc->correct(self::sys(), bin2hex(random_bytes(16)), $lineId, 10, 'ten were counted twice');
-        $l = self::line($c['doc_id']);
+        $l = self::bondLine($c['doc_id']);
         self::assertSame([1, -2200, 1], [(int) $l['duty_liable'], (int) $l['duty_pence'], (int) $l['trial']]);
 
         // The pages: the take-out shows 1,000.0 ml and £220.00 (trial), the HMRC page owes £220.00 and keeps £198.00 as the trial's
