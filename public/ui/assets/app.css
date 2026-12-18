@@ -279,6 +279,7 @@ p.toast.is-gone { opacity: 0; transform: translateY(8px); pointer-events: none; 
 .sec-approvals { --sec: var(--st-purple); --sec-tint: var(--sf-purple); --sec-ink: var(--st-purple); }
 .sec-items { --sec: var(--st-blue); --sec-tint: var(--sf-blue); --sec-ink: var(--st-blue); }
 .sec-inventory { --sec: var(--st-teal); --sec-tint: var(--sf-teal); --sec-ink: var(--st-teal); }
+.sec-bond { --sec: var(--st-navy); --sec-tint: var(--sf-blue); --sec-ink: var(--st-navy); }
 .sec-purchases { --sec: var(--st-amber); --sec-tint: var(--sf-amber); --sec-ink: var(--st-amber); }
 .sec-sales { --sec: var(--st-green); --sec-tint: var(--sf-green); --sec-ink: var(--st-green); }
 .sec-reports { --sec: var(--st-navy); --sec-tint: var(--sf-blue); --sec-ink: var(--st-navy); }

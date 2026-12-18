@@ -12,8 +12,9 @@ use CW\Db;
  * (inside its transaction, for the caller, the other person and the people mentioned) and the counters:
  *
  *   switched on (is_active = 1), signed in with their own code at least once (totp_state 'own': an account still in sign-up or reset is
- *   not), not a placeholder account (an e-mail under .invalid, Staff\StaffAdmin::isPlaceholder) and, while ChatPolicy::LIMITED_IN_CHAT is
- *   false, holding no limited job (owner_view). The owner said yes to Salman (Q1): LIMITED_IN_CHAT is true.
+ *   not), not a placeholder account (an e-mail under .invalid, Staff\StaffAdmin::isPlaceholder), never holding a job of ChatPolicy::NOT_IN_CHAT
+ *   (the bond keeper's, CW-1279) and, while ChatPolicy::LIMITED_IN_CHAT is false, holding no limited job. The owner said yes to Salman (Q1):
+ *   LIMITED_IN_CHAT is true.
  *
  * A person who stops being one keeps their rows: their private chats show read-only to the other person, their messages keep their name.
  */
@@ -22,10 +23,12 @@ final class ChatPeople
     /** The rule on staff_user aliased $u (no parameter). */
     public static function sql(string $u = 'u'): string
     {
+        // the jobs never in the chat (the bond keeper's: CW-1279, BW26), and every limited job while LIMITED_IN_CHAT is false
+        $out = array_values(array_unique([...ChatPolicy::NOT_IN_CHAT, ...(ChatPolicy::LIMITED_IN_CHAT ? [] : Permissions::LIMITED)]));
         $limited = '';
-        if (!ChatPolicy::LIMITED_IN_CHAT) {
+        if ($out !== []) {
             $limited = " AND NOT EXISTS (SELECT 1 FROM staff_role lr WHERE lr.staff_user_id = {$u}.id AND lr.revoked_at IS NULL AND lr.role IN ('"
-                . implode("', '", Permissions::LIMITED) . "'))";
+                . implode("', '", $out) . "'))";
         }
         return "({$u}.is_active = 1 AND {$u}.totp_state = 'own' AND NOT ({$u}.email IS NOT NULL AND TRIM({$u}.email) LIKE '%.invalid'){$limited})";
     }

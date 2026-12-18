@@ -95,7 +95,7 @@ final class AccessController
         return match ($e->errorCode) {
             'own_job' => sprintf(Words::ROLES_ERROR['own_job'], $jobs($e->detail['roles'] ?? [])),
             'required_job' => sprintf(Words::ROLES_ERROR['required_job'], $jobs($e->detail['required'] ?? [])),
-            'loosen_needs_reviewer', 'permission_locked', 'acting_job', 'people_manager_job', 'owner_view_job', 'no_holders', 'bad_role', 'unknown_permission' => Words::ROLES_ERROR[$e->errorCode],
+            'loosen_needs_reviewer', 'permission_locked', 'acting_job', 'people_manager_job', 'owner_view_job', 'bond_keeper_job', 'no_holders', 'bad_role', 'unknown_permission' => Words::ROLES_ERROR[$e->errorCode],
             'changed_meanwhile' => Words::say('CONFIG_ERROR', 'changed_meanwhile', ConfigWords::who((string) ($e->detail['by'] ?? ''), null),
                 Html::when(is_string($e->detail['at'] ?? null) ? $e->detail['at'] : null)),
             'bad_reason', 'role_not_allowed', 'staff_not_allowed' => Words::CONFIG_ERROR[$e->errorCode],
@@ -127,8 +127,8 @@ final class AccessController
             $blocked = !$row['read_only'] && ($role === 'admin' || in_array($role, Permissions::LOOK_ONLY, true));
             // The People manager manages people and nothing else (PM3): its box is off on every other task.
             $pmNever = $role === 'people_manager' && !in_array($perm, Permissions::PEOPLE_MANAGER_TASKS, true);
-            // The business owner's job keeps its own three tasks and never gets another (CW-1198, OV2).
-            $ownerNever = in_array($role, Permissions::LIMITED, true) && !in_array($perm, Permissions::OWNER_VIEW_TASKS, true);
+            // A limited job keeps its own tasks and never gets another (CW-1198, OV2: the owner's three; CW-1279, BW21: the bond keeper's two).
+            $ownerNever = isset(Permissions::LIMITED_TASKS[$role]) && !in_array($perm, Permissions::LIMITED_TASKS[$role], true);
             $always = in_array($role, $row['required'], true);
             $boxes[] = ['role' => $role, 'name' => Words::of('ROLE', $role), 'checked' => $always || in_array($role, $ticked, true),
                 'disabled' => $blocked || $pmNever || $ownerNever || $always, 'always' => $always,
@@ -136,7 +136,7 @@ final class AccessController
                     $always => Words::ROLES_EDIT['always'],
                     $blocked && $role === 'admin' => Words::ROLES_EDIT['admin_never'],
                     $pmNever => Words::ROLES_EDIT['people_manager_never'],
-                    $ownerNever => Words::ROLES_EDIT['owner_never'],
+                    $ownerNever => Words::ROLES_EDIT[$role === Permissions::BOND_KEEPER ? 'keeper_never' : 'owner_never'],
                     $blocked => Words::ROLES_EDIT['looks_only'],
                     in_array($role, $me->roles, true) => Words::ROLES_EDIT['yours'],
                     default => null,

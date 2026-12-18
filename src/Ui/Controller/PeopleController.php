@@ -131,7 +131,7 @@ final class PeopleController
             'lookOnly' => $me->can('staff.manage') ? null : Words::STAFF['look_only'],
             'clash' => array_filter($people, static fn (array $p): bool => Permissions::switchedOff($p['roles']) !== []) !== [],
             'canManage' => $me->can('staff.manage'),
-            'groups' => self::roleGroups($typed['roles'] ?? [], \CW\Auth\RoleMap::switchOn($ctx->db)),
+            'groups' => self::roleGroups($typed['roles'] ?? [], \CW\Auth\RoleMap::switches($ctx->db)),
             'typed' => ['name' => (string) ($typed['name'] ?? ''), 'email' => (string) ($typed['email'] ?? ''), 'default_shop' => (string) ($typed['default_shop'] ?? '')],
             'defaultShop' => self::defaultShop($ctx->db, null),
             'error' => $error === null ? null : self::plain($error, [], $typed['roles'] ?? []),
@@ -286,16 +286,17 @@ final class PeopleController
      * The job boxes, grouped (the add form and the person page).
      *
      * @param list<string> $checked
+     * @param array<string, bool> $switches each limited job's switch (RoleMap::switches)
      * @return list<array{label: string, roles: list<array<string, mixed>>}>
      */
-    private static function roleGroups(array $checked, bool $limitedOn = true, array $held = []): array
+    private static function roleGroups(array $checked, array $switches, array $held = []): array
     {
         $groups = [];
         foreach (Permissions::ROLE_GROUPS as $label => $roles) {
             $items = [];
             foreach ($roles as $role) {
-                // The business owner's job is offered only while its switch is on (CW-1198, OV5); a person who holds it keeps the box (to untick).
-                if (!$limitedOn && in_array($role, Permissions::LIMITED, true) && !in_array($role, $held, true) && !in_array($role, $checked, true)) {
+                // A limited job is offered only while its OWN switch is on (CW-1198, OV5; CW-1279, BW22); a person who holds it keeps the box (to untick).
+                if (in_array($role, Permissions::LIMITED, true) && ($switches[$role] ?? false) !== true && !in_array($role, $held, true) && !in_array($role, $checked, true)) {
                     continue;
                 }
                 $items[] = ['role' => $role, 'name' => Words::of('ROLE', $role), 'description' => Words::of('ROLE_HELP', $role), 'checked' => in_array($role, $checked, true)];
@@ -421,7 +422,7 @@ final class PeopleController
         } elseif ($me->id === $id) {
             $readOnly = Words::STAFF['yours'];
         }
-        $groups = self::roleGroups($checked, \CW\Auth\RoleMap::switchOn($db), $live);
+        $groups = self::roleGroups($checked, \CW\Auth\RoleMap::switches($db), $live);
         $history = [];
         foreach (StaffRoles::history($db, $id) as $h) {
             $history[] = [
@@ -444,7 +445,7 @@ final class PeopleController
             // Admin with working jobs: the jobs do nothing until Admin is unticked (plan F035; correction a: the one fix).
             'clash' => $off === [] ? null : Words::say('STAFF', 'clash_person', Words::andList(array_map(static fn (string $r): string => Words::of('ROLE', $r), $off))),
             // CW-1198 (OV3): the business owner's job held with another job (a restore, SQL): nothing opens until the set is repaired
-            'mixedLimited' => Permissions::mixedLimited($live) ? Words::STAFF['owner_mixed'] : null,
+            'mixedLimited' => Permissions::mixedLimited($live) ? Words::STAFF[in_array(Permissions::OWNER_VIEW, $live, true) ? 'owner_mixed' : 'keeper_mixed'] : null,
             // CW-1198 (OV8): the shop the person's Profit pages open on (a People manager changes it; never on their own account)
             'defaultShop' => self::defaultShop($db, $person['default_channel_id'] === null ? null : (int) $person['default_channel_id']),
             'error' => $error === null ? null : self::plain($error, $live, $chosen ?? []),
@@ -473,7 +474,8 @@ final class PeopleController
     {
         $jobs = static fn (array $roles): string => $roles === [] ? Words::UI['no_jobs'] : Words::andList(array_map(static fn (string $r): string => Words::of('ROLE', $r), $roles));
         return match ($e->errorCode) {
-            'role_conflict' => isset($e->detail['limited']) ? Words::STAFF['owner_conflict'] : (static function () use ($e, $chosen, $jobs): string {
+            'role_conflict' => isset($e->detail['limited']) ? Words::STAFF[$e->detail['limited'] === Permissions::BOND_KEEPER ? 'keeper_conflict' : 'owner_conflict']
+                : (static function () use ($e, $chosen, $jobs): string {
                 $conflict = is_array($e->detail['conflict'] ?? null) ? array_map('strval', $e->detail['conflict'])
                     : array_values(array_diff($chosen, ['admin'], Permissions::ADMIN_COMPATIBLE));
                 $names = $jobs(self::inJobOrder($conflict));
@@ -487,7 +489,7 @@ final class PeopleController
             'last_manager' => Words::STAFF['last_manager'],
             'request_open', 'bad_name', 'bad_email', 'staff_exists', 'bad_session', 'not_set_up', 'code_reset_open', 'already_set_up' => Words::STAFF[$e->errorCode],
             'setup_open' => Words::STAFF['code_refused_open'],
-            'owner_view_off', 'bad_shop' => Words::STAFF[$e->errorCode],
+            'owner_view_off', 'bond_keeper_off', 'bad_shop' => Words::STAFF[$e->errorCode],
             'changed_meanwhile' => Words::STAFF['shop_changed'],
             'request_closed', 'unknown_request' => Words::STAFF_REQUESTS['request_closed'],
             default => Words::error($e->errorCode, $e->getMessage()),

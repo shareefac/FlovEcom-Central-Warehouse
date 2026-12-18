@@ -131,6 +131,30 @@ final class Sections
             'reservations' => ['pages' => [['perm' => 'catalogue.view', 'path' => '/ui/stock/reservations', 'match' => ['/ui/stock/reservations*']]]],
             'movements' => ['pages' => [['perm' => 'catalogue.view', 'path' => '/ui/stock/movements', 'match' => ['/ui/stock/movements*']]]],
         ]],
+        // CW-1279 (0107; PLAN s9; docs/decisions.md BW27): the bonded warehouse, its own section (the bond keeper's only one: R3-12). bond.view
+        // looks at every page but the shops' switch (bond.setup); the create buttons are bond.record's. No prices, costs or customers on any.
+        'bond' => ['tabs' => [
+            'bond_stock' => ['pages' => [
+                ['key' => 'bond_by_place', 'perm' => 'bond.view', 'path' => '/ui/bond', 'match' => ['/ui/bond', '/ui/bond/stock.csv']],
+                ['key' => 'bond_by_item', 'perm' => 'bond.view', 'path' => '/ui/bond/by-item', 'match' => ['/ui/bond/by-item*']],
+                ['key' => 'bond_journal', 'perm' => 'bond.view', 'path' => '/ui/bond/journal', 'match' => ['/ui/bond/journal*', '/ui/bond/corrections/{id}*',
+                    '/ui/bond/lines/{id}*']],
+            ]],
+            'bond_put_ins' => ['pages' => [['perm' => 'bond.view', 'path' => '/ui/bond/put-ins', 'match' => ['/ui/bond/put-ins*'],
+                'new' => ['perm' => 'bond.record', 'href' => '/ui/bond/put-ins/new', 'label' => 'bond_put_ins']]]],
+            'bond_take_outs' => ['pages' => [['perm' => 'bond.view', 'path' => '/ui/bond/take-outs', 'match' => ['/ui/bond/take-outs*'],
+                'new' => ['perm' => 'bond.record', 'href' => '/ui/bond/take-outs/new', 'label' => 'bond_take_outs']]]],
+            'bond_moves' => ['pages' => [['perm' => 'bond.view', 'path' => '/ui/bond/moves', 'match' => ['/ui/bond/moves*'],
+                'new' => ['perm' => 'bond.record', 'href' => '/ui/bond/moves/new', 'label' => 'bond_moves']]]],
+            'bond_counts' => ['pages' => [['perm' => 'bond.view', 'path' => '/ui/bond/counts', 'match' => ['/ui/bond/counts*'],
+                'new' => ['perm' => 'bond.record', 'href' => '/ui/bond/counts#new', 'label' => 'bond_counts']]]],
+            'bond_release' => ['pages' => [['perm' => 'bond.view', 'path' => '/ui/bond/release', 'match' => ['/ui/bond/release*']]]],
+            'bond_setup' => ['pages' => [
+                ['key' => 'bond_places', 'perm' => 'bond.view', 'path' => '/ui/bond/places', 'match' => ['/ui/bond/places*']],
+                ['key' => 'bond_items', 'perm' => 'bond.view', 'path' => '/ui/bond/items', 'match' => ['/ui/bond/items*']],
+                ['key' => 'bond_shops', 'perm' => 'bond.setup', 'path' => '/ui/bond/shops', 'match' => ['/ui/bond/shops*']],
+            ]],
+        ]],
         'purchases' => ['tabs' => [
             'suppliers' => ['pages' => [['perm' => 'suppliers.view', 'path' => '/ui/purchasing/suppliers',
                 'match' => ['/ui/purchasing/suppliers*', '/ui/purchasing/supplier-items*'],
@@ -313,12 +337,24 @@ final class Sections
         'products' => ['profit', 'profit_breakdown'],
     ];
 
+    /**
+     * The phone's bottom bar of the bond keeper (CW-1279, BW26: no Home, the Bond section only): Stock, Take-outs, Counts, then More. Each only
+     * for the people who may open it.
+     */
+    public const PHONE_BOND = [
+        'bond_here' => ['bond', 'bond_stock'],
+        'bond_out' => ['bond', 'bond_take_outs'],
+        'bond_count' => ['bond', 'bond_counts'],
+    ];
+
     /** The sprite's icon of each section (its chip in the sidebar) and of each phone bar entry (ico-<name>: no underscore). */
     public const ICON = [
         'home' => 'sec-home', 'approvals' => 'sec-approvals', 'items' => 'sec-items', 'inventory' => 'sec-inventory', 'purchases' => 'sec-purchases',
         'sales' => 'sec-sales', 'listings' => 'sec-listings', 'reports' => 'sec-reports', 'profit' => 'sec-profit', 'settings' => 'sec-settings',
         'receive' => 'receive', 'count' => 'count', 'more' => 'dots',
         'dashboard' => 'sec-profit', 'real' => 'sec-profit', 'products' => 'sec-items',
+        // CW-1279: the bond (its chip: the stock icon) and its keeper's phone bar
+        'bond' => 'sec-inventory', 'bond_here' => 'sec-inventory', 'bond_out' => 'receive', 'bond_count' => 'count',
     ];
 
     /** The sections whose list pages keep their figure tiles (the owner's rule of 30 Oct 2026: figures only on Home and the reports). */
@@ -547,7 +583,8 @@ final class Sections
         // The phone's bar: Home, the PHONE entries the person has, then More (the whole sidebar); for a person with no Home but a Dashboard
         // (CW-1198, OV9) the PHONE_NO_HOME entries instead.
         $phone = [];
-        $bar = isset($tabsOf['home']) ? self::PHONE : (isset($tabsOf['profit']['profit_dashboard']) ? self::PHONE_NO_HOME : null);
+        $bar = isset($tabsOf['home']) ? self::PHONE : (isset($tabsOf['profit']['profit_dashboard']) ? self::PHONE_NO_HOME
+            : (isset($tabsOf['bond']) ? self::PHONE_BOND : null)); // CW-1279 (BW26): the bond keeper's bar
         if ($bar !== null) {
             $sections = array_column($nav, null, 'key');
             foreach ($bar as $key => [$s, $t]) {
@@ -555,7 +592,7 @@ final class Sections
                 if ($to === null) {
                     continue;
                 }
-                $phone[] = ['key' => $key, 'label' => Words::NAV[$key] ?? Words::NAV_NO_HOME[$key], 'icon' => self::ICON[$key], 'href' => $to['href'], 'query' => $to['query'],
+                $phone[] = ['key' => $key, 'label' => Words::NAV[$key] ?? Words::NAV_NO_HOME[$key] ?? Words::NAV_BOND[$key], 'icon' => self::ICON[$key], 'href' => $to['href'], 'query' => $to['query'],
                     'count' => $key === 'home' ? 0 : $to['count'], 'countWords' => $to['countWords'], 'current' => $t === null ? $inSection($s) : $to['current']];
             }
             $phone[] = ['key' => 'more', 'label' => Words::NAV['more'], 'icon' => self::ICON['more'], 'href' => '#menu', 'query' => [], 'count' => 0, 'countWords' => '',

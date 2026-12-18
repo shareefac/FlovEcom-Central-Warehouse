@@ -23,6 +23,11 @@ final class ChatPolicy
     public const EDIT_MINUTES = 10;
     /** Q1 (owner 16 Dec 2026 11:15 UK, "Yes, include Salman"): a person holding a limited job (owner_view) is a chat person like anyone. */
     public const LIMITED_IN_CHAT = true;
+    /**
+     * CW-1279 (BW26; the Codex review of the bond plan, #20, R3-12): the jobs whose holders are NEVER chat people, whatever LIMITED_IN_CHAT says:
+     * the bond keeper's login sees only the bond (the owner, 18 Dec 2026: "with the only things we wants to see"), so no messages or files.
+     */
+    public const NOT_IN_CHAT = ['bond_keeper'];
     /** Q2 (owner 16 Dec 2026 11:39 UK, "No, keep plain"): text, names and files are stored plain (files 0600 in the 0700 folder). */
     public const SEAL = false;
 
