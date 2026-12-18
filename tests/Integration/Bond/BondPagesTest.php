@@ -176,6 +176,9 @@ final class BondPagesTest extends KernelUiTestCase
         self::assertStringContainsString(Words::BOND_ERROR['reason_required'], $back->text());
         self::assertStringContainsString(Words::BOND['col_was'], $back->text(), 'the difference comes back with what was there');
         $this->posted($web, '/ui/bond/counts/' . $countId . '/post', ['counted_1' => '4', 'reason_1' => 'one box damaged, written off'] + $sf + ['csrf' => $t]);
+        $twice = $this->posted($web, '/ui/bond/counts/' . $countId . '/post', ['counted_1' => '4', 'reason_1' => 'one box damaged, written off'] + $sf + ['csrf' => $t]);
+        self::assertStringContainsString('notice=count_posted', (string) $twice->location(), 'the same sheet sent twice: its result, booked once');
+        self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM bond_journal WHERE doc_id = ?', [$countId]));
         self::assertSame(4, self::held('A2-01', $item['id']));
         $this->assertBal(31, 0, 0, $item['id'], 'BOND');
         $this->assertBal(68, 0, 0, $item['id']);
@@ -187,6 +190,7 @@ final class BondPagesTest extends KernelUiTestCase
         $open2 = $this->posted($web, '/ui/bond/counts', ['csrf' => $t, 'form_key' => $cf2['form_key'], 'place' => 'A1-01']);
         $id2 = (int) basename((string) parse_url((string) $open2->location(), PHP_URL_PATH));
         $ab = $web->get('/ui/bond/counts/' . $id2)->form('/ui/bond/counts/' . $id2 . '/abandon');
+        $this->posted($web, '/ui/bond/counts/' . $id2 . '/abandon', ['csrf' => $t, 'version' => $ab['version'], 'reason' => 'started on the wrong place']);
         $this->posted($web, '/ui/bond/counts/' . $id2 . '/abandon', ['csrf' => $t, 'version' => $ab['version'], 'reason' => 'started on the wrong place']);
         self::assertNull(self::$db->value('SELECT open_count_doc_id FROM bond_place WHERE id = ?', [self::place('A1-01')]));
         self::assertStringContainsString('started on the wrong place', $web->get('/ui/bond/counts/' . $id2)->text());
@@ -240,5 +244,13 @@ final class BondPagesTest extends KernelUiTestCase
         $r = $this->posted($web, '/ui/bond/shops', ['csrf' => $t, 'on' => '1', 'seen' => (string) ($sw['seen'] ?? ''), 'reason' => 'the trial starts']);
         self::assertStringContainsString('notice=shops_on', (string) $r->location());
         self::assertSame([[$controller['id'], true, 'the trial starts', 1]], $calls);
+        // the generic Settings page shows the switch's setting read only, with the way to its own page (B2's R3-3: it refuses it there)
+        $reviewer = $this->signIn($this->uiUser('reviewer'));
+        $setting = $reviewer->get('/ui/reference/settings/setting', ['key' => 'bond.shown_on_shops']);
+        self::assertSame(200, $setting->status, $setting->describe());
+        self::assertFalse($setting->hasForm('/ui/reference/settings/setting'), 'no change form for it there');
+        self::assertContains('/ui/bond/shops', $setting->hrefs());
+        self::assertStringContainsString(Words::SETTING_EDIT['elsewhere'], $setting->text());
+        self::assertTrue($reviewer->get('/ui/reference/settings/setting', ['key' => 'bond.rows_max'])->hasForm('/ui/reference/settings/setting'), 'the bond\'s other settings as before');
     }
 }

@@ -23,6 +23,8 @@ final class OwnerHomeTest extends OwnerViewTestCase
     private const KERNEL_SQL = [
         'SELECT permission, roles FROM role_permission',
         "SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = ? AND value_type = 'string'",
+        // CW-1279 (BW22): each limited job's switch, read together with the map (RoleMap::switches)
+        "SELECT setting_key, CAST(value_json AS CHAR) AS v FROM app_setting WHERE value_type = 'string' AND setting_key IN",
         "SELECT setting_key, CAST(value_json AS CHAR) AS v FROM app_setting WHERE value_type = 'int' AND setting_key IN",
         'SELECT s.staff_user_id, s.revoked, s.for_limited, u.email, u.display_name, u.is_active, u.password_must_change',
         'UPDATE staff_session SET last_seen_at = NOW(6) WHERE id = ? AND revoked = 0',

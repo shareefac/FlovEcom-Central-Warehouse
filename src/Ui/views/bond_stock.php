@@ -3,8 +3,9 @@
 // Show choices; one search; units and ml (ml = units x the item card's ml per unit); the file of every place and item (CSV). Read only: no
 // prices, no costs. Its figures: units, places in use, items.
 $byPlace = $by === 'place';
+$bar = $bond !== null && $rows !== [] ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null;
 ?>
-<?= $head(\CW\Ui\Words::MENU['bond_stock'], side: $bond !== null && $rows !== [] ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null) ?>
+<?= $head(\CW\Ui\Words::MENU['bond_stock'], side: $bar) ?>
 <?php if ($bond === null): ?>
 <?= $partial('bond_none') ?>
 <?php else: ?>

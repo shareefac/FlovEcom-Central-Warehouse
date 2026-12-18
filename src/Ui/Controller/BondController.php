@@ -457,6 +457,10 @@ final class BondController
             }
             (new BondService($ctx->db))->postCount($ctx->caller(), $id, $typed['version'], $lines);
         } catch (CwException $e) {
+            if (self::alreadyDone($ctx->db, $id, 'posted', $typed['version'], $e)) {
+                // the same sheet sent twice (a double click, the back button): the first posted it; show it, as a replayed form would
+                return HtmlResponse::redirect(Html::url(self::PATH . '/counts/' . $id, ['notice' => 'count_posted']));
+            }
             return $this->record($ctx, 'count', $e, $typed);
         }
         return HtmlResponse::redirect(Html::url(self::PATH . '/counts/' . $id, ['notice' => 'count_posted']));
@@ -470,6 +474,9 @@ final class BondController
         try {
             (new BondService($ctx->db))->abandonCount($ctx->caller(), $id, (int) ($ctx->req->field('version') ?? 0), $typed['abandon_reason']);
         } catch (CwException $e) {
+            if (self::alreadyDone($ctx->db, $id, 'abandoned', (int) ($ctx->req->field('version') ?? 0), $e)) {
+                return HtmlResponse::redirect(Html::url(self::PATH . '/counts/' . $id, ['notice' => 'count_abandoned']));
+            }
             return $this->record($ctx, 'count', $e, $typed);
         }
         return HtmlResponse::redirect(Html::url(self::PATH . '/counts/' . $id, ['notice' => 'count_abandoned']));
@@ -487,6 +494,20 @@ final class BondController
     {
         $list = self::releaseList($ctx->db);
         return $ctx->page('bond_release', ['list' => $list, 'canRecord' => $ctx->me()->can('bond.record')], 200, ['title' => Words::MENU['bond_release']]);
+    }
+
+    /**
+     * Whether a count sheet's post or abandon refused as "not open" / "changed" was done by the very form sent again: the sheet is now $status
+     * at exactly the next version of the one the form carried (the sheet's version moves once, by the posting or the abandon). Then the
+     * second press shows the result (one effect per form, as FormOnce answers a record's form).
+     */
+    private static function alreadyDone(Db $db, int $id, string $status, int $version, CwException $e): bool
+    {
+        if (!in_array($e->errorCode, ['not_open', 'version_conflict'], true) || $version < 1) {
+            return false;
+        }
+        $d = $db->one("SELECT status, version FROM bond_doc WHERE id = ? AND kind = 'count'", [$id]);
+        return $d !== null && (string) $d['status'] === $status && (int) $d['version'] === $version + 1;
     }
 
     /** @return array<string, mixed>|null the selling side's list (its shape: B2_API ReleaseList::items), null when it is not in this build */

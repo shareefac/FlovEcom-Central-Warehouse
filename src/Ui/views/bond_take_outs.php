@@ -6,8 +6,9 @@
 // The duty is the line's own, kept when it was posted (rounded once on the line). No prices, no costs.
 $line = $from !== null || $to !== null ? \CW\Ui\Words::say('RD_REPORTS', 'period_line', $from !== null ? \CW\Ui\Html::day($from) : '…', \CW\Ui\Html::day($to ?? date('Y-m-d')))
     : \CW\Ui\Words::BOND['all_time'];
+$bar = $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null;
 ?>
-<?= $head(\CW\Ui\Words::MENU['bond_take_outs'], side: $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null) ?>
+<?= $head(\CW\Ui\Words::MENU['bond_take_outs'], side: $bar) ?>
 <?php if ($bond === null): ?>
 <?= $partial('bond_none') ?>
 <?php else: ?>

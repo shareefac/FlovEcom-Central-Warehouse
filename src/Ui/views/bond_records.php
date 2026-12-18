@@ -1,7 +1,7 @@
 <?php
 // Bond > Put-ins and Moves (CW-1279; PLAN s9; docs/decisions.md BW27): the records of one kind, newest first: the number (it opens the record)
 // and its date, who, the items (the first three), the lines and units. One search and the period (UK days). The create button ("+ New ...")
-// is the header's, for whoever records (bond.record). Read only here.
+// sits in the page head, for whoever records (bond.record). Read only here.
 ?>
 <?= $head(\CW\Ui\Words::MENU[\CW\Ui\Controller\BondController::entry($kind)]) ?>
 <?php if ($bond === null): ?>

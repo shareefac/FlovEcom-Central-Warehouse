@@ -3,7 +3,7 @@
 // be a single add another row button"; docs/decisions.md BW3, BW29): every place by row: its code, name, what it holds, on or off, being
 // counted. The stock controller (bond.setup) adds a row (its shelves and levels in one go), a shelf, a level, renames a place, switches it
 // off (only when empty) or on, splits a level into spots (its stock moves to spot 01) and adds a spot; each change with its reason. Labels:
-// tick places (or take a whole row), choose how many a page, and print the PDF (big code, the name under it).
+// tick places (or take a whole row), choose how many a page, and get the PDF (big code, the name under it).
 $byRow = [];
 foreach ($places as $p) {
     $byRow[$p['code'][0]][] = $p;

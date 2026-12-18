@@ -45,6 +45,33 @@ final class BondKeeperTest extends OwnerViewTestCase
         'POST /ui/bond/counts/{id}/post' => 'ACT', 'POST /ui/bond/counts/{id}/abandon' => 'ACT',
     ];
 
+    /** The stored rows these tests change beyond OwnerViewTestCase::PERMS (saved and put back; a row that was not there removed again). */
+    private const MY_PERMS = ['bond.view', 'bond.record', 'bond.setup', 'bond.correct', 'reports.view'];
+    /** @var array<string, ?string> */
+    private array $myRows = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        foreach (self::MY_PERMS as $perm) {
+            $v = self::$db->value('SELECT roles FROM role_permission WHERE permission = ?', [$perm]);
+            $this->myRows[$perm] = $v === null ? null : (string) $v;
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->myRows as $perm => $roles) {
+            if ($roles === null) {
+                self::$db->exec('DELETE FROM role_permission WHERE permission = ?', [$perm]);
+            } else {
+                self::storedRow($perm, $roles);
+            }
+        }
+        $this->myRows = [];
+        parent::tearDown();
+    }
+
     private static function switchKeeper(bool $on): void
     {
         self::setting('staff.bond_keeper', $on ? '"on"' : '"off"');

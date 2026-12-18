@@ -2,8 +2,9 @@
 // Bond > Stock > Journal (CW-1279; PLAN s9, #25; docs/decisions.md BW27): every change of a bond place, newest first (at most the page's
 // limit; the file holds the whole period): when, the record, the place, the item, the units and what the place held after, who. The file
 // adds the barcode, the ml, the duty snapshot of the line and the stock ledger rows. Read only.
+$bar = $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null;
 ?>
-<?= $head(\CW\Ui\Words::SEGMENT['bond_journal'], side: $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null) ?>
+<?= $head(\CW\Ui\Words::SEGMENT['bond_journal'], side: $bar) ?>
 <?php if ($bond === null): ?>
 <?= $partial('bond_none') ?>
 <?php else: ?>

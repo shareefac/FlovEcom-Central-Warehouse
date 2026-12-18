@@ -36,7 +36,7 @@ $items = $list['items'] ?? [];
       <td class="num" data-label="<?= $word('BOND', 'col_apart') ?>"><?php if ((int) $it['holds_short'] > 0): ?><?= $say('BOND', 'holds_short', (int) $it['holds_short']) ?><?php endif; ?><?php if ((int) $it['deficit'] > 0): ?><span class="o-sub"><?= $say('BOND', 'deficit', (int) $it['deficit']) ?></span><?php endif; ?></td>
       <td class="num" data-label="<?= $word('BOND', 'col_in_bond') ?>"><?= $n((int) $it['bond_on_hand']) ?></td>
       <td data-label="<?= $word('BOND', 'col_places') ?>"><?= $e(implode(', ', array_map(static fn (array $p): string => $p['code'] . ' (' . $p['qty'] . ')', $it['places'] ?? []))) ?></td>
-      <td><?php if ($canRecord && (int) $it['suggest'] > 0): ?><a class="btn sm primary" href="<?= $u('/ui/bond/take-outs/new', ['release' => '1', 'sku' => (string) $it['sku_id'], 'qty' => (string) $it['suggest']]) ?>"><?= $say('BOND', 'take_out_n', (int) $it['suggest']) ?></a><?php endif; ?></td>
+      <td><?php if ($canRecord && (int) $it['suggest'] > 0): ?><a class="btn sm" href="<?= $u('/ui/bond/take-outs/new', ['release' => '1', 'sku' => (string) $it['sku_id'], 'qty' => (string) $it['suggest']]) ?>"><?= $say('BOND', 'take_out_n', (int) $it['suggest']) ?></a><?php endif; ?></td>
     </tr>
 <?php endforeach; ?>
   </tbody>

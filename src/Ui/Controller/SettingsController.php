@@ -153,6 +153,12 @@ final class SettingsController
     }
 
     /** @param array{value: string, agreed: bool, reason: string}|null $typed what a refused form sent (kept) */
+    /**
+     * The settings changed only on a page of their own (the generic page and bin/settings.php refuse them: 400 reserved_setting, B2): key =>
+     * [that page, the words of its link]. CW-1279: the shops' view of the bond (Bond\BondSwitch takes the locks and re-snapshots the shops).
+     */
+    public const ELSEWHERE = ['bond.shown_on_shops' => ['/ui/bond/shops', 'bond_switch_link']];
+
     private function page(Context $ctx, string $key, int $status, ?CwException $error, ?array $typed, ?string $notice = null): HtmlResponse
     {
         $settings = $ctx->settings();
@@ -169,7 +175,9 @@ final class SettingsController
         $type = (string) $row['type'];
         $value = $row['value'];
         $approval = isset(ApprovalRules::SWITCHES[$key]) || isset(ApprovalRules::NUMBERS[$key]);
-        $canEdit = $ctx->me()->can('settings.manage') && !$approval;
+        // CW-1279 (B2's R3-3): a setting with a page of its own is shown here read only, with the way to that page
+        $elsewhere = self::ELSEWHERE[$key] ?? null;
+        $canEdit = $ctx->me()->can('settings.manage') && !$approval && $elsewhere === null;
         $latest = ConfigHistory::latest($ctx->db, 'setting', $key);
         $hint = self::hint($key, $type);
         // A setting that names a reason (AJ10, AJ12): its value now by the reason's name; the form's choices hold what a refused form sent.
@@ -207,6 +215,7 @@ final class SettingsController
             'hint' => $hint,
             'canEdit' => $canEdit,
             'approval' => $approval,
+            'elsewhere' => $elsewhere,
             'seen' => $latest['version'] ?? 0,
             'history' => ConfigWords::history($ctx->db, 'setting', $key, $type),
             'error' => $error === null ? null : self::plain($error, $hint),

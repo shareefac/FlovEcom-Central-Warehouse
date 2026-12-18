@@ -3234,6 +3234,7 @@ final class Words
      * every service message of that code (a code like lead_required, whose messages differ, keeps the service's message).
      */
     public const ERROR = [
+        'reserved_setting' => 'This setting is changed only on its own page. Nothing was saved.', // CW-1279 (B2's R3-3)
         'csrf' => 'This page was open too long, so the form expired. Nothing was saved. Go back, reload the page (on a phone: pull down), and send it again.',
         'cross_site' => 'This form could not be accepted. Nothing was saved. Open the page from the menu and try again.',
         'lead_only' => 'Only a Matching lead can do this. Nothing was changed.',
@@ -4845,7 +4846,7 @@ final class Words
             . 'minutes of use, then the shop shown first again. 0: every page opens on the shop shown first.',
         // CW-1279 (0107; docs/decisions.md BW1)
         'bond.shown_on_shops' => 'On: the websites that sell from the warehouse here also show the stock in the bond (orders are still packed only '
-            . 'here: stock comes over by a take-out). Off: they show the stock here only.',
+            . 'here: stock comes over by a take-out). Off: they show the stock here only. Changed only on the Bond pages (Show bond stock on the shops).',
         'bond.put_in_from_main_until' => 'The last UK day stock may be put into the bond from the warehouse here (the opening of the bond). After it '
             . 'stock comes into the bond only with its own delivery papers.',
         'bond.duty_from' => 'The first UK day a take-out from the bond owes vaping duty. Take-outs before it are a trial: they show the duty they '
@@ -10619,6 +10620,9 @@ final class Words
 
     /** The page of one setting (/ui/reference/settings/setting). */
     public const SETTING_EDIT = [
+        // CW-1279 (B2's R3-3): a setting changed only on its own page (the generic page refuses it: reserved)
+        'elsewhere' => 'This setting is changed only on its own page:',
+        'bond_switch_link' => 'Show bond stock on the shops',
         'secret_whole' => 'Paste the key from the Anthropic console. It is never shown again: the box keeps "(set: hidden)" while a key is set; leave it to keep the key, empty it to stop Claude reading.',
         'now' => 'Value now',
         'what' => 'What it does',
@@ -11271,7 +11275,7 @@ final class Words
         'bond.count_post' => 'Bond count posted',
         'bond.count_abandon' => 'Bond count sheet abandoned',
         'bond.correct' => 'Bond record put right',
-        'bond.shops_switch' => 'Websites\' view of the bond switched',
+        'bond.shops_switch' => 'Bond stock on the shops switched on or off',
         'staff.bond_keeper_end' => 'Bond keeper job ended',
         // 0063 (AK3): Settings › APIs (the key and the secret are never in the row)
         'api.save' => 'API key saved',
@@ -15004,6 +15008,7 @@ final class Words
         'stopped_sale' => 'sold while the item was stopped',
         'quarantined_sale' => 'sold from a variant that was set aside',
         'uncancel_short' => 'a cancelled order put back',
+        'bond_hidden' => 'the websites stopped showing the bond\'s stock', // CW-1279 (B2, the switch turned off)
         'count_short' => 'a count left too little',
         'reset_short' => 'a dispatch was undone',
         'adopt_short' => 'a variant was matched with orders on it',
@@ -15311,6 +15316,8 @@ final class Words
         'footer' => 'Sent by the warehouse system. The limits are on Settings, under Alerts.',
         'heartbeat_late' => '%s has not reported for %s (the limit is %s seconds).',
         'heartbeat_never' => '%s is switched on but has never reported.',
+        // CW-1279 (B2: Bond\ReleaseList::health, BOND_RELEASE_WAITING)
+        'bond_release_waiting' => '%s item(s) in the bond have paid orders waiting more than %s hours for a take-out (the oldest %s hours): %s. Take them out on Bond > Release list.',
         'outbox_deep' => '%s has %s messages waiting to reach the warehouse system (the limit is %s).',
         'outbox_old' => '%s has a message that has waited %s (the limit is %s seconds).',
         'dead_letters' => '%s has %s messages that failed for good (the limit is %s).',

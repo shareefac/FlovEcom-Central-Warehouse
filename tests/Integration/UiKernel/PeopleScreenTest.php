@@ -248,8 +248,8 @@ final class PeopleScreenTest extends KernelUiTestCase
             Words::SEGMENT['queue_modes'], Words::SEGMENT['queue_oversold'], Words::SEGMENT['queue_landing'], Words::SEGMENT['queue_new_products']],
             array_column(self::segments($web->get('/ui/documents')), 'label'),
             'the same session, the next request');
-        self::assertSame(['Home', 'Approvals', 'Items', 'Inventory', 'Purchases', 'Sales', 'Reports', 'Settings'], array_keys(self::nav($web->get('/ui/'))),
-            'a stock controller now (with the store reports, pack E)');
+        self::assertSame(['Home', 'Approvals', 'Items', 'Inventory', 'Bond', 'Purchases', 'Sales', 'Reports', 'Settings'], array_keys(self::nav($web->get('/ui/'))),
+            'a stock controller now (with the store reports, pack E; and the Bond, CW-1279)');
         $revoked = self::$db->one("SELECT revoked_at, revoked_by FROM staff_role WHERE staff_user_id = ? AND role = 'reviewer'", [$u['id']]);
         self::assertNotNull($revoked['revoked_at']);
         self::assertSame($this->adminId(), (int) $revoked['revoked_by']);
