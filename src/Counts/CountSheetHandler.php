@@ -219,6 +219,13 @@ final class CountSheetHandler implements DocumentHandler
      */
     private static function refuseUnready(array $plan): void
     {
+        // CW-1279 (R3-2; docs/decisions.md BW11): never posted "as counted": the count would put back units that went into the bond.
+        $bond = array_values(array_filter($plan['lines'], static fn (array $l): bool => ($l['crosses_bond'] ?? false) === true));
+        if ($bond !== []) {
+            $nos = array_map(static fn (array $l): int => (int) $l['line_no'], $bond);
+            throw new CwException('count_crosses_bond', 'lines ' . implode(', ', $nos) . ' were counted before their item last moved between here and the '
+                . 'bond: count them again', 409, ['lines' => $nos]);
+        }
         $days = intdiv(Movements::BACKDATED_MAX_AGE_SEC, 86_400);
         $old = array_values(array_column(array_filter($plan['lines'], static fn (array $l): bool => $l['too_old']), 'line_no'));
         if ($old !== []) {

@@ -51,7 +51,8 @@ final class CountPosting
      *         window: the seconds the times were found with (the limit itself when there are too many); limit_minutes: the setting.
      *         lines in line order: line_no, sku_id, code, name, counted, counted_at, counted_by, expected, held, delta (null: stale),
      *         stale, last_counted_at, ships_after, moved {n, ships, others, max_id, rows}, acked, needs_choice, too_old, over, group,
-     *         retime (too many times: this line started one of the earliest times, count it again)
+     *         retime (too many times: this line started one of the earliest times, count it again), crosses_bond + bond_at (CW-1279, R3-2:
+     *         booked at or before the item's latest move between here and the bond: refused, count it again)
      */
     public static function plan(Db $db, int $documentId, DateTimeImmutable $now): array
     {
@@ -147,6 +148,14 @@ final class CountPosting
                     $lines[$no]['too_old'] = $at < $oldest;
                 }
             }
+        }
+        // CW-1279 (R3-2; docs/decisions.md BW11): a line whose booking time is at or before the item's latest move between here and the bond is
+        // refused (the engine's own check, Movements::count, is the same: Bond\BondGuard::countCrossesBond). Stale lines are left out first.
+        $hereId = (int) ($db->value('SELECT id FROM warehouse WHERE code = ?', [\CW\Bond\BondGuard::HERE]) ?? 0);
+        foreach ($lines as $no => $l) {
+            $at = $l['stale'] ? null : ($out['groups'][$l['group']]['at'] ?? $l['counted_at']);
+            $lines[$no]['bond_at'] = $at === null ? null : \CW\Bond\BondGuard::countCrossesBond($db, $wh, $l['sku_id'], $at, $hereId);
+            $lines[$no]['crosses_bond'] = $lines[$no]['bond_at'] !== null;
         }
         // The newest movements of the lines that moved, for the page (a handful of lines, a handful of rows each).
         foreach ($lines as $no => $l) {

@@ -95,7 +95,11 @@ final class Grants
         // 0087 (docs/decisions.md DE9): the nightly note of the delivery estimate: written once a night, never changed or deleted.
         'delivery_est_snapshot',
         // 0098 (docs/decisions.md RCF2): a receipt line's corrected unit price for the buying prices, and its undo, each a row of its own.
-        'receipt_cost_fix'];
+        'receipt_cost_fix',
+        // CW-1279 (0107, docs/decisions.md BW5, R3-1, R3-11): the bond's records are never edited or cancelled (VPDS189000: a mistake is put
+        // right by a new correcting record): a record's lines are written once at posting with their snapshot, every change of a place is a
+        // journal row of its own, and an item's opening on a level is kept for ever.
+        'bond_line', 'bond_journal', 'bond_opening'];
     /**
      * Append-only tables whose listed columns are the only ones the app may UPDATE (column-level
      * grant): a proposal's status, a decision's settlement, the end of a link period, an item's value
@@ -192,6 +196,15 @@ final class Grants
         // CW-1177 (0096, docs/decisions.md PPF82): a person's close of a PayPal row that needs a look is added once (the row, the choice, the note, the
         // reason and the money it was made on, who and when are frozen) and only made void later (why, by whom, when); it is never removed.
         'paypal_txn_choice' => ['state', 'void_reason', 'void_by', 'void_actor', 'void_at'],
+        // CW-1279 (0107, docs/decisions.md BW4, BW7): a bond record's identity (number, kind, warehouse, place counted, line corrected, reason,
+        // form, who made it and when) is frozen; only its state moves (opened, posted, abandoned, by whom, when) and it is never removed. A place's
+        // code, level and warehouse are frozen: renamed, switched off or on, frozen by an open count. An item's admission is added once and only
+        // ended later (withdrawn) or its opening closed with its reconcile. A series' last number (made on its first use).
+        'bond_doc' => ['status', 'version', 'posted_by', 'posted_actor', 'posted_at', 'abandoned_by', 'abandoned_actor', 'abandoned_at', 'abandon_reason'],
+        'bond_place' => ['name', 'is_active', 'open_count_doc_id'],
+        'bond_item' => ['withdrawn_at', 'withdrawn_by', 'withdrawn_actor', 'withdraw_reason', 'opening_closed_at', 'opening_closed_by', 'opening_closed_actor',
+            'opening_reconcile'],
+        'bond_series' => ['last_no'],
     ];
     /**
      * Tables the app login may INSERT into naming only the listed columns (column-level INSERT instead of a table-level one; the
@@ -200,7 +213,8 @@ final class Grants
      * Such a table's table-level grant is SELECT (+ UPDATE of UPDATE_COLUMNS, column-level as before).
      */
     public const INSERT_COLUMNS = [
-        'warehouse' => ['code', 'name', 'is_sellable', 'is_active', 'stock_owner', 'owner_entity', 'note', 'sort_order'],
+        // CW-1279 (0107, R3-11): whether a warehouse is the bond is said when it is added and never changed (no UPDATE of kind).
+        'warehouse' => ['code', 'name', 'is_sellable', 'is_active', 'stock_owner', 'owner_entity', 'note', 'sort_order', 'kind'],
     ];
     /**
      * Tables the app login reads and may only UPDATE in the listed columns: no INSERT and no DELETE (0019, Y3). A setting's value
@@ -307,7 +321,9 @@ final class Grants
         // 0087 (docs/decisions.md DE16): the last delivery estimate and its stamp (overwritten, never removed)
         'delivery_est_cache',
         // 0092 (the swap release, docs/decisions.md SW9): a swap link a sub order's snapshot sent (resolved again, marked removed, never deleted)
-        'sale_swap'];
+        'sale_swap',
+        // CW-1279 (0107): what each bond place holds of each item: changed by every bond record, never removed (an empty place keeps its 0 row).
+        'bond_stock'];
     public const FULL = ['Select', 'Insert', 'Update', 'Delete'];
 
     /** @return list<string> privileges (mysql.tables_priv spelling) the app login should hold on $table */

@@ -372,10 +372,14 @@ final class StockOpHandler implements DocumentHandler, SizeApproval
     /** @return array{name: string, stock_owner: string, owner_entity: ?string} an active warehouse (422 otherwise) */
     private static function warehouse(Db $db, int $id, string $field): array
     {
-        $w = $db->one('SELECT name, is_active, CAST(stock_owner AS CHAR) AS stock_owner, owner_entity FROM warehouse WHERE id = ?', [$id])
+        $w = $db->one('SELECT *, CAST(stock_owner AS CHAR) AS stock_owner FROM warehouse WHERE id = ?', [$id])
             ?? throw new CwException('unknown_warehouse', 'there is no such warehouse', 422, ['field' => $field]);
         if ((int) $w['is_active'] !== 1) {
             throw new CwException('warehouse_inactive', "{$w['name']} is switched off", 422, ['field' => $field]);
+        }
+        if (\CW\Bond\BondGuard::isBondRow($w)) {
+            // CW-1279 (BW5): a transfer or release never goes into or out of the bond, a count sheet is never opened there.
+            throw \CW\Bond\BondGuard::refusal($field);
         }
         return ['name' => (string) $w['name'], 'stock_owner' => (string) $w['stock_owner'], 'owner_entity' => $w['owner_entity'] === null ? null : (string) $w['owner_entity']];
     }

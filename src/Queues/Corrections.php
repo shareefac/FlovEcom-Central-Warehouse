@@ -352,6 +352,11 @@ final class Corrections
                 // The item's balance first: two corrections of one item confirmed at once decide one after the other, each seeing what
                 // the other booked (finding 1). bookInTransaction locks the same balance again (held).
                 (new Stock($db))->lock([[(int) $row['warehouse_id'], (int) $row['sku_id']]]);
+                // CW-1279 (R3-5; docs/decisions.md BW9): ERPNext's number does not know the bond: an item admitted to it (or with bond history)
+                // is never set by a correction, one by one or in a press. Read under the balance lock every bond record takes too.
+                if (\CW\Bond\BondGuard::itemsInBond($db, [(int) $row['sku_id']]) !== []) {
+                    throw \CW\Bond\BondGuard::itemRefusal((int) $row['sku_id'], 'an ERPNext correction');
+                }
                 $countedAt = $db->value('SELECT counted_at FROM stock_balance WHERE warehouse_id = ? AND sku_id = ?',
                     [(int) $row['warehouse_id'], (int) $row['sku_id']]);
                 if ($countedAt !== null && (string) $countedAt > $at) {

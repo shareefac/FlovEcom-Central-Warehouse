@@ -1570,13 +1570,19 @@ final class Documents
 
     private function warehouseId(string $code, string $field): int
     {
-        $w = $this->db->one('SELECT id, is_active FROM warehouse WHERE code = ?', [$code]);
+        // SELECT *: kind (0107) is read where the schema has it.
+        $w = $this->db->one('SELECT * FROM warehouse WHERE code = ?', [$code]);
         if ($w === null) {
             throw new CwException('unknown_warehouse', "{$field}: there is no warehouse " . mb_substr($code, 0, 32), 422, ['field' => $field]);
         }
         if ((int) $w['is_active'] !== 1) {
             // Switched off on the Warehouses page (0019, Y16): no new record names it.
             throw new CwException('warehouse_inactive', "{$field}: warehouse " . mb_substr($code, 0, 32) . ' is switched off', 422, ['field' => $field]);
+        }
+        if (\CW\Bond\BondGuard::isBondRow($w)) {
+            // CW-1279 (BW5): no record of the documents names the bond (a count, a stock in or out, a transfer, a release, a repack, a hand-over,
+            // a take-back, a return to the supplier, a delivery): its stock is changed only by its own records.
+            throw \CW\Bond\BondGuard::refusal($field);
         }
         return (int) $w['id'];
     }

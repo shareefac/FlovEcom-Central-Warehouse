@@ -492,6 +492,17 @@ final class Movements
             $unresolved[$j] = [];
             foreach ($mv['lines'] as $i => $line) {
                 $wh = isset($line['warehouse']) ? $this->stock->warehouseId($line['warehouse']) : $defaultWh;
+                $named = isset($line['warehouse']) ? "lines[{$i}].warehouse" : ($mv['warehouse'] !== null ? 'warehouse' : null);
+                if ($this->stock->isBond($wh)) {
+                    // CW-1279 (BW5): the API, the stores' queues and the opening tools never book into the bond (its own records do).
+                    throw \CW\Bond\BondGuard::refusal($named ?? 'warehouse');
+                }
+                if ($caller->isChannel() && $named !== null && !$this->stock->isSellable($wh)) {
+                    // CW-1279 (BW10; Codex #7): a site books its relayed documents only where the websites sell from (production, 18 Dec
+                    // 2026: no relayed row ever named another warehouse).
+                    throw new CwException('warehouse_not_allowed', "{$named}: a site books only into a warehouse the websites sell from", 403,
+                        ['field' => $named]);
+                }
                 $r = $this->resolve($caller, $line);
                 if (isset($r['reason'])) {
                     $unresolved[$j][$i] = $r['reason'];
@@ -671,6 +682,13 @@ final class Movements
         $at = Clock::db($countedAt);
         if ($row['counted_at'] !== null && $row['counted_at'] > $at) {
             return ['result' => 'stale_count', 'on_hand' => $row['on_hand'], 'last_counted_at' => Clock::iso($row['counted_at'])];
+        }
+        // CW-1279 (R3-2; docs/decisions.md BW11): a count here made at or before the item's latest move between here and the bond would put
+        // back units that went into the bond (or drop units that came out): refused, read under the balance lock every bond record takes too.
+        // The same check as CountPosting's preview (Bond\BondGuard::countCrossesBond).
+        $crossed = \CW\Bond\BondGuard::countCrossesBond($this->db, $wh, $sku, $at, $this->stock->warehouseId(\CW\Bond\BondGuard::HERE));
+        if ($crossed !== null) {
+            throw \CW\Bond\BondGuard::crossRefusal($sku, $crossed);
         }
         $shipsAfter = $this->stock->shipsAppliedAfter($wh, $sku, $countedAt); // <= 0 normally
         $target = $counted + $shipsAfter;

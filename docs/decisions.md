@@ -25682,3 +25682,91 @@ SVG in the widget's markup that the script copies (the CSP's default-src 'self';
 6 Nov rule (KG12: tokens, at most 8 px; a true circle for round marks and icon buttons), so the text box keeps the field's 4 px corner rather
 than a rounder one. No server field or query was added; every behaviour unchanged (the JS harness finds a button by its words: its text or
 its label).
+
+## The bonded warehouse, phase 1 core: schema, BondService, guards, invariants (CW-1279, branch `cw1279-bond`, builder B1, 18 Dec 2026; BW1-BW14; migration 0107)
+
+The owner, CW chat 18 Dec 2026: a bonded (excise) warehouse for the HMRC trial of 6 Jan 2027, the websites showing both buildings ("this one. i am
+ok with the risk"), "Yes, build phase 1". The plan: cw_work/cw1279_bond/PLAN.md v3 + section 18 (Codex rounds 1-3). This section is the core
+(B1); the selling side (B2) and the pages, labels, release list, HMRC page and the bond keeper's machinery (B3) come on top, with no migration.
+
+**BW1. One migration for phase 1 (0107).** warehouse.kind (+ ck_warehouse_bond), channel_warehouse.shows_stock (+ ck_channel_warehouse_shows),
+bond_item, bond_place, bond_stock, bond_series, bond_doc, bond_line, bond_journal, bond_opening; six settings and four permission rows, each with
+its config_change baseline; the job bond_keeper at the end of staff_role.role. The staff_role list is checked FIRST: not 0088's (nor 0107's) =
+the file stops before anything changes. Settings are typed in Settings::RULES (dates never empty; rows 1-8; hours 1-168; the two switches off/on).
+
+**BW2. One bond warehouse (plan silent).** A generated `bond_one` with a unique key: B2's "MAIN free + BOND on hand" and the release list name
+one bond; a second one is refused (409 bond_exists; the key underneath). It is added by BondService::createWarehouse (bond.setup), never on the
+Warehouses page: that page refuses to make it sellable, change its owner (409 bond_warehouse_fixed) or give it the settings' places (409
+bond_places). Its config_change version is the house's warehouse state (which has no kind: adding it would make every older version differ
+from its row, K2); the kind is in the audit row, and the app may INSERT kind but never UPDATE it (Grants).
+
+**BW3. Places.** A level "B3-02" (row letter A-H within bond.rows_max, shelf 1-9, level 01-99) or a spot "B3-02-01" of a level; codes never
+change (the table's check: no 00, capitals). Row / shelf / level / spot are actions of BondService (addRow, addShelf, addLevel, addSpot); a
+level is split once (splitLevel: its stock to spot 01 in a MOVE of its own number; later spots by addSpot). A level with switched-on spots never
+holds stock (refused on every record, BI3). Switched off only when it and its spots hold nothing and none is counted; its spots go off with
+it. The name defaults to the code (B3's label page renames). Audit rows (bond.*), no config_change versions (K1-K4 compare the settings'
+places, not these).
+
+**BW4. Records post in one step.** Put-in, take-out, move and correction are made posted in one transaction (no draft: a FormOnce form sends
+the whole record; the key is kept on the record, unique, so the same form from any path makes one record, 409 form_used). A count is `open`
+from opening (the freeze) to posting or an audited abandon. `draft` stays in the status list for B3 if it ever wants saved drafts; nothing
+writes it now and BI7 reports one. Numbers per kind (BPI/BTO/BMV/BCN/BCR-nnnnnn) from bond_series, its row X-locked to commit (no gap: a
+rolled-back record gives its number back); a split reads before its lock whether a move is needed and re-checks under it (409 place_changed).
+
+**BW5. Nothing else writes the bond.** Stock::apply() refuses a bond warehouse (409 bond_warehouse) whoever calls; Stock::applyBond() with the
+pass only BondService draws (Bond\BondPass::issue: a test reads the source tree) books there and returns the ledger row's id (R3-10).
+setCountedAt() is refused there always (R3-11). Ledger rows of a record: document_id NULL, doc_ref = its number, idem_key `bond:<number>`,
+movement transfer_out / transfer_in (put-in, take-out and their corrections) or adjustment (a count difference); no cost (a transfer between
+two of our own warehouses leaves the buying price where it is: CostEngine counts every own warehouse's units, PR67). Up front, with words: a
+document's header or line naming the bond (Documents::warehouseId: SIN, SOUT, ADJ, TRF, REL, CNT, RPK, TRD, TRB, DN, GRN, SINV), a transfer's
+or release's destination and a count sheet's warehouse (StockOpHandler::warehouse), the movement route (Movements::book: the API, the stores'
+queues, the ERP corrections, the openings). Reversals, reservations and merges never name the bond; Stock::apply catches any that would.
+
+**BW6. Permissions and the job.** bond.view, bond.record (the stock controller and the bond keeper), bond.setup, bond.correct (the stock
+controller: staff 1 and 2 hold it, PLAN s4); stored rows (0107), so the Roles page may move them; never admin on an acting one, never the People
+manager (sanitise()). bond_keeper holds exactly view + record and is not in EVERYONE (Permissions::BOND_KEEPER; PermissionsTest), so it has no
+Home, items, stock or settings pages; its ceiling, switch (staff.bond_keeper, seeded off), routes and sessions are B3's (R3-12). Its Words
+ROLE / ROLE_PLURAL / ROLE_HELP / JOB_ORDER and the four PERMISSION labels are written here only because WordsTest and RoleMapTest ask every
+job and permission for them; B3 may reword them.
+
+**BW7. Admission.** An item is admitted for a period (bond_item: one open period per item, a unique generated key); admit and withdraw take the
+item's row FOR UPDATE, the lock a merge takes (R3-6), so a merge and an admission never both pass; a merged-away item is refused. Withdrawn only
+when the bond holds none of it; its history stays (merges, ERP corrections and openings stay refused, BW9).
+
+**BW8. Closing an item's opening (R3-1; the plan names the reconcile, not its effect).** closeOpening(sku, units counted here, reason): under
+the item's balances, the units counted here must be what CW holds here (409 reconcile_differs with here / bond / places / total), and the bond's
+places must add up to its on hand. The figures are kept on the admission. After it, any put-in of the item is a second one (bond.correct and a
+reason), as is a second put-in on a level that holds the item's opening (unique per LEVEL and item: a spot's opening is its level's).
+
+**BW9. Refusals for items with bond history (R3-5, R3-6, Codex #8).** "Bond history" = any admission ever (only an admitted item can be put
+in). Refused under the locks: ERPNext corrections (Corrections::confirm, one by one and in a press: after the balance lock), every opening
+(OpeningGuard::closure: the stores' estimate, its T0 rebase, the ERPNext opening; after the balance lock), merges and splits (DecisionService::
+validate, after the items' rows are held, before any stock moves; 409 bond_item_merge).
+
+**BW10. A site books only into a sellable warehouse (Codex #7).** Movements::book refuses a channel caller naming any non-sellable warehouse
+(403 warehouse_not_allowed). Production, read 18 Dec 2026: no relayed row (goods_in, supplier_return, erp_sale, return with a channel) was ever
+booked into VERIFY or UNSTAMPED, so nothing a store does today changes.
+
+**BW11. Counts here crossing a move between the buildings (R3-2).** A count here (MAIN) whose booking time is at or before the item's latest
+put-in, take-out or correction of one (bond_journal rows with main_ledger_id) is refused: Movements::count (under the balance lock every bond
+record takes) and CountPosting's preview (crosses_bond, bond_at; CountSheetHandler refuses before "post as counted" can apply) use one check,
+Bond\BondGuard::countCrossesBond. Equal times are refused (ambiguous).
+
+**BW12. Corrections (#13, R3-2).** Only of a posted put-in, take-out or move line (a count is put right by counting again); the corrections of a
+line never add up to more than it (the original record's row FOR UPDATE, and the BCR series); refused when the place was counted after the
+original (any count of that place: it found what it found), or for a put-in / take-out when the item here was counted after it; the source must
+hold the units. A take-out posted on or after bond.duty_from is never corrected (409 duty_paid: duty-paid stock never goes back into the bond;
+phase 2 brings the W4/W4D way). Before that day (the trial) a recording mistake is corrected with a reason.
+
+**BW13. The line snapshot (#24).** Every line keeps the card's ml and duty status, the rate (receiving.duty_pence_per_ml), the trial flag
+(posted before bond.duty_from, a UK day) and a sha256 of the line as posted (BondService::lineHash; bond_line is INSERT-only for the app). The
+duty is the duty of the units leaving duty suspension on the line, rounded ONCE on the line and down (floor, as ReceiptMath rounds a unit):
+qty x ml x rate. A take-out owes it; a count's missing units owe it (a loss is a duty point, D_hmrc 18); a correction of a take-out gives it
+back (negative); put-ins and moves none. NULL when the card does not make it knowable (no card, duty status not said, a dry item or a device):
+the HMRC page shows such lines as incomplete. Example: 10 x 1.2 ml x 22p = 264p (per unit floors would say 260p).
+
+**BW14. Invariants (PLAN s12).** BondInvariants BI1-BI8 every night (Invariants::check): each place figure = its journal = its last qty_after;
+places = the bond's on hand, the bond's allocated / held / incoming 0; no stock on a split level; every bond ledger row exactly one journal row
+and its legs (here: the opposite delta); each line its exact legs; every line's hash; freezes and open counts agree; references kept without a
+key (I21). After every posting the touched pairs are checked in the posting's own transaction (\LogicException: nothing is kept). The
+shows_stock check is B2's.

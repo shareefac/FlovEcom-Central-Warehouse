@@ -39,6 +39,10 @@ use DateTimeImmutable;
  *
  * flush() also raises the oversell flags of non-sale paths (R6): a strict/stopped item whose
  * availability at a sellable warehouse fell in this operation and ended below zero.
+ *
+ * The bonded warehouse (CW-1279, warehouse.kind = 'bond'; docs/decisions.md BW5; PLAN s5): apply() refuses every write to it (409
+ * bond_warehouse), whoever calls; only applyBond(), with the pass only Bond\BondService draws, books there, and returns the ledger row's id
+ * (R3-10). setCountedAt() is refused there always (R3-11: a bond count is a place count, never the warehouse's count time).
  */
 final class Stock
 {
@@ -90,6 +94,8 @@ final class Stock
     private ?array $sellable = null;
     /** @var array<string, int>|null warehouse code => id */
     private ?array $warehouseIds = null;
+    /** @var array<int, bool>|null warehouse id => is the bond (CW-1279: warehouse.kind = 'bond') */
+    private ?array $bond = null;
 
     private readonly Idempotency $idem;
 
@@ -205,6 +211,39 @@ final class Stock
      */
     public function apply(int $warehouseId, int $skuId, string $bucket, int $delta, array $m, bool $journalZero = false): int
     {
+        if ($this->isBond($warehouseId)) {
+            // CW-1279 (BW5): nothing but the bond's own records writes the bond, whatever path got here (a document, a count, the API, a queue,
+            // a reversal, a merge). Each of those refuses it up front too, with its own words.
+            throw new CwException('bond_warehouse', 'the bonded warehouse\'s stock is changed only by its own records (put in, take out, move, count)', 409,
+                ['warehouse_id' => $warehouseId, 'sku_id' => $skuId]);
+        }
+        return $this->write($warehouseId, $skuId, $bucket, $delta, $m, $journalZero)[0];
+    }
+
+    /**
+     * CW-1279 (BW5, R3-10): a row of one of the bond's own records (Bond\BondService), at the bond or at the warehouse here: apply() with the
+     * pass, returning the stock_ledger row's id (the bond's journal links it). Never a zero row.
+     *
+     * @param array{type: string, actor: string, doc_ref?: ?string, idem_key?: ?string, effective_at?: ?string, note?: ?string} $m
+     */
+    public function applyBond(\CW\Bond\BondPass $pass, int $warehouseId, int $skuId, int $delta, array $m): int
+    {
+        if ($delta === 0) {
+            throw new \LogicException('a bond record books no zero row');
+        }
+        if (isset($m['unit_cost']) || isset($m['document_id']) || isset($m['channel_id'])) {
+            throw new \LogicException('a bond record\'s row carries no cost, document or channel (BW5)');
+        }
+        return $this->write($warehouseId, $skuId, 'on_hand', $delta, $m, false)[1]
+            ?? throw new \LogicException('a bond row was not written');
+    }
+
+    /**
+     * @param array<string, mixed> $m
+     * @return array{0: int, 1: ?int} the bucket's new value, the ledger row's id (null: nothing written)
+     */
+    private function write(int $warehouseId, int $skuId, string $bucket, int $delta, array $m, bool $journalZero): array
+    {
         if (!in_array($bucket, self::BUCKETS, true)) {
             throw new \InvalidArgumentException("unknown bucket {$bucket}");
         }
@@ -218,7 +257,7 @@ final class Stock
         $k = self::key($warehouseId, $skuId);
         $before = $this->row($warehouseId, $skuId)[$bucket];
         if ($delta === 0 && !$journalZero) {
-            return $before;
+            return [$before, null];
         }
         $after = $before + $delta;
         if ($after < self::INT_MIN || $after > self::INT_MAX || $delta < self::INT_MIN || $delta > self::INT_MAX) {
@@ -267,12 +306,16 @@ final class Stock
             $this->negChecked[$k] = true;
             $this->reviewNegative($warehouseId, $skuId, $after, $m);
         }
-        return $after;
+        return [$after, $ledgerId];
     }
 
-    /** Records the as-of time of a count at this location (D2). */
+    /** Records the as-of time of a count at this location (D2). Never at the bond (CW-1279, R3-11: its counts are place counts). */
     public function setCountedAt(int $warehouseId, int $skuId, DateTimeImmutable $countedAt): void
     {
+        if ($this->isBond($warehouseId)) {
+            throw new CwException('bond_warehouse', 'the bonded warehouse is counted place by place on its own count sheets', 409,
+                ['warehouse_id' => $warehouseId, 'sku_id' => $skuId]);
+        }
         $k = self::key($warehouseId, $skuId);
         $this->row($warehouseId, $skuId);
         $v = Clock::db($countedAt);
@@ -681,6 +724,17 @@ final class Stock
         return $this->sellable[$warehouseId] ?? false;
     }
 
+    /** CW-1279: whether the warehouse is the bond (kind = 'bond'). A warehouse added since the list was read is read again once. */
+    public function isBond(int $warehouseId): bool
+    {
+        $this->loadWarehouses();
+        if (!isset($this->bond[$warehouseId])) {
+            $this->sellable = null;
+            $this->loadWarehouses();
+        }
+        return $this->bond[$warehouseId] ?? false;
+    }
+
     public function warehouseId(string $code): int
     {
         $this->loadWarehouses();
@@ -701,9 +755,12 @@ final class Stock
         }
         $this->sellable = [];
         $this->warehouseIds = [];
-        foreach ($this->db->all('SELECT id, code, is_sellable FROM warehouse') as $w) {
+        $this->bond = [];
+        // SELECT *: a schema before 0107 has no kind (every warehouse normal).
+        foreach ($this->db->all('SELECT * FROM warehouse') as $w) {
             $this->sellable[(int) $w['id']] = (int) $w['is_sellable'] === 1;
             $this->warehouseIds[(string) $w['code']] = (int) $w['id'];
+            $this->bond[(int) $w['id']] = ($w['kind'] ?? 'normal') === 'bond';
         }
     }
 }

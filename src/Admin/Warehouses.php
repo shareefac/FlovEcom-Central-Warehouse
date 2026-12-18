@@ -191,6 +191,10 @@ final class Warehouses
                 if ($w['is_system'] === 1) {
                     throw new CwException('system_warehouse', "{$w['code']} is one of the three warehouses the system works with: whether it is sold from never changes", 409);
                 }
+                if (\CW\Bond\BondGuard::isBond($db, (int) $w['id'])) {
+                    // CW-1279 (BW2): the bond is never sold from (ck_warehouse_bond); the websites show it only through the bond's own switch.
+                    throw new CwException('bond_warehouse_fixed', "{$w['code']} is the bonded warehouse: it is never sold from and its stock is always ours", 409);
+                }
                 if ($w['is_active'] !== 1) {
                     throw new CwException('warehouse_off', "{$w['code']} is switched off: switch it on first", 409);
                 }
@@ -228,6 +232,9 @@ final class Warehouses
             static function (Db $db, array $w) use ($owner, $ownerName, $confirmed): void {
                 if ($w['is_system'] === 1) {
                     throw new CwException('system_warehouse', "{$w['code']} is one of the three warehouses the system works with: its stock is ours", 409);
+                }
+                if (\CW\Bond\BondGuard::isBond($db, (int) $w['id'])) {
+                    throw new CwException('bond_warehouse_fixed', "{$w['code']} is the bonded warehouse: it is never sold from and its stock is always ours", 409);
                 }
                 if ($owner === 'other' && $w['is_sellable'] === 1) {
                     throw new CwException('sellable_warehouse', "websites may sell from {$w['code']}: make it not sellable first", 409);
@@ -287,10 +294,14 @@ final class Warehouses
         $note = self::note($note);
         return $this->db->transaction(function (Db $db) use ($caller, $warehouseId, $code, $name, $note, $reason): array {
             ConfigHistory::authorise($db, $caller);
-            $w = $db->one('SELECT id, code, is_active FROM warehouse WHERE id = ? FOR UPDATE', [$warehouseId])
+            $w = $db->one('SELECT * FROM warehouse WHERE id = ? FOR UPDATE', [$warehouseId])
                 ?? throw new CwException('unknown_warehouse', 'there is no such warehouse', 404);
             if ((int) $w['is_active'] !== 1) {
                 throw new CwException('warehouse_off', "{$w['code']} is switched off: switch it on first", 409);
+            }
+            if (\CW\Bond\BondGuard::isBondRow($w)) {
+                // CW-1279 (BW3; Codex #18): the bond's places are its own (Bond > Places: rows, shelves, levels, spots), never these.
+                throw new CwException('bond_places', "{$w['code']} is the bonded warehouse: its places are added on Bond > Places", 409);
             }
             if ($db->value('SELECT id FROM warehouse_location WHERE warehouse_id = ? AND code = ?', [$warehouseId, $code]) !== null) {
                 throw new CwException('place_exists', "{$w['code']} has a place {$code} already", 409, ['field' => 'code']);

@@ -951,6 +951,16 @@ final class DecisionService
             throw new CwException('own_item_merge', "{$shop}'s own items are never joined with another item or split: remove the mark on Settings > Own items first", 409,
                 ['shop' => $shop]);
         }
+        // CW-1279 (R3-6, Codex #8; docs/decisions.md BW9): an item admitted to the bond, or with bond history, is never joined or split: its stock
+        // and records sit in the bond's places. Read after the items' rows are held: an admission takes the same item row FOR UPDATE, so a
+        // merge and an admission never both pass on what the other has not committed. Before any stock is touched.
+        if (in_array($action, ['merge_skus', 'split'], true)) {
+            $inBond = \CW\Bond\BondGuard::itemsInBond($this->db, $ids);
+            if ($inBond !== []) {
+                throw new CwException('bond_item_merge', "item {$inBond[0]} is (or was) in the bonded warehouse: it is never joined with another item or split", 409,
+                    ['sku_id' => $inBond[0]]);
+            }
+        }
         $current = $l['linked'] ? ($skus[$l['sku_id']] ?? null) : null;
         $needs = [];
         $target = null;

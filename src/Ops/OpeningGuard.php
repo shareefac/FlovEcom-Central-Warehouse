@@ -29,6 +29,12 @@ final class OpeningGuard
             if ($skuIds === []) {
                 return;
             }
+            // CW-1279 (R3-5; docs/decisions.md BW9): an opening (the stores' estimate, its T0 rebase, the ERPNext opening) never books an item
+            // admitted to the bond or with bond history: its figure does not know the bond. Read under the balance lock.
+            $bond = \CW\Bond\BondGuard::itemsInBond($db, array_map('intval', $skuIds));
+            if ($bond !== []) {
+                throw \CW\Bond\BondGuard::itemRefusal($bond[0], 'an opening');
+            }
             $in = implode(',', array_fill(0, count($skuIds), '?'));
             $not = $own === [] ? '' : ' AND doc_ref COLLATE utf8mb4_0900_bin NOT IN (' . implode(',', array_fill(0, count($own), '?')) . ')';
             $params = $own;

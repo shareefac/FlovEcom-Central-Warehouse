@@ -71,6 +71,9 @@ namespace CW;
  *     one shop per account, a replaced bill replaced once (CW\Profit\DeliveryInvariants DB1-DB6, DL20).
  *   - the expenses and regular costs (0079): each row with its whole history, the row what its latest version says, a new amount's line
  *     continuing one of its own shop (CW\Expenses\ExpenseInvariants EX-I1-EX-I3, EX18).
+ *   - CW-1279 (0107, docs/decisions.md BW14): the bonded warehouse: each place's figure is its journal, the places add up to the bond's on hand,
+ *     every ledger row of the bond is one journal row and its legs, posted lines unchanged, open counts freeze their place (CW\Bond\BondInvariants
+ *     BI1-BI8).
  *   - CW-1145 (0089, docs/decisions.md HY12): an orders_only channel (Hayati Vapes) has none of a website's rows: no sale_order, no order
  *     snapshot (stored or queued), no selling-mode row, no site writer, no ERPNext relay, no delivery bill, no card-fee or PayPal row, no
  *     delivery party linked to it, no held unit or held reservation; every listing of it mapped with 1 unit per item, every unit linked
@@ -235,6 +238,8 @@ final class Invariants
         array_push($v, ...self::ownerView($db));
         // CW-1145 (0089, docs/decisions.md HY12): an orders_only channel has none of a website's rows (OO1-OO8).
         array_push($v, ...self::ordersOnly($db));
+        // CW-1279 (0107, docs/decisions.md BW14): the bonded warehouse's places, journal, legs, snapshots and freezes (BI1-BI8).
+        array_push($v, ...Bond\BondInvariants::check($db));
         // CW-1198 (0088, docs/decisions.md OV17): once whole, the Dashboard's daily facts of every shop's last days are what its orders and parcels say.
         array_push($v, ...Profit\OwnerDayFacts::invariants($db, Reports\ReportRefresh::ukDay(Clock::db(Clock::now()))));
         // CW-1204 (0090, docs/decisions.md PC5): the last days' orders' points and coupons are what their entries and their orders say.

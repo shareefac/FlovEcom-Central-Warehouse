@@ -160,11 +160,12 @@ final class Words
         'delivery_bills' => 'Delivery bills', // 0077, docs/decisions.md DL15
         'expenses' => 'Expenses', // 0079, docs/decisions.md EX12
         'owner_view' => 'Business owner (view only)', // 0088, docs/decisions.md OV1
+        'bond_keeper' => 'Bond keeper', // 0107, docs/decisions.md BW6
     ];
 
     /** The order jobs are named in a sentence: the jobs that check and decide first. */
     public const JOB_ORDER = ['reviewer', 'mapping_lead', 'mapper', 'buyer', 'purchasing_manager', 'goods_in', 'purchasing_desk', 'stock_controller',
-        'warehouse', 'manager', 'admin', 'people_manager', 'viewer', 'accountant', 'auditor', 'finance', 'delivery_bills', 'expenses', 'owner_view'];
+        'warehouse', 'manager', 'admin', 'people_manager', 'viewer', 'accountant', 'auditor', 'finance', 'delivery_bills', 'expenses', 'owner_view', 'bond_keeper'];
 
     /** "This page is for <these>". */
     public const ROLE_PLURAL = [
@@ -187,6 +188,7 @@ final class Words
         'delivery_bills' => 'Staff who upload delivery bills',
         'expenses' => 'Staff who add expenses',
         'owner_view' => 'The business owner (view only)',
+        'bond_keeper' => 'Bond keepers',
     ];
 
     /** One line per job (People page, help). Permissions::DESCRIPTIONS keeps the short technical ones. */
@@ -213,6 +215,7 @@ final class Words
             . 'deletes them. Sees them, not the profit.',
         'owner_view' => 'Sees the Dashboard and the Profit section only. Changes nothing. Goes alone, never with another job, and always signs in '
             . 'with the 6-digit code.',
+        'bond_keeper' => 'Looks after the bonded warehouse: puts stock in, takes it out, moves it between places and counts it there.',
     ];
 
     /** Permissions::ROLE_GROUPS label => the heading on the People form. */
@@ -3034,6 +3037,13 @@ final class Words
         'session.owner_idle_minutes' => 'Business owner: minutes away before signed out',
         'session.owner_absolute_hours' => 'Business owner: hours a sign-in lasts at most',
         'profit.shop_choice_minutes' => 'Minutes a picked shop stays on the Profit pages',
+        // CW-1279 (0107, docs/decisions.md BW1): the bonded warehouse (Settings > Vaping duty) and its keeper's job (Settings > Staff).
+        'bond.shown_on_shops' => 'Websites show the bond\'s stock',
+        'bond.put_in_from_main_until' => 'Last day stock goes into the bond from here',
+        'bond.duty_from' => 'First day a take-out from the bond owes duty',
+        'bond.rows_max' => 'Rows of places in the bond',
+        'bond.release_alert_hours' => 'Hours a paid order waits for the bond before an alert',
+        'staff.bond_keeper' => 'Bond keeper job',
         'auth.totp_off_until' => '2-step verification switched off until', // 0048, TF1
         // ---- Pack D (docs/decisions.md PD9) ----
         'sales.page_size' => 'Rows on a page of Sales',
@@ -4560,6 +4570,7 @@ final class Words
         // Pack H (0038).
         'handovers' => 'Hand-overs',
         'duty' => 'Vaping duty',
+        'bond' => 'Vaping duty', // CW-1279 (0107): the bonded warehouse's settings
         'rollback' => 'Way back to ERPNext', // Pack RB (0046)
         'erp_copy' => 'Invoices from ERPNext', // CW-917 (0060, EC2)
         'live' => 'Working together', // who is here on a draft order (0070, LV9)
@@ -4792,6 +4803,17 @@ final class Words
             . 'and the hours for everyone). 168 hours is a week.',
         'profit.shop_choice_minutes' => 'For a person with a shop shown first: a shop picked on the shop switch stays on every Profit page for this many '
             . 'minutes of use, then the shop shown first again. 0: every page opens on the shop shown first.',
+        // CW-1279 (0107; docs/decisions.md BW1)
+        'bond.shown_on_shops' => 'On: the websites that sell from the warehouse here also show the stock in the bond (orders are still packed only '
+            . 'here: stock comes over by a take-out). Off: they show the stock here only.',
+        'bond.put_in_from_main_until' => 'The last UK day stock may be put into the bond from the warehouse here (the opening of the bond). After it '
+            . 'stock comes into the bond only with its own delivery papers.',
+        'bond.duty_from' => 'The first UK day a take-out from the bond owes vaping duty. Take-outs before it are a trial: they show the duty they '
+            . 'would owe, marked "trial - no duty owed".',
+        'bond.rows_max' => 'How many rows of places the bond may have, named by letters from A on. At most the letters A to H.',
+        'bond.release_alert_hours' => 'A paid order that waits this many hours for stock to be taken out of the bond raises an alert.',
+        'staff.bond_keeper' => 'Off: nobody can be given the job "Bond keeper" and it opens nothing. On: a People manager can give it, and its holder '
+            . 'sees and works the bond only.',
         // 2-step verification switched off for a while (0048, docs/decisions.md TF1, TF5): says plainly it is a risk and when it ends.
         'auth.totp_off_until' => 'A security risk: until this time, anyone who knows a person\'s password can sign in as them without the 6-digit code. '
             . 'Type a UK date and time, like 2026-10-27 18:00, at most 90 days ahead. At that time the code is asked for again by itself. '
@@ -11392,6 +11414,11 @@ final class Words
         'expenses.view' => 'Look at the expenses and the regular costs', // 0079 (docs/decisions.md EX12)
         'expenses.edit' => 'Add, change and delete expenses and regular costs', // 0079 (docs/decisions.md EX12)
         'papers.view' => 'Open the scanned files of the expenses and see deleted records', // 0088 (docs/decisions.md OV7)
+        // CW-1279 (0107, docs/decisions.md BW6): the bonded warehouse.
+        'bond.view' => 'Look at the bonded warehouse',
+        'bond.record' => 'Put stock into the bond, take it out, move it and count it',
+        'bond.setup' => 'Set up the bond: places, admitted products, the shops\' view of it',
+        'bond.correct' => 'Put right a mistake in a bond record, put a product into a place a second time',
     ];
 
     /** CW-1198 (0088; docs/decisions.md OV11-OV14; PLAN 4, 6 and 13): Profit > Dashboard. */

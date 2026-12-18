@@ -37,11 +37,12 @@ final class Permissions
 {
     /**
      * Every role, in the order of the staff_role ENUM (0007's fourteen; 0069 added people_manager at the end, 0074 finance after it, 0077
-     * delivery_bills after that, 0079 expenses after that, 0088 owner_view after that: CW-1198, docs/decisions.md OV1).
+     * delivery_bills after that, 0079 expenses after that, 0088 owner_view after that: CW-1198, docs/decisions.md OV1; 0107 bond_keeper after
+     * that: CW-1279, docs/decisions.md BW6).
      */
     public const ROLES = ['viewer', 'mapper', 'mapping_lead', 'warehouse', 'manager', 'admin', 'buyer', 'purchasing_manager',
         'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'people_manager', 'finance', 'delivery_bills', 'expenses',
-        'owner_view'];
+        'owner_view', 'bond_keeper'];
 
     /** Shown on the People and roles screen. */
     public const DESCRIPTIONS = [
@@ -65,13 +66,14 @@ final class Permissions
         'delivery_bills' => 'uploads the carriers\' delivery bills (DPD), replaces a bill with a corrected file, undoes an upload (0077)',
         'expenses' => 'adds, changes and deletes the expenses (invoices with their PDF) and the regular costs of each shop (0079)',
         'owner_view' => 'sees the Dashboard and the Profit section only; changes nothing; never with another job (0088)',
+        'bond_keeper' => 'looks after the bonded warehouse: puts stock in, takes it out, moves and counts it there (0107)',
     ];
 
     /** The roles' groups on the People and roles form (every role in exactly one). */
     public const ROLE_GROUPS = [
         'Linking' => ['viewer', 'mapper', 'mapping_lead'],
         'Purchasing and receiving' => ['buyer', 'purchasing_manager', 'goods_in', 'purchasing_desk'],
-        'Stock' => ['warehouse', 'manager', 'stock_controller'],
+        'Stock' => ['warehouse', 'manager', 'stock_controller', 'bond_keeper'],
         'Review and finance' => ['reviewer', 'accountant', 'auditor', 'finance', 'delivery_bills', 'expenses', 'owner_view'],
         'Admin' => ['admin', 'people_manager'],
     ];
@@ -96,7 +98,14 @@ final class Permissions
      */
     public const LIMITED = ['owner_view'];
 
-    /** Every job but the limited ones: what catalogue.view and reference.view are held by (Home, the items, the stock, the settings pages). */
+    /**
+     * The bond keeper's job (CW-1279, 0107; docs/decisions.md BW6): one login that sees only the bond. Like the limited jobs it is NOT in
+     * EVERYONE (no Home, items, stock or settings pages of the warehouse here); its own ceiling, switch (staff.bond_keeper), routes and
+     * sessions are the pages' build (PLAN s10, R3-12). Until then it holds exactly bond.view and bond.record (MAP).
+     */
+    public const BOND_KEEPER = 'bond_keeper';
+
+    /** Every job but the limited ones and the bond keeper: what catalogue.view and reference.view are held by (Home, the items, the stock, the settings pages). */
     public const EVERYONE = ['viewer', 'mapper', 'mapping_lead', 'warehouse', 'manager', 'admin', 'buyer', 'purchasing_manager',
         'goods_in', 'purchasing_desk', 'stock_controller', 'reviewer', 'accountant', 'auditor', 'people_manager', 'finance', 'delivery_bills', 'expenses'];
 
@@ -282,6 +291,14 @@ final class Permissions
         // records of the expenses, regular costs and card fees: the people who open them today (Finance and the Expenses job), not the business
         // owner's job. Look only, LOCKED.
         'papers.view' => ['finance', 'expenses'],
+        // ---- CW-1279 (0107; docs/decisions.md BW6; PLAN s4): the bonded warehouse. bond.view reads its pages; bond.record puts stock in, takes it
+        // out, moves and counts it; bond.setup adds places, admits items and switches the shops' view of the bond; bond.correct puts a recording
+        // mistake right and puts an item in a second time. The stock controller (the owners' logins, staff 1 and 2) holds all four, the bond
+        // keeper view and record only. Never admin or the People manager (sanitise()). Stored rows (0107), so the Roles page may move them.
+        'bond.view' => ['stock_controller', 'bond_keeper'],
+        'bond.record' => ['stock_controller', 'bond_keeper'],
+        'bond.setup' => ['stock_controller'],
+        'bond.correct' => ['stock_controller'],
     ];
 
     /** The screens not built yet (Phase I-4 to I-6; receiving is built, IM6; stock counts since pack A2a; supplier invoices and returns since pack C): Home names the ones the person's jobs will use (Ui\Words::COMING_LATER). */
