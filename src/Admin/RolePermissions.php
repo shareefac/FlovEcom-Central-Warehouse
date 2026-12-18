@@ -124,6 +124,7 @@ final class RolePermissions
                 . ') never get a permission that changes anything', 422),
             'people_manager_job' => new CwException('people_manager_job', 'people_manager only manages people: it never gets another task', 422),
             'owner_view_job' => new CwException('owner_view_job', 'owner_view only looks at the Profit section: it never gets another task (CW-1198)', 422),
+            'bond_keeper_job' => new CwException('bond_keeper_job', 'bond_keeper only looks at and works the bond: it never gets another task (CW-1279)', 422),
             'required' => new CwException('required_job', "{$perm} always stays with " . implode(', ', Permissions::REQUIRED[$perm] ?? []), 422,
                 ['required' => Permissions::REQUIRED[$perm] ?? []]),
             default => new CwException($code, $code, 422),

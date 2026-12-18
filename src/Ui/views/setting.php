@@ -23,6 +23,8 @@
 </section>
 <?php if ($approval): ?>
 <p class="note"><?= $word('SETTING_EDIT', 'approvals') ?> <a href="/ui/reference/approvals"><?= $word('MENU', 'approvals') ?></a></p>
+<?php elseif ($elsewhere !== null): ?>
+<p class="note"><?= $word('SETTING_EDIT', 'elsewhere') ?> <a href="<?= $u($elsewhere[0]) ?>"><?= $word('SETTING_EDIT', $elsewhere[1]) ?></a></p>
 <?php elseif ($canEdit): ?>
 <section class="set-card setting-change" aria-labelledby="change-h">
   <h2 id="change-h"><?= $word('SETTINGS_PAGE', 'changes') ?></h2>

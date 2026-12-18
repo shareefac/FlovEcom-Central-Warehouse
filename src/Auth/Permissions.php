@@ -89,21 +89,37 @@ final class Permissions
     public const LOOK_ONLY = [...self::ADMIN_COMPATIBLE, 'finance', 'owner_view'];
 
     /**
-     * The limited jobs (CW-1198, 0088; docs/decisions.md OV1-OV6): a job that does NOT hold what every other job holds (catalogue.view,
-     * reference.view: Home, the items, the stock and the settings pages), capped on the grant AND on the read at its own tasks
-     * (OWNER_VIEW_TASKS: sanitise(), problems() `owner_view_job`), held by nobody together with another job (checkRoleSet(); a mixed set
-     * read anyway opens nothing: effective()), signed in only with a checked 6-digit code (Auth\Login, Auth\Sessions::resolve: the session's
-     * code_at), with its own shorter session limits, and switched on and off as a whole by the setting staff.owner_view (Auth\RoleMap: off,
-     * missing or unreadable = the job holds nothing). The business owner who looks (the owner, 30 Nov 2026).
+     * The limited jobs (CW-1198, 0088; docs/decisions.md OV1-OV6; CW-1279, 0107: BW21-BW26): a job that does NOT hold what every other job holds
+     * (catalogue.view, reference.view: Home, the items, the stock and the settings pages). The rules every limited job shares: held by nobody
+     * together with another job (checkRoleSet(); a mixed set read anyway opens nothing: effective()), signed in only with a checked 6-digit code
+     * (Auth\Login, Auth\Sessions::resolve: the session's code_at), never made with a password (Staff\StaffAdmin::create) or through a request
+     * (Staff\RoleRequests). The rules each job has of its OWN (never one job's rule applied to the other; the Codex review of the bond plan, #15,
+     * #20, R3-12): its task ceiling on the grant AND on the read (LIMITED_TASKS: sanitise(), problems() `owner_view_job` / `bond_keeper_job`),
+     * its switch (Auth\RoleMap::SWITCHES: off, missing or unreadable = that job holds nothing), its open-to-all routes (Ui\Kernel::LIMITED_ROUTES),
+     * its session limits (Auth\Sessions::limitsOf), whether it is a chat person (Chat\ChatPolicy), the session's identity (each session records
+     * WHICH limited jobs it was issued for, LIMITED_BITS; any change of them ends every session of the person), and the server tool of the
+     * business owner's job (bin/owner_view.php) touches that job only.
+     *   owner_view   the business owner who looks (the owner, 30 Nov 2026): the Profit section and the Dashboard.
+     *   bond_keeper  one login that sees only the bond (the owner, 18 Dec 2026: "with the only things we wants to see"): the Bond pages.
      */
-    public const LIMITED = ['owner_view'];
+    public const LIMITED = ['owner_view', 'bond_keeper'];
+
+    /** The business owner's view-only job (CW-1198, 0088): the limited job bin/owner_view.php and Staff\StaffAdmin's enrolment of it name. */
+    public const OWNER_VIEW = 'owner_view';
 
     /**
-     * The bond keeper's job (CW-1279, 0107; docs/decisions.md BW6): one login that sees only the bond. Like the limited jobs it is NOT in
-     * EVERYONE (no Home, items, stock or settings pages of the warehouse here); its own ceiling, switch (staff.bond_keeper), routes and
-     * sessions are the pages' build (PLAN s10, R3-12). Until then it holds exactly bond.view and bond.record (MAP).
+     * The bond keeper's job (CW-1279, 0107; docs/decisions.md BW6, BW21): a limited job (LIMITED) with its own ceiling (BOND_KEEPER_TASKS), switch
+     * (staff.bond_keeper), routes (Home, the password, sign-out and the Bond pages its two permissions open) and session limits (the global ones).
      */
     public const BOND_KEEPER = 'bond_keeper';
+
+    /**
+     * Each limited job's bit in staff_session.for_limited (0088's column: 1 was "a limited job", i.e. the business owner's, so every session
+     * issued before keeps its meaning): a session records the bits of the limited jobs its person held when it was issued, and it lives only
+     * while they are exactly the bits held now (Auth\Sessions::resolve; the Codex review of the bond plan, #15: keeper -> owner_view keeps
+     * hasLimited() true on both sides and must still end the session).
+     */
+    public const LIMITED_BITS = ['owner_view' => 1, 'bond_keeper' => 2];
 
     /** Every job but the limited ones and the bond keeper: what catalogue.view and reference.view are held by (Home, the items, the stock, the settings pages). */
     public const EVERYONE = ['viewer', 'mapper', 'mapping_lead', 'warehouse', 'manager', 'admin', 'buyer', 'purchasing_manager',
@@ -116,6 +132,16 @@ final class Permissions
      * ".view" permission is not always harmless).
      */
     public const OWNER_VIEW_TASKS = ['profit.view', 'expenses.view', 'delivery.view'];
+
+    /**
+     * Everything the bond keeper's job may ever do, whatever the Roles and permissions page or a stored row says (CW-1279, BW21; PLAN s4, R3-12):
+     * look at the bond (bond.view) and put stock in, take it out, move and count it (bond.record). Never the set-up (places, admitted items, the
+     * shops' switch) or a correction: those are the stock controller's.
+     */
+    public const BOND_KEEPER_TASKS = ['bond.view', 'bond.record'];
+
+    /** Each limited job's ceiling (sanitise(), problems()): a task outside its own list is never held by it, whatever a row says. */
+    public const LIMITED_TASKS = ['owner_view' => self::OWNER_VIEW_TASKS, 'bond_keeper' => self::BOND_KEEPER_TASKS];
 
     /**
      * Everything the People manager does (PM3): the people screens and what every job reads, and nothing else, whatever the Roles and
@@ -362,13 +388,14 @@ final class Permissions
                     . ': the person who manages people and roles never posts, reviews or decides', 422, ['conflict' => $conflict]);
             }
         }
-        // A limited job is held alone (OV3): with another job it would either give the other job's pages to the business owner or take
-        // Home and the settings from the other job.
+        // A limited job is held alone (OV3; BW21): with another job it would either give the other job's pages to the business owner (or the bond
+        // keeper) or take Home and the settings from the other job; two limited jobs together likewise (each its own ceiling and routes).
         $limited = array_values(array_intersect($set, self::LIMITED));
         if ($limited !== [] && count($set) > 1) {
             $conflict = array_values(array_diff($set, [$limited[0]]));
             throw new CwException('role_conflict', $limited[0] . ' cannot be combined with ' . implode(', ', $conflict)
-                . ': the business owner\'s job is held alone', 422, ['conflict' => $conflict, 'limited' => $limited[0]]);
+                . ($limited[0] === self::BOND_KEEPER ? ': the bond keeper\'s job is held alone' : ': the business owner\'s job is held alone'), 422,
+                ['conflict' => $conflict, 'limited' => $limited[0]]);
         }
         return $set;
     }
@@ -450,19 +477,23 @@ final class Permissions
      * staff.view names admin and auditor only: the People manager is added on the read, PM3); a reviewer can give the checks and the OKs.
      */
     public const REQUIRED = ['staff.view' => ['admin', 'people_manager'], 'documents.review' => ['reviewer'], 'documents.approve' => ['reviewer'],
-        'suppliers.approve' => ['reviewer'], 'profit.view' => ['owner_view']];
+        'suppliers.approve' => ['reviewer'], 'profit.view' => ['owner_view'],
+        // CW-1279 (BW21): the bond keeper always looks at the bond (its job's first page); the Roles page cannot take it away (the switch can).
+        'bond.view' => ['bond_keeper']];
 
     /** @var array<string, list<string>>|null the map read from the database (null: MAP) */
     private static ?array $live = null;
     /** @var array<string, list<string>>|null MAP, each permission's holders in ROLES order */
     private static ?array $defaults = null;
     /**
-     * Whether the limited jobs (LIMITED) hold anything now: the setting staff.owner_view read with the stored map (Auth\RoleMap::load, on
-     * every request and inside every service's re-read). Off until something reads it `on` (fail-closed: a tool that never read it gives the
-     * job nothing; OV5).
+     * Which limited jobs (LIMITED) hold anything now: each job's own switch (Auth\RoleMap::SWITCHES: staff.owner_view, staff.bond_keeper) read
+     * with the stored map (Auth\RoleMap::load, on every request and inside every service's re-read). A job is off until something reads its
+     * switch `on` (fail-closed: a tool that never read it gives the job nothing; OV5, BW22).
+     *
+     * @var array<string, bool> job => on
      */
-    private static bool $limitedOn = false;
-    /** @var array<string, list<string>>|null the map in force with the limited jobs taken out (the switch off), built once per map */
+    private static array $limitedOn = [];
+    /** @var array<string, list<string>>|null the map in force with the switched-off limited jobs taken out, built once per map and switches */
     private static ?array $limitedOffMap = null;
 
     /** Whether a permission only lets a person look (its key ends in ".view"). */
@@ -480,32 +511,74 @@ final class Permissions
     public static function map(): array
     {
         $map = self::$live ?? self::defaults();
-        if (self::$limitedOn) {
+        $off = array_values(array_filter(self::LIMITED, static fn (string $job): bool => (self::$limitedOn[$job] ?? false) !== true));
+        if ($off === []) {
             return $map;
         }
-        return self::$limitedOffMap ??= array_map(static fn (array $holders): array => array_values(array_diff($holders, self::LIMITED)), $map);
+        return self::$limitedOffMap ??= array_map(static fn (array $holders): array => array_values(array_diff($holders, $off)), $map);
     }
 
     /**
-     * Puts the switch of the limited jobs in force for this process (Auth\RoleMap::load reads staff.owner_view: `on` and nothing else is on;
-     * tests set it). Off: the limited jobs hold no permission at all, whatever the map says (OV5).
+     * Puts the switches of EVERY limited job in force for this process at once (tests; a schema before 0088 reads all off). Off: the limited
+     * jobs hold no permission at all, whatever the map says (OV5).
      */
     public static function useLimited(bool $on): void
     {
-        self::$limitedOn = $on;
+        self::useLimitedSwitches(array_fill_keys(self::LIMITED, $on));
+    }
+
+    /**
+     * Puts each limited job's own switch in force for this process (Auth\RoleMap::load reads them: `on` and nothing else is on). A job not named
+     * is off. BW22: the business owner's switch never switches the bond keeper's job, nor the other way round.
+     *
+     * @param array<string, bool> $on job => on
+     */
+    public static function useLimitedSwitches(array $on): void
+    {
+        $set = [];
+        foreach (self::LIMITED as $job) {
+            $set[$job] = ($on[$job] ?? false) === true;
+        }
+        self::$limitedOn = $set;
         self::$limitedOffMap = null;
     }
 
-    /** Whether the limited jobs hold their permissions now (useLimited()). */
-    public static function limitedOn(): bool
+    /** Whether a limited job ($job; the business owner's by default, as before 0107) holds its permissions now (useLimitedSwitches()). */
+    public static function limitedOn(string $job = self::OWNER_VIEW): bool
     {
-        return self::$limitedOn;
+        if (!in_array($job, self::LIMITED, true)) {
+            throw new \InvalidArgumentException("{$job} is not a limited job");
+        }
+        return (self::$limitedOn[$job] ?? false) === true;
     }
 
-    /** @param list<string> $roles Whether the roles hold a limited job (LIMITED: owner_view), whatever the switch says. */
+    /** @param list<string> $roles Whether the roles hold a limited job (LIMITED: owner_view, bond_keeper), whatever the switches say. */
     public static function hasLimited(array $roles): bool
     {
         return array_intersect($roles, self::LIMITED) !== [];
+    }
+
+    /** @param list<string> $roles @return list<string> the limited jobs among the roles, in LIMITED's order ([] none; two only in a set SQL wrote) */
+    public static function limitedJobs(array $roles): array
+    {
+        return array_values(array_intersect(self::LIMITED, $roles));
+    }
+
+    /**
+     * The bits of the limited jobs the roles hold (LIMITED_BITS; 0: none): what a session records when it is issued and must still match
+     * (Auth\Sessions::resolve, Staff\StaffAdmin::endSessionsOnLimitedChange).
+     *
+     * @param list<string> $roles
+     */
+    public static function limitedMask(array $roles): int
+    {
+        $mask = 0;
+        foreach (self::LIMITED_BITS as $job => $bit) {
+            if (in_array($job, $roles, true)) {
+                $mask |= $bit;
+            }
+        }
+        return $mask;
     }
 
     /** @return array<string, list<string>> MAP (what 0034 seeded, and the default of a permission with no row), holders in ROLES order */
@@ -590,9 +663,12 @@ final class Permissions
         if (!in_array($perm, self::PEOPLE_MANAGER_TASKS, true)) {
             $set = array_values(array_diff($set, ['people_manager']));
         }
-        // The business owner's job holds nothing outside its own three, whatever a stored row says (OV2; the Codex review of the plan, H1).
-        if (!in_array($perm, self::OWNER_VIEW_TASKS, true)) {
-            $set = array_values(array_diff($set, self::LIMITED));
+        // Each limited job holds nothing outside its own ceiling, whatever a stored row says (OV2; the Codex review of the plan, H1; BW21: the
+        // business owner's three, the bond keeper's two, each job its own).
+        foreach (self::LIMITED_TASKS as $job => $tasks) {
+            if (!in_array($perm, $tasks, true)) {
+                $set = array_values(array_diff($set, [$job]));
+            }
         }
         $out = self::ordered([...$set, ...(self::REQUIRED[$perm] ?? [])]);
         // A stored row that leaves the task to the limited jobs alone (a restore of old rows: "profit.view = owner_view") is never read as it
@@ -637,10 +713,13 @@ final class Permissions
         if (in_array('people_manager', $holders, true) && !in_array($perm, self::PEOPLE_MANAGER_TASKS, true)) {
             $out[] = 'people_manager_job';
         }
-        // The business owner's job never gets a fourth task, a ".view" one included (OV2), and every task keeps a holder outside the limited
-        // jobs: the switch staff.owner_view turned off would otherwise leave nobody with it (the Codex review of the plan, round 2, M2).
-        if (array_intersect($holders, self::LIMITED) !== [] && !in_array($perm, self::OWNER_VIEW_TASKS, true)) {
-            $out[] = 'owner_view_job';
+        // The business owner's job never gets a fourth task, a ".view" one included (OV2), nor the bond keeper's a third (BW21), and every task
+        // keeps a holder outside the limited jobs: a limited job's switch turned off would otherwise leave nobody with it (the Codex review of the
+        // plan, round 2, M2).
+        foreach (self::LIMITED_TASKS as $job => $tasks) {
+            if (in_array($job, $holders, true) && !in_array($perm, $tasks, true)) {
+                $out[] = $job . '_job';
+            }
         }
         if ($holders !== [] && array_diff($holders, self::LIMITED) === [] && !in_array('no_holders', $out, true)) {
             $out[] = 'no_holders';

@@ -1,0 +1,120 @@
+<?php
+// One bond record (CW-1279; PLAN s4, s9; docs/decisions.md BW27): its number, kind and state, who and when; its lines as posted (the
+// snapshot: ml, duty, trial) and, for a put-in, take-out or move line, what was put right since (its corrections, each a record of its own).
+// The stock controller (bond.correct) puts a line right from here: units and a reason (one record per form). A count: open, the sheet to fill
+// in (each item the place holds, and lines for items found; a difference needs a reason); posted, what was there, what was counted, the
+// difference and its reason, who decided; abandoned, why. Nothing is ever edited or deleted.
+$kind = $rec['kind'];
+$open = $kind === 'count' && $rec['status'] === 'open';
+$takeOut = $kind === 'take_out';
+$isCount = $kind === 'count';
+$back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal'] : \CW\Ui\Words::MENU[\CW\Ui\Controller\BondController::entry($kind)]];
+?>
+<?= $head($rec['number'], back: $back, chips: $chip(\CW\Ui\Words::tone('BOND_STATUS', $rec['status']), \CW\Ui\Words::of('BOND_STATUS', $rec['status']))) ?>
+<?php if ($error !== null): ?>
+<p class="error" role="alert" data-code="<?= $e($errorCode) ?>"><?= $e($error) ?></p>
+<?php endif; ?>
+<section class="card bond-facts" aria-label="<?= $word('BOND', 'facts') ?>">
+  <dl class="kv">
+    <div><dt><?= $word('BOND', 'kind') ?></dt><dd><?= $word('BOND_KIND', $kind) ?><?php if ($rec['release_list']): ?> &middot; <?= $word('BOND', 'from_release') ?><?php endif; ?></dd></div>
+<?php if ($rec['place'] !== null): ?>
+    <div><dt><?= $word('BOND', 'col_place') ?></dt><dd><code><?= $e($rec['place']) ?></code><?php if ($rec['place_name'] !== $rec['place']): ?> <?= $e((string) $rec['place_name']) ?><?php endif; ?></dd></div>
+<?php endif; ?>
+    <div><dt><?= $word('BOND', $isCount ? 'opened' : 'made') ?></dt><dd><?= $when($rec['created_at']) ?> &middot; <?= $e($rec['created_by']) ?></dd></div>
+<?php if ($rec['posted_at'] !== null && $isCount): ?>
+    <div><dt><?= $word('BOND', 'decided') ?></dt><dd><?= $when($rec['posted_at']) ?> &middot; <?= $e((string) $rec['posted_by']) ?></dd></div>
+<?php endif; ?>
+<?php if ($rec['abandoned_at'] !== null): ?>
+    <div><dt><?= $word('BOND', 'abandoned') ?></dt><dd><?= $when($rec['abandoned_at']) ?> &middot; <?= $e((string) $rec['abandoned_by']) ?><span class="o-sub"><?= $e((string) $rec['abandon_reason']) ?></span></dd></div>
+<?php endif; ?>
+<?php if ($rec['corrects'] !== null): ?>
+    <div><dt><?= $word('BOND', 'corrects_label') ?></dt><dd><a href="<?= $u('/ui/bond/' . \CW\Bond\BondViews::KIND_PATH[$rec['corrects']['kind']] . '/' . $rec['corrects']['id']) ?>"><?= $e($rec['corrects']['number']) ?></a> &middot; <?= $say('BOND', 'line_n', $rec['corrects']['line_no']) ?></dd></div>
+<?php endif; ?>
+<?php if ($rec['reason'] !== null): ?>
+    <div><dt><?= $word('BOND', 'reason') ?></dt><dd><?= $e($rec['reason']) ?></dd></div>
+<?php endif; ?>
+<?php if ($rec['note'] !== null): ?>
+    <div><dt><?= $word('BOND', 'note') ?></dt><dd><?= $e($rec['note']) ?></dd></div>
+<?php endif; ?>
+  </dl>
+</section>
+
+<?php if ($open): ?>
+<?= $partial('bond_count_sheet', ['rec' => $rec, 'heldNow' => $heldNow, 'names' => $names, 'admitted' => $admitted, 'typed' => $typed, 'canRecord' => $canRecord, 'csrf' => $csrf]) ?>
+<?php elseif ($rec['lines'] !== []): ?>
+<section class="card bond-lines" aria-label="<?= $word('BOND', 'lines') ?>">
+  <div class="table-wrap">
+  <table class="stack bond-lines-table">
+    <thead>
+      <tr>
+        <th scope="col"><?= $word('BOND', 'col_no') ?></th>
+        <th scope="col"><?= $word('BOND', 'col_item') ?></th>
+<?php if ($isCount): ?>
+        <th scope="col" class="num"><?= $word('BOND', 'col_was') ?></th>
+        <th scope="col" class="num"><?= $word('BOND', 'col_counted') ?></th>
+        <th scope="col" class="num"><?= $word('BOND', 'col_difference') ?></th>
+        <th scope="col"><?= $word('BOND', 'reason') ?></th>
+<?php else: ?>
+        <th scope="col"><?= $word('BOND', 'col_from') ?></th>
+        <th scope="col"><?= $word('BOND', 'col_to') ?></th>
+        <th scope="col" class="num"><?= $word('BOND', 'col_units') ?></th>
+        <th scope="col" class="num"><?= $word('BOND', 'col_ml') ?></th>
+<?php if ($takeOut || $kind === 'correction'): ?>
+        <th scope="col" class="num"><?= $word('BOND', 'col_duty') ?></th>
+<?php endif; ?>
+<?php endif; ?>
+      </tr>
+    </thead>
+    <tbody>
+<?php foreach ($rec['lines'] as $l): ?>
+      <tr id="line-<?= $e($l['id']) ?>">
+        <th scope="row"><?= $n($l['line_no']) ?></th>
+        <td data-label="<?= $word('BOND', 'col_item') ?>"><?= $e($l['name']) ?><span class="o-sub"><?= $e($l['code']) ?><?php if ($l['ml'] !== null): ?> &middot; <?= $say('BOND', 'ml_each', $l['ml']) ?><?php endif; ?></span></td>
+<?php if ($isCount): ?>
+        <td class="num" data-label="<?= $word('BOND', 'col_was') ?>"><?= $n((int) $l['expected']) ?></td>
+        <td class="num" data-label="<?= $word('BOND', 'col_counted') ?>"><?= $n((int) $l['counted']) ?></td>
+        <td class="num chg<?php if ($l['qty'] !== 0): ?> <?php if ($l['qty'] > 0): ?>up<?php else: ?>down<?php endif; ?><?php endif; ?>" data-label="<?= $word('BOND', 'col_difference') ?>"><?= $e(($l['qty'] > 0 ? '+' : '') . \CW\Ui\Html::int($l['qty'])) ?></td>
+        <td data-label="<?= $word('BOND', 'reason') ?>"><?= $e((string) ($l['reason'] ?? '')) ?></td>
+<?php else: ?>
+        <td data-label="<?= $word('BOND', 'col_from') ?>"><?php if ($l['from'] === null): ?><?= $word('BOND', 'here') ?><?php else: ?><code><?= $e($l['from']) ?></code><?php endif; ?></td>
+        <td data-label="<?= $word('BOND', 'col_to') ?>"><?php if ($l['to'] === null): ?><?= $word('BOND', 'here') ?><?php else: ?><code><?= $e($l['to']) ?></code><?php endif; ?></td>
+        <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($l['qty']) ?><?php if ($l['corrected'] > 0): ?><span class="o-sub"><?= $say('BOND', 'corrected_n', $l['corrected']) ?></span><?php endif; ?></td>
+        <td class="num" data-label="<?= $word('BOND', 'col_ml') ?>"><?php if ($l['ml_total'] === null): ?><span class="muted"><?= $word('BOND', 'ml_unknown') ?></span><?php else: ?><?= $e($l['ml_total']) ?><?php endif; ?></td>
+<?php if ($takeOut || $kind === 'correction'): ?>
+        <td class="num" data-label="<?= $word('BOND', 'col_duty') ?>"><?php if ($l['duty_pence'] !== null): ?><?= $money($l['duty_pence'] / 100) ?><?php endif; ?><span class="o-sub"><?= $word('BOND_DUTY', \CW\Ui\Controller\BondController::dutyState($l)) ?></span></td>
+<?php endif; ?>
+<?php endif; ?>
+      </tr>
+<?php if ($canCorrect && in_array($kind, ['put_in', 'take_out', 'move'], true) && $rec['status'] === 'posted' && $l['qty'] - $l['corrected'] > 0): ?>
+      <tr class="bond-correct-row">
+        <td colspan="<?= $e($takeOut ? 7 : 6) ?>">
+          <details class="fold"<?php if (($typed['line'] ?? null) === $l['id']): ?> open<?php endif; ?>>
+            <summary><?= $say('BOND', 'correct_line', $l['line_no']) ?></summary>
+            <form class="record bond-correct" method="post" action="<?= $u('/ui/bond/lines/' . $l['id'] . '/correct') ?>">
+              <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+              <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
+              <p class="hint"><?= $word('BOND', 'correct_hint') ?></p>
+              <label><?= $word('BOND', 'col_units') ?> <input type="text" name="qty" inputmode="numeric" maxlength="7" required value="<?= $e((string) (($typed['line'] ?? null) === $l['id'] ? $typed['qty'] : '')) ?>"></label>
+              <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e((string) (($typed['line'] ?? null) === $l['id'] ? $typed['reason'] : '')) ?></textarea></label>
+              <p class="actions"><button type="submit" class="btn"><?= $word('BOND', 'correct_button') ?></button></p>
+            </form>
+          </details>
+        </td>
+      </tr>
+<?php endif; ?>
+<?php endforeach; ?>
+    </tbody>
+  </table>
+  </div>
+</section>
+<?php endif; ?>
+<?php if ($rec['corrections'] !== []): ?>
+<section class="card bond-corrections" aria-label="<?= $word('BOND', 'corrections') ?>">
+  <h2><?= $word('BOND', 'corrections') ?></h2>
+  <ul class="plain">
+<?php foreach ($rec['corrections'] as $c): ?>
+    <li><a href="<?= $u('/ui/bond/corrections/' . $c['id']) ?>"><?= $e($c['number']) ?></a> &middot; <?= $when($c['at']) ?> &middot; <?= $e($c['who']) ?> &middot; <?= $say('BOND', 'corrected_n', $c['qty']) ?> &middot; <?= $e($c['reason']) ?></li>
+<?php endforeach; ?>
+  </ul>
+</section>
+<?php endif; ?>

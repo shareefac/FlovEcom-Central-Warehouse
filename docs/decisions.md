@@ -25770,3 +25770,74 @@ places = the bond's on hand, the bond's allocated / held / incoming 0; no stock 
 and its legs (here: the opposite delta); each line its exact legs; every line's hash; freezes and open counts agree; references kept without a
 key (I21). After every posting the touched pairs are checked in the posting's own transaction (\LogicException: nothing is kept). The
 shows_stock check is B2's.
+
+## The bonded warehouse, phase 1 pages, places, labels and the bond keeper's login (CW-1279, branch `cw1279-bond-b3`, builder B3, 18 Dec 2026; BW21-BW33)
+
+PLAN s8-s10 and s18 (R3-7 pages, R3-12); the Codex review of the bond plan #15, #20, #21. BW15-BW20 are left to the selling side (B2); B3 from BW21.
+
+**BW21. The bond keeper is a limited job with its OWN rules (R3-12).** Permissions::LIMITED = owner_view, bond_keeper. What every limited job
+shares: not in EVERYONE (no Home, items, stock or settings pages here), held alone (checkRoleSet; a mixed set opens nothing), a checked 6-digit
+code for every session, never made with a password (StaffAdmin::create) or through a request (RoleRequests). What each has of its own: its
+ceiling (LIMITED_TASKS: the owner's three, the keeper's bond.view + bond.record; sanitise() on every read and problems() `bond_keeper_job` on
+the Roles page; the stock controller keeps the set-up, the switch and corrections), REQUIRED bond.view for the keeper (its first page), its
+switch, routes, session limits and chat rule (BW22-BW26). An earlier "one ceiling for every limited job" would have stripped the keeper's bond
+grants on the read (R3-12).
+
+**BW22. One switch per limited job.** RoleMap::SWITCHES: staff.owner_view (0088) and staff.bond_keeper (0107), read together in one statement on
+every request (RoleMap::switches; Permissions::useLimitedSwitches); one never opens or closes the other. A grant of a limited job reads ITS
+switch FOR SHARE first (StaffAdmin::limitedSwitch: 409 owner_view_off / bond_keeper_off); the People page offers each job only while its switch
+is on. Permissions::useLimited(bool) (tests) sets both.
+
+**BW23. The keeper's session limits are the global ones.** No setting of its own (0107 adds none and B3 adds no migration): a login used in the
+warehouse is signed out as every other staff login (session.idle_minutes, session.absolute_hours); the owner keeps its own (each the stricter of
+its own and the global one). Sessions::limitsOf(bits). If the owner wants keeper-only limits, phase 2 adds two settings.
+
+**BW24. A session records WHICH limited job it was issued for (#15).** staff_session.for_limited (0088's TINYINT, no check) holds the bits of
+the limited jobs held at issuance (Permissions::LIMITED_BITS: owner_view 1, bond_keeper 2; 0 none): every session issued before keeps its
+meaning (1 was the owner's). Sessions::resolve ends a session whose bits are not exactly the bits held now, so keeper -> owner_view (hasLimited()
+true on both sides) ends it; StaffAdmin::endSessionsOnLimitedChange (setRoles, RoleRequests) compares the bits too, so ANY change of limited-job
+identity ends every session of the person in the change's transaction. The device lists (Sessions::limitedLiveSql) agree. The rollback build
+reads a keeper's 2 as "not 1" and its role as unknown (it opens nothing there); plain rollback is only before a bond exists anyway.
+
+**BW25. The owner's tool and enrolment touch the owner's job only (#20).** bin/owner_view.php lists, adds and ends owner_view holders only (its
+--status checks for_limited = 1 exactly); StaffAdmin::enrolOnlyHolder counts owner_view holders only; endLimitedJob(…, $job = owner_view) revokes
+that job only (a keeper's end is endLimitedJob(…, bond_keeper), audited staff.bond_keeper_end). The owner view's undo never switches a keeper off.
+
+**BW26. The keeper's routes and chat (#20, R3-12).** Kernel::LIMITED_ROUTES: each job its own open-to-all list; the keeper's is Home, its
+password and sign-out (BOND_KEEPER_ANY), never the chat's or the Profit drill-down (403 with "Your pages are in the Bond menu"); a person
+holding two limited jobs (SQL) reaches what both name. ChatPolicy::NOT_IN_CHAT: a keeper is never a chat person (ChatPeople::sql, so no widget,
+poll, send or listing), whatever LIMITED_IN_CHAT says. Home sends the keeper to Bond > Stock; its phone bar is Sections::PHONE_BOND.
+
+**BW27. The Bond section.** After Inventory (SectionsTest changed on purpose): Bond stock (by place, by item, the journal), Put-ins, Take-outs,
+Moves, Bond counts, Release list, Bond set-up (places, admitted items, the shops' switch). bond.view looks at all but the switch (bond.setup);
+the "+ New" buttons are bond.record's. Every change goes through BondService (and BondSwitch); every read through Bond\BondViews. No price, cost
+or customer on any page or file: the release list shows counts and the oldest wait, never an order's reference.
+
+**BW28. The HMRC page (Take-outs).** Every take-out line and every correction of one as a line of its own (units back, duty given back), newest
+first, a period of UK days; totals: units and ml out (net), duty owed (lines with trial = 0) and the trial's duty apart ("trial: no duty owed");
+lines whose duty cannot be known (no ml, duty status not said) counted and named. The CSV (oldest first): UK date and time, record, kind, what
+it corrects, who, CW number, item, units (signed), ml per unit, ml, place, duty status, rate, duty in pounds, owed / trial / no duty / not known.
+The journal CSV: every bond row with its record, line, place, item (CW number, name, barcode), units, what the place held after, the line's ml
+and duty snapshot, who, when (UK) and the ledger rows.
+
+**BW29. Labels.** PdfWriter gets a sheet of labels (no title page): 1, 2, 4, 6 or 8 a page, each a box with the code in bold as large as fits
+and the name under it (only when it differs). For ticked places or a whole row; bond.view (the keeper relabels).
+
+**BW30. Counts are blind until they differ.** The open sheet lists the items the place holds (and lines for an admitted item found there) without
+what the place should hold; a line that differs comes back (nothing booked) with what was there and a box for its reason; then it posts. Every
+held item must be counted (0 if gone). Abandon with a reason. One place per sheet (R3-7); opening it freezes the place.
+
+**BW31. Record forms.** One page: N lines (8, "More lines" adds 8 keeping what was typed, at most 64), each an item from the admitted list
+(a datalist: type its name or CW number, or scan its barcode), a place by its code (the bond's places listed), units; Tab moves on, no reload per
+line; an empty line is skipped, a half-filled one refused naming it. FormOnce on every record form (the same form twice: the first answer;
+other values: refused) on top of BondService's own key (bond_doc.form_key). A put-in has a reason box (a second put-in on a level is the stock
+controller's, with it).
+
+**BW32. The release list and the switch come from the selling side.** BondController reads Bond\ReleaseList::items() and writes through
+Bond\BondSwitch::set() (B2_API.md), found by name, so this branch runs alone (the pages say "comes with the websites' view of the bond") and the
+merged build uses B2's classes; tests give the same shape through BondController::$releaseSource / $switchService. "Take out" from the list opens
+a take-out of the suggestion (paid shortage, never the holds or the unexplained deficit) carrying the release mark: BondService caps it again
+under the lock (R3-9).
+
+**BW33. The shops' switch page** shows the state, who changed it last, when and why (config_change), the websites it covers (BondSwitch::state)
+and the change with its reason and the version seen (409 changed_meanwhile).

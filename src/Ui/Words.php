@@ -107,7 +107,9 @@ final class Words
         // 0080 (docs/decisions.md PPF58): why a PayPal row needs a look, in staff words
         'PAYPAL_LOOK',
         // CW-1198 (0088): Profit > Dashboard
-        'DASH'];
+        'DASH',
+        // CW-1279 (0107): the Bond section
+        'BOND', 'BOND_KIND', 'BOND_STATUS', 'BOND_DUTY', 'BOND_ERROR', 'BOND_NOTICE'];
 
     // ------------------------------------------------------------------------------------------------------------------
     // 1.1 Products and websites
@@ -215,7 +217,8 @@ final class Words
             . 'deletes them. Sees them, not the profit.',
         'owner_view' => 'Sees the Dashboard and the Profit section only. Changes nothing. Goes alone, never with another job, and always signs in '
             . 'with the 6-digit code.',
-        'bond_keeper' => 'Looks after the bonded warehouse: puts stock in, takes it out, moves it between places and counts it there.',
+        'bond_keeper' => 'Sees the Bond section only: puts stock into the bond, takes it out, moves it between places and counts it there. Sees no prices. '
+            . 'Goes alone, never with another job, and always signs in with the 6-digit code.',
     ];
 
     /** Permissions::ROLE_GROUPS label => the heading on the People form. */
@@ -240,6 +243,7 @@ final class Words
         'approvals' => 'Approvals',
         'items' => 'Items',
         'inventory' => 'Inventory',
+        'bond' => 'Bond', // CW-1279 (0107, docs/decisions.md BW27)
         'purchases' => 'Purchases',
         'sales' => 'Sales',
         'listings' => 'Store listings',
@@ -262,6 +266,13 @@ final class Words
         'dashboard' => 'Dashboard',
         'real' => 'Real profit',
         'products' => 'Products',
+    ];
+
+    /** CW-1279 (BW26): the phone bar of the bond keeper (no Home): its own entries, then NAV's More. */
+    public const NAV_BOND = [
+        'bond_here' => 'Bond stock',
+        'bond_out' => 'Take out',
+        'bond_count' => 'Count',
     ];
 
     /** Entry (and page) key => its name: the same word in the sidebar, the page title and the way back to it (RD1). */
@@ -287,6 +298,14 @@ final class Words
         'adjustments' => 'Adjustments',
         'counts' => 'Stock counts',
         'doubtful' => 'Doubtful stock', // 0066 (docs/decisions.md DS1)
+        // CW-1279 (0107, docs/decisions.md BW27): the Bond section
+        'bond_stock' => 'Bond stock',
+        'bond_put_ins' => 'Put-ins',
+        'bond_take_outs' => 'Take-outs',
+        'bond_moves' => 'Moves',
+        'bond_counts' => 'Bond counts',
+        'bond_release' => 'Release list',
+        'bond_setup' => 'Bond set-up',
         'reservations' => 'Reserved stock',
         'releases' => 'Releases',
         'accounts' => 'Balance owed',
@@ -360,6 +379,13 @@ final class Words
 
     /** A Show choice: Sections::MAP `key` of a page in an entry of two or more pages => its name in the page's Show (RD2). */
     public const SEGMENT = [
+        // CW-1279 (0107): the Bond section's Show choices
+        'bond_by_place' => 'By place',
+        'bond_by_item' => 'By item',
+        'bond_journal' => 'Journal',
+        'bond_places' => 'Places',
+        'bond_items' => 'Admitted items',
+        'bond_shops' => 'Shops',
         'expense_types' => 'Expense types', // 0079 (docs/decisions.md EX10)
         'own_items' => 'Own items', // CW-1153 (0083; docs/decisions.md VB4)
         'adjustments_all' => 'All kinds', // Adjustments' first Show choice (DG1)
@@ -456,6 +482,11 @@ final class Words
         'releases' => 'New release',
         'adjustments' => 'New adjustment',
         'counts' => 'New count sheet',
+        // CW-1279 (0107): the Bond section's records
+        'bond_put_ins' => 'New put-in',
+        'bond_take_outs' => 'New take-out',
+        'bond_moves' => 'New move',
+        'bond_counts' => 'New bond count',
         // Pack B
         'add_item' => 'New item', // the Items page's "+ New item" (Items.dc.html; RD1)
         'families' => 'New family',
@@ -475,6 +506,14 @@ final class Words
     public const MENU_HELP = [
         'home' => 'What is waiting for you today.',
         'cards' => 'Every item with its legal details and barcodes, and the items made by hand.',
+        // CW-1279 (0107): the Bond section
+        'bond_stock' => 'What the bonded warehouse holds, place by place and item by item, and every change.',
+        'bond_put_ins' => 'Stock put into the bond from the warehouse here.',
+        'bond_take_outs' => 'Stock taken out of the bond: what is owed to HMRC, line by line.',
+        'bond_moves' => 'Stock moved from one bond place to another.',
+        'bond_counts' => 'The bond counted one place at a time.',
+        'bond_release' => 'Paid orders the bond covers: what to take out.',
+        'bond_setup' => 'The bond\'s places and labels, the items it may hold, and the websites\' view of it.',
         'store_products' => 'Every product of one store, and whether it is matched, suggested, not matched or ignored.',
         'by_product' => 'Every warehouse item, and the variant it is matched to on each store.',
         'new_variants' => 'The variants each store added lately, and creating them as new items.',
@@ -3195,6 +3234,7 @@ final class Words
      * every service message of that code (a code like lead_required, whose messages differ, keeps the service's message).
      */
     public const ERROR = [
+        'reserved_setting' => 'This setting is changed only on its own page. Nothing was saved.', // CW-1279 (B2's R3-3)
         'csrf' => 'This page was open too long, so the form expired. Nothing was saved. Go back, reload the page (on a phone: pull down), and send it again.',
         'cross_site' => 'This form could not be accepted. Nothing was saved. Open the page from the menu and try again.',
         'lead_only' => 'Only a Matching lead can do this. Nothing was changed.',
@@ -3415,6 +3455,7 @@ final class Words
     public const UI = [
         // CW-1198 (OV9): an open-to-all page that is not for the business owner's job
         'limited_refused' => 'This page is not for your job. You work as: %s. Your pages are in the Profit menu.',
+        'keeper_refused' => 'This page is not for your job. You work as: %s. Your pages are in the Bond menu.', // CW-1279 (BW26)
         // CW-1198 (OV9): Home for a person whose jobs open no page at all
         'no_pages' => 'There is nothing here for your job yet. Ask ' . self::ASK_ROLE . ' if you need a page.',
         // Said at the bottom of the screen when a link would leave a page whose form holds typed values (docs/decisions.md CV14): the same link
@@ -4805,7 +4846,7 @@ final class Words
             . 'minutes of use, then the shop shown first again. 0: every page opens on the shop shown first.',
         // CW-1279 (0107; docs/decisions.md BW1)
         'bond.shown_on_shops' => 'On: the websites that sell from the warehouse here also show the stock in the bond (orders are still packed only '
-            . 'here: stock comes over by a take-out). Off: they show the stock here only.',
+            . 'here: stock comes over by a take-out). Off: they show the stock here only. Changed only on the Bond pages (Show bond stock on the shops).',
         'bond.put_in_from_main_until' => 'The last UK day stock may be put into the bond from the warehouse here (the opening of the bond). After it '
             . 'stock comes into the bond only with its own delivery papers.',
         'bond.duty_from' => 'The first UK day a take-out from the bond owes vaping duty. Take-outs before it are a trial: they show the duty they '
@@ -5016,6 +5057,10 @@ final class Words
         // CW-1198 (0088, OV3, OV5, OV8): the business owner's job, and the shop a person's Profit pages open on
         'owner_conflict' => 'Business owner (view only) goes alone: it cannot go with any other job. Nothing was saved. Tick it alone, or untick it.',
         'owner_view_off' => 'Business owner (view only) is switched off on the Settings page (Staff). Nothing was saved.',
+        // CW-1279 (BW21, BW22): the bond keeper's job, its own switch and its own rule of going alone
+        'bond_keeper_off' => 'Bond keeper is switched off on the Settings page (Staff). Nothing was saved.',
+        'keeper_conflict' => 'Bond keeper goes alone: it cannot go with any other job. Nothing was saved. Tick it alone, or untick it.',
+        'keeper_mixed' => 'This person holds Bond keeper together with another job: none of their jobs opens anything until the set is put right. Tick Bond keeper alone, or untick it.',
         'owner_mixed' => 'This person holds Business owner (view only) together with another job: none of their jobs opens anything until the set is put right. Tick Business owner (view only) alone, or untick it.',
         'bad_shop' => 'Choose one of the shops, or none. Nothing was saved.',
         'shop_changed' => 'Someone else changed the shop shown first since this page was shown. Nothing was saved: look at it again and save once more.',
@@ -10575,6 +10620,9 @@ final class Words
 
     /** The page of one setting (/ui/reference/settings/setting). */
     public const SETTING_EDIT = [
+        // CW-1279 (B2's R3-3): a setting changed only on its own page (the generic page refuses it: reserved)
+        'elsewhere' => 'This setting is changed only on its own page:',
+        'bond_switch_link' => 'Show bond stock on the shops',
         'secret_whole' => 'Paste the key from the Anthropic console. It is never shown again: the box keeps "(set: hidden)" while a key is set; leave it to keep the key, empty it to stop Claude reading.',
         'now' => 'Value now',
         'what' => 'What it does',
@@ -11098,6 +11146,8 @@ final class Words
     /** audit_log.entity_type => the kind of record (the audit log's filter and rows; another type is made readable). */
     public const AUDIT_RECORD = [
         'app_setting' => 'Setting',
+        'bond_doc' => 'Bond record', // CW-1279 (0107)
+        'bond_place' => 'Bond place', // CW-1279 (0107)
         'api_credential' => 'API key', // 0063 (AK3)
         'erp_pi' => 'ERPNext purchase invoice', // CW-917 (EC14)
         'barcode_review' => 'Barcode to check',
@@ -11205,6 +11255,28 @@ final class Words
     /** audit_log.action => what was done, for the actions people look for most (the others: their kind, AUDIT_FAMILY). */
     public const AUDIT_ACTION = [
         'setting.change' => 'Setting changed',
+        // CW-1279 (0107; docs/decisions.md BW): the bonded warehouse
+        'bond.warehouse' => 'Bonded warehouse added',
+        'bond.admit' => 'Item admitted to the bond',
+        'bond.withdraw' => 'Item no longer admitted to the bond',
+        'bond.opening_close' => 'Bond opening of an item closed',
+        'bond.row_add' => 'Bond row of places added',
+        'bond.shelf_add' => 'Bond shelf added',
+        'bond.level_add' => 'Bond level added',
+        'bond.spot_add' => 'Bond spot added',
+        'bond.place_rename' => 'Bond place renamed',
+        'bond.place_on' => 'Bond place switched on',
+        'bond.place_off' => 'Bond place switched off',
+        'bond.split' => 'Bond level split into spots',
+        'bond.put_in' => 'Stock put into the bond',
+        'bond.take_out' => 'Stock taken out of the bond',
+        'bond.move' => 'Stock moved inside the bond',
+        'bond.count_open' => 'Bond count sheet opened',
+        'bond.count_post' => 'Bond count posted',
+        'bond.count_abandon' => 'Bond count sheet abandoned',
+        'bond.correct' => 'Bond record put right',
+        'bond.shops_switch' => 'Bond stock on the shops switched on or off',
+        'staff.bond_keeper_end' => 'Bond keeper job ended',
         // 0063 (AK3): Settings › APIs (the key and the secret are never in the row)
         'api.save' => 'API key saved',
         'api.remove' => 'API key removed',
@@ -11593,6 +11665,310 @@ final class Words
         'carrier_parcel2go' => 'Parcel2Go',
     ];
 
+    /** CW-1279 (0107; PLAN s8-s10; docs/decisions.md BW27-BW33): the Bond section's pages. */
+    public const BOND = [
+        'no_bond' => 'There is no bonded warehouse yet',
+        'no_bond_text' => 'The stock controller adds it on Bond set-up > Places, then its rows of places and the items it may hold.',
+        'no_bond_link' => 'Places',
+        'no_record' => 'There is no such bond record.',
+        'search_stock' => 'Find a place or an item',
+        'search_records' => 'Find a record or an item',
+        'search_journal' => 'Find a record, a place or an item',
+        'totals' => '%s units in %s places, %s items.',
+        'none_found' => 'Nothing found',
+        'clear' => 'Show everything',
+        'empty' => 'The bond holds nothing yet',
+        'empty_text' => 'Stock comes into the bond by a put-in from the warehouse here.',
+        'col_place' => 'Place',
+        'col_places' => 'Places',
+        'col_item' => 'Item',
+        'col_items' => 'Items',
+        'col_units' => 'Units',
+        'col_ml' => 'ml',
+        'col_when' => 'When',
+        'col_date' => 'Date',
+        'col_change' => 'Change',
+        'col_after' => 'Place holds after',
+        'col_who' => 'Who',
+        'col_record' => 'Record',
+        'col_no' => 'No.',
+        'col_from' => 'From',
+        'col_to' => 'To',
+        'col_duty' => 'Duty',
+        'col_state' => 'State',
+        'col_differences' => 'Differences',
+        'col_was' => 'Was there',
+        'col_counted' => 'Counted',
+        'col_difference' => 'Difference',
+        'col_paid_short' => 'Paid orders short here',
+        'col_apart' => 'Not suggested',
+        'col_in_bond' => 'In the bond',
+        'col_admitted' => 'Admitted',
+        'col_opening' => 'Opening',
+        'ml_unknown' => 'Not known',
+        'ml_each' => '%s ml each',
+        'not_admitted_now' => 'no longer admitted',
+        'limit' => 'Only the first %s are shown: narrow the search.',
+        'limit_file' => 'Only the newest %s are shown here: the file holds them all.',
+        'from' => 'From',
+        'to' => 'To',
+        'show' => 'Show',
+        'journal_none' => 'No change of a bond place in this period',
+        'more_items' => 'and %s more',
+        'lines_n' => '%s lines',
+        'line_n' => 'Line %s:',
+        'none_put_in' => 'No put-ins yet',
+        'none_take_out' => 'No take-outs in this period',
+        'none_move' => 'No moves yet',
+        'none_count' => 'No bond count yet',
+        'new_put_in' => 'New put-in',
+        'new_take_out' => 'New take-out',
+        'new_move' => 'New move',
+        'save_put_in' => 'Put in',
+        'save_take_out' => 'Take out',
+        'save_move' => 'Move',
+        'all_time' => 'Every take-out so far',
+        'hmrc_title' => 'Take-outs from the bond',
+        'duty_from_line' => 'Duty owed from %s; before it a trial, no duty owed',
+        'fig_lines' => 'Lines',
+        'fig_units' => 'Units out',
+        'fig_ml' => 'ml out',
+        'fig_owed' => 'Duty owed',
+        'fig_trial' => 'Trial duty',
+        'trial_no_duty' => 'trial: no duty owed',
+        'duty_unknown_lines' => '%s lines have no ml or no duty status on their item card: their duty is not known. Fill in the item cards.',
+        'corrects' => 'puts right %s',
+        'from_release' => 'from the release list',
+        'csv_owed' => 'owed',
+        'csv_trial' => 'trial: no duty owed',
+        'csv_not_liable' => 'no duty',
+        'csv_unknown' => 'not known: fill in the item card',
+        'facts' => 'About this record',
+        'kind' => 'Kind',
+        'made' => 'Made',
+        'opened' => 'Opened',
+        'decided' => 'Posted',
+        'abandoned' => 'Abandoned',
+        'corrects_label' => 'Puts right',
+        'reason' => 'Reason',
+        'note' => 'Note',
+        'optional' => 'Optional',
+        'lines' => 'Lines',
+        'here' => 'The warehouse here',
+        'corrected_n' => '%s put right',
+        'correct_line' => 'Put line %s right',
+        'correct_hint' => 'A recording mistake only: the units go back the way they came. Stock that really moved later is a new record.',
+        'correct_button' => 'Put it right',
+        'corrections' => 'Put right since',
+        'item_line' => 'Item, line %s',
+        'place_line' => 'Place, line %s',
+        'from_line' => 'From, line %s',
+        'to_line' => 'To, line %s',
+        'units_line' => 'Units, line %s',
+        'counted_line' => 'Counted, line %s',
+        'reason_line' => 'Reason, line %s',
+        'more_lines' => 'More lines',
+        'more_lines_hint' => 'What you typed stays.',
+        'put_in_until' => 'Stock goes into the bond from here until %s. Each item on a level goes in once; a second time is the stock controller\'s, with a reason.',
+        'take_out_hint' => 'Every unit taken out is recorded: it is what is owed to HMRC once duty is due.',
+        'take_out_release_hint' => 'From the release list: it takes out no more than the paid orders are short here when it is saved.',
+        'second_put_in_hint' => 'Only for a second put-in of an item on a level.',
+        'second_put_in_theirs' => 'A second put-in of an item on a level is the stock controller\'s.',
+        'no_items' => 'No item is admitted to the bond yet',
+        'no_items_text' => 'The stock controller admits the items the bond may hold on Bond set-up > Admitted items.',
+        'new_count' => 'Count a place',
+        'count_open_hint' => 'One place per sheet. While the sheet is open nothing goes into or out of that place.',
+        'count_open' => 'Open the count sheet',
+        'choose' => 'Choose',
+        'holds_units' => '%s units',
+        'count_sheet_hint' => 'Type what is on the place, 0 when an item is not there. An item found there that is not listed: on an empty line. A difference needs a reason.',
+        'found_item' => 'An item found here',
+        'reason_if_different' => 'Only when it is different',
+        'count_post' => 'Post the count',
+        'count_abandon' => 'Abandon this count',
+        'count_abandon_button' => 'Abandon',
+        'count_open_look' => 'This place is being counted.',
+        'release_not_ready' => 'The release list comes with the websites\' view of the bond.',
+        'release_shown' => 'The websites show the bond\'s stock now.',
+        'release_hidden' => 'The websites do not show the bond\'s stock now.',
+        'release_none' => 'No paid order waits for the bond',
+        'waiting_since' => 'oldest paid order waits since %s',
+        'packs_waiting' => '%s packs',
+        'holds_short' => '%s in checkout holds',
+        'deficit' => '%s below zero here: count here',
+        'take_out' => 'Take out',
+        'take_out_n' => 'Take out %s',
+        'make_bond' => 'Add the bonded warehouse',
+        'make_bond_hint' => 'One bonded warehouse. It is never sold from and holds our own stock only.',
+        'bond_code' => 'Code',
+        'bond_name' => 'Name',
+        'make_bond_button' => 'Add the bonded warehouse',
+        'add_row' => 'Add a row',
+        'add_row_hint' => 'A row has shelves and each shelf its levels: row B with 3 shelves of 2 levels makes B1-01, B1-02, B2-01 ... B3-02.',
+        'row' => 'Row',
+        'row_n' => 'Row %s',
+        'shelves' => 'Shelves',
+        'levels' => 'Levels on each shelf',
+        'shelf' => 'Shelf',
+        'add_row_button' => 'Add the row',
+        'no_places' => 'No places yet',
+        'no_places_text' => 'Add the first row of places above.',
+        'labels' => 'Labels',
+        'labels_title' => 'Bond place labels',
+        'labels_per_page' => 'Labels a page',
+        'labels_ticked' => 'Print labels of the ticked places',
+        'labels_row' => 'Labels of this row',
+        'label_for' => 'Label of %s',
+        'spots_n' => '%s spots',
+        'being_counted' => 'Being counted',
+        'place_on' => 'On',
+        'place_off' => 'Off',
+        'change' => 'Change',
+        'what' => 'What',
+        'do_rename' => 'Rename',
+        'do_off' => 'Switch off (only when empty)',
+        'do_on' => 'Switch on',
+        'do_split' => 'Split into spots',
+        'do_spot' => 'Add a spot',
+        'do_shelf' => 'Add the next shelf',
+        'do_level' => 'Add the next level to a shelf',
+        'new_name' => 'Name',
+        'spots' => 'Spots',
+        'change_hint' => 'A split moves what the level holds to its spot 01 (a move record). The code never changes.',
+        'change_button' => 'Save',
+        'grow_row' => 'Add to row %s',
+        'grow_hint' => 'A new shelf gets the levels typed; a new level goes on top of the shelf typed.',
+        'admit' => 'Admit an item',
+        'admit_item' => 'Item',
+        'admit_item_hint' => 'Its CW number or barcode',
+        'admit_button' => 'Admit',
+        'withdrawn_on' => 'no longer admitted since %s',
+        'opening_closed_on' => 'Closed %s',
+        'opening_open' => 'Open',
+        'do_close' => 'Close its opening',
+        'do_withdraw' => 'End its admission (only when the bond holds none)',
+        'counted_here' => 'Units counted here',
+        'close_hint' => 'The units counted here must be what CW holds here: then every later put-in of it is the stock controller\'s.',
+        'here_holds' => 'here: %s',
+        'place_holds' => 'the place holds %s',
+        'short_now' => 'paid orders short now: %s',
+        'left_now' => 'left to put right: %s',
+        'shops_on_chip' => 'Shown on the websites',
+        'shops_off_chip' => 'Not shown on the websites',
+        'shops_on_text' => 'The websites that sell from the warehouse here show the bond\'s stock too. Orders are still packed only here: stock comes over by a take-out.',
+        'shops_off_text' => 'The websites show the stock here only.',
+        'shops_last' => 'Last changed by %s on %s',
+        'shows_yes' => 'shows the bond',
+        'shows_no' => 'does not show the bond',
+        'switch_not_ready' => 'The switch comes with the websites\' view of the bond.',
+        'switch_on_hint' => 'Every website selling from here then shows the bond\'s stock too. An order the bond covers waits for a take-out.',
+        'switch_off_hint' => 'The websites then show the stock here only. Orders already taken for the bond\'s stock are flagged as short.',
+        'switch_on' => 'Show bond stock on the websites',
+        'switch_off' => 'Stop showing bond stock',
+    ];
+
+    /** CW-1279: a bond record's kind (bond_doc.kind). */
+    public const BOND_KIND = ['put_in' => 'Put-in', 'take_out' => 'Take-out', 'move' => 'Move', 'count' => 'Count', 'correction' => 'Correction'];
+
+    /** CW-1279: a bond record's state (bond_doc.status). */
+    public const BOND_STATUS = ['draft' => 'Draft', 'open' => 'Being counted', 'posted' => 'Done', 'abandoned' => 'Abandoned'];
+
+    /** CW-1279 (BW28): what a take-out line's duty is (the HMRC page). */
+    public const BOND_DUTY = ['owed' => 'Owed', 'trial' => 'Trial: no duty owed', 'not_liable' => 'No duty', 'unknown' => 'Not known'];
+
+    /** CW-1279: the notices after a change on the Bond pages. */
+    public const BOND_NOTICE = [
+        'saved' => 'Saved.',
+        'corrected' => 'Put right.',
+        'count_open' => 'Count sheet opened: the place is frozen until it is posted or abandoned.',
+        'count_posted' => 'Count posted.',
+        'count_abandoned' => 'Count abandoned: the place is free again.',
+        'bond_made' => 'Bonded warehouse added.',
+        'row_added' => 'Row added.',
+        'shelf_added' => 'Shelf added.',
+        'level_added' => 'Level added.',
+        'spot_added' => 'Spot added.',
+        'renamed' => 'Renamed.',
+        'place_on' => 'Place switched on.',
+        'place_off' => 'Place switched off.',
+        'split' => 'Level split into spots.',
+        'admitted' => 'Item admitted.',
+        'withdrawn' => 'Admission ended.',
+        'opening_closed' => 'Opening closed.',
+        'shops_on' => 'The websites now show the bond\'s stock.',
+        'shops_off' => 'The websites now show the stock here only.',
+        'unchanged' => 'Nothing changed.',
+    ];
+
+    /** CW-1279: the Bond service's refusals in words (by its error code); a code not here keeps ERROR's words or the service's message. */
+    public const BOND_ERROR = [
+        'no_bond' => 'There is no bonded warehouse yet.',
+        'bond_off' => 'The bonded warehouse is switched off.',
+        'bond_exists' => 'There is a bonded warehouse already: there is only one.',
+        'warehouse_exists' => 'There is a warehouse with that code already.',
+        'bad_code' => 'A warehouse code is 2 to 32 capital letters, digits or underscores, starting with a letter.',
+        'staff_required' => 'The bond is worked by staff only.',
+        'role_not_allowed' => 'Your job does not do this in the bond.',
+        'form_item' => 'That item is not known: pick it from the list, or type its CW number or barcode.',
+        'form_place' => 'That place is not one of the bond\'s: type its code, like B3-02 or B3-02-01.',
+        'form_qty' => 'Units are a whole number above 0.',
+        'form_counted' => 'What was counted is a whole number, 0 or more.',
+        'form_empty' => 'Fill in at least one line.',
+        'form_used' => 'This form was saved already: open the record, or start a new form.',
+        'bad_lines' => 'A line is not complete.',
+        'unknown_sku' => 'There is no such item.',
+        'merged_item' => 'That item was joined into another one: admit that one.',
+        'already_admitted' => 'That item is admitted already.',
+        'not_admitted' => 'That item is not admitted to the bond: the stock controller admits it first.',
+        'item_in_bond' => 'The bond still holds that item: take it out first.',
+        'bad_qty' => 'Units are a whole number above 0.',
+        'opening_closed' => 'That item\'s opening is closed already.',
+        'reconcile_differs' => 'The units counted here are not what CW holds here: count here first.',
+        'bad_size' => 'A row has 1 to 9 shelves, a shelf 1 to 99 levels, a split 2 to 99 spots.',
+        'bad_row' => 'A row is a letter from A, within the rows allowed.',
+        'row_exists' => 'That row has places already: add a shelf or a level to it.',
+        'no_row' => 'That row has no places yet: add the row.',
+        'row_full' => 'That row has 9 shelves already.',
+        'no_shelf' => 'That shelf has no places yet: add the shelf.',
+        'shelf_full' => 'That shelf has 99 levels already.',
+        'not_a_level' => 'That is a spot: this is done on a level.',
+        'not_split' => 'That level has no spots: split it first.',
+        'level_full' => 'That level has 99 spots already.',
+        'level_off' => 'That spot\'s level is switched off: switch it on first.',
+        'already_split' => 'That level has spots already: add a spot instead.',
+        'place_changed' => 'That place changed meanwhile: try again.',
+        'place_exists' => 'The bond has that place already.',
+        'unknown_place' => 'That place is not one of the bond\'s.',
+        'place_counting' => 'That place is being counted: wait until its count is posted or abandoned.',
+        'place_not_empty' => 'That place still holds stock: move it out first.',
+        'place_off' => 'That place is switched off.',
+        'level_has_spots' => 'That level is split into spots: use a spot.',
+        'put_in_closed' => 'Stock no longer goes into the bond from here.',
+        'short_here' => 'The warehouse here holds less than that.',
+        'short_place' => 'The place holds less than that.',
+        'second_put_in' => 'That item went onto that level once already: a second put-in is the stock controller\'s, with a reason.',
+        'reason_required' => 'Say why: a reason is needed here.',
+        'bad_reason' => 'Say why in 3 to 500 characters.',
+        'bad_note' => 'A note is at most 255 characters.',
+        'bad_name' => 'A name is 2 to 100 characters.',
+        'over_shortage' => 'That is more than the paid orders are short here now.',
+        'same_place' => 'A move goes to another place.',
+        'item_twice' => 'That item is on the sheet twice.',
+        'count_missing_item' => 'The place holds items that are not on the sheet: count them too, 0 if none is there.',
+        'unknown_record' => 'There is no such record.',
+        'not_open' => 'That count sheet is not open any more.',
+        'version_conflict' => 'Someone changed this sheet meanwhile: reload it.',
+        'not_correctable' => 'Only a put-in, take-out or move is put right: a count is put right by counting again.',
+        'duty_paid' => 'That take-out owes duty: duty-paid stock never goes back into the bond.',
+        'over_correction' => 'That is more than is left to put right on that line.',
+        'counted_since' => 'The place or the item was counted since: put it right with a move or a count.',
+        'unknown_line' => 'There is no such line.',
+        'no_labels' => 'Tick at least one place, or take a whole row.',
+        'bad_form' => 'That change is not known.',
+        'switch_not_ready' => 'The switch comes with the websites\' view of the bond.',
+        'changed_meanwhile' => 'Someone changed the switch meanwhile: reload the page.',
+    ];
+
     /** The "Who can do what" page (/ui/reference/access). */
     public const ACCESS = [
         'rules' => 'Rules that always apply',
@@ -11627,6 +12003,7 @@ final class Words
         'admin_never' => 'Admin never does other work.',
         'people_manager_never' => 'A People manager only looks after staff access (and cancels deliveries not booked in yet).',
         'owner_never' => 'Business owner (view only) only looks at the Profit section: it never gets this task.', // CW-1198 (OV2)
+        'keeper_never' => 'Bond keeper only looks at the bond and puts stock in, takes it out, moves and counts it there: it never gets this task.', // CW-1279 (BW21)
         'looks_only' => 'This job can only look.',
         'always' => 'This job always keeps it.',
         'yours' => 'You have this job.',
@@ -11652,6 +12029,7 @@ final class Words
         'people_manager_job' => 'A People manager only looks after staff access (and cancels deliveries not booked in yet): it can never do this. Nothing was saved.',
         // CW-1198 (0088, OV2): the business owner's job keeps its own three tasks and never gets another
         'owner_view_job' => 'Business owner (view only) only looks at the Profit section: it can never get another task. Nothing was saved.',
+        'bond_keeper_job' => 'Bond keeper only looks at the bond and puts stock in, takes it out, moves and counts it there: it can never get another task. Nothing was saved.', // CW-1279 (BW21)
         'required_job' => '%s always keep this. Nothing was saved.',
         'no_holders' => 'At least one job must be able to do this. Nothing was saved.',
         'bad_role' => 'Choose jobs from the list. Nothing was saved.',
@@ -14630,6 +15008,7 @@ final class Words
         'stopped_sale' => 'sold while the item was stopped',
         'quarantined_sale' => 'sold from a variant that was set aside',
         'uncancel_short' => 'a cancelled order put back',
+        'bond_hidden' => 'the websites stopped showing the bond\'s stock', // CW-1279 (B2, the switch turned off)
         'count_short' => 'a count left too little',
         'reset_short' => 'a dispatch was undone',
         'adopt_short' => 'a variant was matched with orders on it',
@@ -14937,6 +15316,8 @@ final class Words
         'footer' => 'Sent by the warehouse system. The limits are on Settings, under Alerts.',
         'heartbeat_late' => '%s has not reported for %s (the limit is %s seconds).',
         'heartbeat_never' => '%s is switched on but has never reported.',
+        // CW-1279 (B2: Bond\ReleaseList::health, BOND_RELEASE_WAITING)
+        'bond_release_waiting' => '%s item(s) in the bond have paid orders waiting more than %s hours for a take-out (the oldest %s hours): %s. Take them out on Bond > Release list.',
         'outbox_deep' => '%s has %s messages waiting to reach the warehouse system (the limit is %s).',
         'outbox_old' => '%s has a message that has waited %s (the limit is %s seconds).',
         'dead_letters' => '%s has %s messages that failed for good (the limit is %s).',
@@ -15742,6 +16123,8 @@ final class Words
 
     /** group => code => tone; a code not listed is `info`. */
     public const TONE = [
+        'BOND_STATUS' => ['draft' => 'needs', 'open' => 'waiting', 'posted' => 'done', 'abandoned' => 'off'], // CW-1279
+        'BOND_DUTY' => ['owed' => 'needs', 'trial' => 'info', 'not_liable' => 'off', 'unknown' => 'blocked'], // CW-1279
         'ARRIVAL_STATE' => ['open' => 'waiting', 'received' => 'done', 'cancelled' => 'off'], // pack J
         'LISTING_STATUS' => ['unmapped' => 'needs', 'suggested' => 'needs', 'mapped' => 'done', 'ignored' => 'off', 'quarantined' => 'blocked', 'landing' => 'off'],
         'DECISION_STATE' => ['pending_second' => 'review', 'applied' => 'done', 'withdrawn' => 'off'],

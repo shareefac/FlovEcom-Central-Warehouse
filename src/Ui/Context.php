@@ -366,9 +366,8 @@ final class Context
     private function chatFrame(StaffIdentity $who): ?array
     {
         try {
-            // the session's idle limit for this person (the stricter of the two for a limited job): read once per request already
-            $l = $this->sessions()->limits();
-            $idle = \CW\Auth\Permissions::hasLimited($who->roles) ? min($l['idle'], $l['owner_idle']) : $l['idle'];
+            // the session's idle limit for this person (a limited job's own: Sessions::limitsOf, BW23): read once per request already
+            $idle = $this->sessions()->limitsOf(\CW\Auth\Permissions::limitedMask($who->roles))['idle'];
             return \CW\Chat\ChatWidget::frame($this->db, $who, (int) $idle);
         } catch (\Throwable $e) {
             $this->log('chat frame chat_failed ' . (new \ReflectionClass($e))->getShortName());

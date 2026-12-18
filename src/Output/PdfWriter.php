@@ -21,7 +21,8 @@ final class PdfWriter
 
     private readonly Fpdf $pdf;
 
-    public function __construct(string $title, string $subtitle = '', bool $compress = true)
+    /** @param bool $titleBlock false: no first page and no title block (labels(): every page is a sheet of labels; the title is the file's only) */
+    public function __construct(string $title, string $subtitle = '', bool $compress = true, bool $titleBlock = true)
     {
         $pdf = new Fpdf();
         $pdf->SetCompression($compress);
@@ -30,6 +31,10 @@ final class PdfWriter
         $pdf->AliasNbPages();
         $pdf->SetCreator('Central Warehouse', true);
         $pdf->SetTitle(self::clean($title), true);
+        if (!$titleBlock) {
+            $this->pdf = $pdf;
+            return;
+        }
         $pdf->AddPage();
         $pdf->SetFont('Helvetica', 'B', 15);
         $pdf->MultiCell(0, 7, self::text($title), 0, 'L');
@@ -115,6 +120,57 @@ final class PdfWriter
             $pdf->Ln(self::ROW_H);
         }
         $pdf->Ln(2);
+        return $this;
+    }
+
+    /** The sheets of labels() may hold this many labels a page (a grid of 1 x 1 to 2 x 4 on A4). */
+    public const LABELS_PER_PAGE = [1 => [1, 1], 2 => [1, 2], 4 => [2, 2], 6 => [2, 3], 8 => [2, 4]];
+
+    /**
+     * Sheets of labels (CW-1279: the bond's places; docs/decisions.md BW29): each label a box with its CODE as big as the box allows (bold, read
+     * from a distance) and its name under it; $perPage of LABELS_PER_PAGE, a new A4 page for each $perPage labels. Plain text only.
+     *
+     * @param list<array{code: string, name: string}> $labels
+     */
+    public function labels(array $labels, int $perPage): self
+    {
+        [$cols, $rows] = self::LABELS_PER_PAGE[$perPage] ?? throw new \InvalidArgumentException('labels per page: ' . implode(', ', array_keys(self::LABELS_PER_PAGE)));
+        $pdf = $this->pdf;
+        $pdf->SetAutoPageBreak(false);
+        $gap = 4.0;
+        $w = ($pdf->innerWidth() - ($cols - 1) * $gap) / $cols;
+        $h = (297.0 - 2 * self::MARGIN - 6.0 - ($rows - 1) * $gap) / $rows;
+        foreach (array_values($labels) as $i => $l) {
+            $at = $i % $perPage;
+            if ($at === 0) {
+                $pdf->AddPage();
+            }
+            $x = self::MARGIN + ($at % $cols) * ($w + $gap);
+            $y = self::MARGIN + intdiv($at, $cols) * ($h + $gap);
+            $pdf->SetDrawColor(0, 0, 0);
+            $pdf->SetLineWidth(0.6);
+            $pdf->Rect($x, $y, $w, $h);
+            $code = self::text((string) $l['code']);
+            // the code: the largest bold size that fits the box's width (with a margin) and about half its height
+            $size = min(400.0, ($h * 0.5) / 0.3528);
+            $pdf->SetFont('Helvetica', 'B', $size);
+            while ($size > 8 && $pdf->GetStringWidth($code) > $w - 10) {
+                $size -= 2;
+                $pdf->SetFont('Helvetica', 'B', $size);
+            }
+            $codeH = $size * 0.3528;
+            $pdf->SetXY($x, $y + $h * 0.42 - $codeH / 2);
+            $pdf->Cell($w, $codeH, $code, 0, 0, 'C');
+            $name = (string) $l['name'];
+            if ($name !== '' && $name !== (string) $l['code']) {
+                $nameSize = max(9.0, min(28.0, $size / 3));
+                $pdf->SetFont('Helvetica', '', $nameSize);
+                $pdf->SetXY($x + 4, $y + $h * 0.42 + $codeH / 2 + 2);
+                $pdf->Cell($w - 8, $nameSize * 0.3528 + 2, $this->fit(self::text($name), $w - 8), 0, 0, 'C');
+            }
+        }
+        $pdf->SetFont('Helvetica', '', 9);
+        $pdf->SetAutoPageBreak(true, 18);
         return $this;
     }
 

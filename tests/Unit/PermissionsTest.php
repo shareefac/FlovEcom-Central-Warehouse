@@ -66,7 +66,18 @@ final class PermissionsTest extends TestCase
         // ceiling, switch and pages are the pages' build) and is in no other job's list: not EVERYONE (no Home, items, stock or settings pages).
         self::assertSame(Permissions::ROLES, $enum('0107_bonded_warehouse.sql'));
         self::assertSame('bond_keeper', Permissions::ROLES[19]);
+        // CW-1279 (B3, BW21, BW22): a limited job with its own ceiling and its own switch: on, exactly its two; off, nothing; the business
+        // owner's switch alone never opens it, nor the other way round.
+        Permissions::useLimitedSwitches(['bond_keeper' => true]);
         self::assertSame(['bond.view', 'bond.record'], Permissions::permissionsOf(['bond_keeper']));
+        self::assertSame([], Permissions::permissionsOf(['owner_view']), 'the keeper\'s switch does not open the owner\'s job');
+        Permissions::useLimitedSwitches(['owner_view' => true]);
+        self::assertSame([], Permissions::permissionsOf(['bond_keeper']), 'the owner\'s switch does not open the keeper\'s job');
+        self::assertSame(['profit.view', 'delivery.view', 'expenses.view'], Permissions::permissionsOf(['owner_view']));
+        Permissions::useLimited(false);
+        self::assertSame([], Permissions::permissionsOf(['bond_keeper']));
+        self::assertContains('bond_keeper', Permissions::LIMITED);
+        self::assertSame(['owner_view' => Permissions::OWNER_VIEW_TASKS, 'bond_keeper' => ['bond.view', 'bond.record']], Permissions::LIMITED_TASKS);
         self::assertSame(['stock_controller', 'bond_keeper'], Permissions::MAP['bond.record']);
         self::assertSame(['stock_controller'], Permissions::MAP['bond.setup']);
         self::assertSame(['stock_controller'], Permissions::MAP['bond.correct']);

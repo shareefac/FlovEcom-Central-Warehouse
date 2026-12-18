@@ -97,11 +97,12 @@ final class StaffAdmin
             throw new CwException('bad_email', 'a valid e-mail address is required', 400);
         }
         $roles = Permissions::checkRoleSet(is_string($roles) ? [$roles] : $roles);
-        // The business owner's job is never made with a password and a 2-step secret the operator sees (bin/create_staff.php prints both):
-        // only a sign-up (enrol(): bin/owner_view.php --add, the Staff and access page) makes it (the final review of f2b4b0c3, astra 13).
+        // A limited job is never made with a password and a 2-step secret the operator sees (bin/create_staff.php prints both): only a sign-up
+        // (enrol(): bin/owner_view.php --add for the business owner's job, the Staff and access page for either) makes it (the final review of
+        // f2b4b0c3, astra 13; the bond keeper's job the same, BW21).
         if (Permissions::hasLimited($roles)) {
-            throw new CwException('limited_by_signup', 'the business owner\'s job is given only with a sign-up sheet (bin/owner_view.php --add or the Staff and access page), '
-                . 'never with a password', 422, ['field' => 'roles']);
+            throw new CwException('limited_by_signup', 'a limited job (' . implode(', ', Permissions::limitedJobs($roles)) . ') is given only with a sign-up sheet '
+                . '(the Staff and access page, or bin/owner_view.php --add for the business owner\'s job), never with a password', 422, ['field' => 'roles']);
         }
         $name = trim($name ?? '');
         $display = $name !== '' ? mb_substr($name, 0, 128) : mb_substr(strstr($email, '@', true) ?: $email, 0, 128);
@@ -188,11 +189,12 @@ final class StaffAdmin
             foreach ($added as $role) {
                 $db->exec('INSERT INTO staff_role (staff_user_id, role, granted_by) VALUES (?, ?, ?)', [$staffUserId, $role, $caller->staffUserId]);
             }
-            // Entering or leaving the business owner's job ends every session of the person, in this transaction (OV4).
+            // Any change of which limited job the person holds (entering one, leaving one, one for the other) ends every session of the person, in
+            // this transaction (OV4, BW24).
             $ended = self::endSessionsOnLimitedChange($db, $this->sessions(), $staffUserId, $before, $after);
             Audit::write($db, $caller, 'staff.roles', 'staff_user', (string) $staffUserId, null,
                 ['email' => $u['email'], 'before' => $before, 'after' => $after, 'added' => $added, 'removed' => $removed]
-                + (Permissions::hasLimited($before) !== Permissions::hasLimited($after) ? ['sessions_ended' => $ended] : []));
+                + (Permissions::limitedMask($before) !== Permissions::limitedMask($after) ? ['sessions_ended' => $ended] : []));
             return ['before' => $before, 'after' => $after, 'added' => $added, 'removed' => $removed, 'result' => 'changed'];
         });
     }
@@ -571,9 +573,9 @@ final class StaffAdmin
         $email = strtolower(trim($email));
         return $this->db->transaction(function (Db $db) use ($caller, $email, $name, $box, $defaultShop, $reEnrol): array {
             $db->value('SELECT setting_key FROM app_setting WHERE setting_key = ? FOR UPDATE', [\CW\Auth\RoleMap::SWITCH]);
-            $in = implode(', ', array_fill(0, count(Permissions::LIMITED), '?'));
+            // The business owner's job's holders only (CW-1279, BW25; the Codex review of the bond plan, #20): a bond keeper is never taken for one.
             $holders = $db->all('SELECT DISTINCT u.id, u.email FROM staff_user u JOIN staff_role r ON r.staff_user_id = u.id AND r.revoked_at IS NULL '
-                . "WHERE r.role IN ({$in}) ORDER BY u.id", Permissions::LIMITED);
+                . 'WHERE r.role = ? ORDER BY u.id', [Permissions::OWNER_VIEW]);
             foreach ($holders as $h) {
                 if (strtolower((string) $h['email']) !== $email) {
                     throw new CwException('limited_holder_exists', sprintf('staff %d already holds the business owner\'s job: end it first (bin/owner_view.php --end-all)', (int) $h['id']),
@@ -584,7 +586,7 @@ final class StaffAdmin
                 $id = (int) $holders[0]['id'];
                 $u = $db->one('SELECT is_active, default_channel_id FROM staff_user WHERE id = ? FOR UPDATE', [$id]);
                 $roles = StaffRoles::of($db, $id);
-                if ($u === null || (int) $u['is_active'] !== 1 || $roles !== [Permissions::LIMITED[0]]
+                if ($u === null || (int) $u['is_active'] !== 1 || $roles !== [Permissions::OWNER_VIEW]
                     || ($u['default_channel_id'] === null ? null : (int) $u['default_channel_id']) !== $defaultShop) {
                     throw new CwException('holder_not_as_expected', sprintf('staff %d holds the business owner\'s job but is not as the add makes it (switched on, the job alone, '
                         . 'the shop shown first): look at the account on Settings > Users', $id), 409, ['holder' => $id]);
@@ -602,19 +604,19 @@ final class StaffAdmin
                 if (strtolower((string) $prior['email']) !== $email) {
                     throw new CwException('not_prior_holder', sprintf('staff %d is not this address\'s account: not re-enrolled', $id), 409, ['staff' => $id]);
                 }
-                $held = (int) $db->value('SELECT COUNT(*) FROM staff_role WHERE staff_user_id = ? AND role = ? AND revoked_at IS NOT NULL', [$id, Permissions::LIMITED[0]]) > 0;
+                $held = (int) $db->value('SELECT COUNT(*) FROM staff_role WHERE staff_user_id = ? AND role = ? AND revoked_at IS NOT NULL', [$id, Permissions::OWNER_VIEW]) > 0;
                 if (!$held || StaffRoles::of($db, $id) !== []) {
                     throw new CwException('not_prior_holder', sprintf('staff %d is not the prior holder of the business owner\'s job with no job now: not re-enrolled', $id), 409,
                         ['staff' => $id]);
                 }
-                self::limitedSwitch($db, [Permissions::LIMITED[0]]);
+                self::limitedSwitch($db, [Permissions::OWNER_VIEW]);
                 if ($defaultShop !== null && !in_array($defaultShop, self::shopIds($db), true)) {
                     throw new CwException('bad_shop', 'the shop shown first must be one of the shops', 400, ['field' => 'default_shop']);
                 }
                 $ended = $this->sessions()->revokeAll($id);
                 $db->exec('UPDATE staff_user SET is_active = 1, default_channel_id = ? WHERE id = ?', [$defaultShop, $id]);
-                $db->exec('INSERT INTO staff_role (staff_user_id, role, granted_by) VALUES (?, ?, ?)', [$id, Permissions::LIMITED[0], $caller->staffUserId]);
-                Audit::write($db, $caller, 'staff.owner_view_reenrol', 'staff_user', (string) $id, null, ['roles' => [Permissions::LIMITED[0]], 'default_shop' => $defaultShop,
+                $db->exec('INSERT INTO staff_role (staff_user_id, role, granted_by) VALUES (?, ?, ?)', [$id, Permissions::OWNER_VIEW, $caller->staffUserId]);
+                Audit::write($db, $caller, 'staff.owner_view_reenrol', 'staff_user', (string) $id, null, ['roles' => [Permissions::OWNER_VIEW], 'default_shop' => $defaultShop,
                     'sessions_ended' => $ended, 'note' => 'the prior holder given the job again; the password and the 2-step code are the person\'s own, unchanged']);
                 return ['result' => 're-enrolled', 'id' => $id, 'roles' => StaffRoles::of($db, $id)];
             }
@@ -622,40 +624,44 @@ final class StaffAdmin
                 throw new CwException('staff_exists', sprintf('staff %d already has this address: for the prior holder of the job, add --re-enrol (keeps the password)', (int) $prior['id']),
                     409, ['staff' => (int) $prior['id']]);
             }
-            $made = $this->enrol($caller, $email, [Permissions::LIMITED[0]], $box, $name, $defaultShop);
+            $made = $this->enrol($caller, $email, [Permissions::OWNER_VIEW], $box, $name, $defaultShop);
             return ['result' => 'added', 'id' => (int) $made['id'], 'roles' => $made['roles']];
         });
     }
 
     /**
-     * CW-1198 (0088; docs/decisions.md OV3-OV5): a job set that holds a limited job (Permissions::LIMITED) is given only while the switch
-     * staff.owner_view is `on`, read FOR SHARE as the FIRST read of the change's transaction (before any account's row lock: the order of a
-     * settings change, its row then the people, so the two never wait for each other): a change of the switch waits for a grant in flight,
-     * and the next grant sees it (the undo sets it off first). 409 owner_view_off otherwise. Nothing is read for any other set.
+     * CW-1198 (0088; docs/decisions.md OV3-OV5; CW-1279, BW22): a job set that holds a limited job (Permissions::LIMITED) is given only while
+     * THAT job's own switch (RoleMap::SWITCHES: staff.owner_view, staff.bond_keeper) is `on`, read FOR SHARE as the FIRST read of the change's
+     * transaction (before any account's row lock: the order of a settings change, its row then the people, so the two never wait for each
+     * other): a change of the switch waits for a grant in flight, and the next grant sees it (the undo sets it off first). 409 owner_view_off /
+     * bond_keeper_off otherwise. Nothing is read for any other set.
      *
      * @param array<mixed> $roles the set asked for
      */
     public static function limitedSwitch(Db $db, array $roles): void
     {
-        if (array_intersect(array_filter($roles, 'is_string'), Permissions::LIMITED) === []) {
-            return;
-        }
-        if (!\CW\Auth\RoleMap::switchOn($db, true)) {
-            throw new CwException('owner_view_off', 'the business owner\'s job is switched off (setting staff.owner_view): it cannot be given now', 409);
+        foreach (Permissions::limitedJobs(array_values(array_filter($roles, 'is_string'))) as $job) {
+            if (!\CW\Auth\RoleMap::switchOn($db, true, $job)) {
+                throw $job === Permissions::BOND_KEEPER
+                    ? new CwException('bond_keeper_off', 'the bond keeper\'s job is switched off (setting staff.bond_keeper): it cannot be given now', 409)
+                    : new CwException('owner_view_off', 'the business owner\'s job is switched off (setting staff.owner_view): it cannot be given now', 409);
+            }
         }
     }
 
     /**
-     * Entering OR leaving a limited job ends every session of the person, in the job change's own transaction (OV4; the Codex review of the
-     * plan, H2 and round 2, M1): nothing made under other jobs carries over, and a session of the job that had passed its own limits never comes
-     * alive again under the longer global ones. Returns how many live sessions ended (0 when the change neither enters nor leaves one).
+     * Any change of WHICH limited jobs a person holds (entering one, leaving one, or one for another: bond keeper -> business owner and back) ends
+     * every session of the person, in the job change's own transaction (OV4; the Codex review of the plan, H2 and round 2, M1; the Codex review
+     * of the bond plan, #15: hasLimited() is true on both sides of keeper -> owner_view, so the bits are compared, BW24): nothing made under
+     * other jobs carries over, and a session of a job that had passed its own limits never comes alive again under other ones. Returns how many
+     * live sessions ended (0 when the limited jobs held stay the same).
      *
      * @param list<string> $before
      * @param list<string> $after
      */
     public static function endSessionsOnLimitedChange(Db $db, Sessions $sessions, int $staffUserId, array $before, array $after): int
     {
-        if (Permissions::hasLimited($before) === Permissions::hasLimited($after)) {
+        if (Permissions::limitedMask($before) === Permissions::limitedMask($after)) {
             return 0;
         }
         return $sessions->revokeAll($staffUserId);
@@ -668,18 +674,24 @@ final class StaffAdmin
      * the person holds a limited job, its grant is revoked, the account switched off (with its set-up window and half-finished set-up closed) and
      * every session ended; audit `staff.owner_view_end` {before, sessions_ended, reason}. Nothing held: result `none`, nothing written.
      *
+     * CW-1279 (BW25; the Codex review of the bond plan, #20): it ends $job only (the business owner's by default: bin/owner_view.php --end-all, the
+     * owner view's undo), never another limited job a person holds: the owner view's undo never switches off a bond keeper.
+     *
      * @return array{result: string, before: list<string>, sessions_ended: int}
      */
-    public function endLimitedJob(Caller $caller, int $staffUserId, string $reason): array
+    public function endLimitedJob(Caller $caller, int $staffUserId, string $reason, string $job = Permissions::OWNER_VIEW): array
     {
         $reason = trim($reason);
         if (mb_strlen($reason) < 3 || mb_strlen($reason) > 500) {
             throw new CwException('bad_reason', 'say in 3 to 500 characters why', 400, ['field' => 'reason']);
         }
-        return $this->db->transaction(function (Db $db) use ($caller, $staffUserId, $reason): array {
+        if (!in_array($job, Permissions::LIMITED, true)) {
+            throw new \InvalidArgumentException("{$job} is not a limited job");
+        }
+        return $this->db->transaction(function (Db $db) use ($caller, $staffUserId, $reason, $job): array {
             $u = $this->authorise($db, $caller, $staffUserId);
             $before = StaffRoles::of($db, $staffUserId);
-            $limited = array_values(array_intersect($before, Permissions::LIMITED));
+            $limited = array_values(array_intersect($before, [$job]));
             if ($limited === []) {
                 return ['result' => 'none', 'before' => $before, 'sessions_ended' => 0];
             }
@@ -691,7 +703,7 @@ final class StaffAdmin
             }
             $db->exec('UPDATE staff_user SET is_active = 0, ' . self::CLOSE_WINDOW . ', ' . self::CLEAR_NEXT . ' WHERE id = ?', [$staffUserId]);
             $ended = $this->sessions()->revokeAll($staffUserId);
-            Audit::write($db, $caller, 'staff.owner_view_end', 'staff_user', (string) $staffUserId, null,
+            Audit::write($db, $caller, $job === Permissions::OWNER_VIEW ? 'staff.owner_view_end' : 'staff.bond_keeper_end', 'staff_user', (string) $staffUserId, null,
                 ['email' => $u['email'], 'before' => $before, 'revoked' => $limited, 'active' => false, 'sessions_ended' => $ended, 'reason' => $reason]);
             return ['result' => 'ended', 'before' => $before, 'sessions_ended' => $ended];
         });

@@ -46,7 +46,8 @@ exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email
             $step = $step === '' && array_key_exists($s, $opts) ? $s : $step;
         }
         $apply = array_key_exists('apply', $opts);
-        $limited = Permissions::LIMITED;
+        // The business owner's job ONLY (CW-1279, BW25; the Codex review of the bond plan, #20): a bond keeper is never listed, added or ended here.
+        $limited = [Permissions::OWNER_VIEW];
         $in = implode(', ', array_fill(0, count($limited), '?'));
         $holders = static fn (): array => $cli->db->all('SELECT u.id, u.email, u.is_active, (SELECT c.code FROM channel c WHERE c.id = u.default_channel_id) AS shop, '
             . '(SELECT GROUP_CONCAT(r2.role ORDER BY r2.role) FROM staff_role r2 '
@@ -70,7 +71,7 @@ exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email
                 $ok = !$after || $on;
                 $list = $holders();
                 foreach ($list as $h) {
-                    $s = $cli->db->one('SELECT COUNT(*) AS n, COALESCE(SUM(code_at IS NULL OR for_limited = 0), 0) AS bad FROM staff_session WHERE staff_user_id = ? AND revoked = 0',
+                    $s = $cli->db->one('SELECT COUNT(*) AS n, COALESCE(SUM(code_at IS NULL OR for_limited <> 1), 0) AS bad FROM staff_session WHERE staff_user_id = ? AND revoked = 0',
                         [(int) $h['id']]) ?? ['n' => 0, 'bad' => 0];
                     $say(sprintf('holder %d active=%d roles=%s live_sessions=%d without_proof=%d shop=%s', (int) $h['id'], (int) $h['is_active'], (string) $h['roles'], (int) $s['n'],
                         (int) $s['bad'], (string) ($h['shop'] ?? '-')));
@@ -85,7 +86,7 @@ exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email
                 foreach ($after ? $staffIds : [1, 2] as $staff) {
                     $roles = StaffRoles::of($cli->db, $staff);
                     $say(sprintf('staff %d roles=%s', $staff, implode(',', $roles)));
-                    $ok = $ok && in_array('finance', $roles, true) && !Permissions::hasLimited($roles);
+                    $ok = $ok && in_array('finance', $roles, true) && !in_array(Permissions::OWNER_VIEW, $roles, true);
                 }
                 $say($ok ? 'STATUS OK' : 'STATUS NOT AS IT MUST BE');
                 return $ok ? Cli::OK : Cli::PROBLEM;
@@ -132,7 +133,7 @@ exit(Cli::main('owner_view', ['status', 'after-status', 'add', 'end-all', 'email
                         $cli->log(sprintf('DRY RUN: would end the job of staff %d (roles %s): grant revoked, account off, sessions ended', (int) $h['id'], (string) $h['roles']));
                         continue;
                     }
-                    $r = (new StaffAdmin($cli->db))->endLimitedJob(Caller::system('owner_view'), (int) $h['id'], $reason);
+                    $r = (new StaffAdmin($cli->db))->endLimitedJob(Caller::system('owner_view'), (int) $h['id'], $reason, Permissions::OWNER_VIEW);
                     $cli->log(sprintf('staff %d: %s (sessions ended %d)', (int) $h['id'], $r['result'], $r['sessions_ended']));
                 }
                 $left = count($holders());

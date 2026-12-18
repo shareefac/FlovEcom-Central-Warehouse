@@ -119,6 +119,15 @@ final class Kernel
         'POST /ui/chat/poll', 'GET /ui/chat/people', 'POST /ui/chat/history', 'POST /ui/chat/send', 'POST /ui/chat/edit', 'POST /ui/chat/delete',
         'POST /ui/chat/read', 'POST /ui/chat/ticket', 'GET /ui/chat/file', 'POST /ui/chat/go'];
 
+    /**
+     * The open-to-all routes (Route::ANY) the bond keeper's job reaches (CW-1279, BW26; R3-12: its OWN list, sharing only Home, the password and
+     * sign-out with the business owner's; never the chat or the Profit drill-down). Its pages are the Bond pages its two permissions open.
+     */
+    public const BOND_KEEPER_ANY = ['GET /ui', 'GET /ui/', 'GET /ui/password', 'POST /ui/password', 'POST /ui/logout'];
+
+    /** Each limited job's own open-to-all routes (Permissions::LIMITED): a person holding two (only SQL could) reaches what both lists name. */
+    public const LIMITED_ROUTES = ['owner_view' => self::LIMITED_ANY, 'bond_keeper' => self::BOND_KEEPER_ANY];
+
     private const BUSY_CODES = [1205, 1213];
     private const UNAVAILABLE_CODES = [1040, 1044, 1045, 1049, 1203, 2002, 2003, 2005, 2006, 2013];
 
@@ -355,10 +364,12 @@ final class Kernel
                 throw new CwException($route->access === Route::LEAD ? 'lead_required' : 'role_not_allowed', self::refusal($route->access, $who, $req->method), 403);
             }
             // CW-1198 (0088; docs/decisions.md OV9; the Codex review of the plan, H1): a person who holds a limited job reaches only the open-to-all
-            // routes listed by hand (Home, which sends them on; their own password and sign-out; the Real profit line's drill-down); every
-            // other one (a page that refuses the others itself) is refused here, before its handler, and a new one stays refused until listed.
-            if ($route->access === Route::ANY && Permissions::hasLimited($who->roles) && !in_array($route->method . ' ' . $route->pattern, self::LIMITED_ANY, true)) {
-                throw new CwException('role_not_allowed', Words::say('UI', 'limited_refused', Words::roles($who->roles)), 403);
+            // routes listed by hand for THAT job (CW-1279, BW26: LIMITED_ROUTES, each job its own; Home, which sends them on; their own password and
+            // sign-out; the owner's Real profit drill-down and chat); every other one (a page that refuses the others itself) is refused here,
+            // before its handler, and a new one stays refused until listed.
+            if ($route->access === Route::ANY && Permissions::hasLimited($who->roles) && !in_array($route->method . ' ' . $route->pattern, self::limitedAny($who->roles), true)) {
+                throw new CwException('role_not_allowed', Words::say('UI', Permissions::limitedJobs($who->roles) === [Permissions::BOND_KEEPER] ? 'keeper_refused'
+                    : 'limited_refused', Words::roles($who->roles)), 403);
             }
         }
         if ($req->method === 'POST') {
@@ -399,6 +410,22 @@ final class Kernel
             }
         }
         return ($route->handler)($ctx);
+    }
+
+    /**
+     * The open-to-all routes a holder of limited jobs reaches (BW26): those every job they hold lists (LIMITED_ROUTES); [] for nobody else.
+     *
+     * @param list<string> $roles
+     * @return list<string>
+     */
+    public static function limitedAny(array $roles): array
+    {
+        $out = null;
+        foreach (Permissions::limitedJobs($roles) as $job) {
+            $list = self::LIMITED_ROUTES[$job] ?? [];
+            $out = $out === null ? $list : array_values(array_intersect($out, $list));
+        }
+        return $out ?? [];
     }
 
     /**
@@ -944,6 +971,9 @@ final class Kernel
         // register (duty.view, read only). Checked again by CW\Handovers\* and the document base, never admin. ----
         \CW\Ui\Controller\HandoversController::routes($r);
         \CW\Ui\Controller\DutyController::routes($r);
+        // CW-1279 (0107; PLAN s9; docs/decisions.md BW27): the Bond section (bond.view looks; bond.record, bond.setup, bond.correct act; every change
+        // re-checked by Bond\BondService inside its transaction). The bond keeper's job reaches these and LIMITED_ROUTES' own list only.
+        \CW\Ui\Controller\BondController::routes($r);
         $accounts = new OtherAccountsController();
         $r->add('GET', '/ui/stock/accounts', 'documents.view', $accounts->index(...));
         $r->add('POST', '/ui/stock/accounts/{id}/payments', 'accounts.pay', $accounts->pay(...));
