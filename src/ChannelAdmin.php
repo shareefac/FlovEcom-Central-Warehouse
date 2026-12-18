@@ -296,6 +296,10 @@ final class ChannelAdmin
         if ($out['changed'] && (string) $c['mode'] !== 'off') {
             $out['warnings'][] = "the site is {$c['mode']}: every listing of it sells from {$to['code']} from its next feed poll (it re-snapshots)";
         }
+        if ($out['changed'] && $this->db->value('SELECT 1 FROM channel_warehouse WHERE channel_id = ? AND shows_stock = 1 LIMIT 1', [(int) $c['id']]) !== null) {
+            // CW-1279 (BWS4): the move itself is refused (409 shows_bond, under the switch's lock); the dry run says so first
+            $out['warnings'][] = 'the site shows the bond\'s stock (Show bond stock on the shops is on): the move is refused until that is switched off';
+        }
         if (!$apply || !$out['changed']) {
             return $out;
         }

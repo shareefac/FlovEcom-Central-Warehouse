@@ -146,6 +146,8 @@ final class BondSellingTest extends BondTestCase
         // a channel showing the bond never moves to another warehouse; one moving TO MAIN while it is on shows it from then on
         $moved = $this->stock->assignSellableWarehouse(self::staff(), (int) $vpg->channelId, 'MAIN2', $this->key('wh'));
         self::assertSame([409, 'shows_bond'], [$moved->status, $moved->body['error']]);
+        self::assertStringContainsString('shows the bond', implode(' ', (new ChannelAdmin(self::$db))->moveWarehouse('ef', 'MAIN2', 'tester', false)['warnings']),
+            'the dry run says it first');
         self::refused(409, 'shows_bond', fn () => (new ChannelAdmin(self::$db))->moveWarehouse('ef', 'MAIN2', 'tester', true));
         $this->ok($this->stock->assignSellableWarehouse(self::staff(), (int) $vb->channelId, 'MAIN', $this->key('wh')));
         $made = (new ChannelAdmin(self::$db))->create('newshop', 'A new shop', 'MAIN');
