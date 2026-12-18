@@ -42,7 +42,9 @@ final class RollbackReleaseTest extends IntegrationTestCase
     // a Goods In price correction over its invoice's (CW-1267, docs/decisions.md RCF8): the release before was 84f2dc2d (CW-1211, live 14 Dec 2026),
     // its files up to 0102
     // Profit > Replacements (CW-1147 part 1, docs/decisions.md RPL9): the release before is main 9390c583 (CW-1267 and CW-1269), its files up to 0103
-    public const BEFORE_LAST = '0104_replacement_info.sql';
+    // the staff chat (CW-1271, docs/decisions.md CH36): the release before was main c3976e2e, its files up to 0104
+    // the reason 'returned_undelivered' (CW-1278, docs/decisions.md RPL16): the release before is main 5031924e (CW-1277, live 17 Dec 2026), its files up to 0105
+    public const BEFORE_LAST = '0105_staff_chat.sql';
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -95,18 +97,21 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * change; the release before never reads them). The staff chat (CW-1271, docs/decisions.md CH36) goes live on top of main c3976e2e (CW-1272,
      * live 16 Dec 2026, no migration of its own, on CW-1147 part 1's 0c3b36dd), whose migrations stop at 0104; its rollback source (branch staff-chat-rollback) is that commit's code with 0105
      * added, byte for byte (seven new tables the release before never reads, the team row, six settings: their grants are the default full rights,
-     * which the release before's Grants class gives them too; no entry to carry). */
-    public const ROLLBACK_FILES = ['0105_staff_chat.sql'];
+     * which the release before's Grants class gives them too; no entry to carry). The reason 'returned_undelivered' (CW-1278, docs/decisions.md
+     * RPL16) goes live on top of main 5031924e (CW-1277, live 17 Dec 2026, no migration of its own), whose migrations stop at 0105; its rollback
+     * source (branch cw1278-rollback) is that commit's code with 0106 added, byte for byte (one word added at the end of sale_order.repl_reason's
+     * list: no table, no grant change; the release before writes only its seven words and shows a stored eighth by its key). */
+    public const ROLLBACK_FILES = ['0106_replacement_returned_undelivered.sql'];
     /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259,
      * CW-1211: none (the rollback source, 0104a5a3, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants
      * still checks). */
     public const ROLLBACK_GRANTS = [];
     /** CW-1211 (PG29): the tables of this release's migration files that the rollback source names in Grants::NO_DELETE (select, insert, update).
      * CW-1267: none (0103 makes no table; the rollback source, 84f2dc2d, already holds CW-1211's two). CW-1147: none (0104 makes no table). CW-1271: none
-     * (0105's seven tables keep full rights). */
+     * (0105's seven tables keep full rights). CW-1278: none (0106 makes no table). */
     public const ROLLBACK_NO_DELETE = [];
     /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259,
-     * CW-1211, CW-1267, CW-1147, CW-1271. */
+     * CW-1211, CW-1267, CW-1147, CW-1271, CW-1278. */
     public const BEFORE_ALSO = [];
 
     private ?string $dir = null;

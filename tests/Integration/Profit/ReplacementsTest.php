@@ -120,6 +120,35 @@ final class ReplacementsTest extends EstTestCase
     }
 
     /**
+     * CW-1278 (RPL14; the owner, CW chat 18 Dec 2026: "Yes, build it"): a replacement sent with the reason returned_undelivered (the parcel came
+     * back to the shop not delivered) is its own row by reason, "Came back to us (not delivered)", shown after the shops' other reasons and before
+     * "Other"; the page's list of reasons is the snapshot's list (every word once) and the two of its own.
+     */
+    public function testACameBackReplacementIsItsOwnReasonBeforeOther(): void
+    {
+        $this->fixtures();
+        self::money($this->vpg, '705', ['repl_reason' => 'returned_undelivered']);
+        $r = self::read(null);
+        $rows = array_column($r['rows'], null, 'ref');
+        self::assertSame('returned_undelivered', $rows['705']['reason']);
+        self::assertSame('Came back to us (not delivered)', \CW\Ui\Controller\ProfitController::replacementWords('reason', 'returned_undelivered'));
+        self::assertSame(['lost' => [1, 2, 500, 376, 376, 0, 876], 'returned_undelivered' => [1, 1, 400, 0, 0, 1250, -850], 'other' => [1, 1, 100, 0, 0, 0, 100],
+            'none' => [3, 3, 1342, 376, 0, 0, 1718]], array_map(self::f(...), $r['by_reason']), 'after the shops\' other reasons, before "Other"');
+        foreach (['n', 'units', 'cost', 'postage', 'est', 'paid', 'net'] as $k) {
+            self::assertSame($r['total'][$k], array_sum(array_column($r['by_reason'], $k)), "by_reason: {$k} adds up to the total");
+        }
+        self::assertSame(3, $r['no_reason']);
+        $words = \CW\Profit\Replacements::REASONS;
+        self::assertSame(['customer_paid', 'none'], array_slice($words, -2), 'its own two last');
+        $shop = array_slice($words, 0, -2);
+        self::assertSame('other', end($shop), '"Other" after every named reason');
+        $sorted = \CW\Profit\SnapshotBody::REPLACEMENT_REASONS;
+        sort($sorted);
+        sort($shop);
+        self::assertSame($sorted, $shop, 'every word of the snapshot\'s list, once');
+    }
+
+    /**
      * RPL12 (the owner, CW chat 16 Dec 2026: "Yes, build both"): a replacement the shop sends as PAID with no reason is "Customer paid", its own
      * row by reason, not "Not recorded yet"; a FREE one with no reason and a re-send with no replacement object stay "Not recorded yet", and only
      * they count as having no reason.

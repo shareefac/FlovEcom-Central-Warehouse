@@ -65,11 +65,12 @@ final class ReplacementSnapshotParseTest extends TestCase
         self::assertSame(['kind' => 'free', 'reason' => 'lost', 'of' => '1580016'], $b['replacement'], 'a note or any other key is never kept');
         self::assertSame('replacement', array_key_last($b), 'after every field the body had before');
         self::assertNotSame(SnapshotBody::hash(SnapshotBody::parse(self::raw(), self::now())), SnapshotBody::hash($b), 'its content is part of the hash');
-        foreach (['lost', 'damaged', 'faulty', 'wrong_item', 'missing', 'goodwill', 'other'] as $reason) {
+        // CW-1278 (RPL14): returned_undelivered, a parcel that came back to the shop not delivered, is a word of the list too
+        foreach (['lost', 'damaged', 'faulty', 'wrong_item', 'missing', 'goodwill', 'other', 'returned_undelivered'] as $reason) {
             self::assertSame($reason, SnapshotBody::parse(self::raw(['replacement' => ['kind' => 'free', 'reason' => $reason]]), self::now())['replacement']['reason']);
         }
         // any other STRING is kept as other (no free text is ever kept); none sent: null
-        foreach (['Lost', 'lost in the post', 'Jane Smith', ''] as $odd) {
+        foreach (['Lost', 'lost in the post', 'Jane Smith', '', 'Returned_Undelivered', 'returned undelivered'] as $odd) {
             self::assertSame('other', SnapshotBody::parse(self::raw(['replacement' => ['kind' => 'free', 'reason' => $odd]]), self::now())['replacement']['reason'], $odd);
         }
         self::assertSame(['kind' => 'paid', 'reason' => null, 'of' => null], SnapshotBody::parse(self::raw(['replacement' => ['kind' => 'paid']]), self::now())['replacement']);
