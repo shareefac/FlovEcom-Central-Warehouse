@@ -118,6 +118,7 @@ final class Migration0106Test extends IntegrationTestCase
         $before = self::state($db);
         self::assertContains(self::BEFORE, $before['cols']);
         $tableId = self::tableId($db);
+        self::assertGreaterThan(0, $tableId, 'InnoDB\'s table id is readable here');
         $t = hrtime(true);
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $ms = intdiv(hrtime(true) - $t, 1_000_000);
