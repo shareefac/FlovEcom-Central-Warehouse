@@ -40,7 +40,7 @@ $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal
 </section>
 
 <?php if ($open): ?>
-<?= $partial('bond_count_sheet', ['rec' => $rec, 'heldNow' => $heldNow, 'names' => $names, 'admitted' => $admitted, 'typed' => $typed, 'canRecord' => $canRecord, 'csrf' => $csrf]) ?>
+<?= $partial('bond_count_sheet', ['rec' => $rec, 'heldNow' => $heldNow, 'names' => $names, 'admitted' => $admitted, 'typed' => $typed, 'canRecord' => $canRecord, 'csrf' => $csrf, 'reveal' => $reveal ?? false]) ?>
 <?php elseif ($rec['lines'] !== []): ?>
 <section class="card bond-lines" aria-label="<?= $word('BOND', 'lines') ?>">
   <div class="table-wrap">

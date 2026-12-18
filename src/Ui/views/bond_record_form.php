@@ -37,7 +37,7 @@ $lines = $typed['lines'] ?? [];
   </datalist>
   <datalist id="bond-places">
 <?php foreach ($places as $p): ?>
-<?php if ($p['spots'] === 0): ?>
+<?php if ($p['active_spots'] === 0): ?>
     <option value="<?= $e($p['code'] . ($p['name'] !== $p['code'] ? ' ' . $p['name'] : '')) ?>"></option>
 <?php endif; ?>
 <?php endforeach; ?>

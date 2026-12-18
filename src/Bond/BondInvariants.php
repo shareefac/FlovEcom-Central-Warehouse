@@ -17,8 +17,10 @@ use CW\Db;
  *  BI4. every stock_ledger row of the bond has exactly one journal row (ledger_id) of the same item and delta, and every journal ledger_id names
  *       such a row; every main_ledger_id names a row of the warehouse here of the same item and the opposite delta; a ledger row of the bond is
  *       a transfer or an adjustment, under its record's number, never a document's.
- *  BI5. each put-in, take-out and correction line has exactly its legs (the bond's and the one here: equal and opposite, of the line's units);
- *       a move line two journal rows (out and in) and no ledger row; a count line one adjustment of its difference (none when it is 0).
+ *  BI5. each posted line's journal rows are exactly its legs, each of the line's item, place and signed units (out of its from place, into its
+ *       to place; fix round 2, #21): a put-in, take-out and a correction of one a leg with both ledger rows, a move (a split, a move's
+ *       correction) two legs and no ledger row, a count line one adjustment of its difference (none when it is 0); a correction is the inverse
+ *       of its line (its item, its places swapped).
  *  BI6. every posted line's hash is what its columns say (BondService::lineHash): a posted line is never edited.
  *  BI7. a frozen place names an open count of that place, and every open count freezes its place; nothing but a count is open; a record with
  *       its number's kind; the corrections of a line never add up to more than the line.
@@ -156,44 +158,52 @@ final class BondInvariants
         return $v;
     }
 
-    /** @return list<string> BI5 */
+    /**
+     * BI5 (fix round 2, #21, docs/decisions.md BW62): every posted line's journal rows are EXACTLY its legs, each compared with the line: the
+     * item, the place and the signed units. A line's legs follow from its places: units leave from_place_id (-qty) and arrive at to_place_id
+     * (+qty), a count's difference at its place (none when it is 0). So a put-in has one leg (+qty, to), a take-out one (-qty, from), a move or a
+     * split two, and a correction the legs of its own line, the inverse of the line it corrects (checked: its places are the original's swapped,
+     * its item the original's). A leg moving stock between the buildings (exactly one of the line's places is here) carries both ledger rows;
+     * a move none; a count's difference the bond's only (BI4 compares those rows' item and units).
+     *
+     * @return list<string>
+     */
     private static function legs(Db $db, int $bond, int $here): array
     {
         $v = [];
-        foreach ($db->all('SELECT l.id, l.qty, d.kind, d.number, COUNT(j.id) AS n, COALESCE(SUM(j.delta), 0) AS net, SUM(j.ledger_id IS NOT NULL) AS bond_rows, '
-            . 'SUM(j.main_ledger_id IS NOT NULL) AS main_rows, SUM(j.delta > 0) AS ins FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id '
-            . "LEFT JOIN bond_journal j ON j.line_id = l.id WHERE d.status = 'posted' GROUP BY l.id, l.qty, d.kind, d.number ORDER BY l.id") as $r) {
+        foreach ($db->all('SELECT l.id, l.qty, l.from_place_id, l.to_place_id, d.kind, d.number, COUNT(j.id) AS n, '
+            . 'COALESCE(SUM(j.place_id = l.from_place_id AND j.sku_id = l.sku_id AND j.delta = -l.qty), 0) AS outs, '
+            . 'COALESCE(SUM(j.place_id = l.to_place_id AND j.sku_id = l.sku_id AND j.delta = l.qty), 0) AS ins, '
+            . 'COALESCE(SUM(j.ledger_id IS NOT NULL), 0) AS bond_rows, COALESCE(SUM(j.main_ledger_id IS NOT NULL), 0) AS main_rows '
+            . "FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id LEFT JOIN bond_journal j ON j.line_id = l.id WHERE d.status = 'posted' "
+            . 'GROUP BY l.id, l.qty, l.from_place_id, l.to_place_id, d.kind, d.number ORDER BY l.id') as $r) {
             $q = (int) $r['qty'];
-            [$n, $net, $bondRows, $mainRows] = [(int) $r['n'], (int) $r['net'], (int) $r['bond_rows'], (int) $r['main_rows']];
-            $ok = match ($r['kind']) {
-                'put_in' => $n === 1 && $net === $q && $bondRows === 1 && $mainRows === 1,
-                'take_out' => $n === 1 && $net === -$q && $bondRows === 1 && $mainRows === 1,
-                'move' => $n === 2 && $net === 0 && $bondRows === 0 && $mainRows === 0 && (int) $r['ins'] === 1,
-                'count' => $q === 0 ? $n === 0 : ($n === 1 && $net === $q && $bondRows === 1 && $mainRows === 0),
-                'correction' => self::correctionLegs($db, (int) $r['id'], $q, $n, $net, $bondRows, $mainRows),
-                default => false,
-            };
+            $count = $r['kind'] === 'count';
+            $from = $r['from_place_id'] !== null && !$count;
+            $to = $r['to_place_id'] !== null && (!$count || $q !== 0);
+            [$n, $outs, $ins, $bondRows, $mainRows] = [(int) $r['n'], (int) $r['outs'], (int) $r['ins'], (int) $r['bond_rows'], (int) $r['main_rows']];
+            $legs = (int) $from + (int) $to;
+            $ok = ($count || $q > 0) && $n === $legs && $outs === (int) $from && $ins === (int) $to
+                && match (true) {
+                    $count => $bondRows === $n && $mainRows === 0,
+                    $from && $to => $bondRows === 0 && $mainRows === 0,
+                    default => $bondRows === $n && $mainRows === $n,
+                };
             if (!$ok) {
-                $v[] = "BI5 {$r['kind']} line {$r['id']} of {$r['number']} ({$q} units): {$n} journal rows netting {$net}, {$bondRows} rows of the bond, {$mainRows} here";
+                $v[] = "BI5 {$r['kind']} line {$r['id']} of {$r['number']} ({$q} units): {$n} journal rows, {$outs} out of its place and {$ins} into it of its item and "
+                    . "units, {$bondRows} rows of the bond, {$mainRows} here";
             }
             if (count($v) >= self::MAX_PER_CHECK) {
                 return $v;
             }
         }
+        // A correction is the inverse of its line: its item the original's, its places the original's swapped (put-in <-> take-out, move reversed).
+        foreach ($db->all("SELECT c.id, d.number FROM bond_doc d JOIN bond_line c ON c.doc_id = d.id JOIN bond_line o ON o.id = d.corrects_line_id "
+            . "WHERE d.kind = 'correction' AND d.status = 'posted' AND (c.sku_id <> o.sku_id OR NOT (c.from_place_id <=> o.to_place_id) "
+            . 'OR NOT (c.to_place_id <=> o.from_place_id)) ORDER BY c.id LIMIT ' . self::MAX_PER_CHECK) as $r) {
+            $v[] = "BI5 correction line {$r['id']} of {$r['number']} is not the inverse of the line it corrects (item or places)";
+        }
         return $v;
-    }
-
-    /** A correction's legs: a move's inverse (two journal rows), or a transfer's (one row of each leg), of its units the right way. */
-    private static function correctionLegs(Db $db, int $lineId, int $q, int $n, int $net, int $bondRows, int $mainRows): bool
-    {
-        $kind = $db->value('SELECT o.kind FROM bond_line c JOIN bond_doc cd ON cd.id = c.doc_id JOIN bond_line ol ON ol.id = cd.corrects_line_id '
-            . 'JOIN bond_doc o ON o.id = ol.doc_id WHERE c.id = ?', [$lineId]);
-        return match ($kind) {
-            'move' => $n === 2 && $net === 0 && $bondRows === 0 && $mainRows === 0,
-            'put_in' => $n === 1 && $net === -$q && $bondRows === 1 && $mainRows === 1,
-            'take_out' => $n === 1 && $net === $q && $bondRows === 1 && $mainRows === 1,
-            default => false,
-        };
     }
 
     /** @return list<string> BI6 */

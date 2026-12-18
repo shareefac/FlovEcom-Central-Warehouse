@@ -49,12 +49,17 @@ use DateTimeImmutable;
  * levels -> Stock::lock() of every (MAIN, item) and (bond, item) the record touches (so every bond record is serialised with the reservations,
  * dispatches and counts of the item here) -> the bond_stock rows, ascending (place, item) -> flush(). Every record and a count's posting hold the
  * bond's warehouse row FOR SHARE from before their places (newDoc, postCount; L7: the switch-off takes it FOR UPDATE before its balances). Set-up
- * of places takes the bond warehouse row first (FOR UPDATE); admit / withdraw take the item row first (as a merge), then the balances;
- * closeOpening takes the balances, then the item's admission row (L2). Nothing with a foreign key is written after the stock locks but a
+ * of places takes the bond warehouse row first (FOR UPDATE); admit takes the item row (as a merge; it locks no balance); withdraw takes the
+ * item's bond balance, then its row, then its admission (#14, BW51); closeOpening takes the balances, then the item's admission row (L2). Nothing with a foreign key is written after the stock locks but a
  * record's lines (their key is the record row this transaction holds): bond_stock, bond_journal and bond_opening have none (I21).
  *
  * After every posting the touched pairs are checked (PLAN s12): each place figure = the sum of its journal = its last qty_after, and each item's
  * places add up to the bond's on hand. The whole check runs every night (BondInvariants).
+ *
+ * One instant per posting (fix round 2, #10; docs/decisions.md BW44): a record takes its time ONCE, after its locks (instant()); that time is
+ * its posted_at, its lines', journal rows' and ledger rows' times, the UK day its trial flag and its put-in deadline are judged on. The bond
+ * warehouse is re-checked switched on under its own row lock (#11, BW45). A place holds at most PLACE_ITEMS_MAX different items, so every place
+ * can be counted on one sheet (#3, BW46).
  */
 final class BondService
 {
@@ -62,6 +67,10 @@ final class BondService
     public const PREFIX = ['put_in' => 'BPI', 'take_out' => 'BTO', 'move' => 'BMV', 'count' => 'BCN', 'correction' => 'BCR'];
     /** Lines of one record at most. */
     public const MAX_LINES = 200;
+    /** Different items one place holds at most (fix round 2, #3; BW46): a record or a count that would bring more onto a place is refused. */
+    public const PLACE_ITEMS_MAX = 100;
+    /** Lines of one count sheet at most: a full place and lines for items found there (#3; BW46). More is refused, never cut. */
+    public const COUNT_LINES_MAX = 150;
     /** Units of one line at most. */
     public const MAX_QTY = 1_000_000;
     public const NOTE_MAX = 255;
@@ -78,6 +87,8 @@ final class BondService
     private readonly BondPass $pass;
     /** @var \Closure(): DateTimeImmutable */
     private readonly \Closure $clock;
+    /** The posting's one instant (#10, BW44): set by instant() after a record's locks, cleared at every transaction's start and end. */
+    private ?DateTimeImmutable $instant = null;
 
     /** @param (\Closure(): DateTimeImmutable)|null $clock CW's clock (tests pin it) */
     public function __construct(private readonly Db $db, ?Stock $stock = null, ?\Closure $clock = null)
@@ -134,7 +145,7 @@ final class BondService
             throw new CwException('bad_code', 'a warehouse code is 2 to 32 capital letters, digits or _, starting with a letter', 400, ['field' => 'code']);
         }
         $name = self::name($name);
-        return $this->db->transaction(function (Db $db) use ($caller, $code, $name, $reason): int {
+        return $this->tx(function (Db $db) use ($caller, $code, $name, $reason): int {
             $this->authorise($db, $caller, 'bond.setup');
             if (self::bondWarehouse($db) !== null) {
                 throw new CwException('bond_exists', 'there is a bonded warehouse already (one only)', 409);
@@ -164,13 +175,18 @@ final class BondService
     public function admit(Caller $caller, int $skuId, ?string $note = null): int
     {
         $note = self::note($note);
-        return $this->db->transaction(function (Db $db) use ($caller, $skuId, $note): int {
+        return $this->tx(function (Db $db) use ($caller, $skuId, $note): int {
             $this->authorise($db, $caller, 'bond.setup');
             $this->bond($db);
             $s = $db->one('SELECT id, merged_into_sku_id FROM sku WHERE id = ? FOR UPDATE', [$skuId]) ?? throw new CwException('unknown_sku', 'there is no such item', 404);
             if ($s['merged_into_sku_id'] !== null) {
                 throw new CwException('merged_item', "item {$skuId} was joined into item {$s['merged_into_sku_id']}: admit that one", 409,
                     ['merged_into' => (int) $s['merged_into_sku_id']]);
+            }
+            // Fix round 2 (#12, BW50): the bond holds our own stock only; a shop's own item (CW-1153, an open item_owner period) is never admitted.
+            // Read under the item's row, the lock ItemOwners::add / markItems take before they mark one (and they refuse an admitted item).
+            if ($db->value('SELECT 1 FROM item_owner WHERE sku_id = ? AND to_at IS NULL LIMIT 1', [$skuId]) !== null) {
+                throw new CwException('own_item', "item {$skuId} is a shop's own item (Settings > Own items): the bond holds our own stock only", 409, ['sku_id' => $skuId]);
             }
             if ($db->value('SELECT id FROM bond_item WHERE active_sku_id = ?', [$skuId]) !== null) {
                 throw new CwException('already_admitted', "item {$skuId} is admitted already", 409);
@@ -182,16 +198,23 @@ final class BondService
         });
     }
 
-    /** Ends an item's admission (bond.setup): only when the bond holds none of it. Its history stays (it is never merged or split). */
+    /**
+     * Ends an item's admission (bond.setup): only when the bond holds none of it. Its history stays (it is never merged or split). Lock order
+     * (fix round 2, #14; BW51): the item's bond balance, THEN its row (the stock core's order: Stock::setPolicy, reservations), then the admission
+     * row FOR UPDATE, read again under them.
+     */
     public function withdraw(Caller $caller, int $skuId, string $reason): void
     {
         $reason = self::reason($reason);
-        $this->db->transaction(function (Db $db) use ($caller, $skuId, $reason): void {
+        $this->tx(function (Db $db) use ($caller, $skuId, $reason): void {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->bond($db);
-            $db->one('SELECT id FROM sku WHERE id = ? FOR UPDATE', [$skuId]) ?? throw new CwException('unknown_sku', 'there is no such item', 404);
-            $item = $db->one('SELECT id FROM bond_item WHERE active_sku_id = ?', [$skuId]) ?? throw new CwException('not_admitted', "item {$skuId} is not admitted", 409);
+            $db->value('SELECT id FROM sku WHERE id = ?', [$skuId]) ?? throw new CwException('unknown_sku', 'there is no such item', 404);
+            $db->value('SELECT id FROM bond_item WHERE active_sku_id = ?', [$skuId]) ?? throw new CwException('not_admitted', "item {$skuId} is not admitted", 409);
             $this->stock->lock([[$bond['id'], $skuId]]);
+            $db->one('SELECT id FROM sku WHERE id = ? FOR UPDATE', [$skuId]) ?? throw new CwException('unknown_sku', 'there is no such item', 404);
+            $item = $db->one('SELECT id FROM bond_item WHERE active_sku_id = ? FOR UPDATE', [$skuId])
+                ?? throw new CwException('not_admitted', "item {$skuId} is not admitted", 409);
             $held = (int) $db->value('SELECT COALESCE(SUM(s.qty), 0) FROM bond_stock s JOIN bond_place p ON p.id = s.place_id WHERE p.warehouse_id = ? AND s.sku_id = ?',
                 [$bond['id'], $skuId]);
             if ($held !== 0 || $this->stock->row($bond['id'], $skuId)['on_hand'] !== 0) {
@@ -219,7 +242,7 @@ final class BondService
         if ($mainCounted < 0 || $mainCounted > self::MAX_QTY) {
             throw new CwException('bad_qty', 'the units counted here are a whole number, 0 or more', 400, ['field' => 'main_counted']);
         }
-        return $this->db->transaction(function (Db $db) use ($caller, $skuId, $mainCounted, $reason): array {
+        return $this->tx(function (Db $db) use ($caller, $skuId, $mainCounted, $reason): array {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->bond($db);
             $here = $this->hereId();
@@ -228,7 +251,8 @@ final class BondService
             $this->stock->lock([[$here, $skuId], [$bond['id'], $skuId]]);
             $item = $db->one('SELECT id, opening_closed_at FROM bond_item WHERE active_sku_id = ? FOR UPDATE', [$skuId])
                 ?? throw new CwException('not_admitted', "item {$skuId} is not admitted", 409);
-            if ($item['opening_closed_at'] !== null) {
+            if ($item['opening_closed_at'] !== null || $this->admitted($db, [$skuId])[$skuId]['opening_closed']) {
+                // #6 (BW49): closed in this admission or an earlier one: closed for good
                 throw new CwException('opening_closed', "the opening of item {$skuId} is closed already", 409);
             }
             $places = (int) $db->value('SELECT COALESCE(SUM(s.qty), 0) FROM bond_stock s JOIN bond_place p ON p.id = s.place_id WHERE p.warehouse_id = ? AND s.sku_id = ?',
@@ -267,7 +291,7 @@ final class BondService
         if ($shelves < 1 || $shelves > self::SHELVES_MAX || $levels < 1 || $levels > self::LEVELS_MAX) {
             throw new CwException('bad_size', 'a row has 1 to ' . self::SHELVES_MAX . ' shelves of 1 to ' . self::LEVELS_MAX . ' levels', 400);
         }
-        return $this->db->transaction(function (Db $db) use ($caller, $letter, $shelves, $levels, $reason): array {
+        return $this->tx(function (Db $db) use ($caller, $letter, $shelves, $levels, $reason): array {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
             $letter = $this->letter($db, $letter);
@@ -293,7 +317,7 @@ final class BondService
         if ($levels < 1 || $levels > self::LEVELS_MAX) {
             throw new CwException('bad_size', 'a shelf has 1 to ' . self::LEVELS_MAX . ' levels', 400);
         }
-        return $this->db->transaction(function (Db $db) use ($caller, $letter, $levels, $reason): array {
+        return $this->tx(function (Db $db) use ($caller, $letter, $levels, $reason): array {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
             $letter = $this->letter($db, $letter);
@@ -319,7 +343,7 @@ final class BondService
     public function addLevel(Caller $caller, string $letter, int $shelf, string $reason): int
     {
         $reason = self::reason($reason);
-        return $this->db->transaction(function (Db $db) use ($caller, $letter, $shelf, $reason): int {
+        return $this->tx(function (Db $db) use ($caller, $letter, $shelf, $reason): int {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
             $letter = $this->letter($db, $letter);
@@ -341,16 +365,30 @@ final class BondService
         });
     }
 
-    /** Adds the next spot to a level that is split already (bond.setup). */
+    /**
+     * Adds the next spot to a level that is split already (bond.setup). The new spot is switched on, so (fix round 2, #5; BW48) the level's
+     * locked checks of switching a spot on (setPlaceActive) apply: the level switched on, holding no stock, not being counted (a level with a
+     * switched-on spot holds nothing and is not counted: BI3, BW36).
+     */
     public function addSpot(Caller $caller, int $levelId, string $reason): int
     {
         $reason = self::reason($reason);
-        return $this->db->transaction(function (Db $db) use ($caller, $levelId, $reason): int {
+        return $this->tx(function (Db $db) use ($caller, $levelId, $reason): int {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
             $level = $this->lockPlaces($db, $bond['id'], [$levelId])[$levelId];
             if ($level['parent_id'] !== null) {
                 throw new CwException('not_a_level', "{$level['code']} is a spot: spots are added to a level", 409);
+            }
+            if (!$level['is_active']) {
+                throw new CwException('place_off', "{$level['code']} is switched off: switch it on first", 409);
+            }
+            if ($level['open_count_doc_id'] !== null) {
+                throw new CwException('place_counting', "{$level['code']} is being counted: post or abandon its count first", 409);
+            }
+            if ($db->value('SELECT 1 FROM bond_stock WHERE place_id = ? AND qty <> 0 LIMIT 1', [$levelId]) !== null) {
+                throw new CwException('level_holds_stock', "{$level['code']} holds stock: move it to another place first (a level with a spot switched on "
+                    . 'holds none)', 409);
             }
             $last = (int) ($db->value('SELECT MAX(CAST(SUBSTRING(code, 7, 2) AS UNSIGNED)) FROM bond_place WHERE parent_id = ?', [$levelId]) ?? 0);
             if ($last === 0) {
@@ -370,7 +408,7 @@ final class BondService
     {
         $reason = self::reason($reason);
         $name = self::name($name);
-        $this->db->transaction(function (Db $db) use ($caller, $placeId, $name, $reason): void {
+        $this->tx(function (Db $db) use ($caller, $placeId, $name, $reason): void {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
             $p = $this->lockPlaces($db, $bond['id'], [$placeId])[$placeId];
@@ -390,7 +428,7 @@ final class BondService
     public function setPlaceActive(Caller $caller, int $placeId, bool $active, string $reason): void
     {
         $reason = self::reason($reason);
-        $this->db->transaction(function (Db $db) use ($caller, $placeId, $active, $reason): void {
+        $this->tx(function (Db $db) use ($caller, $placeId, $active, $reason): void {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
             $spots = array_map('intval', $db->column('SELECT id FROM bond_place WHERE parent_id = ? ORDER BY id', [$placeId]));
@@ -444,7 +482,7 @@ final class BondService
             throw new CwException('bad_size', 'a level is split into 2 to ' . self::LEVELS_MAX . ' spots', 400, ['field' => 'spots']);
         }
         $formKey = $formKey === null ? null : self::formKey($formKey);
-        return $this->db->transaction(function (Db $db) use ($caller, $levelId, $spots, $reason, $formKey): array {
+        return $this->tx(function (Db $db) use ($caller, $levelId, $spots, $reason, $formKey): array {
             $this->authorise($db, $caller, 'bond.setup');
             // No lock of the bond's row here (a record's row names it, FOR SHARE by its key): the level's own lock keeps two splits apart.
             $bond = $this->bond($db);
@@ -483,6 +521,7 @@ final class BondService
                 $skus = array_column($held, 'sku_id');
                 $this->stock->lock(self::pairs($here, $bond['id'], $skus));
                 $rows = $this->lockStock($db, array_merge(...array_map(static fn (int $s): array => [[$levelId, $s], [$ids[0], $s]], $skus)));
+                $this->instant($db, $doc);
                 $snap = $this->snapshotContext($db);
                 $no = 0;
                 $touched = [];
@@ -521,14 +560,10 @@ final class BondService
         $lines = self::lines($lines, ['sku_id', 'place_id', 'qty']);
         $reason = $reason === null || trim($reason) === '' ? null : self::reason($reason);
         $note = self::note($note);
-        return $this->db->transaction(function (Db $db) use ($caller, $formKey, $lines, $reason, $note): array {
+        return $this->tx(function (Db $db) use ($caller, $formKey, $lines, $reason, $note): array {
             $roles = $this->authorise($db, $caller, 'bond.record');
             $bond = $this->bond($db);
             $here = $this->hereId();
-            $until = (string) (new Settings($db))->get('bond.put_in_from_main_until');
-            if ($this->ukDay() > $until) {
-                throw new CwException('put_in_closed', "stock goes into the bond from here only until {$until} (bond.put_in_from_main_until)", 409, ['until' => $until]);
-            }
             $doc = $this->newDoc($db, $caller, $bond['id'], 'put_in', 'posted', $formKey, null, null, $reason, $note);
             $places = $this->lockPlaces($db, $bond['id'], array_column($lines, 'place_id'));
             foreach ($lines as $i => $l) {
@@ -575,6 +610,13 @@ final class BondService
                 }
             }
             $rows = $this->lockStock($db, array_map(static fn (array $l): array => [$l['place_id'], $l['sku_id']], $lines));
+            $this->checkPlaceItems($db, array_map(static fn (array $l): array => [$l['place_id'], $l['sku_id']], $lines), $places);
+            // #10 (BW44): the posting's instant, after the locks; the deadline is judged on its UK day.
+            $this->instant($db, $doc);
+            $until = (string) (new Settings($db))->get('bond.put_in_from_main_until');
+            if ($this->ukDay() > $until) {
+                throw new CwException('put_in_closed', "stock goes into the bond from here only until {$until} (bond.put_in_from_main_until)", 409, ['until' => $until]);
+            }
             $snap = $this->snapshotContext($db);
             $lineIds = [];
             $touched = [];
@@ -615,7 +657,7 @@ final class BondService
         $formKey = self::formKey($formKey);
         $lines = self::lines($lines, ['sku_id', 'place_id', 'qty']);
         $note = self::note($note);
-        return $this->db->transaction(function (Db $db) use ($caller, $formKey, $lines, $note, $fromReleaseList): array {
+        return $this->tx(function (Db $db) use ($caller, $formKey, $lines, $note, $fromReleaseList): array {
             $this->authorise($db, $caller, 'bond.record');
             $bond = $this->bond($db);
             $here = $this->hereId();
@@ -634,14 +676,21 @@ final class BondService
                     $want[$l['sku_id']] = ($want[$l['sku_id']] ?? 0) + $l['qty'];
                 }
                 foreach ($want as $sku => $q) {
+                    // R3-9 + fix round 2 (#2, BW43): the release list's own rule (ReleaseList::releasable), read under the MAIN lock: never while
+                    // the records here are below 0 (a take-out would fill that deficit first and the same paid orders would read short again).
                     $r = $this->stock->row($here, $sku);
-                    $short = max(0, $r['allocated'] - max(0, $r['on_hand']));
+                    if ($r['on_hand'] < 0) {
+                        throw new CwException('deficit_here', "item {$sku}: the records here are {$r['on_hand']} (below 0): count it here before a take-out from the release "
+                            . 'list', 409, ['sku_id' => $sku, 'on_hand' => $r['on_hand']]);
+                    }
+                    $short = ReleaseList::releasable($r['on_hand'], $r['allocated']);
                     if ($q > $short) {
                         throw new CwException('over_shortage', "item {$sku}: {$q} to take out, the paid orders here are short of {$short} now", 409,
                             ['sku_id' => $sku, 'short' => $short, 'qty' => $q]);
                     }
                 }
             }
+            $this->instant($db, $doc);
             $snap = $this->snapshotContext($db);
             $touched = [];
             foreach ($lines as $i => $l) {
@@ -676,7 +725,7 @@ final class BondService
             }
         }
         $note = self::note($note);
-        return $this->db->transaction(function (Db $db) use ($caller, $formKey, $lines, $note): array {
+        return $this->tx(function (Db $db) use ($caller, $formKey, $lines, $note): array {
             $this->authorise($db, $caller, 'bond.record');
             $bond = $this->bond($db);
             $here = $this->hereId();
@@ -691,6 +740,8 @@ final class BondService
             $rows = $this->lockStock($db, [...array_map(static fn (array $l): array => [$l['from_place_id'], $l['sku_id']], $lines),
                 ...array_map(static fn (array $l): array => [$l['to_place_id'], $l['sku_id']], $lines)]);
             $this->checkEnough($rows, $lines, 'from_place_id', $places);
+            $this->checkPlaceItems($db, array_map(static fn (array $l): array => [$l['to_place_id'], $l['sku_id']], $lines), $places);
+            $this->instant($db, $doc);
             $snap = $this->snapshotContext($db);
             $touched = [];
             foreach ($lines as $i => $l) {
@@ -718,7 +769,7 @@ final class BondService
     {
         $formKey = self::formKey($formKey);
         $note = self::note($note);
-        return $this->db->transaction(function (Db $db) use ($caller, $formKey, $placeId, $note): array {
+        return $this->tx(function (Db $db) use ($caller, $formKey, $placeId, $note): array {
             $this->authorise($db, $caller, 'bond.record');
             $bond = $this->bond($db);
             $doc = $this->newDoc($db, $caller, $bond['id'], 'count', 'open', $formKey, $placeId, null, null, $note);
@@ -747,8 +798,13 @@ final class BondService
      */
     public function postCount(Caller $caller, int $docId, int $expectedVersion, array $lines): array
     {
-        if (!array_is_list($lines) || count($lines) > self::MAX_LINES) {
-            throw new CwException('bad_lines', 'a count has at most ' . self::MAX_LINES . ' lines', 400);
+        if (!array_is_list($lines)) {
+            throw new CwException('bad_lines', 'a count\'s lines are a list', 400);
+        }
+        if (count($lines) > self::COUNT_LINES_MAX) {
+            // #3 (BW46): refused whole, never cut (a place holds at most PLACE_ITEMS_MAX items, so a full place always fits)
+            throw new CwException('count_too_long', 'a count sheet has at most ' . self::COUNT_LINES_MAX . ' lines: ' . count($lines) . ' were sent, nothing was posted', 422,
+                ['lines' => count($lines), 'max' => self::COUNT_LINES_MAX]);
         }
         $clean = [];
         foreach ($lines as $i => $l) {
@@ -763,7 +819,7 @@ final class BondService
             $r = $l['reason'] ?? null;
             $clean[$sku] = ['sku_id' => $sku, 'counted' => $counted, 'reason' => $r === null || trim((string) $r) === '' ? null : self::reason((string) $r), 'line' => $i + 1];
         }
-        return $this->db->transaction(function (Db $db) use ($caller, $docId, $expectedVersion, $clean): array {
+        return $this->tx(function (Db $db) use ($caller, $docId, $expectedVersion, $clean): array {
             $this->authorise($db, $caller, 'bond.record');
             $bond = $this->bond($db);
             $here = $this->hereId();
@@ -794,6 +850,13 @@ final class BondService
                     422, ['items' => $missing]);
             }
             $items = $this->admitted($db, array_keys($clean));
+            // #3 (BW46): what the place holds after the count (each item counted above 0) stays within PLACE_ITEMS_MAX
+            $after = count(array_filter($clean, static fn (array $c): bool => $c['counted'] > 0));
+            if ($after > self::PLACE_ITEMS_MAX && $after > count(array_filter($heldNow, static fn (int $q): bool => $q > 0))) {
+                throw new CwException('place_full', "{$p['code']} would hold {$after} different items: a place holds at most " . self::PLACE_ITEMS_MAX, 409,
+                    ['max' => self::PLACE_ITEMS_MAX]);
+            }
+            $this->instant($db);
             $snap = $this->snapshotContext($db);
             $no = 0;
             $diffs = 0;
@@ -833,7 +896,7 @@ final class BondService
     public function abandonCount(Caller $caller, int $docId, int $expectedVersion, string $reason): void
     {
         $reason = self::reason($reason);
-        $this->db->transaction(function (Db $db) use ($caller, $docId, $expectedVersion, $reason): void {
+        $this->tx(function (Db $db) use ($caller, $docId, $expectedVersion, $reason): void {
             $this->authorise($db, $caller, 'bond.record');
             $bond = $this->bond($db);
             $doc = $this->lockOpenCount($db, $docId, $expectedVersion);
@@ -862,7 +925,7 @@ final class BondService
         if ($qty < 1 || $qty > self::MAX_QTY) {
             throw new CwException('bad_qty', 'a correction puts right 1 or more units', 400, ['field' => 'qty']);
         }
-        return $this->db->transaction(function (Db $db) use ($caller, $formKey, $lineId, $qty, $reason, $note): array {
+        return $this->tx(function (Db $db) use ($caller, $formKey, $lineId, $qty, $reason, $note): array {
             $this->authorise($db, $caller, 'bond.correct');
             $bond = $this->bond($db);
             $here = $this->hereId();
@@ -880,8 +943,9 @@ final class BondService
             $from = $o['from_place_id'] === null ? null : (int) $o['from_place_id'];
             $to = $o['to_place_id'] === null ? null : (int) $o['to_place_id'];
             $postedAt = (string) $o['posted_at'];
-            if ($o['kind'] === 'take_out' && self::ukDayOf($postedAt) >= (string) (new Settings($db))->get('bond.duty_from')) {
-                // BW12 (#13): duty is owed on it; duty-paid stock never goes back into the bond.
+            if ($o['kind'] === 'take_out' && (int) $o['trial'] === 0) {
+                // BW12 (#13) + fix round 2 (#4, BW47): duty is owed on it (its line says so, as posted: never today's bond.duty_from, which may have
+                // moved since); duty-paid stock never goes back into the bond.
                 throw new CwException('duty_paid', "{$o['number']} was taken out when duty is owed: it is never put back into the bond", 409);
             }
             $sofar = $db->one("SELECT COALESCE(SUM(l.qty), 0) AS qty, COALESCE(SUM(l.duty_pence), 0) AS duty FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id "
@@ -890,15 +954,6 @@ final class BondService
             $left = (int) $o['qty'] - $done;
             if ($qty > $left) {
                 throw new CwException('over_correction', "line {$lineId} has {$left} units left to correct", 409, ['left' => $left]);
-            }
-            if ($o['kind'] === 'take_out') {
-                // L1 (BW37): units of a take-out's correction go back INTO the bond: only as a put-in could take them there (the item admitted, up to
-                // bond.put_in_from_main_until). The admission is read again under the item's balance lock below.
-                $until = (string) (new Settings($db))->get('bond.put_in_from_main_until');
-                if ($this->ukDay() > $until) {
-                    throw new CwException('put_in_closed', "stock goes into the bond from here only until {$until} (bond.put_in_from_main_until): "
-                        . "{$o['number']} is not put back into it", 409, ['until' => $until]);
-                }
             }
             $bondPlaces = array_values(array_filter([$from, $to], static fn (?int $p): bool => $p !== null));
             $places = $this->lockPlaces($db, $bond['id'], $bondPlaces);
@@ -933,6 +988,19 @@ final class BondService
             }
             if ($back['from'] === null && $this->stock->row($here, $sku)['on_hand'] < $qty) {
                 throw new CwException('short_here', "item {$sku}: {$qty} to correct, {$this->stock->row($here, $sku)['on_hand']} here", 409);
+            }
+            if ($back['to'] !== null) {
+                $this->checkPlaceItems($db, [[(int) $back['to'], $sku]], $places);
+            }
+            $this->instant($db, $doc);
+            if ($o['kind'] === 'take_out') {
+                // L1 (BW37): units of a take-out's correction go back INTO the bond: only as a put-in could take them there (the item admitted, read
+                // above under its balance lock, and up to bond.put_in_from_main_until, judged on the posting's instant: #10, BW44).
+                $until = (string) (new Settings($db))->get('bond.put_in_from_main_until');
+                if ($this->ukDay() > $until) {
+                    throw new CwException('put_in_closed', "stock goes into the bond from here only until {$until} (bond.put_in_from_main_until): "
+                        . "{$o['number']} is not put back into it", 409, ['until' => $until]);
+                }
             }
             $newLine = $this->writeLine($db, $doc, 1, ['sku_id' => $sku, 'from_place_id' => $back['from'], 'to_place_id' => $back['to'], 'qty' => $qty],
                 ['rate' => (int) $o['pence_per_ml'], 'trial' => (int) $o['trial'] === 1], null, self::correctionSnapshot($o, $done, $qty, (int) $sofar['duty']));
@@ -1026,19 +1094,62 @@ final class BondService
 
     /**
      * The bond warehouse row FOR SHARE (L7, BW40): taken by every record (newDoc) and a count's posting before their places and balances, so
-     * switching the bond off the shops, which takes it FOR UPDATE before its balance locks, waits for them (and they for it).
+     * switching the bond off the shops, which takes it FOR UPDATE before its balance locks, waits for them (and they for it). Fix round 2 (#11,
+     * BW45): it is switched on, read under this lock (Warehouses::setActive switches it off under its FOR UPDATE, after notEmpty()): a record
+     * that read it on before the switch-off committed is refused here (409 bond_off), never booked into a switched-off warehouse.
      */
     private static function shareBond(Db $db, int $bondId): void
     {
-        $db->one('SELECT id FROM warehouse WHERE id = ? FOR SHARE', [$bondId]);
+        $w = $db->one('SELECT code, is_active FROM warehouse WHERE id = ? FOR SHARE', [$bondId]);
+        if ($w === null || (int) $w['is_active'] !== 1) {
+            throw new CwException('bond_off', 'the bonded warehouse ' . ($w['code'] ?? $bondId) . ' is switched off', 409);
+        }
     }
 
-    /** The bond warehouse row FOR UPDATE: the place set-up actions run one after the other. @return array{id: int, code: string} */
+    /** The bond warehouse row FOR UPDATE, switched on (#11): the place set-up actions run one after the other. @return array{id: int, code: string} */
     private function lockBond(Db $db): array
     {
         $b = $this->bond($db);
-        $db->one('SELECT id FROM warehouse WHERE id = ? FOR UPDATE', [$b['id']]);
+        if ((int) $db->value('SELECT is_active FROM warehouse WHERE id = ? FOR UPDATE', [$b['id']]) !== 1) {
+            throw new CwException('bond_off', "the bonded warehouse {$b['code']} is switched off", 409);
+        }
         return $b;
+    }
+
+    /**
+     * Every transaction of the service: the posting's instant is cleared at its start (a deadlock's retry takes a new one) and at its end.
+     *
+     * @template T
+     * @param \Closure(Db): T $fn
+     * @return T
+     */
+    private function tx(\Closure $fn): mixed
+    {
+        return $this->db->transaction(function (Db $db) use ($fn): mixed {
+            $this->instant = null;
+            try {
+                return $fn($db);
+            } finally {
+                $this->instant = null;
+            }
+        });
+    }
+
+    /**
+     * The posting's ONE instant (fix round 2, #10; BW44), taken after the record's locks (its places, the balances, its bond_stock rows): from
+     * here every time of the posting is this one (now(), nowDb(), ukDay()): the put-in deadline and the trial flag are judged on its UK day, and
+     * the record's posted_at, its lines, journal rows and ledger rows carry it. A record made posted in this transaction ($doc) gets it as its
+     * posted_at (its created_at stays when its row and number were taken, before the locks).
+     *
+     * @param array{id: int, number: string, at: string}|null $doc
+     */
+    private function instant(Db $db, ?array &$doc = null): void
+    {
+        $this->instant = ($this->clock)()->setTimezone(Clock::utc());
+        if ($doc !== null) {
+            $doc['at'] = Clock::db($this->instant);
+            $db->exec("UPDATE bond_doc SET posted_at = ? WHERE id = ? AND status = 'posted'", [$doc['at'], $doc['id']]);
+        }
     }
 
     private function hereId(): int
@@ -1209,6 +1320,29 @@ final class BondService
     }
 
     /**
+     * Fix round 2 (#3, BW46): a place never holds more than PLACE_ITEMS_MAX different items, so it is always counted whole on one sheet. $pairs:
+     * (place, item) the record puts units on; read under the places' locks (every record that changes a place locks its row).
+     *
+     * @param list<array{0: int, 1: int}> $pairs
+     * @param array<int, array<string, mixed>> $places the locked places
+     */
+    private function checkPlaceItems(Db $db, array $pairs, array $places): void
+    {
+        $into = [];
+        foreach ($pairs as [$p, $s]) {
+            $into[(int) $p][(int) $s] = true;
+        }
+        foreach ($into as $placeId => $skus) {
+            $held = array_map('intval', $db->column('SELECT sku_id FROM bond_stock WHERE place_id = ? AND qty > 0', [$placeId]));
+            $after = count(array_unique([...$held, ...array_keys($skus)]));
+            if ($after > self::PLACE_ITEMS_MAX && $after > count($held)) {
+                throw new CwException('place_full', ($places[$placeId]['code'] ?? "place {$placeId}") . " would hold {$after} different items: a place holds at most "
+                    . self::PLACE_ITEMS_MAX . ' (use another place)', 409, ['place_id' => $placeId, 'max' => self::PLACE_ITEMS_MAX]);
+            }
+        }
+    }
+
+    /**
      * @param list<int> $skus
      * @return array<int, array{opening_closed: bool}> the admitted ones (an open admission)
      */
@@ -1218,9 +1352,11 @@ final class BondService
             return [];
         }
         $out = [];
-        foreach ($db->all('SELECT sku_id, opening_closed_at FROM bond_item WHERE active_sku_id IN (' . implode(',', array_fill(0, count($skus), '?')) . ')',
-            array_values($skus)) as $r) {
-            $out[(int) $r['sku_id']] = ['opening_closed' => $r['opening_closed_at'] !== null];
+        // Fix round 2 (#6, BW49): an item's opening, once closed, stays closed for good, whatever admission period closed it (a withdrawal and a
+        // new admission never open it again).
+        foreach ($db->all('SELECT i.sku_id, EXISTS (SELECT 1 FROM bond_item o WHERE o.sku_id = i.sku_id AND o.opening_closed_at IS NOT NULL) AS closed '
+            . 'FROM bond_item i WHERE i.active_sku_id IN (' . implode(',', array_fill(0, count($skus), '?')) . ')', array_values($skus)) as $r) {
+            $out[(int) $r['sku_id']] = ['opening_closed' => (int) $r['closed'] === 1];
         }
         return $out;
     }
@@ -1424,9 +1560,10 @@ final class BondService
         return $name;
     }
 
+    /** The posting's instant once it is taken (instant()), else CW's clock now. */
     private function now(): DateTimeImmutable
     {
-        return ($this->clock)()->setTimezone(Clock::utc());
+        return $this->instant ?? ($this->clock)()->setTimezone(Clock::utc());
     }
 
     private function nowDb(): string
@@ -1438,10 +1575,5 @@ final class BondService
     private function ukDay(): string
     {
         return $this->now()->setTimezone(new \DateTimeZone('Europe/London'))->format('Y-m-d');
-    }
-
-    private static function ukDayOf(string $dbTime): string
-    {
-        return Clock::fromDb($dbTime)->setTimezone(new \DateTimeZone('Europe/London'))->format('Y-m-d');
     }
 }

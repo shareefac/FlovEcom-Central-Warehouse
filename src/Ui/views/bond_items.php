@@ -3,6 +3,11 @@
 // hold, open admissions first: the item, who admitted it and when, what the bond holds of it, its opening (closed with the count here, BW8).
 // The stock controller (bond.setup) admits an item (its CW number or barcode), ends an admission (only when the bond holds none of it) and
 // closes an item's opening (the units counted here must be what CW holds here); each with its note or reason.
+// Fix round 2 (#26, BW55): a search (CW number, name, barcode) and pages of BondViews::ITEMS_PAGE, the open admissions first, so every one of
+// them is reachable however many there are.
+$page = (int) ($list['page'] ?? 0);
+$prevHref = $page > 0 ? \CW\Ui\Html::url('/ui/bond/items', array_filter(['q' => $q === '' ? null : $q, 'page' => $page > 1 ? (string) ($page - 1) : null])) : null;
+$nextHref = ($list['more'] ?? false) ? \CW\Ui\Html::url('/ui/bond/items', array_filter(['q' => $q === '' ? null : $q, 'page' => (string) ($page + 1)])) : null;
 ?>
 <?= $head(\CW\Ui\Words::SEGMENT['bond_items']) ?>
 <?php if ($error !== null): ?>
@@ -23,7 +28,13 @@
   </form>
 </details>
 <?php endif; ?>
-<?php if ($rows === []): ?>
+<form class="toolbar" method="get" aria-label="<?= $word('UI', 'filter') ?>">
+  <div class="tb-search"><span class="ico ico-search" aria-hidden="true"></span><label class="visually-hidden" for="tb-q"><?= $word('BOND', 'search_items') ?></label><input id="tb-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="100" placeholder="<?= $word('BOND', 'search_items') ?>"></div>
+</form>
+<p class="muted bond-items-count"><?= $say('BOND', 'items_count', (int) ($list['active'] ?? 0), (int) ($list['ended'] ?? 0)) ?></p>
+<?php if ($rows === [] && $q !== ''): ?>
+<?= $empty(\CW\Ui\Words::BOND['none_found'], '', '/ui/bond/items', \CW\Ui\Words::BOND['clear']) ?>
+<?php elseif ($rows === []): ?>
 <?= $empty(\CW\Ui\Words::BOND['no_items'], \CW\Ui\Words::BOND['no_items_text']) ?>
 <?php else: ?>
 <div class="table-wrap">
@@ -79,5 +90,12 @@
   </tbody>
 </table>
 </div>
+<?php if ($prevHref !== null || $nextHref !== null): ?>
+<nav class="pager" aria-label="<?= $say('BOND', 'items_page', $page + 1) ?>">
+<?php if ($prevHref !== null): ?><a href="<?= $e($prevHref) ?>" rel="prev"><?= $word('QUEUE', 'previous') ?></a><?php endif; ?>
+  <span><?= $say('BOND', 'items_page', $page + 1) ?></span>
+<?php if ($nextHref !== null): ?><a href="<?= $e($nextHref) ?>" rel="next"><?= $word('QUEUE', 'next') ?></a><?php endif; ?>
+</nav>
+<?php endif; ?>
 <?php endif; ?>
 <?php endif; ?>

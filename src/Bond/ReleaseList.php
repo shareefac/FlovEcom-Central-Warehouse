@@ -14,16 +14,17 @@ use DateTimeImmutable;
  * buildings" made visible. Orders reserve, ship, cancel and return only here (MAIN); when the shops sold units the bond holds, MAIN's free figure
  * goes below 0 and the paid orders wait for a TAKE-OUT. Per item the bond holds (BOND on hand > 0), read only, no lock:
  *
- *   paid_short     units of PAID orders here not covered by what is here: paidShort() = max(0, allocated - max(0, on hand)) - the cap a take-out
- *                  started from this list re-reads under the MAIN lock (BondService::takeOut, fromReleaseList: R3-9; 409 over_shortage), so two
- *                  lists open at once can never take out twice for the same orders;
+ *   paid_short     units of PAID orders here not covered by what is here: paidShort() = max(0, allocated - max(0, on hand));
  *   packs_waiting  the paid packs (reservation units, each units_per_item: whole packs, R3-8) that what is here cannot pack, judged oldest paid
  *                  first: a pack fits only whole (a ten-pack with 5 here waits; the singles after it are packed from the 5);
  *   orders         the waiting paid orders, oldest first (shop, order, when paid, packs, units);
  *   holds_short    units of unpaid checkout holds not covered after the paid ones: shown apart, never suggested (they may never be paid);
  *   deficit        MAIN on hand below 0 (records say fewer than nothing: a dispatch with nothing recorded here): apart, never suggested (count
  *                  here first: a take-out would hide it);
- *   suggest        min(paid_short, the bond's on hand): what the page offers to take out; the keeper picks the places (places: where it is).
+ *   suggest        min(releasable(), the bond's on hand): what the page offers to take out; the keeper picks the places (places: where it is).
+ *                  releasable() = paid_short, but nothing while on hand here is below 0 (fix round 2, #2, BW43): the cap a take-out started from
+ *                  this list re-reads under the MAIN lock (BondService::takeOut, fromReleaseList: R3-9; 409 over_shortage / deficit_here), so two
+ *                  lists open at once never take out twice for the same orders, and a deficit is never filled by a take-out of the list;
  *
  * health() is bin/health_alert.php's BOND_RELEASE_WAITING: a paid order waiting longer than bond.release_alert_hours for a take-out.
  * Reads: the items with their balances here (one statement), their places (one per 1,000 items), and the paid units of each SHORT item only
@@ -45,10 +46,21 @@ final class ReleaseList
         $this->clock = $clock ?? static fn (): DateTimeImmutable => Clock::now();
     }
 
-    /** THE paid shortage here of one item, in units (the take-out cap of R3-9: BondService::takeOut reads the same under the MAIN lock). */
+    /** The paid shortage here of one item, in units: the units of paid orders here not covered by what is here (shown on the list). */
     public static function paidShort(int $onHand, int $allocated): int
     {
         return max(0, $allocated - max(0, $onHand));
+    }
+
+    /**
+     * THE units the list suggests and a take-out started from it may bring (the cap of R3-9: BondService::takeOut reads the same under the MAIN
+     * lock). Fix round 2 (#2, docs/decisions.md BW43): nothing while the records here are below 0. A take-out raises on hand here; with a deficit
+     * it would fill the deficit first, the same paid orders would read short again and a second take-out would release the same shortage twice
+     * (MAIN -5, 5 paid: two take-outs of 5 for 5 paid units). The deficit is shown apart and put right by a count here; then the paid shortage.
+     */
+    public static function releasable(int $onHand, int $allocated): int
+    {
+        return $onHand < 0 ? 0 : self::paidShort($onHand, $allocated);
     }
 
     /**
@@ -91,7 +103,7 @@ final class ReleaseList
                 'packs_waiting' => array_sum(array_column($waiting, 'packs')),
                 'holds_short' => max(0, $m['allocated'] + $m['held'] - max(0, $m['on_hand'])) - $paid,
                 'deficit' => max(0, -$m['on_hand']),
-                'suggest' => min($paid, max(0, $bondOnHand)),
+                'suggest' => min(self::releasable($m['on_hand'], $m['allocated']), max(0, $bondOnHand)),
                 'oldest_waiting_at' => $waiting === [] ? null : $waiting[0]['committed_at'],
                 'orders' => array_slice($waiting, 0, max(0, $ordersPerItem)),
                 'places' => $places[$sku] ?? [],

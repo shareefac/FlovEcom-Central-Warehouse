@@ -211,6 +211,12 @@ final class ItemOwners
             if ($sku['merged_into_sku_id'] !== null) {
                 throw new CwException('merged_item', "{$sku['code']} was merged into another item: mark that one", 409, ['field' => 'code']);
             }
+            // CW-1279 fix round 2 (#12, docs/decisions.md BW50): the bonded warehouse holds our own stock only; an item admitted to it is never a
+            // shop's own (read under the item's row, the lock BondService::admit takes: one of the two waits for the other)
+            if (\CW\Bond\BondGuard::admittedNow($db, [$id]) !== []) {
+                throw new CwException('bond_item', "{$sku['code']} is admitted to the bonded warehouse (our own stock): end its admission on Bond > Admitted items first", 409,
+                    ['field' => 'code']);
+            }
             $open = $db->one('SELECT id, channel_id FROM item_owner WHERE sku_id = ? AND to_at IS NULL', [$id]);
             if ($open !== null) {
                 throw new CwException('own_item_already', "{$sku['code']} is already marked as a shop's own item", 409, ['field' => 'code']);
@@ -446,6 +452,10 @@ final class ItemOwners
                 }
             }
             $out = ['added' => 0, 'already' => 0, 'bill' => null, 'bills' => []];
+            // CW-1279 fix round 2 (#12, BW50): none of them admitted to the bond (under their rows, as add())
+            foreach (\CW\Bond\BondGuard::admittedNow($db, $sorted) as $bonded) {
+                throw new CwException('bond_item', ($codes[$bonded] ?? "item {$bonded}") . ' is admitted to the bonded warehouse (our own stock): nothing written', 409);
+            }
             foreach ($sorted as $sku) {
                 if (!isset($codes[$sku])) {
                     throw new CwException('unknown_item', "there is no item {$sku}", 422);

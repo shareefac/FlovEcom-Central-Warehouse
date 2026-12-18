@@ -3,7 +3,10 @@
 // abandoned. Each item the place holds is a line (type what is there, 0 if none); the empty lines below are for an admitted item found there.
 // What the place should hold is NOT shown while counting; a line that differs comes back with what was there and a box for its reason (a
 // difference needs one). Posting sets the place to what was counted; the difference is booked at the bond only. Abandon: with a reason.
+// Fix round 2 (#16, BW57): "was there" shows only when the service judged a COMPLETE count and found a difference with no reason ($reveal),
+// and only on the lines whose count differs; a sheet sent back for anything else keeps every typed line and shows no expected figure.
 $typedLines = $typed['lines'] ?? [];
+$reveal = (bool) ($reveal ?? false);
 $held = [];
 foreach ($heldNow as $h) {
     $held[(string) ($names[$h['sku_id']] ?? '')] = $h['qty'];
@@ -19,7 +22,18 @@ for ($k = 0; $k < $extra; $k++) {
     $i++;
     $rows[$i] = ['item' => '', 'fixed' => false];
 }
-$checked = $typedLines !== [];
+$differs = static function (string $item, string $counted) use ($held): bool {
+    return $item !== '' && preg_match('/^\d{1,7}$/D', $counted) === 1 && (int) $counted !== ($held[$item] ?? 0);
+};
+$checked = false;
+if ($reveal) {
+    foreach ($rows as $n2 => $r) {
+        $t = $typedLines[$n2] ?? null;
+        if ($t !== null && $differs($r['fixed'] ? $r['item'] : (string) $t['item'], (string) $t['counted'])) {
+            $checked = true;
+        }
+    }
+}
 ?>
 <?php if ($canRecord): ?>
 <form class="record bond-count-sheet" method="post" action="<?= $u('/ui/bond/counts/' . $rec['id'] . '/post') ?>" data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>">
@@ -46,11 +60,11 @@ $checked = $typedLines !== [];
     </thead>
     <tbody>
 <?php foreach ($rows as $n2 => $r): ?>
-<?php $t = $typedLines[$n2] ?? ['item' => $r['item'], 'counted' => '', 'reason' => '']; $item = $r['fixed'] ? $r['item'] : (string) $t['item']; $was = $held[$item] ?? 0; ?>
+<?php $t = $typedLines[$n2] ?? ['item' => $r['item'], 'counted' => '', 'reason' => '']; $item = $r['fixed'] ? $r['item'] : (string) $t['item']; $was = $held[$item] ?? 0; $show = $checked && $differs($item, (string) $t['counted']); ?>
       <tr>
         <th scope="row"><?php if ($r['fixed']): ?><?= $e($item) ?><input type="hidden" name="item_<?= $e($n2) ?>" value="<?= $e($item) ?>"><?php else: ?><input type="text" name="item_<?= $e($n2) ?>" list="bond-items" value="<?= $e($item) ?>" maxlength="160" autocomplete="off" placeholder="<?= $word('BOND', 'found_item') ?>" aria-label="<?= $say('BOND', 'item_line', $n2) ?>"><?php endif; ?></th>
 <?php if ($checked): ?>
-        <td class="num" data-label="<?= $word('BOND', 'col_was') ?>"><?php if ($item !== ''): ?><?= $n($was) ?><?php endif; ?></td>
+        <td class="num" data-label="<?= $word('BOND', 'col_was') ?>"><?php if ($show): ?><?= $n($was) ?><?php endif; ?></td>
 <?php endif; ?>
         <td class="num" data-label="<?= $word('BOND', 'col_counted') ?>"><input type="text" name="counted_<?= $e($n2) ?>" value="<?= $e((string) $t['counted']) ?>" inputmode="numeric" maxlength="7" autocomplete="off" aria-label="<?= $say('BOND', 'counted_line', $n2) ?>"></td>
         <td data-label="<?= $word('BOND', 'reason') ?>"><input type="text" name="reason_<?= $e($n2) ?>" value="<?= $e((string) $t['reason']) ?>" maxlength="500" autocomplete="off" placeholder="<?= $word('BOND', 'reason_if_different') ?>" aria-label="<?= $say('BOND', 'reason_line', $n2) ?>"></td>

@@ -19,13 +19,21 @@ use CW\Settings;
  */
 final class BondViews
 {
-    /** The most rows a list page draws (its CSV holds them all, in pages of EXPORT_CHUNK). */
+    /** The most rows a list page draws (its CSV holds them all, in pages of EXPORT_CHUNK, all read in ONE snapshot: export*()). */
     public const PAGE_ROWS = 500;
     public const EXPORT_CHUNK = 2000;
+    /**
+     * A take-out line whose duty is not known (fix round 2, #19, BW54; the HMRC page's line and its totals, one rule): the duty status not said, or
+     * duty-liable with no ml or no duty worked out (a device kit with ml: ReceiptMath gives none). A line not liable is "no duty", known.
+     */
+    public const UNKNOWN_SQL = '(t.duty_liable IS NULL OR (t.duty_liable = 1 AND (t.liquid_ml IS NULL OR t.duty_pence IS NULL)))';
+    /** The admitted items a page of Admitted items lists (#26). */
+    public const ITEMS_PAGE = 100;
     /** The kinds of the records' list pages and their paths under /ui/bond. */
     public const KIND_PATH = ['put_in' => 'put-ins', 'take_out' => 'take-outs', 'move' => 'moves', 'count' => 'counts', 'correction' => 'corrections'];
 
-    public function __construct(private readonly Db $db)
+    /** @param int $exportChunk rows per read of a file (EXPORT_CHUNK; tests make it small) */
+    public function __construct(private readonly Db $db, private readonly int $exportChunk = self::EXPORT_CHUNK)
     {
     }
 
@@ -36,9 +44,11 @@ final class BondViews
     }
 
     /**
-     * Every place of the bond (levels and their spots), by code, with what each holds now.
+     * Every place of the bond (levels and their spots), by code, with what each holds now. `spots`: every spot a level ever had (a level that has
+     * spots is never split again: add a spot); `active_spots`: its spots switched on now (fix round 2, #17, BW52): a level with none of them on
+     * takes stock and is counted as a place of its own (BondService::checkInto, openCount), so the pages offer it by that figure.
      *
-     * @return list<array{id: int, code: string, name: string, parent_id: ?int, is_active: bool, counting: ?int, units: int, items: int, spots: int}>
+     * @return list<array{id: int, code: string, name: string, parent_id: ?int, is_active: bool, counting: ?int, units: int, items: int, spots: int, active_spots: int}>
      */
     public function places(int $bondId): array
     {
@@ -46,11 +56,12 @@ final class BondViews
         foreach ($this->db->all('SELECT p.id, p.code, p.name, p.parent_id, p.is_active, p.open_count_doc_id, '
             . '(SELECT COALESCE(SUM(s.qty), 0) FROM bond_stock s WHERE s.place_id = p.id) AS units, '
             . '(SELECT COUNT(*) FROM bond_stock s WHERE s.place_id = p.id AND s.qty > 0) AS items, '
-            . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id) AS spots '
+            . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id) AS spots, '
+            . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id AND c.is_active = 1) AS active_spots '
             . 'FROM bond_place p WHERE p.warehouse_id = ? ORDER BY p.code LIMIT 5000', [$bondId]) as $r) {
             $out[] = ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name'], 'parent_id' => $r['parent_id'] === null ? null : (int) $r['parent_id'],
                 'is_active' => (int) $r['is_active'] === 1, 'counting' => $r['open_count_doc_id'] === null ? null : (int) $r['open_count_doc_id'],
-                'units' => (int) $r['units'], 'items' => (int) $r['items'], 'spots' => (int) $r['spots']];
+                'units' => (int) $r['units'], 'items' => (int) $r['items'], 'spots' => (int) $r['spots'], 'active_spots' => (int) $r['active_spots']];
         }
         return $out;
     }
@@ -114,22 +125,37 @@ final class BondViews
     }
 
     /**
-     * The admitted items (open periods first, then the ended ones), with what the bond holds of each.
+     * The admitted items (open periods first, then the ended ones), with what the bond holds of each: ITEMS_PAGE a page from $page (0 first),
+     * $q finds an item's CW number, name or barcode (fix round 2, #26, BW55: every admission is reachable however many there are, the open ones
+     * first). An open admission shows its item's opening closed when ANY of its periods closed it (#6, BW49: closed for good).
      *
-     * @return list<array<string, mixed>>
+     * @return array{rows: list<array<string, mixed>>, page: int, more: bool, active: int, ended: int}
      */
-    public function admitted(int $bondId): array
+    public function admitted(int $bondId, string $q = '', int $page = 0): array
     {
+        $page = max(0, $page);
+        [$where, $args] = self::find($q, ['k.code', 'k.name']);
+        if ($where !== '') {
+            $where = substr($where, 0, -1) . ' OR EXISTS (SELECT 1 FROM sku_barcode b WHERE b.sku_id = k.id AND b.barcode = ?))';
+            $args[] = trim($q);
+        }
         $rows = $this->db->all('SELECT i.id, i.sku_id, k.code, k.name, i.admitted_at, i.admitted_actor, ua.display_name AS admitted_name, i.note, i.withdrawn_at, '
-            . 'uw.display_name AS withdrawn_name, i.withdrawn_actor, i.withdraw_reason, i.opening_closed_at, uc.display_name AS closed_name, i.opening_closed_actor, '
+            . 'uw.display_name AS withdrawn_name, i.withdrawn_actor, i.withdraw_reason, '
+            . 'COALESCE(i.opening_closed_at, IF(i.withdrawn_at IS NULL, (SELECT MIN(o.opening_closed_at) FROM bond_item o WHERE o.sku_id = i.sku_id), NULL)) AS opening_closed_at, '
+            . 'uc.display_name AS closed_name, i.opening_closed_actor, '
             . '(SELECT COALESCE(SUM(s.qty), 0) FROM bond_stock s JOIN bond_place p ON p.id = s.place_id WHERE p.warehouse_id = ? AND s.sku_id = i.sku_id) AS units '
             . 'FROM bond_item i JOIN sku k ON k.id = i.sku_id LEFT JOIN staff_user ua ON ua.id = i.admitted_by LEFT JOIN staff_user uw ON uw.id = i.withdrawn_by '
-            . 'LEFT JOIN staff_user uc ON uc.id = i.opening_closed_by ORDER BY i.withdrawn_at IS NULL DESC, k.name, i.id DESC LIMIT ' . self::PAGE_ROWS, [$bondId]);
-        return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'],
-            'admitted_at' => (string) $r['admitted_at'], 'admitted_by' => self::who($r['admitted_name'], $r['admitted_actor']), 'note' => $r['note'],
+            . "LEFT JOIN staff_user uc ON uc.id = i.opening_closed_by WHERE 1 = 1{$where} ORDER BY i.withdrawn_at IS NULL DESC, k.name, k.id, i.id DESC "
+            . 'LIMIT ' . (self::ITEMS_PAGE + 1) . ' OFFSET ' . ($page * self::ITEMS_PAGE), [$bondId, ...$args]);
+        $more = count($rows) > self::ITEMS_PAGE;
+        $counts = $this->db->one("SELECT COALESCE(SUM(i.withdrawn_at IS NULL), 0) AS active, COALESCE(SUM(i.withdrawn_at IS NOT NULL), 0) AS ended FROM bond_item i "
+            . "JOIN sku k ON k.id = i.sku_id WHERE 1 = 1{$where}", $args) ?? ['active' => 0, 'ended' => 0];
+        return ['rows' => array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''),
+            'name' => (string) $r['name'], 'admitted_at' => (string) $r['admitted_at'], 'admitted_by' => self::who($r['admitted_name'], $r['admitted_actor']), 'note' => $r['note'],
             'active' => $r['withdrawn_at'] === null, 'withdrawn_at' => $r['withdrawn_at'], 'withdrawn_by' => self::who($r['withdrawn_name'], $r['withdrawn_actor']),
             'withdraw_reason' => $r['withdraw_reason'], 'opening_closed_at' => $r['opening_closed_at'], 'opening_closed_by' => self::who($r['closed_name'], $r['opening_closed_actor']),
-            'units' => (int) $r['units']], $rows);
+            'units' => (int) $r['units']], array_slice($rows, 0, self::ITEMS_PAGE)), 'page' => $page, 'more' => $more, 'active' => (int) $counts['active'],
+            'ended' => (int) $counts['ended']];
     }
 
     /**
@@ -164,14 +190,25 @@ final class BondViews
         return null;
     }
 
-    /** A place named on a form by its code (B3-02 or B3-02-01, any case, the name after it allowed); null when the bond has none such. */
+    /**
+     * A place named on a form by its WHOLE code (B3-02 or B3-02-01, any case), alone or followed by a space and the place's own name (as the
+     * form's list writes it); null otherwise. Fix round 2 (#18, BW53): a code is never read from the front of a longer one ("B3-02-1" is not
+     * B3-02, "B3-02-01-03" is not B3-02-01), and text after it must be the place's name.
+     */
     public function placeFromText(int $bondId, string $text): ?int
     {
-        if (preg_match('/^\s*([A-Ha-h][1-9]-\d{2}(?:-\d{2})?)\b/', $text, $m) !== 1) {
+        if (preg_match('/^\s*([A-Ha-h][1-9]-\d{2}(?:-\d{2})?)(?:\s+(.*?))?\s*$/sDu', $text, $m) !== 1) {
             return null;
         }
-        $id = $this->db->value('SELECT id FROM bond_place WHERE warehouse_id = ? AND code = ?', [$bondId, strtoupper($m[1])]);
-        return $id === null ? null : (int) $id;
+        $p = $this->db->one('SELECT id, name FROM bond_place WHERE warehouse_id = ? AND code = ?', [$bondId, strtoupper($m[1])]);
+        if ($p === null) {
+            return null;
+        }
+        $rest = trim((string) preg_replace('/\s+/u', ' ', $m[2] ?? ''));
+        if ($rest !== '' && mb_strtolower($rest) !== mb_strtolower(trim((string) $p['name'])) && strtoupper($rest) !== strtoupper($m[1])) {
+            return null;
+        }
+        return (int) $p['id'];
     }
 
     /**
@@ -266,7 +303,7 @@ final class BondViews
 
     /**
      * The period's totals of the HMRC page: units and ml out (corrections netted), the duty owed (lines on or after bond.duty_from) and the
-     * trial's duty (before it: no duty owed), lines whose duty cannot be known (no ml, duty status not said).
+     * trial's duty (before it: no duty owed), lines whose duty cannot be known (UNKNOWN_SQL: the rule of BondController::dutyState).
      *
      * @return array{lines: int, units: int, ml_tenths: int, duty_owed: int, duty_trial: int, unknown: int}
      */
@@ -275,7 +312,7 @@ final class BondViews
         [$sql, $args] = $this->takeOutSql($from, $to, $q);
         $r = $this->db->one('SELECT COUNT(*) AS n, COALESCE(SUM(t.units), 0) AS units, COALESCE(SUM(t.tenths), 0) AS tenths, '
             . 'COALESCE(SUM(IF(t.trial = 0, t.duty_pence, 0)), 0) AS owed, COALESCE(SUM(IF(t.trial = 1, t.duty_pence, 0)), 0) AS trial_duty, '
-            . 'COALESCE(SUM(t.liquid_ml IS NULL OR t.duty_liable IS NULL), 0) AS unknown FROM (SELECT l.trial, l.duty_pence, l.liquid_ml, l.duty_liable, '
+            . 'COALESCE(SUM(' . self::UNKNOWN_SQL . '), 0) AS unknown FROM (SELECT l.trial, l.duty_pence, l.liquid_ml, l.duty_liable, '
             . "IF(d.kind = 'correction', -l.qty, l.qty) AS units, IF(d.kind = 'correction', -1, 1) * l.qty * ROUND(COALESCE(l.liquid_ml, 0) * 10) AS tenths "
             . substr($sql, strpos($sql, ' FROM bond_line l')) . ') t', $args) ?? [];
         return ['lines' => (int) ($r['n'] ?? 0), 'units' => (int) ($r['units'] ?? 0), 'ml_tenths' => (int) ($r['tenths'] ?? 0), 'duty_owed' => (int) ($r['owed'] ?? 0),
@@ -327,6 +364,48 @@ final class BondViews
             'pence_per_ml' => (int) $r['pence_per_ml'], 'duty_pence' => $r['duty_pence'] === null ? null : (int) $r['duty_pence'], 'trial' => (int) $r['trial'] === 1,
             'who' => self::who($r['who_name'], $r['actor']), 'ledger_id' => $r['ledger_id'] === null ? null : (int) $r['ledger_id'],
             'main_ledger_id' => $r['main_ledger_id'] === null ? null : (int) $r['main_ledger_id']], $rows);
+    }
+
+    /**
+     * The files (fix round 2, #20, BW56): every row of a list read in pages of exportChunk, ALL the pages in ONE read-only snapshot
+     * (Ops\Snapshot::read: REPEATABLE READ, WITH CONSISTENT SNAPSHOT), in an order no two rows share: a record posted or a move made while the
+     * file is read is either in it whole or not at all, never a row twice or a row missed at a page's edge.
+     *
+     * @return list<array<string, mixed>> what stockByPlace() gives, every row
+     */
+    public function exportStock(int $bondId, string $q = ''): array
+    {
+        return $this->pages(fn (int $at): array => $this->stockByPlace($bondId, $q, $this->exportChunk, $at));
+    }
+
+    /** @return list<array<string, mixed>> what takeOutLines() gives, every row of the period, newest first */
+    public function exportTakeOutLines(?string $from, ?string $to, string $q = ''): array
+    {
+        return $this->pages(fn (int $at): array => $this->takeOutLines($from, $to, $q, $this->exportChunk, $at));
+    }
+
+    /** @return list<array<string, mixed>> what journal() gives, every row of the period, oldest first */
+    public function exportJournal(?string $from, ?string $to, string $q = ''): array
+    {
+        return $this->pages(fn (int $at): array => $this->journal($from, $to, $q, $this->exportChunk, $at, true));
+    }
+
+    /**
+     * @param \Closure(int): list<array<string, mixed>> $page the rows from an offset
+     * @return list<array<string, mixed>>
+     */
+    private function pages(\Closure $page): array
+    {
+        return \CW\Ops\Snapshot::read($this->db, function () use ($page): array {
+            $out = [];
+            for ($at = 0; ; $at += $this->exportChunk) {
+                $rows = $page($at);
+                array_push($out, ...$rows);
+                if (count($rows) < $this->exportChunk) {
+                    return $out;
+                }
+            }
+        });
     }
 
     /** @return array{on: bool, by: ?string, at: ?string, reason: ?string} the shops' switch now and its last change (config_change) */

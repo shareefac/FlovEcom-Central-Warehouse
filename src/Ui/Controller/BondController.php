@@ -122,14 +122,9 @@ final class BondController
         $bond = $v->bond();
         $out = new CsvWriter([['place', 'text'], ['place_name', 'text'], ['cw_number', 'text'], ['item', 'text'], ['barcode', 'text'], ['units', 'number'],
             ['ml_per_unit', 'number'], ['ml_total', 'number']]);
-        for ($at = 0; $bond !== null; $at += BondViews::EXPORT_CHUNK) {
-            $rows = $v->stockByPlace($bond['id'], self::q($ctx), BondViews::EXPORT_CHUNK, $at);
-            foreach ($rows as $r) {
-                $out->add([$r['place'], $r['place_name'], $r['code'], $r['name'], (string) ($r['barcode'] ?? ''), $r['qty'], $r['ml'], self::plainMl($r['ml_total'])]);
-            }
-            if (count($rows) < BondViews::EXPORT_CHUNK) {
-                break;
-            }
+        // fix round 2 (#20, BW56): every page of the file in ONE snapshot
+        foreach ($bond === null ? [] : $v->exportStock($bond['id'], self::q($ctx)) as $r) {
+            $out->add([$r['place'], $r['place_name'], $r['code'], $r['name'], (string) ($r['barcode'] ?? ''), $r['qty'], $r['ml'], self::plainMl($r['ml_total'])]);
         }
         return FilesController::download($out->output(), 'text/csv; charset=utf-8', 'bond-stock.csv');
     }
@@ -155,16 +150,10 @@ final class BondController
         $out = new CsvWriter([['at_uk', 'text'], ['record', 'text'], ['kind', 'text'], ['line', 'number'], ['place', 'text'], ['cw_number', 'text'], ['item', 'text'],
             ['barcode', 'text'], ['units', 'number'], ['place_holds_after', 'number'], ['ml_per_unit', 'number'], ['ml', 'number'], ['duty_liable', 'text'],
             ['pence_per_ml', 'number'], ['line_duty_gbp', 'number'], ['trial', 'text'], ['who', 'text'], ['ledger_row', 'number'], ['ledger_row_here', 'number']]);
-        for ($at = 0; ; $at += BondViews::EXPORT_CHUNK) {
-            $rows = $v->journal($from, $to, self::q($ctx), BondViews::EXPORT_CHUNK, $at, true);
-            foreach ($rows as $r) {
-                $out->add([self::uk($r['at']), $r['number'], Words::of('BOND_KIND', $r['kind']), $r['line_no'], $r['place'], $r['code'], $r['name'], (string) ($r['barcode'] ?? ''),
-                    $r['delta'], $r['qty_after'], $r['ml'], self::plainMl($r['ml_total']), $r['duty_liable'] === null ? '' : ($r['duty_liable'] ? 'yes' : 'no'),
-                    $r['pence_per_ml'], $r['duty_pence'] === null ? null : self::gbp($r['duty_pence']), $r['trial'] ? 'yes' : 'no', $r['who'], $r['ledger_id'], $r['main_ledger_id']]);
-            }
-            if (count($rows) < BondViews::EXPORT_CHUNK) {
-                break;
-            }
+        foreach ($v->exportJournal($from, $to, self::q($ctx)) as $r) {
+            $out->add([self::uk($r['at']), $r['number'], Words::of('BOND_KIND', $r['kind']), $r['line_no'], $r['place'], $r['code'], $r['name'], (string) ($r['barcode'] ?? ''),
+                $r['delta'], $r['qty_after'], $r['ml'], self::plainMl($r['ml_total']), $r['duty_liable'] === null ? '' : ($r['duty_liable'] ? 'yes' : 'no'),
+                $r['pence_per_ml'], $r['duty_pence'] === null ? null : self::gbp($r['duty_pence']), $r['trial'] ? 'yes' : 'no', $r['who'], $r['ledger_id'], $r['main_ledger_id']]);
         }
         return FilesController::download($out->output(), 'text/csv; charset=utf-8', 'bond-journal.csv');
     }
@@ -208,15 +197,7 @@ final class BondController
         $out = new CsvWriter([['date_uk', 'text'], ['time_uk', 'text'], ['record', 'text'], ['kind', 'text'], ['corrects', 'text'], ['who', 'text'], ['cw_number', 'text'],
             ['item', 'text'], ['units', 'number'], ['ml_per_unit', 'number'], ['ml', 'number'], ['place', 'text'], ['duty_liable', 'text'], ['pence_per_ml', 'number'],
             ['duty_gbp', 'number'], ['duty', 'text']]);
-        $rows = [];
-        for ($at = 0; ; $at += BondViews::EXPORT_CHUNK) {
-            $page = $v->takeOutLines($from, $to, self::q($ctx), BondViews::EXPORT_CHUNK, $at);
-            array_push($rows, ...$page);
-            if (count($page) < BondViews::EXPORT_CHUNK) {
-                break;
-            }
-        }
-        foreach (array_reverse($rows) as $r) {
+        foreach (array_reverse($v->exportTakeOutLines($from, $to, self::q($ctx))) as $r) {
             $back = $r['kind'] === 'correction';
             $units = $back ? -$r['qty'] : $r['qty'];
             $t = \CW\Clock::fromDb($r['at'])->setTimezone(new \DateTimeZone('Europe/London'));
@@ -244,6 +225,9 @@ final class BondController
             $vars['admitted'] = $v->admittedChoices();
             $vars['heldNow'] = BondService::heldAt($ctx->db, (int) $rec['place_id']);
             $vars['names'] = self::names($ctx->db, array_column($vars['heldNow'], 'sku_id'));
+            // BW30 + fix round 2 (#16, BW57): what was there is shown only when a COMPLETE count (every line counted, all checks passed) differs,
+            // and only on the lines that differ; never for a sheet sent with a line missing or wrong.
+            $vars['reveal'] = $error?->errorCode === 'reason_required';
         }
         return $ctx->page('bond_record', $vars, $error?->httpStatus ?? 200, ['title' => $rec['number'], 'notice' => $vars['notice']]);
     }
@@ -281,7 +265,8 @@ final class BondController
     public function create(Context $ctx, string $kind): HtmlResponse
     {
         $req = $ctx->req;
-        $rows = max(1, min(self::FORM_LINES_MAX, (int) ($req->field('rows') ?? self::FORM_LINES)));
+        $sent = (int) ($req->field('rows') ?? self::FORM_LINES);
+        $rows = max(1, min(self::FORM_LINES_MAX, $sent));
         $typed = ['rows' => $rows, 'note' => (string) ($req->field('note') ?? ''), 'reason' => (string) ($req->field('reason') ?? ''),
             'release' => $kind === 'take_out' && $req->field('release') === '1' ? '1' : '', 'form_key' => (string) ($req->field(FormOnce::FIELD) ?? ''), 'lines' => []];
         for ($i = 1; $i <= $rows; $i++) {
@@ -297,6 +282,10 @@ final class BondController
             return $this->newRecord($ctx, $kind, null, $typed);
         }
         try {
+            if ($sent > self::FORM_LINES_MAX) {
+                // fix round 2 (#3, BW46): a form longer than the page draws is refused whole, never cut
+                throw new CwException('form_too_long', "a form has at most " . self::FORM_LINES_MAX . " lines: {$sent} were sent, nothing was saved", 422);
+            }
             $lines = $this->lines($ctx, $kind, $typed['lines']);
             $request = ['kind' => $kind, 'lines' => $lines, 'note' => $typed['note'], 'reason' => $typed['reason'], 'release' => $typed['release']];
             $key = (string) $req->field(FormOnce::FIELD);
@@ -396,8 +385,9 @@ final class BondController
         $v = new BondViews($ctx->db);
         $bond = $v->bond();
         [$from, $to] = self::days($ctx);
+        // fix round 2 (#17, BW52): a level is counted as a place of its own while none of its spots is switched on (BondService::openCount)
         $places = $bond === null ? [] : array_values(array_filter($v->places($bond['id']),
-            static fn (array $p): bool => $p['is_active'] && $p['counting'] === null && $p['spots'] === 0));
+            static fn (array $p): bool => $p['is_active'] && $p['counting'] === null && $p['active_spots'] === 0));
         return $ctx->page('bond_counts', ['bond' => $bond, 'rows' => $v->records('count', $from, $to, self::q($ctx)), 'from' => $from, 'to' => $to, 'q' => self::q($ctx),
             'places' => $places, 'canRecord' => $ctx->me()->can('bond.record'), 'formKey' => FormOnce::newKey(), 'typed' => $typed,
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx), $error?->httpStatus ?? 200,
@@ -426,40 +416,56 @@ final class BondController
     /**
      * POST /ui/bond/counts/{id}/post: the counted units of every item at the place (the items it holds and any found; each line once). A
      * difference without a reason comes back to the sheet with the differences shown and their reason boxes (nothing booked).
+     *
+     * Fix round 2 (docs/decisions.md BW46, BW57, BW58): EVERY line sent is read before any is judged (a refusal shows the sheet with all that was
+     * typed); a sheet of more than BondService::COUNT_LINES_MAX lines is refused whole, never cut (#3); a sheet that was posted meanwhile is "already
+     * posted" only when it was posted by this very sheet (the version it carried, the same lines, counts and reasons): other figures are a 409
+     * conflict, never "Count posted" (#15).
      */
     public function postCount(Context $ctx): HtmlResponse
     {
         $id = $ctx->id();
         $req = $ctx->req;
         $typed = ['version' => (int) ($req->field('version') ?? 0), 'lines' => []];
-        $rows = max(1, min(BondService::MAX_LINES, (int) ($req->field('rows') ?? 0)));
+        $sent = (int) ($req->field('rows') ?? 0);
+        $rows = max(1, min(BondService::COUNT_LINES_MAX, $sent));
+        $lines = [];
         try {
-            $v = new BondViews($ctx->db);
-            $lines = [];
-            $seen = [];
+            if ($sent > BondService::COUNT_LINES_MAX) {
+                throw new CwException('count_too_long', 'a count sheet has at most ' . BondService::COUNT_LINES_MAX . " lines: {$sent} were sent, nothing was posted", 422);
+            }
+            // Every line first, as typed (#16): a refusal shows the sheet with all of it.
             for ($i = 1; $i <= $rows; $i++) {
-                $item = trim((string) ($req->field("item_{$i}") ?? ''));
-                $counted = trim((string) ($req->field("counted_{$i}") ?? ''));
-                $reason = trim((string) ($req->field("reason_{$i}") ?? ''));
-                $typed['lines'][$i] = ['item' => mb_substr($item, 0, 160), 'counted' => mb_substr($counted, 0, 12), 'reason' => mb_substr($reason, 0, 500)];
-                if ($item === '' && $counted === '') {
+                $typed['lines'][$i] = ['item' => mb_substr(trim((string) ($req->field("item_{$i}") ?? '')), 0, 160),
+                    'counted' => mb_substr(trim((string) ($req->field("counted_{$i}") ?? '')), 0, 12),
+                    'reason' => mb_substr(trim((string) ($req->field("reason_{$i}") ?? '')), 0, 500)];
+            }
+            $v = new BondViews($ctx->db);
+            $seen = [];
+            foreach ($typed['lines'] as $i => $t) {
+                if ($t['item'] === '' && $t['counted'] === '') {
                     continue;
                 }
-                $sku = $v->skuFromText($item) ?? throw new CwException('form_item', "line {$i}: no such item", 422, ['line' => $i]);
-                if (preg_match('/^\d{1,7}$/D', $counted) !== 1) {
+                $sku = $v->skuFromText($t['item']) ?? throw new CwException('form_item', "line {$i}: no such item", 422, ['line' => $i]);
+                if (preg_match('/^\d{1,7}$/D', $t['counted']) !== 1) {
                     throw new CwException('form_counted', "line {$i}: counted", 422, ['line' => $i]);
                 }
                 if (isset($seen[$sku])) {
                     throw new CwException('item_twice', "line {$i}: twice", 422, ['line' => $i]);
                 }
                 $seen[$sku] = true;
-                $lines[] = ['sku_id' => $sku, 'counted' => (int) $counted, 'reason' => $reason === '' ? null : $reason];
+                $lines[] = ['sku_id' => $sku, 'counted' => (int) $t['counted'], 'reason' => $t['reason'] === '' ? null : $t['reason']];
             }
             (new BondService($ctx->db))->postCount($ctx->caller(), $id, $typed['version'], $lines);
         } catch (CwException $e) {
-            if (self::alreadyDone($ctx->db, $id, 'posted', $typed['version'], $e)) {
-                // the same sheet sent twice (a double click, the back button): the first posted it; show it, as a replayed form would
-                return HtmlResponse::redirect(Html::url(self::PATH . '/counts/' . $id, ['notice' => 'count_posted']));
+            $done = self::alreadyDone($ctx->db, $id, 'posted', $typed['version'], $e);
+            if ($done !== null) {
+                if ($done === self::countPayload($lines)) {
+                    // the same sheet sent twice (a double click, the back button): the first posted it; show it, as a replayed form would
+                    return HtmlResponse::redirect(Html::url(self::PATH . '/counts/' . $id, ['notice' => 'count_posted']));
+                }
+                // posted meanwhile with other figures (someone else's sheet of the same version): theirs stands, these were not kept
+                $e = new CwException('count_conflict', 'this count was posted meanwhile with other figures: what you typed was not kept', 409);
             }
             return $this->record($ctx, 'count', $e, $typed);
         }
@@ -471,13 +477,15 @@ final class BondController
     {
         $id = $ctx->id();
         $typed = ['abandon_reason' => (string) ($ctx->req->field('reason') ?? '')];
+        $version = (int) ($ctx->req->field('version') ?? 0);
         try {
-            (new BondService($ctx->db))->abandonCount($ctx->caller(), $id, (int) ($ctx->req->field('version') ?? 0), $typed['abandon_reason']);
+            (new BondService($ctx->db))->abandonCount($ctx->caller(), $id, $version, $typed['abandon_reason']);
         } catch (CwException $e) {
-            if (self::alreadyDone($ctx->db, $id, 'abandoned', (int) ($ctx->req->field('version') ?? 0), $e)) {
+            $done = self::alreadyDone($ctx->db, $id, 'abandoned', $version, $e);
+            if ($done !== null && $done === self::text($typed['abandon_reason'])) {
                 return HtmlResponse::redirect(Html::url(self::PATH . '/counts/' . $id, ['notice' => 'count_abandoned']));
             }
-            return $this->record($ctx, 'count', $e, $typed);
+            return $this->record($ctx, 'count', $done === null ? $e : new CwException('count_conflict', 'this count was closed meanwhile', 409), $typed);
         }
         return HtmlResponse::redirect(Html::url(self::PATH . '/counts/' . $id, ['notice' => 'count_abandoned']));
     }
@@ -497,17 +505,45 @@ final class BondController
     }
 
     /**
-     * Whether a count sheet's post or abandon refused as "not open" / "changed" was done by the very form sent again: the sheet is now $status
-     * at exactly the next version of the one the form carried (the sheet's version moves once, by the posting or the abandon). Then the
-     * second press shows the result (one effect per form, as FormOnce answers a record's form).
+     * Whether a count sheet's post or abandon refused as "not open" / "changed" met a sheet closed exactly ONE step after the version the form
+     * carried (the sheet's version moves once, by the posting or the abandon) the way the form asks ($status): then what it was closed WITH, to
+     * compare with what the form sent (#15, BW58): a posting's lines (countPayload()), an abandon's reason. null: not that case.
      */
-    private static function alreadyDone(Db $db, int $id, string $status, int $version, CwException $e): bool
+    private static function alreadyDone(Db $db, int $id, string $status, int $version, CwException $e): ?string
     {
         if (!in_array($e->errorCode, ['not_open', 'version_conflict'], true) || $version < 1) {
-            return false;
+            return null;
         }
-        $d = $db->one("SELECT status, version FROM bond_doc WHERE id = ? AND kind = 'count'", [$id]);
-        return $d !== null && (string) $d['status'] === $status && (int) $d['version'] === $version + 1;
+        $d = $db->one("SELECT status, version, abandon_reason FROM bond_doc WHERE id = ? AND kind = 'count'", [$id]);
+        if ($d === null || (string) $d['status'] !== $status || (int) $d['version'] !== $version + 1) {
+            return null;
+        }
+        if ($status === 'abandoned') {
+            return self::text((string) $d['abandon_reason']);
+        }
+        return self::countPayload(array_map(static fn (array $l): array => ['sku_id' => (int) $l['sku_id'], 'counted' => (int) $l['counted'], 'reason' => $l['reason']],
+            $db->all('SELECT sku_id, counted, reason FROM bond_line WHERE doc_id = ?', [$id])));
+    }
+
+    /**
+     * A count's lines as one comparable text: each item once, by id, with its count and its reason as BondService keeps it (spaces folded, none = '').
+     *
+     * @param list<array{sku_id: int, counted: int, reason: ?string}> $lines
+     */
+    private static function countPayload(array $lines): string
+    {
+        $out = [];
+        foreach ($lines as $l) {
+            $out[(int) $l['sku_id']] = [(int) $l['counted'], self::text((string) ($l['reason'] ?? ''))];
+        }
+        ksort($out);
+        return json_encode($out, JSON_THROW_ON_ERROR);
+    }
+
+    /** A reason as the service keeps it: trimmed, its spaces folded to one. */
+    private static function text(string $s): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', $s));
     }
 
     /** @return array<string, mixed>|null the selling side's list (its shape: B2_API ReleaseList::items), null when it is not in this build */
@@ -626,11 +662,15 @@ final class BondController
     // Admitted items
     // ------------------------------------------------------------------------------------------------------------------------------------
 
+    /** Admitted items (fix round 2, #26, BW55): a search box (CW number, name, barcode) and pages, the open admissions first. */
     public function items(Context $ctx, ?CwException $error = null, array $typed = []): HtmlResponse
     {
         $v = new BondViews($ctx->db);
         $bond = $v->bond();
-        return $ctx->page('bond_items', ['bond' => $bond, 'rows' => $bond === null ? [] : $v->admitted($bond['id']), 'canSetup' => $ctx->me()->can('bond.setup'),
+        $q = self::q($ctx);
+        $page = preg_match('/^\d{1,6}$/D', (string) ($ctx->req->param('page') ?? '')) === 1 ? (int) $ctx->req->param('page') : 0;
+        $list = $bond === null ? ['rows' => [], 'page' => 0, 'more' => false, 'active' => 0, 'ended' => 0] : $v->admitted($bond['id'], $q, $page);
+        return $ctx->page('bond_items', ['bond' => $bond, 'rows' => $list['rows'], 'list' => $list, 'q' => $q, 'canSetup' => $ctx->me()->can('bond.setup'),
             'typed' => $typed, 'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx),
             $error?->httpStatus ?? 200, ['title' => Words::SEGMENT['bond_items'], 'notice' => self::notice($ctx)['notice']]);
     }
@@ -673,9 +713,15 @@ final class BondController
     /** POST /ui/bond/shops (bond.setup): the switch "Show bond stock on the shops" through the selling side's Bond\BondSwitch, with a reason. */
     public function shopsChange(Context $ctx): HtmlResponse
     {
-        $typed = ['on' => $ctx->req->field('on') === '1', 'reason' => (string) ($ctx->req->field('reason') ?? ''), 'seen' => (string) ($ctx->req->field('seen') ?? '')];
-        $seen = preg_match('/^\d{1,9}$/D', $typed['seen']) === 1 ? (int) $typed['seen'] : null;
+        $on = (string) ($ctx->req->field('on') ?? '');
+        $typed = ['on' => $on === '1', 'reason' => (string) ($ctx->req->field('reason') ?? ''), 'seen' => (string) ($ctx->req->field('seen') ?? '')];
         try {
+            // fix round 2 (#22, BW59): the page's form always says which way (on = 0 or 1) and the version it showed; a form without either is
+            // refused (400), never read as "off" or as "no check" (a stale page would undo someone's switch and resync every shop)
+            if (!in_array($on, ['0', '1'], true) || preg_match('/^\d{1,9}$/D', $typed['seen']) !== 1) {
+                throw new CwException('bad_switch_form', 'the switch\'s form says on (0 or 1) and the version the page showed: reload the page', 400);
+            }
+            $seen = (int) $typed['seen'];
             if (self::$switchService !== null) {
                 $r = (self::$switchService)($ctx->db, $ctx->caller(), $typed['on'], $typed['reason'], $seen);
             } elseif (class_exists('CW\\Bond\\BondSwitch')) {
@@ -752,9 +798,12 @@ final class BondController
     /** owed | trial | not_liable | unknown: what a take-out line's duty is (the HMRC page and file). @param array<string, mixed> $l */
     public static function dutyState(array $l): string
     {
+        // fix round 2 (#19, BW54; BondViews::UNKNOWN_SQL is the totals' same rule): duty-liable with no ml or no duty worked out (a device kit with
+        // ml) is "not known", never "no duty"; only a line whose item is not duty-liable is "no duty"
         return match (true) {
-            $l['duty_liable'] === null || $l['ml'] === null => 'unknown',
-            $l['duty_liable'] === false || $l['duty_pence'] === null => 'not_liable',
+            $l['duty_liable'] === null => 'unknown',
+            $l['duty_liable'] === false => 'not_liable',
+            $l['ml'] === null || $l['duty_pence'] === null => 'unknown',
             $l['trial'] => 'trial',
             default => 'owed',
         };

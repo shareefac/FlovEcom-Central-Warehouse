@@ -31,7 +31,8 @@
 --   warehouse and channel_warehouse: ONE ALTER each (a column, a check, a key; both tables hold a handful of rows). staff_role: ONE ALTER of the
 --   column's list, ALGORITHM = COPY, LOCK = SHARED (as 0088; reads go on), only while the list is 0088's exactly; the list with bond_keeper
 --   already: nothing; anything else: the file STOPS at its FIRST statement (a select of a column that does not exist), nothing changed and 0107
---   NOT recorded.
+--   NOT recorded. channel_warehouse.shows_stock found already: it must be 0107's whole (type, default, its check), else the file STOPS at its
+--   SECOND statement the same way (fix round 2, #25).
 -- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND (once 0107 is recorded): the columns, tables, settings, permission rows and the job's word. The
 -- release before refuses a schema with a migration it has no file for, so the way back is the ROLLBACK build (branch cw1279-bond-rollback: the
 -- release before + this file byte for byte + the grants of the new tables, so the old build never gives them UPDATE or DELETE), and ONLY while
@@ -44,6 +45,21 @@ SET @cw_0107_guard = IF(@cw_0107_type IN ('enum(''viewer'',''mapper'',''mapping_
     'enum(''viewer'',''mapper'',''mapping_lead'',''warehouse'',''manager'',''admin'',''buyer'',''purchasing_manager'',''goods_in'',''purchasing_desk'',''stock_controller'',''reviewer'',''accountant'',''auditor'',''people_manager'',''finance'',''delivery_bills'',''expenses'',''owner_view'',''bond_keeper'')'),
   'DO 0', 'SELECT cw_0107_stops_staff_role_role_is_not_0088s_list FROM staff_role LIMIT 0');
 PREPARE cw_0107 FROM @cw_0107_guard;
+EXECUTE cw_0107;
+DEALLOCATE PREPARE cw_0107;
+
+-- SECOND: channel_warehouse.shows_stock, when it is there already (a run again after a stop: its ALTER below runs only while the column is
+-- missing), must be exactly 0107's: TINYINT(1) NOT NULL DEFAULT 0 with its enforced check ck_channel_warehouse_shows. Anything else (another
+-- default, no check, another check) STOPS the file here, nothing changed and 0107 NOT recorded (fix round 2, the Codex final review #25).
+SET @cw_0107_shows = (SELECT IF(COUNT(*) = 0 OR (MAX(c.COLUMN_TYPE) = 'tinyint(1)' AND MAX(c.IS_NULLABLE) = 'NO' AND MAX(c.COLUMN_DEFAULT) = '0' AND MAX(c.EXTRA) = ''
+    AND (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS k
+           ON k.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = t.CONSTRAINT_NAME
+         WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME = 'channel_warehouse' AND t.CONSTRAINT_TYPE = 'CHECK' AND t.ENFORCED = 'YES'
+           AND t.CONSTRAINT_NAME = 'ck_channel_warehouse_shows'
+           AND REPLACE(REPLACE(k.CHECK_CLAUSE, '`', ''), ' ', '') = '((shows_stockin(0,1))and((shows_stock=0)or(is_sellable=0)))') = 1),
+  'DO 0', 'SELECT cw_0107_stops_channel_warehouse_shows_stock_is_not_0107s FROM channel_warehouse LIMIT 0')
+  FROM information_schema.COLUMNS c WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = 'channel_warehouse' AND c.COLUMN_NAME = 'shows_stock');
+PREPARE cw_0107 FROM @cw_0107_shows;
 EXECUTE cw_0107;
 DEALLOCATE PREPARE cw_0107;
 

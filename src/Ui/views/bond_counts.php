@@ -2,6 +2,7 @@
 // Bond > Counts (CW-1279; PLAN s4, R3-7; the owner, 18 Dec 2026: "the stock on the other warehouse count never should be worng"; docs/
 // decisions.md BW30): ONE place per sheet. "+ New count" (bond.record): pick a place; opening the sheet freezes it (nothing goes in or out of
 // it until the sheet is posted or abandoned). The sheets, open ones first: the number (it opens the sheet), the place, who, the differences.
+// A blind count (BW30, fix round 2 #16): the place list says no figure of what a place holds.
 ?>
 <?= $head(\CW\Ui\Words::MENU['bond_counts']) ?>
 <?php if ($bond === null): ?>
@@ -21,7 +22,7 @@
       <select name="place" required>
         <option value=""><?= $word('BOND', 'choose') ?></option>
 <?php foreach ($places as $p): ?>
-        <option value="<?= $e($p['code']) ?>"<?php if (($typed['place'] ?? '') === $p['code']): ?> selected<?php endif; ?>><?= $e($p['code'] . ($p['name'] !== $p['code'] ? ' ' . $p['name'] : '')) ?> (<?= $say('BOND', 'holds_units', $p['units']) ?>)</option>
+        <option value="<?= $e($p['code']) ?>"<?php if (($typed['place'] ?? '') === $p['code']): ?> selected<?php endif; ?>><?= $e($p['code'] . ($p['name'] !== $p['code'] ? ' ' . $p['name'] : '')) ?></option>
 <?php endforeach; ?>
       </select>
     </label>

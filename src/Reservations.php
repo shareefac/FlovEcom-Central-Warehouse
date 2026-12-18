@@ -157,6 +157,7 @@ final class Reservations
      */
     private function doReserve(Caller $caller, array $ch, string $orderRef, array $lines, string $idemKey): OpResult
     {
+        $ch = $this->lockedChannel($ch);
         $hash = self::linesHash($lines);
         $res = $this->lockReservation($ch['id'], $orderRef);
         $base = ['order_ref' => $orderRef];
@@ -170,7 +171,7 @@ final class Reservations
                     // CW-1193 (RV1): an extension is a change of the hold: its revision moves (a release decided before it is refused, RV3)
                     $this->db->exec('UPDATE reservation SET expires_at = ?, revision = revision + 1 WHERE id = ?', [Clock::db($expires), $res['id']]);
                     return OpResult::of(200, $base + ['result' => 'extended', 'status' => 'held', 'attempt' => $res['attempt'], 'revision' => $res['revision'] + 1,
-                        'expires_at' => Clock::iso(Clock::db($expires)), 'lines' => $this->heldViews($res['id'], $lines, $ch['id'])]);
+                        'expires_at' => Clock::iso(Clock::db($expires)), 'lines' => $this->heldViews($res['id'], $lines, $ch)]);
                 }
                 return OpResult::of(422, $base + ['error' => 'lines_changed', 'status' => 'held', 'attempt' => $res['attempt'], 'revision' => $res['revision'],
                     'expires_at' => self::holdExpiry($res), 'message' => 'the order is held with other lines; release it first']);
@@ -199,7 +200,7 @@ final class Reservations
         $this->stock->lock($pairs);
         $skus = $this->lockSkus(array_column($pairs, 1));
         // CW-1279 (B2; PLAN s6.3, Codex #3): the shown bond's units on top, read AFTER the balance locks (a bond record holds this balance too)
-        $shown = $this->shownOnHand($ch['id'], array_column($pairs, 1));
+        $shown = $this->shownOnHand($ch, $wh, array_column($pairs, 1));
 
         $need = [];
         foreach ($lines as $line) {
@@ -290,9 +291,10 @@ final class Reservations
      * counted twice or not at all).
      *
      * @param list<array{variant_id: string, qty: int, unit_ids: list<string>}> $lines
+     * @param array{id: int, warehouse_id: int} $ch the channel as lockedChannel() read it
      * @return list<array<string, mixed>>
      */
-    private function heldViews(int $reservationId, array $lines, int $channelId): array
+    private function heldViews(int $reservationId, array $lines, array $ch): array
     {
         $units = [];
         foreach ($this->unitsOf($reservationId) as $id => $u) {
@@ -332,11 +334,13 @@ final class Reservations
             $byWarehouse[$wh][] = $sku;
         }
         // CW-1279 (B2; Codex #3): the warehouses the channel shows on top (the bond while the switch is on), summed into each balance's figure in
-        // ONE statement (READ COMMITTED: one moment), so a take-out committing in between is never counted twice or not at all.
-        $shown = Availability::shownWarehouses($this->db, $channelId);
+        // ONE statement (READ COMMITTED: one moment), so a take-out committing in between is never counted twice or not at all. Fix round 2 (#1,
+        // docs/decisions.md BW60): only on the balances of the warehouse the channel sells from now (read under its lock, lockedChannel()): a hold
+        // made elsewhere before a channel's move keeps that warehouse's own figure.
+        $shown = Availability::shownWarehouses($this->db, (int) $ch['id']);
         $avail = [];
         foreach ($byWarehouse as $wh => $whSkus) {
-            $set = array_values(array_unique([(int) $wh, ...$shown]));
+            $set = (int) $wh === (int) $ch['warehouse_id'] ? array_values(array_unique([(int) $wh, ...$shown])) : [(int) $wh];
             foreach (array_chunk($whSkus, 1000) as $chunk) {
                 foreach ($this->db->all(
                     'SELECT sku_id, SUM(on_hand + incoming - allocated - held) AS available FROM stock_balance WHERE warehouse_id IN ('
@@ -382,6 +386,7 @@ final class Reservations
             $caller, $idemKey, 'reservation.commit', '/v1/reservations/' . $orderRef . '/commit',
             ['order_ref' => $orderRef, 'lines' => $norm, 'origin' => $origin], 'reservation', $orderRef,
             function (Db $db) use ($caller, $ch, $orderRef, $norm, $origin, $idemKey): OpResult {
+                $ch = $this->lockedChannel($ch);
                 $res = $this->lockReservation($ch['id'], $orderRef);
                 if ($res !== null && $res['status'] === 'committed') {
                     return OpResult::of(200, ['order_ref' => $orderRef, 'result' => 'already_committed', 'status' => 'committed',
@@ -429,6 +434,7 @@ final class Reservations
             $caller, $idemKey, 'reservation.commit', '/v1/reservations/' . $orderRef . '/commit',
             ['order_ref' => $orderRef, 'lines' => $lines, 'origin' => $origin], 'reservation', $orderRef,
             function (Db $db) use ($caller, $ch, $orderRef, $lines, $origin, $idemKey): OpResult {
+                $ch = $this->lockedChannel($ch);
                 $res = $this->lockReservation($ch['id'], $orderRef);
                 if ($res !== null && $res['status'] === 'committed') {
                     return OpResult::of(200, ['order_ref' => $orderRef, 'result' => 'already_committed', 'status' => 'committed',
@@ -687,7 +693,7 @@ final class Reservations
         $oversell = [];
         $live = $ch['mode'] === 'live';
         // CW-1279 (B2; PLAN s6.4): short is judged on the shops' figure, here plus the bond the channel shows (read after the balance locks)
-        $shown = $unheld === [] ? [] : $this->shownOnHand($ch['id'], array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($unheld)));
+        $shown = $unheld === [] ? [] : $this->shownOnHand($ch, $ch['warehouse_id'], array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($unheld)));
         foreach ($unheld as $k => $units) {
             [$wh, $sku] = array_map('intval', explode(':', $k));
             $policy = $skus[$sku]['policy'];
@@ -935,7 +941,8 @@ final class Reservations
                     }
                     // CW-1279 (B2; R3-8): the bond the channel shows, read after the balance locks: a pack bigger than what is here, of an item the
                     // bond holds, is waiting for a take-out, not lost from the shelf
-                    $bondCover = $this->shownOnHand((int) $ctx['channel']['id'], array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($before)));
+                    $bondCover = $this->shownOnHand($ctx['channel'], (int) $ctx['channel']['warehouse_id'],
+                        array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($before)));
                 }
                 if ($skuIds !== []) {
                     $this->stock->lockValueClocks($skuIds);
@@ -1720,7 +1727,7 @@ final class Reservations
         $oversell = [];
         ksort($fallen, SORT_STRING);
         // CW-1279 (B2; PLAN s6.4): the shops' figure, here plus the bond the channel shows (read after the balance locks)
-        $shown = $fallen === [] ? [] : $this->shownOnHand($ch['id'], array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($fallen)));
+        $shown = $fallen === [] ? [] : $this->shownOnHand($ch, $ch['warehouse_id'], array_map(static fn (string $k): int => (int) explode(':', $k)[1], array_keys($fallen)));
         foreach ($fallen as $k => $units) {
             [$wh, $sku] = array_map('intval', explode(':', $k));
             $policy = $skus[$sku]['policy'];
@@ -1764,6 +1771,7 @@ final class Reservations
             $caller, $idemKey, 'reservation.' . $op, '/v1/reservations/' . $orderRef . '/' . $op,
             ['order_ref' => $orderRef, 'unit_ids' => $wanted] + $extra, 'reservation', $orderRef,
             function (Db $db) use ($op, $ch, $orderRef, $wanted, $idemKey, $fn): OpResult {
+                $ch = $this->lockedChannel($ch);
                 $res = $this->lockReservation($ch['id'], $orderRef);
                 if ($res === null) {
                     throw new CwException('unknown_order', 'CW has no reservation for this order yet', 404);
@@ -2154,16 +2162,20 @@ final class Reservations
      * read without a lock AFTER the caller locked these items' balances here (every bond record locks the item's balance here too, so the bond's
      * figure cannot move under the caller). [] when the channel shows nothing (one small read of its rows).
      *
+     * Fix round 2 (#1, docs/decisions.md BW60): only for $warehouseId = the warehouse the channel sells from, as read under its lock in this
+     * transaction (lockedChannel()): the bond is shown WITH that warehouse only (BI9: MAIN), never on top of another one a stale read named.
+     *
+     * @param array{id: int, warehouse_id: int} $ch the channel as lockedChannel() read it
      * @param list<int> $skuIds
      * @return array<int, int>
      */
-    private function shownOnHand(int $channelId, array $skuIds): array
+    private function shownOnHand(array $ch, int $warehouseId, array $skuIds): array
     {
         $skuIds = array_values(array_unique(array_map('intval', $skuIds)));
-        if ($skuIds === []) {
+        if ($skuIds === [] || $warehouseId !== (int) $ch['warehouse_id']) {
             return [];
         }
-        $shown = Availability::shownWarehouses($this->db, $channelId);
+        $shown = Availability::shownWarehouses($this->db, (int) $ch['id']);
         if ($shown === []) {
             return [];
         }
@@ -2176,6 +2188,26 @@ final class Reservations
             }
         }
         return $out;
+    }
+
+    /**
+     * CW-1279 fix round 2 (#1, docs/decisions.md BW60): the channel's sellable warehouse read AGAIN inside the operation's transaction, its row
+     * FOR SHARE (after the idempotency claim, before the reservation rows): a channel's move (Stock::assignSellableWarehouse) deletes and re-adds
+     * that row, so a move in flight is waited for and none starts before this commits. channel() reads the channel before the transaction; a
+     * move committed in between (and, with the switch on, the bond then shown with the new warehouse) never pairs the old warehouse with the
+     * bond. Every warehouse the operation books at and judges the shown bond with is this one.
+     *
+     * @param array{id: int, warehouse_id: int} $ch
+     * @return array{id: int, warehouse_id: int}
+     */
+    private function lockedChannel(array $ch): array
+    {
+        $wh = $this->db->value('SELECT warehouse_id FROM channel_warehouse WHERE sellable_channel_id = ? FOR SHARE', [(int) $ch['id']]);
+        if ($wh === null) {
+            throw new CwException('no_sellable_warehouse', 'the channel has no sellable warehouse assigned', 409);
+        }
+        $ch['warehouse_id'] = (int) $wh;
+        return $ch;
     }
 
     /** @param array{ttl: int} $ch */

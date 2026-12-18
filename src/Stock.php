@@ -25,7 +25,8 @@ use DateTimeImmutable;
  *                               value sequence (I3), then writes one stock_change row per sku whose
  *                               availability at a sellable warehouse changed (the change feed, §3)
  * Lock order in every transaction (§3, D39, R1, I3): the idempotency claim (its FK check takes an S
- * lock on the calling site's channel row) -> channel_opening (opening orders only) -> reservation
+ * lock on the calling site's channel row) -> the site's sellable channel_warehouse row (FOR SHARE, the reservation
+ * operations: CW-1279 fix round 2, BW60) -> channel_opening (opening orders only) -> reservation
  * rows -> channel_listing rows (FOR SHARE, sales only, R4) -> stock_balance rows (this class) ->
  * sku rows (callers lock sku rows only after lock(); a link decision reads them FOR SHARE before,
  * M4) -> the item value clocks (stock_value_clock rows, sku_id order, taken by flush() for the items

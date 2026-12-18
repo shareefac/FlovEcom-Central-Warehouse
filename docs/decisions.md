@@ -25970,3 +25970,110 @@ second person, unlike a count here beyond CountTolerance. The owner's rule (2 No
 99% of the time, for 2 months. What keeps it seen: every difference needs its reason (422 reason_required otherwise), the Counts page shows
 each sheet's differences, the posted sheet keeps each line's expected, counted and reason, and the journal keeps every unit. Phase 2 may add a ceiling when the
 owner asks.
+
+## The bonded warehouse, phase 1: fix round 2 after the Codex final review (CW-1279, branch `cw1279-bond`, 18 Dec 2026; BW43-BW63; review/codex_final2.txt)
+
+The code findings (#1-#6, #10-#22, #25 the migration part, #26); the go-live kit's (#7-#9, #23, #24, #25 the gate, #27, #28) are the lead's.
+
+**BW43. The release list never releases one paid shortage twice (#2).** A take-out raises on hand here; with a deficit here (on hand below 0) it
+fills the deficit first, the same paid orders read short again and a second form of the list would release them again (here -5, 5 paid, the
+bond 20: two take-outs of 5 for 5 paid units). So the list suggests, and a take-out started from it brings, ReleaseList::releasable(): the paid
+shortage, but NOTHING while on hand here is below 0 (409 deficit_here, read under the MAIN lock with the cap of R3-9). The deficit stays shown
+apart ("below zero here: count here"); a count here puts it right, then the paid shortage is suggested and capped as before. A plain take-out
+(top-up, not from the list) is unchanged.
+
+**BW44. One instant per posting (#10).** A record takes its time ONCE, after its locks (its places, the balances, its bond_stock rows):
+BondService::instant(). From there every time of the posting is that one: the record's posted_at (its created_at stays when its row and number were
+taken, before the locks: the app may update posted_at, never created_at), its lines' created_at, its journal rows' at, its ledger rows' effective_at,
+the UK day its trial flag is judged on, and the UK day of the put-in deadline (bond.put_in_from_main_until), for a put-in and for a take-out's
+correction. So a take-out that waited for a lock across midnight on 31 March is April's in every row, and a put-in that waited past its last day
+is refused. Every transaction of the service clears it at its start and end (a deadlock's retry takes a new one).
+
+**BW45. The bond warehouse switched off under its lock (#11).** Every record (its row's lock, newDoc) and a count's posting take the bond's
+warehouse row FOR SHARE and re-check it is switched on there (409 bond_off); the place set-up takes it FOR UPDATE and checks the same.
+Warehouses::setActive switches it off under its FOR UPDATE after notEmpty(), which now also counts an open count sheet of the bond (`counts`: even
+of an empty place, a sheet that could otherwise be neither posted nor abandoned). A record that read the bond on before a switch-off committed is
+refused, never booked into a switched-off warehouse.
+
+**BW46. A place holds at most 100 different items; a count sheet takes at most 150 lines, refused whole, never cut (#3).** The page used to read
+at most 200 of a sheet's rows and drop the rest silently; a place holding 201 items could never be counted. Now BondService::PLACE_ITEMS_MAX (100):
+a put-in, a move, a take-out's or a move's correction, or a count's found item that would make a place hold more different items is refused (409
+place_full, read under the place's lock); COUNT_LINES_MAX (150: a full place and 50 lines for items found) in the service and on the page: a sheet
+of more lines is refused whole (422 count_too_long), nothing posted. A record form longer than the page draws (64 lines) is refused the same way
+(422 form_too_long). Every place can be counted whole on one sheet. A level of a bonded warehouse holds a few cartons: 100 is far beyond it.
+
+**BW47. A take-out's duty is its line's (#4).** A correction of a take-out is refused when the ORIGINAL line's trial flag is 0 (duty owed on it as
+posted: 409 duty_paid), never judged on today's bond.duty_from, which may have moved since (a take-out of 6 January with duty from 1 January stays
+duty-paid when the start moves to April). BW12's rule, on the line's own snapshot (BW13, BW34).
+
+**BW48. A spot is added as one is switched on (#5).** addSpot makes a switched-on spot, so the level's locked checks of switching a spot on
+(BW36) apply first: the level switched on (409 place_off), not being counted (409 place_counting), holding no stock (409 level_holds_stock).
+
+**BW49. An item's opening, once closed, stays closed (#6).** Closed by any admission period, it is closed for the item for good: a later put-in is
+a second one (bond.correct and a reason), closeOpening refuses again (409 opening_closed), and Admitted items shows the open admission's opening
+closed. A withdrawal and a new admission never open it again (BW8).
+
+**BW50. Our own stock only (#12).** A shop's own item (CW-1153, an open item_owner period) is never admitted (409 own_item), and an item admitted
+now is never made a shop's own (ItemOwners::add and markItems: 409 bond_item, nothing written). Each reads the other under the item's row FOR UPDATE
+(admit, add and markItems all take it first), so one waits for the other. An item withdrawn from the bond may become a shop's own afterwards.
+
+**BW51. Withdraw: the balance, then the item (#14).** withdraw takes the item's bond balance (Stock::lock), then the item's row FOR UPDATE, then its
+admission row FOR UPDATE, and reads the admission again under them: the stock core's order (Stock::setPolicy and the reservations take the balances
+before the item row), so a withdrawal and a change of the item's selling policy never wait for each other in a cycle.
+
+**BW52. A level is counted by its switched-on spots (#17).** BondViews::places() gives `spots` (every spot a level ever had: a level with spots is
+never split again) and `active_spots` (switched on now). A level with none switched on takes stock and is counted as a place of its own
+(BondService::checkInto, openCount), so the count page and the record forms' place list offer it by `active_spots`.
+
+**BW53. A place by its whole code (#18).** A typed place is its whole code (B3-02, B3-02-01; any case), alone or followed by a space and the
+place's own name (as the form's list writes it). "B3-02-1" is not B3-02, "B3-02-01-03" is not B3-02-01, "B3-02 Another name" is no place: the form
+says "no such place" and nothing is booked.
+
+**BW54. Duty not known is never "no duty" (#19).** One rule for a take-out line and the HMRC page's totals (BondController::dutyState,
+BondViews::UNKNOWN_SQL): the duty status not said, or duty-liable with no ml or no duty worked out (a device kit with 2 ml: ReceiptMath gives none),
+is "not known" and counted among the lines to fill in; only an item not duty-liable is "no duty" (with or without ml).
+
+**BW55. Admitted items: a search and pages (#26).** 100 a page, the open admissions first (then the ended ones), by name; a search by CW number,
+name or barcode; the counts of open and ended admissions. Every open admission is reachable (its close and end forms with it) however many there are.
+
+**BW56. A file is one snapshot (#20).** The stock, take-out (HMRC) and journal files read their pages of 2,000 inside ONE read-only snapshot
+(Ops\Snapshot::read: REPEATABLE READ, WITH CONSISTENT SNAPSHOT), each in an order no two rows share: a record posted or a move made while a file is
+read is in it whole or not at all, never a row twice or a row missed at a page's edge.
+
+**BW57. Blind until a whole count differs (#16).** The count page's place list says no figure of what a place holds. The sheet's post reads EVERY
+line sent before judging any (a refusal shows the sheet with all that was typed); "Was there" shows only when the service judged a complete count
+(every line counted, every check passed) and found a difference with no reason, and only on the lines whose count differs. A sheet sent with a line
+missing or wrong shows no expected figure.
+
+**BW58. A count posted meanwhile with other figures is a conflict (#15).** A post or abandon refused as not open any more, on a sheet closed exactly
+one step after the version the form carried, is "already done" (its result shown, as FormOnce replays a form) only when it was closed WITH what this
+form sends: the same lines, counts and reasons (a posting), the same reason (an abandon). Other figures: 409 count_conflict ("someone else finished
+this count meanwhile with other figures: what you typed was not kept"), the posted sheet shown.
+
+**BW59. The switch's form says which way and the version it showed (#22).** POST /ui/bond/shops needs on = 0 or 1 and a seen version (digits); a
+form without either is refused (400 bad_switch_form), never read as "off" or as "no check" (a stale page would undo someone else's switch and
+resync every shop). BondSwitch::set keeps null = no check for tools.
+
+**BW60. A reservation's warehouse is read in its own transaction; the bond only with it (#1).** Reservations::channel() reads a channel before the
+transaction; a move committed in between (and, with the switch on, the bond then shown with the new warehouse) paired the old warehouse with the
+bond. Now reserve, commit (both kinds) and the unit operations (cancel, ship, return, uncancel) read the channel's sellable warehouse again INSIDE
+their transaction, its channel_warehouse row FOR SHARE (lockedChannel(): after the idempotency claim, before the reservation rows; a move deletes
+and re-adds that row, so it waits, and a move in flight is waited for), and book there; the shown bond is added only to that warehouse's figure
+(shownOnHand($ch, $wh)), a hold's extension too (a hold made at MAIN2 before the channel moved to MAIN keeps MAIN2's own figure). Not the setting
+row: a reservation holds its channel row (the claim's key) before it, a move takes the setting before the channel row, and the switch's waiting
+FOR UPDATE between them would make a cycle.
+
+**BW61. An ERPNext correction of a bond item has its own reason (#13).** Corrections::NOT_READY starts with `bond`: facts() reads the items with
+bond history in one statement per chunk (BondGuard::itemsInBond), why() names it first, so Confirm all and the nightly batch never choose a
+correction confirm() refuses for good (bond_item) and a correction of a bond item never takes a nightly place before the valid ones. Its words:
+Words::CONFIRM_ALL why_bond, rule_bond.
+
+**BW62. BI5 compares each leg with its line (#21).** Every posted line's journal rows are EXACTLY its legs: units out of from_place_id (-qty) and
+into to_place_id (+qty), each of the line's item (a count's difference into its place; none when 0), so a five-unit move journalled -3/+3, or a
+leg of another item or place, is found even when the places balance. A leg between the buildings carries both ledger rows, a move's none, a count's
+the bond's only (BI4 compares those rows). A correction line is the inverse of the line it corrects: its item, its places swapped. One statement
+for the lines (no read per correction).
+
+**BW63. 0107 checks a shows_stock it finds (#25, the migration part).** Its ALTER of channel_warehouse runs only while shows_stock is missing; a
+second statement now checks a column found already is 0107's whole (TINYINT(1) NOT NULL DEFAULT 0 and its enforced check ck_channel_warehouse_shows
+with 0107's clause): anything else stops the file there, nothing changed, 0107 not recorded. The rollback branch carries the same file byte for byte.

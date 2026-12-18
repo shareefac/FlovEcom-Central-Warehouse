@@ -121,7 +121,10 @@ final class Warehouses
             || $db->value("SELECT 1 FROM stock_op o JOIN document d ON d.id = o.document_id WHERE o.to_warehouse_id = ? AND d.status IN ('draft', 'awaiting_approval') LIMIT 1", [$id]) !== null) {
             $out[] = 'records';
         }
-        if ($db->value("SELECT 1 FROM count_review WHERE warehouse_id = ? AND status = 'open' LIMIT 1", [$id]) !== null) {
+        if ($db->value("SELECT 1 FROM count_review WHERE warehouse_id = ? AND status = 'open' LIMIT 1", [$id]) !== null
+            // CW-1279 fix round 2 (#11, docs/decisions.md BW45): an open count sheet of the bonded warehouse (even of an empty place: switched off,
+            // it could be neither posted nor abandoned). setActive reads this under the warehouse row FOR UPDATE; a sheet opens under it FOR SHARE.
+            || $db->value("SELECT 1 FROM bond_doc WHERE warehouse_id = ? AND status = 'open' LIMIT 1", [$id]) !== null) {
             $out[] = 'counts';
         }
         return $out;

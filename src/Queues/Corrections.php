@@ -70,7 +70,7 @@ final class Corrections
     public const BIG_SETTING = 'relay.correction_bulk_max_units';
     public const BIG_DEFAULT = 100;
     /** Why an open correction needs a look (CA2), in the order they are checked: the first that applies is its reason (why()). */
-    public const NOT_READY = ['counted', 'newer', 'big', 'below_zero', 'variants', 'fixed'];
+    public const NOT_READY = ['bond', 'counted', 'newer', 'big', 'below_zero', 'variants', 'fixed'];
     /** The doc_ref of the one-time stock fix (cw_listening_fix.php: listening-fix:<channel>:<date>, its undo <that>:undo). */
     public const FIX_PREFIX = 'listening-fix:';
     /**
@@ -457,6 +457,8 @@ final class Corrections
     /**
      * Whether an open correction made at $at is READY for Confirm all (null), else why it needs a look (CA2): the FIRST of these that
      * applies, in this order (NOT_READY):
+     *   bond        the item is (or was) in the bonded warehouse (CW-1279, BW9): confirm() refuses it for good (bond_item), so it never takes a
+     *               place of the nightly batch or of Confirm all (fix round 2, #13, docs/decisions.md BW61)
      *   counted     counted on the shelf after ERPNext set it (stock_balance.counted_at later than $at): what confirm() refuses (newer_count)
      *   newer       a newer ERPNext correction of the item was confirmed already (effect()['newer']): what confirm() refuses
      *   big         it adds or takes off more than $limit units (relay.correction_bulk_max_units)
@@ -466,13 +468,14 @@ final class Corrections
      * Nothing else: a correction with no difference is ready (it closes as "no difference", as one by one).
      *
      * @param array{delta: int, newer: bool} $effect effect() of the correction
-     * @param array{on_hand: int, counted_at: ?string, links: int, fix_at: ?string} $facts facts() of the correction
+     * @param array{on_hand: int, counted_at: ?string, links: int, fix_at: ?string, bond?: bool} $facts facts() of the correction
      * @return array{code: string, delta?: int, limit?: int, after?: int, links?: int, fix_at?: string}|null
      */
     public static function why(string $at, array $effect, array $facts, int $limit): ?array
     {
         $delta = (int) $effect['delta'];
         return match (true) {
+            (bool) ($facts['bond'] ?? false) => ['code' => 'bond'],
             $facts['counted_at'] !== null && $facts['counted_at'] > $at => ['code' => 'counted'],
             (bool) $effect['newer'] => ['code' => 'newer'],
             abs($delta) > $limit => ['code' => 'big', 'delta' => $delta, 'limit' => $limit],
@@ -489,8 +492,10 @@ final class Corrections
      * website products of the correction's store are linked to the item (any store's when the correction names none: the safe side), and
      * when a one-time stock fix was last booked for the item at that place (an on-hand adjustment whose doc_ref starts with FIX_PREFIX).
      *
+     * `bond` (fix round 2, #13, BW61): the item has bond history (BondGuard::itemsInBond, one read per chunk): confirm() refuses it whatever else.
+     *
      * @param list<array<string, mixed>> $rows
-     * @return array<int, array{on_hand: int, counted_at: ?string, links: int, fix_at: ?string}>
+     * @return array<int, array{on_hand: int, counted_at: ?string, links: int, fix_at: ?string, bond: bool}>
      */
     public static function facts(Db $db, array $rows): array
     {
@@ -513,6 +518,7 @@ final class Corrections
             foreach ($db->all(sprintf(self::BALANCE_SQL, $in), $flat) as $b) {
                 $balance[(int) $b['warehouse_id'] . ':' . (int) $b['sku_id']] = $b;
             }
+            $bond = array_fill_keys(\CW\Bond\BondGuard::itemsInBond($db, array_values($skus)), true);
             $links = [];
             foreach ($db->all('SELECT channel_id, sku_id, COUNT(*) AS n FROM channel_listing WHERE sku_id IN (' . implode(', ', array_fill(0, count($skus), '?'))
                 . ') GROUP BY channel_id, sku_id', array_values($skus)) as $l) {
@@ -541,6 +547,7 @@ final class Corrections
                     'counted_at' => isset($balance[$k]['counted_at']) ? (string) $balance[$k]['counted_at'] : null,
                     'links' => is_int($channel) || (is_string($channel) && ctype_digit($channel)) ? (int) ($bySku[(int) $channel] ?? 0) : array_sum($bySku),
                     'fix_at' => $fixed[$k] ?? null,
+                    'bond' => isset($bond[(int) $r['sku_id']]),
                 ];
             }
         }

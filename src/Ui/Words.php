@@ -11672,6 +11672,9 @@ final class Words
         'no_bond_link' => 'Places',
         'no_record' => 'There is no such bond record.',
         'search_stock' => 'Find a place or an item',
+        'search_items' => 'Find an item by its CW number, name or barcode',
+        'items_count' => '%s admitted now, %s ended',
+        'items_page' => 'Page %s',
         'search_records' => 'Find a record or an item',
         'search_journal' => 'Find a record, a place or an item',
         'totals' => '%s units in %s places, %s items.',
@@ -11780,7 +11783,6 @@ final class Words
         'count_open_hint' => 'One place per sheet. While the sheet is open nothing goes into or out of that place.',
         'count_open' => 'Open the count sheet',
         'choose' => 'Choose',
-        'holds_units' => '%s units',
         'count_sheet_hint' => 'Type what is on the place, 0 when an item is not there. An item found there that is not listed: on an empty line. A difference needs a reason.',
         'found_item' => 'An item found here',
         'reason_if_different' => 'Only when it is different',
@@ -11968,6 +11970,14 @@ final class Words
         'bad_form' => 'That change is not known.',
         'switch_not_ready' => 'The switch comes with the websites\' view of the bond.',
         'changed_meanwhile' => 'Someone changed the switch meanwhile: reload the page.',
+        // fix round 2 (docs/decisions.md BW43-)
+        'deficit_here' => 'The records here are below 0 for that item: count it here first. A take-out from the release list waits until then.',
+        'place_full' => 'That place would hold too many different items: use another place.',
+        'count_too_long' => 'That count sheet has too many lines: nothing was posted. Count the place on one sheet as the page shows it.',
+        'form_too_long' => 'That form has too many lines: nothing was saved. Start a new form.',
+        'count_conflict' => 'Someone else finished this count meanwhile with other figures: what you typed was not kept. Look at what was posted; count again if it is wrong.',
+        'own_item' => 'That item is a shop\'s own item: the bond holds our own stock only.',
+        'bad_switch_form' => 'The switch\'s form was not complete: reload the page and try again.',
     ];
 
     /** The "Who can do what" page (/ui/reference/access). */
@@ -14846,6 +14856,7 @@ final class Words
         'ready_takes' => 'ERPNext set %s · takes off %s',
         'ready_same' => 'ERPNext set %s · no difference',
         // Why one needs a look (a row's line), in the order they are checked (Corrections::NOT_READY)
+        'why_bond' => 'The item is in the bonded warehouse: ERPNext\'s figure is never taken for it',
         'why_counted' => 'Counted on the shelf after ERPNext set it',
         'why_newer' => 'A newer ERPNext correction of the item was confirmed already',
         'why_big' => 'Big change: %s (over %s units)',
@@ -14861,6 +14872,7 @@ final class Words
         'split' => 'The list is split in two',
         'ready_is' => 'ERPNext\'s figure can be taken as it is. "Confirm all ready" confirms only these, the same way as one by one.',
         'look_is' => 'Confirm all leaves these for a person. Each says why:',
+        'rule_bond' => 'The item is (or was) in the bonded warehouse: its figures are kept by the bond\'s own records',
         'rule_counted' => 'Counted on the shelf after ERPNext set it (the count wins)',
         'rule_newer' => 'A newer ERPNext correction of the item was confirmed already',
         'rule_big' => 'Big change: over %s units up or down',

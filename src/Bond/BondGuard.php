@@ -68,6 +68,28 @@ final class BondGuard
             $ids));
     }
 
+    /**
+     * Of $skuIds, the items admitted to the bond NOW (an open admission), ascending; [] on a schema without the bond. Fix round 2 (#12, BW50): a
+     * shop's own item is never admitted, and an admitted item is never made a shop's own (ItemOwners::add / markItems read this under the
+     * item's row, the lock BondService::admit takes).
+     *
+     * @param list<int> $skuIds
+     * @return list<int>
+     */
+    public static function admittedNow(Db $db, array $skuIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $skuIds)));
+        if ($ids === [] || !self::installed($db)) {
+            return [];
+        }
+        $out = [];
+        foreach (array_chunk($ids, self::READ_CHUNK) as $chunk) {
+            array_push($out, ...array_map('intval', $db->column('SELECT active_sku_id FROM bond_item WHERE active_sku_id IN ('
+                . implode(',', array_fill(0, count($chunk), '?')) . ') ORDER BY active_sku_id', $chunk)));
+        }
+        return $out;
+    }
+
     /** The refusal of an item with bond history ($what: what was asked, in words). */
     public static function itemRefusal(int $skuId, string $what): CwException
     {
