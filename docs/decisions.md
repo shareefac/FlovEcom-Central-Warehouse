@@ -25197,6 +25197,31 @@ only the replacements still "Not recorded yet" (a FREE one with no reason, a re-
 in the line "N of these M replacements have no reason yet". Replacements::read only (the row's reason); no API, snapshot, migration or money
 change.
 
+## The replacement reason "Came back to us (not delivered)" (CW-1278, branch `cw1278-returned-reason`, 18 Dec 2026; RPL13-RPL16; migration 0106)
+
+The Vape and Go session asked on 18 Dec 2026 (its T-930: Send replacement for a parcel that came back to the shop not delivered; today staff
+clone the order, 49 times in 60 days, with no replacement link for CW) whether CW can take one more replacement reason; the owner, CW chat
+18 Dec 2026 ~11:19 UK, to "Shall I build it now, or leave it for later?": "Yes, build it".
+
+**RPL13. The word.** `returned_undelivered` joins SnapshotBody::REPLACEMENT_REASONS at the END (after `other`), and sale_order.repl_reason's
+ENUM in the same place (0106), so the two lists stay one list in one order. A snapshot's `replacement.reason` of exactly that word is kept;
+any other string is still kept as `other` (case and spaces matter, as for every word). The shop sends it from its release that has the word
+behind a switch, turned on only once this release is live (VPG, 18 Dec): a word sent before is stored as `other` (the normalised body is what
+CW keeps) and stays so unless the shop sends a new version of that order.
+
+**RPL14. Its words.** Words::PROFIT repl_reason_returned_undelivered = "Came back to us (not delivered)": on Profit > Replacements (its own
+row by reason, the list's reason column) and in the CSV / Excel files, as every reason (ProfitController::replacementWords).
+
+**RPL15. The page's order.** Replacements::REASONS is written out: the shops' named reasons, then `returned_undelivered`, then `other`, then
+the page's own two (`customer_paid`, `none`); ReplacementsTest holds it to every word of REPLACEMENT_REASONS once. No API, money, figure,
+snapshot rule or other page changes: the reason is a label only (RPL8).
+
+**RPL16. Go-live and the way back.** Migrate 0106 with the release (`install_cron.sh --migrate`, as every migration): one ALTER of
+sale_order, ALGORITHM = INSTANT (a word added at the end of an ENUM is metadata only; the statement fails rather than copy), run only while the
+column holds 0104's list exactly; production 76,339 orders on 18 Dec 2026. The way back is the ROLLBACK build, branch `cw1278-rollback` = main
+5031924e (CW-1277, live 17 Dec 2026) + 0106 byte for byte (RollbackReleaseTest: BEFORE_LAST 0105, ROLLBACK_FILES 0106; no grant entry). After
+a rollback a row holding the eighth word keeps it and the page shows its key as its reason; nothing else reads it.
+
 ## New items get "Vaping duty applies: No" when they are made (CW-1272, branch `cw-newitem-noduty`, 16 Dec 2026; I180-I184; no migration)
 
 The owner (CW chat, 16 Dec 2026): Goods In asked for a duty stamp on lines whose item had no product card, because an item without a

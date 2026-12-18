@@ -33,8 +33,12 @@ final class Replacements
 {
     /** The couriers, in the order the page shows them. */
     public const COURIERS = ['dpd', 'royal_mail', 'evri', 'parcel2go', 'in_store', 'manual', 'other', 'several', 'none', 'not_in_cw'];
-    /** The reasons, in the order the page shows them ("customer_paid": sent as paid with no reason, RPL12; "none": not recorded yet). */
-    public const REASONS = [...SnapshotBody::REPLACEMENT_REASONS, 'customer_paid', 'none'];
+    /**
+     * The reasons, in the order the page shows them ("customer_paid": sent as paid with no reason, RPL12; "none": not recorded yet): every word of
+     * SnapshotBody::REPLACEMENT_REASONS once, "other" after the named ones (CW-1278, RPL15: returned_undelivered sits at the END of the stored
+     * list, so the page's order is written out here; ReplacementsTest holds the two lists to the same words).
+     */
+    public const REASONS = ['lost', 'damaged', 'faulty', 'wrong_item', 'missing', 'goodwill', 'returned_undelivered', 'other', 'customer_paid', 'none'];
     public const KINDS = SnapshotBody::REPLACEMENT_KINDS;
     /** The most rows the page lists (newest first); the files hold them all. */
     public const LIST_LIMIT = 300;

@@ -117,8 +117,9 @@ final class SnapshotBody
     /**
      * CW-1147 (RPL2): the words of a replacement's `reason`: the shops' own list (App office_replacement_words.php orp_reasons(), live 14 Dec 2026);
      * any other string is kept as `other` (no free text is ever kept). The same list, in this order, is sale_order.repl_reason's ENUM (0104).
+     * CW-1278 (RPL13): returned_undelivered (the parcel came back to the shop not delivered; VPG T-930), added at the END of both (0106).
      */
-    public const REPLACEMENT_REASONS = ['lost', 'damaged', 'faulty', 'wrong_item', 'missing', 'goodwill', 'other'];
+    public const REPLACEMENT_REASONS = ['lost', 'damaged', 'faulty', 'wrong_item', 'missing', 'goodwill', 'other', 'returned_undelivered'];
     /** A paid or label time may be at most this far after CW's clock (the shops' clocks drift a little). */
     public const MAX_AHEAD_SEC = Clock::MAX_AHEAD_SEC;
     /**
