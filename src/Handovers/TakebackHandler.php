@@ -191,7 +191,9 @@ final class TakebackHandler implements DocumentHandler, SizeApproval
             }
             $b = $balances[$sku] ?? ['on_hand' => 0, 'allocated' => 0, 'held' => 0];
             $have = (int) $b['on_hand'] - (int) $b['allocated'] - (int) $b['held'];
-            if ($have - $out[$sku] < 0) {
+            // CW-1279 (M2, docs/decisions.md BW35): with the bond shown with the warehouse, the shops' figure; never more units than are here
+            if ($have - $out[$sku] < 0 && !\CW\Bond\BondGuard::coveredHere((int) $b['on_hand'] - $out[$sku], $have - $out[$sku],
+                \CW\Bond\BondGuard::shownOnTop($db, (int) $original->warehouseId, [$sku])[$sku] ?? 0)) {
                 throw new CwException('below_zero', "line {$first[$sku]}: {$s['code']} would go below zero ({$have} available, {$out[$sku]} would leave again)", 422,
                     ['line' => $first[$sku], 'sku_code' => (string) $s['code'], 'have' => $have, 'wanted' => $out[$sku]]);
             }

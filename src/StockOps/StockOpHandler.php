@@ -426,7 +426,9 @@ final class StockOpHandler implements DocumentHandler, SizeApproval
      *
      * Per (warehouse, product) the record takes down: a protected product (Stock: strict or stopped) may not end with less available
      * (on hand - reserved) than nothing, unless EVERY line of it that takes that product down has a reason that allows it (a transfer
-     * has none); a release never takes more than the other account's room holds, whatever the product.
+     * has none); a release never takes more than the other account's room holds, whatever the product. CW-1279 (M2, docs/decisions.md
+     * BW35): where the shops show the bond with the record's warehouse, "available" is the shops' figure (here + the shown bond: the bond
+     * covers the paid orders reserved here) while the units leaving stay within what is here (on hand not below 0); with nothing shown, as before.
      *
      * @param list<array<string, mixed>> $lines
      * @param array<string, mixed>|null $op
@@ -465,6 +467,7 @@ final class StockOpHandler implements DocumentHandler, SizeApproval
         foreach ($db->all("SELECT id, code, name, CAST(sell_policy AS CHAR) AS sell_policy FROM sku WHERE id IN ({$in})", $skus) as $s) {
             $items[(int) $s['id']] = $s;
         }
+        $shown = null;
         foreach ($down as $sku => $n) {
             $b = $bal[$sku] ?? ['on_hand' => 0, 'allocated' => 0, 'held' => 0];
             $onHand = (int) $b['on_hand'] - ($booked ? 0 : $n);
@@ -477,6 +480,10 @@ final class StockOpHandler implements DocumentHandler, SizeApproval
                 return new CwException('not_enough_held', "line {$firstLine[$sku]}: the room holds only {$have} of {$item['code']}, not {$n}", 422, $detail);
             }
             if (in_array((string) $item['sell_policy'], self::PROTECTED, true) && $available < 0 && !($allowed[$sku] ?? false)) {
+                $shown ??= \CW\Bond\BondGuard::shownOnTop($db, (int) $doc->warehouseId, $skus);
+                if (\CW\Bond\BondGuard::coveredHere($onHand, $available, $shown[$sku] ?? 0)) {
+                    continue;
+                }
                 return new CwException('below_zero', "line {$firstLine[$sku]}: {$item['code']} would go below zero (" . ($have - (int) $b['allocated'] - (int) $b['held'])
                     . " available, {$n} going out)", 422, $detail);
             }

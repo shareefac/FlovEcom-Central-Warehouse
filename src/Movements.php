@@ -585,6 +585,17 @@ final class Movements
                     $cost[$k] = $lines[$i]['unit_cost'] ?? null;
                     $from[$k][] = $lines[$i]['line_index'];
                 }
+                // CW-1279 (R3-2; docs/decisions.md BW11, BW41): when the items counted HERE last moved between here and the bond, ONE read for the
+                // whole count (L5), under the balance locks taken above (every bond record takes them too).
+                $hereId = $this->stock->warehouseId(\CW\Bond\BondGuard::HERE);
+                $hereSkus = [];
+                foreach (array_keys($counted) as $k) {
+                    [$wh, $sku] = array_map('intval', explode(':', $k));
+                    if ($wh === $hereId) {
+                        $hereSkus[] = $sku;
+                    }
+                }
+                $bondAt = \CW\Bond\BondGuard::latestTransfers($this->db, $hereSkus);
                 $results = [];
                 foreach ($counted as $k => $qty) {
                     [$wh, $sku] = array_map('intval', explode(':', $k));
@@ -594,7 +605,7 @@ final class Movements
                         $row['document_line'] = count($from[$k]) === 1 ? $from[$k][0] : null;
                         $suffix = count($from[$k]) === 1 ? null : 'lines ' . implode(',', $from[$k]);
                     }
-                    $results[$k] = $this->count($wh, $sku, $qty, $mv['counted_at'], $row, $mv['doc_ref'], $suffix);
+                    $results[$k] = $this->count($wh, $sku, $qty, $mv['counted_at'], $row, $mv['doc_ref'], $suffix, $wh === $hereId ? ($bondAt[$sku] ?? null) : null);
                 }
                 foreach ($resolved[$j] as $i => $r) {
                     $out[] = ['line_index' => $lines[$i]['line_index'], 'sku_code' => $r['code']]
@@ -674,9 +685,11 @@ final class Movements
      *
      * @param array<string, mixed> $m
      * @param ?string $noteSuffix appended to the row's note (a document count summed from several lines lists them)
+     * @param ?string $bondAt CW-1279: when the item last moved between here and the bond (a count here only; Bond\BondGuard::latestTransfers)
      * @return array{result: string, delta?: int, on_hand: int, counted?: int}
      */
-    private function count(int $wh, int $sku, int $counted, \DateTimeImmutable $countedAt, array $m, ?string $docRef, ?string $noteSuffix = null): array
+    private function count(int $wh, int $sku, int $counted, \DateTimeImmutable $countedAt, array $m, ?string $docRef, ?string $noteSuffix = null,
+        ?string $bondAt = null): array
     {
         $row = $this->stock->row($wh, $sku);
         $at = Clock::db($countedAt);
@@ -685,8 +698,8 @@ final class Movements
         }
         // CW-1279 (R3-2; docs/decisions.md BW11): a count here made at or before the item's latest move between here and the bond would put
         // back units that went into the bond (or drop units that came out): refused, read under the balance lock every bond record takes too.
-        // The same check as CountPosting's preview (Bond\BondGuard::countCrossesBond).
-        $crossed = \CW\Bond\BondGuard::countCrossesBond($this->db, $wh, $sku, $at, $this->stock->warehouseId(\CW\Bond\BondGuard::HERE));
+        // The same check as CountPosting's preview (Bond\BondGuard::crosses; the time read once for the whole count by the caller, L5).
+        $crossed = \CW\Bond\BondGuard::crosses($bondAt, $at);
         if ($crossed !== null) {
             throw \CW\Bond\BondGuard::crossRefusal($sku, $crossed);
         }

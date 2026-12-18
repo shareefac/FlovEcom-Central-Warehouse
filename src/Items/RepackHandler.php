@@ -198,6 +198,8 @@ final class RepackHandler implements DocumentHandler, SizeApproval
     /**
      * The line that would take (or, $booked, took) a protected item below nothing available in the record's warehouse, as the
      * refusal; null when none does. Unprotected (legacy) items may go below zero, as on every other stock record (a count review opens).
+     * CW-1279 (M2, docs/decisions.md BW35): with the bond shown with the warehouse, available is the shops' figure while the units leaving
+     * stay within what is here (Bond\BondGuard::coveredHere).
      *
      * @param list<array<string, mixed>> $lines
      */
@@ -217,7 +219,8 @@ final class RepackHandler implements DocumentHandler, SizeApproval
                 ?? ['on_hand' => 0, 'allocated' => 0, 'held' => 0];
             $onHand = (int) $b['on_hand'] + ($booked ? 0 : $q);
             $available = $onHand - (int) $b['allocated'] - (int) $b['held'];
-            if ($available < 0) {
+            if ($available < 0 && !\CW\Bond\BondGuard::coveredHere($onHand, $available,
+                \CW\Bond\BondGuard::shownOnTop($db, (int) $doc->warehouseId, [$sku])[$sku] ?? 0)) {
                 $have = $available - $q;
                 return new CwException('below_zero', "line {$l['line_no']}: {$item['code']} would go below zero ({$have} available, " . abs($q) . ' going out)', 422,
                     ['line' => (int) $l['line_no'], 'sku_code' => (string) $item['code'], 'have' => $have, 'wanted' => abs($q)]);

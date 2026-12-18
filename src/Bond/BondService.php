@@ -47,9 +47,11 @@ use DateTimeImmutable;
  *
  * Lock order (PLAN s3; one rule): the series row (a new record's number) -> the record row -> the bond_place rows touched, ascending id, with their
  * levels -> Stock::lock() of every (MAIN, item) and (bond, item) the record touches (so every bond record is serialised with the reservations,
- * dispatches and counts of the item here) -> the bond_stock rows, ascending (place, item) -> flush(). Set-up of places takes the bond warehouse row
- * first; admit / withdraw / closeOpening take the item row first (as a merge), then the balances. Nothing with a foreign key is written after the
- * stock locks but a record's lines (their key is the record row this transaction holds): bond_stock, bond_journal and bond_opening have none (I21).
+ * dispatches and counts of the item here) -> the bond_stock rows, ascending (place, item) -> flush(). Every record and a count's posting hold the
+ * bond's warehouse row FOR SHARE from before their places (newDoc, postCount; L7: the switch-off takes it FOR UPDATE before its balances). Set-up
+ * of places takes the bond warehouse row first (FOR UPDATE); admit / withdraw take the item row first (as a merge), then the balances;
+ * closeOpening takes the balances, then the item's admission row (L2). Nothing with a foreign key is written after the stock locks but a
+ * record's lines (their key is the record row this transaction holds): bond_stock, bond_journal and bond_opening have none (I21).
  *
  * After every posting the touched pairs are checked (PLAN s12): each place figure = the sum of its journal = its last qty_after, and each item's
  * places add up to the bond's on hand. The whole check runs every night (BondInvariants).
@@ -205,7 +207,9 @@ final class BondService
     /**
      * Closes an item's opening (bond.setup; BW8, R3-1): the reconcile "what was counted here + what the bond's places hold = CW's total" must hold,
      * i.e. the units counted here now are what CW holds here. 409 reconcile_differs (with the figures) otherwise: count here first. Afterwards a
-     * put-in of the item is a second one (bond.correct and a reason).
+     * put-in of the item is a second one (bond.correct and a reason). Lock order (L2, BW38): the balances (MAIN, the bond: Stock::lock) and then
+     * the item's admission row (bond_item FOR UPDATE), the order of a reservation (balances, then the item); never the item's sku row (a merge or
+     * split of an admitted item is refused anyway; the admission row keeps it apart from a withdrawal and a second close).
      *
      * @return array{main_counted: int, main_on_hand: int, bond_on_hand: int, bond_places: int, total: int}
      */
@@ -219,13 +223,14 @@ final class BondService
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->bond($db);
             $here = $this->hereId();
-            $db->one('SELECT id FROM sku WHERE id = ? FOR UPDATE', [$skuId]) ?? throw new CwException('unknown_sku', 'there is no such item', 404);
-            $item = $db->one('SELECT id, opening_closed_at FROM bond_item WHERE active_sku_id = ?', [$skuId])
+            $db->value('SELECT id FROM sku WHERE id = ?', [$skuId]) ?? throw new CwException('unknown_sku', 'there is no such item', 404);
+            $db->value('SELECT id FROM bond_item WHERE active_sku_id = ?', [$skuId]) ?? throw new CwException('not_admitted', "item {$skuId} is not admitted", 409);
+            $this->stock->lock([[$here, $skuId], [$bond['id'], $skuId]]);
+            $item = $db->one('SELECT id, opening_closed_at FROM bond_item WHERE active_sku_id = ? FOR UPDATE', [$skuId])
                 ?? throw new CwException('not_admitted', "item {$skuId} is not admitted", 409);
             if ($item['opening_closed_at'] !== null) {
                 throw new CwException('opening_closed', "the opening of item {$skuId} is closed already", 409);
             }
-            $this->stock->lock([[$here, $skuId], [$bond['id'], $skuId]]);
             $places = (int) $db->value('SELECT COALESCE(SUM(s.qty), 0) FROM bond_stock s JOIN bond_place p ON p.id = s.place_id WHERE p.warehouse_id = ? AND s.sku_id = ?',
                 [$bond['id'], $skuId]);
             $fig = ['main_counted' => $mainCounted, 'main_on_hand' => $this->stock->row($here, $skuId)['on_hand'],
@@ -379,7 +384,8 @@ final class BondService
 
     /**
      * Switches a place off (bond.setup; only when it and its spots hold nothing and none is being counted; a level's spots go off with it) or
-     * on again (a spot only while its level is on).
+     * on again (a spot only while its level is on, holds no stock and is not being counted: a level with a switched-on spot holds nothing, BI3;
+     * M3, BW36). The level is locked with its spot (lockPlaces), as every record that puts stock on it locks it.
      */
     public function setPlaceActive(Caller $caller, int $placeId, bool $active, string $reason): void
     {
@@ -391,11 +397,21 @@ final class BondService
             $locked = $this->lockPlaces($db, $bond['id'], [$placeId, ...($active ? [] : $spots)]);
             $p = $locked[$placeId];
             if ($active) {
-                if ($p['parent_id'] !== null && !$locked[$p['parent_id']]['is_active']) {
+                $level = $p['parent_id'] === null ? null : $locked[$p['parent_id']];
+                if ($level !== null && !$level['is_active']) {
                     throw new CwException('level_off', "{$p['code']}'s level is switched off: switch it on first", 409);
                 }
                 if ($p['is_active']) {
                     return;
+                }
+                if ($level !== null) {
+                    if ($level['open_count_doc_id'] !== null) {
+                        throw new CwException('place_counting', "{$level['code']} is being counted: post or abandon its count first", 409);
+                    }
+                    if ($db->value('SELECT 1 FROM bond_stock WHERE place_id = ? AND qty <> 0 LIMIT 1', [$level['id']]) !== null) {
+                        throw new CwException('level_holds_stock', "{$level['code']} holds stock: move it to another place first (a level with a spot switched on "
+                            . 'holds none)', 409);
+                    }
                 }
                 $db->exec('UPDATE bond_place SET is_active = 1 WHERE id = ?', [$placeId]);
             } else {
@@ -751,6 +767,9 @@ final class BondService
             $this->authorise($db, $caller, 'bond.record');
             $bond = $this->bond($db);
             $here = $this->hereId();
+            // L7 (BW40): a count's gain can bring an item into the bond, as a put-in can: the bond's row FOR SHARE first, as every record's row takes
+            // it (newDoc), so switching the bond off the shops (BondSwitch, FOR UPDATE) never misses it.
+            self::shareBond($db, $bond['id']);
             $doc = $this->lockOpenCount($db, $docId, $expectedVersion);
             $p = $this->lockPlaces($db, $bond['id'], [$doc['place_id']])[$doc['place_id']];
             if ($p['open_count_doc_id'] !== $docId) {
@@ -848,8 +867,10 @@ final class BondService
             $bond = $this->bond($db);
             $here = $this->hereId();
             $doc = $this->newDoc($db, $caller, $bond['id'], 'correction', 'posted', $formKey, null, $lineId, $reason, $note);
-            $o = $db->one('SELECT l.id, l.doc_id, l.sku_id, l.from_place_id, l.to_place_id, l.qty, d.kind, d.status, d.number, d.posted_at FROM bond_line l '
-                . 'JOIN bond_doc d ON d.id = l.doc_id WHERE l.id = ?', [$lineId]) ?? throw new CwException('unknown_line', 'there is no such line', 404);
+            // The original line as posted (bond_line is INSERT-only): its snapshot is the correction's (M1, BW34).
+            $o = $db->one('SELECT l.id, l.doc_id, l.sku_id, l.from_place_id, l.to_place_id, l.qty, CAST(l.liquid_ml AS CHAR) AS liquid_ml, l.duty_liable, l.pence_per_ml, '
+                . 'l.duty_pence, l.trial, d.kind, d.status, d.number, d.posted_at FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id WHERE l.id = ?', [$lineId])
+                ?? throw new CwException('unknown_line', 'there is no such line', 404);
             // The original record's row: the corrections of one line are decided one after the other (the BCR series serialises them too).
             $db->one('SELECT id FROM bond_doc WHERE id = ? FOR UPDATE', [(int) $o['doc_id']]);
             if (!in_array($o['kind'], ['put_in', 'take_out', 'move'], true) || $o['status'] !== 'posted') {
@@ -863,11 +884,21 @@ final class BondService
                 // BW12 (#13): duty is owed on it; duty-paid stock never goes back into the bond.
                 throw new CwException('duty_paid', "{$o['number']} was taken out when duty is owed: it is never put back into the bond", 409);
             }
-            $done = (int) $db->value("SELECT COALESCE(SUM(l.qty), 0) FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id WHERE d.kind = 'correction' "
-                . "AND d.status = 'posted' AND d.corrects_line_id = ?", [$lineId]);
+            $sofar = $db->one("SELECT COALESCE(SUM(l.qty), 0) AS qty, COALESCE(SUM(l.duty_pence), 0) AS duty FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id "
+                . "WHERE d.kind = 'correction' AND d.status = 'posted' AND d.corrects_line_id = ?", [$lineId]) ?? ['qty' => 0, 'duty' => 0];
+            $done = (int) $sofar['qty'];
             $left = (int) $o['qty'] - $done;
             if ($qty > $left) {
                 throw new CwException('over_correction', "line {$lineId} has {$left} units left to correct", 409, ['left' => $left]);
+            }
+            if ($o['kind'] === 'take_out') {
+                // L1 (BW37): units of a take-out's correction go back INTO the bond: only as a put-in could take them there (the item admitted, up to
+                // bond.put_in_from_main_until). The admission is read again under the item's balance lock below.
+                $until = (string) (new Settings($db))->get('bond.put_in_from_main_until');
+                if ($this->ukDay() > $until) {
+                    throw new CwException('put_in_closed', "stock goes into the bond from here only until {$until} (bond.put_in_from_main_until): "
+                        . "{$o['number']} is not put back into it", 409, ['until' => $until]);
+                }
             }
             $bondPlaces = array_values(array_filter([$from, $to], static fn (?int $p): bool => $p !== null));
             $places = $this->lockPlaces($db, $bond['id'], $bondPlaces);
@@ -879,6 +910,9 @@ final class BondService
                 throw new CwException('counted_since', "the place was counted after {$o['number']}: put it right with a move or a count", 409);
             }
             $this->stock->lock(self::pairs($here, $bond['id'], [$sku]));
+            if ($o['kind'] === 'take_out' && $this->admitted($db, [$sku]) === []) {
+                throw new CwException('not_admitted', "item {$sku} is not admitted to the bond: admit it again first, then put {$o['number']} right", 409, ['sku_id' => $sku]);
+            }
             if ($o['kind'] !== 'move') {
                 $counted = $this->stock->row($here, $sku)['counted_at'];
                 if ($counted !== null && $counted >= $postedAt) {
@@ -900,9 +934,8 @@ final class BondService
             if ($back['from'] === null && $this->stock->row($here, $sku)['on_hand'] < $qty) {
                 throw new CwException('short_here', "item {$sku}: {$qty} to correct, {$this->stock->row($here, $sku)['on_hand']} here", 409);
             }
-            $snap = $this->snapshotContext($db);
-            $newLine = $this->writeLine($db, $doc, 1, ['sku_id' => $sku, 'from_place_id' => $back['from'], 'to_place_id' => $back['to'], 'qty' => $qty], $snap,
-                $o['kind'] === 'take_out' ? -$qty : null);
+            $newLine = $this->writeLine($db, $doc, 1, ['sku_id' => $sku, 'from_place_id' => $back['from'], 'to_place_id' => $back['to'], 'qty' => $qty],
+                ['rate' => (int) $o['pence_per_ml'], 'trial' => (int) $o['trial'] === 1], null, self::correctionSnapshot($o, $done, $qty, (int) $sofar['duty']));
             $touched = [];
             if ($o['kind'] === 'move') {
                 $this->placeChange($db, $caller, $rows, $doc['id'], $newLine, (int) $back['from'], $sku, -$qty, null, null);
@@ -925,6 +958,33 @@ final class BondService
                 'qty' => $qty, 'reason' => $reason]);
             return ['doc_id' => $doc['id'], 'number' => $doc['number'], 'corrected' => $done + $qty, 'left' => $left - $qty];
         });
+    }
+
+    /**
+     * M1 (BW34): a correction line's snapshot is its ORIGINAL line's (the card's ml and duty status, the rate and the trial flag as that line was
+     * posted), never today's. Its duty (a take-out's, given back) is the original's duty of the units corrected so far, less what the earlier
+     * corrections of the line gave back already: floor((done + qty) x ml x rate) - given back (the line's own floor when it is all put right), so
+     * the corrections of a line give back exactly its duty, to the penny, however it is split (10 x 1.2 ml x 22p = 264p: 1, 2, 7 -> 26, 53, 185).
+     * NULL when the original's duty is not known (or it is a put-in or a move: no unit left duty suspension).
+     *
+     * @param array<string, mixed> $o the original line (liquid_ml, duty_liable, pence_per_ml, duty_pence, trial, qty, kind)
+     * @param int $givenBack the SUM of the earlier corrections' duty_pence (0 or below)
+     * @return array{liquid_ml: ?string, duty_liable: ?int, pence_per_ml: int, trial: int, duty_pence: ?int}
+     */
+    private static function correctionSnapshot(array $o, int $done, int $qty, int $givenBack): array
+    {
+        $duty = null;
+        if ($o['kind'] === 'take_out' && $o['duty_pence'] !== null && $o['liquid_ml'] !== null) {
+            $whole = (int) $o['qty'];
+            $through = $done + $qty === $whole ? (int) $o['duty_pence']
+                : intdiv(($done + $qty) * ReceiptMath::mlTenths((string) $o['liquid_ml']) * (int) $o['pence_per_ml'], 10);
+            $duty = -($through + $givenBack);
+            if ($duty > 0 || $through > (int) $o['duty_pence']) {
+                throw new \LogicException("line {$o['id']}: a correction would give back {$duty}p of {$o['duty_pence']}p ({$givenBack}p given back already)");
+            }
+        }
+        return ['liquid_ml' => $o['liquid_ml'] === null ? null : (string) $o['liquid_ml'], 'duty_liable' => $o['duty_liable'] === null ? null : (int) $o['duty_liable'],
+            'pence_per_ml' => (int) $o['pence_per_ml'], 'trial' => (int) $o['trial'], 'duty_pence' => $duty];
     }
 
     // ------------------------------------------------------------------------------------------------------------------------------------
@@ -964,6 +1024,15 @@ final class BondService
         return ['id' => $w['id'], 'code' => $w['code']];
     }
 
+    /**
+     * The bond warehouse row FOR SHARE (L7, BW40): taken by every record (newDoc) and a count's posting before their places and balances, so
+     * switching the bond off the shops, which takes it FOR UPDATE before its balance locks, waits for them (and they for it).
+     */
+    private static function shareBond(Db $db, int $bondId): void
+    {
+        $db->one('SELECT id FROM warehouse WHERE id = ? FOR SHARE', [$bondId]);
+    }
+
     /** The bond warehouse row FOR UPDATE: the place set-up actions run one after the other. @return array{id: int, code: string} */
     private function lockBond(Db $db): array
     {
@@ -1000,6 +1069,9 @@ final class BondService
         $prefix = self::PREFIX[$kind];
         $db->exec('INSERT INTO bond_series (prefix, last_no) VALUES (?, 1) ON DUPLICATE KEY UPDATE last_no = last_no + 1', [$prefix]);
         $no = (int) $db->value('SELECT last_no FROM bond_series WHERE prefix = ?', [$prefix]);
+        // The record row's key takes the bond's row FOR SHARE anyway (fk_bond_doc_warehouse); said here so it stays before every place and balance
+        // lock whatever the schema (L7, BW40: the switch-off's lock).
+        self::shareBond($db, $bondId);
         $number = sprintf('%s-%06d', $prefix, $no);
         $at = $this->nowDb();
         $posted = $status === 'posted';
@@ -1165,12 +1237,19 @@ final class BondService
      * (signed: a correction of a take-out gives it back) rounded ONCE on the line (floor, as ReceiptMath rounds a unit), null when the card
      * does not make it knowable or no unit leaves duty suspension; the trial flag; the hash.
      *
+     * $copy (a correction, M1 / BW34): the snapshot is not read from today's card and settings but copied, duty included
+     * (correctionSnapshot()).
+     *
      * @param array{id: int, number: string} $doc
      * @param array<string, mixed> $l sku_id, from_place_id, to_place_id, qty (+ expected, counted, reason of a count line)
      * @param array{rate: int, trial: bool} $snap
+     * @param array{liquid_ml: ?string, duty_liable: ?int, pence_per_ml: int, trial: int, duty_pence: ?int}|null $copy
      */
-    private function writeLine(Db $db, array $doc, int $no, array $l, array $snap, ?int $dutyUnits): int
+    private function writeLine(Db $db, array $doc, int $no, array $l, array $snap, ?int $dutyUnits, ?array $copy = null): int
     {
+        if ($copy !== null) {
+            return $this->insertLine($db, $doc, $no, $l, $copy['liquid_ml'], $copy['duty_liable'], $copy['pence_per_ml'], $copy['duty_pence'], $copy['trial']);
+        }
         $card = $db->one('SELECT liquid_ml, duty_liable, CAST(product_type AS CHAR) AS product_type FROM item_card WHERE sku_id = ?', [$l['sku_id']]);
         $ml = $card === null || $card['liquid_ml'] === null ? null : (string) $card['liquid_ml'];
         $liable = $card === null || $card['duty_liable'] === null ? null : (int) $card['duty_liable'];
@@ -1183,13 +1262,22 @@ final class BondService
                 $duty = $sign * intdiv(abs($dutyUnits) * ReceiptMath::mlTenths($ml) * $snap['rate'], 10);
             }
         }
+        return $this->insertLine($db, $doc, $no, $l, $ml, $liable, $snap['rate'], $duty, $snap['trial'] ? 1 : 0);
+    }
+
+    /**
+     * @param array{id: int, number: string} $doc
+     * @param array<string, mixed> $l
+     */
+    private function insertLine(Db $db, array $doc, int $no, array $l, ?string $ml, ?int $liable, int $rate, ?int $duty, int $trial): int
+    {
         $row = ['line_no' => $no, 'sku_id' => (int) $l['sku_id'], 'from_place_id' => $l['from_place_id'], 'to_place_id' => $l['to_place_id'], 'qty' => (int) $l['qty'],
             'expected' => $l['expected'] ?? null, 'counted' => $l['counted'] ?? null, 'reason' => $l['reason'] ?? null, 'liquid_ml' => $ml, 'duty_liable' => $liable,
-            'pence_per_ml' => $snap['rate'], 'duty_pence' => $duty, 'trial' => $snap['trial'] ? 1 : 0];
+            'pence_per_ml' => $rate, 'duty_pence' => $duty, 'trial' => $trial];
         return $db->insert('INSERT INTO bond_line (doc_id, line_no, sku_id, from_place_id, to_place_id, qty, expected, counted, reason, liquid_ml, duty_liable, '
             . 'pence_per_ml, duty_pence, trial, line_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$doc['id'], $no, $row['sku_id'], $row['from_place_id'], $row['to_place_id'], $row['qty'], $row['expected'], $row['counted'], $row['reason'], $ml, $liable,
-                $snap['rate'], $duty, $row['trial'], self::lineHash($doc['number'], $row), $this->nowDb()]);
+                $rate, $duty, $trial, self::lineHash($doc['number'], $row), $this->nowDb()]);
     }
 
     /** One stock_ledger row of a record (no document id, doc_ref = the bond number, R2 #8), through the guarded method. @param array{number: string} $doc */

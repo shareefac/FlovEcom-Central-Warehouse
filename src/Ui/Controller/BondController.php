@@ -544,32 +544,51 @@ final class BondController
             ['title' => Words::SEGMENT['bond_places'], 'notice' => self::notice($ctx)['notice']]);
     }
 
-    /** POST /ui/bond/places (bond.setup): `do` = warehouse | row | shelf | level | spot | rename | off | on | split, each with its reason. */
+    /** The place set-up changes that ADD something: one per form (FormOnce), as the records (fix round 1, L6; docs/decisions.md BW39). */
+    private const PLACES_ONCE = ['warehouse', 'row', 'shelf', 'level', 'spot', 'split'];
+
+    /**
+     * POST /ui/bond/places (bond.setup): `do` = warehouse | row | shelf | level | spot | rename | off | on | split, each with its reason. What adds
+     * something (PLACES_ONCE) runs through FormOnce: the same form sent twice adds once and the second press lands where the first did; a form
+     * without its key adds nothing (400 bad_form_key). A rename or a switch on / off changes nothing twice and needs no key.
+     */
     public function placesChange(Context $ctx): HtmlResponse
     {
         $req = $ctx->req;
         $f = static fn (string $k): string => trim((string) ($req->field($k) ?? ''));
         $typed = ['do' => $f('do'), 'place' => (int) $f('place'), 'letter' => $f('letter'), 'shelves' => $f('shelves'), 'levels' => $f('levels'), 'shelf' => $f('shelf'),
             'spots' => $f('spots'), 'name' => $f('name'), 'code' => $f('code'), 'reason' => $f('reason')];
-        $s = new BondService($ctx->db);
-        $c = $ctx->caller();
-        $num = static fn (string $v): int => preg_match('/^\d{1,3}$/D', $v) === 1 ? (int) $v : -1;
+        $back = static fn (string $notice): string => Html::url(self::PATH . '/places', ['notice' => $notice]) . ($typed['place'] > 0 ? '#place-' . $typed['place'] : '');
         try {
+            if (in_array($typed['do'], self::PLACES_ONCE, true)) {
+                $key = (string) $req->field(FormOnce::FIELD);
+                $r = FormOnce::run($ctx, 'ui.bond.places.' . $typed['do'], $typed, static function (Db $db) use ($ctx, $typed, $key, $back): OpResult {
+                    $s = new BondService($db);
+                    $c = $ctx->caller();
+                    $num = static fn (string $v): int => preg_match('/^\d{1,3}$/D', $v) === 1 ? (int) $v : -1;
+                    $notice = match ($typed['do']) {
+                        'warehouse' => [$s->createWarehouse($c, $typed['code'], $typed['name'], $typed['reason']), 'bond_made'][1],
+                        'row' => [$s->addRow($c, $typed['letter'], $num($typed['shelves']), $num($typed['levels']), $typed['reason']), 'row_added'][1],
+                        'shelf' => [$s->addShelf($c, $typed['letter'], $num($typed['levels']), $typed['reason']), 'shelf_added'][1],
+                        'level' => [$s->addLevel($c, $typed['letter'], $num($typed['shelf']), $typed['reason']), 'level_added'][1],
+                        'spot' => [$s->addSpot($c, $typed['place'], $typed['reason']), 'spot_added'][1],
+                        default => [$s->splitLevel($c, $typed['place'], $num($typed['spots']), $typed['reason'], $key), 'split'][1],
+                    };
+                    return OpResult::of(303, ['redirect' => $back($notice)]);
+                });
+                return FormOnce::redirect($r);
+            }
+            $s = new BondService($ctx->db);
+            $c = $ctx->caller();
             $notice = match ($typed['do']) {
-                'warehouse' => [$s->createWarehouse($c, $typed['code'], $typed['name'], $typed['reason']), 'bond_made'][1],
-                'row' => [$s->addRow($c, $typed['letter'], $num($typed['shelves']), $num($typed['levels']), $typed['reason']), 'row_added'][1],
-                'shelf' => [$s->addShelf($c, $typed['letter'], $num($typed['levels']), $typed['reason']), 'shelf_added'][1],
-                'level' => [$s->addLevel($c, $typed['letter'], $num($typed['shelf']), $typed['reason']), 'level_added'][1],
-                'spot' => [$s->addSpot($c, $typed['place'], $typed['reason']), 'spot_added'][1],
                 'rename' => [$s->renamePlace($c, $typed['place'], $typed['name'], $typed['reason']), 'renamed'][1],
                 'off', 'on' => [$s->setPlaceActive($c, $typed['place'], $typed['do'] === 'on', $typed['reason']), $typed['do'] === 'on' ? 'place_on' : 'place_off'][1],
-                'split' => [$s->splitLevel($c, $typed['place'], $num($typed['spots']), $typed['reason'], (string) $req->field(FormOnce::FIELD)), 'split'][1],
                 default => throw new CwException('bad_form', 'unknown change', 400),
             };
         } catch (CwException $e) {
             return $this->places($ctx, $e, $typed);
         }
-        return HtmlResponse::redirect(Html::url(self::PATH . '/places', ['notice' => $notice]) . ($typed['place'] > 0 ? '#place-' . $typed['place'] : ''));
+        return HtmlResponse::redirect($back($notice));
     }
 
     /**

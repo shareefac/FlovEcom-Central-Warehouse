@@ -149,12 +149,15 @@ final class CountPosting
                 }
             }
         }
-        // CW-1279 (R3-2; docs/decisions.md BW11): a line whose booking time is at or before the item's latest move between here and the bond is
-        // refused (the engine's own check, Movements::count, is the same: Bond\BondGuard::countCrossesBond). Stale lines are left out first.
+        // CW-1279 (R3-2; docs/decisions.md BW11, BW41): a line whose booking time is at or before the item's latest move between here and the bond
+        // is refused (the engine's own check, Movements::count, is the same: Bond\BondGuard::latestTransfers + crosses). Stale lines are left
+        // out first. ONE read of the bond's journal for the sheet (L5), none for a sheet of another warehouse.
         $hereId = (int) ($db->value('SELECT id FROM warehouse WHERE code = ?', [\CW\Bond\BondGuard::HERE]) ?? 0);
+        $bondAt = $wh !== $hereId ? [] : \CW\Bond\BondGuard::latestTransfers($db, array_values(array_map(static fn (array $l): int => $l['sku_id'],
+            array_filter($lines, static fn (array $l): bool => !$l['stale']))));
         foreach ($lines as $no => $l) {
             $at = $l['stale'] ? null : ($out['groups'][$l['group']]['at'] ?? $l['counted_at']);
-            $lines[$no]['bond_at'] = $at === null ? null : \CW\Bond\BondGuard::countCrossesBond($db, $wh, $l['sku_id'], $at, $hereId);
+            $lines[$no]['bond_at'] = $at === null ? null : \CW\Bond\BondGuard::crosses($bondAt[$l['sku_id']] ?? null, $at);
             $lines[$no]['crosses_bond'] = $lines[$no]['bond_at'] !== null;
         }
         // The newest movements of the lines that moved, for the page (a handful of lines, a handful of rows each).

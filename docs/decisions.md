@@ -25750,7 +25750,7 @@ booked into VERIFY or UNSTAMPED, so nothing a store does today changes.
 **BW11. Counts here crossing a move between the buildings (R3-2).** A count here (MAIN) whose booking time is at or before the item's latest
 put-in, take-out or correction of one (bond_journal rows with main_ledger_id) is refused: Movements::count (under the balance lock every bond
 record takes) and CountPosting's preview (crosses_bond, bond_at; CountSheetHandler refuses before "post as counted" can apply) use one check,
-Bond\BondGuard::countCrossesBond. Equal times are refused (ambiguous).
+Bond\BondGuard::latestTransfers + crosses (one read per sheet: BW41). Equal times are refused (ambiguous).
 
 **BW12. Corrections (#13, R3-2).** Only of a posted put-in, take-out or move line (a count is put right by counting again); the corrections of a
 line never add up to more than it (the original record's row FOR UPDATE, and the BCR series); refused when the place was counted after the
@@ -25913,3 +25913,60 @@ stock hint's "free to sell". "Where it is" stays visible: Stock by product keeps
 one row per warehouse, its total is the shops' figure (a shown bond row loses the "not for sale" tag), "On the shelf" is only where it is sold
 from (the packer picks there) with "<the bond's name>: N" under it; Low stock and the Goods in hint add "<the bond's name>: N" beside the figure
 (shown or not). The bond's own name is data, so no new words are needed. Off: every screen is as before but the bond's line.
+
+## The bonded warehouse, phase 1: fix round 1 after the final review (CW-1279, branch `cw1279-bond`, 18 Dec 2026; BW34-BW42; review/fable_final.md)
+
+**BW34. A correction is of its line as posted (M1).** A correction line copies its ORIGINAL line's snapshot: the card's ml and duty status, the
+rate and the trial flag (bond_line is INSERT-only, so the original is what it was), never today's card, rate or day. Its duty (a take-out's, given
+back, negative) is the original's duty of the units put right so far less what the line's earlier corrections gave back: floor((done + qty) x ml x
+rate), and the line's own duty when it is all put right (BondService::correctionSnapshot). So the corrections of a line give back its duty exactly,
+however it is split (10 x 1.2 ml x 22p = 264p; corrected 1, 2, 7: 26p, 53p, 185p), and a correction of a trial take-out made after
+bond.duty_from stays a trial line: the HMRC page's "duty owed" is never lowered by duty that was never owed. NULL when the original's duty is NULL.
+
+**BW35. Everyday stock-outs here judge the shops' figure (M2).** With the bond shown on the shops an item's free figure here below 0 is the normal
+state of every item the bond covers (paid orders reserve here until a take-out). A strict or stopped item's stock-out here (StockOps: stock out,
+write-off, adjustment down, transfer; a repack; a return to the supplier; a hand-over; a take-back's cancellation) that would leave its free
+figure here below 0 is allowed when (a) the shops' figure covers it: here + every warehouse shown with this one (Stock::shownWith, the set
+Stock::flagShortfalls nets) stays 0 or more, AND (b) the units leaving are here: on hand here stays 0 or more (the bond's units are in the other
+building: take them out first). Otherwise the refusal is exactly the one before the bond (below_zero, its words and figures); with nothing shown
+(no bond, the switch off, a warehouse the shops do not sell from) nothing changes. One rule, Bond\BondGuard::shownOnTop + coveredHere; the bond's
+figure is read only for an item that would otherwise be refused, without a lock (the record holds or books under the item's balance here, which
+every bond record locks too). Example (the lead's): here 5 on hand, 8 promised, the bond 10 shown: writing off 1 broken unit is allowed, 6 is
+refused (only 5 here). The hand-over and take-back checks were not named by the review; they are the same rule on the same figure, so they follow it.
+
+**BW36. A spot goes on only while its level holds nothing (M3).** Switching a spot on is refused while its level holds stock (409
+level_holds_stock: move it to another place first) or is being counted (409 place_counting), read under the level's lock (lockPlaces locks the
+level with its spot; every record that puts stock on the level locks it too). With BW3's rule the other way round (a level with a switched-on spot
+takes no stock and is not counted) a level never holds stock with a switched-on spot (BI3).
+
+**BW37. A take-out's correction puts units back only as a put-in could (L1).** Its units go back INTO the bond, so it is refused when the item
+has no open admission (409 not_admitted, read under the item's balances, which withdraw locks too: admit it again first) or today is after
+bond.put_in_from_main_until (409 put_in_closed). Put-in and move corrections are unchanged (a put-in's takes units OUT of the bond).
+
+**BW38. Closing an opening: balances first (L2).** closeOpening takes the item's balances (MAIN, the bond: Stock::lock) and then the item's
+admission row (bond_item FOR UPDATE): the order of a reservation (balances, then the item), so a checkout's hold of the item at the same moment is
+never a deadlock cycle. It takes no lock on the item's sku row: a merge or split of an admitted item is refused anyway (BW9), and the admission
+row keeps it apart from a withdrawal (whose update of that row comes after the bond balance it waits for) and from a second close.
+
+**BW39. The place set-up that adds is one per form (L6).** Adding the bond, a row, a shelf, a level, a spot, and a split go through FormOnce as
+the records do: every form on the Places page carries its form_key; the same form sent twice adds once and the second press lands where the first
+did; a form without its key adds nothing (400 bad_form_key). A rename and a switch on / off change nothing when repeated and need no key.
+
+**BW40. Switching the bond off the shops closes the window (L7; "take the item set under the lock the records take").** Every bond record holds
+the bond's warehouse row FOR SHARE from before its places and balances (the record row's key takes it; BondService::newDoc says it explicitly),
+and a count's posting (which writes no record row) takes it FOR SHARE first. The switch-off takes it FOR UPDATE before it reads the items the bond
+holds and locks their balances. So a put-in, a take-out's correction or a count's gain of an item new to the bond either committed before the read
+(and is in the set, flagged if the orders it covered are short) or waits for the switch (and then meets it off). Lock order: the setting row ->
+config_change -> the bond's row -> the balances (records: the series row -> the bond's row -> ... -> the balances): no cycle. Rare and short.
+
+**BW41. One read of the bond's journal per count sheet (L5).** CountPosting::plan (the preview and the posting's check) and Movements' count
+read when the items counted HERE last moved between the buildings in ONE statement for the sheet (Bond\BondGuard::latestTransfers: an IN list
+of up to 5,000 items, GROUP BY on ix_bond_journal_sku), none for a sheet of another warehouse; Movements reads it after the balance locks, as
+before. BW11's rule is unchanged.
+
+**BW42. A bond count's gain: no ceiling, no second person (L3).** A count of a bond place may find more than the place held (an admitted item
+only, R3-6), posted by the person who counted (bond.record: the keeper or the stock controller), with no unit or percent ceiling and no OK of a
+second person, unlike a count here beyond CountTolerance. The owner's rule (2 Nov 2026): no second-person checks until a job has been live, right
+99% of the time, for 2 months. What keeps it seen: every difference needs its reason (422 reason_required otherwise), the Counts page shows
+each sheet's differences, the posted sheet keeps each line's expected, counted and reason, and the journal keeps every unit. Phase 2 may add a ceiling when the
+owner asks.

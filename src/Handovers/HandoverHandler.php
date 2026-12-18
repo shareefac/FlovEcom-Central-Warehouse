@@ -297,6 +297,7 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
         foreach ($db->all("SELECT sku_id, on_hand, allocated, held FROM stock_balance WHERE warehouse_id = ? AND sku_id IN ({$in})", [$doc->warehouseId, ...$skus]) as $b) {
             $bal[(int) $b['sku_id']] = $b;
         }
+        $shown = null;
         foreach ($db->all("SELECT id, code, CAST(sell_policy AS CHAR) AS sell_policy FROM sku WHERE id IN ({$in})", $skus) as $s) {
             $sku = (int) $s['id'];
             if (!in_array((string) $s['sell_policy'], self::PROTECTED, true)) {
@@ -306,7 +307,9 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
             $n = $down[$sku];
             $onHand = (int) $b['on_hand'] - ($booked ? 0 : $n);
             $reserved = (int) $b['allocated'] + (int) $b['held'];
-            if ($onHand - $reserved < 0) {
+            // CW-1279 (M2, docs/decisions.md BW35): with the bond shown with the warehouse, the shops' figure; never more units than are here
+            $shown ??= $onHand - $reserved < 0 ? \CW\Bond\BondGuard::shownOnTop($db, $doc->warehouseId, $skus) : null;
+            if ($onHand - $reserved < 0 && !\CW\Bond\BondGuard::coveredHere($onHand, $onHand - $reserved, $shown[$sku] ?? 0)) {
                 $have = $onHand + $n - $reserved;
                 return new CwException('below_zero', "line {$first[$sku]}: {$s['code']} would go below zero ({$have} available, {$n} handed over)", 422,
                     ['line' => $first[$sku], 'sku_code' => (string) $s['code'], 'have' => $have, 'wanted' => $n]);

@@ -14,9 +14,12 @@ use CW\Db;
  *    stores' queues, the opening tools) refuses the bond up front with words a person can act on; Stock::apply() refuses it again underneath.
  *  - itemsInBond(): an item ever admitted to the bond (a bond_item row, withdrawn or not: its bond history stays) is never merged or split, never
  *    set by an ERPNext correction or an opening import (their figures do not know the bond).
- *  - countCrossesBond(): a count here is refused when it was counted at or before the item's latest move between the two buildings (a put-in,
- *    a take-out, a correction of one): it would rebuild units that left, or drop units that came (R3-2). One check for CountPosting's preview
- *    and Movements::count.
+ *  - latestTransfers() + crosses(): a count here is refused when it was counted at or before the item's latest move between the two buildings (a
+ *    put-in, a take-out, a correction of one): it would rebuild units that left, or drop units that came (R3-2). One check for CountPosting's
+ *    preview and Movements::count, ONE read of the bond's journal per sheet (fix round 1, L5; docs/decisions.md BW11, BW41).
+ *  - shownOnTop() + coveredHere(): the everyday stock-outs here (StockOps, repacks, returns to the supplier, hand-overs, a take-back's
+ *    cancellation) judge a strict or stopped item on the shops' figure, here + the warehouses shown with it (the bond while the switch is on),
+ *    and never take more units than this building holds (fix round 1, M2; docs/decisions.md BW35).
  */
 final class BondGuard
 {
@@ -72,33 +75,83 @@ final class BondGuard
             . 'are kept by its own records)', 409, ['sku_id' => $skuId]);
     }
 
-    /** When the item last moved between here and the bond (put-in, take-out, a correction of one), or null. */
-    public static function latestTransferAt(Db $db, int $skuId): ?string
+    /** Item ids of one read at most (an IN list; a count sheet has at most 500 lines, the movement route fewer). */
+    private const READ_CHUNK = 5000;
+
+    /**
+     * When each of $skuIds last moved between here and the bond (put-in, take-out, a correction of one): sku id => DATETIME(6); an item with no
+     * such move is left out. ONE read for a whole sheet (L5, BW41; the index ix_bond_journal_sku), none on a schema without the bond. The caller
+     * reads it for the items it counts HERE only.
+     *
+     * @param list<int> $skuIds
+     * @return array<int, string>
+     */
+    public static function latestTransfers(Db $db, array $skuIds): array
     {
-        if (!self::installed($db)) {
-            return null;
+        $ids = array_values(array_unique(array_map('intval', $skuIds)));
+        if ($ids === [] || !self::installed($db)) {
+            return [];
         }
-        $at = $db->value('SELECT MAX(at) FROM bond_journal WHERE sku_id = ? AND main_ledger_id IS NOT NULL', [$skuId]);
-        return $at === null ? null : (string) $at;
+        sort($ids);
+        $out = [];
+        foreach (array_chunk($ids, self::READ_CHUNK) as $chunk) {
+            foreach ($db->all('SELECT sku_id, MAX(at) AS at FROM bond_journal WHERE main_ledger_id IS NOT NULL AND sku_id IN ('
+                . implode(',', array_fill(0, count($chunk), '?')) . ') GROUP BY sku_id', $chunk) as $r) {
+                $out[(int) $r['sku_id']] = (string) $r['at'];
+            }
+        }
+        return $out;
     }
 
     /**
-     * The latest move between the buildings at or after $countedAt (a DATETIME(6) string) when a count of the item at $warehouseId (the warehouse
-     * here) would cross it; null when the count is fine. $hereId: the id of the warehouse here when the caller knows it (no read).
+     * The item's latest move between the buildings ($latest, from latestTransfers()) when a count here at $countedAt (a DATETIME(6) string) would
+     * cross it (at or after it: equal times are refused, BW11); null when the count is fine.
      */
-    public static function countCrossesBond(Db $db, int $warehouseId, int $skuId, string $countedAt, ?int $hereId = null): ?string
+    public static function crosses(?string $latest, string $countedAt): ?string
     {
-        if ($hereId !== null ? $warehouseId !== $hereId : (string) $db->value('SELECT code FROM warehouse WHERE id = ?', [$warehouseId]) !== self::HERE) {
-            return null;
-        }
-        $at = self::latestTransferAt($db, $skuId);
-        return $at !== null && $at >= $countedAt ? $at : null;
+        return $latest !== null && $latest >= $countedAt ? $latest : null;
     }
 
     public static function crossRefusal(int $skuId, string $at, ?int $line = null): CwException
     {
         return new CwException('count_crosses_bond', ($line === null ? '' : "line {$line}: ") . "item {$skuId} moved between here and the bond at {$at}, "
             . 'after it was counted: count it again', 409, ['sku_id' => $skuId, 'bond_at' => $at] + ($line === null ? [] : ['line' => $line]));
+    }
+
+    /**
+     * M2 (BW35): what the shops' figure adds on top of warehouse $warehouseId's own free figure, per item of $skuIds: the figure (on hand + incoming -
+     * allocated - held, as Availability::FIGURE_ROWS) of every warehouse shown with it (Stock::shownWith, the set Stock::flagShortfalls nets: the
+     * bond while the switch is on). [] when nothing is shown with $warehouseId (no bond, the switch off, or not a warehouse the shops sell from):
+     * the caller's rule is then exactly as before the bond. Read without a lock: the caller holds (posting) or reads (a preview) the item's balance
+     * at $warehouseId, which every bond record locks too. Only read for an item the caller would otherwise refuse.
+     *
+     * @param list<int> $skuIds
+     * @return array<int, int>
+     */
+    public static function shownOnTop(Db $db, int $warehouseId, array $skuIds): array
+    {
+        $with = \CW\Stock::shownWith($db)[$warehouseId] ?? [];
+        $ids = array_values(array_unique(array_map('intval', $skuIds)));
+        if ($with === [] || $ids === []) {
+            return [];
+        }
+        $out = [];
+        foreach ($db->all('SELECT sku_id, SUM(on_hand + incoming - allocated - held) AS a FROM stock_balance WHERE warehouse_id IN ('
+            . implode(',', array_fill(0, count($with), '?')) . ') AND sku_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') GROUP BY sku_id',
+            [...$with, ...$ids]) as $r) {
+            $out[(int) $r['sku_id']] = (int) $r['a'];
+        }
+        return $out;
+    }
+
+    /**
+     * M2 (BW35): whether a stock-out here that leaves a protected item's own free figure ($availableAfter) below 0 is still allowed: the shops'
+     * figure covers it ($availableAfter + $shown, shownOnTop(), 0 or more) AND the units go out of this building only while it holds them
+     * ($onHandAfter 0 or more: the bond's units are not here; take them out first). With nothing shown ($shown 0) never: the rule as before.
+     */
+    public static function coveredHere(int $onHandAfter, int $availableAfter, int $shown): bool
+    {
+        return $shown > 0 && $onHandAfter >= 0 && $availableAfter + $shown >= 0;
     }
 
     /** Whether 0107 is in (a scratch schema of an older migration has no bond tables). */

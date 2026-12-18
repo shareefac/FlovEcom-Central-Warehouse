@@ -25,9 +25,10 @@ use CW\Stock;
  *
  * Lock order (R3-3): the setting row (FOR UPDATE here; FOR SHARE by every channel's move and a new channel: Stock::assignSellableWarehouse,
  * ChannelAdmin::create through shareLock()) -> the channel rows (shared, by the foreign key of the rows written) -> the setting's history
- * (config_change has a key: written before any balance lock, I21) -> switching off only: the balances (MAIN and the bond) of every item the bond
- * holds, Stock::lock -> the oversell rows -> the feed clock (channelChanged per channel, a full re-snapshot of each, in the same transaction:
- * Codex #5). So a channel never moves while the switch decides which channels show the bond, and the
+ * (config_change has a key: written before any balance lock, I21) -> switching off only: the bond's warehouse row FOR UPDATE (every bond record
+ * and a count's posting hold it FOR SHARE from before their places and balances: BondService::shareBond; L7, docs/decisions.md BW40) -> the
+ * balances (MAIN and the bond) of every item the bond holds, read after that lock, Stock::lock -> the oversell rows -> the feed clock
+ * (channelChanged per channel, a full re-snapshot of each, in the same transaction: Codex #5). So a channel never moves while the switch decides which channels show the bond, and the
  * switch never sees half a move (two warehouses can never promise the same bond units: Codex #2).
  *
  * Switching OFF (R3-4): every item the bond holds is read again under its balance locks (a reservation or a commit of the item either committed
@@ -174,6 +175,10 @@ final class BondSwitch
      */
     private function flagHidden(Db $db, Caller $caller, int $here, int $bondId, int $version): array
     {
+        // L7 (BW40): the item set is read after the bond's row FOR UPDATE: a record that brings an item into the bond (a put-in, a correction of a
+        // take-out, a count's gain) holds that row FOR SHARE from before its balance locks, so it committed before this read (and is in the set)
+        // or waits for the switch (and then meets the switch off).
+        $db->one('SELECT id FROM warehouse WHERE id = ? FOR UPDATE', [$bondId]);
         $skus = array_map('intval', $db->column('SELECT sku_id FROM stock_balance WHERE warehouse_id = ? AND on_hand > 0 ORDER BY sku_id', [$bondId]));
         if ($skus === []) {
             return [];

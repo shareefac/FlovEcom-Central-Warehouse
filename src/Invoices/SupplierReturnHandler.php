@@ -276,6 +276,8 @@ final class SupplierReturnHandler implements DocumentHandler, SizeApproval
      * The first (warehouse, item) this return takes where it may not go, as the refusal (null: none): a protected product (sell policy
      * strict or stopped, StockOpHandler::PROTECTED) may not end with less available than nothing, unless EVERY line taking it down has a
      * reason that allows it (reason_code.below_zero). $booked: the return's stock is on the balances already (post(), which holds them).
+     * CW-1279 (M2, docs/decisions.md BW35): with the bond shown with the warehouse, available is the shops' figure while the units going
+     * back stay within what is here (Bond\BondGuard::coveredHere).
      *
      * @param list<array<string, mixed>> $lines
      */
@@ -300,8 +302,9 @@ final class SupplierReturnHandler implements DocumentHandler, SizeApproval
                 continue;
             }
             $b = $db->one('SELECT on_hand, allocated, held FROM stock_balance WHERE warehouse_id = ? AND sku_id = ?', [$wh, $sku]) ?? ['on_hand' => 0, 'allocated' => 0, 'held' => 0];
-            $available = (int) $b['on_hand'] - ($booked ? 0 : $d['n']) - (int) $b['allocated'] - (int) $b['held'];
-            if ($available < 0) {
+            $onHand = (int) $b['on_hand'] - ($booked ? 0 : $d['n']);
+            $available = $onHand - (int) $b['allocated'] - (int) $b['held'];
+            if ($available < 0 && !\CW\Bond\BondGuard::coveredHere($onHand, $available, \CW\Bond\BondGuard::shownOnTop($db, $wh, [$sku])[$sku] ?? 0)) {
                 $have = $available + $d['n'];
                 return new CwException('below_zero', "line {$d['line']}: {$item['code']} would go below zero ({$have} available, {$d['n']} going back)", 422,
                     ['line' => $d['line'], 'sku_code' => (string) $item['code'], 'have' => $have, 'wanted' => $d['n']]);

@@ -11943,6 +11943,7 @@ final class Words
         'place_not_empty' => 'That place still holds stock: move it out first.',
         'place_off' => 'That place is switched off.',
         'level_has_spots' => 'That level is split into spots: use a spot.',
+        'level_holds_stock' => 'That spot\'s level holds stock: move it to another place first (a level with a spot switched on holds none).',
         'put_in_closed' => 'Stock no longer goes into the bond from here.',
         'short_here' => 'The warehouse here holds less than that.',
         'short_place' => 'The place holds less than that.',

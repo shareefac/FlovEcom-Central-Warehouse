@@ -20,6 +20,7 @@ $free = array_values(array_filter($letters, static fn (array $l): bool => !$l['u
   <h2><?= $word('BOND', 'make_bond') ?></h2>
   <form class="record" method="post" action="<?= $u('/ui/bond/places') ?>">
     <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+    <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
     <input type="hidden" name="do" value="warehouse">
     <p class="hint"><?= $word('BOND', 'make_bond_hint') ?></p>
     <label><?= $word('BOND', 'bond_code') ?> <input type="text" name="code" value="<?= $e($typed['code'] ?? 'BOND') ?>" maxlength="32" required autocomplete="off"></label>
@@ -37,6 +38,7 @@ $free = array_values(array_filter($letters, static fn (array $l): bool => !$l['u
   <summary><?= $word('BOND', 'add_row') ?></summary>
   <form class="record bond-row-new" method="post" action="<?= $u('/ui/bond/places') ?>">
     <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+    <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
     <input type="hidden" name="do" value="row">
     <p class="hint"><?= $word('BOND', 'add_row_hint') ?></p>
     <label><?= $word('BOND', 'row') ?>
@@ -134,6 +136,7 @@ $free = array_values(array_filter($letters, static fn (array $l): bool => !$l['u
     <summary><?= $say('BOND', 'grow_row', (string) $letter) ?></summary>
     <form class="record" method="post" action="<?= $u('/ui/bond/places') ?>">
       <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+      <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
       <input type="hidden" name="letter" value="<?= $e($letter) ?>">
       <label><?= $word('BOND', 'what') ?>
         <select name="do">

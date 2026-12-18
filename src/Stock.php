@@ -632,8 +632,19 @@ final class Stock
      */
     public function shownBy(): array
     {
+        return self::shownWith($this->db);
+    }
+
+    /**
+     * shownBy() on any connection (CW-1279 fix round 1, M2: the everyday stock-outs here judge a protected item on the same set,
+     * Bond\BondGuard::shownOnTop).
+     *
+     * @return array<int, list<int>>
+     */
+    public static function shownWith(Db $db): array
+    {
         $out = [];
-        foreach ($this->db->all('SELECT DISTINCT c.warehouse_id AS sell, s.warehouse_id AS shown FROM channel_warehouse s '
+        foreach ($db->all('SELECT DISTINCT c.warehouse_id AS sell, s.warehouse_id AS shown FROM channel_warehouse s '
             . 'JOIN channel_warehouse c ON c.channel_id = s.channel_id AND c.is_sellable = 1 WHERE s.shows_stock = 1 ORDER BY sell, shown') as $r) {
             $out[(int) $r['sell']][] = (int) $r['shown'];
         }
