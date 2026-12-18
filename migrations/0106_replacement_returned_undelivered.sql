@@ -4,15 +4,15 @@
 --
 --  * sale_order.repl_reason: the word is added at the END of the column's list (0104's seven words keep their places), so the list stays the
 --    snapshot's list in the same order (SnapshotBody::REPLACEMENT_REASONS). Its default (NULL), character set, collation and comment are kept.
--- No new table, column, key or rule, no grant change (sale_order stays select, insert, update), no setting, no row written or changed.
+-- No new table, column, key or rule, no grant change (sale_order stays select, insert, update), no setting, no row's values changed.
 --
 -- HOW IT IS APPLIED (with the code, in one `install_cron.sh --migrate` run, as every migration), on MySQL 8.4:
---   ALTER TABLE sale_order MODIFY COLUMN repl_reason ..., ALGORITHM = INPLACE, LOCK = NONE: a word added at the end of an ENUM's list (its
---   storage size kept: 8 words, one byte) changes only the table's metadata: the table is not rebuilt (Migration0106Test: the same InnoDB table
---   id) and reads and writes go on; a change the server could not do so FAILS instead of copying. (MySQL 8.4 refuses ALGORITHM = INSTANT for
---   this change of sale_order: error 1845 on the test box, 18 Dec 2026.) It runs only while the column holds 0104's list exactly (a prepared
---   statement), so a second run does nothing. Production holds 76,339 orders on 18 Dec 2026. The migrator's metadata-lock wait applies
---   (Migrator::LOCK_WAIT_SEC).
+--   ALTER TABLE sale_order MODIFY COLUMN repl_reason ..., ALGORITHM = COPY, LOCK = SHARED: MySQL 8.4 refuses both ALGORITHM = INSTANT and
+--   ALGORITHM = INPLACE for a word added to this column's list (error 1845 on the test box, 18 Dec 2026; the column was added INSTANT by 0104),
+--   so the table is copied once: reads go on, writes to sale_order (the order snapshots, the money job) WAIT until it ends, then go on; nothing is
+--   refused or lost. Timed at production's size in Migration0106Test (80,000 orders; production 76,339 on 18 Dec 2026, 31 MB of rows + 21 MB of
+--   keys); the go-live runs it at a quiet moment. It runs only while the column holds 0104's list exactly (a prepared statement), so a second run
+--   does nothing. The migrator's metadata-lock wait applies (Migrator::LOCK_WAIT_SEC).
 -- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND: the eighth word in the column's list (the release before writes only its seven words; a row
 -- already holding the eighth keeps it, and its page shows the word's key, returned_undelivered, as that row's reason). It refuses a schema with a
 -- migration it has no file for, so the way back is the ROLLBACK build (branch cw1278-rollback: the release before + this file byte for byte; no
@@ -20,7 +20,7 @@
 
 SET @cw_0106_reason = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sale_order'
   AND column_name = 'repl_reason' AND column_type = 'enum(''lost'',''damaged'',''faulty'',''wrong_item'',''missing'',''goodwill'',''other'')') = 1,
-  'ALTER TABLE sale_order MODIFY COLUMN repl_reason ENUM(''lost'',''damaged'',''faulty'',''wrong_item'',''missing'',''goodwill'',''other'',''returned_undelivered'') NULL COMMENT ''CW-1147: why, as the shop sent it (any other word = other); NULL: none sent'', ALGORITHM = INPLACE, LOCK = NONE',
+  'ALTER TABLE sale_order MODIFY COLUMN repl_reason ENUM(''lost'',''damaged'',''faulty'',''wrong_item'',''missing'',''goodwill'',''other'',''returned_undelivered'') NULL COMMENT ''CW-1147: why, as the shop sent it (any other word = other); NULL: none sent'', ALGORITHM = COPY, LOCK = SHARED',
   'DO 0');
 PREPARE cw_0106_reason FROM @cw_0106_reason;
 EXECUTE cw_0106_reason;

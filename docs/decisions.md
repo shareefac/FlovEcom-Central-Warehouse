@@ -25217,9 +25217,11 @@ the page's own two (`customer_paid`, `none`); ReplacementsTest holds it to every
 snapshot rule or other page changes: the reason is a label only (RPL8).
 
 **RPL16. Go-live and the way back.** Migrate 0106 with the release (`install_cron.sh --migrate`, as every migration): one ALTER of
-sale_order, ALGORITHM = INPLACE, LOCK = NONE (a word added at the end of an ENUM, its storage size kept, is metadata only: the same InnoDB
-table, never rebuilt, reads and writes go on; MySQL 8.4 refused ALGORITHM = INSTANT for it on the test box, error 1845), run only while the
-column holds 0104's list exactly; production 76,339 orders on 18 Dec 2026. The way back is the ROLLBACK build, branch `cw1278-rollback` = main
+sale_order, ALGORITHM = COPY, LOCK = SHARED: MySQL 8.4 refuses ALGORITHM = INSTANT and ALGORITHM = INPLACE for a word added to this column's
+list (error 1845 on the test box, 18 Dec 2026; 0104 added the column INSTANT), so the table is copied once: reads go on, writes to sale_order
+(the order snapshots, the money job) wait for the copy and then go on, nothing refused or lost; timed in Migration0106Test at 80,000 orders
+(production 76,339 on 18 Dec 2026, 31 MB of rows + 21 MB of keys); the go-live runs it at a quiet moment. It runs only while the column
+holds 0104's list exactly. The way back is the ROLLBACK build, branch `cw1278-rollback` = main
 5031924e (CW-1277, live 17 Dec 2026) + 0106 byte for byte (RollbackReleaseTest: BEFORE_LAST 0105, ROLLBACK_FILES 0106; no grant entry). After
 a rollback a row holding the eighth word keeps it and the page shows its key as its reason; nothing else reads it.
 

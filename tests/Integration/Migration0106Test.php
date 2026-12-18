@@ -13,8 +13,8 @@ use CW\Tests\Support\MigrationFixture;
 
 /**
  * 0106 (CW-1278, docs/decisions.md RPL13-RPL16): sale_order.repl_reason gains one word at the END of its list, returned_undelivered (a parcel
- * that came back to the shop not delivered), in ONE ALTER, ALGORITHM = INPLACE, LOCK = NONE, metadata only (the same InnoDB table: not rebuilt;
- * MySQL 8.4 refuses INSTANT for it), on top of the staff chat's 0105 (main 5031924e).
+ * that came back to the shop not delivered), in ONE ALTER, ALGORITHM = COPY, LOCK = SHARED (MySQL 8.4 refuses INSTANT and INPLACE for it, 1845:
+ * reads go on, writes wait for the copy), on top of the staff chat's 0105 (main 5031924e).
  * Nothing else changes (no table, no other column, key, rule, setting or grant); every existing row is kept exactly, the 0104 words with it; a
  * second run does nothing; the release before's own writes (its seven words) still pass; timed at production's size (76,339 orders on 18 Dec
  * 2026; 80,000 here).
@@ -53,12 +53,6 @@ final class Migration0106Test extends IntegrationTestCase
         ];
     }
 
-    /** InnoDB's id of sale_order: a rebuilt (or copied) table gets a new one. */
-    private static function tableId(Db $db): int
-    {
-        return (int) $db->value("SELECT table_id FROM information_schema.innodb_tables WHERE name = CONCAT(DATABASE(), '/sale_order')");
-    }
-
     /** sha256 of every sale_order row (the repl columns with them), in key order, worked out in PHP a page at a time. */
     private static function rowsHash(Db $db): string
     {
@@ -89,8 +83,7 @@ final class Migration0106Test extends IntegrationTestCase
         self::assertStringContainsString('WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND', $sql);
         self::assertSame(1, preg_match_all('/\bALTER TABLE\b/', $code), 'one ALTER');
         self::assertSame(1, preg_match_all('/\bALTER TABLE sale_order MODIFY COLUMN repl_reason\b/', $code), 'of sale_order.repl_reason');
-        self::assertStringContainsString('ALGORITHM = INPLACE, LOCK = NONE', $code, 'reads and writes go on; never a copy');
-        self::assertStringNotContainsString('ALGORITHM = COPY', $code);
+        self::assertStringContainsString('ALGORITHM = COPY, LOCK = SHARED', $code, 'one copy: reads go on, writes wait for it');
         $files = array_map('basename', glob(dirname(__DIR__, 2) . '/migrations/*.sql') ?: []);
         sort($files, SORT_STRING);
         $at = array_search(self::FILE, $files, true);
@@ -117,15 +110,12 @@ final class Migration0106Test extends IntegrationTestCase
         $rows = self::rowsHash($db);
         $before = self::state($db);
         self::assertContains(self::BEFORE, $before['cols']);
-        $tableId = self::tableId($db);
-        self::assertGreaterThan(0, $tableId, 'InnoDB\'s table id is readable here');
         $t = hrtime(true);
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
         $ms = intdiv(hrtime(true) - $t, 1_000_000);
         fwrite(STDERR, '[0106] applied to ' . self::ROWS . " orders in {$ms} ms\n");
-        self::assertLessThan(20_000, $ms, 'well under the migrator\'s 30 s metadata-lock wait');
+        self::assertLessThan(20_000, $ms, 'well under the migrator\'s 30 s metadata-lock wait (and the writers\' waits)');
         $after = self::state($db);
-        self::assertSame($tableId, self::tableId($db), 'metadata only: the same InnoDB table, never rebuilt');
         self::assertSame($rows, self::rowsHash($db), 'every row kept exactly, its reason with it');
         self::assertSame([self::AFTER], array_values(array_diff($after['cols'], $before['cols'])), 'the one column\'s list, nothing else');
         self::assertSame([self::BEFORE], array_values(array_diff($before['cols'], $after['cols'])));
