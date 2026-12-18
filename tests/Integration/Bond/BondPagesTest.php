@@ -47,6 +47,11 @@ final class BondPagesTest extends KernelUiTestCase
         return (int) (self::$db->value('SELECT qty FROM bond_stock WHERE place_id = ? AND sku_id = ?', [self::place($code), $sku]) ?? 0);
     }
 
+    private static function formKey(): string
+    {
+        return bin2hex(random_bytes(16));
+    }
+
     private function posted(KernelBrowser $web, string $path, array $fields): UiResponse
     {
         $r = $web->post($path, $fields);
@@ -62,10 +67,12 @@ final class BondPagesTest extends KernelUiTestCase
         self::assertStringContainsString(Words::BOND['no_bond'], $web->get('/ui/bond')->text());
 
         // The bond and its places: a row in one action, the next free letter offered; a row twice refused in words
-        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'warehouse', 'code' => 'BOND', 'name' => 'Bonded warehouse', 'reason' => 'the HMRC trial']);
-        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'row', 'letter' => 'A', 'shelves' => '3', 'levels' => '2', 'reason' => 'the first row']);
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'warehouse', 'code' => 'BOND', 'name' => 'Bonded warehouse', 'reason' => 'the HMRC trial',
+            'form_key' => self::formKey()]);
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'row', 'letter' => 'A', 'shelves' => '3', 'levels' => '2', 'reason' => 'the first row',
+            'form_key' => self::formKey()]);
         self::assertSame(['A1-01', 'A1-02', 'A2-01', 'A2-02', 'A3-01', 'A3-02'], array_map('strval', self::$db->column('SELECT code FROM bond_place ORDER BY code')));
-        $again = $web->post('/ui/bond/places', ['csrf' => $t, 'do' => 'row', 'letter' => 'A', 'shelves' => '1', 'levels' => '1', 'reason' => 'again']);
+        $again = $web->post('/ui/bond/places', ['csrf' => $t, 'do' => 'row', 'letter' => 'A', 'shelves' => '1', 'levels' => '1', 'reason' => 'again', 'form_key' => self::formKey()]);
         self::assertSame(409, $again->status);
         self::assertStringContainsString(Words::BOND_ERROR['row_exists'], $again->text());
         $places = $web->get('/ui/bond/places');
@@ -196,6 +203,39 @@ final class BondPagesTest extends KernelUiTestCase
         self::assertStringContainsString('started on the wrong place', $web->get('/ui/bond/counts/' . $id2)->text());
     }
 
+    /** Fix round 1, L6 (docs/decisions.md BW39): the place set-up that adds something is one per form, as the records are. */
+    public function testThePlaceSetUpThatAddsIsOnePerForm(): void
+    {
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'warehouse', 'code' => 'BOND', 'name' => 'Bonded warehouse', 'reason' => 'the HMRC trial',
+            'form_key' => self::formKey()]);
+        // the page's forms carry their key
+        $page = $web->get('/ui/bond/places');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $page->form('/ui/bond/places')['form_key'] ?? '', 'the add-a-row form');
+        $row = ['csrf' => $t, 'do' => 'row', 'letter' => 'A', 'shelves' => '1', 'levels' => '1', 'reason' => 'the first row', 'form_key' => self::formKey()];
+        // The same form sent twice (a double click, the browser's retry): added once, the second press lands where the first did.
+        $first = $this->posted($web, '/ui/bond/places', $row);
+        self::assertSame($first->location(), $this->posted($web, '/ui/bond/places', $row)->location());
+        foreach ([['do' => 'level', 'letter' => 'A', 'shelf' => '1'], ['do' => 'shelf', 'letter' => 'A', 'levels' => '2']] as $grow) {
+            $f = ['csrf' => $t, 'reason' => 'one more', 'form_key' => self::formKey()] + $grow;
+            $this->posted($web, '/ui/bond/places', $f);
+            $this->posted($web, '/ui/bond/places', $f);
+        }
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'split', 'place' => (string) self::place('A1-01'), 'spots' => '2', 'reason' => 'two boxes',
+            'form_key' => self::formKey()]);
+        $spot = ['csrf' => $t, 'do' => 'spot', 'place' => (string) self::place('A1-01'), 'reason' => 'a third box', 'form_key' => self::formKey()];
+        $this->posted($web, '/ui/bond/places', $spot);
+        $this->posted($web, '/ui/bond/places', $spot);
+        self::assertSame(['A1-01', 'A1-01-01', 'A1-01-02', 'A1-01-03', 'A1-02', 'A2-01', 'A2-02'], array_map('strval', self::$db->column('SELECT code FROM bond_place ORDER BY code')));
+        // A form without its key adds nothing (reload the page).
+        $bad = $web->post('/ui/bond/places', ['csrf' => $t, 'do' => 'level', 'letter' => 'A', 'shelf' => '1', 'reason' => 'no key']);
+        self::assertSame(400, $bad->status, $bad->describe());
+        self::assertSame(7, (int) self::$db->value('SELECT COUNT(*) FROM bond_place'));
+        // A rename or a switch on / off changes nothing twice: it needs no key.
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'rename', 'place' => (string) self::place('A1-02'), 'name' => 'Top shelf', 'reason' => 'labels']);
+    }
+
     public function testTheReleaseListAndTheShopsSwitchThroughTheSellingSide(): void
     {
         $controller = $this->uiUser('stock_controller');
@@ -204,7 +244,8 @@ final class BondPagesTest extends KernelUiTestCase
         if (!class_exists('CW\\Bond\\ReleaseList')) {
             self::assertStringContainsString(Words::BOND['release_not_ready'], $web->get('/ui/bond/release')->text(), 'without the selling side: says so');
         }
-        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'warehouse', 'code' => 'BOND', 'name' => 'Bonded warehouse', 'reason' => 'the HMRC trial']);
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'warehouse', 'code' => 'BOND', 'name' => 'Bonded warehouse', 'reason' => 'the HMRC trial',
+            'form_key' => self::formKey()]);
         $item = $this->bondItem(0);
         $this->posted($web, '/ui/bond/items', ['csrf' => $t, 'do' => 'admit', 'item' => $item['code']]);
         // the selling side's shape (B2_API: ReleaseList::items)
