@@ -262,6 +262,10 @@ final class BondLookTest extends KernelUiTestCase
     {
         $bond = $this->makeBond();
         $main = (int) self::$db->value("SELECT id FROM warehouse WHERE code = 'MAIN'");
+        // What the hand-overs', take-backs' and repacks' forms need before they draw (a trade customer, a shop unit, a pack)
+        self::$db->insert("INSERT INTO counterparty (kind, name, vat_code, created_actor) VALUES ('trade', 'Look Trade Ltd', 'S', 'test')");
+        self::$db->insert("INSERT INTO counterparty (kind, name, vat_code, created_actor) VALUES ('unit', 'Look Shop Unit', 'S', 'test')");
+        (new \CW\Items\Packs(self::$db))->create($this->staffUser('mapping_lead'), $this->item('legacy', 0, 'Box of 10'), $this->item('legacy', 0, 'Single'), 10);
         $web = $this->signIn($this->uiUser(['stock_controller', 'purchasing_desk']));
         // Stock in, stock out, transfers, releases (their drawers), the quick adjustment, supplier returns, hand-overs and take-backs, repacks and
         // Items to count: posting there refuses the bond (B1, BondGuard), so none offers it (UX-1, BW67)
