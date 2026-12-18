@@ -57,7 +57,7 @@ final class Migration0105Test extends IntegrationTestCase
         $at = array_search(self::FILE, $files, true);
         self::assertIsInt($at);
         self::assertSame('0104_replacement_info.sql', $files[$at - 1], 'on top of live 0c3b36dd\'s 0104');
-        self::assertSame(self::FILE, end($files), 'the last migration');
+        // (it was the last migration until CW-1278's 0106 came on top of it, 18 Dec 2026: no longer held here)
         foreach (self::TABLES as $t) {
             self::assertSame(Grants::FULL, Grants::desired($t), "{$t}: select, insert, update, delete");
         }
