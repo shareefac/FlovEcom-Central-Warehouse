@@ -27,11 +27,15 @@ final class Migration0106Test extends IntegrationTestCase
     private const AFTER = "sale_order.repl_reason:enum('lost','damaged','faulty','wrong_item','missing','goodwill','other','returned_undelivered'):YES";
 
     private ?string $dir = null;
+    private ?string $dir2 = null;
 
     protected function tearDown(): void
     {
         if ($this->dir !== null) {
             MigrationFixture::drop('m106', $this->dir);
+        }
+        if ($this->dir2 !== null) {
+            MigrationFixture::drop('m106b', $this->dir2);
         }
     }
 
@@ -137,22 +141,51 @@ final class Migration0106Test extends IntegrationTestCase
         self::assertSame('returned_undelivered', $db->value("SELECT repl_reason FROM sale_order WHERE order_ref = '9'"));
         self::assertSame(1265, self::mysqlError(static fn () => $db->exec("UPDATE sale_order SET repl_reason = 'customer_paid' WHERE channel_id = ? AND order_ref = '9'", [$ch])),
             'customer_paid and none are the page\'s own, never stored');
-        // Any other list (here the eight words in another order): the file STOPS at its third statement and changes nothing.
-        $db->exec("ALTER TABLE sale_order MODIFY COLUMN repl_reason ENUM('other','lost','damaged','faulty','wrong_item','missing','goodwill','returned_undelivered') NULL "
-            . "COMMENT 'CW-1147: why, as the shop sent it (any other word = other); NULL: none sent'");
-        $odd = self::state($db);
-        $oddRows = self::rowsHash($db);
-        $stopped = null;
-        foreach (SqlSplitter::split($sql) as $i => $st) {
+    }
+
+    /**
+     * Any other column than 0104's (another list, or 0104's list in another collation): through the MIGRATOR, 0106 STOPS (error 1054 naming
+     * why), nothing changes and 0106 is NOT recorded, so the release before itself still runs on the schema; with the column put back to 0104's
+     * definition the migrator then applies it.
+     */
+    public function testAnyOtherColumnStopsAtTheMigratorUnrecordedAndThe0104OneThenMigrates(): void
+    {
+        $files = array_map('basename', glob(dirname(__DIR__, 2) . '/migrations/*.sql') ?: []);
+        sort($files, SORT_STRING);
+        /** @var Db $db */
+        [$db, $this->dir2] = MigrationFixture::upTo('m106b', '0105_staff_chat.sql');
+        $ch = $db->insert("INSERT INTO channel (code, name, mode) VALUES ('vapeandgo', 'Vape and Go', 'live')");
+        $db->exec("INSERT INTO sale_order (channel_id, order_ref, vat_bp, snapshot_version, first_at, updated_at, repl_kind, repl_reason) VALUES "
+            . "(?, '1', 2000, 1, '2026-12-18', '2026-12-18', 'free', 'lost'), (?, '2', 2000, 1, '2026-12-18', '2026-12-18', 'paid', 'other')", [$ch, $ch]);
+        $comment = "COMMENT 'CW-1147: why, as the shop sent it (any other word = other); NULL: none sent'";
+        $odd = [
+            'another list' => "ENUM('other','lost','damaged','faulty','wrong_item','missing','goodwill') NULL {$comment}",
+            '0104\'s list, another collation' => "ENUM('lost','damaged','faulty','wrong_item','missing','goodwill','other') CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL {$comment}",
+        ];
+        foreach ($odd as $what => $def) {
+            $db->exec("ALTER TABLE sale_order MODIFY COLUMN repl_reason {$def}");
+            $before = self::state($db);
+            $rows = self::rowsHash($db);
+            $err = null;
             try {
-                $db->pdo()->exec($st);
-            } catch (\PDOException $e) {
-                $stopped = [$i, \CW\Db::driverCode($e), str_contains($e->getMessage(), 'cw_0106_stops_sale_order_repl_reason_is_not_0104s_list')];
-                break;
+                MigrationFixture::migrateRest($db, $this->dir2, self::FILE);
+            } catch (\Throwable $e) {
+                $err = $e->getMessage();
             }
+            self::assertNotNull($err, "{$what}: stopped");
+            self::assertStringContainsString('cw_0106_stops_sale_order_repl_reason_is_not_0104s_list', (string) $err, $what);
+            self::assertStringContainsString('1054', (string) $err, $what);
+            self::assertSame(0, (int) $db->value("SELECT COUNT(*) FROM schema_migrations WHERE version = ?", [self::FILE]), "{$what}: 0106 not recorded");
+            self::assertSame('0105_staff_chat.sql', $db->value('SELECT MAX(version) FROM schema_migrations'), "{$what}: the release before's schema still");
+            self::assertSame($before, self::state($db), "{$what}: nothing changed");
+            self::assertSame($rows, self::rowsHash($db));
         }
-        self::assertSame([2, 1054, true], $stopped, 'stopped at PREPARE, naming why');
-        self::assertSame($odd, self::state($db), 'nothing changed');
-        self::assertSame($oddRows, self::rowsHash($db));
+        // put back to 0104's definition: the migrator applies 0106
+        $db->exec("ALTER TABLE sale_order MODIFY COLUMN repl_reason ENUM('lost','damaged','faulty','wrong_item','missing','goodwill','other') NULL {$comment}");
+        $rows = self::rowsHash($db);
+        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir2, self::FILE));
+        self::assertContains(self::AFTER, self::state($db)['cols']);
+        self::assertSame(1, (int) $db->value("SELECT COUNT(*) FROM schema_migrations WHERE version = ?", [self::FILE]));
+        self::assertSame($rows, self::rowsHash($db), 'the two rows kept');
     }
 }

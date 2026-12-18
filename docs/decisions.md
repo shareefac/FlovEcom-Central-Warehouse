@@ -25222,9 +25222,11 @@ list (error 1845 on the test box, 18 Dec 2026; 0104 added the column INSTANT), s
 `--migrate` install (install_cron.sh: public vhost off, php-fpm stopped, cron paused, running jobs waited for; the final review's M2): the
 shops keep selling and their connectors resend what CW could not take; the copy itself is seconds (Migration0106Test: 80,000 orders in 4.6 s
 on the test box; production 76,339 on 18 Dec 2026, 31 MB of rows + 21 MB of keys). Exactly one of three by the column's list now (the final
-review's M1): 0104's seven words: the ALTER; the eight already: nothing; anything else: the file stops (a select of the column
-cw_0106_stops_..., error 1054), nothing changed, 0106 not recorded. A stop or failure leaves the writers paused: fix and run
-`install_cron.sh --migrate` again, or the way back. The way back is the ROLLBACK build, branch `cw1278-rollback` = main 5031924e (CW-1277,
+review's M1): 0104's seven words in utf8mb4 / utf8mb4_0900_ai_ci: the ALTER (naming both); the eight already: nothing; anything else
+(another list, character set or collation): the file stops (a select of the column cw_0106_stops_..., error 1054), nothing changed, 0106 NOT
+recorded; the kit reads production's column before the install. A stop or failure leaves the writers paused; with 0106 not recorded the
+release before ITSELF runs on the schema (its `install_cron.sh --migrate`), or the column is put back to 0104's definition and this release's
+install runs again (the re-read's M2). Once 0106 is recorded, the way back is the ROLLBACK build, branch `cw1278-rollback` = main 5031924e (CW-1277,
 live 17 Dec 2026) + 0106 byte for byte + this release's SnapshotBody::REPLACEMENT_REASONS line and Words label (the final review's M3: with
 the release before's seven-word list a shop's resend of an order holding the word would be a changed body, accepted, and turn it into
 `other`); RollbackReleaseTest: BEFORE_LAST 0105, ROLLBACK_FILES 0106, no grant entry. The kit checks the branch's diff from 5031924e is
