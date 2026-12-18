@@ -307,9 +307,12 @@ final class HandoverHandler implements DocumentHandler, SizeApproval
             $n = $down[$sku];
             $onHand = (int) $b['on_hand'] - ($booked ? 0 : $n);
             $reserved = (int) $b['allocated'] + (int) $b['held'];
-            // CW-1279 (M2, docs/decisions.md BW35): with the bond shown with the warehouse, the shops' figure; never more units than are here
-            $shown ??= $onHand - $reserved < 0 ? \CW\Bond\BondGuard::shownOnTop($db, $doc->warehouseId, $skus) : null;
-            if ($onHand - $reserved < 0 && !\CW\Bond\BondGuard::coveredHere($onHand, $onHand - $reserved, $shown[$sku] ?? 0)) {
+            if ($onHand - $reserved < 0) {
+                // CW-1279 (M2, docs/decisions.md BW35): with the bond shown with the warehouse, the shops' figure; never more units than are here
+                $shown ??= \CW\Bond\BondGuard::shownOnTop($db, (int) $doc->warehouseId, $skus);
+                if (\CW\Bond\BondGuard::coveredHere($onHand, $onHand - $reserved, $shown[$sku] ?? 0)) {
+                    continue;
+                }
                 $have = $onHand + $n - $reserved;
                 return new CwException('below_zero', "line {$first[$sku]}: {$s['code']} would go below zero ({$have} available, {$n} handed over)", 422,
                     ['line' => $first[$sku], 'sku_code' => (string) $s['code'], 'have' => $have, 'wanted' => $n]);

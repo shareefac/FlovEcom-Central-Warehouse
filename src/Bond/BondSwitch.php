@@ -28,8 +28,8 @@ use CW\Stock;
  * (config_change has a key: written before any balance lock, I21) -> switching off only: the bond's warehouse row FOR UPDATE (every bond record
  * and a count's posting hold it FOR SHARE from before their places and balances: BondService::shareBond; L7, docs/decisions.md BW40) -> the
  * balances (MAIN and the bond) of every item the bond holds, read after that lock, Stock::lock -> the oversell rows -> the feed clock
- * (channelChanged per channel, a full re-snapshot of each, in the same transaction: Codex #5). So a channel never moves while the switch decides which channels show the bond, and the
- * switch never sees half a move (two warehouses can never promise the same bond units: Codex #2).
+ * (channelChanged per channel, a full re-snapshot of each, in the same transaction: Codex #5). So a channel never moves while the switch decides
+ * which channels show the bond, and the switch never sees half a move (two warehouses can never promise the same bond units: Codex #2).
  *
  * Switching OFF (R3-4): every item the bond holds is read again under its balance locks (a reservation or a commit of the item either committed
  * before, and is seen, or waits and then reads the switch off): a strict or stopped item whose figure here is now below 0 while the bond covered it
