@@ -17,9 +17,7 @@ namespace CW\Profit;
  *               refund CW counts already. Its amount must be below 0.
  *   chargeback  money PayPal or the card company took back, or gave back after a dispute was won (T1106 payment reversal, T1201 chargeback,
  *               T1202 chargeback reversal): the money AND its fee count.
- *   fee         a fee PayPal charged on its own (T0106 chargeback fee, T0114 dispute fee) or reversed (T1108 fee reversal: e.g. a dispute's
- *               fee given back after the dispute was won, +GBP 14.00 on 16 Dec 2026; CW-1274): the money AND its fee count, by their sign
- *               (money in is money back, a cost below 0; money out is a cost).
+ *   fee         a fee PayPal charged on its own (T0106 chargeback fee, T0114 dispute fee): the money AND its fee count.
  *   ignore      not a cost (holds and releases, money to and from the bank, currency conversion, payments sent with the PayPal card or the
  *               account, authorisations, the card's cash-back bonus): read and kept, never counted. One with a fee is not understood (look).
  *   unknown     every other code, and a payment code (T00nn) of money received other than T0005 / T0006: kept, shown (health alert, "needs a
@@ -33,12 +31,6 @@ final class PaypalCodes
     public const KINDS = ['sale', 'refund', 'chargeback', 'fee', 'ignore', 'unknown'];
     /** The kinds whose money counts somewhere. */
     public const COSTED = ['sale', 'refund', 'chargeback', 'fee'];
-    /**
-     * Codes CW learned after it first read PayPal (CW-1274, 19 Dec 2026: T1108). A row of one read before, stored as an unknown code waiting for
-     * a look and counting nothing, is decided by the rules of now when its day is read again; until then the nightly check (PP3) lets it wait
-     * (PaypalInvariants). Only these codes: any other code stored as unknown is reported as before.
-     */
-    public const LEARNED = ['T1108'];
 
     /**
      * Every code CW knows, with its kind and PayPal's own name (PayPal's "Transaction event codes" list). `sent` = a payment code (T00nn):
@@ -96,7 +88,6 @@ final class PaypalCodes
         'T1105' => ['ignore', 'Reversal of general account hold'],
         'T1106' => ['chargeback', 'Payment reversal, initiated by PayPal'],
         'T1107' => ['refund', 'Payment refund, initiated by merchant'],
-        'T1108' => ['fee', 'Fee reversal'], // CW-1274: a fee PayPal reverses; counted like any fee, by its sign (+GBP 14.00 given back: -1400p)
         'T1110' => ['ignore', 'Hold for dispute investigation'],
         'T1111' => ['ignore', 'Cancellation of hold for dispute resolution'],
         // T12nn adjustments

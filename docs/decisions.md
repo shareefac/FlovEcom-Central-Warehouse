@@ -21886,8 +21886,7 @@ one with a space or an @ (it could be a name or an e-mail) is never kept, only t
 
 **PPF3. Every event code classified (PaypalCodes::TABLE).** sale: T0005 (Direct payment API), T0006 (PayPal Checkout): the FEE counts.
 refund: T1107: the fee given back counts. chargeback: T1106 (payment reversal by PayPal), T1201 (chargeback), T1202 (chargeback reversal: the
-money back): the money AND its fee count. fee: T0106 (chargeback processing fee), T0114 (dispute fee), T1108 (fee reversal: a fee given back,
-CW-1274, 19 Dec 2026): the money and its fee count. ignore
+money back): the money AND its fee count. fee: T0106 (chargeback processing fee), T0114 (dispute fee): the money and its fee count. ignore
 (rule 5): holds and releases (T1105, T1110, T1111, T1300-T1302, T1500-T1503, T2101-T2108, T2111, T2112), the bank (T0300-T0303, T0400,
 T0401, T0403), currency conversion (T0200-T0202), the PayPal card (T0500-T0505), the card's cash-back bonus (T0801: +£105.03 in the real rows,
 an owner question: not a payment fee), and every payment code T0000-T0019 when the money went OUT (a payment sent: T0003 pre-approved
@@ -21985,9 +21984,7 @@ shop not switched on, whose "not built yet" note stays); the real profit takes i
 
 **PPF18. The nightly checks (CW\Invariants: PaypalInvariants).** PP1 a decided row counts its whole cost in exactly one place or nowhere;
 PP2 only in its own shop (never another shop's line), on an order of that shop with its number, a sale's fee on the order's day and the rest on
-their own day; PP3 kind and cost are what the rules say (CW-1274, 19 Dec 2026: except a row of a code learned later - PaypalCodes::LEARNED, T1108 - read
-while it was unknown that still waits for a look and counts nothing: it is decided by the rules of now when its day is read again, and the
-health alert shows it till then); PP4 nothing due for 26 hours; PP5 no run "running" for 26 hours. Their cost: PP3 reads
+their own day; PP3 kind and cost are what the rules say; PP4 nothing due for 26 hours; PP5 no run "running" for 26 hours. Their cost: PP3 reads
 every row 5,000 at a time (a year is about 100,000: well inside the 1 GB of bin/invariants.php).
 
 **PPF19. The real-data replay (tests/Integration/Profit/PaypalReplayTest.php).** The lead's 14,302 rows reduced to the fields CW reads (no
