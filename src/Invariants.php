@@ -148,8 +148,44 @@ final class Invariants
             $v[] = "balance {$r['warehouse_id']}:{$r['sku_id']} {$r['bucket']}={$r['cur']} but its last ledger row says {$r['balance_after']}";
         }
 
-        // 4. per-unit ledger nets (CW-1190: worked out by the database - unitNets)
-        array_push($v, ...self::unitNets($db));
+        // 4. per-unit ledger nets
+        $groups = [];
+        foreach ($db->all(
+            "SELECT channel_id, unit_id, warehouse_id, sku_id, SUM(IF(bucket = 'held', qty_delta, 0)) AS held_net, "
+            . "SUM(IF(bucket = 'allocated', qty_delta, 0)) AS alloc_net FROM stock_ledger "
+            . "WHERE unit_id IS NOT NULL AND channel_id IS NOT NULL AND bucket IN ('held', 'allocated') "
+            . 'GROUP BY channel_id, unit_id, warehouse_id, sku_id',
+        ) as $g) {
+            $groups[$g['channel_id'] . "\0" . $g['unit_id']][] = $g;
+        }
+        $units = [];
+        foreach ($db->all('SELECT channel_id, unit_id, warehouse_id, sku_id, units_per_item, state FROM reservation_unit WHERE sku_id IS NOT NULL') as $u) {
+            $units[$u['channel_id'] . "\0" . $u['unit_id']] = $u;
+        }
+        $n = 0;
+        foreach ($units + array_fill_keys(array_keys($groups), null) as $key => $u) {
+            if ($n >= self::MAX_PER_CHECK) {
+                break;
+            }
+            $u ??= $units[$key] ?? null;
+            $gs = $groups[$key] ?? [];
+            $seenOwn = false;
+            foreach ($gs as $g) {
+                $own = $u !== null && (int) $g['warehouse_id'] === (int) $u['warehouse_id'] && (int) $g['sku_id'] === (int) $u['sku_id'];
+                $seenOwn = $seenOwn || $own;
+                [$eh, $ea] = $own ? self::expected((string) $u['state'], (int) $u['units_per_item']) : [0, 0];
+                if ((int) $g['held_net'] !== $eh || (int) $g['alloc_net'] !== $ea) {
+                    $v[] = sprintf('unit %s: ledger nets held=%d allocated=%d at %d:%d, expected %d/%d (state %s)',
+                        str_replace("\0", ':', (string) $key), $g['held_net'], $g['alloc_net'], $g['warehouse_id'], $g['sku_id'],
+                        $eh, $ea, $u['state'] ?? 'no unit');
+                    $n++;
+                }
+            }
+            if ($u !== null && !$seenOwn && in_array($u['state'], ['held', 'allocated'], true)) {
+                $v[] = sprintf('unit %s is %s but has no ledger rows', str_replace("\0", ':', (string) $key), $u['state']);
+                $n++;
+            }
+        }
 
         foreach ($db->all(
             'SELECT u.channel_id, u.unit_id, u.state, r.status, r.channel_id AS r_channel FROM reservation_unit u '
@@ -480,66 +516,6 @@ final class Invariants
             $v[] = "balance {$r['warehouse_id']}:{$r['sku_id']}: ledger row {$r['id']} has value seq {$r['seq']}, not after the previous row's {$r['prev']}";
         }
         return $v;
-    }
-
-    /**
-     * 4. per-unit ledger nets: every unit's held / allocated ledger rows net to what its state says at its own warehouse and item (0 anywhere
-     * else, and for ledger rows of a unit that is not there or has no item), and a held or allocated unit has such rows at its own place.
-     * CW-1190: the database compares, so PHP holds only the findings. Before, PHP read every unit ever sold and every unit's nets at once:
-     * 1,522 MB on 19 Dec 2026 with 1,057,446 units, growing with every order and doubling at each power of two (the whole nightly check
-     * measured on the live data the same day, read only: 36 MB, 0 findings, as before). The findings of units that are there come first, then
-     * held / allocated units without rows, then rows of units that are not there (the order the check before reported them in), at most
-     * MAX_PER_CHECK in all (before, one unit's findings could pass the cap by a few). Deliberately new: a unit's id is compared as the
-     * database compares it (the column's collation, as reservation_unit's primary key does: 'k5' and 'K5' are one unit; before, PHP matched
-     * the grouped ids byte for byte - only ids that differ in case or accents alone differ; the shops' unit ids are their order-line
-     * numbers). Held / allocated ledger rows without a shop or a unit are not looked at here (as before: Stock::apply allows them and the
-     * tests write them; on 19 Dec no live row lacked either). Runs inside the caller's snapshot.
-     *
-     * @return list<string>
-     */
-    private static function unitNets(Db $db): array
-    {
-        $linked = [];
-        $orphans = [];
-        $own = 'u.warehouse_id = g.warehouse_id AND u.sku_id = g.sku_id';
-        // ordered by a column of the joined unit, so MySQL sorts only the rows that break the rule (normally none), never every group
-        foreach ($db->all(
-            'SELECT g.channel_id, g.unit_id, g.warehouse_id, g.sku_id, g.held_net, g.alloc_net, u.state, u.units_per_item, '
-            . "({$own}) AS own, (u.channel_id IS NULL) AS orphan FROM ("
-            . "  SELECT channel_id, unit_id, warehouse_id, sku_id, SUM(IF(bucket = 'held', qty_delta, 0)) AS held_net, "
-            . "         SUM(IF(bucket = 'allocated', qty_delta, 0)) AS alloc_net FROM stock_ledger "
-            . "  WHERE unit_id IS NOT NULL AND channel_id IS NOT NULL AND bucket IN ('held', 'allocated') "
-            . '  GROUP BY channel_id, unit_id, warehouse_id, sku_id) g '
-            . 'LEFT JOIN reservation_unit u ON u.channel_id = g.channel_id AND u.unit_id = g.unit_id AND u.sku_id IS NOT NULL '
-            . "WHERE g.held_net <> IF({$own} AND u.state = 'held', u.units_per_item, 0) "
-            . "   OR g.alloc_net <> IF({$own} AND u.state = 'allocated', u.units_per_item, 0) "
-            . 'ORDER BY (u.channel_id IS NULL), g.channel_id, g.unit_id, g.warehouse_id, g.sku_id LIMIT ' . self::MAX_PER_CHECK,
-        ) as $g) {
-            [$eh, $ea] = (int) ($g['own'] ?? 0) === 1 ? self::expected((string) $g['state'], (int) $g['units_per_item']) : [0, 0];
-            $line = sprintf('unit %d:%s: ledger nets held=%d allocated=%d at %d:%d, expected %d/%d (state %s)', $g['channel_id'],
-                self::shown((string) $g['unit_id']), $g['held_net'], $g['alloc_net'], $g['warehouse_id'], $g['sku_id'], $eh, $ea, $g['state'] ?? 'no unit');
-            if ((int) $g['orphan'] === 1) {
-                $orphans[] = $line;
-            } else {
-                $linked[] = $line;
-            }
-        }
-        $missing = [];
-        foreach ($db->all(
-            "SELECT u.channel_id, u.unit_id, u.state FROM reservation_unit u WHERE u.sku_id IS NOT NULL AND u.state IN ('held', 'allocated') "
-            . 'AND NOT EXISTS (SELECT 1 FROM stock_ledger l WHERE l.channel_id = u.channel_id AND l.unit_id = u.unit_id '
-            . "  AND l.warehouse_id = u.warehouse_id AND l.sku_id = u.sku_id AND l.bucket IN ('held', 'allocated')) "
-            . 'ORDER BY u.channel_id, u.unit_id LIMIT ' . self::MAX_PER_CHECK,
-        ) as $u) {
-            $missing[] = sprintf('unit %d:%s is %s but has no ledger rows', $u['channel_id'], self::shown((string) $u['unit_id']), $u['state']);
-        }
-        return array_slice([...$linked, ...$missing, ...$orphans], 0, self::MAX_PER_CHECK);
-    }
-
-    /** A unit id as the findings show it (as before CW-1190: a NUL byte shown as ':'). */
-    private static function shown(string $unitId): string
-    {
-        return str_replace("\0", ':', $unitId);
     }
 
     /** @return array{0: int, 1: int} expected [held, allocated] of one unit's own ledger rows */
