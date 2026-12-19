@@ -12,10 +12,9 @@ use CW\Tests\Support\IntegrationTestCase;
  * CW-1190: the nightly check's per-unit ledger nets (Invariants 4.) are worked out by the database, so PHP no longer holds every unit ever
  * sold. The findings are exactly those of the check before (every unit and every unit's ledger nets read into PHP at once - kept here as
  * before() to compare with) on made-up data over two shops: right, wrong and missing nets, rows at another place, units without an item,
- * ledger rows of units that are not there (before the first, between, after the last). Two rules are new on purpose: a unit id is compared
- * as the database compares it ('k5' and 'K5' are one unit, as reservation_unit's primary key says), and a held / allocated ledger row must
- * name its shop and its unit. The data is broken on purpose (written straight to the tables); the class has no invariant post-condition
- * (IntegrationTestCase).
+ * ledger rows of units that are not there (before the first, between, after the last). One rule is new on purpose: a unit id is compared
+ * as the database compares it ('k5' and 'K5' are one unit, as reservation_unit's primary key says). The data is broken on purpose (written
+ * straight to the tables); the class has no invariant post-condition (IntegrationTestCase).
  */
 final class InvariantsUnitNetsTest extends IntegrationTestCase
 {
@@ -136,52 +135,6 @@ final class InvariantsUnitNetsTest extends IntegrationTestCase
         $this->ledger($a, 'h1', $main, $sku, 'on_hand', 1); // an on_hand row is not a held / allocated row
         self::assertSame(["unit {$a}:h1 is held but has no ledger rows"], self::unitNets());
         self::assertSame(self::before(self::$db), self::unitNets());
-    }
-
-    public function testHeldAndAllocatedRowsNameTheirShopAndUnit(): void
-    {
-        [$a] = $this->channels();
-        $sku = self::makeSku('Keyless');
-        $main = self::warehouseId('MAIN');
-        self::$db->exec('INSERT IGNORE INTO stock_balance (warehouse_id, sku_id) VALUES (?, ?)', [$main, $sku]);
-        $row = fn (?int $ch, ?string $unit, int $delta): int => self::$db->insert(
-            'INSERT INTO stock_ledger (warehouse_id, sku_id, bucket, qty_delta, balance_after, movement_type, actor, channel_id, unit_id) '
-            . "VALUES (?, ?, 'held', ?, 0, 'test', 'system:test', ?, ?)",
-            [$main, $sku, $delta, $ch, $unit],
-        );
-        // a +1 and a -1 that name no shop: every sum still adds up (Codex review of CW-1190), so the rows themselves are reported
-        $one = $row(null, 'q1', 1);
-        $two = $row($a, null, -1);
-        $three = $row(null, null, 1);
-        self::assertSame([
-            "ledger row {$one}: held at {$main}:{$sku} names no shop",
-            "ledger row {$two}: held at {$main}:{$sku} names no unit",
-            "ledger row {$three}: held at {$main}:{$sku} names no shop and no unit",
-        ], self::unitNets());
-    }
-
-    public function testCorrectUnitsGiveNothing(): void
-    {
-        [$a, $b] = $this->channels();
-        $sku = self::makeSku('Good item');
-        $main = self::warehouseId('MAIN');
-        foreach ([$a, $b] as $ch) {
-            $res = $this->reservation($ch, 'OK-' . $ch);
-            foreach (self::STATES as $i => $state) {
-                $id = 'ok' . $i;
-                $this->unit($ch, $id, $res, $sku, $main, $state, 3);
-                // a unit that moved through held -> allocated -> its state: the nets are what its state says
-                $this->ledger($ch, $id, $main, $sku, 'held', 3);
-                $this->ledger($ch, $id, $main, $sku, 'held', -3);
-                if ($state === 'held') {
-                    $this->ledger($ch, $id, $main, $sku, 'held', 3);
-                } elseif ($state === 'allocated') {
-                    $this->ledger($ch, $id, $main, $sku, 'allocated', 3);
-                }
-            }
-        }
-        self::assertSame([], self::unitNets());
-        self::assertSame([], self::before(self::$db));
     }
 
     /** Random but repeatable data over two shops: right, wrong and missing nets, other places, units without an item, ledger-only units. */

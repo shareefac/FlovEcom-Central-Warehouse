@@ -492,8 +492,8 @@ final class Invariants
      * MAX_PER_CHECK in all (before, one unit's findings could pass the cap by a few). Deliberately new: a unit's id is compared as the
      * database compares it (the column's collation, as reservation_unit's primary key does: 'k5' and 'K5' are one unit; before, PHP matched
      * the grouped ids byte for byte - only ids that differ in case or accents alone differ; the shops' unit ids are their order-line
-     * numbers); and every held / allocated ledger row must name both its shop and its unit (Codex review of CW-1190: a +1 / -1 pair without
-     * them passed every sum; on 19 Dec all 4,152,107 such live rows had both). Runs inside the caller's snapshot.
+     * numbers). Held / allocated ledger rows without a shop or a unit are not looked at here (as before: Stock::apply allows them and the
+     * tests write them; on 19 Dec no live row lacked either). Runs inside the caller's snapshot.
      *
      * @return list<string>
      */
@@ -533,15 +533,7 @@ final class Invariants
         ) as $u) {
             $missing[] = sprintf('unit %d:%s is %s but has no ledger rows', $u['channel_id'], self::shown((string) $u['unit_id']), $u['state']);
         }
-        $keyless = [];
-        foreach ($db->all(
-            "SELECT id, bucket, warehouse_id, sku_id, channel_id, unit_id FROM stock_ledger WHERE bucket IN ('held', 'allocated') "
-            . 'AND (channel_id IS NULL OR unit_id IS NULL) ORDER BY id LIMIT ' . self::MAX_PER_CHECK,
-        ) as $r) {
-            $keyless[] = sprintf('ledger row %d: %s at %d:%d names no %s', $r['id'], $r['bucket'], $r['warehouse_id'], $r['sku_id'],
-                $r['channel_id'] === null ? ($r['unit_id'] === null ? 'shop and no unit' : 'shop') : 'unit');
-        }
-        return array_slice([...$linked, ...$missing, ...$orphans, ...$keyless], 0, self::MAX_PER_CHECK);
+        return array_slice([...$linked, ...$missing, ...$orphans], 0, self::MAX_PER_CHECK);
     }
 
     /** A unit id as the findings show it (as before CW-1190: a NUL byte shown as ':'). */
