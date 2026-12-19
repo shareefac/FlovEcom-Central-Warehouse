@@ -21985,8 +21985,9 @@ shop not switched on, whose "not built yet" note stays); the real profit takes i
 
 **PPF18. The nightly checks (CW\Invariants: PaypalInvariants).** PP1 a decided row counts its whole cost in exactly one place or nowhere;
 PP2 only in its own shop (never another shop's line), on an order of that shop with its number, a sale's fee on the order's day and the rest on
-their own day; PP3 kind and cost are what the rules say (CW-1274, 19 Dec 2026: except a row read while its code was unknown that still waits
-for a look and counts nothing - it is decided by the rules of now when its day is read again, and the health alert shows it till then); PP4 nothing due for 26 hours; PP5 no run "running" for 26 hours. Their cost: PP3 reads
+their own day; PP3 kind and cost are what the rules say (CW-1274, 19 Dec 2026: except a row of a code learned later - PaypalCodes::LEARNED, T1108 - read
+while it was unknown that still waits for a look and counts nothing: it is decided by the rules of now when its day is read again, and the
+health alert shows it till then); PP4 nothing due for 26 hours; PP5 no run "running" for 26 hours. Their cost: PP3 reads
 every row 5,000 at a time (a year is about 100,000: well inside the 1 GB of bin/invariants.php).
 
 **PPF19. The real-data replay (tests/Integration/Profit/PaypalReplayTest.php).** The lead's 14,302 rows reduced to the fields CW reads (no

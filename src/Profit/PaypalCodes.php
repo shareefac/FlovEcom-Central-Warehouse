@@ -33,6 +33,12 @@ final class PaypalCodes
     public const KINDS = ['sale', 'refund', 'chargeback', 'fee', 'ignore', 'unknown'];
     /** The kinds whose money counts somewhere. */
     public const COSTED = ['sale', 'refund', 'chargeback', 'fee'];
+    /**
+     * Codes CW learned after it first read PayPal (CW-1274, 19 Dec 2026: T1108). A row of one read before, stored as an unknown code waiting for
+     * a look and counting nothing, is decided by the rules of now when its day is read again; until then the nightly check (PP3) lets it wait
+     * (PaypalInvariants). Only these codes: any other code stored as unknown is reported as before.
+     */
+    public const LEARNED = ['T1108'];
 
     /**
      * Every code CW knows, with its kind and PayPal's own name (PayPal's "Transaction event codes" list). `sent` = a payment code (T00nn):

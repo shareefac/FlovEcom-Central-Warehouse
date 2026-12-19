@@ -93,8 +93,8 @@ final class PaypalFeeReversalTest extends StockTestCase
         self::assertSame([0, 1], [$r['new'], $r['changed']]);
         self::assertSame(['fee', 'counts', 'order', 'order', '1002', '2026-11-16', -1400], self::where('7C0000000000000F1|T1108'));
         self::assertNull(self::rows()['7C0000000000000F1|T1108']['look_reason']);
-        self::assertContains('changed', array_map('strval', self::$db->column('SELECT h.what FROM paypal_txn_history h JOIN paypal_txn t ON t.id = h.txn_row '
-            . 'WHERE t.txn_id = ? AND h.version > ?', ['7C0000000000000F1', $hist])));
+        self::assertSame(['changed', 'allocated'], array_map('strval', self::$db->column('SELECT h.what FROM paypal_txn_history h JOIN paypal_txn t '
+            . 'ON t.id = h.txn_row WHERE t.txn_id = ? AND h.version > ? ORDER BY h.version', ['7C0000000000000F1', $hist])));
         self::assertSame(['2026-11-16|fee_cost' => -1400], self::days($ch));
         self::assertSame([], PaypalInvariants::check(self::$db));
         self::assertDaysRebuild($ch);
@@ -113,6 +113,21 @@ final class PaypalFeeReversalTest extends StockTestCase
         // put back as CW stored it (the class's after-test check wants every rule to hold)
         self::$db->exec("UPDATE paypal_txn SET kind = 'fee', cost_pence = -1400 WHERE txn_id = '7D0000000000000F1'");
         self::assertSame([], PaypalInvariants::check(self::$db));
+    }
+
+    public function testAKnownCodeStoredAsUnknownIsStillReported(): void
+    {
+        $this->shop();
+        // a dispute fee (T0114: known from the start) stored as an unknown code waiting for a look: its cost would be left out - reported
+        // (the CW-1274 exception is only for the codes CW learned later; Codex re-read)
+        $http = new FakePaypalHttp([PaypalTx::row('7E0000000000000F1', 'T0107', '2026-11-16T16:19:00Z', '-14.00', null, '1312002')]);
+        self::fees()->run(self::system(), self::api($http), '2026-10-31', '2026-11-24', 'backfill');
+        self::$db->exec("UPDATE paypal_txn SET event_code = 'T0114' WHERE txn_id = '7E0000000000000F1'");
+        $pp3 = array_values(array_filter(PaypalInvariants::check(self::$db), static fn (string $v): bool => str_starts_with($v, 'PP3 ')));
+        self::assertCount(1, $pp3);
+        self::assertStringContainsString('(T0114): stored as unknown costing 0p, its rules say fee costing 1400p', $pp3[0]);
+        // put back (the class's after-test check)
+        self::$db->exec("UPDATE paypal_txn SET event_code = 'T0107' WHERE txn_id = '7E0000000000000F1'");
     }
 
     /** Vape and Go's PayPal switched on from 1 Nov, with order 1002 (number 1312002) paid on 4 Nov. */

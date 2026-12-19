@@ -73,11 +73,12 @@ final class PaypalInvariants
                 $after = (int) $r['id'];
                 $kind = PaypalCodes::kind((string) $r['event_code'], (int) $r['amount_pence']);
                 $cost = PaypalCodes::cost($kind, (int) $r['amount_pence'], (int) $r['fee_pence']);
-                // CW-1274: a row read while its code was unknown, still waiting for a look and counting nothing, is not wrong when a later
-                // release learns its code: it is decided by the rules of now when its day is read again (the nightly's window, or the go-live
-                // kit's re-read); till then it counts nothing and the health alert shows it ("needs a look"). Every row that counts is checked.
-                $learned = $r['kind'] === 'unknown' && (int) $r['cost_pence'] === 0 && $r['count_state'] === 'look' && $r['look_reason'] === 'unknown_code'
-                    && (int) ($r['alloc_pence'] ?? 0) === 0;
+                // CW-1274: a row of a code CW learned later (PaypalCodes::LEARNED) read while it was unknown, still waiting for a look and
+                // counting nothing, is decided by the rules of now when its day is read again (the nightly's window, or the go-live kit's
+                // re-read); till then it counts nothing and the health alert shows it ("needs a look"). Any other code stored as unknown, and
+                // every row that counts, is checked as before (Codex re-read: never a known code's cost left out unseen).
+                $learned = in_array((string) $r['event_code'], PaypalCodes::LEARNED, true) && $r['kind'] === 'unknown' && (int) $r['cost_pence'] === 0
+                    && $r['count_state'] === 'look' && $r['look_reason'] === 'unknown_code' && (int) ($r['alloc_pence'] ?? 0) === 0;
                 if (($kind !== $r['kind'] || $cost !== (int) $r['cost_pence']) && !$learned) {
                     $v[] = "PP3 PayPal row {$r['id']} ({$r['event_code']}): stored as {$r['kind']} costing {$r['cost_pence']}p, its rules say {$kind} costing {$cost}p";
                     if (++$n >= self::MAX_PER_CHECK) {
