@@ -110,6 +110,9 @@ final class PaypalFeeReversalTest extends StockTestCase
         $pp3 = array_values(array_filter(PaypalInvariants::check(self::$db), static fn (string $v): bool => str_starts_with($v, 'PP3 ')));
         self::assertCount(1, $pp3);
         self::assertStringContainsString('stored as unknown costing 0p, its rules say fee costing -1400p', $pp3[0]);
+        // put back as CW stored it (the class's after-test check wants every rule to hold)
+        self::$db->exec("UPDATE paypal_txn SET kind = 'fee', cost_pence = -1400 WHERE txn_id = '7D0000000000000F1'");
+        self::assertSame([], PaypalInvariants::check(self::$db));
     }
 
     /** Vape and Go's PayPal switched on from 1 Nov, with order 1002 (number 1312002) paid on 4 Nov. */
