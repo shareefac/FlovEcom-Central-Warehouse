@@ -137,6 +137,30 @@ final class InvariantsUnitNetsTest extends IntegrationTestCase
         self::assertSame(self::before(self::$db), self::unitNets());
     }
 
+    public function testCorrectUnitsGiveNothing(): void
+    {
+        [$a, $b] = $this->channels();
+        $sku = self::makeSku('Good item');
+        $main = self::warehouseId('MAIN');
+        foreach ([$a, $b] as $ch) {
+            $res = $this->reservation($ch, 'OK-' . $ch);
+            foreach (self::STATES as $i => $state) {
+                $id = 'ok' . $i;
+                $this->unit($ch, $id, $res, $sku, $main, $state, 3);
+                // a unit that moved through held -> allocated -> its state: the nets are what its state says
+                $this->ledger($ch, $id, $main, $sku, 'held', 3);
+                $this->ledger($ch, $id, $main, $sku, 'held', -3);
+                if ($state === 'held') {
+                    $this->ledger($ch, $id, $main, $sku, 'held', 3);
+                } elseif ($state === 'allocated') {
+                    $this->ledger($ch, $id, $main, $sku, 'allocated', 3);
+                }
+            }
+        }
+        self::assertSame([], self::unitNets());
+        self::assertSame([], self::before(self::$db));
+    }
+
     /** Random but repeatable data over two shops: right, wrong and missing nets, other places, units without an item, ledger-only units. */
     private function seed(int $seed, int $perShop): void
     {
