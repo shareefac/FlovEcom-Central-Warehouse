@@ -9,35 +9,47 @@ use CW\Invariants;
 use CW\Tests\Support\IntegrationTestCase;
 
 /**
- * CW-1190: the nightly check's per-unit ledger nets (Invariants 4.) read a page of units at a time, per shop. The findings are exactly
- * those of the check before (every unit and every unit's ledger nets read at once - kept here as before() to compare with), for every page
- * size, also when a page ends between a unit and ledger rows of a unit that is not there, at a shop's last unit, and at unit ids that the
- * column's collation calls equal ('k5' / 'K5'). The data is made up and broken on purpose (written straight to the tables); the class has
- * no invariant post-condition (IntegrationTestCase).
+ * CW-1190: the nightly check's per-unit ledger nets (Invariants 4.) are worked out by the database, so PHP no longer holds every unit ever
+ * sold. The findings are exactly those of the check before (every unit and every unit's ledger nets read into PHP at once - kept here as
+ * before() to compare with) on made-up data over two shops: right, wrong and missing nets, rows at another place, units without an item,
+ * ledger rows of units that are not there (before the first, between, after the last). One rule is new on purpose: a unit id is compared
+ * as the database compares it ('k5' and 'K5' are one unit, as reservation_unit's primary key says). The data is broken on purpose (written
+ * straight to the tables); the class has no invariant post-condition (IntegrationTestCase).
  */
-final class InvariantsUnitPagesTest extends IntegrationTestCase
+final class InvariantsUnitNetsTest extends IntegrationTestCase
 {
     private const STATES = ['held', 'allocated', 'shipped', 'cancelled', 'released', 'returned'];
 
-    protected function tearDown(): void
+    /** @return iterable<string, array{0: int}> */
+    public static function seeds(): iterable
     {
-        Invariants::$unitPage = 20000;
-        parent::tearDown();
+        yield 'seed 1190' => [1190];
+        yield 'seed 7' => [7];
+        yield 'seed 42' => [42];
     }
 
-    public function testThePagedCheckFindsExactlyWhatTheWholeReadFoundForEveryPageSize(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('seeds')]
+    public function testTheDatabaseFindsExactlyWhatTheWholeReadFound(int $seed): void
     {
-        $this->seed(1190, 18);
+        $this->seed($seed, 18);
         $before = self::before(self::$db);
         self::assertNotSame([], $before, 'the made-up data must break the rule somewhere');
         self::assertLessThan(50, count($before), 'under the cap, so the two lists are whole');
         sort($before);
-        foreach ([1, 2, 3, 5, 7, 18, 19, 1000] as $page) {
-            Invariants::$unitPage = $page;
-            $now = self::unitNets();
-            sort($now);
-            self::assertSame($before, $now, "page size {$page}");
-        }
+        $now = self::unitNets();
+        sort($now);
+        self::assertSame($before, $now);
+    }
+
+    public function testAUnitIdIsComparedAsTheDatabaseComparesIt(): void
+    {
+        [$a] = $this->channels();
+        $sku = self::makeSku('Case item');
+        $main = self::warehouseId('MAIN');
+        $res = $this->reservation($a, 'CASE-1');
+        $this->unit($a, 'k5', $res, $sku, $main, 'held', 1);
+        $this->ledger($a, 'K5', $main, $sku, 'held', 1); // the database's one unit 'k5': its row, held 1 as its state says
+        self::assertSame([], self::unitNets());
     }
 
     public function testEveryKindOfFindingIsStillReported(): void
@@ -53,7 +65,6 @@ final class InvariantsUnitPagesTest extends IntegrationTestCase
         $this->ledger($a, 'u3', $main, $sku, 'held', 1);
         $this->ledger($a, 'u4', $main, $sku, 'held', 1);              // ledger rows of a unit that is not there
         $this->ledger($a, 'zz9', $main, $sku, 'allocated', 1);        // ... after the shop's last unit
-        Invariants::$unitPage = 2;
         $found = self::unitNets();
         sort($found);
         self::assertSame([
@@ -81,11 +92,14 @@ final class InvariantsUnitPagesTest extends IntegrationTestCase
                 $this->unit($ch, sprintf('c%03d', $i), $res, $sku, $main, 'held', 1); // 80 held units without ledger rows
             }
         }
-        foreach ([3, 7, 100] as $page) {
-            Invariants::$unitPage = $page;
-            self::assertCount(50, self::unitNets(), "page size {$page}");
-        }
+        self::assertCount(50, self::unitNets());
         self::assertCount(50, self::before(self::$db));
+        // and with both kinds of finding: 50 in all
+        $other = self::makeSku('Cap other');
+        for ($i = 0; $i < 40; $i++) {
+            $this->ledger($a, sprintf('x%03d', $i), $main, $other, 'held', 1); // 40 ledger units that are not there
+        }
+        self::assertCount(50, self::unitNets());
     }
 
     public function testCorrectUnitsGiveNothing(): void
@@ -108,10 +122,7 @@ final class InvariantsUnitPagesTest extends IntegrationTestCase
                 }
             }
         }
-        foreach ([1, 4, 20000] as $page) {
-            Invariants::$unitPage = $page;
-            self::assertSame([], self::unitNets(), "page size {$page}");
-        }
+        self::assertSame([], self::unitNets());
         self::assertSame([], self::before(self::$db));
     }
 
@@ -154,8 +165,8 @@ final class InvariantsUnitPagesTest extends IntegrationTestCase
                     $this->ledger($ch, $id, $owh, $osku, 'held', 1);
                 }                          // 6: no ledger rows
             }
-            // ledger rows of units that are not there: before the first, between, equal under the collation, after the last
-            foreach (['0a', 'K5', 'm30x', 'zz1'] as $ghost) {
+            // ledger rows of units that are not there: before the first, between, after the last
+            foreach (['0a', 'm30x', 'zz1'] as $ghost) {
                 if (!isset($ids[$ghost])) {
                     $this->ledger($ch, $ghost, $main, $skus[0], 'held', 1);
                 }
