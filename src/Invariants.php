@@ -485,22 +485,27 @@ final class Invariants
     /**
      * 4. per-unit ledger nets: every unit's held / allocated ledger rows net to what its state says at its own warehouse and item (0 anywhere
      * else, and for ledger rows of a unit that is not there or has no item), and a held or allocated unit has such rows at its own place.
-     * CW-1190: the database compares (two queries, at most MAX_PER_CHECK findings each, MAX_PER_CHECK in all), so PHP holds only the
-     * findings. Before, PHP read every unit ever sold and every unit's nets at once: 1,522 MB on 19 Dec 2026 with 1,057,446 units, growing
-     * with every order and doubling at each power of two (measured on the live data the same day, read only: this way 62 s and 2 MB, the
-     * same findings). A unit's id is compared as the database compares it (the column's collation, as reservation_unit's primary key does:
-     * 'k5' and 'K5' are one unit) - before, the grouped ledger ids were matched to the units byte for byte in PHP, which only differs for
-     * ids that differ in case or accents alone (the shops' unit ids are their order-line numbers). Runs inside the caller's snapshot.
+     * CW-1190: the database compares, so PHP holds only the findings. Before, PHP read every unit ever sold and every unit's nets at once:
+     * 1,522 MB on 19 Dec 2026 with 1,057,446 units, growing with every order and doubling at each power of two (the whole nightly check
+     * measured on the live data the same day, read only: 36 MB, 0 findings, as before). The findings of units that are there come first, then
+     * held / allocated units without rows, then rows of units that are not there (the order the check before reported them in), at most
+     * MAX_PER_CHECK in all (before, one unit's findings could pass the cap by a few). Deliberately new: a unit's id is compared as the
+     * database compares it (the column's collation, as reservation_unit's primary key does: 'k5' and 'K5' are one unit; before, PHP matched
+     * the grouped ids byte for byte - only ids that differ in case or accents alone differ; the shops' unit ids are their order-line
+     * numbers); and every held / allocated ledger row must name both its shop and its unit (Codex review of CW-1190: a +1 / -1 pair without
+     * them passed every sum; on 19 Dec all 4,152,107 such live rows had both). Runs inside the caller's snapshot.
      *
      * @return list<string>
      */
     private static function unitNets(Db $db): array
     {
-        $v = [];
+        $linked = [];
+        $orphans = [];
         $own = 'u.warehouse_id = g.warehouse_id AND u.sku_id = g.sku_id';
+        // ordered by a column of the joined unit, so MySQL sorts only the rows that break the rule (normally none), never every group
         foreach ($db->all(
             'SELECT g.channel_id, g.unit_id, g.warehouse_id, g.sku_id, g.held_net, g.alloc_net, u.state, u.units_per_item, '
-            . "({$own}) AS own FROM ("
+            . "({$own}) AS own, (u.channel_id IS NULL) AS orphan FROM ("
             . "  SELECT channel_id, unit_id, warehouse_id, sku_id, SUM(IF(bucket = 'held', qty_delta, 0)) AS held_net, "
             . "         SUM(IF(bucket = 'allocated', qty_delta, 0)) AS alloc_net FROM stock_ledger "
             . "  WHERE unit_id IS NOT NULL AND channel_id IS NOT NULL AND bucket IN ('held', 'allocated') "
@@ -508,21 +513,41 @@ final class Invariants
             . 'LEFT JOIN reservation_unit u ON u.channel_id = g.channel_id AND u.unit_id = g.unit_id AND u.sku_id IS NOT NULL '
             . "WHERE g.held_net <> IF({$own} AND u.state = 'held', u.units_per_item, 0) "
             . "   OR g.alloc_net <> IF({$own} AND u.state = 'allocated', u.units_per_item, 0) "
-            . 'ORDER BY g.channel_id, g.unit_id, g.warehouse_id, g.sku_id LIMIT ' . self::MAX_PER_CHECK,
+            . 'ORDER BY (u.channel_id IS NULL), g.channel_id, g.unit_id, g.warehouse_id, g.sku_id LIMIT ' . self::MAX_PER_CHECK,
         ) as $g) {
             [$eh, $ea] = (int) ($g['own'] ?? 0) === 1 ? self::expected((string) $g['state'], (int) $g['units_per_item']) : [0, 0];
-            $v[] = sprintf('unit %d:%s: ledger nets held=%d allocated=%d at %d:%d, expected %d/%d (state %s)', $g['channel_id'], $g['unit_id'],
-                $g['held_net'], $g['alloc_net'], $g['warehouse_id'], $g['sku_id'], $eh, $ea, $g['state'] ?? 'no unit');
+            $line = sprintf('unit %d:%s: ledger nets held=%d allocated=%d at %d:%d, expected %d/%d (state %s)', $g['channel_id'],
+                self::shown((string) $g['unit_id']), $g['held_net'], $g['alloc_net'], $g['warehouse_id'], $g['sku_id'], $eh, $ea, $g['state'] ?? 'no unit');
+            if ((int) $g['orphan'] === 1) {
+                $orphans[] = $line;
+            } else {
+                $linked[] = $line;
+            }
         }
+        $missing = [];
         foreach ($db->all(
             "SELECT u.channel_id, u.unit_id, u.state FROM reservation_unit u WHERE u.sku_id IS NOT NULL AND u.state IN ('held', 'allocated') "
             . 'AND NOT EXISTS (SELECT 1 FROM stock_ledger l WHERE l.channel_id = u.channel_id AND l.unit_id = u.unit_id '
             . "  AND l.warehouse_id = u.warehouse_id AND l.sku_id = u.sku_id AND l.bucket IN ('held', 'allocated')) "
             . 'ORDER BY u.channel_id, u.unit_id LIMIT ' . self::MAX_PER_CHECK,
         ) as $u) {
-            $v[] = sprintf('unit %d:%s is %s but has no ledger rows', $u['channel_id'], $u['unit_id'], $u['state']);
+            $missing[] = sprintf('unit %d:%s is %s but has no ledger rows', $u['channel_id'], self::shown((string) $u['unit_id']), $u['state']);
         }
-        return array_slice($v, 0, self::MAX_PER_CHECK);
+        $keyless = [];
+        foreach ($db->all(
+            "SELECT id, bucket, warehouse_id, sku_id, channel_id, unit_id FROM stock_ledger WHERE bucket IN ('held', 'allocated') "
+            . 'AND (channel_id IS NULL OR unit_id IS NULL) ORDER BY id LIMIT ' . self::MAX_PER_CHECK,
+        ) as $r) {
+            $keyless[] = sprintf('ledger row %d: %s at %d:%d names no %s', $r['id'], $r['bucket'], $r['warehouse_id'], $r['sku_id'],
+                $r['channel_id'] === null ? ($r['unit_id'] === null ? 'shop and no unit' : 'shop') : 'unit');
+        }
+        return array_slice([...$linked, ...$missing, ...$orphans, ...$keyless], 0, self::MAX_PER_CHECK);
+    }
+
+    /** A unit id as the findings show it (as before CW-1190: a NUL byte shown as ':'). */
+    private static function shown(string $unitId): string
+    {
+        return str_replace("\0", ':', $unitId);
     }
 
     /** @return array{0: int, 1: int} expected [held, allocated] of one unit's own ledger rows */

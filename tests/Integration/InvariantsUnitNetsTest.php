@@ -12,9 +12,10 @@ use CW\Tests\Support\IntegrationTestCase;
  * CW-1190: the nightly check's per-unit ledger nets (Invariants 4.) are worked out by the database, so PHP no longer holds every unit ever
  * sold. The findings are exactly those of the check before (every unit and every unit's ledger nets read into PHP at once - kept here as
  * before() to compare with) on made-up data over two shops: right, wrong and missing nets, rows at another place, units without an item,
- * ledger rows of units that are not there (before the first, between, after the last). One rule is new on purpose: a unit id is compared
- * as the database compares it ('k5' and 'K5' are one unit, as reservation_unit's primary key says). The data is broken on purpose (written
- * straight to the tables); the class has no invariant post-condition (IntegrationTestCase).
+ * ledger rows of units that are not there (before the first, between, after the last). Two rules are new on purpose: a unit id is compared
+ * as the database compares it ('k5' and 'K5' are one unit, as reservation_unit's primary key says), and a held / allocated ledger row must
+ * name its shop and its unit. The data is broken on purpose (written straight to the tables); the class has no invariant post-condition
+ * (IntegrationTestCase).
  */
 final class InvariantsUnitNetsTest extends IntegrationTestCase
 {
@@ -94,12 +95,69 @@ final class InvariantsUnitNetsTest extends IntegrationTestCase
         }
         self::assertCount(50, self::unitNets());
         self::assertCount(50, self::before(self::$db));
-        // and with both kinds of finding: 50 in all
+        // and with rows of units that are not there too: still 50 in all, the units' own findings first (as before; Codex review M1)
         $other = self::makeSku('Cap other');
-        for ($i = 0; $i < 40; $i++) {
-            $this->ledger($a, sprintf('x%03d', $i), $main, $other, 'held', 1); // 40 ledger units that are not there
+        for ($i = 0; $i < 60; $i++) {
+            $this->ledger($a, sprintf('x%03d', $i), $main, $other, 'held', 1); // 60 ledger units that are not there
         }
-        self::assertCount(50, self::unitNets());
+        $found = self::unitNets();
+        self::assertCount(50, $found);
+        self::assertSame([], array_values(array_filter($found, static fn (string $f): bool => !str_ends_with($f, 'but has no ledger rows'))));
+    }
+
+    public function testOneUnitWithRowsInTwoPlaces(): void
+    {
+        [$a] = $this->channels();
+        $sku = self::makeSku('Two places');
+        $main = self::warehouseId('MAIN');
+        $other = (int) self::$db->value('SELECT id FROM warehouse WHERE id <> ? ORDER BY id LIMIT 1', [$main]);
+        $res = $this->reservation($a, 'TWO-1');
+        $this->unit($a, 's1', $res, $sku, $main, 'shipped', 1);
+        $this->ledger($a, 's1', $main, $sku, 'held', 1);    // shipped: nothing may stay held at its own place
+        $this->ledger($a, 's1', $other, $sku, 'held', -1);  // ... nor a minus one somewhere else
+        $found = self::unitNets();
+        sort($found);
+        self::assertSame([
+            "unit {$a}:s1: ledger nets held=-1 allocated=0 at {$other}:{$sku}, expected 0/0 (state shipped)",
+            "unit {$a}:s1: ledger nets held=1 allocated=0 at {$main}:{$sku}, expected 0/0 (state shipped)",
+        ], $found);
+        $before = self::before(self::$db);
+        sort($before);
+        self::assertSame($before, $found);
+    }
+
+    public function testAHeldUnitWithOnlyAShelfRowHasNoLedgerRows(): void
+    {
+        [$a] = $this->channels();
+        $sku = self::makeSku('Shelf only');
+        $main = self::warehouseId('MAIN');
+        $res = $this->reservation($a, 'SH-1');
+        $this->unit($a, 'h1', $res, $sku, $main, 'held', 1);
+        $this->ledger($a, 'h1', $main, $sku, 'on_hand', 1); // an on_hand row is not a held / allocated row
+        self::assertSame(["unit {$a}:h1 is held but has no ledger rows"], self::unitNets());
+        self::assertSame(self::before(self::$db), self::unitNets());
+    }
+
+    public function testHeldAndAllocatedRowsNameTheirShopAndUnit(): void
+    {
+        [$a] = $this->channels();
+        $sku = self::makeSku('Keyless');
+        $main = self::warehouseId('MAIN');
+        self::$db->exec('INSERT IGNORE INTO stock_balance (warehouse_id, sku_id) VALUES (?, ?)', [$main, $sku]);
+        $row = fn (?int $ch, ?string $unit, int $delta): int => self::$db->insert(
+            'INSERT INTO stock_ledger (warehouse_id, sku_id, bucket, qty_delta, balance_after, movement_type, actor, channel_id, unit_id) '
+            . "VALUES (?, ?, 'held', ?, 0, 'test', 'system:test', ?, ?)",
+            [$main, $sku, $delta, $ch, $unit],
+        );
+        // a +1 and a -1 that name no shop: every sum still adds up (Codex review of CW-1190), so the rows themselves are reported
+        $one = $row(null, 'q1', 1);
+        $two = $row($a, null, -1);
+        $three = $row(null, null, 1);
+        self::assertSame([
+            "ledger row {$one}: held at {$main}:{$sku} names no shop",
+            "ledger row {$two}: held at {$main}:{$sku} names no unit",
+            "ledger row {$three}: held at {$main}:{$sku} names no shop and no unit",
+        ], self::unitNets());
     }
 
     public function testCorrectUnitsGiveNothing(): void
