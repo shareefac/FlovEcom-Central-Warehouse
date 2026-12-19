@@ -64,7 +64,8 @@ final class PaypalInvariants
         // 5,000 rows a read (about 100,000 a year: the memory stays small at any size, checklist 26)
         $n = 0;
         for ($after = 0; $n < self::MAX_PER_CHECK; ) {
-            $rows = $db->all('SELECT id, event_code, amount_pence, fee_pence, kind, cost_pence FROM paypal_txn WHERE id > ? ORDER BY id LIMIT 5000', [$after]);
+            $rows = $db->all('SELECT id, event_code, amount_pence, fee_pence, kind, cost_pence, count_state, look_reason, alloc_pence FROM paypal_txn '
+                . 'WHERE id > ? ORDER BY id LIMIT 5000', [$after]);
             if ($rows === []) {
                 break;
             }
@@ -72,7 +73,12 @@ final class PaypalInvariants
                 $after = (int) $r['id'];
                 $kind = PaypalCodes::kind((string) $r['event_code'], (int) $r['amount_pence']);
                 $cost = PaypalCodes::cost($kind, (int) $r['amount_pence'], (int) $r['fee_pence']);
-                if ($kind !== $r['kind'] || $cost !== (int) $r['cost_pence']) {
+                // CW-1274: a row read while its code was unknown, still waiting for a look and counting nothing, is not wrong when a later
+                // release learns its code: it is decided by the rules of now when its day is read again (the nightly's window, or the go-live
+                // kit's re-read); till then it counts nothing and the health alert shows it ("needs a look"). Every row that counts is checked.
+                $learned = $r['kind'] === 'unknown' && (int) $r['cost_pence'] === 0 && $r['count_state'] === 'look' && $r['look_reason'] === 'unknown_code'
+                    && (int) ($r['alloc_pence'] ?? 0) === 0;
+                if (($kind !== $r['kind'] || $cost !== (int) $r['cost_pence']) && !$learned) {
                     $v[] = "PP3 PayPal row {$r['id']} ({$r['event_code']}): stored as {$r['kind']} costing {$r['cost_pence']}p, its rules say {$kind} costing {$cost}p";
                     if (++$n >= self::MAX_PER_CHECK) {
                         break;

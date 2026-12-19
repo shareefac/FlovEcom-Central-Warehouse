@@ -103,6 +103,9 @@ final class PaypalReadTest extends TestCase
         // CW-1274: a fee given back (T1108 fee reversal, e.g. a dispute's GBP 14.00 after the dispute was won) is money back: a cost below 0
         self::assertSame(['fee', -1400], [PaypalCodes::kind('T1108', 1400), PaypalCodes::cost('fee', 1400, 0)]);
         self::assertSame('Fee reversal', PaypalCodes::name('T1108'));
+        // by its sign, like any fee (Codex review of CW-1274): a reversal that takes money is a cost; one with a fee of its own counts that too
+        self::assertSame(['fee', 1400], [PaypalCodes::kind('T1108', -1400), PaypalCodes::cost('fee', -1400, 0)]);
+        self::assertSame(['fee', -1350], [PaypalCodes::kind('T1108', 1400), PaypalCodes::cost('fee', 1400, -50)]);
         foreach (['T1501', 'T1105', 'T1110', 'T1111', 'T0403', 'T0500', 'T0200', 'T0801'] as $c) {
             self::assertSame('ignore', PaypalCodes::kind($c, -1000), $c);
             self::assertSame(0, PaypalCodes::cost('ignore', -1000, 0));

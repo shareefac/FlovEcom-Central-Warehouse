@@ -17,8 +17,9 @@ namespace CW\Profit;
  *               refund CW counts already. Its amount must be below 0.
  *   chargeback  money PayPal or the card company took back, or gave back after a dispute was won (T1106 payment reversal, T1201 chargeback,
  *               T1202 chargeback reversal): the money AND its fee count.
- *   fee         a fee PayPal charged on its own (T0106 chargeback fee, T0114 dispute fee) or gave back (T1108 fee reversal: e.g. a dispute's
- *               fee after the dispute was won; CW-1274, 19 Dec 2026): the money AND its fee count.
+ *   fee         a fee PayPal charged on its own (T0106 chargeback fee, T0114 dispute fee) or reversed (T1108 fee reversal: e.g. a dispute's
+ *               fee given back after the dispute was won, +GBP 14.00 on 16 Dec 2026; CW-1274): the money AND its fee count, by their sign
+ *               (money in is money back, a cost below 0; money out is a cost).
  *   ignore      not a cost (holds and releases, money to and from the bank, currency conversion, payments sent with the PayPal card or the
  *               account, authorisations, the card's cash-back bonus): read and kept, never counted. One with a fee is not understood (look).
  *   unknown     every other code, and a payment code (T00nn) of money received other than T0005 / T0006: kept, shown (health alert, "needs a
@@ -89,7 +90,7 @@ final class PaypalCodes
         'T1105' => ['ignore', 'Reversal of general account hold'],
         'T1106' => ['chargeback', 'Payment reversal, initiated by PayPal'],
         'T1107' => ['refund', 'Payment refund, initiated by merchant'],
-        'T1108' => ['fee', 'Fee reversal'], // CW-1274: a fee given back (money back: a cost below 0), on the order the fee was on
+        'T1108' => ['fee', 'Fee reversal'], // CW-1274: a fee PayPal reverses; counted like any fee, by its sign (+GBP 14.00 given back: -1400p)
         'T1110' => ['ignore', 'Hold for dispute investigation'],
         'T1111' => ['ignore', 'Cancellation of hold for dispute resolution'],
         // T12nn adjustments

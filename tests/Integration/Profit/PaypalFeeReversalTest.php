@@ -78,20 +78,38 @@ final class PaypalFeeReversalTest extends StockTestCase
     public function testARowStoredAsUnknownBeforeThisReleaseIsDecidedAgainWhenItsDayIsReadAgain(): void
     {
         $ch = $this->shop();
-        $http = new FakePaypalHttp([PaypalTx::row('7C0000000000000F1', 'T1108', '2026-11-16T16:19:00Z', '14.00', null, '1312002')]);
-        self::fees()->run(self::system(), self::api($http), '2026-10-31', '2026-11-24', 'backfill');
-        // the row as the release before stored it: an unknown code, costing nothing (the nightly check's PP3 then says its rules differ)
-        self::$db->exec("UPDATE paypal_txn SET kind = 'unknown', cost_pence = 0 WHERE txn_id = '7C0000000000000F1'");
-        self::assertCount(1, array_filter(PaypalInvariants::check(self::$db), static fn (string $v): bool => str_starts_with($v, 'PP3 ')));
-        // the go-live kit reads its day again: a change, decided again, counted on its order
-        $r = self::fees()->run(self::system(), self::api($http), '2026-11-16', '2026-11-16', 'backfill');
+        // the state row 13400 is in on live (Codex review of CW-1274): read while its code was unknown - an unknown code, waiting for a look,
+        // counting nothing. Made by CW's own reading (a code CW still does not know), then given the code it has on live.
+        $legacy = PaypalTx::row('7C0000000000000F1', 'T0107', '2026-11-16T16:19:00Z', '14.00', null, '1312002');
+        self::fees()->run(self::system(), self::api(new FakePaypalHttp([$legacy])), '2026-10-31', '2026-11-24', 'backfill');
+        self::assertSame(['unknown', 'look', null, null, null, null, 0], self::where('7C0000000000000F1|T0107'));
+        self::$db->exec("UPDATE paypal_txn SET event_code = 'T1108' WHERE txn_id = '7C0000000000000F1'");
+        self::assertSame([], self::days($ch), 'nothing counted');
+        // the nightly check does not call it wrong: it counts nothing and the health alert shows it (needs a look) until its day is read again
+        self::assertSame([], PaypalInvariants::check(self::$db));
+        // the go-live kit reads its day again: a change, decided by the rules of now, counted on its order: GBP 14.00 back on the order's day
+        $hist = (int) self::$db->value('SELECT MAX(h.version) FROM paypal_txn_history h JOIN paypal_txn t ON t.id = h.txn_row WHERE t.txn_id = ?', ['7C0000000000000F1']);
+        $r = self::fees()->run(self::system(), self::api(new FakePaypalHttp([['transaction_event_code' => 'T1108'] + $legacy])), '2026-11-16', '2026-11-16', 'backfill');
         self::assertSame([0, 1], [$r['new'], $r['changed']]);
         self::assertSame(['fee', 'counts', 'order', 'order', '1002', '2026-11-16', -1400], self::where('7C0000000000000F1|T1108'));
-        self::assertSame('changed', (string) self::$db->value('SELECT h.what FROM paypal_txn_history h JOIN paypal_txn t ON t.id = h.txn_row '
-            . "WHERE t.txn_id = '7C0000000000000F1' ORDER BY h.version DESC LIMIT 1"));
-        self::assertSame([], PaypalInvariants::check(self::$db));
+        self::assertNull(self::rows()['7C0000000000000F1|T1108']['look_reason']);
+        self::assertContains('changed', array_map('strval', self::$db->column('SELECT h.what FROM paypal_txn_history h JOIN paypal_txn t ON t.id = h.txn_row '
+            . 'WHERE t.txn_id = ? AND h.version > ?', ['7C0000000000000F1', $hist])));
         self::assertSame(['2026-11-16|fee_cost' => -1400], self::days($ch));
+        self::assertSame([], PaypalInvariants::check(self::$db));
         self::assertDaysRebuild($ch);
+    }
+
+    public function testARowThatCountsIsStillCheckedAgainstTheRules(): void
+    {
+        $this->shop();
+        $http = new FakePaypalHttp([PaypalTx::row('7D0000000000000F1', 'T1108', '2026-11-16T16:19:00Z', '14.00', null, '1312002')]);
+        self::fees()->run(self::system(), self::api($http), '2026-10-31', '2026-11-24', 'backfill');
+        // counted, but stored as an unknown code costing nothing: the nightly check reports it (the CW-1274 exception is for rows counting nothing)
+        self::$db->exec("UPDATE paypal_txn SET kind = 'unknown', cost_pence = 0 WHERE txn_id = '7D0000000000000F1'");
+        $pp3 = array_values(array_filter(PaypalInvariants::check(self::$db), static fn (string $v): bool => str_starts_with($v, 'PP3 ')));
+        self::assertCount(1, $pp3);
+        self::assertStringContainsString('stored as unknown costing 0p, its rules say fee costing -1400p', $pp3[0]);
     }
 
     /** Vape and Go's PayPal switched on from 1 Nov, with order 1002 (number 1312002) paid on 4 Nov. */
