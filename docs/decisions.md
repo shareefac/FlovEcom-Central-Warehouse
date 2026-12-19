@@ -21886,7 +21886,8 @@ one with a space or an @ (it could be a name or an e-mail) is never kept, only t
 
 **PPF3. Every event code classified (PaypalCodes::TABLE).** sale: T0005 (Direct payment API), T0006 (PayPal Checkout): the FEE counts.
 refund: T1107: the fee given back counts. chargeback: T1106 (payment reversal by PayPal), T1201 (chargeback), T1202 (chargeback reversal: the
-money back): the money AND its fee count. fee: T0106 (chargeback processing fee), T0114 (dispute fee): the money and its fee count. ignore
+money back): the money AND its fee count. fee: T0106 (chargeback processing fee), T0114 (dispute fee), T1108 (fee reversal: a fee given back,
+CW-1274, 19 Dec 2026): the money and its fee count. ignore
 (rule 5): holds and releases (T1105, T1110, T1111, T1300-T1302, T1500-T1503, T2101-T2108, T2111, T2112), the bank (T0300-T0303, T0400,
 T0401, T0403), currency conversion (T0200-T0202), the PayPal card (T0500-T0505), the card's cash-back bonus (T0801: +£105.03 in the real rows,
 an owner question: not a payment fee), and every payment code T0000-T0019 when the money went OUT (a payment sent: T0003 pre-approved
