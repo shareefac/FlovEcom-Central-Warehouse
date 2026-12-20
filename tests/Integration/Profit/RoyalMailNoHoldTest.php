@@ -366,6 +366,32 @@ final class RoyalMailNoHoldTest extends StockTestCase
     }
 
     /**
+     * CW-1282 (the second Codex review, Low): the EARLIEST free label first, at exactly 3 days. Labels on 10 and 13 Nov, one unit billed on
+     * 13 Nov and one on 16 Nov (no label): 13 Nov takes 10 Nov's label, so 16 Nov takes 13 Nov's and nothing is left. A nearest-first match
+     * (13 Nov taking its own label) would leave 16 Nov's unit with none.
+     */
+    public function testCw1282TheEarliestFreeLabelFirst(): void
+    {
+        $this->report($this->tplLabels(['2026-11-10' => 1, '2026-11-13' => 1], 4400000), '2026-11-10', '2026-11-16');
+        $this->bill([RmBill::line('2026-11-13', 'TPL', 1, 254, '943'), RmBill::line('2026-11-16', 'TPL', 1, 254, '943')]);
+        self::assertSame([], $this->redRows(['2026-11-13', '2026-11-16']));
+        self::assertSame([], $this->redRows(['2026-11-16']), 'the same when the list holds 16 Nov alone');
+    }
+
+    /**
+     * CW-1282 (the second Codex review, M2): a unit left is shown on ONE day only. 10 Nov 110 for 100, 12 Nov 90 for 100 and 14 Nov 110 for
+     * 100 on separate lists: 14 Nov's 10 are shown on 14 Nov's list; 10 Nov's list shows nothing (its own units all found labels).
+     */
+    public function testCw1282AUnitLeftIsShownOnOneDayOnly(): void
+    {
+        $this->report($this->tplLabels(['2026-11-10' => 100, '2026-11-12' => 100, '2026-11-14' => 100], 4500000), '2026-11-10', '2026-11-14');
+        $this->bill([RmBill::line('2026-11-10', 'TPL', 110, 110 * 254, '943'), RmBill::line('2026-11-12', 'TPL', 90, 90 * 254, '943'),
+            RmBill::line('2026-11-14', 'TPL', 110, 110 * 254, '943')]);
+        self::assertSame([], $this->redRows(['2026-11-10', '2026-11-11', '2026-11-12']));
+        self::assertSame([['2026-11-14', 'TPL', 100, 110, '2026-11-11', '2026-11-17', 10]], $this->redRows(['2026-11-13', '2026-11-14']));
+    }
+
+    /**
      * CW-1282 (the Codex review, Medium): a credit counts on its own day only (never below 0): a 10-unit credit on 12 Nov (no labels) does not
      * hide 13 Nov's 10 units with no label.
      */
