@@ -272,6 +272,59 @@ final class RoyalMailNoHoldTest extends StockTestCase
             . "AND action <> 'baseline'"), 'the change is a version of the setting');
     }
 
+    /** @param array<string, int> $perDay day => labels of TPL48HV, numbered from $base */
+    private function tplLabels(array $perDay, int $base): array
+    {
+        $labels = [];
+        foreach ($perDay as $day => $n) {
+            for ($i = 0; $i < $n; $i++, $base++) {
+                $labels[] = RmFixtures::label(sprintf('JW%09dGB', $base), 'TPL48HV', $day, (string) (1300000 + $base % 100000)); // no CW parcel
+            }
+        }
+        return $labels;
+    }
+
+    /** @return list<array<string, mixed>> the red billed-more items of these days */
+    private function redMore(array $days): array
+    {
+        return array_values(array_filter(RoyalMailLook::forDays(self::$db, $this->acct['account'], $days), static fn (array $i): bool => $i['red']
+            && $i['kind'] === 'billed_more'));
+    }
+
+    /**
+     * CW-1282 (DL86 7a): Royal Mail bills a parcel on its own day; the label is on its manifest's day. A day with no manifest (13 Nov: 30
+     * billed, 0 labels) whose labels came with the next manifest (14 Nov: 130 labels, 100 billed) is NOT red: over the 3 days either side
+     * 230 were billed and 230 labelled. Also when the list holds that day alone (the days around are read for it), and the health alert is quiet.
+     */
+    public function testCw1282ADayWithNoManifestMadeUpByTheNextIsNotRed(): void
+    {
+        $this->report($this->tplLabels(['2026-11-12' => 100, '2026-11-14' => 130], 3800000), '2026-11-12', '2026-11-14');
+        $this->bill([RmBill::line('2026-11-12', 'TPL', 100, 100 * 254, '943'), RmBill::line('2026-11-13', 'TPL', 30, 30 * 254, '943'),
+            RmBill::line('2026-11-14', 'TPL', 100, 100 * 254, '943')]);
+        self::assertSame([], $this->redMore(['2026-11-12', '2026-11-13', '2026-11-14']), '13 Nov is made up by 14 Nov');
+        self::assertSame([], $this->redMore(['2026-11-13']), 'the days around are read when the list holds 13 Nov alone');
+        $tuesday = new \DateTimeImmutable('2026-11-24 13:00:00', new \DateTimeZone('Europe/London'));
+        self::assertNotContains('rm_billed_more', array_column(RoyalMailBills::health(self::$db, $tuesday), 'kind'));
+    }
+
+    /**
+     * CW-1282 (DL86 7a): a real extra charge stays red: 13 Nov billed 110 for 100 labels, its neighbours 100 for 100: over 10-16 Nov 310 billed
+     * for 300 labels, 10 more than its labels, above 1% of the day's 100. The item says the days around; only 13 Nov is red.
+     */
+    public function testCw1282ARealExtraChargeStaysRed(): void
+    {
+        $this->report($this->tplLabels(['2026-11-12' => 100, '2026-11-13' => 100, '2026-11-14' => 100], 3900000), '2026-11-12', '2026-11-14');
+        $this->bill([RmBill::line('2026-11-12', 'TPL', 100, 100 * 254, '943'), RmBill::line('2026-11-13', 'TPL', 110, 110 * 254, '943'),
+            RmBill::line('2026-11-14', 'TPL', 100, 100 * 254, '943')]);
+        $want = [['2026-11-13', 'TPL', 100, 110, '2026-11-10', '2026-11-16', 310, 300]];
+        $got = static fn (array $items): array => array_map(static fn (array $i): array => [$i['day'], $i['product'], $i['labels'], $i['billed'], $i['near_from'] ?? null,
+            $i['near_to'] ?? null, $i['near_billed'] ?? null, $i['near_labels'] ?? null], $items);
+        self::assertSame($want, $got($this->redMore(['2026-11-12', '2026-11-13', '2026-11-14'])));
+        self::assertSame($want, $got($this->redMore(['2026-11-13'])), 'the same when the list holds 13 Nov alone');
+        $tuesday = new \DateTimeImmutable('2026-11-24 13:00:00', new \DateTimeZone('Europe/London'));
+        self::assertContains('rm_billed_more', array_column(RoyalMailBills::health(self::$db, $tuesday), 'kind'));
+    }
+
     /** DL86 10 (the Codex check r10 #1): the same report cannot cover other days; the same report for the same days is "already loaded". */
     public function testP10TheSameReportForOtherDaysIsRefused(): void
     {
