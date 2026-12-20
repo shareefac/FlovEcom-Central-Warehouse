@@ -15,11 +15,7 @@ use CW\Settings;
  *                  one sent through Parcel2Go whose price Parcel2Go's bill already put on that order (and no other carrier's money):
  *                  left off and counted (CW-1246)
  *  odd_service     a label of that day with no service, a service CW does not map, or another than its CW parcel's: it got no price (DL86 4)
- *  billed_more     a day x Tracked product billed more units (every live bill) than its priced labels by MORE than the setting, AND units
- *                  billed found no label when each billed unit takes one label within AROUND_DAYS days either side (unmatched()), more
- *                  than the setting of the day's labels: red (DL86 7; CW-1282, DL86 7a: Royal Mail bills a parcel on its own day, the label is
- *                  on its manifest's day, so a day with no manifest looked billed more while the next manifest's day had its labels).
- *                  A day can only lose its red to this, never gain one.
+ *  billed_more     a day x Tracked product billed more units (every live bill) than its priced labels by MORE than the setting: red (DL86 7)
  *  manifest        a Special Delivery manifest billed more units than its labels by more than the setting (one with no label at all): red
  *  no_labels       a wrong-weight sales order with no label, a Special Delivery row CW cannot put on one manifest: on the main shop's "not on
  *                  an order" (DL86 5, 6; the Special Delivery one red)
@@ -50,22 +46,6 @@ final class RoyalMailLook
     {
         return $billed > $labels && ($billed - $labels) * 10000 > $bp * $labels;
     }
-
-    /**
-     * CW-1282 (DL86 7a): how many days either side a billed unit may find its label. Royal Mail bills a parcel on its own day (the day it was
-     * handed over); the label is on its manifest's day. A shop that does not manifest every day (Vape Big: none on 28-30 Nov 2026, 142 labels
-     * on 1 Dec) looked billed more on the days between. Measured on live (20 Dec 2026): with each unit matched to one label within 3 days
-     * either side, Vape Big's 26 red days and the main account's 2 are 0; within 2 days, 3 stay red.
-     */
-    public const AROUND_DAYS = 3;
-
-    /**
-     * CW-1282: the days before the first day asked that take part in the matching (never listed), so the first days' units find the labels
-     * their earlier days left them (measured on live 20 Dec 2026: with only 2 x AROUND_DAYS, Vape Big's first day billed, 18 Nov, kept 1
-     * unit with no label that the whole history matches). Every caller starts at the same day at the latest (today less REPLAN_DAYS and
-     * these), so the health alert, a bill's page and a day's list match the same way (the second Codex review, M3).
-     */
-    public const WARMUP_DAYS = 30;
 
     /**
      * The list for a stored bill: its rows' days (with every live bill of them).
@@ -212,25 +192,11 @@ final class RoyalMailLook
         }
         ksort($billed);
         $redDays = [];
-        // CW-1282 (DL86 7a): red only for units billed that find NO label: each billed unit takes ONE label of its product within AROUND_DAYS
-        // days either side (unmatched(): the days in order, the earliest free label first, each label once); the units left are shown on the
-        // latest day billed more than its own labels by more than the setting at or before them (none: not shown); red when they are more
-        // than the setting of that day's own labels (a day with no label: any unit left)
-        $more = [];
         foreach ($billed as $k => $q) {
-            if (self::red(max(0, $q - ($credited[$k] ?? 0)), $count[$k] ?? 0, $bp)) {
-                $more[$k] = true;
-            }
-        }
-        $left = $more === [] ? [] : self::unmatched($db, $account, $days, $count, $billed, $credited, $flat, $kind, $mapped, $gone, $newRows, array_keys($billed),
-            $more, $bp);
-        foreach (array_keys($billed) as $k) {
             [$d, $product] = explode('|', $k);
-            $n = $left[$k] ?? ['left' => 0];
-            if ($n['left'] > 0 && $n['left'] * 10000 > $bp * max(0, $count[$k] ?? 0)) {
+            if (self::red(max(0, $q - ($credited[$k] ?? 0)), $count[$k] ?? 0, $bp)) {
                 $redDays[$k] = true;
-                $out[] = ['kind' => 'billed_more', 'day' => $d, 'red' => true, 'product' => $product, 'labels' => $count[$k] ?? 0, 'billed' => $billed[$k],
-                    'near_from' => $n['from'], 'near_to' => $n['to'], 'unmatched' => $n['left']];
+                $out[] = ['kind' => 'billed_more', 'day' => $d, 'red' => true, 'product' => $product, 'labels' => $count[$k] ?? 0, 'billed' => $q];
             }
         }
         // Special Delivery by manifest (DL86 5): the units of its rows on every live bill (whatever their day; a row naming only its sales order on
@@ -450,149 +416,6 @@ final class RoyalMailLook
         usort($out, static fn (array $a, array $b): int => [$a['day'], $order[$a['kind']], (string) ($a['product'] ?? ''), (int) ($a['manifest'] ?? 0),
             (string) ($a['tracking_no'] ?? $a['sales_order'] ?? '')] <=> [$b['day'], $order[$b['kind']], (string) ($b['product'] ?? ''), (int) ($b['manifest'] ?? 0),
             (string) ($b['tracking_no'] ?? $b['sales_order'] ?? '')]);
-        return $out;
-    }
-
-    /**
-     * CW-1282 (DL86 7a): the units billed that find NO label, shown on the days billed more. Every billed unit of a product takes ONE label of
-     * it within AROUND_DAYS days either side, the days in order and the earliest free label first, each label once (with windows of one
-     * length this matches as many units as can be matched). A unit left is shown on the latest day billed more than its labels by more than
-     * the setting at or before its own day - a day of the list ($more) or another day read here (then it is shown nowhere: that day's page
-     * shows it; the second Codex review, M2) - and with no such day it is not shown (no day was billed more: red never was). So a day can
-     * only lose its red, never gain one. The days: from the earlier of WARMUP_DAYS before the first key and today less REPLAN_DAYS and
-     * WARMUP_DAYS (the same start for every caller: M3) to 2 x AROUND_DAYS after the last key (units counted to AROUND_DAYS after it, their
-     * labels to AROUND_DAYS after that: M1); every day covered by a report, also on or before the main shop's start (its labels are real; it
-     * is never listed). A day of forDays' list ($days) takes forDays' own figures; another is counted here exactly as forDays counts a day:
-     * every live bill but the ones going ($gone) and the rows of a bill being checked ($newRows: M4), each day's units less its own credits
-     * (never below 0), the labels of its flat services less the ones whose CW parcel has another service. A day not covered counts nothing.
-     *
-     * @param array<string, mixed> $account
-     * @param list<string> $days the covered days of forDays' list
-     * @param array<string, int> $count
-     * @param array<string, int> $billed
-     * @param array<string, int> $credited
-     * @param array<string, string> $flat
-     * @param array<string, string> $kind
-     * @param list<string> $mapped
-     * @param list<int> $gone
-     * @param list<array<string, mixed>> $newRows
-     * @param list<string> $keys every day x product of forDays' $billed
-     * @param array<string, true> $more the keys billed more than their labels by more than the setting
-     * @return array<string, array{from: string, to: string, left: int}> for each key of $more
-     */
-    private static function unmatched(Db $db, array $account, array $days, array $count, array $billed, array $credited, array $flat, array $kind,
-        array $mapped, array $gone, array $newRows, array $keys, array $more, int $bp): array
-    {
-        $uk = new \DateTimeZone('Europe/London');
-        $at = static fn (string $d, int $n): string => (new \DateTimeImmutable($d, $uk))->modify(sprintf('%+d days', $n))->format('Y-m-d');
-        $keyDays = array_map(static fn (string $k): string => explode('|', $k)[0], $keys);
-        $today = (new \DateTimeImmutable('now', $uk))->format('Y-m-d');
-        $first = min($at(min($keyDays), -self::WARMUP_DAYS), $at($today, -(RoyalMailBills::REPLAN_DAYS + self::WARMUP_DAYS)));
-        $lastUnits = $at(max($keyDays), self::AROUND_DAYS);
-        $span = [];
-        for ($x = $first, $last = $at(max($keyDays), 2 * self::AROUND_DAYS); $x <= $last; $x = $at($x, 1)) {
-            $span[] = $x;
-        }
-        $known = array_flip($days);
-        $extra = array_values(array_filter($span, static fn (string $x): bool => !isset($known[$x])));
-        $marks = static fn (int $n): string => implode(', ', array_fill(0, $n, '?'));
-        $cov = [];
-        $cnt = [];
-        $bil = [];
-        $cre = [];
-        foreach (array_chunk($extra, 300) as $chunk) {
-            foreach ($db->column('SELECT DISTINCT day FROM carrier_day_cover WHERE account_id = ? AND day IN (' . $marks(count($chunk)) . ')', [$account['id'], ...$chunk]) as $d) {
-                $cov[(string) $d] = true;
-            }
-        }
-        $covDays = array_keys($cov);
-        sort($covDays, SORT_STRING);
-        foreach (array_chunk($covDays, 31) as $chunk) {
-            $in = $marks(count($chunk));
-            foreach ($db->all("SELECT manifest_day, service_code, COUNT(*) AS n FROM carrier_label WHERE account_id = ? AND manifest_day IN ({$in}) "
-                . 'GROUP BY manifest_day, service_code', [$account['id'], ...$chunk]) as $r) {
-                if ($r['service_code'] !== null && isset($flat[(string) $r['service_code']])) {
-                    $kk = $r['manifest_day'] . '|' . $flat[(string) $r['service_code']];
-                    $cnt[$kk] = ($cnt[$kk] ?? 0) + (int) $r['n'];
-                }
-            }
-            foreach (self::differs($db, (int) $account['id'], 'l.manifest_day IN (' . $in . ')', $chunk, $mapped) as $r) {
-                $product = $flat[(string) $r['service_code']] ?? null;
-                if ($product !== null) {
-                    $kk = $r['manifest_day'] . '|' . $product;
-                    $cnt[$kk] = ($cnt[$kk] ?? 0) - 1;
-                }
-            }
-        }
-        $rowsOf = [];
-        $not = $gone === [] ? '' : ' AND i.id NOT IN (' . $marks(count($gone)) . ')';
-        foreach (array_chunk($covDays, 300) as $chunk) {
-            foreach ($db->all("SELECT r.service_date, r.product_code, r.qty, r.net_pence FROM carrier_bill_row r JOIN carrier_invoice i ON i.id = r.invoice_id "
-                . "AND i.status = 'live' AND i.carrier = ? AND i.account = ? WHERE r.service_date IN (" . $marks(count($chunk)) . "){$not}",
-                [$account['carrier'], $account['account_no'], ...$chunk, ...$gone]) as $r) {
-                $rowsOf[] = ['service_date' => (string) $r['service_date'], 'product_code' => (string) $r['product_code'], 'qty' => (int) $r['qty'], 'net' => (int) $r['net_pence']];
-            }
-        }
-        foreach ($newRows as $r) {
-            if (isset($cov[(string) $r['service_date']])) {
-                $rowsOf[] = $r;
-            }
-        }
-        foreach ($rowsOf as $r) {
-            if (($kind[(string) $r['product_code']] ?? null) !== 'flat') {
-                continue;
-            }
-            $kk = $r['service_date'] . '|' . $r['product_code'];
-            $bil[$kk] = ($bil[$kk] ?? 0) + ((int) $r['qty'] > 0 && (int) $r['net'] > 0 ? (int) $r['qty'] : 0);
-            $cre[$kk] = ($cre[$kk] ?? 0) + ((int) $r['net'] < 0 ? abs((int) $r['qty']) : 0);
-        }
-        $products = [];
-        foreach (array_keys($more) as $k) {
-            $products[explode('|', $k)[1]] = true;
-        }
-        $out = [];
-        foreach (array_keys($products) as $product) {
-            $units = [];
-            $free = [];
-            $candidate = [];
-            foreach ($span as $x) {
-                $kk = $x . '|' . $product;
-                if (isset($known[$x])) {
-                    $units[$x] = max(0, ($billed[$kk] ?? 0) - ($credited[$kk] ?? 0));
-                    $free[$x] = max(0, $count[$kk] ?? 0);
-                    $candidate[$x] = isset($more[$kk]);
-                } elseif (isset($cov[$x])) {
-                    $units[$x] = max(0, ($bil[$kk] ?? 0) - ($cre[$kk] ?? 0));
-                    $free[$x] = max(0, $cnt[$kk] ?? 0);
-                    $candidate[$x] = self::red($units[$x], $free[$x], $bp);
-                }
-            }
-            $shown = null;
-            foreach ($span as $x) {
-                if ($x > $lastUnits) {
-                    break;
-                }
-                if ($candidate[$x] ?? false) {
-                    $shown = $x . '|' . $product;
-                    if (isset($more[$shown])) {
-                        $out[$shown] = ['from' => $at($x, -self::AROUND_DAYS), 'to' => $at($x, self::AROUND_DAYS), 'left' => 0];
-                    }
-                }
-                $need = $units[$x] ?? 0;
-                for ($i = -self::AROUND_DAYS; $i <= self::AROUND_DAYS && $need > 0; $i++) {
-                    $y = $at($x, $i);
-                    $take = min($need, $free[$y] ?? 0);
-                    if ($take > 0) {
-                        $free[$y] -= $take;
-                        $need -= $take;
-                    }
-                }
-                if ($need > 0 && $shown !== null && isset($out[$shown])) {
-                    $out[$shown]['left'] += $need;
-                    $out[$shown]['to'] = max($out[$shown]['to'], $at($x, self::AROUND_DAYS));
-                }
-            }
-        }
         return $out;
     }
 
