@@ -13196,13 +13196,13 @@ final class Words
         'rm_billed_with' => 'Billed (every bill, with this one)',
         // "needs a look" (DL86 3-7): never money (every penny of the bill is in "where its money went"); red above the setting
         'rm_look_title' => 'Needs a look',
-        'rm_look_hint' => 'Nothing here holds money: every penny is already on an order or a "not on an order" line. Red: billed more than the labels by more than %s%% (a setting), and not made up by the labels of the 3 days either side (Royal Mail bills a parcel on its own day, the label is on its manifest\'s day).',
+        'rm_look_hint' => 'Nothing here holds money: every penny is already on an order or a "not on an order" line. Red: billed more than the labels by more than %s%% (a setting); a Tracked day only for the units left with no label within 3 days either side (Royal Mail bills a parcel on its own day, the label is on its manifest\'s day).',
         'rm_look_none' => 'Nothing to look at on this bill\'s days.',
         'rm_look_parcel2go' => 'Parcel2Go parcels not listed: %s (sent through Parcel2Go; Parcel2Go\'s bill already has their price on their order).',
         'rm_look_red' => '%s red',
         'rm_look_what' => 'What',
         'rm_look_detail' => 'Detail',
-        'rm_look_billed_more' => '%s: %s billed, %s labels (%s more than the labels, above the setting; %s to %s: %s billed, %s labels)',
+        'rm_look_billed_more' => '%s: %s billed, %s labels (%s more than the labels, above the setting; %s with no label from %s to %s)',
         'rm_look_manifest' => 'Special Delivery manifest M%s: %s billed, %s labels',
         'rm_look_no_labels' => '%s %s: no label in any Click & Drop report (%s on the main shop\'s "not on an order")',
         'rm_look_parcel_missing' => 'CW parcel %s (%s, order %s) is not in a Click & Drop report: it has no cost; its unit is on the day\'s "billed, no label found" line',
@@ -15350,7 +15350,7 @@ final class Words
         'landing_order' => 'Website bug: an order on %s for the landing page %s (option %s, order %s). Fix it by hand: Approvals › From the stores › Website bugs.',
         'rm_report_missing' => 'Royal Mail %s: %s day(s) of %s to %s have no Click & Drop report yet, so their delivery cost waits. Run the "Manifested Orders" report for those days and upload it on Profit › Delivery bills.', // DL84
         'rm_days_waiting' => 'Royal Mail %s: %s day(s) of its bills have waited more than %s days for a Click & Drop report (the oldest %s). Upload the "Manifested Orders" report for those days on Profit › Delivery bills.', // DL84, DL86 1
-        'rm_billed_more' => 'Royal Mail %s: %s day(s) or Special Delivery manifest(s) billed more than their labels by more than %s%%, not made up by the 3 days either side (the oldest %s). See "Needs a look" on the bill\'s page (Profit › Delivery bills).', // DL86 7
+        'rm_billed_more' => 'Royal Mail %s: %s day(s) or Special Delivery manifest(s) billed more than their labels by more than %s%% (a Tracked day: units with no label within 3 days either side) (the oldest %s). See "Needs a look" on the bill\'s page (Profit › Delivery bills).', // DL86 7
         'rm_check_failed' => 'Royal Mail %s: CW could not check its bills just now (%s). It checks again at the next run; tell the CW team if this stays.', // DL86 (the Codex check r10 #15)
         // 0080 (docs/decisions.md PPF14): PayPal's fees
         'paypal_never_read' => '%s: PayPal has never been read, so its payment fees are missing from its profit (they count from %s). Tell the CW team.',

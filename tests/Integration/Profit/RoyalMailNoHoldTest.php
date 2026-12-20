@@ -307,22 +307,73 @@ final class RoyalMailNoHoldTest extends StockTestCase
         self::assertNotContains('rm_billed_more', array_column(RoyalMailBills::health(self::$db, $tuesday), 'kind'));
     }
 
+    /** @return list<list<mixed>> the red billed-more items of these days as [day, product, labels, billed, from, to, units with no label] */
+    private function redRows(array $days): array
+    {
+        return array_map(static fn (array $i): array => [$i['day'], $i['product'], $i['labels'], $i['billed'], $i['near_from'] ?? null, $i['near_to'] ?? null,
+            $i['unmatched'] ?? null], $this->redMore($days));
+    }
+
     /**
-     * CW-1282 (DL86 7a): a real extra charge stays red: 13 Nov billed 110 for 100 labels, its neighbours 100 for 100: over 10-16 Nov 310 billed
-     * for 300 labels, 10 more than its labels, above 1% of the day's 100. The item says the days around; only 13 Nov is red.
+     * CW-1282 (DL86 7a): a real extra charge stays red: 13 Nov billed 110 for 100 labels, its neighbours 100 for 100: 10 units find no label
+     * within 3 days either side, above 1% of the day's 100. Only 13 Nov is red; the same when the list holds 13 Nov alone; the alert says it.
      */
     public function testCw1282ARealExtraChargeStaysRed(): void
     {
         $this->report($this->tplLabels(['2026-11-12' => 100, '2026-11-13' => 100, '2026-11-14' => 100], 3900000), '2026-11-12', '2026-11-14');
         $this->bill([RmBill::line('2026-11-12', 'TPL', 100, 100 * 254, '943'), RmBill::line('2026-11-13', 'TPL', 110, 110 * 254, '943'),
             RmBill::line('2026-11-14', 'TPL', 100, 100 * 254, '943')]);
-        $want = [['2026-11-13', 'TPL', 100, 110, '2026-11-10', '2026-11-16', 310, 300]];
-        $got = static fn (array $items): array => array_map(static fn (array $i): array => [$i['day'], $i['product'], $i['labels'], $i['billed'], $i['near_from'] ?? null,
-            $i['near_to'] ?? null, $i['near_billed'] ?? null, $i['near_labels'] ?? null], $items);
-        self::assertSame($want, $got($this->redMore(['2026-11-12', '2026-11-13', '2026-11-14'])));
-        self::assertSame($want, $got($this->redMore(['2026-11-13'])), 'the same when the list holds 13 Nov alone');
+        // 13 Nov takes 10 of 14 Nov's labels, so 14 Nov is short by 10: shown on 13 Nov (the day billed more), up to 3 days after 14 Nov
+        $want = [['2026-11-13', 'TPL', 100, 110, '2026-11-10', '2026-11-17', 10]];
+        self::assertSame($want, $this->redRows(['2026-11-12', '2026-11-13', '2026-11-14']));
+        self::assertSame($want, $this->redRows(['2026-11-13']), 'the same when the list holds 13 Nov alone');
         $tuesday = new \DateTimeImmutable('2026-11-24 13:00:00', new \DateTimeZone('Europe/London'));
         self::assertContains('rm_billed_more', array_column(RoyalMailBills::health(self::$db, $tuesday), 'kind'));
+    }
+
+    /**
+     * CW-1282 (the Codex review, Low): the alarm is the setting of the DAY's own labels. 13 Nov billed 103 for 100 labels; 14 Nov has 101
+     * labels for 100 billed (1 spare): 2 units of 13 Nov find no label, 2% of 100: red. With 2 spare labels on 14 Nov 1 is left, exactly 1%:
+     * not above the setting, not red.
+     */
+    public function testCw1282TheAlarmIsOfTheDaysOwnLabelsRed(): void
+    {
+        $this->report($this->tplLabels(['2026-11-12' => 100, '2026-11-13' => 100, '2026-11-14' => 101], 4000000), '2026-11-12', '2026-11-14');
+        $this->bill([RmBill::line('2026-11-12', 'TPL', 100, 100 * 254, '943'), RmBill::line('2026-11-13', 'TPL', 103, 103 * 254, '943'),
+            RmBill::line('2026-11-14', 'TPL', 100, 100 * 254, '943')]);
+        self::assertSame([['2026-11-13', 'TPL', 100, 103, '2026-11-10', '2026-11-17', 2]], $this->redRows(['2026-11-12', '2026-11-13', '2026-11-14']));
+    }
+
+    public function testCw1282TheAlarmIsOfTheDaysOwnLabelsQuietAtOnePercent(): void
+    {
+        $this->report($this->tplLabels(['2026-11-12' => 100, '2026-11-13' => 100, '2026-11-14' => 102], 4100000), '2026-11-12', '2026-11-14');
+        $this->bill([RmBill::line('2026-11-12', 'TPL', 100, 100 * 254, '943'), RmBill::line('2026-11-13', 'TPL', 103, 103 * 254, '943'),
+            RmBill::line('2026-11-14', 'TPL', 100, 100 * 254, '943')]);
+        self::assertSame([], $this->redRows(['2026-11-12', '2026-11-13', '2026-11-14']), '1 unit left of 100 labels is 1%: not above the setting');
+    }
+
+    /**
+     * CW-1282 (the Codex review, Medium): each label is used ONCE. 10 Nov 110 for 100, 12 Nov 90 for 100, 14 Nov 110 for 100: 10 Nov's 10
+     * take 12 Nov's 10 spare labels, 12 Nov takes its other 90, so 14 Nov's 10 find none: 14 Nov is red, 10 Nov is not.
+     */
+    public function testCw1282EachLabelCountsOnce(): void
+    {
+        $this->report($this->tplLabels(['2026-11-10' => 100, '2026-11-12' => 100, '2026-11-14' => 100], 4200000), '2026-11-10', '2026-11-14');
+        $this->bill([RmBill::line('2026-11-10', 'TPL', 110, 110 * 254, '943'), RmBill::line('2026-11-12', 'TPL', 90, 90 * 254, '943'),
+            RmBill::line('2026-11-14', 'TPL', 110, 110 * 254, '943')]);
+        self::assertSame([['2026-11-14', 'TPL', 100, 110, '2026-11-11', '2026-11-17', 10]],
+            $this->redRows(['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14']));
+    }
+
+    /**
+     * CW-1282 (the Codex review, Medium): a credit counts on its own day only (never below 0): a 10-unit credit on 12 Nov (no labels) does not
+     * hide 13 Nov's 10 units with no label.
+     */
+    public function testCw1282ACreditOnAnotherDayHidesNothing(): void
+    {
+        $this->report($this->tplLabels(['2026-11-13' => 100], 4300000), '2026-11-12', '2026-11-13');
+        $this->bill([RmBill::line('2026-11-12', 'TPL', 10, -10 * 254, '943'), RmBill::line('2026-11-13', 'TPL', 110, 110 * 254, '943')]);
+        self::assertSame([['2026-11-13', 'TPL', 100, 110, '2026-11-10', '2026-11-16', 10]], $this->redRows(['2026-11-12', '2026-11-13']));
     }
 
     /** DL86 10 (the Codex check r10 #1): the same report cannot cover other days; the same report for the same days is "already loaded". */
