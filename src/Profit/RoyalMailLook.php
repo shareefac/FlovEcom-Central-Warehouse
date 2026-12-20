@@ -214,7 +214,7 @@ final class RoyalMailLook
         $redDays = [];
         // CW-1282 (DL86 7a): red only for units billed that find NO label: each billed unit takes ONE label of its product within AROUND_DAYS
         // days either side (unmatched(): the days in order, the earliest free label first, each label once); the units left are shown on the
-        // latest day billed more than its own labels at or before them (that day x product), else on their own day; red when they are more
+        // latest day billed more than its own labels by more than the setting at or before them (none: not shown); red when they are more
         // than the setting of that day's own labels (a day with no label: any unit left)
         $more = [];
         foreach ($billed as $k => $q) {
@@ -454,13 +454,6 @@ final class RoyalMailLook
     }
 
     /**
-     * The labels (of a mapped service) whose CW Royal Mail parcel of the same tracking number has another service (DL86 4), one row a label.
-     *
-     * @param list<mixed> $params the condition's
-     * @param list<string> $services the mapped services the labels have
-     * @return list<array<string, mixed>>
-     */
-    /**
      * CW-1282 (DL86 7a): the units billed that find NO label, shown on the days billed more. Every billed unit of a product takes ONE label of
      * it within AROUND_DAYS days either side, the days in order and the earliest free label first, each label once (with windows of one
      * length this matches as many units as can be matched). A unit left is shown on the latest day billed more than its labels by more than
@@ -603,6 +596,13 @@ final class RoyalMailLook
         return $out;
     }
 
+    /**
+     * The labels (of a mapped service) whose CW Royal Mail parcel of the same tracking number has another service (DL86 4), one row a label.
+     *
+     * @param list<mixed> $params the condition's
+     * @param list<string> $services the mapped services the labels have
+     * @return list<array<string, mixed>>
+     */
     private static function differs(Db $db, int $accountId, string $where, array $params, array $services): array
     {
         if ($services === []) {
