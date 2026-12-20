@@ -15,8 +15,10 @@ use CW\Settings;
  *                  one sent through Parcel2Go whose price Parcel2Go's bill already put on that order (and no other carrier's money):
  *                  left off and counted (CW-1246)
  *  odd_service     a label of that day with no service, a service CW does not map, or another than its CW parcel's: it got no price (DL86 4)
- *  billed_more     a day x Tracked product billed more units (every live bill) than its priced labels by MORE than the setting: red (DL86 7)
- *  manifest        a Special Delivery manifest billed more units than its labels by more than the setting (one with no label at all): red
+ *  billed_more     a day x Tracked product billed more units (every live bill) than its priced labels by MORE than the setting, AND not made
+ *                  up by the AROUND_DAYS days either side: red (DL86 7; CW-1282, DL86 7a: Royal Mail bills a parcel on its own day, the label
+ *                  is on its manifest's day, so a day with no manifest looked billed more and the next manifest's day had the labels)
+ *  manifest       a Special Delivery manifest billed more units than its labels by more than the setting (one with no label at all): red
  *  no_labels       a wrong-weight sales order with no label, a Special Delivery row CW cannot put on one manifest: on the main shop's "not on
  *                  an order" (DL86 5, 6; the Special Delivery one red)
  * The alarm is a CW setting (`delivery.rm_billed_more_pct`, the owner's 1%): red when (billed - labels) x 100 > setting x labels.
@@ -45,6 +47,22 @@ final class RoyalMailLook
     public static function red(int $billed, int $labels, int $bp): bool
     {
         return $billed > $labels && ($billed - $labels) * 10000 > $bp * $labels;
+    }
+
+    /**
+     * CW-1282 (DL86 7a): the days counted either side of a day billed more. Royal Mail bills a parcel on its own day (the day it was handed
+     * over); the label is on its manifest's day. A shop that does not manifest every day (Vape Big: none on 28-30 Nov 2026, 142 labels on
+     * 1 Dec) looked billed more on the days between, while over the days around the units billed and the labels were the same.
+     */
+    public const AROUND_DAYS = 3;
+
+    /**
+     * CW-1282: whether a day billed more is NOT made up by the days around it: the units billed over the days around (credits taken off) are
+     * still above their labels by more than the alarm of the DAY's own labels ($bp basis points; a day with no label: any unit left).
+     */
+    public static function notMadeUp(int $billed, int $labels, int $dayLabels, int $bp): bool
+    {
+        return $billed > $labels && ($billed - $labels) * 10000 > $bp * $dayLabels;
     }
 
     /**
@@ -192,11 +210,22 @@ final class RoyalMailLook
         }
         ksort($billed);
         $redDays = [];
+        // CW-1282 (DL86 7a): a day billed more is red only when the AROUND_DAYS days either side do not make it up (their labels and units
+        // counted as the day's: covered days after the main shop's start, every live bill, credits taken off)
+        $more = [];
         foreach ($billed as $k => $q) {
-            [$d, $product] = explode('|', $k);
             if (self::red(max(0, $q - ($credited[$k] ?? 0)), $count[$k] ?? 0, $bp)) {
+                $more[] = $k;
+            }
+        }
+        $near = $more === [] ? [] : self::near($db, $account, $start, $days, $count, $billed, $credited, $flat, $kind, $mapped, $gone, $more);
+        foreach ($more as $k) {
+            [$d, $product] = explode('|', $k);
+            $n = $near[$k];
+            if (self::notMadeUp($n['billed'], $n['labels'], $count[$k] ?? 0, $bp)) {
                 $redDays[$k] = true;
-                $out[] = ['kind' => 'billed_more', 'day' => $d, 'red' => true, 'product' => $product, 'labels' => $count[$k] ?? 0, 'billed' => $q];
+                $out[] = ['kind' => 'billed_more', 'day' => $d, 'red' => true, 'product' => $product, 'labels' => $count[$k] ?? 0, 'billed' => $billed[$k],
+                    'near_from' => $n['from'], 'near_to' => $n['to'], 'near_billed' => $n['billed'], 'near_labels' => $n['labels']];
             }
         }
         // Special Delivery by manifest (DL86 5): the units of its rows on every live bill (whatever their day; a row naming only its sales order on
@@ -426,6 +455,113 @@ final class RoyalMailLook
      * @param list<string> $services the mapped services the labels have
      * @return list<array<string, mixed>>
      */
+    /**
+     * CW-1282 (DL86 7a): for each day x product billed more ($keys), its AROUND_DAYS days either side: the units billed (credits taken off,
+     * never below 0) and the labels, each day counted exactly as forDays counts a day of its list. A day of the list ($days, covered) takes
+     * forDays' own figures; another day is read here: covered by a report and after the main shop's start, every live bill but the ones
+     * going ($gone), the labels of its flat services less the ones whose CW parcel has another service (as forDays). A day not covered counts
+     * nothing (its labels are not known).
+     *
+     * @param array<string, mixed> $account
+     * @param list<string> $days the covered days of forDays' list
+     * @param array<string, int> $count
+     * @param array<string, int> $billed
+     * @param array<string, int> $credited
+     * @param array<string, string> $flat
+     * @param array<string, string> $kind
+     * @param list<string> $mapped
+     * @param list<int> $gone
+     * @param list<string> $keys
+     * @return array<string, array{from: string, to: string, billed: int, labels: int}>
+     */
+    private static function near(Db $db, array $account, ?string $start, array $days, array $count, array $billed, array $credited, array $flat,
+        array $kind, array $mapped, array $gone, array $keys): array
+    {
+        $uk = new \DateTimeZone('Europe/London');
+        $span = [];
+        $want = [];
+        foreach ($keys as $k) {
+            $day = new \DateTimeImmutable(explode('|', $k)[0], $uk);
+            $span[$k] = [$day->modify('-' . self::AROUND_DAYS . ' days')->format('Y-m-d'), $day->modify('+' . self::AROUND_DAYS . ' days')->format('Y-m-d')];
+            for ($i = -self::AROUND_DAYS; $i <= self::AROUND_DAYS; $i++) {
+                $x = $day->modify(sprintf('%+d days', $i))->format('Y-m-d');
+                if ($start !== null && $x > $start) {
+                    $want[$x] = true;
+                }
+            }
+        }
+        $known = array_flip($days);
+        $extra = array_values(array_filter(array_keys($want), static fn (string $x): bool => !isset($known[$x])));
+        sort($extra, SORT_STRING);
+        $marks = static fn (int $n): string => implode(', ', array_fill(0, $n, '?'));
+        $cov = [];
+        $cnt = [];
+        $bil = [];
+        $cre = [];
+        foreach (array_chunk($extra, 300) as $chunk) {
+            foreach ($db->column('SELECT DISTINCT day FROM carrier_day_cover WHERE account_id = ? AND day IN (' . $marks(count($chunk)) . ')', [$account['id'], ...$chunk]) as $d) {
+                $cov[(string) $d] = true;
+            }
+        }
+        $covDays = array_keys($cov);
+        sort($covDays, SORT_STRING);
+        foreach (array_chunk($covDays, 31) as $chunk) {
+            $in = $marks(count($chunk));
+            foreach ($db->all("SELECT manifest_day, service_code, COUNT(*) AS n FROM carrier_label WHERE account_id = ? AND manifest_day IN ({$in}) "
+                . 'GROUP BY manifest_day, service_code', [$account['id'], ...$chunk]) as $r) {
+                if ($r['service_code'] !== null && isset($flat[(string) $r['service_code']])) {
+                    $kk = $r['manifest_day'] . '|' . $flat[(string) $r['service_code']];
+                    $cnt[$kk] = ($cnt[$kk] ?? 0) + (int) $r['n'];
+                }
+            }
+            foreach (self::differs($db, (int) $account['id'], 'l.manifest_day IN (' . $in . ')', $chunk, $mapped) as $r) {
+                $product = $flat[(string) $r['service_code']] ?? null;
+                if ($product !== null) {
+                    $kk = $r['manifest_day'] . '|' . $product;
+                    $cnt[$kk] = ($cnt[$kk] ?? 0) - 1;
+                }
+            }
+        }
+        $not = $gone === [] ? '' : ' AND i.id NOT IN (' . $marks(count($gone)) . ')';
+        foreach (array_chunk($covDays, 300) as $chunk) {
+            foreach ($db->all("SELECT r.service_date, r.product_code, r.qty, r.net_pence FROM carrier_bill_row r JOIN carrier_invoice i ON i.id = r.invoice_id "
+                . "AND i.status = 'live' AND i.carrier = ? AND i.account = ? WHERE r.service_date IN (" . $marks(count($chunk)) . "){$not}",
+                [$account['carrier'], $account['account_no'], ...$chunk, ...$gone]) as $r) {
+                if (($kind[(string) $r['product_code']] ?? null) !== 'flat') {
+                    continue;
+                }
+                $kk = $r['service_date'] . '|' . $r['product_code'];
+                $bil[$kk] = ($bil[$kk] ?? 0) + ((int) $r['qty'] > 0 && (int) $r['net_pence'] > 0 ? (int) $r['qty'] : 0);
+                $cre[$kk] = ($cre[$kk] ?? 0) + ((int) $r['net_pence'] < 0 ? abs((int) $r['qty']) : 0);
+            }
+        }
+        $out = [];
+        foreach ($keys as $k) {
+            $product = explode('|', $k)[1];
+            [$from, $to] = $span[$k];
+            $b = 0;
+            $c = 0;
+            $l = 0;
+            foreach (array_keys($want) as $x) {
+                if ($x < $from || $x > $to) {
+                    continue;
+                }
+                $kk = $x . '|' . $product;
+                if (isset($known[$x])) {
+                    $b += $billed[$kk] ?? 0;
+                    $c += $credited[$kk] ?? 0;
+                    $l += $count[$kk] ?? 0;
+                } elseif (isset($cov[$x])) {
+                    $b += $bil[$kk] ?? 0;
+                    $c += $cre[$kk] ?? 0;
+                    $l += $cnt[$kk] ?? 0;
+                }
+            }
+            $out[$k] = ['from' => $from, 'to' => $to, 'billed' => max(0, $b - $c), 'labels' => $l];
+        }
+        return $out;
+    }
+
     private static function differs(Db $db, int $accountId, string $where, array $params, array $services): array
     {
         if ($services === []) {

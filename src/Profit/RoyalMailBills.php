@@ -1123,7 +1123,7 @@ final class RoyalMailBills
         if ($red !== []) {
             $pct = RoyalMailLook::pctText(RoyalMailLook::alarmBp($db));
             $out[] = ['key' => 'rm_billed_more:' . $a['account_no'], 'kind' => 'rm_billed_more', 'detail' => sprintf('Royal Mail %s: %d day(s) or manifest(s) billed more '
-                . 'than their labels by more than %s%% (the oldest %s)', $a['account_no'], count($red), $pct, min(array_column($red, 'day'))),
+                . 'than their labels by more than %s%%, not made up by the 3 days either side (the oldest %s)', $a['account_no'], count($red), $pct, min(array_column($red, 'day'))),
                 'data' => ['account' => $a['account_no'], 'count' => count($red), 'oldest' => min(array_column($red, 'day')), 'pct' => $pct]];
         }
         return $out;

@@ -116,7 +116,8 @@ $groupText = static function (array $w) use ($W): string {
 // "needs a look" (DL86 3-7): never money; red when a day or a manifest is billed more than its labels by more than the setting
 $lookText = static function (array $i) use ($W): string {
     return match ($i['kind']) {
-        'billed_more' => sprintf($W['rm_look_billed_more'], $i['product'], number_format($i['billed']), number_format($i['labels']), number_format($i['billed'] - $i['labels'])),
+        'billed_more' => sprintf($W['rm_look_billed_more'], $i['product'], number_format($i['billed']), number_format($i['labels']), number_format($i['billed'] - $i['labels']),
+            (string) ($i['near_from'] ?? ''), (string) ($i['near_to'] ?? ''), number_format((int) ($i['near_billed'] ?? 0)), number_format((int) ($i['near_labels'] ?? 0))),
         'manifest' => sprintf($W['rm_look_manifest'], $i['manifest'], number_format($i['billed']), number_format($i['labels'])),
         'no_labels' => sprintf($W['rm_look_no_labels'], $i['product'], $i['sales_order'] ?? '', \CW\Profit\DpdInvoiceFile::gbp((int) $i['pence'])),
         'parcel_missing' => sprintf($W['rm_look_parcel_missing'], $i['tracking_no'], $i['shop'], $i['order_ref']),
