@@ -60,6 +60,13 @@ final class RoyalMailLook
     public const AROUND_DAYS = 3;
 
     /**
+     * CW-1282: the days before the first day asked that take part in the matching (never listed), so the first days' units find the labels
+     * their earlier days left them (measured on live 20 Dec 2026: with only 2 x AROUND_DAYS, Vape Big's first day billed, 18 Nov, kept 1
+     * unit with no label that the whole history matches).
+     */
+    public const WARMUP_DAYS = 30;
+
+    /**
      * The list for a stored bill: its rows' days (with every live bill of them).
      *
      * @param ?int $parcel2go set to how many CW parcels the list leaves out as sent through Parcel2Go (forDays)
@@ -457,7 +464,7 @@ final class RoyalMailLook
      * one length this matches as many units as can be matched). A unit left is shown on the latest day of $more of its product at or before
      * its own day (the matching moves a shortage to later days: 13 Nov billed 110 for 100 takes 10 of 14 Nov's labels and 14 Nov is short);
      * with no such day it is not shown (no day was billed more than the setting: red never was). So a day can only lose its red, never gain
-     * one. The days read: from 2 x AROUND_DAYS before the first key to AROUND_DAYS after the last (a later day's units never take a label
+     * one. The days read: from WARMUP_DAYS before the first key to AROUND_DAYS after the last (a later day's units never take a label
      * before an earlier day's), every day covered by a report, also on or before the main shop's start (its labels are real; it is never
      * listed); a day of forDays' list ($days) takes forDays' own figures, another is counted here exactly as forDays counts a day: every live
      * bill but the ones going ($gone), each day's units less its own credits (never below 0), the labels of its flat services less the ones
@@ -483,7 +490,7 @@ final class RoyalMailLook
         $at = static fn (string $d, int $n): string => (new \DateTimeImmutable($d, $uk))->modify(sprintf('%+d days', $n))->format('Y-m-d');
         $keyDays = array_map(static fn (string $k): string => explode('|', $k)[0], $keys);
         $span = [];
-        for ($x = $at(min($keyDays), -2 * self::AROUND_DAYS), $last = $at(max($keyDays), self::AROUND_DAYS); $x <= $last; $x = $at($x, 1)) {
+        for ($x = $at(min($keyDays), -self::WARMUP_DAYS), $last = $at(max($keyDays), self::AROUND_DAYS); $x <= $last; $x = $at($x, 1)) {
             $span[] = $x;
         }
         $known = array_flip($days);
