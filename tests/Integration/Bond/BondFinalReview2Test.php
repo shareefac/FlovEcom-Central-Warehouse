@@ -281,6 +281,64 @@ final class BondFinalReview2Test extends BondTestCase
         $this->assertBal(0, 0, 0, $sku, 'BOND');
     }
 
+    /**
+     * CW-1283 round 2 (Codex M7): splitting an EMPTY level (no move record) takes the bond's lock before its places too: a split that read the bond
+     * on, then the bond (empty) switched off before it locks, is refused under the lock (409 bond_off) and makes no line.
+     */
+    public function testSplittingAnEmptyLevelTakesTheBondsLockAndIsRefusedOnceTheBondIsOff(): void
+    {
+        $bondId = $this->makeBond();
+        $reviewer = $this->staffUser('reviewer');
+        $wh = new Warehouses(self::$db);
+        $level = self::place('B1');
+        $rec = self::hooked();
+        $off = false;
+        HookStatement::$hook = static function (string $sql) use (&$off, $wh, $reviewer, $bondId): void {
+            // after the split read whether the level holds anything (before any lock): the bond is switched off by someone else
+            if (!$off && str_contains($sql, 'FROM bond_stock WHERE place_id = ? AND qty > 0 LIMIT 1')) {
+                $off = true;
+                $wh->setActive($reviewer, $bondId, false, 'the bond is closed for now');
+            }
+        };
+        $svc = new BondService($rec, new Stock($rec), fn (): \DateTimeImmutable => $this->now);
+        try {
+            self::refused(409, 'bond_off', fn () => $svc->splitLevel(self::sys(), $level, 2, 'two stacks side by side'));
+        } finally {
+            HookStatement::$hook = null;
+        }
+        self::assertTrue($off);
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM bond_place WHERE parent_id = ?', [$level]), 'no line made in a switched-off bond');
+    }
+
+    /**
+     * CW-1283 round 2 (Codex L3): the nightly place checks report in the walking order (BI3's lines under another level, BI7's frozen places),
+     * whatever order the places were made in.
+     */
+    public function testTheNightlyPlaceChecksReportInTheWalkingOrder(): void
+    {
+        $this->bond->createWarehouse(self::sys(), 'BOND', 'Bonded warehouse', 'the HMRC trial');
+        foreach (['AA', 'Z', 'A'] as $bay) {
+            $this->bond->addBay(self::sys(), $bay, 1, 1, 'a bay of one level with one line');
+        }
+        $moves = ['AA1-1' => 'A1', 'Z1-1' => 'AA1', 'A1-1' => 'Z1'];
+        try {
+            foreach ($moves as $line => $level) {
+                self::$db->exec('UPDATE bond_place SET parent_id = ? WHERE id = ?', [self::place($level), self::place($line)]);
+            }
+            self::$db->exec("UPDATE bond_place SET open_count_doc_id = 999999 WHERE code IN ('AA1', 'Z1', 'A1')");
+            $v = BondInvariants::check(self::$db);
+            $codes = static fn (string $pattern): array => array_values(array_filter(array_map(static fn (string $x): ?string => preg_match($pattern, $x, $m) === 1
+                ? $m[1] : null, $v)));
+            self::assertSame(['A1-1', 'Z1-1', 'AA1-1'], $codes('/^BI3 line (\S+):/'), implode("\n", $v));
+            self::assertSame(['A1', 'Z1', 'AA1'], $codes('/^BI7 place (\S+) is frozen/'), implode("\n", $v));
+        } finally {
+            foreach (array_keys($moves) as $line) {
+                self::$db->exec('UPDATE bond_place SET parent_id = ? WHERE id = ?', [self::place(strstr($line, '-', true)), self::place($line)]);
+            }
+            self::$db->exec('UPDATE bond_place SET open_count_doc_id = NULL');
+        }
+    }
+
     // ---- #12: our own stock only ---------------------------------------------------------------------------------------------------------------
 
     public function testAShopsOwnItemIsNeverAdmittedAndAnAdmittedItemNeverMadeAShopsOwn(): void

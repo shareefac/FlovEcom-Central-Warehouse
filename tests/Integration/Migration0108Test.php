@@ -19,8 +19,9 @@ use CW\Tests\Support\MigrationFixture;
  * generated from the code) and its index; bond.rows_max is replaced by bond.bays_max (52) with its baseline. The table refuses the old naming
  * and every code outside the rule; a line needs its level, a level none; sort_key is the PHP walking order (PlaceCode::sortKey). Run twice =
  * once; stopped after each statement in turn then run again from the start, the same end state. Through the migrator it STOPS, nothing changed
- * and 0108 not recorded, while a place of the old naming exists (live has none: there is no bond warehouse yet), while bond.rows_max has a
- * change of its own, or while a sort_key of another shape is there. This is the newest migration.
+ * and 0108 not recorded, while a place of the old naming exists (live has none: there is no bond warehouse yet) or while a sort_key that is not
+ * 0108's whole table change is there. Round 2 (the Codex final review, H1): a bond.rows_max with a change of its own never stops it: the setting
+ * is left with its history (the new code ignores it); only one with its lone baseline goes. This is the newest migration.
  */
 final class Migration0108Test extends IntegrationTestCase
 {
@@ -64,12 +65,15 @@ final class Migration0108Test extends IntegrationTestCase
     {
         $db->exec('DELETE FROM bond_place WHERE parent_id IS NOT NULL');
         $db->exec('DELETE FROM bond_place');
-        if ($db->value("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'bond_place' AND column_name = 'sort_key'") !== null) {
-            $db->pdo()->exec('ALTER TABLE bond_place DROP INDEX ix_bond_place_walk, DROP COLUMN sort_key, DROP CHECK ck_bond_place_code, DROP CHECK ck_bond_place_level, '
-                . 'ALGORITHM = COPY');
-            $db->pdo()->exec("ALTER TABLE bond_place ADD CONSTRAINT ck_bond_place_code CHECK (REGEXP_LIKE(code, '^[A-H][1-9]-(0[1-9]|[1-9][0-9])(-(0[1-9]|[1-9][0-9]))?$', 'c')), "
-                . 'ADD CONSTRAINT ck_bond_place_level CHECK ((parent_id IS NULL) = (CHAR_LENGTH(code) = 5)), ALGORITHM = COPY');
+        if ($db->value("SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'bond_place' AND index_name = 'ix_bond_place_walk'") !== null) {
+            $db->pdo()->exec('ALTER TABLE bond_place DROP INDEX ix_bond_place_walk');
         }
+        if ($db->value("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'bond_place' AND column_name = 'sort_key'") !== null) {
+            $db->pdo()->exec('ALTER TABLE bond_place DROP COLUMN sort_key, ALGORITHM = COPY');
+        }
+        $db->pdo()->exec('ALTER TABLE bond_place DROP CHECK ck_bond_place_code, DROP CHECK ck_bond_place_level, ALGORITHM = COPY');
+        $db->pdo()->exec("ALTER TABLE bond_place ADD CONSTRAINT ck_bond_place_code CHECK (REGEXP_LIKE(code, '^[A-H][1-9]-(0[1-9]|[1-9][0-9])(-(0[1-9]|[1-9][0-9]))?$', 'c')), "
+            . 'ADD CONSTRAINT ck_bond_place_level CHECK ((parent_id IS NULL) = (CHAR_LENGTH(code) = 5)), ALGORITHM = COPY');
         $db->exec("DELETE FROM config_change WHERE subject_type = 'setting' AND subject_key = 'bond.bays_max'");
         $db->exec("DELETE FROM app_setting WHERE setting_key = 'bond.bays_max'");
         // 0107's own two statements put bond.rows_max and its baseline back (they write only what is missing)
@@ -109,7 +113,8 @@ final class Migration0108Test extends IntegrationTestCase
         self::assertStringContainsString('ALGORITHM = COPY', $code);
         self::assertDoesNotMatchRegularExpression('/\bUPDATE\s+\w+\s+SET\b|\bDROP\s+(TABLE|COLUMN|INDEX)\b|\bCREATE\s+TABLE\b/i', $code, 'nothing rewritten, dropped or made');
         self::assertSame(1, preg_match_all('/\bDELETE\b/', $code), 'one delete: bond.rows_max with its baseline');
-        self::assertSame(1, preg_match_all("/DELETE s, c FROM app_setting s LEFT JOIN config_change c ON c.subject_type = 'setting' AND c.subject_key = s.setting_key\s+WHERE s.setting_key = 'bond.rows_max'/", $code));
+        self::assertStringContainsString("'DELETE s, c FROM app_setting s LEFT JOIN config_change c ON c.subject_type = ''setting'' AND c.subject_key = s.setting_key '", $code);
+        self::assertStringNotContainsString('cw_0108_stops_bond_rows_max', $code, 'H1: a changed bond.rows_max never stops 0108 (it is left as it is)');
         $files = array_map('basename', glob(dirname(__DIR__, 2) . '/migrations/*.sql') ?: []);
         sort($files, SORT_STRING);
         self::assertSame(self::FILE, end($files), 'the newest migration');
@@ -200,17 +205,19 @@ final class Migration0108Test extends IntegrationTestCase
 
     /**
      * Through the MIGRATOR, 0108 STOPS (error 1054 naming why), nothing changes and 0108 is NOT recorded: while a place of the old naming exists
-     * (on live there is none, PROVED before the go: there is no bond warehouse yet), while bond.rows_max has a change of its own (its history would
-     * be lost), or while a sort_key that is not 0108's is there. Each put right, the migrator then applies it.
+     * (on live there is none, PROVED before the go: there is no bond warehouse yet), or while a sort_key is there that is not 0108's whole table
+     * change (round 2, M1: a plain column; `INT AS (0) STORED NOT NULL` with 0108's two rules and its index; 0108's column and rules without the
+     * index; 0108's column and index with 0107's level rule). Each put right, the migrator applies it. A bond.rows_max with a change of its own
+     * (round 2, H1) does not stop it: 0108 is recorded and the setting stays with its whole history; run again, nothing changes.
      */
-    public function testItStopsUnrecordedOnAPlaceOfTheOldNamingAChangedRowsMaxOrAnotherSortKey(): void
+    public function testItStopsOnlyOnOldPlacesOrAForeignSortKeyAndKeepsAChangedRowsMax(): void
     {
         /** @var Db $db */
         [$db, $this->dir2] = MigrationFixture::upTo('m108b', '0107_bonded_warehouse.sql');
         $bond = (int) $db->insert("INSERT INTO warehouse (code, name, is_sellable, kind) VALUES ('BOND', 'Bonded warehouse', 0, 'bond')");
         $old = (int) $db->insert("INSERT INTO bond_place (warehouse_id, code, name, created_actor) VALUES (?, 'B3-02', 'B3-02', 'test')", [$bond]);
         $db->insert("INSERT INTO bond_place (warehouse_id, code, parent_id, name, created_actor) VALUES (?, 'B3-02-01', ?, 'B3-02-01', 'test')", [$bond, $old]);
-        $stops = function (string $why) use ($db): void {
+        $stops = function (string $why, string $case) use ($db): void {
             $before = self::state($db);
             $places = $db->all('SELECT * FROM bond_place ORDER BY id');
             $err = null;
@@ -219,35 +226,72 @@ final class Migration0108Test extends IntegrationTestCase
             } catch (\Throwable $e) {
                 $err = $e->getMessage();
             }
-            self::assertNotNull($err, "{$why}: stopped");
-            self::assertStringContainsString($why, (string) $err);
-            self::assertStringContainsString('1054', (string) $err, $why);
-            self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM schema_migrations WHERE version = ?', [self::FILE]), "{$why}: 0108 not recorded");
-            self::assertSame('0107_bonded_warehouse.sql', $db->value('SELECT MAX(version) FROM schema_migrations'), "{$why}: the release before's schema still");
-            self::assertSame($before, self::state($db), "{$why}: nothing changed");
-            self::assertSame($places, $db->all('SELECT * FROM bond_place ORDER BY id'), "{$why}: every place as it was");
+            self::assertNotNull($err, "{$case}: stopped");
+            self::assertStringContainsString($why, (string) $err, $case);
+            self::assertStringContainsString('1054', (string) $err, $case);
+            self::assertSame(0, (int) $db->value('SELECT COUNT(*) FROM schema_migrations WHERE version = ?', [self::FILE]), "{$case}: 0108 not recorded");
+            self::assertSame('0107_bonded_warehouse.sql', $db->value('SELECT MAX(version) FROM schema_migrations'), "{$case}: the release before's schema still");
+            self::assertSame($before, self::state($db), "{$case}: nothing changed");
+            self::assertSame($places, $db->all('SELECT * FROM bond_place ORDER BY id'), "{$case}: every place as it was");
         };
-        $stops('cw_0108_stops_bond_place_has_codes_of_the_old_naming');
-
-        // the old places gone (as on live: none); bond.rows_max changed on the Settings page: its history would be lost
+        $stops('cw_0108_stops_bond_place_has_codes_of_the_old_naming', 'old places');
         $db->exec('DELETE FROM bond_place WHERE parent_id IS NOT NULL');
         $db->exec('DELETE FROM bond_place');
-        $db->exec("UPDATE app_setting SET value_json = CAST('5' AS JSON) WHERE setting_key = 'bond.rows_max'");
+        $new = "ADD CONSTRAINT ck_bond_place_code CHECK (REGEXP_LIKE(code, '^[A-Z]{1,2}[1-9](-[1-9][0-9]?)?$', 'c')), "
+            . "ADD CONSTRAINT ck_bond_place_level CHECK ((parent_id IS NULL) = (LOCATE('-', code) = 0))";
+        $statements = SqlSplitter::split((string) file_get_contents(dirname(__DIR__, 2) . '/migrations/' . self::FILE));
+        $byHand = static function () use ($db, $statements): void {
+            foreach ($statements as $st) {
+                $db->pdo()->exec($st);
+            }
+        };
+
+        // a plain column
+        $db->pdo()->exec('ALTER TABLE bond_place ADD COLUMN sort_key INT NULL');
+        $stops('cw_0108_stops_bond_place_sort_key_is_not_0108s', 'a plain sort_key');
+        self::back($db);
+        // a stored generated column that is not the walking order, with 0108's two rules and its index (Codex M1)
+        $db->pdo()->exec('ALTER TABLE bond_place DROP CHECK ck_bond_place_code, DROP CHECK ck_bond_place_level, ADD COLUMN sort_key INT AS (0) STORED NOT NULL, '
+            . $new . ', ADD KEY ix_bond_place_walk (warehouse_id, sort_key), ALGORITHM = COPY');
+        $stops('cw_0108_stops_bond_place_sort_key_is_not_0108s', 'sort_key AS (0)');
+        self::back($db);
+        // 0108's own table change (by hand) without the walking order's index
+        $byHand();
+        $db->pdo()->exec('ALTER TABLE bond_place DROP INDEX ix_bond_place_walk');
+        $stops('cw_0108_stops_bond_place_sort_key_is_not_0108s', 'no index');
+        self::back($db);
+        // 0108's column and index with 0107's level rule
+        $byHand();
+        $db->pdo()->exec('ALTER TABLE bond_place DROP CHECK ck_bond_place_level, ALGORITHM = COPY');
+        $db->pdo()->exec('ALTER TABLE bond_place ADD CONSTRAINT ck_bond_place_level CHECK ((parent_id IS NULL) = (CHAR_LENGTH(code) = 5)), ALGORITHM = COPY');
+        $stops('cw_0108_stops_bond_place_sort_key_is_not_0108s', '0107\'s level rule');
+        self::back($db);
+        self::assertNull($db->value("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'bond_place' AND column_name = 'sort_key'"));
+
+        // bond.rows_max changed on the Settings page (a version 2): 0108 runs, the setting stays with its whole history (H1)
+        $db->exec("UPDATE app_setting SET value_json = CAST('5' AS JSON), updated_actor = 'system:test' WHERE setting_key = 'bond.rows_max'");
         $db->exec("INSERT INTO config_change (subject_type, subject_key, version, action, state, before_state, reason, actor) VALUES ('setting', 'bond.rows_max', 2, 'change', "
             . "JSON_OBJECT('value', '5', 'provisional', 0), JSON_OBJECT('value', '8', 'provisional', 0), 'five rows for now', 'system:test')");
-        $stops('cw_0108_stops_bond_rows_max_was_changed_keep_its_history');
-        $db->exec("DELETE FROM config_change WHERE subject_type = 'setting' AND subject_key = 'bond.rows_max' AND version = 2");
-        $db->exec("UPDATE app_setting SET value_json = CAST('8' AS JSON) WHERE setting_key = 'bond.rows_max'");
-
-        // a sort_key of another shape (a plain column)
-        $db->pdo()->exec('ALTER TABLE bond_place ADD COLUMN sort_key INT NULL');
-        $stops('cw_0108_stops_bond_place_sort_key_is_not_0108s');
-        $db->pdo()->exec('ALTER TABLE bond_place DROP COLUMN sort_key');
-
+        $history = $db->all("SELECT * FROM config_change WHERE subject_key = 'bond.rows_max' ORDER BY version");
+        self::assertCount(2, $history);
         self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir2, self::FILE));
         self::assertSame(1, (int) $db->value('SELECT COUNT(*) FROM schema_migrations WHERE version = ?', [self::FILE]));
-        self::assertNull($db->value("SELECT 1 FROM app_setting WHERE setting_key = 'bond.rows_max'"));
+        self::assertSame('5', $db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'bond.rows_max'"), 'left as it is');
+        self::assertSame($history, $db->all("SELECT * FROM config_change WHERE subject_key = 'bond.rows_max' ORDER BY version"), 'its whole history kept');
+        self::assertSame('52', $db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'bond.bays_max'"));
         self::assertSame('STORED GENERATED', $db->value("SELECT extra FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'bond_place' "
             . "AND column_name = 'sort_key'"));
+        self::assertSame([], self::settingProblems($db), 'every setting with its history');
+        $after = self::state($db);
+        $byHand();
+        self::assertSame($after, self::state($db), 'run again: nothing changes');
+        // an action other than a baseline at version 1 (an add) is a history of its own too: kept
+        self::back($db);
+        $db->exec("DELETE FROM config_change WHERE subject_key = 'bond.rows_max'");
+        $db->exec("INSERT INTO config_change (subject_type, subject_key, version, action, state, reason, actor) VALUES ('setting', 'bond.rows_max', 1, 'add', "
+            . "JSON_OBJECT('value', '5', 'provisional', 0), 'added by hand', 'system:test')");
+        $byHand();
+        self::assertNotNull($db->value("SELECT 1 FROM app_setting WHERE setting_key = 'bond.rows_max'"), 'a lone add is kept');
+        self::assertSame(1, (int) $db->value("SELECT COUNT(*) FROM config_change WHERE subject_key = 'bond.rows_max'"));
     }
 }

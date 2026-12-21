@@ -6,6 +6,7 @@ namespace CW\Tests\Integration\Bond;
 
 use CW\Bond\BondService;
 use CW\Bond\BondViews;
+use CW\Bond\PlaceCode;
 use CW\Clock;
 use CW\Tests\Support\BondTestCase;
 use DateTimeImmutable;
@@ -325,6 +326,54 @@ final class BondServiceTest extends BondTestCase
         $this->putIn($sku, 'B1-99', 1, null, 'one unit counted by staff');
         self::assertSame([3, 1], [self::held('A1-4', $sku), self::held('B1-99', $sku)]);
         $this->assertBal(4, 0, 0, $sku, 'BOND');
+    }
+
+    /**
+     * CW-1283 round 2 (Codex M5): the bond holds PLACES_MAX (5,000) places at most, the places list's limit: an add that would pass it (a bay, a
+     * level, a line, a split with or without its move) is refused whole under the bond's lock (409 places_full); exactly 5,000 is allowed.
+     */
+    public function testTheBondHoldsFiveThousandPlacesAtMostAndAnAddPastItIsRefusedWhole(): void
+    {
+        self::assertSame(5000, BondService::PLACES_MAX);
+        $bondId = $this->bond->createWarehouse(self::sys(), 'BOND', 'Bonded warehouse', 'the HMRC trial');
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('702' AS JSON) WHERE setting_key = 'bond.bays_max'");
+        // bays A .. UH of 9 levels each (4,986 places), written straight into the table
+        $codes = [];
+        for ($b = 1; $b <= 554; $b++) {
+            for ($l = 1; $l <= 9; $l++) {
+                $codes[] = PlaceCode::level(PlaceCode::bayLetters($b), $l);
+            }
+        }
+        foreach (array_chunk($codes, 1000) as $chunk) {
+            self::$db->exec('INSERT INTO bond_place (warehouse_id, code, name, created_actor) VALUES ' . implode(', ', array_fill(0, count($chunk), "(?, ?, ?, 'test')")),
+                array_merge(...array_map(static fn (string $c): array => [$bondId, $c, $c], $chunk)));
+        }
+        $count = static fn (): int => (int) self::$db->value('SELECT COUNT(*) FROM bond_place WHERE warehouse_id = ?', [$bondId]);
+        self::assertSame(4986, $count());
+        $this->bond->addBay(self::sys(), 'ZZ', 2, 2, 'two levels of two stacks');
+        self::assertSame(4992, $count());
+        self::refused(409, 'places_full', fn () => $this->bond->addBay(self::sys(), 'ZY', 9, 0, 'nine levels: 5,001 places'));
+        self::assertSame(4992, $count(), 'refused whole, never a part of the bay');
+        $this->bond->addBay(self::sys(), 'ZY', 8, 0, 'eight levels: 5,000 places');
+        self::assertSame(5000, $count(), 'exactly the most is allowed');
+        foreach ([
+            'a level' => fn () => $this->bond->addLevel(self::sys(), 'ZZ', 'a third level'),
+            'a line' => fn () => $this->bond->addLine(self::sys(), self::place('ZZ1'), 'a third stack'),
+            'a split' => fn () => $this->bond->splitLevel(self::sys(), self::place('ZY1'), 2, 'two stacks'),
+        ] as $what => $fn) {
+            self::refused(409, 'places_full', $fn);
+            self::assertSame(5000, $count(), $what);
+        }
+        // a level holding stock: its split and its move are refused whole (no move record, the stock where it was)
+        $sku = $this->bondItem(5);
+        $this->putIn($sku, 'ZY2', 3);
+        self::refused(409, 'places_full', fn () => $this->bond->splitLevel(self::sys(), self::place('ZY2'), 2, 'two stacks', self::form()));
+        self::assertSame([5000, 3, 0], [$count(), self::held('ZY2', $sku), (int) self::$db->value("SELECT COUNT(*) FROM bond_doc WHERE kind = 'move'")]);
+        $v = new BondViews(self::$db);
+        self::assertCount(5000, $v->places($bondId), 'the places list holds every place');
+        $tops = $v->bayLevels($bondId);
+        self::assertSame([1 => 9, 554 => 9, 701 => 8, 702 => 2], [1 => $tops['A'], 554 => $tops['UH'], 701 => $tops['ZY'], 702 => $tops['ZZ']]);
+        self::assertCount(556, $tops, 'every bay with its top level, from its own read');
     }
 
     public function testAdmissionWithdrawalAndClosingAnOpening(): void

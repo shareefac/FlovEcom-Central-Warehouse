@@ -318,6 +318,89 @@ final class BondPagesTest extends KernelUiTestCase
         self::assertSame(422, $web->get('/ui/bond/places/labels.pdf', ['bay' => 'B', 'per' => '4'])->status, 'a bay with no places');
     }
 
+    /** The place forms of a page (each POST /ui/bond/places form): its fields as a browser sends them, the chosen option of each select. */
+    private static function placeForms(UiResponse $r): array
+    {
+        $xp = new \DOMXPath($r->dom());
+        $out = [];
+        foreach ($xp->query('//form[@method="post"][contains(@action, "/ui/bond/places")]') ?: [] as $form) {
+            $f = [];
+            foreach ($xp->query('.//input[@name]', $form) ?: [] as $in) {
+                $f[$in->getAttribute('name')] = $in->getAttribute('value');
+            }
+            foreach ($xp->query('.//select[@name]', $form) ?: [] as $sel) {
+                $chosen = null;
+                foreach ($xp->query('.//option', $sel) ?: [] as $o) {
+                    if ($chosen === null || $o->hasAttribute('selected')) {
+                        $chosen = $o->getAttribute('value');
+                    }
+                }
+                $f[$sel->getAttribute('name')] = (string) $chosen;
+            }
+            $out[] = $f;
+        }
+        return $out;
+    }
+
+    /**
+     * CW-1283 round 2 (Codex M8, L1, L2): a bay taken meanwhile comes back with NO bay chosen ("B is taken: choose a bay", the choice required:
+     * never another free bay with what was typed for B); every creation form of the page has its own key (two adds from one page both add);
+     * a refused change of a place comes back with the change asked chosen again.
+     */
+    public function testRefusedAndSideBySideFormsOfThePlacesPage(): void
+    {
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'warehouse', 'code' => 'BOND', 'name' => 'Bonded warehouse', 'reason' => 'the HMRC trial',
+            'form_key' => self::formKey()]);
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'bay', 'bay' => 'A', 'levels' => '1', 'lines' => '0', 'reason' => 'the first bay',
+            'form_key' => self::formKey()]);
+
+        // M8: two people add bay B: the second is refused, and its form chooses no other bay for what they typed
+        $page = $web->get('/ui/bond/places');
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'bay', 'bay' => 'B', 'levels' => '1', 'lines' => '0', 'reason' => 'the first person',
+            'form_key' => self::formKey()]);
+        $second = $web->post('/ui/bond/places', ['csrf' => $t, 'do' => 'bay', 'bay' => 'B', 'levels' => '3', 'lines' => '4', 'reason' => 'the second person',
+            'form_key' => (string) ($page->form('/ui/bond/places')['form_key'] ?? '')]);
+        self::assertSame(409, $second->status, $second->describe());
+        self::assertStringContainsString(Words::BOND_ERROR['bay_exists'], $second->text());
+        $f = $second->form('/ui/bond/places', true);
+        self::assertSame(['', '3', '4', 'the second person'], [$f['bay'] ?? null, $f['levels'] ?? null, $f['lines'] ?? null, $f['reason'] ?? null],
+            'no bay chosen; what was typed kept');
+        $xp = new \DOMXPath($second->dom());
+        $select = $xp->query('//form[contains(@class, "bond-bay-new")]//select[@name="bay"]')->item(0);
+        self::assertInstanceOf(\DOMElement::class, $select);
+        self::assertTrue($select->hasAttribute('required'), 'a bay must be chosen');
+        $first = $xp->query('./option', $select)->item(0);
+        self::assertInstanceOf(\DOMElement::class, $first);
+        self::assertSame(['', true, true, Words::say('BOND', 'bay_taken', 'B')], [$first->getAttribute('value'), $first->hasAttribute('selected'),
+            $first->hasAttribute('disabled'), trim($first->textContent)]);
+        self::assertNotContains('B', array_map(static fn (\DOMElement $o): string => $o->getAttribute('value'), iterator_to_array($xp->query('./option', $select))),
+            'B is no choice any more');
+        self::assertSame(2, (int) self::$db->value('SELECT COUNT(*) FROM bond_place'), 'A1 and B1: nothing else added');
+
+        // L1: every creation form has its own key: a level for bay A and a split of A1 from ONE page both add
+        $page = $web->get('/ui/bond/places');
+        $forms = self::placeForms($page);
+        $keys = array_values(array_filter(array_column($forms, 'form_key')));
+        self::assertGreaterThanOrEqual(5, count($keys), 'add a bay, add to bay A and to bay B, change A1 and B1');
+        self::assertSame(count($keys), count(array_unique($keys)), 'one key per form');
+        $level = array_values(array_filter($forms, static fn (array $f): bool => ($f['do'] ?? '') === 'level' && ($f['bay'] ?? '') === 'A'))[0];
+        $change = array_values(array_filter($forms, static fn (array $f): bool => ($f['place'] ?? '') === (string) self::place('A1')))[0];
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'reason' => 'a second level'] + $level);
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'split', 'lines' => '2', 'reason' => 'two stacks'] + $change);
+        self::assertSame(['A1', 'A1-1', 'A1-2', 'A2', 'B1'], array_map('strval', self::$db->column('SELECT code FROM bond_place ORDER BY sort_key')), 'both added');
+
+        // L2: a refused change comes back with what was asked chosen: switching line A1-1 on while A1 is off
+        $this->posted($web, '/ui/bond/places', ['csrf' => $t, 'do' => 'off', 'place' => (string) self::place('A1'), 'reason' => 'not used now']);
+        $on = $web->post('/ui/bond/places', ['csrf' => $t, 'do' => 'on', 'place' => (string) self::place('A1-1'), 'reason' => 'use the first stack']);
+        self::assertSame(409, $on->status, $on->describe());
+        self::assertStringContainsString(Words::BOND_ERROR['level_off'], $on->text());
+        $mine = array_values(array_filter(self::placeForms($on), static fn (array $f): bool => ($f['place'] ?? '') === (string) self::place('A1-1')))[0];
+        self::assertSame('on', $mine['do'] ?? null, 'Switch on chosen again, not Rename');
+        self::assertStringContainsString('use the first stack', $on->text());
+    }
+
     public function testTheReleaseListAndTheShopsSwitchThroughTheSellingSide(): void
     {
         $controller = $this->uiUser('stock_controller');

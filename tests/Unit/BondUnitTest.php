@@ -70,6 +70,11 @@ final class BondUnitTest extends TestCase
             self::assertFalse(Words::has('AUDIT_ACTION', $k), $k);
         }
         self::assertSame('Bays A, B, C... from the door on the left (after Z: AA, AB...); level 1 = floor; lines -1, -2... left to right.', Words::BOND['names_hint']);
+        // round 2 (Codex M5, M8): the most places the bond may have, in its words and as the places list's limit; a bay taken meanwhile
+        self::assertSame(5000, BondService::PLACES_MAX);
+        self::assertStringContainsString(number_format(BondService::PLACES_MAX), Words::BOND_ERROR['places_full']);
+        self::assertStringContainsString("LIMIT ' . BondService::PLACES_MAX", (string) file_get_contents(dirname(__DIR__, 2) . '/src/Bond/BondViews.php'));
+        self::assertSame('B is taken: choose a bay', Words::say('BOND', 'bay_taken', 'B'));
         foreach ([...array_values(Words::BOND_ERROR), Words::BOND['add_bay_hint'], Words::BOND['change_hint'], Words::SETTING['bond.bays_max'],
             Words::SETTING_HELP['bond.bays_max']] as $text) {
             self::assertDoesNotMatchRegularExpression('/\b(row|rows|shelf|shelves|spot|spots)\b|B3-02/i', $text, $text);
