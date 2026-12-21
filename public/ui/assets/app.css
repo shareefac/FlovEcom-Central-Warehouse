@@ -3515,7 +3515,7 @@ table.item-history td.chg.down { color: var(--sf-red-ink); }
 /* CW-1286 (owner 21 Dec 2026): Store listings right under the stock card, full width, the stores side by side (one cell each, as many a row
    as fit, one a row on a phone); the same rows, words and links as the side card it was. The DOM keeps .side-row as the section's own children. */
 section.card.item-stores-row { position: relative; margin: 0 0 20px; padding: 0; border-radius: var(--r-14); overflow: hidden;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 .item-stores-row > .card-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 20px;
   border-bottom: 1px solid var(--divider); }
 .item-stores-row > .card-head > h2 { margin: 0; font: 600 15px/22px var(--font); color: var(--ink); }
