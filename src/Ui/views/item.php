@@ -67,6 +67,8 @@
   <div class="card-head"><h2 id="st-h"><?= $word('ITEM_PAGE', 'listings') ?></h2><?php if ($coverage_link !== null): ?><a class="card-link" href="<?= $e($coverage_link) ?>"><?= $word('ITEM_PAGE', 'matching') ?></a><?php endif; ?></div>
 <?php if ($storeRows === []): ?>
   <p class="muted side-row"><?= $word('ITEM', 'sells_none') ?></p>
+<?php else: ?>
+  <div class="item-stores-list">
 <?php endif; ?>
 <?php foreach ($storeRows as $st): ?>
   <div class="side-row" title="<?= $e($st['title']) ?>">
@@ -79,6 +81,9 @@
 <?php endforeach; ?>
   </div>
 <?php endforeach; ?>
+<?php if ($storeRows !== []): ?>
+  </div>
+<?php endif; ?>
 </section>
 
 <div class="item-cols">
