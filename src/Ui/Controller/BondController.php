@@ -574,6 +574,8 @@ final class BondController
         $bond = $v->bond();
         $settings = $v->settings();
         $all = $bond === null ? [] : $v->places($bond['id']);
+        // round 2 (Codex M5): the bays and their top levels from their own read, never from the list
+        $tops = $bond === null ? [] : $v->bayLevels($bond['id']);
         $byBay = [];
         foreach ($all as $p) {
             $code = PlaceCode::parse($p['code']);
@@ -581,29 +583,26 @@ final class BondController
             $p['line_no'] = $code['line'] ?? null;
             $byBay[$code['bay'] ?? '?'][] = $p;
         }
-        $bays = [];
         $free = [];
         for ($n = 1; $n <= $settings['bays_max']; $n++) {
             $letters = PlaceCode::bayLetters($n);
-            if (!isset($byBay[$letters])) {
+            if (!isset($tops[$letters])) {
                 $free[] = $letters;
             }
         }
+        $bays = [];
         foreach ($byBay as $letters => $list) {
             $letters = (string) $letters;
-            $top = 0;
-            foreach ($list as $p) {
-                if ($p['parent_id'] === null) {
-                    $top = max($top, $p['level_no']);
-                }
-            }
+            $top = $tops[$letters] ?? 0;
             // the next level on top of the bay (null: the bay has its 9 levels)
             $bays[] = ['bay' => $letters, 'places' => $list, 'levels' => $top,
                 'next' => $top >= BondService::LEVELS_MAX || PlaceCode::bayNumber($letters) === null ? null : PlaceCode::level($letters, $top + 1)];
         }
-        $chosen = (string) ($typed['bay'] ?? '');
-        return $ctx->page('bond_places', ['bond' => $bond, 'places' => $all, 'bays' => $bays, 'free' => $free,
-            'nextBay' => in_array(strtoupper($chosen), $free, true) ? strtoupper($chosen) : ($free[0] ?? null),
+        // round 2 (Codex M8): a bay typed that is not free (taken meanwhile, or none) is never swapped for another: no bay is chosen, the person chooses
+        $asked = ($typed['do'] ?? '') === 'bay' ? strtoupper((string) ($typed['bay'] ?? '')) : '';
+        $nextBay = $asked === '' ? ($free[0] ?? null) : (in_array($asked, $free, true) ? $asked : null);
+        $askedNote = $asked !== '' && $nextBay === null ? (isset($tops[$asked]) ? Words::say('BOND', 'bay_taken', $asked) : Words::BOND['bay_choose']) : null;
+        return $ctx->page('bond_places', ['bond' => $bond, 'places' => $all, 'bays' => $bays, 'free' => $free, 'nextBay' => $nextBay, 'askedNote' => $askedNote,
             'canSetup' => $ctx->me()->can('bond.setup'), 'typed' => $typed,
             'formKey' => FormOnce::newKey(), 'perPage' => array_keys(PdfWriter::LABELS_PER_PAGE),
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx), $error?->httpStatus ?? 200,

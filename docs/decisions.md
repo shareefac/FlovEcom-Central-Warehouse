@@ -26156,9 +26156,9 @@ put A1-10 before A1-2 and AA1 before B1.
 
 **BW70. 0108.** ONE ALTER of bond_place (ALGORITHM = COPY, LOCK = SHARED; the table is empty on live): ck_bond_place_code becomes
 `^[A-Z]{1,2}[1-9](-[1-9][0-9]?)?$` (case-sensitive), ck_bond_place_level "a level has no '-'" (and no parent; a line has its level), sort_key
-and its index (warehouse_id, sort_key). Before it, three named stops (1054; nothing changed, 0108 not recorded): a place of the old naming (or
-of no rule; live has none), bond.rows_max changed after its baseline (its history would be lost: it goes with its one baseline, K2), a sort_key
-of another shape. bond.bays_max with its baseline; bond.rows_max and its baseline in ONE delete. Run again: nothing changes; stopped between any
+and its index (warehouse_id, sort_key). Before it, two named stops (1054; nothing changed, 0108 not recorded): a place of the old naming (or
+of no rule; live has none), a sort_key that is not 0108's whole change (BW73). bond.bays_max with its baseline; bond.rows_max with its history
+in ONE delete only while that history is its lone version-1 baseline (BW73). Run again: nothing changes; stopped between any
 two statements and run again: the same end (Migration0108Test). The rollback source is 5d78d9d2's code with 0108 byte for byte (no grant change:
 sort_key is generated); the old code's place set-up is refused by the new rule, so it is a way back only while the bond has no place.
 
@@ -26171,3 +26171,23 @@ in words (400 bad_form), what was typed kept, nothing changed, never a 500.
 
 **BW72. Words.** Row, shelf and spot are gone from the bond's words (pages, refusals, notices, audit actions bond.bay_add / bond.level_add /
 bond.line_add, the setting's name and help); "line" is the owner's word for a stack of boxes on a level.
+
+**BW73. Round 2, after the Codex final review (CW-1283, 21 Dec 2026).**
+- 0108 (H1, M1): a bond.rows_max changed on the Settings page no longer stops the file (a stop after the install has paused every writer
+  could not be cleared): it is left with its whole history (the new code ignores the key; Settings has no rule for it); only a lone version-1
+  baseline (or none) goes with its row. A sort_key found already is accepted only as 0108's whole change: STORED GENERATED int NOT NULL worked
+  out from the code (ASCII, LOCATE), the index ix_bond_place_walk on (warehouse_id, sort_key), and 0108's code and level rules; else the file
+  stops (a plain column, `INT AS (0)`, no index, 0107's level rule: Migration0108Test).
+- At most 5,000 places (M5): BondService::PLACES_MAX, the places list's LIMIT. A bay, a level, a line or a split that would pass it is refused
+  whole (409 places_full), counted under the bond's row lock. The places page reads the bays and their top levels in a grouped read of their
+  own (BondViews::bayLevels), never from the list.
+- A split takes the bond's row before its places on both paths (M7): with stock, newDoc's FOR SHARE after the series row (another split with
+  stock waits at the series row BMV); an empty level, FOR UPDATE as every other set-up of places (lockBond: switched on, re-read under the lock,
+  409 bond_off), so the count of places is one at a time.
+- The places page (M8, L1, L2): a bay taken meanwhile (409 bay_exists) comes back with no bay chosen ("B is taken: choose a bay", the choice
+  required), never another free bay with what was typed for B; every form that adds has its own key (two adds from one page both add); a
+  refused change of a place comes back with that change chosen. The old row / shelf fields of a page from before the release are not shown
+  back (no such page exists on live: there is no bond warehouse).
+- The nightly checks (L3): every limited BI query is ordered (places by sort_key then id, records by id), so the first 50 found are the same
+  ones every night, in the walking order.
+- Kept as phase 1 decided (BW52, the lead): a level whose lines are ALL switched off takes stock and is counted again (Codex M6).

@@ -11817,6 +11817,8 @@ final class Words
         'levels' => 'Levels',
         'lines_each' => 'Lines on each level',
         'add_bay_button' => 'Add the bay',
+        'bay_taken' => '%s is taken: choose a bay', // round 2 (Codex M8): a bay added by someone else meanwhile
+        'bay_choose' => 'Choose a bay',
         'level_name' => 'Level %s',
         'level_floor' => 'Level %s (floor)',
         'line_name' => 'Line %s',
@@ -11937,6 +11939,7 @@ final class Words
         'bay_exists' => 'That bay has places already: add a level to it.',
         'no_bay' => 'That bay has no places yet: add the bay.',
         'bay_full' => 'That bay has 9 levels already: the most a bay has.',
+        'places_full' => 'The bond may have 5,000 places at most: this would make more, so nothing was added.', // round 2 (Codex M5): BondService::PLACES_MAX
         'not_a_level' => 'That is a line: this is done on a level.',
         'not_split' => 'That level has no lines: split it first.',
         'level_full' => 'That level has 99 lines already.',

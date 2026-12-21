@@ -85,6 +85,11 @@ final class BondService
     public const LINES_MAX = 99;
     public const BAYS_ALLOWED = PlaceCode::BAYS_ALLOWED;
     public const BAYS_DEFAULT = 52;
+    /**
+     * The most places the bond may have (CW-1283 round 2, the Codex final review M5): every add past it is refused whole under the bond's row lock
+     * (409 places_full), so the places list (BondViews::places, its LIMIT) always holds every place.
+     */
+    public const PLACES_MAX = 5000;
     /** The duty rate when the setting is missing (pence per ml; receiving.duty_pence_per_ml as seeded). */
     public const DEFAULT_PENCE_PER_ML = 22;
 
@@ -305,6 +310,7 @@ final class BondService
             if ($this->bayLevels($db, $bond['id'], $bay) !== []) {
                 throw new CwException('bay_exists', "bay {$bay} has places already: add a level to it", 409);
             }
+            $this->checkRoom($db, $bond['id'], $levels * (1 + $linesEach));
             $ids = [];
             for ($l = 1; $l <= $levels; $l++) {
                 $code = PlaceCode::level($bay, $l);
@@ -335,6 +341,7 @@ final class BondService
             if ($last >= self::LEVELS_MAX) {
                 throw new CwException('bay_full', "bay {$bay} has " . self::LEVELS_MAX . ' levels already', 409);
             }
+            $this->checkRoom($db, $bond['id'], 1);
             $code = PlaceCode::level($bay, $last + 1);
             $id = $this->insertPlace($db, $caller, $bond['id'], $code, null);
             Audit::write($db, $caller, 'bond.level_add', 'bond_place', $code, null, ['id' => $id, 'reason' => $reason]);
@@ -377,6 +384,7 @@ final class BondService
             if ($last >= self::LINES_MAX) {
                 throw new CwException('level_full', "{$level['code']} has " . self::LINES_MAX . ' lines already', 409);
             }
+            $this->checkRoom($db, $bond['id'], 1);
             $code = PlaceCode::line($level['code'], $last + 1);
             $id = $this->insertPlace($db, $caller, $bond['id'], $code, $levelId);
             Audit::write($db, $caller, 'bond.line_add', 'bond_place', $code, null, ['id' => $id, 'reason' => $reason]);
@@ -464,15 +472,20 @@ final class BondService
         $formKey = $formKey === null ? null : self::formKey($formKey);
         return $this->tx(function (Db $db) use ($caller, $levelId, $lines, $reason, $formKey): array {
             $this->authorise($db, $caller, 'bond.setup');
-            // No lock of the bond's row here (a record's row names it, FOR SHARE by its key): the level's own lock keeps two splits apart.
             $bond = $this->bond($db);
             // The move's number first (the series comes before every place in the lock order): read before the lock whether the level holds
             // anything, and re-check under it (a record that changed it meanwhile: 409 place_changed, nothing kept, the number with it).
             $had = $db->value('SELECT 1 FROM bond_stock WHERE place_id = ? AND qty > 0 LIMIT 1', [$levelId]) !== null;
             $doc = null;
             if ($had) {
+                // newDoc takes the bond's row FOR SHARE after the series row (the records' lock order); another split with stock waits at the
+                // series row (BMV), a set-up action or an empty level's split at the bond's row: the count of places below is one at a time.
                 $doc = $this->newDoc($db, $caller, $bond['id'], 'move', 'posted', $formKey, null, null,
                     mb_substr("split of a level into {$lines} lines: {$reason}", 0, self::REASON_MAX), null);
+            } else {
+                // Round 2 (Codex M7): an empty level's split takes the bond's row too, before its places: FOR UPDATE as every other set-up of
+                // places (switched on, re-read under the lock: 409 bond_off), so its count of places (M5) is one at a time with theirs.
+                $this->lockBond($db);
             }
             $level = $this->lockPlaces($db, $bond['id'], [$levelId])[$levelId];
             if ($level['parent_id'] !== null) {
@@ -491,6 +504,7 @@ final class BondService
             if (($held !== []) !== $had) {
                 throw new CwException('place_changed', "{$level['code']} changed while it was split: try again", 409);
             }
+            $this->checkRoom($db, $bond['id'], $lines);
             $ids = [];
             for ($i = 1; $i <= $lines; $i++) {
                 $ids[] = $this->insertPlace($db, $caller, $bond['id'], PlaceCode::line($level['code'], $i), $levelId);
@@ -1463,6 +1477,18 @@ final class BondService
                 throw new CwException('place_exists', "the bond has a place {$code} already", 409, ['code' => $code]);
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Room for $adding more places (round 2, Codex M5): the bond holds PLACES_MAX at most, counted under the bond's row lock the caller holds
+     * (FOR UPDATE for set-up, FOR SHARE after the series row for a split with stock); 409 places_full, nothing added.
+     */
+    private function checkRoom(Db $db, int $bondId, int $adding): void
+    {
+        $now = (int) $db->value('SELECT COUNT(*) FROM bond_place WHERE warehouse_id = ?', [$bondId]);
+        if ($now + $adding > self::PLACES_MAX) {
+            throw new CwException('places_full', "the bond has {$now} places: {$adding} more would pass the most it may have (" . self::PLACES_MAX . ')', 409);
         }
     }
 

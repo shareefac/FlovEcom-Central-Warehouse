@@ -5,7 +5,9 @@
 // what it is (level, floor, line), its name, what it holds, on or off, being counted. The stock controller (bond.setup) adds a bay (its levels,
 // and the lines on each when known, in one go), the next level of a bay, splits a level into lines (its stock moves to line 1) or adds a line,
 // renames a place, switches it off (only when empty) or on; each change with its reason. Labels: tick places (or take a whole bay), choose how
-// many a page, and get the PDF (big code, the name under it), in the walking order.
+// many a page, and get the PDF (big code, the name under it), in the walking order. Round 2 (the Codex final review): each form that adds has its
+// own key (L1: two adds from one page both add); a bay taken meanwhile comes back with no bay chosen (M8); a refused change of a place comes
+// back with that change chosen (L2).
 $levelWord = static fn (array $p): string => $p['parent_id'] === null
     ? \CW\Ui\Words::say('BOND', $p['level_no'] === 1 ? 'level_floor' : 'level_name', $p['code'])
     : \CW\Ui\Words::say('BOND', 'line_name', $p['code']);
@@ -40,11 +42,14 @@ $typedDo = (string) ($typed['do'] ?? '');
   <summary><?= $word('BOND', 'add_bay') ?></summary>
   <form class="record bond-bay-new" method="post" action="<?= $u('/ui/bond/places') ?>">
     <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-    <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
+    <input type="hidden" name="form_key" value="<?= $e(\CW\Ui\FormOnce::newKey()) ?>">
     <input type="hidden" name="do" value="bay">
     <p class="hint"><?= $word('BOND', 'add_bay_hint') ?></p>
     <label><?= $word('BOND', 'bay') ?>
-      <select name="bay">
+      <select name="bay" required>
+<?php if ($nextBay === null): ?>
+        <option value="" selected disabled><?= $e((string) ($askedNote ?? \CW\Ui\Words::BOND['bay_choose'])) ?></option>
+<?php endif; ?>
 <?php foreach ($free as $b): ?>
         <option value="<?= $e($b) ?>"<?php if ($b === $nextBay): ?> selected<?php endif; ?>><?= $e($b) ?></option>
 <?php endforeach; ?>
@@ -102,14 +107,14 @@ $typedDo = (string) ($typed['do'] ?? '');
             <form class="record" method="post" action="<?= $u('/ui/bond/places') ?>">
               <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
               <input type="hidden" name="place" value="<?= $e($p['id']) ?>">
-              <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
+              <input type="hidden" name="form_key" value="<?= $e(\CW\Ui\FormOnce::newKey()) ?>">
               <label><?= $word('BOND', 'what') ?>
                 <select name="do">
                   <option value="rename"><?= $word('BOND', 'do_rename') ?></option>
 <?php if ($p['is_active']): ?>
-                  <option value="off"><?= $word('BOND', 'do_off') ?></option>
+                  <option value="off"<?php if ($mine && $typedDo === 'off'): ?> selected<?php endif; ?>><?= $word('BOND', 'do_off') ?></option>
 <?php else: ?>
-                  <option value="on"><?= $word('BOND', 'do_on') ?></option>
+                  <option value="on"<?php if ($mine && $typedDo === 'on'): ?> selected<?php endif; ?>><?= $word('BOND', 'do_on') ?></option>
 <?php endif; ?>
 <?php if ($level && $p['lines'] === 0): ?>
                   <option value="split"<?php if ($mine && $typedDo === 'split'): ?> selected<?php endif; ?>><?= $word('BOND', 'do_split') ?></option>
@@ -139,7 +144,7 @@ $typedDo = (string) ($typed['do'] ?? '');
     <summary><?= $say('BOND', 'grow_bay', $letters) ?></summary>
     <form class="record" method="post" action="<?= $u('/ui/bond/places') ?>">
       <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-      <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
+      <input type="hidden" name="form_key" value="<?= $e(\CW\Ui\FormOnce::newKey()) ?>">
       <input type="hidden" name="do" value="level">
       <input type="hidden" name="bay" value="<?= $e($letters) ?>">
       <p class="hint"><?= $say('BOND', 'grow_hint', $bay['next']) ?></p>

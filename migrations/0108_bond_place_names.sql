@@ -12,19 +12,22 @@
 --                         A1-2 before A1-10 and a level just before its lines. Its index ix_bond_place_walk (warehouse_id, sort_key): every list
 --                         of places reads in this order. Worked out from the characters' codes only (ASCII), so a code outside the rule never
 --                         fails here first: the check refuses it (3819).
---  * the setting bond.rows_max (8: rows A to H) is replaced by bond.bays_max (52: bays A to AZ; 1 to 702 = up to ZZ) with its baseline; the
---    old row goes with its one baseline (its history must not outlive it: Admin\ConfigInvariants K2).
+--  * the setting bond.rows_max (8: rows A to H) is replaced by bond.bays_max (52: bays A to AZ; 1 to 702 = up to ZZ) with its baseline. The
+--    old row goes with its history ONLY when that history is its one version-1 baseline (or there is none): a history must not outlive its
+--    row (Admin\ConfigInvariants K2), and a row changed on the Settings page keeps its history (round 2, the Codex final review H1: no stop
+--    for it, the new code ignores the key).
 --
 -- HOW IT IS APPLIED (with the code, in one `install_cron.sh --migrate` run, as every migration), on MySQL 8.4. Every statement can run again and
 -- changes nothing the second time, and a run stopped between any two statements runs again to the same end:
 --   FIRST: a place of the old naming (or of no rule) STOPS the file (a select of a column that does not exist, 1054), nothing changed and 0108
 --   NOT recorded. On live there is none: no bond warehouse exists (bond_place has 0 rows on 21 Dec 2026). The table's new check would refuse it
 --   too (the ALTER below would fail whole), but this names why.
---   SECOND: bond.rows_max with a change of its own (more than its baseline) STOPS the file the same way: its history would be lost.
---   THIRD: a sort_key already there that is not 0108's (not STORED GENERATED, or the code rule not 0108's) STOPS the file the same way.
+--   SECOND: a sort_key already there that is not 0108's whole table change STOPS the file the same way (round 2, Codex M1): it must be a
+--   STORED GENERATED int NOT NULL worked out from the code (ASCII / LOCATE), with the index ix_bond_place_walk (warehouse_id, sort_key) and
+--   both of 0108's rules (the code, the level).
 --   bond_place: ONE ALTER (MySQL DDL is not transactional: one statement is all or nothing), ALGORITHM = COPY, LOCK = SHARED (a stored generated
 --   column and a check are added by a copy; the table is empty on live), only while sort_key is missing. The setting: its row and its baseline
---   only when missing; the old setting and its baseline in ONE delete.
+--   only when missing; the old setting and its lone baseline in ONE delete, only while that is all its history (else left as it is).
 -- WHAT A ROLLBACK OF THE RELEASE LEAVES BEHIND (once 0108 is recorded): sort_key, the two new rules and bond.bays_max. The release before refuses a
 -- schema with a migration it has no file for, so the way back is the ROLLBACK build (5d78d9d2's code + this file byte for byte; no grant change):
 -- its pages read bond.rows_max with its default (8) when the row is gone, and its place set-up (B3-02 codes) is refused by the new rule, so a
@@ -37,20 +40,18 @@ PREPARE cw_0108 FROM @cw_0108_codes;
 EXECUTE cw_0108;
 DEALLOCATE PREPARE cw_0108;
 
--- SECOND: bond.rows_max has no change of its own (its history is its one baseline, or it is gone already: a run again). Else STOP, nothing changed.
-SET @cw_0108_rows = (SELECT IF(COUNT(*) = 0 OR (COUNT(*) = 1 AND MAX(version) = 1 AND MAX(action) = 'baseline'), 'DO 0',
-    'SELECT cw_0108_stops_bond_rows_max_was_changed_keep_its_history FROM app_setting LIMIT 0')
-  FROM config_change WHERE subject_type = 'setting' AND subject_key = 'bond.rows_max');
-PREPARE cw_0108 FROM @cw_0108_rows;
-EXECUTE cw_0108;
-DEALLOCATE PREPARE cw_0108;
-
--- THIRD: a sort_key that is there already (a run again after the ALTER) must be 0108's: stored, generated, with 0108's code rule. Else STOP.
+-- SECOND: a sort_key that is there already (a run again after the ALTER) must be 0108's whole change: stored, generated from the code (ASCII and
+-- LOCATE), an int that is never NULL, its walking-order index on (warehouse_id, sort_key), 0108's code rule and level rule. Else STOP, nothing changed.
 SET @cw_0108_key = (SELECT IF(COUNT(*) = 0 OR (MAX(c.EXTRA) = 'STORED GENERATED' AND MAX(c.COLUMN_TYPE) = 'int' AND MAX(c.IS_NULLABLE) = 'NO'
+    AND LOWER(MAX(c.GENERATION_EXPRESSION)) LIKE '%ascii(%' AND LOWER(MAX(c.GENERATION_EXPRESSION)) LIKE '%locate(%'
+    AND (SELECT GROUP_CONCAT(i.COLUMN_NAME ORDER BY i.SEQ_IN_INDEX SEPARATOR ',') FROM information_schema.STATISTICS i
+         WHERE i.TABLE_SCHEMA = DATABASE() AND i.TABLE_NAME = 'bond_place' AND i.INDEX_NAME = 'ix_bond_place_walk') = 'warehouse_id,sort_key'
     AND (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS k
            ON k.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = t.CONSTRAINT_NAME
          WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME = 'bond_place' AND t.CONSTRAINT_TYPE = 'CHECK' AND t.ENFORCED = 'YES'
-           AND t.CONSTRAINT_NAME = 'ck_bond_place_code' AND k.CHECK_CLAUSE LIKE '%[A-Z]{1,2}[1-9](-[1-9][0-9]?)?$%') = 1),
+           AND ((t.CONSTRAINT_NAME = 'ck_bond_place_code' AND k.CHECK_CLAUSE LIKE '%[A-Z]{1,2}[1-9](-[1-9][0-9]?)?$%')
+             OR (t.CONSTRAINT_NAME = 'ck_bond_place_level' AND LOWER(k.CHECK_CLAUSE) LIKE '%parent_id%' AND LOWER(k.CHECK_CLAUSE) LIKE '%locate(%'
+                 AND LOWER(k.CHECK_CLAUSE) NOT LIKE '%char_length%'))) = 2),
   'DO 0', 'SELECT cw_0108_stops_bond_place_sort_key_is_not_0108s FROM bond_place LIMIT 0')
   FROM information_schema.COLUMNS c WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = 'bond_place' AND c.COLUMN_NAME = 'sort_key');
 PREPARE cw_0108 FROM @cw_0108_key;
@@ -89,6 +90,13 @@ INSERT INTO config_change (subject_type, subject_key, version, action, state, ac
   FROM app_setting s WHERE s.setting_key = 'bond.bays_max'
     AND NOT EXISTS (SELECT 1 FROM config_change c WHERE c.subject_type = 'setting' AND c.subject_key = s.setting_key);
 
--- The old setting with its one baseline (checked SECOND above), in ONE statement. Run again: nothing left to delete.
-DELETE s, c FROM app_setting s LEFT JOIN config_change c ON c.subject_type = 'setting' AND c.subject_key = s.setting_key
-  WHERE s.setting_key = 'bond.rows_max';
+-- The old setting with its history in ONE statement, only while that history is its one version-1 baseline (or none): a setting changed on the
+-- Settings page is left as it is, with its history (H1). Run again: nothing left to delete (or the same kept row: nothing done).
+SET @cw_0108_rows = (SELECT IF(COUNT(*) = 0 OR (COUNT(*) = 1 AND MAX(version) = 1 AND MAX(action) = 'baseline'),
+  'DELETE s, c FROM app_setting s LEFT JOIN config_change c ON c.subject_type = ''setting'' AND c.subject_key = s.setting_key '
+  'WHERE s.setting_key = ''bond.rows_max''',
+  'DO 0')
+  FROM config_change WHERE subject_type = 'setting' AND subject_key = 'bond.rows_max');
+PREPARE cw_0108 FROM @cw_0108_rows;
+EXECUTE cw_0108;
+DEALLOCATE PREPARE cw_0108;

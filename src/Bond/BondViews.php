@@ -59,10 +59,29 @@ final class BondViews
             . '(SELECT COUNT(*) FROM bond_stock s WHERE s.place_id = p.id AND s.qty > 0) AS items, '
             . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id) AS lines_n, '
             . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id AND c.is_active = 1) AS active_lines '
-            . 'FROM bond_place p WHERE p.warehouse_id = ? ORDER BY p.sort_key, p.id LIMIT 5000', [$bondId]) as $r) {
+            . 'FROM bond_place p WHERE p.warehouse_id = ? ORDER BY p.sort_key, p.id LIMIT ' . BondService::PLACES_MAX, [$bondId]) as $r) {
             $out[] = ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name'], 'parent_id' => $r['parent_id'] === null ? null : (int) $r['parent_id'],
                 'is_active' => (int) $r['is_active'] === 1, 'counting' => $r['open_count_doc_id'] === null ? null : (int) $r['open_count_doc_id'],
                 'units' => (int) $r['units'], 'items' => (int) $r['items'], 'lines' => (int) $r['lines_n'], 'active_lines' => (int) $r['active_lines']];
+        }
+        return $out;
+    }
+
+    /**
+     * Each bay the bond has, with its top level (round 2, Codex M5): its own grouped read of the levels (bond_place.sort_key = bay number x 1000
+     * + level x 100 + line), never taken from the places list, so the free bays and each bay's next level are right however long the list.
+     *
+     * @return array<string, int> bay letters => its top level, in the walking order
+     */
+    public function bayLevels(int $bondId): array
+    {
+        $out = [];
+        foreach ($this->db->all('SELECT sort_key DIV 1000 AS bay_no, MAX((sort_key DIV 100) MOD 10) AS top FROM bond_place WHERE warehouse_id = ? AND parent_id IS NULL '
+            . 'GROUP BY bay_no ORDER BY bay_no', [$bondId]) as $r) {
+            $n = (int) $r['bay_no'];
+            if ($n >= 1 && $n <= PlaceCode::BAYS_ALLOWED) {
+                $out[PlaceCode::bayLetters($n)] = (int) $r['top'];
+            }
         }
         return $out;
     }
