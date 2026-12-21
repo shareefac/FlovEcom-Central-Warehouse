@@ -55,7 +55,7 @@ final class BondScreensTest extends KernelUiTestCase
     {
         $bond = new BondService(self::$db, $this->stock, fn (): \DateTimeImmutable => $this->now);
         $bondId = $bond->createWarehouse(self::sys(), 'BOND', 'Bonded warehouse', 'the HMRC trial');
-        $bond->addRow(self::sys(), 'B', 1, 2, 'the first row');
+        $bond->addBay(self::sys(), 'B', 2, 0, 'the first bay');
         $place = static fn (string $code): int => (int) self::$db->value('SELECT id FROM bond_place WHERE code = ?', [$code]);
         $vpg = $this->site('vapeandgo', 'live');
         $main = self::warehouseId('MAIN');
@@ -66,8 +66,8 @@ final class BondScreensTest extends KernelUiTestCase
         }
         $this->listing($vpg, 'V1', $sku);
         $this->listing($vpg, 'V2', $only);
-        $bond->putIn(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $sku, 'place_id' => $place('B1-01'), 'qty' => 40],
-            ['sku_id' => $only, 'place_id' => $place('B1-02'), 'qty' => 5]]); // here 60 and 0, the bond 40 and 5
+        $bond->putIn(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $sku, 'place_id' => $place('B1'), 'qty' => 40],
+            ['sku_id' => $only, 'place_id' => $place('B2'), 'qty' => 5]]); // here 60 and 0, the bond 40 and 5
         $code = sprintf('CW-%06d', $sku);
         $views = new StockViews(self::$db);
         $product = static function (int $id) use ($views): array {

@@ -29,7 +29,7 @@ final class BondGuardTest extends BondTestCase
             $this->stock->lock([[$bondId, $sku]]);
             $this->stock->apply($bondId, $sku, 'on_hand', 1, ['type' => 'adjustment', 'actor' => 'staff:1']);
         }));
-        $this->putIn($sku, 'B1-01', 2);
+        $this->putIn($sku, 'B1', 2);
         self::refused(409, 'bond_warehouse', fn () => self::$db->transaction(function () use ($bondId, $sku): void {
             $this->stock->lock([[$bondId, $sku]]);
             $this->stock->setCountedAt($bondId, $sku, $this->now);
@@ -87,7 +87,7 @@ final class BondGuardTest extends BondTestCase
         $sheet = $sheets->open($controller, ['warehouse' => self::warehouseId('MAIN')], [$sku]);
         $counted = $this->now->modify('+5 minutes');
         $this->now = $this->now->modify('+10 minutes');
-        $this->putIn($sku, 'B1-01', 20); // the shelf was counted before 20 went to the bond
+        $this->putIn($sku, 'B1', 20); // the shelf was counted before 20 went to the bond
         // The movement route (the engine's own check, Movements::count).
         self::refused(409, 'count_crosses_bond', fn () => $this->book('count', $sku, 50, 'MAIN', Clock::iso(Clock::db($counted))));
         // The sheet's preview says it, and the posting refuses it whatever the person chose.

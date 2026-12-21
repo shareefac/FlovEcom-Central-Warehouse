@@ -15,7 +15,7 @@ use CW\Ui\Words;
 /**
  * CW-1279 fix round 2 through the real /ui kernel (the Codex final review, review/codex_final2.txt; docs/decisions.md BW43-): a count sheet is
  * blind until a COMPLETE count differs, keeps every typed line and is refused whole when longer than a count takes (#3, #16); a sheet posted
- * meanwhile with other figures is a conflict, the same sheet sent twice its result (#15); a level whose spots are all off is a place to count and
+ * meanwhile with other figures is a conflict, the same sheet sent twice its result (#15); a level whose lines are all off is a place to count and
  * to put stock on (#17); the switch's form must say which way and the version it showed (#22); Admitted items has a search and pages (#26).
  */
 final class BondPagesFix2Test extends KernelUiTestCase
@@ -44,11 +44,11 @@ final class BondPagesFix2Test extends KernelUiTestCase
         return (int) (self::$db->value('SELECT id FROM bond_place WHERE code = ?', [$code]) ?? self::fail("no place {$code}"));
     }
 
-    /** The bond and row A (one shelf of three levels). */
+    /** The bond and bay A (three levels: A1, A2, A3; CW-1283, was row A of one shelf of three levels A1-01 .. A1-03). */
     private function makeBond(): void
     {
         $this->svc->createWarehouse(self::sys(), 'BOND', 'Bonded warehouse', 'the HMRC trial');
-        $this->svc->addRow(self::sys(), 'A', 1, 3, 'the first row');
+        $this->svc->addBay(self::sys(), 'A', 3, 0, 'the first bay');
     }
 
     /** An admitted item with $here units here. @return array{id: int, text: string} */
@@ -100,11 +100,11 @@ final class BondPagesFix2Test extends KernelUiTestCase
         $a = $this->admitted(20, 'Elux Mr Blue');
         $b = $this->admitted(20, 'Elux Cola Ice');
         $found = $this->admitted(20, 'Hayati Pro Max');
-        $this->putIn($a['id'], 'A1-01', 10);
-        $this->putIn($b['id'], 'A1-01', 4);
+        $this->putIn($a['id'], 'A1', 10);
+        $this->putIn($b['id'], 'A1', 4);
         // #16: the place list says no figure of what a place holds
-        self::assertSame(['A1-01', 'A1-02', 'A1-03'], self::countPlaces($web->get('/ui/bond/counts')));
-        $id = $this->openCount($web, $t, 'A1-01');
+        self::assertSame(['A1', 'A2', 'A3'], self::countPlaces($web->get('/ui/bond/counts')));
+        $id = $this->openCount($web, $t, 'A1');
         $path = '/ui/bond/counts/' . $id . '/post';
         $sf = $web->get('/ui/bond/counts/' . $id)->form($path);
         self::assertSame([$a['text'], $b['text']], [$sf['item_1'] ?? null, $sf['item_2'] ?? null]);
@@ -126,7 +126,7 @@ final class BondPagesFix2Test extends KernelUiTestCase
         self::assertSame('open', (string) self::$db->value('SELECT status FROM bond_doc WHERE id = ?', [$id]));
         $ok = $web->post($path, ['counted_1' => '10', 'counted_2' => '4', 'item_3' => $found['text'], 'counted_3' => '5', 'reason_3' => 'found a box'] + $sf + ['csrf' => $t]);
         self::assertSame(303, $ok->status, $ok->describe());
-        self::assertSame(5, (int) self::$db->value('SELECT qty FROM bond_stock WHERE place_id = ? AND sku_id = ?', [self::place('A1-01'), $found['id']]));
+        self::assertSame(5, (int) self::$db->value('SELECT qty FROM bond_stock WHERE place_id = ? AND sku_id = ?', [self::place('A1'), $found['id']]));
     }
 
     public function testASheetPostedMeanwhileWithOtherFiguresIsAConflictTheSameSheetTwiceItsResult(): void
@@ -135,8 +135,8 @@ final class BondPagesFix2Test extends KernelUiTestCase
         $t = $this->token($web);
         $this->makeBond();
         $a = $this->admitted(20, 'Elux Mr Blue');
-        $this->putIn($a['id'], 'A1-02', 6);
-        $id = $this->openCount($web, $t, 'A1-02');
+        $this->putIn($a['id'], 'A2', 6);
+        $id = $this->openCount($web, $t, 'A2');
         $path = '/ui/bond/counts/' . $id . '/post';
         $sf = $web->get('/ui/bond/counts/' . $id)->form($path);
         $mine = ['counted_1' => '6'] + $sf + ['csrf' => $t];
@@ -147,7 +147,7 @@ final class BondPagesFix2Test extends KernelUiTestCase
         $theirs = $web->post($path, ['counted_1' => '5', 'reason_1' => 'one box broken'] + $sf + ['csrf' => $t]);
         self::assertSame(409, $theirs->status, $theirs->describe());
         self::assertStringContainsString(Words::BOND_ERROR['count_conflict'], $theirs->text());
-        self::assertSame(6, (int) self::$db->value('SELECT qty FROM bond_stock WHERE place_id = ? AND sku_id = ?', [self::place('A1-02'), $a['id']]));
+        self::assertSame(6, (int) self::$db->value('SELECT qty FROM bond_stock WHERE place_id = ? AND sku_id = ?', [self::place('A2'), $a['id']]));
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM bond_journal WHERE doc_id = ?', [$id]));
     }
 
@@ -156,12 +156,12 @@ final class BondPagesFix2Test extends KernelUiTestCase
         $web = $this->signIn($this->uiUser('stock_controller'));
         $this->makeBond();
         $this->admitted(5, 'Elux Mr Blue'); // the record forms list places once an item is admitted
-        $this->svc->splitLevel(self::sys(), self::place('A1-03'), 2, 'two boxes side by side');
-        self::assertNotContains('A1-03', self::countPlaces($web->get('/ui/bond/counts')), 'its spots on: they are counted, not it');
-        $this->svc->setPlaceActive(self::sys(), self::place('A1-03-01'), false, 'not used');
-        $this->svc->setPlaceActive(self::sys(), self::place('A1-03-02'), false, 'not used');
-        self::assertContains('A1-03', self::countPlaces($web->get('/ui/bond/counts')));
-        self::assertStringContainsString('<option value="A1-03">', $web->get('/ui/bond/put-ins/new')->body);
+        $this->svc->splitLevel(self::sys(), self::place('A3'), 2, 'two boxes side by side');
+        self::assertNotContains('A3', self::countPlaces($web->get('/ui/bond/counts')), 'its lines on: they are counted, not it');
+        $this->svc->setPlaceActive(self::sys(), self::place('A3-1'), false, 'not used');
+        $this->svc->setPlaceActive(self::sys(), self::place('A3-2'), false, 'not used');
+        self::assertContains('A3', self::countPlaces($web->get('/ui/bond/counts')));
+        self::assertStringContainsString('<option value="A3">', $web->get('/ui/bond/put-ins/new')->body);
     }
 
     public function testTheSwitchsFormMustSayWhichWayAndTheVersionItShowed(): void

@@ -32,11 +32,14 @@ abstract class BondTestCase extends MappingTestCase
         return bin2hex(random_bytes(16));
     }
 
-    /** The bond warehouse BOND with row B (shelves x levels). */
-    protected function makeBond(int $shelves = 2, int $levels = 3): int
+    /**
+     * The bond warehouse BOND with bay B: $levels levels B1 (the floor) .. B6, each with $linesEach lines (B1-1 ..; 0: none yet, the level holds
+     * stock itself). CW-1283 (0108): was row B of 2 shelves x 3 levels (B1-01 .. B2-03); B1-01 is now B1, B1-02 B2, B1-03 B3, B2-01 B4 ...
+     */
+    protected function makeBond(int $levels = 6, int $linesEach = 0): int
     {
         $id = $this->bond->createWarehouse(self::sys(), 'BOND', 'Bonded warehouse', 'the HMRC trial');
-        $this->bond->addRow(self::sys(), 'B', $shelves, $levels, 'the first row');
+        $this->bond->addBay(self::sys(), 'B', $levels, $linesEach, 'the first bay');
         return $id;
     }
 

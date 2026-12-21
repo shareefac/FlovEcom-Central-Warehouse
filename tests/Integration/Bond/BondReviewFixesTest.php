@@ -20,7 +20,7 @@ use CW\Tests\Support\TestDb;
 
 /**
  * CW-1279 fix round 1 (the final review, review/fable_final.md; docs/decisions.md BW34-BW41): a correction keeps its original line's snapshot
- * (M1), a spot goes on only while its level holds nothing (M3), a take-out's correction puts units back only under the put-in rules (L1), closing
+ * (M1), a line (was a spot; CW-1283) goes on only while its level holds nothing (M3), a take-out's correction puts units back only under the put-in rules (L1), closing
  * an opening takes the balances before the item (L2), a count sheet reads the bond's journal once (L5), switching the bond off the shops closes
  * the window on a bond record in flight (L7).
  */
@@ -66,10 +66,10 @@ final class BondReviewFixesTest extends BondTestCase
     {
         $this->makeBond();
         $sku = $this->bondItem(100, '1.2');
-        $this->putIn($sku, 'B1-01', 50);
+        $this->putIn($sku, 'B1', 50);
         // Duty is owed from tomorrow (a UK day): today's take-out is a trial, 10 x 1.2 ml x 22p = 264p, rounded once on the line.
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('2026-09-27') WHERE setting_key = 'bond.duty_from'");
-        $t = $this->takeOut($sku, 'B1-01', 10);
+        $t = $this->takeOut($sku, 'B1', 10);
         $line = self::$db->one('SELECT id, trial, pence_per_ml, CAST(liquid_ml AS CHAR) AS ml, duty_pence FROM bond_line WHERE doc_id = ?', [$t['doc_id']]);
         self::assertSame([1, 22, '1.2', 264], [(int) $line['trial'], (int) $line['pence_per_ml'], $line['ml'], (int) $line['duty_pence']]);
         $rate = (string) self::$db->value("SELECT CAST(value_json AS CHAR) FROM app_setting WHERE setting_key = 'receiving.duty_pence_per_ml'");
@@ -98,28 +98,28 @@ final class BondReviewFixesTest extends BondTestCase
         }
     }
 
-    // ---- M3: a spot goes on only while its level holds no stock -------------------------------------------------------------------------------
+    // ---- M3: a line goes on only while its level holds no stock -------------------------------------------------------------------------------
 
-    public function testASpotIsSwitchedOnOnlyWhileItsLevelHoldsNothing(): void
+    public function testALineIsSwitchedOnOnlyWhileItsLevelHoldsNothing(): void
     {
         $this->makeBond();
         $sku = $this->bondItem(60);
-        $this->bond->splitLevel(self::sys(), self::place('B1-01'), 2, 'two boxes side by side');
-        $this->bond->setPlaceActive(self::sys(), self::place('B1-01-01'), false, 'not used');
-        $this->bond->setPlaceActive(self::sys(), self::place('B1-01-02'), false, 'not used');
-        // With no spot switched on the level takes stock again ...
-        $this->putIn($sku, 'B1-01', 50);
-        // ... and then none of its spots goes on (a level with switched-on spots holds nothing: BI3; its 50 could not be counted).
-        self::refused(409, 'level_holds_stock', fn () => $this->bond->setPlaceActive(self::sys(), self::place('B1-01-01'), true, 'use it again'));
-        self::assertSame(0, (int) self::$db->value('SELECT is_active FROM bond_place WHERE id = ?', [self::place('B1-01-01')]));
-        // Moved off the level, the spot goes on; while the level is being counted it does not.
-        $this->bond->move(self::sys(), self::form(), [['sku_id' => $sku, 'from_place_id' => self::place('B1-01'), 'to_place_id' => self::place('B1-02'), 'qty' => 50]]);
-        $c = $this->bond->openCount(self::sys(), self::form(), self::place('B1-01'));
-        self::refused(409, 'place_counting', fn () => $this->bond->setPlaceActive(self::sys(), self::place('B1-01-01'), true, 'use it again'));
+        $this->bond->splitLevel(self::sys(), self::place('B1'), 2, 'two boxes side by side');
+        $this->bond->setPlaceActive(self::sys(), self::place('B1-1'), false, 'not used');
+        $this->bond->setPlaceActive(self::sys(), self::place('B1-2'), false, 'not used');
+        // With no line switched on the level takes stock again ...
+        $this->putIn($sku, 'B1', 50);
+        // ... and then none of its lines goes on (a level with switched-on lines holds nothing: BI3; its 50 could not be counted).
+        self::refused(409, 'level_holds_stock', fn () => $this->bond->setPlaceActive(self::sys(), self::place('B1-1'), true, 'use it again'));
+        self::assertSame(0, (int) self::$db->value('SELECT is_active FROM bond_place WHERE id = ?', [self::place('B1-1')]));
+        // Moved off the level, the line goes on; while the level is being counted it does not.
+        $this->bond->move(self::sys(), self::form(), [['sku_id' => $sku, 'from_place_id' => self::place('B1'), 'to_place_id' => self::place('B2'), 'qty' => 50]]);
+        $c = $this->bond->openCount(self::sys(), self::form(), self::place('B1'));
+        self::refused(409, 'place_counting', fn () => $this->bond->setPlaceActive(self::sys(), self::place('B1-1'), true, 'use it again'));
         $this->bond->abandonCount(self::sys(), $c['doc_id'], 1, 'opened the wrong place');
-        $this->bond->setPlaceActive(self::sys(), self::place('B1-01-01'), true, 'use it again');
-        $this->bond->move(self::sys(), self::form(), [['sku_id' => $sku, 'from_place_id' => self::place('B1-02'), 'to_place_id' => self::place('B1-01-01'), 'qty' => 50]]);
-        self::assertSame([0, 50], [self::held('B1-01', $sku), self::held('B1-01-01', $sku)]);
+        $this->bond->setPlaceActive(self::sys(), self::place('B1-1'), true, 'use it again');
+        $this->bond->move(self::sys(), self::form(), [['sku_id' => $sku, 'from_place_id' => self::place('B2'), 'to_place_id' => self::place('B1-1'), 'qty' => 50]]);
+        self::assertSame([0, 50], [self::held('B1', $sku), self::held('B1-1', $sku)]);
     }
 
     // ---- L1: a take-out's correction puts units back into the bond only as a put-in could ----------------------------------------------------
@@ -128,8 +128,8 @@ final class BondReviewFixesTest extends BondTestCase
     {
         $this->makeBond();
         $sku = $this->bondItem(30);
-        $this->putIn($sku, 'B1-01', 10);
-        $t = $this->takeOut($sku, 'B1-01', 10);
+        $this->putIn($sku, 'B1', 10);
+        $t = $this->takeOut($sku, 'B1', 10);
         $lineId = (int) self::$db->value('SELECT id FROM bond_line WHERE doc_id = ?', [$t['doc_id']]);
         // Withdrawn (the bond holds none of it): no unit of it goes back in until it is admitted again.
         $this->bond->withdraw(self::sys(), $sku, 'not in the trial');
@@ -140,7 +140,7 @@ final class BondReviewFixesTest extends BondTestCase
         self::refused(409, 'put_in_closed', fn () => $this->bond->correct(self::sys(), self::form(), $lineId, 2, 'typed ten, took eight'));
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('2027-03-31') WHERE setting_key = 'bond.put_in_from_main_until'");
         $this->bond->correct(self::sys(), self::form(), $lineId, 2, 'typed ten, took eight');
-        self::assertSame(2, self::held('B1-01', $sku));
+        self::assertSame(2, self::held('B1', $sku));
         $this->assertBal(2, 0, 0, $sku, 'BOND');
         $this->assertBal(28, 0, 0, $sku);
     }
@@ -151,7 +151,7 @@ final class BondReviewFixesTest extends BondTestCase
     {
         $this->makeBond();
         $sku = $this->bondItem(20);
-        $this->putIn($sku, 'B1-01', 5);
+        $this->putIn($sku, 'B1', 5);
         // A merge or an admission of the item in flight holds its row: closing the opening does not take it (no cycle with a reservation, which
         // takes the balances first and the item row after).
         $fig = self::whileHeld(static fn (\CW\Db $o) => $o->one('SELECT id FROM sku WHERE id = ? FOR UPDATE', [$sku]),
@@ -170,7 +170,7 @@ final class BondReviewFixesTest extends BondTestCase
     {
         $this->makeBond();
         $skus = [$this->bondItem(10), $this->item('strict', 10), $this->item('strict', 10), $this->item('legacy', 10), $this->item('strict', 10)];
-        $this->putIn($skus[0], 'B1-01', 2);
+        $this->putIn($skus[0], 'B1', 2);
         $this->now = $this->now->modify('+1 minute');
         $rec = TestDb::connect();
         $rec->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [RecordingStatement::class, []]);
@@ -203,7 +203,7 @@ final class BondReviewFixesTest extends BondTestCase
         $bondId = $this->makeBond();
         $this->site('vpg', 'live');
         $sku = $this->bondItem(10);
-        $this->putIn($sku, 'B1-01', 4);
+        $this->putIn($sku, 'B1', 4);
         $switch = new BondSwitch(self::$db, $this->stock);
         $switch->set(self::sys(), true, 'show the bond on the shops');
         // A record in flight names the bond (its row FOR SHARE, as a record row's key takes it): the switch-off waits for it, so an item it brings
@@ -212,7 +212,7 @@ final class BondReviewFixesTest extends BondTestCase
             fn () => self::waits(fn () => $switch->set(self::sys(), false, 'the bond off the shops'))));
         self::assertTrue(BondSwitch::isOn(self::$db), 'nothing kept');
         // A count's posting (which makes no record row) takes the same lock: it waits while the switch holds it.
-        $c = $this->bond->openCount(self::sys(), self::form(), self::place('B1-01'));
+        $c = $this->bond->openCount(self::sys(), self::form(), self::place('B1'));
         self::assertTrue(self::whileHeld(static fn (\CW\Db $o) => $o->one('SELECT id FROM warehouse WHERE id = ? FOR UPDATE', [$bondId]),
             fn () => self::waits(fn () => $this->bond->postCount(self::sys(), $c['doc_id'], 1, [['sku_id' => $sku, 'counted' => 5, 'reason' => 'one more found']]))));
         $this->bond->postCount(self::sys(), $c['doc_id'], 1, [['sku_id' => $sku, 'counted' => 5, 'reason' => 'one more found']]);

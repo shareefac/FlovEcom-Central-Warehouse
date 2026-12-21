@@ -63,7 +63,7 @@ final class BondSellingTest extends BondTestCase
         $sku = $this->bondItem(100);
         $this->listing($vpg, 'V1', $sku);
         $this->listing($vpg, 'V10', $sku, 10);
-        $this->putIn($sku, 'B1-01', 40);
+        $this->putIn($sku, 'B1', 40);
         self::assertSame(60, $this->view($vpg, 'V1')['available'], 'switch off: the shops see here only');
 
         $seq = self::head();
@@ -80,7 +80,7 @@ final class BondSellingTest extends BondTestCase
         self::assertStringContainsString(Availability::FIGURE_ROWS, Availability::availableSql('s.id', '?'));
 
         // a take-out moves nothing the shops see; the packing shelf (peek) stays here only
-        $this->takeOut($sku, 'B1-01', 10);
+        $this->takeOut($sku, 'B1', 10);
         self::assertSame(100, $this->view($vpg, 'V1')['available']);
         self::assertSame(['shelf' => 70, 'on_way' => 0], array_intersect_key($this->avail->peek((int) $vpg->channelId, ['V1'])[0], ['shelf' => 1, 'on_way' => 1]));
         // stock elsewhere (VERIFY) is still counted by nobody
@@ -100,14 +100,14 @@ final class BondSellingTest extends BondTestCase
         $site = $this->site('vpg', 'live');
         $sku = $this->bondItem(10);
         $this->listing($site, 'V1', $sku);
-        $this->putIn($sku, 'B1-01', 10);
+        $this->putIn($sku, 'B1', 10);
         $seq = self::head();
-        $this->countPlace('B1-01', $sku, 8, 'two boxes broken');
+        $this->countPlace('B1', $sku, 8, 'two boxes broken');
         self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM stock_change WHERE seq > ? AND sku_id = ?', [$seq, $sku]), 'no channel shows the bond: a row all the same');
         $this->switchTo(true);
         self::assertSame(8, $this->view($site, 'V1')['available']);
         $seq = self::head();
-        $this->countPlace('B1-01', $sku, 7, 'one more broken');
+        $this->countPlace('B1', $sku, 7, 'one more broken');
         self::assertSame(1, (int) self::$db->value('SELECT COUNT(*) FROM stock_change WHERE seq > ? AND sku_id = ?', [$seq, $sku]));
         self::assertSame(7, $this->view($site, 'V1')['available']);
     }
@@ -218,7 +218,7 @@ final class BondSellingTest extends BondTestCase
         $site = $this->site('vpg', 'live');
         $sku = $this->bondItem(10);
         $this->listing($site, 'V1', $sku);
-        $this->putIn($sku, 'B1-01', 10);
+        $this->putIn($sku, 'B1', 10);
         $r = $this->reserve($site, 'O0', [self::line('V1', 'x1')]);
         self::assertSame([409, 'short', 0], [$r->status, $r->body['lines'][0]['result'], $r->body['lines'][0]['available']], 'switch off: "only 0 left"');
 
@@ -232,7 +232,7 @@ final class BondSellingTest extends BondTestCase
         // the extension of the hold: the same combined read
         $r = $this->reserve($site, 'O1', [$five]);
         self::assertSame([200, 'extended', 5], [$r->status, $r->body['result'], $r->body['lines'][0]['available']]);
-        $this->takeOut($sku, 'B1-01', 3);
+        $this->takeOut($sku, 'B1', 3);
         self::assertSame(5, $this->reserve($site, 'O1', [$five])->body['lines'][0]['available'], 'a take-out changes nothing the shop sees');
     }
 
@@ -244,7 +244,7 @@ final class BondSellingTest extends BondTestCase
         $site = $this->site('vpg', 'live');
         $sku = $this->bondItem(10);
         $this->listing($site, 'V1', $sku);
-        $this->putIn($sku, 'B1-01', 10);
+        $this->putIn($sku, 'B1', 10);
         $this->switchTo(true);
         $r = $this->commit($site, 'O1', [self::line('V1', 'a1', 'a2', 'a3', 'a4', 'a5')], 'unreserved');
         self::assertSame([], $r->body['oversell'], 'here -5, bond 10: not short');
@@ -262,17 +262,17 @@ final class BondSellingTest extends BondTestCase
         $this->listing($site, 'V1', $sku);
         $this->commit($site, 'O1', [self::line('V1', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8')], 'unreserved');
         // a put-in is a move between our own buildings: never a "stock change left too little" (B1 lead decision), shown or not
-        $this->putIn($sku, 'B1-01', 9);
+        $this->putIn($sku, 'B1', 9);
         self::assertSame([], self::events());
         $this->switchTo(true);
         // here 1 - 8 = -7, the bond 9: the shops see 2. A write-off of 1 here leaves 1: not short.
         $this->book('write_off', $sku, 1);
         self::assertSame([], self::events());
         // Codex #6: the bond's count finds 5 of 9: the shops' figure falls by 4 to -3: a real shortage of 3, flagged though the bond stays above 0
-        $this->countPlace('B1-01', $sku, 5, 'four boxes missing');
+        $this->countPlace('B1', $sku, 5, 'four boxes missing');
         self::assertSame([['wh' => self::warehouseId('MAIN'), 'kind' => 'movement_short', 'shortfall' => 3, 'after' => -3]], self::events());
         // a take-out is net 0 (here +2, bond -2): nothing
-        $this->takeOut($sku, 'B1-01', 2);
+        $this->takeOut($sku, 'B1', 2);
         self::assertCount(1, self::events());
         // a fall here when the shops' figure is already below 0: its own units
         $this->book('adjustment', $sku, -1);
@@ -288,8 +288,8 @@ final class BondSellingTest extends BondTestCase
         $calm = $this->bondItem(10);
         $this->listing($site, 'V1', $sku);
         $this->listing($site, 'C1', $calm);
-        $this->putIn($sku, 'B1-01', 5);
-        $this->putIn($calm, 'B1-02', 4);
+        $this->putIn($sku, 'B1', 5);
+        $this->putIn($calm, 'B2', 4);
         $this->switchTo(true);
         $five = self::line('V1', 'a', 'b', 'c', 'd', 'e');
         self::assertSame(201, $this->reserve($site, 'O1', [$five])->status);
@@ -308,7 +308,7 @@ final class BondSellingTest extends BondTestCase
         $site = $this->site('vpg', 'live');
         $sku = $this->bondItem(10);
         $this->listing($site, 'P10', $sku, 10);
-        $this->putIn($sku, 'B1-01', 9);
+        $this->putIn($sku, 'B1', 9);
         $this->switchTo(true);
         $pack = self::line('P10', 'p1');
         self::assertSame(201, $this->reserve($site, 'O1', [$pack])->status);
@@ -339,8 +339,8 @@ final class BondSellingTest extends BondTestCase
         $this->listing($vpg, 'V1', $sku);
         $this->listing($vpg, 'V10', $sku, 10);
         $this->listing($ef, 'E1', $sku);
-        $this->bond->putIn(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B1-01'), 'qty' => 20],
-            ['sku_id' => $sku, 'place_id' => self::place('B1-02'), 'qty' => 10]]);
+        $this->bond->putIn(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B1'), 'qty' => 20],
+            ['sku_id' => $sku, 'place_id' => self::place('B2'), 'qty' => 10]]);
         $this->switchTo(true);
         $this->commit($vpg, 'O1', [self::line('V10', 'p1')], 'unreserved');
         $first = Clock::iso(Clock::db($this->now));
@@ -356,22 +356,22 @@ final class BondSellingTest extends BondTestCase
             'packs_waiting' => 4, 'holds_short' => 2, 'deficit' => 0, 'suggest' => 13, 'oldest_waiting_at' => $first],
             array_intersect_key($i, array_flip(['sku_id', 'here', 'bond_on_hand', 'paid_short', 'packs_waiting', 'holds_short', 'deficit', 'suggest', 'oldest_waiting_at'])));
         self::assertSame([['vpg', 'O1', 1, 10], ['ef', 'O2', 3, 3]], array_map(static fn (array $o): array => [$o['channel'], $o['order_ref'], $o['packs'], $o['units']], $i['orders']));
-        self::assertSame([['B1-01', 20], ['B1-02', 10]], array_map(static fn (array $p): array => [$p['code'], $p['qty']], $i['places']));
+        self::assertSame([['B1', 20], ['B2', 10]], array_map(static fn (array $p): array => [$p['code'], $p['qty']], $i['places']));
         self::assertSame(13, ReleaseList::paidShort(0, 13));
 
         // R3-9: a take-out from the list is capped by the paid shortage read under the lock (B1's cap is the same figure)
-        self::refused(409, 'over_shortage', fn () => $this->takeOut($sku, 'B1-01', 14, true));
-        $this->takeOut($sku, 'B1-01', 5, true);
+        self::refused(409, 'over_shortage', fn () => $this->takeOut($sku, 'B1', 14, true));
+        $this->takeOut($sku, 'B1', 5, true);
         $i = (new ReleaseList(self::$db))->items($sku)['items'][0];
         // whole packs: the 5 here pack the three singles, not the ten-pack (it waits for 10)
         self::assertSame([8, 1, ['O1']], [$i['paid_short'], $i['packs_waiting'], array_column($i['orders'], 'order_ref')]);
-        $this->takeOut($sku, 'B1-02', 8, true);
+        $this->takeOut($sku, 'B2', 8, true);
         $i = (new ReleaseList(self::$db))->items($sku)['items'][0];
         self::assertSame([0, 0, [], 0, null], [$i['paid_short'], $i['packs_waiting'], $i['orders'], $i['suggest'], $i['oldest_waiting_at']]);
 
         // an unexplained deficit (here below 0 with no order behind it): shown apart, never suggested
         $gap = $this->bondItem(5);
-        $this->putIn($gap, 'B2-01', 5);
+        $this->putIn($gap, 'B4', 5);
         $this->book('adjustment', $gap, -2);
         $g = (new ReleaseList(self::$db))->items($gap)['items'][0];
         self::assertSame([2, 0, 0], [$g['deficit'], $g['paid_short'], $g['suggest']]);
@@ -383,7 +383,7 @@ final class BondSellingTest extends BondTestCase
         $site = $this->site('vpg', 'live');
         $sku = $this->bondItem(10);
         $this->listing($site, 'V1', $sku);
-        $this->putIn($sku, 'B1-01', 10);
+        $this->putIn($sku, 'B1', 10);
         $this->switchTo(true);
         self::assertSame([], ReleaseList::health(self::$db, $this->now->modify('+5 hours')));
         $this->commit($site, 'O1', [self::line('V1', 'a1', 'a2')], 'unreserved');
@@ -391,7 +391,7 @@ final class BondSellingTest extends BondTestCase
         $p = ReleaseList::health(self::$db, $this->now->modify('+5 hours'));
         self::assertSame(['bond_release_waiting', 'bond_release_waiting'], [$p[0]['key'], $p[0]['kind']]);
         self::assertSame(['items' => 1, 'oldest_hours' => 5, 'limit' => 4, 'codes' => sprintf('CW-%06d', $sku)], $p[0]['data']);
-        $this->takeOut($sku, 'B1-01', 2);
+        $this->takeOut($sku, 'B1', 2);
         self::assertSame([], ReleaseList::health(self::$db, $this->now->modify('+5 hours')), 'taken out: nothing waits');
     }
 
@@ -407,7 +407,7 @@ final class BondSellingTest extends BondTestCase
         $this->listing($ef, 'E1', $sku);
         $p = new Purchasing(self::$db);
         $before = $p->stockOf([$sku])[$sku];
-        $this->putIn($sku, 'B1-01', 40);
+        $this->putIn($sku, 'B1', 40);
         $this->switchTo(true);
         self::assertSame($before, $p->stockOf([$sku])[$sku], 'a put-in buys nothing more or less');
         self::assertSame(100, $before['available']);
@@ -427,9 +427,9 @@ final class BondSellingTest extends BondTestCase
         $this->switchTo(true);
         $this->commit($site, 'O1', [self::line('C1', 'c1', 'c2', 'c3')], 'unreserved');
         $this->commit($site, 'O2', [self::line('S1', 's1', 's2', 's3')], 'unreserved');
-        $this->putIn($covered, 'B1-01', 10); // here 10 - 10 - 3 = -3, the bond 10: the shops see 7
-        $this->putIn($short, 'B1-02', 6);    // here 6 - 6 - 3 = -3, the bond 6: the shops see 3
-        $this->countPlace('B1-02', $short, 3, 'three gone'); // the bond 3: the shops see 0
+        $this->putIn($covered, 'B1', 10); // here 10 - 10 - 3 = -3, the bond 10: the shops see 7
+        $this->putIn($short, 'B2', 6);    // here 6 - 6 - 3 = -3, the bond 6: the shops see 3
+        $this->countPlace('B2', $short, 3, 'three gone'); // the bond 3: the shops see 0
         self::$db->exec("UPDATE stock_ledger SET created_at = '2026-10-05 10:00:00'");
         $version = (int) self::$db->value("SELECT MAX(version) FROM config_change WHERE subject_type = 'setting' AND subject_key = ?", [BondSwitch::SETTING]);
         $shownAt = static fn (string $utc) => self::$db->exec("UPDATE config_change SET created_at = ? WHERE subject_type = 'setting' AND subject_key = ? AND version = ?",
@@ -456,10 +456,10 @@ final class BondSellingTest extends BondTestCase
         $sku = $this->bondItem(10);
         self::$db->exec("UPDATE stock_ledger SET created_at = '2026-09-26 00:00:00' WHERE sku_id = ?", [$sku]); // the opening stock: long before the page
         $from = (string) self::$db->value('SELECT UTC_TIMESTAMP(6)');
-        $this->putIn($sku, 'B1-01', 6);
+        $this->putIn($sku, 'B1', 6);
         $this->switchTo(true);
-        $this->takeOut($sku, 'B1-01', 2);
-        $this->countPlace('B1-01', $sku, 3, 'one broken');
+        $this->takeOut($sku, 'B1', 2);
+        $this->countPlace('B1', $sku, 3, 'one broken');
         $to = (string) self::$db->value('SELECT UTC_TIMESTAMP(6)');
         $moves = SiteView::moves(self::$db, (int) $site->channelId, [$sku], $from, $to)[$sku] ?? [];
         // the put-in (here -6, bond +6) and the take-out (here +2, bond -2) net to nothing; the count's -1 at the bond is the only line

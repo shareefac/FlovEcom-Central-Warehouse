@@ -30,9 +30,9 @@ abstract class IntegrationTestCase extends TestCase
         // before 0107 has none of these rows: nothing changes).
         self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'bond.shown_on_shops' THEN JSON_QUOTE('off') "
             . "WHEN 'staff.bond_keeper' THEN JSON_QUOTE('off') WHEN 'bond.put_in_from_main_until' THEN JSON_QUOTE('2027-03-31') "
-            . "WHEN 'bond.duty_from' THEN JSON_QUOTE('2027-04-01') WHEN 'bond.rows_max' THEN CAST('8' AS JSON) "
+            . "WHEN 'bond.duty_from' THEN JSON_QUOTE('2027-04-01') WHEN 'bond.bays_max' THEN CAST('52' AS JSON) "
             . "WHEN 'bond.release_alert_hours' THEN CAST('4' AS JSON) END, updated_actor = 'system:migrate' "
-            . "WHERE setting_key IN ('bond.shown_on_shops', 'staff.bond_keeper', 'bond.put_in_from_main_until', 'bond.duty_from', 'bond.rows_max', "
+            . "WHERE setting_key IN ('bond.shown_on_shops', 'staff.bond_keeper', 'bond.put_in_from_main_until', 'bond.duty_from', 'bond.bays_max', "
             . "'bond.release_alert_hours')");
         // The supplier detail switches (0062, SD1) start back at their seeded off, as their history says (the Codex review of 770dde7):
         // the supplier tests switch them on (SupplierTestCase).
@@ -82,10 +82,11 @@ abstract class IntegrationTestCase extends TestCase
             . "WHEN 'chat.poll_seconds' THEN CAST('15' AS JSON) WHEN 'chat.open_seconds' THEN CAST('4' AS JSON) WHEN 'chat.hidden_seconds' THEN CAST('60' AS JSON) "
             . "ELSE CAST('5000' AS JSON) END WHERE setting_key IN ('chat.mode', 'chat.max_chars', 'chat.poll_seconds', 'chat.open_seconds', 'chat.hidden_seconds', "
             . "'chat.files_max_mb')");
-        // CW-1279 (0107, BW1): the bond's settings and its keeper's job start back as seeded (a schema before 0107 has none of these rows).
+        // CW-1279 (0107, BW1): the bond's settings and its keeper's job start back as seeded (a schema before 0107 has none of these rows; CW-1283,
+        // 0108: bond.bays_max in place of bond.rows_max).
         self::$db->exec("UPDATE app_setting SET value_json = CASE setting_key WHEN 'bond.put_in_from_main_until' THEN CAST('\"2027-03-31\"' AS JSON) "
-            . "WHEN 'bond.duty_from' THEN CAST('\"2027-04-01\"' AS JSON) WHEN 'bond.rows_max' THEN CAST('8' AS JSON) WHEN 'bond.release_alert_hours' THEN CAST('4' AS JSON) "
-            . "ELSE CAST('\"off\"' AS JSON) END WHERE setting_key IN ('bond.shown_on_shops', 'bond.put_in_from_main_until', 'bond.duty_from', 'bond.rows_max', "
+            . "WHEN 'bond.duty_from' THEN CAST('\"2027-04-01\"' AS JSON) WHEN 'bond.bays_max' THEN CAST('52' AS JSON) WHEN 'bond.release_alert_hours' THEN CAST('4' AS JSON) "
+            . "ELSE CAST('\"off\"' AS JSON) END WHERE setting_key IN ('bond.shown_on_shops', 'bond.put_in_from_main_until', 'bond.duty_from', 'bond.bays_max', "
             . "'bond.release_alert_hours', 'staff.bond_keeper')");
         if (method_exists(\CW\Auth\Permissions::class, 'useLimited')) {
             \CW\Auth\Permissions::useLimited(false);
