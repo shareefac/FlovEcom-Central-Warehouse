@@ -3512,27 +3512,26 @@ table.item-history td.chg.down { color: var(--sf-red-ink); }
 .item-side p.note { margin: 12px 18px; }
 @media (max-width: 639.98px) { dl.item-facts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } table.item-history td { padding: 12px 16px; } }
 @media (max-width: 699.98px), (pointer: coarse) { .item-cols .card-link, .item-side details > summary { min-height: 44px; } }
-/* CW-1286 (owner 21 Dec 2026): Store listings right under the stock card, full width, the stores side by side in equal columns (a grid:
-   as many 230 px+ columns as fit, every store the same width, a short last row keeps its column width; one a row on a phone); the same
-   rows, words and links as the side card it was. The stores sit in .item-stores-list; the empty state (no store) is the section's own p. */
-section.card.item-stores-row { position: relative; margin: 0 0 20px; padding: 0; border-radius: var(--r-14); overflow: hidden; }
-.item-stores-row > .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 20px;
+/* CW-1286 (owner 21 Dec 2026): Store listings right under the stock card, full width, the stores side by side (one cell each, as many a row
+   as fit, sharing the row's width; one a row on a phone); the same rows, words and links as the side card it was. The DOM keeps .side-row as the section's own children. */
+section.card.item-stores-row { position: relative; margin: 0 0 20px; padding: 0; border-radius: var(--r-14); overflow: hidden;
+  display: flex; flex-wrap: wrap; align-items: stretch; }
+.item-stores-row > .card-head { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 20px;
   border-bottom: 1px solid var(--divider); }
 .item-stores-row > .card-head > h2 { margin: 0; font: 600 15px/22px var(--font); color: var(--ink); }
 .item-stores-row .card-link { display: inline-flex; align-items: center; min-height: 32px; color: var(--accent-hover); font: 600 13px/20px var(--font);
   text-decoration: none; cursor: pointer; }
 .item-stores-row .card-link:hover { color: var(--accent); text-decoration: underline; }
-.item-stores-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
-.item-stores-list > .side-row { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 12px 18px; min-width: 0;
+.item-stores-row > .side-row { flex: 1 1 230px; display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 12px 18px; min-width: 0;
   box-shadow: -1px -1px 0 #f0eaf3; }
-.item-stores-row > p.side-row { margin: 0; padding: 12px 18px; }
+.item-stores-row > p.side-row { flex: 1 1 100%; display: block; box-shadow: none; }
 .item-stores-row .side-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0; color: var(--ink);
   font: 500 14px/20px var(--font); }
 .item-stores-row .side-sub { margin: 0; color: var(--ink-muted); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
 .item-stores-row .side-row > .card-link { align-self: flex-start; }
 .item-stores-row .tag { margin: 0; }
 @media (max-width: 699.98px), (pointer: coarse) { .item-stores-row .card-link { min-height: 44px; } }
-@media (max-width: 699.98px) { .item-stores-list { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 699.98px) { .item-stores-row > .side-row { flex-basis: 100%; } }
 .item-stores-row .side-name { min-width: 0; overflow-wrap: anywhere; }
 /* The Name part of Details (docs/decisions.md IR1): the name under its small title, "Change the name" (a fold, no script) and its form: the
    box as wide as the column, its hint, Save the name; on a phone the button is as wide as the screen */

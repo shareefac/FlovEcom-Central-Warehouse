@@ -147,7 +147,7 @@ final class ItemPageScreensTest extends KernelUiTestCase
     {
         $xp = self::xp($r);
         $out = [];
-        foreach ($xp->query('//section[contains(@class, "item-stores")]/div[@class="item-stores-list"]/div[contains(@class, "side-row")][p[@class="side-line"]]') ?: [] as $row) {
+        foreach ($xp->query('//section[contains(@class, "item-stores")]/div[contains(@class, "side-row")][p[@class="side-line"]]') ?: [] as $row) {
             $tag = $xp->query('p[@class="side-line"]/span[contains(concat(" ", @class, " "), " tag ")]', $row)->item(0);
             $out[self::squash($xp->evaluate('string(p[@class="side-line"]/span[@class="side-name"])', $row))] = $tag instanceof \DOMElement
                 ? [self::squash($tag->textContent), array_values(array_diff(explode(' ', $tag->getAttribute('class')), ['tag']))[0] ?? '']
@@ -392,7 +392,7 @@ final class ItemPageScreensTest extends KernelUiTestCase
         self::assertSame([$name($vpg) => [$state('on_sale'), 'done'], $name($big) => [$state('matched'), 'needs'], $name($ef) => [$state('suggested'), 'needs'],
             $name($alt) => [$state('on_hold'), 'blocked']], self::sells($page), 'the owner\'s order of the stores, then the others');
         self::assertSame(Words::say('ITEM', 'sells_chip', $name($big), Words::say('ITEM_SELLS', 'not_on_sale', 'Draft')),
-            (string) self::xp($page)->evaluate('string(//section[contains(@class, "item-stores")]/div[@class="item-stores-list"]/div[contains(@class, "side-row")][2]/@title)'), 'why it is not on sale, in full');
+            (string) self::xp($page)->evaluate('string(//section[contains(@class, "item-stores")]/div[contains(@class, "side-row")][2]/@title)'), 'why it is not on sale, in full');
         self::assertSame(['/ui/review/listing/' . $onSale], array_slice(array_map(static fn (\DOMElement $a): string => $a->getAttribute('href'),
             iterator_to_array(self::xp($page)->query('//section[contains(@class, "item-stores")]//a[normalize-space() = "' . Words::ITEM_PAGE['listing_change'] . '"]') ?: [])), 0, 1),
             'the store product matched there, its Change');
