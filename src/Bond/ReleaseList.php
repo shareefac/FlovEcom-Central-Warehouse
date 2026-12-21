@@ -82,11 +82,11 @@ final class ReleaseList
             . 'LEFT JOIN stock_balance m ON m.warehouse_id = ? AND m.sku_id = b.sku_id WHERE b.warehouse_id = ? '
             . ($skuId === null ? 'AND b.on_hand > 0 ' : 'AND b.sku_id = ? ') . 'ORDER BY s.code',
             [$here, $bond['id'], ...($skuId === null ? [] : [$skuId])]);
-        // The places of every listed item in one read (never one per item).
+        // The places of every listed item in one read (never one per item), in the walking order (CW-1283: bond_place.sort_key).
         $places = [];
         foreach (array_chunk(array_map(static fn (array $r): int => (int) $r['id'], $rows), 1000) as $chunk) {
             foreach ($this->db->all('SELECT s.sku_id, p.id, p.code, p.name, s.qty FROM bond_stock s JOIN bond_place p ON p.id = s.place_id WHERE p.warehouse_id = ? AND s.qty > 0 '
-                . 'AND s.sku_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') ORDER BY s.sku_id, p.code', [$bond['id'], ...$chunk]) as $p) {
+                . 'AND s.sku_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') ORDER BY s.sku_id, p.sort_key, p.id', [$bond['id'], ...$chunk]) as $p) {
                 $places[(int) $p['sku_id']][] = ['place_id' => (int) $p['id'], 'code' => (string) $p['code'], 'name' => (string) $p['name'], 'qty' => (int) $p['qty']];
             }
         }

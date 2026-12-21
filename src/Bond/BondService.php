@@ -26,7 +26,7 @@ use DateTimeImmutable;
  * The records (each one transaction, one Stock::lock() and one flush(); FormOnce's key kept on the record, unique; every rule re-checked under
  * the locks; the permission re-read inside the transaction):
  *   putIn()    MAIN -> a bond place (bond.record): only admitted items, only up to bond.put_in_from_main_until (UK day), never more than MAIN holds
- *              (MAIN never goes below 0 by a put-in). The first put-in of an item on a LEVEL (its spots included) is its opening (bond_opening);
+ *              (MAIN never goes below 0 by a put-in). The first put-in of an item on a LEVEL (its lines included) is its opening (bond_opening);
  *              a second one, or one after the item's opening was closed, needs bond.correct and a reason (#9, R3-1).
  *   takeOut()  a bond place -> MAIN (bond.record): never more than the place holds; from the release list never more than the paid shortage
  *              here, read under the MAIN lock (R3-9). Each line keeps its ml, duty status, rate and duty (rounded once on the line) and whether it
@@ -42,8 +42,9 @@ use DateTimeImmutable;
  *              after the original; a take-out posted on or after bond.duty_from is never corrected (duty-paid stock never goes back into the bond,
  *              #13, BW12).
  * Set-up (bond.setup): createWarehouse() (the one bond warehouse), admit() / withdraw() (the item row FOR UPDATE, as a merge takes it: R3-6),
- * closeOpening() (the item's reconcile: what was counted here = CW here; BW8), addRow() / addShelf() / addLevel() / addSpot(), renamePlace(),
- * setPlaceActive() (off only when empty, with its spots), splitLevel() (a level into N spots, its stock moved to spot 01 in a MOVE, R3-7).
+ * closeOpening() (the item's reconcile: what was counted here = CW here; BW8), addBay() / addLevel() / addLine() (CW-1283: the places are named
+ * BAY LEVEL [- LINE], A1 / A1-3, PlaceCode), renamePlace(), setPlaceActive() (off only when empty, with its lines), splitLevel() (a level into N
+ * lines, its stock moved to line 1 in a MOVE, R3-7).
  *
  * Lock order (PLAN s3; one rule): the series row (a new record's number) -> the record row -> the bond_place rows touched, ascending id, with their
  * levels -> Stock::lock() of every (MAIN, item) and (bond, item) the record touches (so every bond record is serialised with the reservations,
@@ -76,10 +77,14 @@ final class BondService
     public const NOTE_MAX = 255;
     public const REASON_MIN = 3;
     public const REASON_MAX = 500;
-    /** Shelves of a row (1-9) and levels of a shelf / spots of a level (01-99): the place code rule (0107 ck_bond_place_code). */
-    public const SHELVES_MAX = 9;
-    public const LEVELS_MAX = 99;
-    public const LETTERS = 'ABCDEFGH';
+    /**
+     * The place names (CW-1283, 0108 ck_bond_place_code; PlaceCode): levels of a bay 1-9 ("A1 will be the bottom"), lines of a level 1-99, bays
+     * A .. ZZ (702) within bond.bays_max (its baseline BAYS_DEFAULT: A to AZ). No shelves any more: the old row and shelf are the bay.
+     */
+    public const LEVELS_MAX = 9;
+    public const LINES_MAX = 99;
+    public const BAYS_ALLOWED = PlaceCode::BAYS_ALLOWED;
+    public const BAYS_DEFAULT = 52;
     /** The duty rate when the setting is missing (pence per ml; receiving.duty_pence_per_ml as seeded). */
     public const DEFAULT_PENCE_PER_ML = 22;
 
@@ -280,85 +285,57 @@ final class BondService
     // ------------------------------------------------------------------------------------------------------------------------------------
 
     /**
-     * Adds a row of places (bond.setup): letter (A.. within bond.rows_max), shelves 1-9, levels 1-99 on each: levels "B1-01" .. "B4-05". One
-     * audited action; refused when the row has places already (409 row_exists).
+     * Adds a bay of places (bond.setup; CW-1283, docs/decisions.md BW68): $bay its letters (A .. ZZ within bond.bays_max, any case), $levels 1-9
+     * levels "A1" (the floor) .. "A<n>", and on each level $linesEach lines "A1-1" .. (0: none yet, the level holds stock itself until it is
+     * split; N: each level made split already, so it never holds stock itself). One audited action; refused when the bay has places already
+     * (409 bay_exists: add a level to it).
      *
-     * @return list<int> the new places' ids
+     * @return list<int> the new places' ids, in the walking order (a level, then its lines)
      */
-    public function addRow(Caller $caller, string $letter, int $shelves, int $levels, string $reason): array
+    public function addBay(Caller $caller, string $bay, int $levels, int $linesEach, string $reason): array
     {
         $reason = self::reason($reason);
-        if ($shelves < 1 || $shelves > self::SHELVES_MAX || $levels < 1 || $levels > self::LEVELS_MAX) {
-            throw new CwException('bad_size', 'a row has 1 to ' . self::SHELVES_MAX . ' shelves of 1 to ' . self::LEVELS_MAX . ' levels', 400);
+        if ($levels < 1 || $levels > self::LEVELS_MAX || $linesEach < 0 || $linesEach > self::LINES_MAX) {
+            throw new CwException('bad_size', 'a bay has 1 to ' . self::LEVELS_MAX . ' levels with 0 to ' . self::LINES_MAX . ' lines on each', 400);
         }
-        return $this->tx(function (Db $db) use ($caller, $letter, $shelves, $levels, $reason): array {
+        return $this->tx(function (Db $db) use ($caller, $bay, $levels, $linesEach, $reason): array {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
-            $letter = $this->letter($db, $letter);
-            if ($db->value('SELECT 1 FROM bond_place WHERE warehouse_id = ? AND code LIKE ? LIMIT 1', [$bond['id'], $letter . '%']) !== null) {
-                throw new CwException('row_exists', "row {$letter} has places already: add a shelf or a level to it", 409);
+            $bay = $this->bay($db, $bay);
+            if ($this->bayLevels($db, $bond['id'], $bay) !== []) {
+                throw new CwException('bay_exists', "bay {$bay} has places already: add a level to it", 409);
             }
             $ids = [];
-            for ($s = 1; $s <= $shelves; $s++) {
-                for ($l = 1; $l <= $levels; $l++) {
-                    $ids[] = $this->insertPlace($db, $caller, $bond['id'], sprintf('%s%d-%02d', $letter, $s, $l), null);
+            for ($l = 1; $l <= $levels; $l++) {
+                $code = PlaceCode::level($bay, $l);
+                $ids[] = $level = $this->insertPlace($db, $caller, $bond['id'], $code, null);
+                for ($n = 1; $n <= $linesEach; $n++) {
+                    $ids[] = $this->insertPlace($db, $caller, $bond['id'], PlaceCode::line($code, $n), $level);
                 }
             }
-            Audit::write($db, $caller, 'bond.row_add', 'bond_place', $letter, null, ['row' => $letter, 'shelves' => $shelves, 'levels' => $levels,
+            Audit::write($db, $caller, 'bond.bay_add', 'bond_place', $bay, null, ['bay' => $bay, 'levels' => $levels, 'lines_each' => $linesEach,
                 'places' => count($ids), 'reason' => $reason]);
             return $ids;
         });
     }
 
-    /** Adds the next shelf to a row (bond.setup), with $levels levels. @return list<int> */
-    public function addShelf(Caller $caller, string $letter, int $levels, string $reason): array
+    /** Adds the next level on top of a bay (bond.setup): A3 after A2; a bay has 9 at most (409 bay_full). */
+    public function addLevel(Caller $caller, string $bay, string $reason): int
     {
         $reason = self::reason($reason);
-        if ($levels < 1 || $levels > self::LEVELS_MAX) {
-            throw new CwException('bad_size', 'a shelf has 1 to ' . self::LEVELS_MAX . ' levels', 400);
-        }
-        return $this->tx(function (Db $db) use ($caller, $letter, $levels, $reason): array {
+        return $this->tx(function (Db $db) use ($caller, $bay, $reason): int {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
-            $letter = $this->letter($db, $letter);
-            $last = (int) ($db->value('SELECT MAX(CAST(SUBSTRING(code, 2, 1) AS UNSIGNED)) FROM bond_place WHERE warehouse_id = ? AND parent_id IS NULL AND code LIKE ?',
-                [$bond['id'], $letter . '%']) ?? 0);
-            if ($last === 0) {
-                throw new CwException('no_row', "row {$letter} has no places yet: add the row", 409);
+            $bay = $this->bay($db, $bay);
+            $levels = $this->bayLevels($db, $bond['id'], $bay);
+            if ($levels === []) {
+                throw new CwException('no_bay', "bay {$bay} has no places yet: add the bay", 409);
             }
-            if ($last >= self::SHELVES_MAX) {
-                throw new CwException('row_full', "row {$letter} has " . self::SHELVES_MAX . ' shelves already', 409);
-            }
-            $shelf = $last + 1;
-            $ids = [];
-            for ($l = 1; $l <= $levels; $l++) {
-                $ids[] = $this->insertPlace($db, $caller, $bond['id'], sprintf('%s%d-%02d', $letter, $shelf, $l), null);
-            }
-            Audit::write($db, $caller, 'bond.shelf_add', 'bond_place', $letter . $shelf, null, ['levels' => $levels, 'reason' => $reason]);
-            return $ids;
-        });
-    }
-
-    /** Adds the next level to a shelf (bond.setup). */
-    public function addLevel(Caller $caller, string $letter, int $shelf, string $reason): int
-    {
-        $reason = self::reason($reason);
-        return $this->tx(function (Db $db) use ($caller, $letter, $shelf, $reason): int {
-            $this->authorise($db, $caller, 'bond.setup');
-            $bond = $this->lockBond($db);
-            $letter = $this->letter($db, $letter);
-            if ($shelf < 1 || $shelf > self::SHELVES_MAX) {
-                throw new CwException('bad_size', 'a shelf is 1 to ' . self::SHELVES_MAX, 400, ['field' => 'shelf']);
-            }
-            $last = (int) ($db->value('SELECT MAX(CAST(SUBSTRING(code, 4, 2) AS UNSIGNED)) FROM bond_place WHERE warehouse_id = ? AND parent_id IS NULL AND code LIKE ?',
-                [$bond['id'], $letter . $shelf . '-%']) ?? 0);
-            if ($last === 0) {
-                throw new CwException('no_shelf', "shelf {$letter}{$shelf} has no places yet: add the shelf", 409);
-            }
+            $last = max($levels);
             if ($last >= self::LEVELS_MAX) {
-                throw new CwException('shelf_full', "shelf {$letter}{$shelf} has " . self::LEVELS_MAX . ' levels already', 409);
+                throw new CwException('bay_full', "bay {$bay} has " . self::LEVELS_MAX . ' levels already', 409);
             }
-            $code = sprintf('%s%d-%02d', $letter, $shelf, $last + 1);
+            $code = PlaceCode::level($bay, $last + 1);
             $id = $this->insertPlace($db, $caller, $bond['id'], $code, null);
             Audit::write($db, $caller, 'bond.level_add', 'bond_place', $code, null, ['id' => $id, 'reason' => $reason]);
             return $id;
@@ -366,11 +343,11 @@ final class BondService
     }
 
     /**
-     * Adds the next spot to a level that is split already (bond.setup). The new spot is switched on, so (fix round 2, #5; BW48) the level's
-     * locked checks of switching a spot on (setPlaceActive) apply: the level switched on, holding no stock, not being counted (a level with a
-     * switched-on spot holds nothing and is not counted: BI3, BW36).
+     * Adds the next line to a level that is split already (bond.setup): A1-4 after A1-3, 99 at most (409 level_full). The new line is switched on,
+     * so (fix round 2, #5; BW48) the level's locked checks of switching a line on (setPlaceActive) apply: the level switched on, holding no stock,
+     * not being counted (a level with a switched-on line holds nothing and is not counted: BI3, BW36).
      */
-    public function addSpot(Caller $caller, int $levelId, string $reason): int
+    public function addLine(Caller $caller, int $levelId, string $reason): int
     {
         $reason = self::reason($reason);
         return $this->tx(function (Db $db) use ($caller, $levelId, $reason): int {
@@ -378,7 +355,7 @@ final class BondService
             $bond = $this->lockBond($db);
             $level = $this->lockPlaces($db, $bond['id'], [$levelId])[$levelId];
             if ($level['parent_id'] !== null) {
-                throw new CwException('not_a_level', "{$level['code']} is a spot: spots are added to a level", 409);
+                throw new CwException('not_a_level', "{$level['code']} is a line: lines are added to a level", 409);
             }
             if (!$level['is_active']) {
                 throw new CwException('place_off', "{$level['code']} is switched off: switch it on first", 409);
@@ -387,19 +364,22 @@ final class BondService
                 throw new CwException('place_counting', "{$level['code']} is being counted: post or abandon its count first", 409);
             }
             if ($db->value('SELECT 1 FROM bond_stock WHERE place_id = ? AND qty <> 0 LIMIT 1', [$levelId]) !== null) {
-                throw new CwException('level_holds_stock', "{$level['code']} holds stock: move it to another place first (a level with a spot switched on "
+                throw new CwException('level_holds_stock', "{$level['code']} holds stock: move it to another place first (a level with a line switched on "
                     . 'holds none)', 409);
             }
-            $last = (int) ($db->value('SELECT MAX(CAST(SUBSTRING(code, 7, 2) AS UNSIGNED)) FROM bond_place WHERE parent_id = ?', [$levelId]) ?? 0);
+            $last = 0;
+            foreach ($db->column('SELECT code FROM bond_place WHERE parent_id = ?', [$levelId]) as $c) {
+                $last = max($last, (int) (PlaceCode::parse((string) $c)['line'] ?? 0));
+            }
             if ($last === 0) {
-                throw new CwException('not_split', "{$level['code']} has no spots: split it first (its stock goes to spot 01)", 409);
+                throw new CwException('not_split', "{$level['code']} has no lines: split it first (its stock goes to line 1)", 409);
             }
-            if ($last >= self::LEVELS_MAX) {
-                throw new CwException('level_full', "{$level['code']} has " . self::LEVELS_MAX . ' spots already', 409);
+            if ($last >= self::LINES_MAX) {
+                throw new CwException('level_full', "{$level['code']} has " . self::LINES_MAX . ' lines already', 409);
             }
-            $code = sprintf('%s-%02d', $level['code'], $last + 1);
+            $code = PlaceCode::line($level['code'], $last + 1);
             $id = $this->insertPlace($db, $caller, $bond['id'], $code, $levelId);
-            Audit::write($db, $caller, 'bond.spot_add', 'bond_place', $code, null, ['id' => $id, 'reason' => $reason]);
+            Audit::write($db, $caller, 'bond.line_add', 'bond_place', $code, null, ['id' => $id, 'reason' => $reason]);
             return $id;
         });
     }
@@ -421,9 +401,9 @@ final class BondService
     }
 
     /**
-     * Switches a place off (bond.setup; only when it and its spots hold nothing and none is being counted; a level's spots go off with it) or
-     * on again (a spot only while its level is on, holds no stock and is not being counted: a level with a switched-on spot holds nothing, BI3;
-     * M3, BW36). The level is locked with its spot (lockPlaces), as every record that puts stock on it locks it.
+     * Switches a place off (bond.setup; only when it and its lines hold nothing and none is being counted; a level's lines go off with it) or
+     * on again (a line only while its level is on, holds no stock and is not being counted: a level with a switched-on line holds nothing, BI3;
+     * M3, BW36). The level is locked with its line (lockPlaces), as every record that puts stock on it locks it.
      */
     public function setPlaceActive(Caller $caller, int $placeId, bool $active, string $reason): void
     {
@@ -431,8 +411,8 @@ final class BondService
         $this->tx(function (Db $db) use ($caller, $placeId, $active, $reason): void {
             $this->authorise($db, $caller, 'bond.setup');
             $bond = $this->lockBond($db);
-            $spots = array_map('intval', $db->column('SELECT id FROM bond_place WHERE parent_id = ? ORDER BY id', [$placeId]));
-            $locked = $this->lockPlaces($db, $bond['id'], [$placeId, ...($active ? [] : $spots)]);
+            $lines = array_map('intval', $db->column('SELECT id FROM bond_place WHERE parent_id = ? ORDER BY id', [$placeId]));
+            $locked = $this->lockPlaces($db, $bond['id'], [$placeId, ...($active ? [] : $lines)]);
             $p = $locked[$placeId];
             if ($active) {
                 $level = $p['parent_id'] === null ? null : $locked[$p['parent_id']];
@@ -447,13 +427,13 @@ final class BondService
                         throw new CwException('place_counting', "{$level['code']} is being counted: post or abandon its count first", 409);
                     }
                     if ($db->value('SELECT 1 FROM bond_stock WHERE place_id = ? AND qty <> 0 LIMIT 1', [$level['id']]) !== null) {
-                        throw new CwException('level_holds_stock', "{$level['code']} holds stock: move it to another place first (a level with a spot switched on "
+                        throw new CwException('level_holds_stock', "{$level['code']} holds stock: move it to another place first (a level with a line switched on "
                             . 'holds none)', 409);
                     }
                 }
                 $db->exec('UPDATE bond_place SET is_active = 1 WHERE id = ?', [$placeId]);
             } else {
-                $all = [$placeId, ...$spots];
+                $all = [$placeId, ...$lines];
                 foreach ($all as $id) {
                     if ($locked[$id]['open_count_doc_id'] !== null) {
                         throw new CwException('place_counting', "{$locked[$id]['code']} is being counted: post or abandon its count first", 409);
@@ -465,24 +445,24 @@ final class BondService
                 $db->exec('UPDATE bond_place SET is_active = 0 WHERE id IN (' . implode(',', array_fill(0, count($all), '?')) . ')', $all);
             }
             Audit::write($db, $caller, $active ? 'bond.place_on' : 'bond.place_off', 'bond_place', $p['code'], null, ['id' => $placeId, 'reason' => $reason]
-                + ($active ? [] : ['spots' => $spots]));
+                + ($active ? [] : ['lines' => $lines]));
         });
     }
 
     /**
-     * Splits a level into $spots spots "B3-02-01" .. (bond.setup; R3-7): only a level with no spots yet, switched on, not being counted. Its
-     * stock moves to spot 01 in a MOVE record of its own (a BMV number) in the same transaction; from then on the level holds nothing.
+     * Splits a level into $lines lines "A1-1" .. (bond.setup; R3-7): only a level with no lines yet, switched on, not being counted. Its stock
+     * moves to line 1 in a MOVE record of its own (a BMV number) in the same transaction; from then on the level holds nothing.
      *
-     * @return array{spots: list<int>, move: ?array{doc_id: int, number: string}}
+     * @return array{lines: list<int>, move: ?array{doc_id: int, number: string}}
      */
-    public function splitLevel(Caller $caller, int $levelId, int $spots, string $reason, ?string $formKey = null): array
+    public function splitLevel(Caller $caller, int $levelId, int $lines, string $reason, ?string $formKey = null): array
     {
         $reason = self::reason($reason);
-        if ($spots < 2 || $spots > self::LEVELS_MAX) {
-            throw new CwException('bad_size', 'a level is split into 2 to ' . self::LEVELS_MAX . ' spots', 400, ['field' => 'spots']);
+        if ($lines < 2 || $lines > self::LINES_MAX) {
+            throw new CwException('bad_size', 'a level is split into 2 to ' . self::LINES_MAX . ' lines', 400, ['field' => 'lines']);
         }
         $formKey = $formKey === null ? null : self::formKey($formKey);
-        return $this->tx(function (Db $db) use ($caller, $levelId, $spots, $reason, $formKey): array {
+        return $this->tx(function (Db $db) use ($caller, $levelId, $lines, $reason, $formKey): array {
             $this->authorise($db, $caller, 'bond.setup');
             // No lock of the bond's row here (a record's row names it, FOR SHARE by its key): the level's own lock keeps two splits apart.
             $bond = $this->bond($db);
@@ -492,11 +472,11 @@ final class BondService
             $doc = null;
             if ($had) {
                 $doc = $this->newDoc($db, $caller, $bond['id'], 'move', 'posted', $formKey, null, null,
-                    mb_substr("split of a level into {$spots} spots: {$reason}", 0, self::REASON_MAX), null);
+                    mb_substr("split of a level into {$lines} lines: {$reason}", 0, self::REASON_MAX), null);
             }
             $level = $this->lockPlaces($db, $bond['id'], [$levelId])[$levelId];
             if ($level['parent_id'] !== null) {
-                throw new CwException('not_a_level', "{$level['code']} is a spot: only a level is split", 409);
+                throw new CwException('not_a_level', "{$level['code']} is a line: only a level is split", 409);
             }
             if (!$level['is_active']) {
                 throw new CwException('place_off', "{$level['code']} is switched off", 409);
@@ -505,15 +485,15 @@ final class BondService
                 throw new CwException('place_counting', "{$level['code']} is being counted: post or abandon its count first", 409);
             }
             if ($db->value('SELECT 1 FROM bond_place WHERE parent_id = ? LIMIT 1', [$levelId]) !== null) {
-                throw new CwException('already_split', "{$level['code']} has spots already: add a spot instead", 409);
+                throw new CwException('already_split', "{$level['code']} has lines already: add a line instead", 409);
             }
             $held = self::heldAt($db, $levelId);
             if (($held !== []) !== $had) {
                 throw new CwException('place_changed', "{$level['code']} changed while it was split: try again", 409);
             }
             $ids = [];
-            for ($i = 1; $i <= $spots; $i++) {
-                $ids[] = $this->insertPlace($db, $caller, $bond['id'], sprintf('%s-%02d', $level['code'], $i), $levelId);
+            for ($i = 1; $i <= $lines; $i++) {
+                $ids[] = $this->insertPlace($db, $caller, $bond['id'], PlaceCode::line($level['code'], $i), $levelId);
             }
             $move = null;
             if ($doc !== null) {
@@ -537,9 +517,9 @@ final class BondService
                 $this->stock->flush('bond');
                 $move = ['doc_id' => $doc['id'], 'number' => $doc['number']];
             }
-            Audit::write($db, $caller, 'bond.split', 'bond_place', $level['code'], null, ['id' => $levelId, 'spots' => $ids, 'reason' => $reason]
+            Audit::write($db, $caller, 'bond.split', 'bond_place', $level['code'], null, ['id' => $levelId, 'lines' => $ids, 'reason' => $reason]
                 + ($move === null ? [] : ['move' => $move['number'], 'held' => $held]));
-            return ['spots' => $ids, 'move' => $move];
+            return ['lines' => $ids, 'move' => $move];
         });
     }
 
@@ -761,7 +741,7 @@ final class BondService
 
     /**
      * Opens a count sheet of ONE place (bond.record; R3-7): the place is frozen until the sheet is posted or abandoned. Not a level that has
-     * spots (count its spots), not a place being counted.
+     * lines (count its lines), not a place being counted.
      *
      * @return array{doc_id: int, number: string, version: int, place_id: int, held: list<array{sku_id: int, qty: int}>}
      */
@@ -781,7 +761,7 @@ final class BondService
                 throw new CwException('place_counting', "{$p['code']} is being counted already", 409, ['doc_id' => $p['open_count_doc_id']]);
             }
             if ($p['parent_id'] === null && $db->value('SELECT 1 FROM bond_place WHERE parent_id = ? AND is_active = 1 LIMIT 1', [$placeId]) !== null) {
-                throw new CwException('level_has_spots', "{$p['code']} is split into spots: count each spot", 409);
+                throw new CwException('level_has_spots', "{$p['code']} is split into lines: count each line", 409);
             }
             $db->exec('UPDATE bond_place SET open_count_doc_id = ? WHERE id = ?', [$doc['id'], $placeId]);
             Audit::write($db, $caller, 'bond.count_open', 'bond_doc', $doc['number'], null, ['id' => $doc['id'], 'place' => $p['code']]);
@@ -1248,7 +1228,7 @@ final class BondService
         return $out;
     }
 
-    /** A place stock may go INTO: switched on, not being counted, not a level with spots (its stock is on its spots, R3-7). @param array<string, mixed> $p */
+    /** A place stock may go INTO: switched on, not being counted, not a level with lines (its stock is on its lines, R3-7). @param array<string, mixed> $p */
     private function checkInto(Db $db, array $p, int $line): void
     {
         if (!$p['is_active']) {
@@ -1258,7 +1238,7 @@ final class BondService
             throw new CwException('place_counting', "line {$line}: {$p['code']} is being counted: wait until its count is posted or abandoned", 409, ['line' => $line]);
         }
         if ($p['parent_id'] === null && $db->value('SELECT 1 FROM bond_place WHERE parent_id = ? AND is_active = 1 LIMIT 1', [$p['id']]) !== null) {
-            throw new CwException('level_has_spots', "line {$line}: {$p['code']} is split into spots: put the stock on a spot", 409, ['line' => $line]);
+            throw new CwException('level_has_spots', "line {$line}: {$p['code']} is split into lines: put the stock on a line", 409, ['line' => $line]);
         }
     }
 
@@ -1486,16 +1466,37 @@ final class BondService
         }
     }
 
-    /** A row letter A.. within bond.rows_max. */
-    private function letter(Db $db, string $letter): string
+    /** The bays allowed now: bond.bays_max, read within 1 .. BAYS_ALLOWED (its baseline BAYS_DEFAULT when it is not there). */
+    public static function baysMax(Db $db): int
     {
-        $letter = strtoupper(trim($letter));
-        $max = max(1, min(strlen(self::LETTERS), Settings::number($db, 'bond.rows_max', strlen(self::LETTERS))));
-        $at = strpos(self::LETTERS, $letter);
-        if (strlen($letter) !== 1 || $at === false || $at >= $max) {
-            throw new CwException('bad_row', 'a row is a letter from A to ' . self::LETTERS[$max - 1] . ' (bond.rows_max)', 400, ['field' => 'row']);
+        return max(1, min(self::BAYS_ALLOWED, Settings::number($db, 'bond.bays_max', self::BAYS_DEFAULT)));
+    }
+
+    /** A bay's letters (1-2, any case: stored in capitals) within bond.bays_max (400 bad_bay). */
+    private function bay(Db $db, string $bay): string
+    {
+        $bay = strtoupper(trim($bay));
+        $n = PlaceCode::bayNumber($bay);
+        $max = self::baysMax($db);
+        if ($n === null || $n > $max) {
+            throw new CwException('bad_bay', 'a bay is one or two letters from A to ' . PlaceCode::bayLetters($max) . ' (bond.bays_max)', 400, ['field' => 'bay']);
         }
-        return $letter;
+        return $bay;
+    }
+
+    /** @return list<int> the levels a bay has (its level places' numbers), read under the bond's lock by the walking order's index */
+    private function bayLevels(Db $db, int $bondId, string $bay): array
+    {
+        $from = (int) PlaceCode::bayNumber($bay) * 1000;
+        $out = [];
+        foreach ($db->column('SELECT code FROM bond_place WHERE warehouse_id = ? AND parent_id IS NULL AND sort_key BETWEEN ? AND ? ORDER BY sort_key',
+            [$bondId, $from, $from + 999]) as $c) {
+            $p = PlaceCode::parse((string) $c);
+            if ($p !== null && $p['bay'] === $bay) {
+                $out[] = $p['level'];
+            }
+        }
+        return $out;
     }
 
     /**

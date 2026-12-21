@@ -319,12 +319,13 @@ final class Settings
         'session.owner_absolute_hours' => ['min' => 1, 'max' => 2_160],
         'profit.shop_choice_minutes' => ['min' => 0, 'max' => 240],
         // ---- CW-1279 (0107; docs/decisions.md BW1): the bonded warehouse. The shops' view of the bond (one switch for every website selling from
-        // MAIN), the last day of putting stock in from here and the first day a take-out owes duty (UK days, never empty), the rows of places
-        // (A to H at most) and the hours a paid order may wait for a take-out before the alert; the bond keeper's job as a whole.
+        // MAIN), the last day of putting stock in from here and the first day a take-out owes duty (UK days, never empty), the bays of places
+        // (CW-1283, 0108: A .. ZZ at most, 702; replaces 0107's rows A to H) and the hours a paid order may wait for a take-out before the alert;
+        // the bond keeper's job as a whole.
         'bond.shown_on_shops' => ['in' => ['off', 'on'], 'required' => true],
         'bond.put_in_from_main_until' => ['required' => true],
         'bond.duty_from' => ['required' => true],
-        'bond.rows_max' => ['min' => 1, 'max' => 8, 'required' => true],
+        'bond.bays_max' => ['min' => 1, 'max' => \CW\Bond\PlaceCode::BAYS_ALLOWED, 'required' => true],
         'bond.release_alert_hours' => ['min' => 1, 'max' => 168, 'required' => true],
         'staff.bond_keeper' => ['in' => ['off', 'on'], 'required' => true],
         // ---- 2-step verification switched off for a while (0048; docs/decisions.md TF1-TF6; Auth\SecondStep): a UK time as typed, at most

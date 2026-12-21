@@ -25703,12 +25703,18 @@ Warehouses page: that page refuses to make it sellable, change its owner (409 bo
 bond_places). Its config_change version is the house's warehouse state (which has no kind: adding it would make every older version differ
 from its row, K2); the kind is in the audit row, and the app may INSERT kind but never UPDATE it (Grants).
 
-**BW3. Places.** A level "B3-02" (row letter A-H within bond.rows_max, shelf 1-9, level 01-99) or a spot "B3-02-01" of a level; codes never
-change (the table's check: no 00, capitals). Row / shelf / level / spot are actions of BondService (addRow, addShelf, addLevel, addSpot); a
-level is split once (splitLevel: its stock to spot 01 in a MOVE of its own number; later spots by addSpot). A level with switched-on spots never
-holds stock (refused on every record, BI3). Switched off only when it and its spots hold nothing and none is counted; its spots go off with
-it. The name defaults to the code (B3's label page renames). Audit rows (bond.*), no config_change versions (K1-K4 compare the settings'
-places, not these).
+**BW3. Places (CW-1283, 0108: the owner's names for the real building, BW68-BW72).** A LEVEL "A1" (bay A, level 1 = the floor) or a LINE "A1-3"
+of a level (parent_id). The owner, CW chat 20 Dec 2026: each BAY (the space between two blue uprights) gets a letter, after Z "no i prefer keep it
+AA, Ab then ba, bb, bc. aa1 , aa2,etc. aa1-1 like that" (stored in capitals: A .. Z, AA .. ZZ, within bond.bays_max, 52 = A to AZ, at most 702);
+the LEVEL is one digit, "A1 will be the bottom A2 will be the upper , A3 will be the third if there is"; a LINE is a stack of boxes on a level,
+left to right facing the bay, "A1-1, A1-2 for each lines" (1-99, no leading 0; "it changes according to size"; each line is counted on its own
+even when two hold the same item: "if a1-1 and a1-2 hass the same items it is ok"); bay A is the first on the left inside the door ("yes start
+from the door on the left"); 21 Dec 2026: "Yes change it". No shelf: the old row and shelf (0107's "B3-02" / "B3-02-01", rows A-H, shelf 1-9,
+level 01-99, spots) are the bay. Codes never change (the table's check, case-sensitive). Bay / level / line are actions of BondService (addBay with
+its levels and the lines on each, addLevel, addLine); a level is split once (splitLevel: its stock to line 1 in a MOVE of its own number; later
+lines by addLine). A level with switched-on lines never holds stock (refused on every record, BI3). Switched off only when it and its lines hold
+nothing and none is counted; its lines go off with it. The name defaults to the code (B3's label page renames). Audit rows (bond.*), no
+config_change versions (K1-K4 compare the settings' places, not these). Every list of places is in the walking order (BW69).
 
 **BW4. Records post in one step.** Put-in, take-out, move and correction are made posted in one transaction (no draft: a FormOnce form sends
 the whole record; the key is kept on the record, unique, so the same form from any path makes one record, 409 form_used). A count is `open`
@@ -25824,7 +25830,8 @@ The journal CSV: every bond row with its record, line, place, item (CW number, n
 and duty snapshot, who, when (UK) and the ledger rows.
 
 **BW29. Labels.** PdfWriter gets a sheet of labels (no title page): 1, 2, 4, 6 or 8 a page, each a box with the code in bold as large as fits
-and the name under it (only when it differs). For ticked places or a whole row; bond.view (the keeper relabels).
+and the name under it (only when it differs). For ticked places or a whole bay (CW-1283: `bay` = its letters; was a row), in the walking order
+(BW69); bond.view (the keeper relabels).
 
 **BW30. Counts are blind until they differ.** The open sheet lists the items the place holds (and lines for an admitted item found there) without
 what the place should hold; a line that differs comes back (nothing booked) with what was there and a box for its reason; then it posts. Every
@@ -26028,9 +26035,9 @@ before the item row), so a withdrawal and a change of the item's selling policy 
 never split again) and `active_spots` (switched on now). A level with none switched on takes stock and is counted as a place of its own
 (BondService::checkInto, openCount), so the count page and the record forms' place list offer it by `active_spots`.
 
-**BW53. A place by its whole code (#18).** A typed place is its whole code (B3-02, B3-02-01; any case), alone or followed by a space and the
-place's own name (as the form's list writes it). "B3-02-1" is not B3-02, "B3-02-01-03" is not B3-02-01, "B3-02 Another name" is no place: the form
-says "no such place" and nothing is booked.
+**BW53. A place by its whole code (#18).** A typed place is its whole code (CW-1283: A1, A1-3, AA1-12; any case), alone or followed by a space
+and the place's own name (as the form's list writes it). "A1-1-1" and "A12" are no place, "A1-01" is no place (a line is never padded), "A1 Another
+name" is no place: the form says "no such place" and nothing is booked. (0107's codes B3-02, B3-02-01 are no place either.)
 
 **BW54. Duty not known is never "no duty" (#19).** One rule for a take-out line and the HMRC page's totals (BondController::dutyState,
 BondViews::UNKNOWN_SQL): the duty status not said, or duty-liable with no ml or no duty worked out (a device kit with 2 ml: ReceiptMath gives none),
@@ -26123,3 +26130,44 @@ address is the list's).
 offer it: StockOps::formChoices (stock in, stock out, adjustments and the quick adjustment, transfers both ways, releases, their lists' warehouse
 filter), supplier returns, hand-overs and take-backs, repacks and Items to count (kind <> 'bond'). The Bond pages are its only way in. The count
 sheets' list filter (history, every warehouse ever) is left as it is: no count sheet can be at the bond.
+
+## The bonded warehouse: the places named by bay, level and line (CW-1283, branch `cw1283-bond-names`, 21 Dec 2026; BW68-BW72; migration 0108)
+
+The owner's naming for the real building (CW chat 20 Dec 2026; "Yes change it" on 21 Dec 2026), quoted in BW3: bays A .. Z, AA .. ZZ from the
+door on the left; levels 1-9 from the floor; lines 1-99 left to right. Live had no bond warehouse and 0 places when it was built (phase 1 not
+active): nothing to rename.
+
+**BW68. The names and the set-up.** A level's code is its bay and its level digit ("A1", "AA3", "ZZ9"); a line's code is its level's, "-" and its
+number with no leading 0 ("A1-1", "A1-12"); Bond\PlaceCode reads and builds them (bay letters <-> number: A = 1 .. Z = 26, AA = 27 .. ZZ = 702,
+as a spreadsheet's columns). BondService: addBay(bay, levels 1-9, lines on each 0-99) in one audited action (bond.bay_add; 409 bay_exists when the
+bay has places; 400 bad_bay outside 1-2 letters or above bond.bays_max; 400 bad_size): with 0 lines a level holds stock itself until it is split
+(as before), with N each level is made split already into lines 1..N and never holds stock itself; addLevel(bay) the next level on top (409
+no_bay, 409 bay_full after 9); addLine(level) the next line (the old addSpot's rules: only on a split level, switched on, empty, not counted; 409
+level_full after 99); splitLevel(level, 2-99 lines) as before (its stock to line 1). The error codes whose meaning did not change keep their
+names (level_has_spots, not_split, already_split, level_full, level_off, not_a_level, level_holds_stock); the row / shelf ones are gone. The
+setting bond.rows_max (8: rows A-H) is replaced by bond.bays_max (52 = A to AZ; 1 to 702). The units counted in the bond are single units ("staff
+will be counting and adding in cw the units so no condition there"): nothing in the places assumes boxes or packs.
+
+**BW69. The walking order.** bond_place.sort_key (0108: STORED, generated from the code, never written; PlaceCode::sortKey is the same figure) =
+bay number x 1000 + level x 100 + line: Z before AA, A9 before AA1, A1-2 before A1-10, a level just before its lines. Every list of places reads
+in it: the places page (by bay), the record forms' and the counts' pickers, the ticked places and a bay's labels, what each place holds (the
+paged list and its file: sort_key then the place's id, a total order), the release list's places of an item, BI3's report. `ORDER BY code` would
+put A1-10 before A1-2 and AA1 before B1.
+
+**BW70. 0108.** ONE ALTER of bond_place (ALGORITHM = COPY, LOCK = SHARED; the table is empty on live): ck_bond_place_code becomes
+`^[A-Z]{1,2}[1-9](-[1-9][0-9]?)?$` (case-sensitive), ck_bond_place_level "a level has no '-'" (and no parent; a line has its level), sort_key
+and its index (warehouse_id, sort_key). Before it, three named stops (1054; nothing changed, 0108 not recorded): a place of the old naming (or
+of no rule; live has none), bond.rows_max changed after its baseline (its history would be lost: it goes with its one baseline, K2), a sort_key
+of another shape. bond.bays_max with its baseline; bond.rows_max and its baseline in ONE delete. Run again: nothing changes; stopped between any
+two statements and run again: the same end (Migration0108Test). The rollback source is 5d78d9d2's code with 0108 byte for byte (no grant change:
+sort_key is generated); the old code's place set-up is refused by the new rule, so it is a way back only while the bond has no place.
+
+**BW71. The places page.** One hint says how the names work: "Bays A, B, C... from the door on the left (after Z: AA, AB...); level 1 = floor;
+lines -1, -2... left to right." "Add a bay": the free bays within bond.bays_max in order, the first free one chosen; levels 1-9 (2 at first);
+lines on each level 0-99 (0 at first). Each bay its card ("Bay A", its labels); each place its code and what it is ("Level A1 (floor)", "Level
+A2", "Line A1-3"), its name when renamed; per bay "Add to bay A" (the next level, named: "Add level A3"; at 9 a note instead); per level "Split
+into lines" (no lines yet) or "Add a line". A form of the old naming (do = row, shelf or spot, from a page opened before the release) is refused
+in words (400 bad_form), what was typed kept, nothing changed, never a 500.
+
+**BW72. Words.** Row, shelf and spot are gone from the bond's words (pages, refusals, notices, audit actions bond.bay_add / bond.level_add /
+bond.line_add, the setting's name and help); "line" is the owner's word for a stack of boxes on a level.

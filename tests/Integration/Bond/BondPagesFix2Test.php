@@ -151,7 +151,7 @@ final class BondPagesFix2Test extends KernelUiTestCase
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM bond_journal WHERE doc_id = ?', [$id]));
     }
 
-    public function testALevelWithItsSpotsOffIsAPlaceToCountAndToPutStockOn(): void
+    public function testALevelWithItsLinesOffIsAPlaceToCountAndToPutStockOn(): void
     {
         $web = $this->signIn($this->uiUser('stock_controller'));
         $this->makeBond();

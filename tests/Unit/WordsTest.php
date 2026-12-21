@@ -437,10 +437,16 @@ final class WordsTest extends TestCase
             '0093_cancel_reason.sql', // the swap release: a cancel the store says is not on the shelf (SW13)
             '0099_receiving_price_gap.sql', // CW-1237: a Goods in price far from the order's (GIP4)
             '0107_bonded_warehouse.sql', // CW-1279: the bonded warehouse (BW1)
+            '0108_bond_place_names.sql', // CW-1283: the bond's bays (BW68)
         ] as $file) {
             preg_match_all("/^ \\('([a-z_]+\.[a-z_.]+)','/m", $sql($file), $m);
             $keys = [...$keys, ...$m[1]];
         }
+        // CW-1283 (0108): bond.rows_max (0107) was replaced by bond.bays_max and its row deleted: no word for it any more
+        self::assertContains('bond.rows_max', $keys);
+        self::assertContains('bond.bays_max', $keys);
+        self::assertArrayNotHasKey('bond.rows_max', Words::SETTING);
+        $keys = array_values(array_diff($keys, ['bond.rows_max']));
         self::assertGreaterThan(20, count($keys));
         foreach ($keys as $key) {
             self::assertArrayHasKey($key, Words::SETTING, "the setting {$key} has a plain name");

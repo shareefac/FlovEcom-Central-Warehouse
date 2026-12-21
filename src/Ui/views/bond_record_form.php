@@ -1,6 +1,6 @@
 <?php
 // A new put-in, take-out or move (CW-1279; PLAN s4; docs/decisions.md BW31): ONE page, the house's quick form: the lines in one table, each an
-// item (type its name or CW number, or scan its barcode: the list offers the admitted items), a place by its code (B3-02 or B3-02-01: the
+// item (type its name or CW number, or scan its barcode: the list offers the admitted items), a place by its code (A1 or A1-3, CW-1283: the
 // list offers the bond's places), units. Tab moves on; no reload per line; More lines adds empty ones. One record per form (its key: a double
 // click or the back button makes no second one). A put-in also takes a reason (a second put-in on a level is the stock controller's, with
 // one). From the release list a take-out carries its mark: it is capped by the paid orders short here when it is posted.
@@ -42,7 +42,7 @@ $lines = $typed['lines'] ?? [];
   </datalist>
   <datalist id="bond-places">
 <?php foreach ($places as $p): ?>
-<?php if ($p['active_spots'] === 0): ?>
+<?php if ($p['active_lines'] === 0): ?>
     <option value="<?= $e($p['code'] . ($p['name'] !== $p['code'] ? ' ' . $p['name'] : '')) ?>"></option>
 <?php endif; ?>
 <?php endforeach; ?>

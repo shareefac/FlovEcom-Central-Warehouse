@@ -13,7 +13,8 @@ use CW\Db;
  *
  *  BI1. every (place, item): bond_stock.qty = the sum of its journal's deltas = its newest journal row's qty_after (a row with no journal is 0).
  *  BI2. every item: its places in the bond add up to the bond's on hand; the bond's allocated, held and incoming are 0, its on hand never below 0.
- *  BI3. no level with switched-on spots holds stock; a spot's level is a level of the same warehouse; every place is the bond's.
+ *  BI3. no level with switched-on lines holds stock; a line's level is a level of the same warehouse whose code starts its own (A1-3 of A1;
+ *       CW-1283, 0108); every place is the bond's.
  *  BI4. every stock_ledger row of the bond has exactly one journal row (ledger_id) of the same item and delta, and every journal ledger_id names
  *       such a row; every main_ledger_id names a row of the warehouse here of the same item and the opposite delta; a ledger row of the bond is
  *       a transfer or an adjustment, under its record's number, never a document's.
@@ -119,14 +120,14 @@ final class BondInvariants
     private static function levels(Db $db, int $bond): array
     {
         $v = [];
-        foreach ($db->all('SELECT DISTINCT l.code, s.sku_id, s.qty FROM bond_place l JOIN bond_place c ON c.parent_id = l.id AND c.is_active = 1 '
-            . 'JOIN bond_stock s ON s.place_id = l.id AND s.qty <> 0 ORDER BY l.code LIMIT ' . self::MAX_PER_CHECK) as $r) {
-            $v[] = "BI3 level {$r['code']} has spots and holds {$r['qty']} of item {$r['sku_id']} (its stock belongs on its spots)";
+        foreach ($db->all('SELECT DISTINCT l.sort_key, l.code, s.sku_id, s.qty FROM bond_place l JOIN bond_place c ON c.parent_id = l.id AND c.is_active = 1 '
+            . 'JOIN bond_stock s ON s.place_id = l.id AND s.qty <> 0 ORDER BY l.sort_key, s.sku_id LIMIT ' . self::MAX_PER_CHECK) as $r) {
+            $v[] = "BI3 level {$r['code']} has lines and holds {$r['qty']} of item {$r['sku_id']} (its stock belongs on its lines)";
         }
         foreach ($db->all('SELECT c.code, c.warehouse_id, l.id AS level_id, l.parent_id AS level_parent, l.warehouse_id AS level_wh FROM bond_place c '
             . 'LEFT JOIN bond_place l ON l.id = c.parent_id WHERE c.parent_id IS NOT NULL AND (l.id IS NULL OR l.parent_id IS NOT NULL OR l.warehouse_id <> c.warehouse_id '
             . 'OR c.code NOT LIKE CONCAT(l.code, \'-%\')) LIMIT ' . self::MAX_PER_CHECK) as $r) {
-            $v[] = "BI3 spot {$r['code']}: its level " . ($r['level_id'] ?? 'is missing') . ' is not a level of its warehouse with its code';
+            $v[] = "BI3 line {$r['code']}: its level " . ($r['level_id'] ?? 'is missing') . ' is not a level of its warehouse with its code';
         }
         foreach ($db->all('SELECT code, warehouse_id FROM bond_place WHERE warehouse_id <> ? LIMIT ' . self::MAX_PER_CHECK, [$bond]) as $r) {
             $v[] = "BI3 place {$r['code']} is in warehouse {$r['warehouse_id']}, not the bond";
