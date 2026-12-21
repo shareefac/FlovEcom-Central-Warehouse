@@ -206,7 +206,8 @@ final class BondServiceTest extends BondTestCase
         self::refused(400, 'bad_bay', fn () => $this->bond->addBay(self::sys(), 'D', 1, 0, 'a fourth bay'));
         self::refused(400, 'bad_bay', fn () => $this->bond->addLevel(self::sys(), 'D', 'a level of a fourth bay'));
         $this->bond->addBay(self::sys(), 'c', 1, 0, 'a third bay');
-        self::assertSame(self::place('B3'), $this->bond->addLevel(self::sys(), 'B', 'a third level'));
+        $id = $this->bond->addLevel(self::sys(), 'B', 'a third level');
+        self::assertSame(self::place('B3'), $id);
         self::refused(409, 'no_bay', fn () => $this->bond->addLevel(self::sys(), 'A', 'bay A has no places'));
         self::assertSame(['B1', 'B2', 'B3', 'C1'], array_map('strval', self::$db->column('SELECT code FROM bond_place ORDER BY sort_key')));
         self::$db->exec("UPDATE app_setting SET value_json = CAST('52' AS JSON) WHERE setting_key = 'bond.bays_max'");
@@ -302,7 +303,8 @@ final class BondServiceTest extends BondTestCase
         self::refused(409, 'level_has_spots', fn () => $this->putIn($sku, 'A1', 1));
         $this->putIn($sku, 'A1-4', 3);
         self::refused(409, 'already_split', fn () => $this->bond->splitLevel(self::sys(), self::place('A2'), 2, 'again'));
-        self::assertSame(self::place('A1-5'), $this->bond->addLine(self::sys(), self::place('A1'), 'a fifth stack'));
+        $id = $this->bond->addLine(self::sys(), self::place('A1'), 'a fifth stack');
+        self::assertSame(self::place('A1-5'), $id);
         $counts = (new BondViews(self::$db))->places($bondId);
         self::assertSame([5, 5], [$counts[0]['lines'], $counts[0]['active_lines']], 'A1: five lines, all on');
         // up to level 9
@@ -313,7 +315,8 @@ final class BondServiceTest extends BondTestCase
         // up to line 99
         $this->bond->addBay(self::sys(), 'B', 1, 98, 'a long level');
         self::assertSame(98, (int) self::$db->value('SELECT COUNT(*) FROM bond_place WHERE parent_id = ?', [self::place('B1')]));
-        self::assertSame(self::place('B1-99'), $this->bond->addLine(self::sys(), self::place('B1'), 'the 99th stack'));
+        $id = $this->bond->addLine(self::sys(), self::place('B1'), 'the 99th stack');
+        self::assertSame(self::place('B1-99'), $id);
         self::refused(409, 'level_full', fn () => $this->bond->addLine(self::sys(), self::place('B1'), 'the 100th stack'));
         $this->bond->addBay(self::sys(), 'C', 1, 0, 'a short level');
         self::assertCount(99, $this->bond->splitLevel(self::sys(), self::place('C1'), 99, 'ninety-nine stacks')['lines']);

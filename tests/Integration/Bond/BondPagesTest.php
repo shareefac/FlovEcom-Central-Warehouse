@@ -52,6 +52,21 @@ final class BondPagesTest extends KernelUiTestCase
         return bin2hex(random_bytes(16));
     }
 
+    /** A PDF's text: its content streams, inflated (the pages' PDF is compressed), in the file's order (page by page). */
+    private static function pdfText(string $pdf): string
+    {
+        self::assertStringStartsWith('%PDF-', $pdf);
+        preg_match_all('#/Length (\d+)>>\nstream\n#', $pdf, $m, PREG_OFFSET_CAPTURE);
+        $out = '';
+        foreach ($m[0] as $i => [$head, $at]) {
+            $stream = substr($pdf, $at + strlen($head), (int) $m[1][$i][0]);
+            $plain = @gzuncompress($stream);
+            $out .= ($plain === false ? $stream : $plain) . "\n";
+        }
+        self::assertNotSame('', $out, 'the PDF has its content streams');
+        return $out;
+    }
+
     private function posted(KernelBrowser $web, string $path, array $fields): UiResponse
     {
         $r = $web->post($path, $fields);
@@ -282,19 +297,21 @@ final class BondPagesTest extends KernelUiTestCase
         // the labels of bay A: its level and lines, in the walking order, nothing of another bay
         $pdf = $web->get('/ui/bond/places/labels.pdf', ['bay' => 'A', 'per' => '8']);
         self::assertSame(200, $pdf->status, $pdf->describe());
-        self::assertStringContainsString('(A1-10)', $pdf->body);
-        self::assertStringNotContainsString('(AA1)', $pdf->body);
-        self::assertStringNotContainsString('(Z1)', $pdf->body);
-        $at = static fn (string $code): int => (int) strpos($pdf->body, '(' . $code . ')');
+        $text = self::pdfText($pdf->body);
+        self::assertStringContainsString('(A1-10)', $text);
+        self::assertStringNotContainsString('(AA1)', $text);
+        self::assertStringNotContainsString('(Z1)', $text);
+        $at = static fn (string $code): int => (int) strpos($text, '(' . $code . ')');
         self::assertTrue($at('A1') < $at('A1-1') && $at('A1-1') < $at('A1-2') && $at('A1-2') < $at('A1-9') && $at('A1-9') < $at('A1-10'), 'A1, A1-1, A1-2 ... A1-10');
         $aa = $web->get('/ui/bond/places/labels.pdf', ['bay' => 'aa', 'per' => '1']);
         self::assertSame(1, preg_match_all('#/Type\s*/Page\b#', $aa->body), 'bay AA: its one level');
-        self::assertStringContainsString('(AA1)', $aa->body);
+        self::assertStringContainsString('(AA1)', self::pdfText($aa->body));
         // the ticked places: in the walking order, whatever order they came in
         $ticked = $web->send('GET', '/ui/bond/places/labels.pdf', ['place' => [(string) self::place('AA1'), (string) self::place('A1-10'), (string) self::place('Z1')],
             'per' => '8'], []);
         self::assertSame(200, $ticked->status);
-        $p = static fn (string $code): int|false => strpos($ticked->body, '(' . $code . ')');
+        $tickedText = self::pdfText($ticked->body);
+        $p = static fn (string $code): int|false => strpos($tickedText, '(' . $code . ')');
         self::assertNotFalse($p('Z1'));
         self::assertTrue($p('A1-10') < $p('Z1') && $p('Z1') < $p('AA1'), 'A1-10, Z1, AA1');
         self::assertSame(422, $web->get('/ui/bond/places/labels.pdf', ['row' => 'A', 'per' => '4'])->status, 'the old whole-row link: nothing chosen, refused in words');
