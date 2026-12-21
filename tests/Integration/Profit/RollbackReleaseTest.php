@@ -44,9 +44,8 @@ final class RollbackReleaseTest extends IntegrationTestCase
     // Profit > Replacements (CW-1147 part 1, docs/decisions.md RPL9): the release before is main 9390c583 (CW-1267 and CW-1269), its files up to 0103
     // the staff chat (CW-1271, docs/decisions.md CH36): the release before was main c3976e2e, its files up to 0104
     // the reason 'returned_undelivered' (CW-1278, docs/decisions.md RPL16): the release before is main 5031924e (CW-1277, live 17 Dec 2026), its files up to 0105
-    // the bonded warehouse (CW-1279, docs/decisions.md BW1): the release before was main 2bce97d2 (CW-1278, live 18 Dec 2026), its files up to 0106
-    // the bond's place names A1 / A1-1 (CW-1283, docs/decisions.md BW68): the release before is main 5d78d9d2 (CW-1282, live 20 Dec 2026), its files up to 0107
-    public const BEFORE_LAST = '0107_bonded_warehouse.sql';
+    // the bonded warehouse (CW-1279, docs/decisions.md BW1): the release before is main 2bce97d2 (CW-1278, live 18 Dec 2026), its files up to 0106
+    public const BEFORE_LAST = '0106_replacement_returned_undelivered.sql';
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -103,11 +102,8 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * RPL16) goes live on top of main 5031924e (CW-1277, live 17 Dec 2026, no migration of its own), whose migrations stop at 0105; its rollback
      * source (branch cw1278-rollback) is that commit's code with 0106 added, byte for byte (one word added at the end of sale_order.repl_reason's
      * list: no table, no grant change), AND this release's SnapshotBody::REPLACEMENT_REASONS line and its Words label (RPL16: a shop's resend
-     * keeps the word, never turns it into `other`). The bond's place names (CW-1283, docs/decisions.md BW68) go live on top of main 5d78d9d2
-     * (CW-1282, live 20 Dec 2026), whose migrations stop at 0107; its rollback source is that commit's code with 0108 added, byte for byte (two
-     * rules and a generated column of bond_place, one setting for another: no table, no grant change; the release before reads bond.rows_max with
-     * its default when the row is gone, and its place set-up is refused by 0108's rule, so a rollback is only while the bond has no place). */
-    public const ROLLBACK_FILES = ['0108_bond_place_names.sql'];
+     * keeps the word, never turns it into `other`). */
+    public const ROLLBACK_FILES = ['0107_bonded_warehouse.sql'];
     /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259,
      * CW-1211: none (the rollback source, 0104a5a3, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants
      * still checks). */
@@ -117,7 +113,7 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * (0105's seven tables keep full rights). CW-1278: none (0106 makes no table). */
     public const ROLLBACK_NO_DELETE = [];
     /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259,
-     * CW-1211, CW-1267, CW-1147, CW-1271, CW-1278, CW-1283. */
+     * CW-1211, CW-1267, CW-1147, CW-1271, CW-1278. */
     public const BEFORE_ALSO = [];
 
     private ?string $dir = null;

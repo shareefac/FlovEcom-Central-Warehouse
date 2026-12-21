@@ -27,10 +27,9 @@ use CW\Ui\Controller\BondController;
  * CW-1279 fix round 2 (the Codex final review, review/codex_final2.txt; docs/decisions.md BW43-): a reservation pairs the bond only with the
  * warehouse its channel sells from as read in its own transaction (#1); the release list never releases the same paid shortage twice over a
  * deficit here (#2); a place holds at most PLACE_ITEMS_MAX items and a count sheet is refused whole, never cut (#3); a duty-paid take-out stays so
- * (#4); a line (was a spot; CW-1283) is added only as one is switched on (#5); an item's opening stays closed across admissions (#6); one instant
- * per posting (#10); the bond switched off under its lock, an open count keeps it on (#11); shop-owned items and the bond exclude each other (#12);
- * an ERPNext correction of a bond item is never ready (#13); withdraw takes the balance before the item (#14); active lines (#17); a place's whole
- * code (#18);
+ * (#4); a spot is added only as one is switched on (#5); an item's opening stays closed across admissions (#6); one instant per posting (#10);
+ * the bond switched off under its lock, an open count keeps it on (#11); shop-owned items and the bond exclude each other (#12); an ERPNext
+ * correction of a bond item is never ready (#13); withdraw takes the balance before the item (#14); active spots (#17); a place's whole code (#18);
  * a liable line with no duty is not known (#19); the files in one snapshot (#20); BI5 compares each leg with its line (#21).
  */
 final class BondFinalReview2Test extends BondTestCase
@@ -67,7 +66,7 @@ final class BondFinalReview2Test extends BondTestCase
         self::$db->exec("INSERT INTO warehouse (code, name, is_sellable) VALUES ('MAIN2', 'Second building', 1)");
         $vb = $this->site('vb', 'live', 'MAIN2');
         $sku = $this->bondItem(5);
-        $this->putIn($sku, 'B1', 5);
+        $this->putIn($sku, 'B1-01', 5);
         $this->listing($vb, 'V1', $sku);
         (new BondSwitch(self::$db, $this->stock))->set(self::sys(), true, 'show the bond on the shops');
         // The checkout reads its channel (MAIN2); the channel moves to MAIN (and shows the bond there) before the checkout's transaction.
@@ -96,7 +95,7 @@ final class BondFinalReview2Test extends BondTestCase
         self::$db->exec("INSERT INTO warehouse (code, name, is_sellable) VALUES ('MAIN2', 'Second building', 1)");
         $vb = $this->site('vb', 'live', 'MAIN2');
         $sku = $this->bondItem(10);
-        $this->putIn($sku, 'B1', 10);
+        $this->putIn($sku, 'B1-01', 10);
         $this->book('goods_in', $sku, 7, 'MAIN2');
         $this->listing($vb, 'V1', $sku);
         (new BondSwitch(self::$db, $this->stock))->set(self::sys(), true, 'show the bond on the shops');
@@ -117,21 +116,21 @@ final class BondFinalReview2Test extends BondTestCase
         $site = $this->site('vpg', 'live');
         $sku = $this->bondItem(20);
         $this->listing($site, 'V1', $sku);
-        $this->putIn($sku, 'B1', 20);
+        $this->putIn($sku, 'B1-01', 20);
         (new BondSwitch(self::$db, $this->stock))->set(self::sys(), true, 'show the bond on the shops');
         $this->ok($this->commit($site, 'O1', [self::line('V1', 'a1', 'a2', 'a3', 'a4', 'a5')], 'unreserved'));
         $this->book('adjustment', $sku, -5);
         // Codex's case: here -5, 5 paid, the bond 20. Nothing is suggested or taken out from the list while here is below 0.
         $i = (new ReleaseList(self::$db))->items($sku)['items'][0];
         self::assertSame([5, 5, 0], [$i['deficit'], $i['paid_short'], $i['suggest']]);
-        self::refused(409, 'deficit_here', fn () => $this->takeOut($sku, 'B1', 5, true));
+        self::refused(409, 'deficit_here', fn () => $this->takeOut($sku, 'B1-01', 5, true));
         // Counted here (0 on the shelf): the paid shortage is suggested and released once; a second form of the same list is refused.
         $this->now = $this->now->modify('+1 minute');
         $this->book('count', $sku, 0, 'MAIN', Clock::iso(Clock::db($this->now)));
         $i = (new ReleaseList(self::$db))->items($sku)['items'][0];
         self::assertSame([0, 5, 5], [$i['deficit'], $i['paid_short'], $i['suggest']]);
-        $this->takeOut($sku, 'B1', 5, true);
-        self::refused(409, 'over_shortage', fn () => $this->takeOut($sku, 'B1', 5, true));
+        $this->takeOut($sku, 'B1-01', 5, true);
+        self::refused(409, 'over_shortage', fn () => $this->takeOut($sku, 'B1-01', 5, true));
         $this->assertBal(5, 5, 0, $sku);
         $this->assertBal(15, 0, 0, $sku, 'BOND');
     }
@@ -148,15 +147,15 @@ final class BondFinalReview2Test extends BondTestCase
         }
         $full = array_slice($skus, 0, BondService::PLACE_ITEMS_MAX);
         $extra = $skus[BondService::PLACE_ITEMS_MAX];
-        $this->bond->putIn(self::sys(), self::form(), array_map(static fn (int $s): array => ['sku_id' => $s, 'place_id' => self::place('B1'), 'qty' => 1], $full));
+        $this->bond->putIn(self::sys(), self::form(), array_map(static fn (int $s): array => ['sku_id' => $s, 'place_id' => self::place('B1-01'), 'qty' => 1], $full));
         // One more item onto the full place: refused (a put-in, a move); more of an item it holds, or onto another place: fine.
-        self::refused(409, 'place_full', fn () => $this->putIn($extra, 'B1', 1));
-        $this->putIn($extra, 'B2', 2);
-        self::refused(409, 'place_full', fn () => $this->bond->move(self::sys(), self::form(), [['sku_id' => $extra, 'from_place_id' => self::place('B2'),
-            'to_place_id' => self::place('B1'), 'qty' => 1]]));
-        $this->putIn($full[0], 'B1', 1, null, 'more of the same box');
+        self::refused(409, 'place_full', fn () => $this->putIn($extra, 'B1-01', 1));
+        $this->putIn($extra, 'B1-02', 2);
+        self::refused(409, 'place_full', fn () => $this->bond->move(self::sys(), self::form(), [['sku_id' => $extra, 'from_place_id' => self::place('B1-02'),
+            'to_place_id' => self::place('B1-01'), 'qty' => 1]]));
+        $this->putIn($full[0], 'B1-01', 1, null, 'more of the same box');
         // The full place counts on one sheet; an item found there beyond the limit is refused, a sheet longer than a count takes is refused whole.
-        $sheet = $this->bond->openCount(self::sys(), self::form(), self::place('B1'));
+        $sheet = $this->bond->openCount(self::sys(), self::form(), self::place('B1-01'));
         $lines = array_map(static fn (int $s): array => ['sku_id' => $s, 'counted' => $s === $full[0] ? 2 : 1], $full);
         self::refused(409, 'place_full', fn () => $this->bond->postCount(self::sys(), $sheet['doc_id'], 1, [...$lines, ['sku_id' => $extra, 'counted' => 1,
             'reason' => 'found one more box']]));
@@ -172,9 +171,9 @@ final class BondFinalReview2Test extends BondTestCase
     {
         $this->makeBond();
         $sku = $this->bondItem(30);
-        $this->putIn($sku, 'B1', 20);
+        $this->putIn($sku, 'B1-01', 20);
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('2026-09-01') WHERE setting_key = 'bond.duty_from'");
-        $t = $this->takeOut($sku, 'B1', 10);
+        $t = $this->takeOut($sku, 'B1-01', 10);
         $line = (int) self::$db->value('SELECT id FROM bond_line WHERE doc_id = ?', [$t['doc_id']]);
         self::assertSame(0, (int) self::$db->value('SELECT trial FROM bond_line WHERE id = ?', [$line]), 'duty owed on it');
         // The duty start moved to April afterwards: the line stays duty-paid; its units never go back into the bond.
@@ -183,26 +182,26 @@ final class BondFinalReview2Test extends BondTestCase
         $this->assertBal(10, 0, 0, $sku, 'BOND');
     }
 
-    // ---- #5: a new line only as a line is switched on ----------------------------------------------------------------------------------------
+    // ---- #5: a new spot only as a spot is switched on ----------------------------------------------------------------------------------------
 
-    public function testALineIsAddedOnlyToALevelThatIsOnEmptyAndNotCounted(): void
+    public function testASpotIsAddedOnlyToALevelThatIsOnEmptyAndNotCounted(): void
     {
         $this->makeBond();
         $sku = $this->bondItem(20);
-        $level = self::place('B1');
-        $this->bond->splitLevel(self::sys(), $level, 2, 'two stacks side by side');
+        $level = self::place('B1-01');
+        $this->bond->splitLevel(self::sys(), $level, 2, 'two boxes side by side');
         $this->bond->setPlaceActive(self::sys(), $level, false, 'not used now');
-        self::refused(409, 'place_off', fn () => $this->bond->addLine(self::sys(), $level, 'a third stack'));
-        // On again with its lines off: it takes stock itself, and then no line is added to it.
+        self::refused(409, 'place_off', fn () => $this->bond->addSpot(self::sys(), $level, 'a third box'));
+        // On again with its spots off: it takes stock itself, and then no spot is added to it.
         $this->bond->setPlaceActive(self::sys(), $level, true, 'used again');
-        $this->putIn($sku, 'B1', 5);
-        self::refused(409, 'level_holds_stock', fn () => $this->bond->addLine(self::sys(), $level, 'a third stack'));
-        $this->bond->move(self::sys(), self::form(), [['sku_id' => $sku, 'from_place_id' => $level, 'to_place_id' => self::place('B2'), 'qty' => 5]]);
+        $this->putIn($sku, 'B1-01', 5);
+        self::refused(409, 'level_holds_stock', fn () => $this->bond->addSpot(self::sys(), $level, 'a third box'));
+        $this->bond->move(self::sys(), self::form(), [['sku_id' => $sku, 'from_place_id' => $level, 'to_place_id' => self::place('B1-02'), 'qty' => 5]]);
         $c = $this->bond->openCount(self::sys(), self::form(), $level);
-        self::refused(409, 'place_counting', fn () => $this->bond->addLine(self::sys(), $level, 'a third stack'));
+        self::refused(409, 'place_counting', fn () => $this->bond->addSpot(self::sys(), $level, 'a third box'));
         $this->bond->abandonCount(self::sys(), $c['doc_id'], 1, 'opened the wrong place');
-        $id = $this->bond->addLine(self::sys(), $level, 'a third stack');
-        self::assertSame('B1-3', (string) self::$db->value('SELECT code FROM bond_place WHERE id = ?', [$id]));
+        $id = $this->bond->addSpot(self::sys(), $level, 'a third box');
+        self::assertSame('B1-01-03', (string) self::$db->value('SELECT code FROM bond_place WHERE id = ?', [$id]));
     }
 
     // ---- #6: an item's opening, once closed, stays closed -------------------------------------------------------------------------------------
@@ -211,15 +210,15 @@ final class BondFinalReview2Test extends BondTestCase
     {
         $this->makeBond();
         $sku = $this->bondItem(20);
-        $this->putIn($sku, 'B1', 5);
+        $this->putIn($sku, 'B1-01', 5);
         $this->bond->closeOpening(self::sys(), $sku, 15, 'Elux counted place by place');
-        $this->takeOut($sku, 'B1', 5);
+        $this->takeOut($sku, 'B1-01', 5);
         $this->bond->withdraw(self::sys(), $sku, 'out of the trial');
         $this->bond->admit(self::sys(), $sku, 'back in the trial');
-        self::refused(403, 'second_put_in', fn () => $this->putIn($sku, 'B2', 5, $this->keeper()));
+        self::refused(403, 'second_put_in', fn () => $this->putIn($sku, 'B1-02', 5, $this->keeper()));
         self::refused(409, 'opening_closed', fn () => $this->bond->closeOpening(self::sys(), $sku, 20, 'again'));
-        $this->putIn($sku, 'B2', 5, $this->staffUser('stock_controller'), 'a second box after the trial restarted');
-        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM bond_opening WHERE sku_id = ? AND level_id = ?', [$sku, self::place('B2')]));
+        $this->putIn($sku, 'B1-02', 5, $this->staffUser('stock_controller'), 'a second box after the trial restarted');
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM bond_opening WHERE sku_id = ? AND level_id = ?', [$sku, self::place('B1-02')]));
         $row = array_values(array_filter((new BondViews(self::$db))->admitted((int) BondService::bondWarehouse(self::$db)['id'])['rows'],
             static fn (array $r): bool => $r['active']))[0];
         self::assertNotNull($row['opening_closed_at'], 'the open admission shows its item\'s opening closed');
@@ -231,14 +230,14 @@ final class BondFinalReview2Test extends BondTestCase
     {
         $this->makeBond();
         $sku = $this->bondItem(30);
-        $this->putIn($sku, 'B1', 20);
+        $this->putIn($sku, 'B1-01', 20);
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('2026-09-27') WHERE setting_key = 'bond.duty_from'");
         // The first read of the clock 23:59:59.5 UK on 26 Sep, every later one past midnight: a posting that waited for a lock across it.
         $calls = 0;
         $svc = new BondService(self::$db, $this->stock, static function () use (&$calls): \DateTimeImmutable {
             return new \DateTimeImmutable($calls++ === 0 ? '2026-09-26 22:59:59.500000' : '2026-09-26 23:00:00.500000', Clock::utc());
         });
-        $t = $svc->takeOut(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B1'), 'qty' => 10]]);
+        $t = $svc->takeOut(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B1-01'), 'qty' => 10]]);
         $posted = (string) self::$db->value('SELECT posted_at FROM bond_doc WHERE id = ?', [$t['doc_id']]);
         $times = [...self::$db->column('SELECT created_at FROM bond_line WHERE doc_id = ?', [$t['doc_id']]),
             ...self::$db->column('SELECT at FROM bond_journal WHERE doc_id = ?', [$t['doc_id']]),
@@ -248,7 +247,7 @@ final class BondFinalReview2Test extends BondTestCase
         // A put-in whose last day ends while it waits: judged on its posting's instant.
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('2026-09-26') WHERE setting_key = 'bond.put_in_from_main_until'");
         $calls = 0;
-        self::refused(409, 'put_in_closed', fn () => $svc->putIn(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B2'), 'qty' => 1]]));
+        self::refused(409, 'put_in_closed', fn () => $svc->putIn(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B1-02'), 'qty' => 1]]));
     }
 
     // ---- #11: switching the bond warehouse off ------------------------------------------------------------------------------------------------
@@ -260,7 +259,7 @@ final class BondFinalReview2Test extends BondTestCase
         $reviewer = $this->staffUser('reviewer');
         $wh = new Warehouses(self::$db);
         // An open count of an empty place keeps it on (switched off, the sheet could be neither posted nor abandoned).
-        $c = $this->bond->openCount(self::sys(), self::form(), self::place('B1'));
+        $c = $this->bond->openCount(self::sys(), self::form(), self::place('B1-01'));
         $e = self::refused(409, 'warehouse_not_empty', fn () => $wh->setActive($reviewer, $bondId, false, 'the bond is closed for now'));
         self::assertSame(['counts'], $e->detail['why']);
         $this->bond->abandonCount(self::sys(), $c['doc_id'], 1, 'opened by mistake');
@@ -274,69 +273,11 @@ final class BondFinalReview2Test extends BondTestCase
             }
         };
         $svc = new BondService($rec, new Stock($rec), fn (): \DateTimeImmutable => $this->now);
-        self::refused(409, 'bond_off', fn () => $svc->putIn(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B1'), 'qty' => 4]]));
+        self::refused(409, 'bond_off', fn () => $svc->putIn(self::sys(), self::form(), [['sku_id' => $sku, 'place_id' => self::place('B1-01'), 'qty' => 4]]));
         HookStatement::$hook = null;
         self::assertTrue($off);
         $this->assertBal(10, 0, 0, $sku);
         $this->assertBal(0, 0, 0, $sku, 'BOND');
-    }
-
-    /**
-     * CW-1283 round 2 (Codex M7): splitting an EMPTY level (no move record) takes the bond's lock before its places too: a split that read the bond
-     * on, then the bond (empty) switched off before it locks, is refused under the lock (409 bond_off) and makes no line.
-     */
-    public function testSplittingAnEmptyLevelTakesTheBondsLockAndIsRefusedOnceTheBondIsOff(): void
-    {
-        $bondId = $this->makeBond();
-        $reviewer = $this->staffUser('reviewer');
-        $wh = new Warehouses(self::$db);
-        $level = self::place('B1');
-        $rec = self::hooked();
-        $off = false;
-        HookStatement::$hook = static function (string $sql) use (&$off, $wh, $reviewer, $bondId): void {
-            // after the split read whether the level holds anything (before any lock): the bond is switched off by someone else
-            if (!$off && str_contains($sql, 'FROM bond_stock WHERE place_id = ? AND qty > 0 LIMIT 1')) {
-                $off = true;
-                $wh->setActive($reviewer, $bondId, false, 'the bond is closed for now');
-            }
-        };
-        $svc = new BondService($rec, new Stock($rec), fn (): \DateTimeImmutable => $this->now);
-        try {
-            self::refused(409, 'bond_off', fn () => $svc->splitLevel(self::sys(), $level, 2, 'two stacks side by side'));
-        } finally {
-            HookStatement::$hook = null;
-        }
-        self::assertTrue($off);
-        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM bond_place WHERE parent_id = ?', [$level]), 'no line made in a switched-off bond');
-    }
-
-    /**
-     * CW-1283 round 2 (Codex L3): the nightly place checks report in the walking order (BI3's lines under another level, BI7's frozen places),
-     * whatever order the places were made in.
-     */
-    public function testTheNightlyPlaceChecksReportInTheWalkingOrder(): void
-    {
-        $this->bond->createWarehouse(self::sys(), 'BOND', 'Bonded warehouse', 'the HMRC trial');
-        foreach (['AA', 'Z', 'A'] as $bay) {
-            $this->bond->addBay(self::sys(), $bay, 1, 1, 'a bay of one level with one line');
-        }
-        $moves = ['AA1-1' => 'A1', 'Z1-1' => 'AA1', 'A1-1' => 'Z1'];
-        try {
-            foreach ($moves as $line => $level) {
-                self::$db->exec('UPDATE bond_place SET parent_id = ? WHERE id = ?', [self::place($level), self::place($line)]);
-            }
-            self::$db->exec("UPDATE bond_place SET open_count_doc_id = 999999 WHERE code IN ('AA1', 'Z1', 'A1')");
-            $v = BondInvariants::check(self::$db);
-            $codes = static fn (string $pattern): array => array_values(array_filter(array_map(static fn (string $x): ?string => preg_match($pattern, $x, $m) === 1
-                ? $m[1] : null, $v)));
-            self::assertSame(['A1-1', 'Z1-1', 'AA1-1'], $codes('/^BI3 line (\S+):/'), implode("\n", $v));
-            self::assertSame(['A1', 'Z1', 'AA1'], $codes('/^BI7 place (\S+) is frozen/'), implode("\n", $v));
-        } finally {
-            foreach (array_keys($moves) as $line) {
-                self::$db->exec('UPDATE bond_place SET parent_id = ? WHERE id = ?', [self::place(strstr($line, '-', true)), self::place($line)]);
-            }
-            self::$db->exec('UPDATE bond_place SET open_count_doc_id = NULL');
-        }
     }
 
     // ---- #12: our own stock only ---------------------------------------------------------------------------------------------------------------
@@ -399,21 +340,20 @@ final class BondFinalReview2Test extends BondTestCase
 
     // ---- #17, #18: places ------------------------------------------------------------------------------------------------------------------------
 
-    public function testALevelWithItsLinesOffCountsActiveLinesAndAPlaceIsReadByItsWholeCode(): void
+    public function testALevelWithItsSpotsOffCountsActiveSpotsAndAPlaceIsReadByItsWholeCode(): void
     {
         $bondId = $this->makeBond();
-        $this->bond->splitLevel(self::sys(), self::place('B1'), 2, 'two stacks side by side');
-        $this->bond->setPlaceActive(self::sys(), self::place('B1-1'), false, 'not used');
-        $this->bond->setPlaceActive(self::sys(), self::place('B1-2'), false, 'not used');
-        $this->bond->renamePlace(self::sys(), self::place('B2'), 'Top shelf', 'labels');
+        $this->bond->splitLevel(self::sys(), self::place('B1-01'), 2, 'two boxes side by side');
+        $this->bond->setPlaceActive(self::sys(), self::place('B1-01-01'), false, 'not used');
+        $this->bond->setPlaceActive(self::sys(), self::place('B1-01-02'), false, 'not used');
+        $this->bond->renamePlace(self::sys(), self::place('B1-02'), 'Top shelf', 'labels');
         $v = new BondViews(self::$db);
-        $level = array_values(array_filter($v->places($bondId), static fn (array $p): bool => $p['code'] === 'B1'))[0];
-        self::assertSame([2, 0], [$level['lines'], $level['active_lines'] ?? null]);
-        self::assertSame(self::place('B1'), $v->placeFromText($bondId, 'b1'));
-        self::assertSame(self::place('B1-2'), $v->placeFromText($bondId, ' B1-2 '));
-        self::assertSame(self::place('B2'), $v->placeFromText($bondId, 'B2 Top shelf'));
-        // CW-1283: the whole code only; the old naming, a padded line, a longer code and another name are no place
-        foreach (['B1-02', 'B1-2-3', 'B1x', 'B1/2', 'B2 Bottom shelf', 'B1-0', 'B1-', 'B12', 'B1-01', 'B1-01-02'] as $bad) {
+        $level = array_values(array_filter($v->places($bondId), static fn (array $p): bool => $p['code'] === 'B1-01'))[0];
+        self::assertSame([2, 0], [$level['spots'], $level['active_spots'] ?? null]);
+        self::assertSame(self::place('B1-01'), $v->placeFromText($bondId, 'b1-01'));
+        self::assertSame(self::place('B1-01-02'), $v->placeFromText($bondId, ' B1-01-02 '));
+        self::assertSame(self::place('B1-02'), $v->placeFromText($bondId, 'B1-02 Top shelf'));
+        foreach (['B1-01-2', 'B1-01-02-03', 'B1-01x', 'B1-01/02', 'B1-02 Bottom shelf', 'B1-0', 'B1-01-'] as $bad) {
             self::assertNull($v->placeFromText($bondId, $bad), $bad);
         }
     }
@@ -427,8 +367,8 @@ final class BondFinalReview2Test extends BondTestCase
         (new ItemCards(self::$db))->save($this->staffUser('stock_controller'), $kit, 0,
             ['product_type' => 'device_kit', 'liquid_ml' => '2', 'nicotine_mg' => '20', 'duty_liable' => 'yes']);
         $this->bond->admit(self::sys(), $kit);
-        $this->putIn($kit, 'B1', 5);
-        $this->takeOut($kit, 'B1', 2);
+        $this->putIn($kit, 'B1-01', 5);
+        $this->takeOut($kit, 'B1-01', 2);
         $v = new BondViews(self::$db);
         $line = $v->takeOutLines(null, null)[0];
         self::assertSame([true, '2.0', null], [$line['duty_liable'], $line['ml'], $line['duty_pence']]);
@@ -442,10 +382,10 @@ final class BondFinalReview2Test extends BondTestCase
     {
         $this->makeBond();
         $sku = $this->bondItem(30);
-        $this->putIn($sku, 'B1', 20);
+        $this->putIn($sku, 'B1-01', 20);
         foreach ([1, 2, 3] as $q) {
             $this->now = $this->now->modify('+1 minute');
-            $this->takeOut($sku, 'B1', $q);
+            $this->takeOut($sku, 'B1-01', $q);
         }
         $rec = self::hooked();
         $posted = false;
@@ -453,7 +393,7 @@ final class BondFinalReview2Test extends BondTestCase
             if (!$posted && str_contains($sql, 'FROM bond_line l JOIN bond_doc d')) {
                 $posted = true;
                 $this->now = $this->now->modify('+1 minute');
-                $this->takeOut($sku, 'B1', 4);
+                $this->takeOut($sku, 'B1-01', 4);
             }
         };
         $rows = (new BondViews($rec, 2))->exportTakeOutLines(null, null);
@@ -469,8 +409,8 @@ final class BondFinalReview2Test extends BondTestCase
         $this->makeBond();
         $sku = $this->bondItem(20);
         $other = $this->bondItem(5);
-        $this->putIn($sku, 'B1', 10);
-        $m = $this->bond->move(self::sys(), self::form(), [['sku_id' => $sku, 'from_place_id' => self::place('B1'), 'to_place_id' => self::place('B2'), 'qty' => 5]]);
+        $this->putIn($sku, 'B1-01', 10);
+        $m = $this->bond->move(self::sys(), self::form(), [['sku_id' => $sku, 'from_place_id' => self::place('B1-01'), 'to_place_id' => self::place('B1-02'), 'qty' => 5]]);
         $rows = self::$db->all('SELECT id, place_id FROM bond_journal WHERE doc_id = ? ORDER BY id', [$m['doc_id']]);
         // The journal says 3 moved and the places follow it: every figure balances, only the line's 5 does not.
         $tamper = static function (int $moved) use ($rows, $sku): void {

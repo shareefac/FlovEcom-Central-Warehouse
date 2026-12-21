@@ -33,12 +33,12 @@ final class BondStockOutsHereTest extends HandoversTestCase
         $this->bond = new BondService(self::$db, $this->stock, fn (): \DateTimeImmutable => $this->now);
         $sys = Caller::system('bond_test');
         $this->bond->createWarehouse($sys, 'BOND', 'Bonded warehouse', 'the HMRC trial');
-        $this->bond->addBay($sys, 'B', 1, 0, 'the first bay');
+        $this->bond->addRow($sys, 'B', 1, 1, 'the first row');
         $this->sku = $this->item('strict', 15, 'Elux Mr Blue 10mg');
         (new ItemCards(self::$db))->save($this->staffUser('stock_controller'), $this->sku, 0,
             ['product_type' => 'e-liquid', 'liquid_ml' => '10', 'nicotine_mg' => '10', 'duty_liable' => 'yes']);
         $this->bond->admit($sys, $this->sku);
-        $this->bond->putIn($sys, bin2hex(random_bytes(16)), [['sku_id' => $this->sku, 'place_id' => (int) self::$db->value("SELECT id FROM bond_place WHERE code = 'B1'"),
+        $this->bond->putIn($sys, bin2hex(random_bytes(16)), [['sku_id' => $this->sku, 'place_id' => (int) self::$db->value("SELECT id FROM bond_place WHERE code = 'B1-01'"),
             'qty' => 10]]);
         $vpg = $this->site('vpg', 'live');
         $this->listing($vpg, 'V1', $this->sku);

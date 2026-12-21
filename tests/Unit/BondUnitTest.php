@@ -59,39 +59,18 @@ final class BondUnitTest extends TestCase
             self::assertArrayHasKey($k, Words::STAFF, $k);
         }
         self::assertArrayHasKey('bond_keeper_job', Words::ROLES_ERROR);
-        // CW-1283 (0108): bays, levels and lines; no row, shelf or spot left in the words of the places
-        foreach (['bay_added', 'level_added', 'line_added', 'split'] as $k) {
-            self::assertArrayHasKey($k, Words::BOND_NOTICE, $k);
-        }
-        foreach (['row_added', 'shelf_added', 'spot_added'] as $k) {
-            self::assertArrayNotHasKey($k, Words::BOND_NOTICE, $k);
-        }
-        foreach (['bond.row_add', 'bond.shelf_add', 'bond.spot_add'] as $k) {
-            self::assertFalse(Words::has('AUDIT_ACTION', $k), $k);
-        }
-        self::assertSame('Bays A, B, C... from the door on the left (after Z: AA, AB...); level 1 = floor; lines -1, -2... left to right.', Words::BOND['names_hint']);
-        // round 2 (Codex M5, M8): the most places the bond may have, in its words and as the places list's limit; a bay taken meanwhile
-        self::assertSame(5000, BondService::PLACES_MAX);
-        self::assertStringContainsString(number_format(BondService::PLACES_MAX), Words::BOND_ERROR['places_full']);
-        self::assertStringContainsString("LIMIT ' . BondService::PLACES_MAX", (string) file_get_contents(dirname(__DIR__, 2) . '/src/Bond/BondViews.php'));
-        self::assertSame('B is taken: choose a bay', Words::say('BOND', 'bay_taken', 'B'));
-        foreach ([...array_values(Words::BOND_ERROR), Words::BOND['add_bay_hint'], Words::BOND['change_hint'], Words::SETTING['bond.bays_max'],
-            Words::SETTING_HELP['bond.bays_max']] as $text) {
-            self::assertDoesNotMatchRegularExpression('/\b(row|rows|shelf|shelves|spot|spots)\b|B3-02/i', $text, $text);
-        }
         self::assertArrayHasKey('keeper_never', Words::ROLES_EDIT);
     }
 
     public function testTheLabelsPdf(): void
     {
-        // CW-1283 (0108): the codes of bays, levels and lines (A1, A1-3, ZZ9-99, the longest)
-        $labels = [['code' => 'B3', 'name' => 'Elux Mr Blue'], ['code' => 'B3-1', 'name' => 'B3-1'], ['code' => 'ZZ9-99', 'name' => str_repeat('A very long place name ', 6)]];
+        $labels = [['code' => 'B3-02', 'name' => 'Elux Mr Blue'], ['code' => 'B3-02-01', 'name' => 'B3-02-01'], ['code' => 'H9-99-99', 'name' => str_repeat('A very long place name ', 6)]];
         $pdf = (new PdfWriter('Bond place labels', '', false, false))->labels($labels, 2)->output();
         self::assertStringStartsWith('%PDF-', $pdf);
         self::assertSame(2, preg_match_all('#/Type\s*/Page\b#', $pdf), 'two a page: three labels on two pages');
-        self::assertStringContainsString('(B3-1)', $pdf, 'the code itself');
+        self::assertStringContainsString('(B3-02-01)', $pdf, 'the code itself');
         self::assertStringContainsString('(Elux Mr Blue)', $pdf, 'the name under it');
-        self::assertSame(1, substr_count($pdf, '(B3-1)'), 'a name the same as the code is not printed twice');
+        self::assertSame(1, substr_count($pdf, '(B3-02-01)'), 'a name the same as the code is not printed twice');
         foreach (array_keys(PdfWriter::LABELS_PER_PAGE) as $per) {
             self::assertStringStartsWith('%PDF-', (new PdfWriter('x', '', true, false))->labels($labels, $per)->output(), "{$per} a page");
         }

@@ -13,8 +13,7 @@ use CW\Db;
  *
  *  BI1. every (place, item): bond_stock.qty = the sum of its journal's deltas = its newest journal row's qty_after (a row with no journal is 0).
  *  BI2. every item: its places in the bond add up to the bond's on hand; the bond's allocated, held and incoming are 0, its on hand never below 0.
- *  BI3. no level with switched-on lines holds stock; a line's level is a level of the same warehouse whose code starts its own (A1-3 of A1;
- *       CW-1283, 0108); every place is the bond's.
+ *  BI3. no level with switched-on spots holds stock; a spot's level is a level of the same warehouse; every place is the bond's.
  *  BI4. every stock_ledger row of the bond has exactly one journal row (ledger_id) of the same item and delta, and every journal ledger_id names
  *       such a row; every main_ledger_id names a row of the warehouse here of the same item and the opposite delta; a ledger row of the bond is
  *       a transfer or an adjustment, under its record's number, never a document's.
@@ -92,7 +91,7 @@ final class BondInvariants
             }
         }
         foreach ($db->all('SELECT j.place_id, j.sku_id FROM bond_journal j LEFT JOIN bond_stock s ON s.place_id = j.place_id AND s.sku_id = j.sku_id '
-            . 'WHERE s.place_id IS NULL GROUP BY j.place_id, j.sku_id ORDER BY j.place_id, j.sku_id LIMIT ' . self::MAX_PER_CHECK) as $r) {
+            . 'WHERE s.place_id IS NULL GROUP BY j.place_id, j.sku_id LIMIT ' . self::MAX_PER_CHECK) as $r) {
             $v[] = "BI1 bond place {$r['place_id']} item {$r['sku_id']}: journal rows but no figure";
         }
         return $v;
@@ -120,16 +119,16 @@ final class BondInvariants
     private static function levels(Db $db, int $bond): array
     {
         $v = [];
-        foreach ($db->all('SELECT DISTINCT l.sort_key, l.code, s.sku_id, s.qty FROM bond_place l JOIN bond_place c ON c.parent_id = l.id AND c.is_active = 1 '
-            . 'JOIN bond_stock s ON s.place_id = l.id AND s.qty <> 0 ORDER BY l.sort_key, s.sku_id LIMIT ' . self::MAX_PER_CHECK) as $r) {
-            $v[] = "BI3 level {$r['code']} has lines and holds {$r['qty']} of item {$r['sku_id']} (its stock belongs on its lines)";
+        foreach ($db->all('SELECT DISTINCT l.code, s.sku_id, s.qty FROM bond_place l JOIN bond_place c ON c.parent_id = l.id AND c.is_active = 1 '
+            . 'JOIN bond_stock s ON s.place_id = l.id AND s.qty <> 0 ORDER BY l.code LIMIT ' . self::MAX_PER_CHECK) as $r) {
+            $v[] = "BI3 level {$r['code']} has spots and holds {$r['qty']} of item {$r['sku_id']} (its stock belongs on its spots)";
         }
         foreach ($db->all('SELECT c.code, c.warehouse_id, l.id AS level_id, l.parent_id AS level_parent, l.warehouse_id AS level_wh FROM bond_place c '
             . 'LEFT JOIN bond_place l ON l.id = c.parent_id WHERE c.parent_id IS NOT NULL AND (l.id IS NULL OR l.parent_id IS NOT NULL OR l.warehouse_id <> c.warehouse_id '
-            . 'OR c.code NOT LIKE CONCAT(l.code, \'-%\')) ORDER BY c.sort_key, c.id LIMIT ' . self::MAX_PER_CHECK) as $r) {
-            $v[] = "BI3 line {$r['code']}: its level " . ($r['level_id'] ?? 'is missing') . ' is not a level of its warehouse with its code';
+            . 'OR c.code NOT LIKE CONCAT(l.code, \'-%\')) LIMIT ' . self::MAX_PER_CHECK) as $r) {
+            $v[] = "BI3 spot {$r['code']}: its level " . ($r['level_id'] ?? 'is missing') . ' is not a level of its warehouse with its code';
         }
-        foreach ($db->all('SELECT code, warehouse_id FROM bond_place WHERE warehouse_id <> ? ORDER BY sort_key, id LIMIT ' . self::MAX_PER_CHECK, [$bond]) as $r) {
+        foreach ($db->all('SELECT code, warehouse_id FROM bond_place WHERE warehouse_id <> ? LIMIT ' . self::MAX_PER_CHECK, [$bond]) as $r) {
             $v[] = "BI3 place {$r['code']} is in warehouse {$r['warehouse_id']}, not the bond";
         }
         return $v;
@@ -232,29 +231,27 @@ final class BondInvariants
     {
         $v = [];
         foreach ($db->all("SELECT p.code, p.open_count_doc_id, d.id, d.kind, d.status, d.place_id FROM bond_place p LEFT JOIN bond_doc d ON d.id = p.open_count_doc_id "
-            . "WHERE p.open_count_doc_id IS NOT NULL AND (d.id IS NULL OR d.kind <> 'count' OR d.status <> 'open' OR d.place_id <> p.id) ORDER BY p.sort_key, p.id LIMIT "
-            . self::MAX_PER_CHECK) as $r) {
+            . "WHERE p.open_count_doc_id IS NOT NULL AND (d.id IS NULL OR d.kind <> 'count' OR d.status <> 'open' OR d.place_id <> p.id) LIMIT " . self::MAX_PER_CHECK) as $r) {
             $v[] = "BI7 place {$r['code']} is frozen by record {$r['open_count_doc_id']}, which is not its open count";
         }
         foreach ($db->all("SELECT d.number, d.place_id, p.open_count_doc_id FROM bond_doc d LEFT JOIN bond_place p ON p.id = d.place_id WHERE d.status = 'open' "
-            . 'AND (p.id IS NULL OR NOT (p.open_count_doc_id <=> d.id)) ORDER BY d.id LIMIT ' . self::MAX_PER_CHECK) as $r) {
+            . 'AND (p.id IS NULL OR NOT (p.open_count_doc_id <=> d.id)) LIMIT ' . self::MAX_PER_CHECK) as $r) {
             $v[] = "BI7 open count {$r['number']} does not freeze its place {$r['place_id']}";
         }
         foreach ($db->all("SELECT number, kind, status FROM bond_doc WHERE status = 'draft' OR (status = 'open' AND kind <> 'count') "
-            . "OR LEFT(number, 3) <> ELT(FIELD(kind, 'put_in', 'take_out', 'move', 'count', 'correction'), 'BPI', 'BTO', 'BMV', 'BCN', 'BCR') ORDER BY id LIMIT "
-            . self::MAX_PER_CHECK) as $r) {
+            . "OR LEFT(number, 3) <> ELT(FIELD(kind, 'put_in', 'take_out', 'move', 'count', 'correction'), 'BPI', 'BTO', 'BMV', 'BCN', 'BCR') LIMIT " . self::MAX_PER_CHECK) as $r) {
             $v[] = "BI7 record {$r['number']} ({$r['kind']}, {$r['status']}): not a state or number of its kind";
         }
         foreach ($db->all("SELECT o.id, o.qty, SUM(c.qty) AS corrected FROM bond_doc d JOIN bond_line c ON c.doc_id = d.id JOIN bond_line o ON o.id = d.corrects_line_id "
-            . "WHERE d.kind = 'correction' AND d.status = 'posted' GROUP BY o.id, o.qty HAVING SUM(c.qty) > o.qty ORDER BY o.id LIMIT " . self::MAX_PER_CHECK) as $r) {
+            . "WHERE d.kind = 'correction' AND d.status = 'posted' GROUP BY o.id, o.qty HAVING SUM(c.qty) > o.qty LIMIT " . self::MAX_PER_CHECK) as $r) {
             $v[] = "BI7 line {$r['id']}: corrected {$r['corrected']} of {$r['qty']} units";
         }
         foreach ($db->all("SELECT d.number FROM bond_doc d LEFT JOIN bond_line l ON l.doc_id = d.id WHERE d.status = 'posted' AND d.kind <> 'count' "
-            . 'GROUP BY d.id, d.number HAVING COUNT(l.id) = 0 ORDER BY d.id LIMIT ' . self::MAX_PER_CHECK) as $r) {
+            . 'GROUP BY d.id, d.number HAVING COUNT(l.id) = 0 LIMIT ' . self::MAX_PER_CHECK) as $r) {
             $v[] = "BI7 record {$r['number']} is posted with no line";
         }
-        foreach ($db->all("SELECT d.number FROM bond_doc d JOIN bond_line l ON l.doc_id = d.id WHERE d.status IN ('open', 'abandoned') GROUP BY d.id, d.number "
-            . 'ORDER BY d.id LIMIT ' . self::MAX_PER_CHECK) as $r) {
+        foreach ($db->all("SELECT d.number FROM bond_doc d JOIN bond_line l ON l.doc_id = d.id WHERE d.status IN ('open', 'abandoned') GROUP BY d.id, d.number LIMIT "
+            . self::MAX_PER_CHECK) as $r) {
             $v[] = "BI7 record {$r['number']} has lines but was never posted";
         }
         return $v;
@@ -278,7 +275,7 @@ final class BondInvariants
                 . 'OR l.sku_id <> o.sku_id',
             'bond_doc correction' => "SELECT d.id AS ref FROM bond_doc d LEFT JOIN bond_line l ON l.id = d.corrects_line_id WHERE d.kind = 'correction' AND l.id IS NULL",
         ] as $what => $sql) {
-            foreach ($db->column($sql . ' ORDER BY ref LIMIT ' . self::MAX_PER_CHECK) as $ref) {
+            foreach ($db->column($sql . ' LIMIT ' . self::MAX_PER_CHECK) as $ref) {
                 $v[] = "BI8 {$what} {$ref} names nothing";
             }
         }

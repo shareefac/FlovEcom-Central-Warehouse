@@ -1,17 +1,14 @@
 <?php
-// Bond > Set-up > Places (CW-1279; PLAN s8; docs/decisions.md BW3, BW29; CW-1283, BW68-BW72: the owner's names of 20-21 Dec 2026, "Yes change
-// it"): every place by BAY, in the walking order (bay A first on the left inside the door, along the left side and back down the right: A, B ...
-// Z, then AA, AB ...; in each bay its levels from the floor, A1, A2 ..., each followed by its lines A1-1, A1-2 ... left to right): its code,
-// what it is (level, floor, line), its name, what it holds, on or off, being counted. The stock controller (bond.setup) adds a bay (its levels,
-// and the lines on each when known, in one go), the next level of a bay, splits a level into lines (its stock moves to line 1) or adds a line,
-// renames a place, switches it off (only when empty) or on; each change with its reason. Labels: tick places (or take a whole bay), choose how
-// many a page, and get the PDF (big code, the name under it), in the walking order. Round 2 (the Codex final review): each form that adds has its
-// own key (L1: two adds from one page both add); a bay taken meanwhile comes back with no bay chosen (M8); a refused change of a place comes
-// back with that change chosen (L2).
-$levelWord = static fn (array $p): string => $p['parent_id'] === null
-    ? \CW\Ui\Words::say('BOND', $p['level_no'] === 1 ? 'level_floor' : 'level_name', $p['code'])
-    : \CW\Ui\Words::say('BOND', 'line_name', $p['code']);
-$typedDo = (string) ($typed['do'] ?? '');
+// Bond > Set-up > Places (CW-1279; PLAN s8; the owner, 18 Dec 2026: "B3-02 or B3-02-01 if thre iss spot", rows A..H, "adding another row would
+// be a single add another row button"; docs/decisions.md BW3, BW29): every place by row: its code, name, what it holds, on or off, being
+// counted. The stock controller (bond.setup) adds a row (its shelves and levels in one go), a shelf, a level, renames a place, switches it
+// off (only when empty) or on, splits a level into spots (its stock moves to spot 01) and adds a spot; each change with its reason. Labels:
+// tick places (or take a whole row), choose how many a page, and get the PDF (big code, the name under it).
+$byRow = [];
+foreach ($places as $p) {
+    $byRow[$p['code'][0]][] = $p;
+}
+$free = array_values(array_filter($letters, static fn (array $l): bool => !$l['used']));
 ?>
 <?= $head(\CW\Ui\Words::SEGMENT['bond_places']) ?>
 <?php if ($error !== null): ?>
@@ -28,7 +25,7 @@ $typedDo = (string) ($typed['do'] ?? '');
     <p class="hint"><?= $word('BOND', 'make_bond_hint') ?></p>
     <label><?= $word('BOND', 'bond_code') ?> <input type="text" name="code" value="<?= $e($typed['code'] ?? 'BOND') ?>" maxlength="32" required autocomplete="off"></label>
     <label><?= $word('BOND', 'bond_name') ?> <input type="text" name="name" value="<?= $e($typed['name'] ?? '') ?>" maxlength="100" required autocomplete="off"></label>
-    <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e($typedDo === 'warehouse' ? $typed['reason'] : '') ?></textarea></label>
+    <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e(($typed['do'] ?? '') === 'warehouse' ? $typed['reason'] : '') ?></textarea></label>
     <p class="actions"><button type="submit" class="btn primary"><?= $word('BOND', 'make_bond_button') ?></button></p>
   </form>
 </section>
@@ -36,29 +33,25 @@ $typedDo = (string) ($typed['do'] ?? '');
 <?= $partial('bond_none') ?>
 <?php endif; ?>
 <?php else: ?>
-<p class="hint bond-names"><?= $word('BOND', 'names_hint') ?></p>
 <?php if ($canSetup && $free !== []): ?>
-<details class="fold new-order drawer" id="new"<?php if ($typedDo === 'bay' || $places === []): ?> open<?php endif; ?>>
-  <summary><?= $word('BOND', 'add_bay') ?></summary>
-  <form class="record bond-bay-new" method="post" action="<?= $u('/ui/bond/places') ?>">
+<details class="fold new-order drawer" id="new"<?php if (($typed['do'] ?? '') === 'row' || $places === []): ?> open<?php endif; ?>>
+  <summary><?= $word('BOND', 'add_row') ?></summary>
+  <form class="record bond-row-new" method="post" action="<?= $u('/ui/bond/places') ?>">
     <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-    <input type="hidden" name="form_key" value="<?= $e(\CW\Ui\FormOnce::newKey()) ?>">
-    <input type="hidden" name="do" value="bay">
-    <p class="hint"><?= $word('BOND', 'add_bay_hint') ?></p>
-    <label><?= $word('BOND', 'bay') ?>
-      <select name="bay" required>
-<?php if ($nextBay === null): ?>
-        <option value="" selected disabled><?= $e((string) ($askedNote ?? \CW\Ui\Words::BOND['bay_choose'])) ?></option>
-<?php endif; ?>
-<?php foreach ($free as $b): ?>
-        <option value="<?= $e($b) ?>"<?php if ($b === $nextBay): ?> selected<?php endif; ?>><?= $e($b) ?></option>
+    <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
+    <input type="hidden" name="do" value="row">
+    <p class="hint"><?= $word('BOND', 'add_row_hint') ?></p>
+    <label><?= $word('BOND', 'row') ?>
+      <select name="letter">
+<?php foreach ($free as $l): ?>
+        <option value="<?= $e($l['letter']) ?>"<?php if (($typed['letter'] ?? '') === $l['letter']): ?> selected<?php endif; ?>><?= $e($l['letter']) ?></option>
 <?php endforeach; ?>
       </select>
     </label>
-    <label><?= $word('BOND', 'levels') ?> <input type="number" name="levels" min="1" max="<?= $e(\CW\Bond\BondService::LEVELS_MAX) ?>" value="<?= $e($typedDo === 'bay' ? (string) ($typed['levels'] ?? '') : '2') ?>" required></label>
-    <label><?= $word('BOND', 'lines_each') ?> <input type="number" name="lines" min="0" max="<?= $e(\CW\Bond\BondService::LINES_MAX) ?>" value="<?= $e($typedDo === 'bay' ? (string) ($typed['lines'] ?? '') : '0') ?>" required></label>
-    <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e($typedDo === 'bay' ? (string) ($typed['reason'] ?? '') : '') ?></textarea></label>
-    <p class="actions"><button type="submit" class="btn primary"><?= $word('BOND', 'add_bay_button') ?></button></p>
+    <label><?= $word('BOND', 'shelves') ?> <input type="number" name="shelves" min="1" max="<?= $e(\CW\Bond\BondService::SHELVES_MAX) ?>" value="<?= $e($typed['shelves'] ?? '3') ?>" required></label>
+    <label><?= $word('BOND', 'levels') ?> <input type="number" name="levels" min="1" max="<?= $e(\CW\Bond\BondService::LEVELS_MAX) ?>" value="<?= $e($typed['levels'] ?? '2') ?>" required></label>
+    <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e(($typed['do'] ?? '') === 'row' ? $typed['reason'] : '') ?></textarea></label>
+    <p class="actions"><button type="submit" class="btn primary"><?= $word('BOND', 'add_row_button') ?></button></p>
   </form>
 </details>
 <?php endif; ?>
@@ -75,10 +68,9 @@ $typedDo = (string) ($typed['do'] ?? '');
   </label>
   <button type="submit" class="btn"><?= $word('BOND', 'labels_ticked') ?></button>
 </form>
-<?php foreach ($bays as $bay): ?>
-<?php $letters = $bay['bay']; ?>
-<section class="card bond-bay" id="bay-<?= $e($letters) ?>" aria-label="<?= $say('BOND', 'bay_n', $letters) ?>">
-  <h2><?= $say('BOND', 'bay_n', $letters) ?> <a class="btn ghost sm" href="<?= $u('/ui/bond/places/labels.pdf', ['bay' => $letters, 'per' => '4']) ?>"><?= $word('BOND', 'labels_bay') ?></a></h2>
+<?php foreach ($byRow as $letter => $list): ?>
+<section class="card bond-row" aria-label="<?= $say('BOND', 'row_n', (string) $letter) ?>">
+  <h2><?= $say('BOND', 'row_n', (string) $letter) ?> <a class="btn ghost sm" href="<?= $u('/ui/bond/places/labels.pdf', ['row' => (string) $letter, 'per' => '4']) ?>"><?= $word('BOND', 'labels_row') ?></a></h2>
   <div class="table-wrap">
   <table class="stack list bond-places-table">
     <thead>
@@ -93,39 +85,39 @@ $typedDo = (string) ($typed['do'] ?? '');
       </tr>
     </thead>
     <tbody>
-<?php foreach ($bay['places'] as $p): ?>
-<?php $level = $p['parent_id'] === null; $mine = (int) ($typed['place'] ?? 0) === $p['id']; $what = $levelWord($p); ?>
+<?php foreach ($list as $p): ?>
+<?php $level = $p['parent_id'] === null; $mine = (int) ($typed['place'] ?? 0) === $p['id']; ?>
       <tr id="place-<?= $e($p['id']) ?>"<?php if (!$p['is_active']): ?> class="off"<?php endif; ?>>
-        <td><input type="checkbox" name="place[]" value="<?= $e($p['id']) ?>" form="labels-form" aria-label="<?= $say('BOND', 'label_for', $what) ?>"></td>
-        <th scope="row"><?php if (!$level): ?><span class="muted" aria-hidden="true">&#8627; </span><?php endif; ?><code><?= $e($p['code']) ?></code><span class="o-sub"><?= $e($what) ?><?php if ($p['name'] !== $p['code']): ?> &middot; <?= $e($p['name']) ?><?php endif; ?></span></th>
-        <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($p['units']) ?><?php if ($p['lines'] > 0): ?><span class="o-sub"><?= $say('BOND', 'place_lines_n', $p['lines']) ?></span><?php endif; ?></td>
+        <td><input type="checkbox" name="place[]" value="<?= $e($p['id']) ?>" form="labels-form" aria-label="<?= $say('BOND', 'label_for', $p['code']) ?>"></td>
+        <th scope="row"><?php if (!$level): ?><span class="muted" aria-hidden="true">&#8627; </span><?php endif; ?><code><?= $e($p['code']) ?></code><?php if ($p['name'] !== $p['code']): ?><span class="o-sub"><?= $e($p['name']) ?></span><?php endif; ?></th>
+        <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($p['units']) ?><?php if ($p['spots'] > 0): ?><span class="o-sub"><?= $say('BOND', 'spots_n', $p['spots']) ?></span><?php endif; ?></td>
         <td data-label="<?= $word('BOND', 'col_state') ?>"><?php if ($p['counting'] !== null): ?><a href="<?= $u('/ui/bond/counts/' . $p['counting']) ?>"><?= $word('BOND', 'being_counted') ?></a><?php elseif ($p['is_active']): ?><?= $word('BOND', 'place_on') ?><?php else: ?><?= $word('BOND', 'place_off') ?><?php endif; ?></td>
 <?php if ($canSetup): ?>
         <td>
           <details class="fold"<?php if ($mine): ?> open<?php endif; ?>>
-            <summary><?= $word('BOND', 'change') ?><span class="visually-hidden">: <?= $e($what) ?></span></summary>
+            <summary><?= $word('BOND', 'change') ?><span class="visually-hidden">: <?= $e($p['code']) ?></span></summary>
             <form class="record" method="post" action="<?= $u('/ui/bond/places') ?>">
               <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
               <input type="hidden" name="place" value="<?= $e($p['id']) ?>">
-              <input type="hidden" name="form_key" value="<?= $e(\CW\Ui\FormOnce::newKey()) ?>">
+              <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
               <label><?= $word('BOND', 'what') ?>
                 <select name="do">
                   <option value="rename"><?= $word('BOND', 'do_rename') ?></option>
 <?php if ($p['is_active']): ?>
-                  <option value="off"<?php if ($mine && $typedDo === 'off'): ?> selected<?php endif; ?>><?= $word('BOND', 'do_off') ?></option>
+                  <option value="off"><?= $word('BOND', 'do_off') ?></option>
 <?php else: ?>
-                  <option value="on"<?php if ($mine && $typedDo === 'on'): ?> selected<?php endif; ?>><?= $word('BOND', 'do_on') ?></option>
+                  <option value="on"><?= $word('BOND', 'do_on') ?></option>
 <?php endif; ?>
-<?php if ($level && $p['lines'] === 0): ?>
-                  <option value="split"<?php if ($mine && $typedDo === 'split'): ?> selected<?php endif; ?>><?= $word('BOND', 'do_split') ?></option>
+<?php if ($level && $p['spots'] === 0): ?>
+                  <option value="split"><?= $word('BOND', 'do_split') ?></option>
 <?php elseif ($level): ?>
-                  <option value="line"<?php if ($mine && $typedDo === 'line'): ?> selected<?php endif; ?>><?= $word('BOND', 'do_line') ?></option>
+                  <option value="spot"><?= $word('BOND', 'do_spot') ?></option>
 <?php endif; ?>
                 </select>
               </label>
               <label><?= $word('BOND', 'new_name') ?> <input type="text" name="name" value="<?= $e($mine ? (string) ($typed['name'] ?? '') : $p['name']) ?>" maxlength="100" autocomplete="off"></label>
-<?php if ($level && $p['lines'] === 0): ?>
-              <label><?= $word('BOND', 'split_lines') ?> <input type="number" name="lines" min="2" max="<?= $e(\CW\Bond\BondService::LINES_MAX) ?>" value="<?= $e($mine ? (string) ($typed['lines'] ?? '') : '') ?>"></label>
+<?php if ($level && $p['spots'] === 0): ?>
+              <label><?= $word('BOND', 'spots') ?> <input type="number" name="spots" min="2" max="<?= $e(\CW\Bond\BondService::LEVELS_MAX) ?>" value="<?= $e($mine ? (string) ($typed['spots'] ?? '') : '') ?>"></label>
 <?php endif; ?>
               <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e($mine ? (string) ($typed['reason'] ?? '') : '') ?></textarea></label>
               <p class="hint"><?= $word('BOND', 'change_hint') ?></p>
@@ -139,21 +131,26 @@ $typedDo = (string) ($typed['do'] ?? '');
     </tbody>
   </table>
   </div>
-<?php if ($canSetup && $bay['next'] !== null): ?>
-  <details class="fold"<?php if ($typedDo === 'level' && strtoupper((string) ($typed['bay'] ?? '')) === $letters): ?> open<?php endif; ?>>
-    <summary><?= $say('BOND', 'grow_bay', $letters) ?></summary>
+<?php if ($canSetup): ?>
+  <details class="fold">
+    <summary><?= $say('BOND', 'grow_row', (string) $letter) ?></summary>
     <form class="record" method="post" action="<?= $u('/ui/bond/places') ?>">
       <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-      <input type="hidden" name="form_key" value="<?= $e(\CW\Ui\FormOnce::newKey()) ?>">
-      <input type="hidden" name="do" value="level">
-      <input type="hidden" name="bay" value="<?= $e($letters) ?>">
-      <p class="hint"><?= $say('BOND', 'grow_hint', $bay['next']) ?></p>
-      <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e($typedDo === 'level' && strtoupper((string) ($typed['bay'] ?? '')) === $letters ? (string) ($typed['reason'] ?? '') : '') ?></textarea></label>
-      <p class="actions"><button type="submit" class="btn"><?= $say('BOND', 'add_level_button', $bay['next']) ?></button></p>
+      <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
+      <input type="hidden" name="letter" value="<?= $e($letter) ?>">
+      <label><?= $word('BOND', 'what') ?>
+        <select name="do">
+          <option value="shelf"><?= $word('BOND', 'do_shelf') ?></option>
+          <option value="level"><?= $word('BOND', 'do_level') ?></option>
+        </select>
+      </label>
+      <label><?= $word('BOND', 'levels') ?> <input type="number" name="levels" min="1" max="<?= $e(\CW\Bond\BondService::LEVELS_MAX) ?>" value="2"></label>
+      <label><?= $word('BOND', 'shelf') ?> <input type="number" name="shelf" min="1" max="<?= $e(\CW\Bond\BondService::SHELVES_MAX) ?>" value="1"></label>
+      <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required></textarea></label>
+      <p class="hint"><?= $word('BOND', 'grow_hint') ?></p>
+      <p class="actions"><button type="submit" class="btn"><?= $word('BOND', 'change_button') ?></button></p>
     </form>
   </details>
-<?php elseif ($canSetup): ?>
-  <p class="hint"><?= $say('BOND', 'bay_full_note', $letters, \CW\Bond\BondService::LEVELS_MAX) ?></p>
 <?php endif; ?>
 </section>
 <?php endforeach; ?>

@@ -17,8 +17,7 @@ use CW\Tests\Support\MigrationFixture;
  * check and the one-bond key, channel_warehouse.shows_stock with its check, the eight bond tables, six settings and four permission rows with their
  * baselines, the job bond_keeper at the END of staff_role.role (number 20; every stored grant keeps its number). Nothing else is changed: every
  * existing warehouse is `normal`, every channel row shows nothing more; run twice = once; stopped after each statement in turn then run again from
- * the start, the same end state; a staff_role list that is not 0088's stops the file with nothing changed. (0108, CW-1283, comes after it: the
- * newest-migration check moved to Migration0108Test; this test applies 0107 alone.)
+ * the start, the same end state; a staff_role list that is not 0088's stops the file with nothing changed. This is the newest migration.
  */
 final class Migration0107Test extends IntegrationTestCase
 {
@@ -77,11 +76,9 @@ final class Migration0107Test extends IntegrationTestCase
         self::assertDoesNotMatchRegularExpression('/\bDELETE\s+FROM\b|\bUPDATE\s+\w+\s+SET\b|\bDROP\s+(TABLE|COLUMN|INDEX)\b/i', $sql, 'nothing is deleted, changed or dropped');
         $files = array_map('basename', glob(dirname(__DIR__, 2) . '/migrations/*.sql') ?: []);
         sort($files, SORT_STRING);
-        $at = array_search(self::FILE, $files, true);
-        self::assertIsInt($at);
-        self::assertSame('0106_replacement_returned_undelivered.sql', $files[$at - 1], 'on top of 0106 (main 2bce97d2)');
+        self::assertSame(self::FILE, end($files), 'the newest migration');
         /** @var Db $db */
-        [$db, $this->dir] = MigrationFixture::upTo('m107', $files[$at - 1]);
+        [$db, $this->dir] = MigrationFixture::upTo('m107', $files[count($files) - 2]);
         // A grant of the last job and a channel selling from MAIN, from before the release: their numbers and rows stay.
         $staff = (int) $db->insert("INSERT INTO staff_user (username, display_name, email, password_hash, is_active) VALUES ('m107', 'M107', 'm107@test.example', 'x', 1)");
         $db->exec("INSERT INTO staff_role (staff_user_id, role) VALUES (?, 'owner_view')", [$staff]);
@@ -90,7 +87,7 @@ final class Migration0107Test extends IntegrationTestCase
         $before = self::state($db);
         $roleNumber = (int) $db->value('SELECT role + 0 FROM staff_role WHERE staff_user_id = ?', [$staff]);
 
-        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir, self::FILE));
+        self::assertSame([self::FILE], MigrationFixture::migrateRest($db, $this->dir));
         $after = self::state($db);
         self::assertSame("enum('" . implode("','", Permissions::ROLES) . "')", $after['enum'], 'the 20 jobs, bond_keeper last');
         self::assertSame($roleNumber, (int) $db->value('SELECT role + 0 FROM staff_role WHERE staff_user_id = ?', [$staff]), 'a stored grant keeps its number');

@@ -44,12 +44,11 @@ final class BondViews
     }
 
     /**
-     * Every place of the bond (levels and their lines), in the walking order (CW-1283: bond_place.sort_key, PlaceCode: bay A first, Z before AA,
-     * a level just before its lines, A1-2 before A1-10), with what each holds now. `lines`: every line a level ever had (a level that has lines is
-     * never split again: add a line); `active_lines`: its lines switched on now (fix round 2, #17, BW52): a level with none of them on takes stock
-     * and is counted as a place of its own (BondService::checkInto, openCount), so the pages offer it by that figure.
+     * Every place of the bond (levels and their spots), by code, with what each holds now. `spots`: every spot a level ever had (a level that has
+     * spots is never split again: add a spot); `active_spots`: its spots switched on now (fix round 2, #17, BW52): a level with none of them on
+     * takes stock and is counted as a place of its own (BondService::checkInto, openCount), so the pages offer it by that figure.
      *
-     * @return list<array{id: int, code: string, name: string, parent_id: ?int, is_active: bool, counting: ?int, units: int, items: int, lines: int, active_lines: int}>
+     * @return list<array{id: int, code: string, name: string, parent_id: ?int, is_active: bool, counting: ?int, units: int, items: int, spots: int, active_spots: int}>
      */
     public function places(int $bondId): array
     {
@@ -57,36 +56,17 @@ final class BondViews
         foreach ($this->db->all('SELECT p.id, p.code, p.name, p.parent_id, p.is_active, p.open_count_doc_id, '
             . '(SELECT COALESCE(SUM(s.qty), 0) FROM bond_stock s WHERE s.place_id = p.id) AS units, '
             . '(SELECT COUNT(*) FROM bond_stock s WHERE s.place_id = p.id AND s.qty > 0) AS items, '
-            . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id) AS lines_n, '
-            . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id AND c.is_active = 1) AS active_lines '
-            . 'FROM bond_place p WHERE p.warehouse_id = ? ORDER BY p.sort_key, p.id LIMIT ' . BondService::PLACES_MAX, [$bondId]) as $r) {
+            . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id) AS spots, '
+            . '(SELECT COUNT(*) FROM bond_place c WHERE c.parent_id = p.id AND c.is_active = 1) AS active_spots '
+            . 'FROM bond_place p WHERE p.warehouse_id = ? ORDER BY p.code LIMIT 5000', [$bondId]) as $r) {
             $out[] = ['id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => (string) $r['name'], 'parent_id' => $r['parent_id'] === null ? null : (int) $r['parent_id'],
                 'is_active' => (int) $r['is_active'] === 1, 'counting' => $r['open_count_doc_id'] === null ? null : (int) $r['open_count_doc_id'],
-                'units' => (int) $r['units'], 'items' => (int) $r['items'], 'lines' => (int) $r['lines_n'], 'active_lines' => (int) $r['active_lines']];
+                'units' => (int) $r['units'], 'items' => (int) $r['items'], 'spots' => (int) $r['spots'], 'active_spots' => (int) $r['active_spots']];
         }
         return $out;
     }
 
-    /**
-     * Each bay the bond has, with its top level (round 2, Codex M5): its own grouped read of the levels (bond_place.sort_key = bay number x 1000
-     * + level x 100 + line), never taken from the places list, so the free bays and each bay's next level are right however long the list.
-     *
-     * @return array<string, int> bay letters => its top level, in the walking order
-     */
-    public function bayLevels(int $bondId): array
-    {
-        $out = [];
-        foreach ($this->db->all('SELECT sort_key DIV 1000 AS bay_no, MAX((sort_key DIV 100) MOD 10) AS top FROM bond_place WHERE warehouse_id = ? AND parent_id IS NULL '
-            . 'GROUP BY bay_no ORDER BY bay_no', [$bondId]) as $r) {
-            $n = (int) $r['bay_no'];
-            if ($n >= 1 && $n <= PlaceCode::BAYS_ALLOWED) {
-                $out[PlaceCode::bayLetters($n)] = (int) $r['top'];
-            }
-        }
-        return $out;
-    }
-
-    /** @return list<int> the ids of $ids that are places of the bond (in the walking order) */
+    /** @return list<int> the ids of $ids that are places of the bond (in code order) */
     public function placeIds(int $bondId, array $ids): array
     {
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $i): bool => $i > 0)));
@@ -94,11 +74,11 @@ final class BondViews
             return [];
         }
         return array_map('intval', $this->db->column('SELECT id FROM bond_place WHERE warehouse_id = ? AND id IN (' . implode(',', array_fill(0, count($ids), '?'))
-            . ') ORDER BY sort_key, id', [$bondId, ...$ids]));
+            . ') ORDER BY code', [$bondId, ...$ids]));
     }
 
     /**
-     * What each place holds now (qty > 0), places in the walking order then the items by name; $q finds a place code or name, an item's code or name.
+     * What each place holds now (qty > 0), by place code then item; $q finds a place code or name, an item's code or name.
      *
      * @return list<array{place_id: int, place: string, place_name: string, sku_id: int, code: string, name: string, barcode: ?string, qty: int, ml: ?string, ml_total: ?string}>
      */
@@ -108,7 +88,7 @@ final class BondViews
         $rows = $this->db->all('SELECT p.id AS place_id, p.code AS place, p.name AS place_name, k.id AS sku_id, k.code, k.name, s.qty, c.liquid_ml, '
             . '(SELECT MIN(b.barcode) FROM sku_barcode b WHERE b.sku_id = k.id AND b.is_usable = 1) AS barcode '
             . 'FROM bond_stock s JOIN bond_place p ON p.id = s.place_id JOIN sku k ON k.id = s.sku_id LEFT JOIN item_card c ON c.sku_id = k.id '
-            . "WHERE p.warehouse_id = ? AND s.qty > 0{$where} ORDER BY p.sort_key, p.id, k.name, k.id LIMIT " . max(1, $limit) . ' OFFSET ' . max(0, $offset), [$bondId, ...$args]);
+            . "WHERE p.warehouse_id = ? AND s.qty > 0{$where} ORDER BY p.code, k.name, k.id LIMIT " . max(1, $limit) . ' OFFSET ' . max(0, $offset), [$bondId, ...$args]);
         return array_map(static fn (array $r): array => ['place_id' => (int) $r['place_id'], 'place' => (string) $r['place'], 'place_name' => (string) $r['place_name'],
             'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'], 'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'],
             'qty' => (int) $r['qty'], 'ml' => self::ml($r['liquid_ml']), 'ml_total' => self::mlTotal((int) $r['qty'], $r['liquid_ml'])], $rows);
@@ -211,13 +191,13 @@ final class BondViews
     }
 
     /**
-     * A place named on a form by its WHOLE code (CW-1283: A1 or A1-3, AA1-12; any case), alone or followed by a space and the place's own name
-     * (as the form's list writes it); null otherwise. Fix round 2 (#18, BW53): a code is never read from the front of a longer one ("A1-12" is not
-     * A1-1, "A1-1-1" and "A12" are no place), a line is never padded ("A1-01" is no place) and text after it must be the place's name.
+     * A place named on a form by its WHOLE code (B3-02 or B3-02-01, any case), alone or followed by a space and the place's own name (as the
+     * form's list writes it); null otherwise. Fix round 2 (#18, BW53): a code is never read from the front of a longer one ("B3-02-1" is not
+     * B3-02, "B3-02-01-03" is not B3-02-01), and text after it must be the place's name.
      */
     public function placeFromText(int $bondId, string $text): ?int
     {
-        if (preg_match('/^\s*([A-Za-z]{1,2}[1-9](?:-[1-9]\d?)?)(?:\s+(.*?))?\s*$/sDu', $text, $m) !== 1) {
+        if (preg_match('/^\s*([A-Ha-h][1-9]-\d{2}(?:-\d{2})?)(?:\s+(.*?))?\s*$/sDu', $text, $m) !== 1) {
             return null;
         }
         $p = $this->db->one('SELECT id, name FROM bond_place WHERE warehouse_id = ? AND code = ?', [$bondId, strtoupper($m[1])]);
@@ -438,11 +418,12 @@ final class BondViews
             'at' => $last === null ? null : (string) $last['created_at'], 'reason' => $last === null || $last['reason'] === null ? null : (string) $last['reason']];
     }
 
-    /** The settings the pages name: the last day of put-ins from here, the first day duty is owed, the bays allowed. @return array{until: string, duty_from: string, bays_max: int} */
+    /** The settings the pages name: the last day of put-ins from here, the first day duty is owed, the rows allowed. @return array{until: string, duty_from: string, rows_max: int} */
     public function settings(): array
     {
         $s = new Settings($this->db);
-        return ['until' => (string) $s->get('bond.put_in_from_main_until'), 'duty_from' => (string) $s->get('bond.duty_from'), 'bays_max' => BondService::baysMax($this->db)];
+        return ['until' => (string) $s->get('bond.put_in_from_main_until'), 'duty_from' => (string) $s->get('bond.duty_from'),
+            'rows_max' => max(1, min(strlen(BondService::LETTERS), Settings::number($this->db, 'bond.rows_max', strlen(BondService::LETTERS))))];
     }
 
     /** A UK day (Y-m-d) of a database time. */

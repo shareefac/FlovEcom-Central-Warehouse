@@ -198,8 +198,7 @@ final class Grants
         'paypal_txn_choice' => ['state', 'void_reason', 'void_by', 'void_actor', 'void_at'],
         // CW-1279 (0107, docs/decisions.md BW4, BW7): a bond record's identity (number, kind, warehouse, place counted, line corrected, reason,
         // form, who made it and when) is frozen; only its state moves (opened, posted, abandoned, by whom, when) and it is never removed. A place's
-        // code, level and warehouse are frozen: renamed, switched off or on, frozen by an open count (CW-1283, 0108: its sort_key is generated
-        // from the code, never written). An item's admission is added once and only
+        // code, level and warehouse are frozen: renamed, switched off or on, frozen by an open count. An item's admission is added once and only
         // ended later (withdrawn) or its opening closed with its reconcile. A series' last number (made on its first use).
         'bond_doc' => ['status', 'version', 'posted_by', 'posted_actor', 'posted_at', 'abandoned_by', 'abandoned_actor', 'abandoned_at', 'abandon_reason'],
         'bond_place' => ['name', 'is_active', 'open_count_doc_id'],

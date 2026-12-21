@@ -6,7 +6,6 @@ namespace CW\Ui\Controller;
 
 use CW\Bond\BondService;
 use CW\Bond\BondViews;
-use CW\Bond\PlaceCode;
 use CW\CwException;
 use CW\Db;
 use CW\OpResult;
@@ -32,7 +31,7 @@ use CW\Ui\Words;
  *   Counts         one place per sheet: open (the place is frozen), type what is there, post (a difference needs a     bond.view / bond.record
  *                  reason), or abandon with a reason
  *   Release list   the selling side's list (Bond\ReleaseList, B2): paid orders short here; "Take out" caps by them    bond.view
- *   Places         bays, levels, lines (CW-1283: A1, A1-3), names, on/off, labels (PDF), in the walking order       bond.view / bond.setup
+ *   Places         rows, shelves, levels, spots, names, on/off, labels (PDF)                                          bond.view / bond.setup
  *   Admitted items admit, end, close an item's opening                                                                bond.view / bond.setup
  *   Shops          "Show bond stock on the shops" (Bond\BondSwitch, B2): its state, who changed it last, the switch    bond.setup
  */
@@ -389,9 +388,9 @@ final class BondController
         $v = new BondViews($ctx->db);
         $bond = $v->bond();
         [$from, $to] = self::days($ctx);
-        // fix round 2 (#17, BW52): a level is counted as a place of its own while none of its lines is switched on (BondService::openCount)
+        // fix round 2 (#17, BW52): a level is counted as a place of its own while none of its spots is switched on (BondService::openCount)
         $places = $bond === null ? [] : array_values(array_filter($v->places($bond['id']),
-            static fn (array $p): bool => $p['is_active'] && $p['counting'] === null && $p['active_lines'] === 0));
+            static fn (array $p): bool => $p['is_active'] && $p['counting'] === null && $p['active_spots'] === 0));
         return $ctx->page('bond_counts', ['bond' => $bond, 'rows' => $v->records('count', $from, $to, self::q($ctx)), 'from' => $from, 'to' => $to, 'q' => self::q($ctx),
             'places' => $places, 'canRecord' => $ctx->me()->can('bond.record'), 'formKey' => FormOnce::newKey(), 'typed' => $typed,
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx), $error?->httpStatus ?? 200,
@@ -564,72 +563,41 @@ final class BondController
     // Places, labels
     // ------------------------------------------------------------------------------------------------------------------------------------
 
-    /**
-     * Bond set-up > Places (CW-1283, docs/decisions.md BW68): the places by bay in the walking order (bay A first on the left inside the door, Z
-     * before AA; a level, then its lines). The add-a-bay form offers the free bays within bond.bays_max in order, the first free one chosen.
-     */
     public function places(Context $ctx, ?CwException $error = null, array $typed = []): HtmlResponse
     {
         $v = new BondViews($ctx->db);
         $bond = $v->bond();
         $settings = $v->settings();
         $all = $bond === null ? [] : $v->places($bond['id']);
-        // round 2 (Codex M5): the bays and their top levels from their own read, never from the list
-        $tops = $bond === null ? [] : $v->bayLevels($bond['id']);
-        $byBay = [];
+        $used = [];
         foreach ($all as $p) {
-            $code = PlaceCode::parse($p['code']);
-            $p['level_no'] = $code['level'] ?? 0;
-            $p['line_no'] = $code['line'] ?? null;
-            $byBay[$code['bay'] ?? '?'][] = $p;
+            $used[$p['code'][0]] = true;
         }
-        $free = [];
-        for ($n = 1; $n <= $settings['bays_max']; $n++) {
-            $letters = PlaceCode::bayLetters($n);
-            if (!isset($tops[$letters])) {
-                $free[] = $letters;
-            }
+        $letters = [];
+        for ($i = 0; $i < $settings['rows_max']; $i++) {
+            $letters[] = ['letter' => BondService::LETTERS[$i], 'used' => isset($used[BondService::LETTERS[$i]])];
         }
-        $bays = [];
-        foreach ($byBay as $letters => $list) {
-            $letters = (string) $letters;
-            $top = $tops[$letters] ?? 0;
-            // the next level on top of the bay (null: the bay has its 9 levels)
-            $bays[] = ['bay' => $letters, 'places' => $list, 'levels' => $top,
-                'next' => $top >= BondService::LEVELS_MAX || PlaceCode::bayNumber($letters) === null ? null : PlaceCode::level($letters, $top + 1)];
-        }
-        // round 2 (Codex M8): a bay typed that is not free (taken meanwhile, or none) is never swapped for another: no bay is chosen, the person chooses
-        $asked = ($typed['do'] ?? '') === 'bay' ? strtoupper((string) ($typed['bay'] ?? '')) : '';
-        $nextBay = $asked === '' ? ($free[0] ?? null) : (in_array($asked, $free, true) ? $asked : null);
-        $askedNote = $asked !== '' && $nextBay === null ? (isset($tops[$asked]) ? Words::say('BOND', 'bay_taken', $asked) : Words::BOND['bay_choose']) : null;
-        return $ctx->page('bond_places', ['bond' => $bond, 'places' => $all, 'bays' => $bays, 'free' => $free, 'nextBay' => $nextBay, 'askedNote' => $askedNote,
-            'canSetup' => $ctx->me()->can('bond.setup'), 'typed' => $typed,
+        return $ctx->page('bond_places', ['bond' => $bond, 'places' => $all, 'letters' => $letters, 'canSetup' => $ctx->me()->can('bond.setup'), 'typed' => $typed,
             'formKey' => FormOnce::newKey(), 'perPage' => array_keys(PdfWriter::LABELS_PER_PAGE),
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx), $error?->httpStatus ?? 200,
             ['title' => Words::SEGMENT['bond_places'], 'notice' => self::notice($ctx)['notice']]);
     }
 
     /** The place set-up changes that ADD something: one per form (FormOnce), as the records (fix round 1, L6; docs/decisions.md BW39). */
-    private const PLACES_ONCE = ['warehouse', 'bay', 'level', 'line', 'split'];
+    private const PLACES_ONCE = ['warehouse', 'row', 'shelf', 'level', 'spot', 'split'];
 
     /**
-     * POST /ui/bond/places (bond.setup): `do` = warehouse | bay | level | line | split | rename | off | on, each with its reason (CW-1283: a bay
-     * with its levels and the lines on each, the next level of a bay, the next line of a level). What adds something (PLACES_ONCE) runs through
-     * FormOnce: the same form sent twice adds once and the second press lands where the first did; a form without its key adds nothing (400
-     * bad_form_key). A rename or a switch on / off changes nothing twice and needs no key. Any other `do` (the old row, shelf and spot of a page
-     * opened before CW-1283) is refused in words (400 bad_form), what was typed kept, nothing changed.
+     * POST /ui/bond/places (bond.setup): `do` = warehouse | row | shelf | level | spot | rename | off | on | split, each with its reason. What adds
+     * something (PLACES_ONCE) runs through FormOnce: the same form sent twice adds once and the second press lands where the first did; a form
+     * without its key adds nothing (400 bad_form_key). A rename or a switch on / off changes nothing twice and needs no key.
      */
     public function placesChange(Context $ctx): HtmlResponse
     {
         $req = $ctx->req;
         $f = static fn (string $k): string => trim((string) ($req->field($k) ?? ''));
-        $typed = ['do' => $f('do'), 'place' => (int) $f('place'), 'bay' => $f('bay'), 'levels' => $f('levels'), 'lines' => $f('lines'), 'name' => $f('name'),
-            'code' => $f('code'), 'reason' => $f('reason')];
-        $back = static function (string $notice) use ($typed): string {
-            $bay = strtoupper($typed['bay']);
-            return Html::url(self::PATH . '/places', ['notice' => $notice]) . ($typed['place'] > 0 ? '#place-' . $typed['place']
-                : (PlaceCode::bayNumber($bay) !== null ? '#bay-' . $bay : ''));
-        };
+        $typed = ['do' => $f('do'), 'place' => (int) $f('place'), 'letter' => $f('letter'), 'shelves' => $f('shelves'), 'levels' => $f('levels'), 'shelf' => $f('shelf'),
+            'spots' => $f('spots'), 'name' => $f('name'), 'code' => $f('code'), 'reason' => $f('reason')];
+        $back = static fn (string $notice): string => Html::url(self::PATH . '/places', ['notice' => $notice]) . ($typed['place'] > 0 ? '#place-' . $typed['place'] : '');
         try {
             if (in_array($typed['do'], self::PLACES_ONCE, true)) {
                 $key = (string) $req->field(FormOnce::FIELD);
@@ -639,11 +607,11 @@ final class BondController
                     $num = static fn (string $v): int => preg_match('/^\d{1,3}$/D', $v) === 1 ? (int) $v : -1;
                     $notice = match ($typed['do']) {
                         'warehouse' => [$s->createWarehouse($c, $typed['code'], $typed['name'], $typed['reason']), 'bond_made'][1],
-                        'bay' => [$s->addBay($c, $typed['bay'], $num($typed['levels']), $num($typed['lines']), $typed['reason']), 'bay_added'][1],
-                        'level' => [$s->addLevel($c, $typed['bay'], $typed['reason']), 'level_added'][1],
-                        'line' => [$s->addLine($c, $typed['place'], $typed['reason']), 'line_added'][1],
-                        'split' => [$s->splitLevel($c, $typed['place'], $num($typed['lines']), $typed['reason'], $key), 'split'][1],
-                        default => throw new CwException('bad_form', 'unknown change', 400),
+                        'row' => [$s->addRow($c, $typed['letter'], $num($typed['shelves']), $num($typed['levels']), $typed['reason']), 'row_added'][1],
+                        'shelf' => [$s->addShelf($c, $typed['letter'], $num($typed['levels']), $typed['reason']), 'shelf_added'][1],
+                        'level' => [$s->addLevel($c, $typed['letter'], $num($typed['shelf']), $typed['reason']), 'level_added'][1],
+                        'spot' => [$s->addSpot($c, $typed['place'], $typed['reason']), 'spot_added'][1],
+                        default => [$s->splitLevel($c, $typed['place'], $num($typed['spots']), $typed['reason'], $key), 'split'][1],
                     };
                     return OpResult::of(303, ['redirect' => $back($notice)]);
                 });
@@ -663,8 +631,8 @@ final class BondController
     }
 
     /**
-     * The places' labels (A4, PdfWriter::labels): the places ticked (`place[]`), or a whole bay (`bay` = its letters, any case; CW-1283), `per`
-     * labels a page, in the walking order. Each label: the code, big, and the place's name.
+     * The places' labels (A4, PdfWriter::labels): the places ticked (`place[]`), or a whole row (`row` = a letter), `per` labels a page. Each
+     * label: the code, big, and the place's name.
      */
     public function labels(Context $ctx): HtmlResponse
     {
@@ -677,13 +645,12 @@ final class BondController
         $per = isset(PdfWriter::LABELS_PER_PAGE[$per]) ? $per : 4;
         $ids = $ctx->req->query['place'] ?? [];
         $ids = is_array($ids) ? array_slice(array_values(array_filter($ids, 'is_string')), 0, 2000) : [];
-        $bay = strtoupper(trim((string) ($ctx->req->param('bay') ?? '')));
-        $bay = PlaceCode::bayNumber($bay) === null ? '' : $bay;
+        $row = strtoupper(trim((string) ($ctx->req->param('row') ?? '')));
         $all = $v->places($bond['id']);
         $chosen = [];
         $want = array_flip($v->placeIds($bond['id'], $ids));
         foreach ($all as $p) {
-            if (isset($want[$p['id']]) || ($bay !== '' && (PlaceCode::parse($p['code'])['bay'] ?? null) === $bay)) {
+            if (isset($want[$p['id']]) || ($row !== '' && preg_match('/^[A-H]$/D', $row) === 1 && $p['code'][0] === $row)) {
                 $chosen[] = ['code' => $p['code'], 'name' => $p['name']];
             }
         }

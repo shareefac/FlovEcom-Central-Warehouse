@@ -64,11 +64,11 @@ final class BondLookTest extends KernelUiTestCase
         return $out;
     }
 
-    /** The bond and bay A (three levels: A1, A2, A3; CW-1283, was row A of one shelf of three levels A1-01 .. A1-03). @return int the bond's warehouse id */
+    /** The bond and row A (one shelf of three levels). @return int the bond's warehouse id */
     private function makeBond(): int
     {
         $id = $this->svc->createWarehouse(self::sys(), 'BOND', 'Bonded warehouse', 'the HMRC trial');
-        $this->svc->addBay(self::sys(), 'A', 3, 0, 'the first bay');
+        $this->svc->addRow(self::sys(), 'A', 1, 3, 'the first row');
         return $id;
     }
 
@@ -115,23 +115,23 @@ final class BondLookTest extends KernelUiTestCase
         $salt = $this->admitted(300, 'Elux Nic Salt Mr Blue 10mg', ['product_type' => 'nic salt', 'liquid_ml' => '10', 'nicotine_mg' => '10', 'duty_liable' => 'no']);
         $noMl = $this->admitted(20, 'Elux Nic Salt Cola 10mg', ['product_type' => 'nic salt', 'duty_liable' => 'no']);
         $bare = $this->admitted(20, 'Hayati Pro Max no card');
-        $this->putIn($salt, 'A1', 250);
-        $this->putIn($noMl, 'A2', 10);
-        $this->putIn($bare, 'A3', 10);
+        $this->putIn($salt, 'A1-01', 250);
+        $this->putIn($noMl, 'A1-02', 10);
+        $this->putIn($bare, 'A1-03', 10);
         self::assertSame(1, (int) self::bondLine((int) self::$db->value("SELECT id FROM bond_doc WHERE kind = 'put_in' ORDER BY id LIMIT 1"))['duty_liable'],
             'the put-in\'s snapshot says the item is duty-liable too (no duty on a put-in)');
 
         // Before bond.duty_from (1 Apr 2027): 100 x 10 ml x 22p = £220.00, a trial
-        $trial = $this->takeOut($salt, 'A1', 100);
+        $trial = $this->takeOut($salt, 'A1-01', 100);
         $l = self::bondLine($trial['doc_id']);
         self::assertSame(['10.0', 1, 22, 22000, 1], [(string) $l['liquid_ml'], (int) $l['duty_liable'], (int) $l['pence_per_ml'], (int) $l['duty_pence'], (int) $l['trial']]);
         // From bond.duty_from: owed
         self::$db->exec("UPDATE app_setting SET value_json = JSON_QUOTE('2026-09-26') WHERE setting_key = 'bond.duty_from'");
-        $owed = $this->takeOut($salt, 'A1', 100);
+        $owed = $this->takeOut($salt, 'A1-01', 100);
         $l = self::bondLine($owed['doc_id']);
         self::assertSame([1, 22000, 0], [(int) $l['duty_liable'], (int) $l['duty_pence'], (int) $l['trial']]);
         // No ml on the card (whatever its answer, or no card at all): its duty is not known, never "no duty"
-        foreach ([$noMl => 'A2', $bare => 'A3'] as $sku => $code) {
+        foreach ([$noMl => 'A1-02', $bare => 'A1-03'] as $sku => $code) {
             $l = self::bondLine($this->takeOut($sku, $code, 1)['doc_id']);
             self::assertNull($l['duty_pence'], 'no ml, no duty worked out');
             self::assertNull($l['liquid_ml']);
@@ -162,10 +162,10 @@ final class BondLookTest extends KernelUiTestCase
         $this->makeBond();
         $known = $this->admitted(100, 'Elux Mr Blue 10mg', ['product_type' => 'e-liquid', 'liquid_ml' => '10', 'nicotine_mg' => '10', 'duty_liable' => 'yes']);
         $unknown = $this->admitted(100, 'Elux no card');
-        $this->putIn($known, 'A1', 40);
-        $this->putIn($unknown, 'A2', 40);
-        $out = $this->takeOut($unknown, 'A2', 5);
-        $this->takeOut($known, 'A1', 2);
+        $this->putIn($known, 'A1-01', 40);
+        $this->putIn($unknown, 'A1-02', 40);
+        $out = $this->takeOut($unknown, 'A1-02', 5);
+        $this->takeOut($known, 'A1-01', 2);
         $web = $this->signIn($this->uiUser('stock_controller'));
         $t = $this->token($web);
 
@@ -180,7 +180,7 @@ final class BondLookTest extends KernelUiTestCase
         }
         self::assertCount(3, self::texts($places, '//table[contains(@class, "bond-places-table")]//details[contains(@class, "fold")]/summary[starts-with(normalize-space(.), "'
             . Words::BOND['change'] . '")]'), 'one Change a place, the fold\'s own header');
-        self::assertSame([Words::say('BOND', 'grow_bay', 'A')], self::texts($places, '//section[contains(@class, "bond-bay")]/details[contains(@class, "fold")]/summary'));
+        self::assertSame([Words::say('BOND', 'grow_row', 'A')], self::texts($places, '//section[contains(@class, "bond-row")]/details[contains(@class, "fold")]/summary'));
         self::assertCount(2, self::texts($items, '//table[contains(@class, "bond-items")]//details[contains(@class, "fold")]/summary'));
         self::assertSame([Words::say('BOND', 'correct_line', 1)], self::texts($record, '//tr[contains(@class, "bond-correct-row")]//details[contains(@class, "fold")]/summary'));
 
@@ -223,14 +223,14 @@ final class BondLookTest extends KernelUiTestCase
         self::assertSame(1, self::xp($refused)->query('//details[@id="new"][@open]')->length, 'a refused form opens with its error');
         // ... and a refused new take-out is the form again, with no "+ New take-out" on it
         $form = $web->get('/ui/bond/take-outs/new')->form('/ui/bond/take-outs');
-        $bad = $web->post('/ui/bond/take-outs', ['csrf' => $t, 'form_key' => $form['form_key'], 'rows' => $form['rows'], 'item_1' => 'CW-999999', 'place_1' => 'A1', 'qty_1' => '1']);
+        $bad = $web->post('/ui/bond/take-outs', ['csrf' => $t, 'form_key' => $form['form_key'], 'rows' => $form['rows'], 'item_1' => 'CW-999999', 'place_1' => 'A1-01', 'qty_1' => '1']);
         self::assertSame(422, $bad->status, $bad->describe());
         self::assertTrue($bad->hasForm('/ui/bond/take-outs'));
         self::assertSame([], self::headNew($bad), 'the refused form draws no "+ New take-out"');
 
         // LOOK-5: the count sheet is the same lines form: as wide as the page, the counted boxes short numbers, the reasons in their own cells
         $cf = $counts->form('/ui/bond/counts');
-        $open = $web->post('/ui/bond/counts', ['csrf' => $t, 'form_key' => $cf['form_key'], 'place' => 'A1']);
+        $open = $web->post('/ui/bond/counts', ['csrf' => $t, 'form_key' => $cf['form_key'], 'place' => 'A1-01']);
         self::assertSame(303, $open->status, $open->describe());
         $id = (int) basename((string) parse_url((string) $open->location(), PHP_URL_PATH));
         $sheet = $web->get('/ui/bond/counts/' . $id);
