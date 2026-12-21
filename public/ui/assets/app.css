@@ -3531,6 +3531,8 @@ section.card.item-stores-row { position: relative; margin: 0 0 20px; padding: 0;
 .item-stores-row .side-row > .card-link { align-self: flex-start; }
 .item-stores-row .tag { margin: 0; }
 @media (max-width: 699.98px), (pointer: coarse) { .item-stores-row .card-link { min-height: 44px; } }
+@media (max-width: 699.98px) { .item-stores-row > .side-row { flex-basis: 100%; } }
+.item-stores-row .side-name { min-width: 0; overflow-wrap: anywhere; }
 /* The Name part of Details (docs/decisions.md IR1): the name under its small title, "Change the name" (a fold, no script) and its form: the
    box as wide as the column, its hint, Save the name; on a phone the button is as wide as the screen */
 .item-details .facts-name .item-name-now { margin: 0; color: var(--ink); font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
