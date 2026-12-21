@@ -1,9 +1,10 @@
 <?php
 // One item, one page in sections (the approved redesign of 30 Oct 2026, artboard Item; docs/decisions.md RD-A4; before it IV1-IV12): the
 // back link to Items, the name with its status label, the fact line, More and the ONE main button (item_bar); the stock card (on the shelf,
-// held for orders, free to sell, coming in and what it sells a week); then Details (PRODUCT, BUYING for who sees suppliers, LEGAL: the
+// held for orders, free to sell, coming in and what it sells a week); right under it Store listings, the stores side by side (CW-1286: each
+// store: its state, the store product matched and Change, or Match…); then Details (PRODUCT, BUYING for who sees suppliers, LEGAL: the
 // product card, its rules, its confirmation and suggestions; Change opens the card's form) and the recent stock history (All history), and
-// beside them the side cards: Store listings (each store: its state, the store product matched and Change, or Match…), Barcodes (+ Add, and
+// beside them the side cards: Barcodes (+ Add, and
 // each one's Change: its items per scan, Remove) and Suppliers. There is no tab row: what the tabs of before held that the artboard does not
 // draw is a closed fold under the history (each warehouse's stock, selling on the stores with the selling-mode switch, the item group and
 // packs, the card's history), which a refused form, a notice or an old ?tab= link opens (ItemController::openPart). Every form keeps main's
@@ -59,6 +60,25 @@
     <p class="step-sub"><?php if ($strip['canOpenPo']): ?><a href="<?= $u('/ui/purchasing/orders/' . $strip['first']['id']) ?>"><?= $e($strip['first']['number']) ?></a><?php else: ?><?= $e($strip['first']['number']) ?><?php endif; ?><?php if ($strip['first']['due'] !== null): ?> · <?= $say('ITEM', 'coming_due', \CW\Ui\Html::day($strip['first']['due'])) ?><?php endif; ?></p>
 <?php endif; ?>
   </div>
+</section>
+
+<?php // CW-1286 (owner 21 Dec 2026: "this section move it below the section i gave you" = right under the stock strip; the stores side by side) ?>
+<section class="card item-stores item-stores-row" aria-labelledby="st-h">
+  <div class="card-head"><h2 id="st-h"><?= $word('ITEM_PAGE', 'listings') ?></h2><?php if ($coverage_link !== null): ?><a class="card-link" href="<?= $e($coverage_link) ?>"><?= $word('ITEM_PAGE', 'matching') ?></a><?php endif; ?></div>
+<?php if ($storeRows === []): ?>
+  <p class="muted side-row"><?= $word('ITEM', 'sells_none') ?></p>
+<?php endif; ?>
+<?php foreach ($storeRows as $st): ?>
+  <div class="side-row" title="<?= $e($st['title']) ?>">
+    <p class="side-line"><span class="side-name"><?= $e($st['store']) ?></span><?php if ($st['match'] !== null): ?><a class="card-link" href="<?= $e($st['match']) ?>"><?= $word('ITEM_PAGE', 'match') ?></a><?php else: ?><span class="tag <?= $e($st['tone']) ?>"><?= $e($st['state']) ?></span><?php endif; ?></p>
+<?php foreach ($st['listings'] as $l): ?>
+    <p class="side-sub"><?= $e($l['line']) ?></p>
+<?php if ($l['href'] !== null): ?>
+    <a class="card-link" href="<?= $u($l['href']) ?>"><?= $word('ITEM_PAGE', 'listing_change') ?></a>
+<?php endif; ?>
+<?php endforeach; ?>
+  </div>
+<?php endforeach; ?>
 </section>
 
 <div class="item-cols">
@@ -406,24 +426,6 @@
 </div>
 
 <aside class="item-side" aria-label="<?= $word('ITEM', 'tabs') ?>">
-<section class="card side-card item-stores" aria-labelledby="st-h">
-  <div class="card-head"><h2 id="st-h"><?= $word('ITEM_PAGE', 'listings') ?></h2><?php if ($coverage_link !== null): ?><a class="card-link" href="<?= $e($coverage_link) ?>"><?= $word('ITEM_PAGE', 'matching') ?></a><?php endif; ?></div>
-<?php if ($storeRows === []): ?>
-  <p class="muted side-row"><?= $word('ITEM', 'sells_none') ?></p>
-<?php endif; ?>
-<?php foreach ($storeRows as $st): ?>
-  <div class="side-row" title="<?= $e($st['title']) ?>">
-    <p class="side-line"><span class="side-name"><?= $e($st['store']) ?></span><?php if ($st['match'] !== null): ?><a class="card-link" href="<?= $e($st['match']) ?>"><?= $word('ITEM_PAGE', 'match') ?></a><?php else: ?><span class="tag <?= $e($st['tone']) ?>"><?= $e($st['state']) ?></span><?php endif; ?></p>
-<?php foreach ($st['listings'] as $l): ?>
-    <p class="side-sub"><?= $e($l['line']) ?></p>
-<?php if ($l['href'] !== null): ?>
-    <a class="card-link" href="<?= $u($l['href']) ?>"><?= $word('ITEM_PAGE', 'listing_change') ?></a>
-<?php endif; ?>
-<?php endforeach; ?>
-  </div>
-<?php endforeach; ?>
-</section>
-
 <section class="card side-card item-barcodes" id="barcodes" aria-labelledby="bc-h">
   <div class="card-head"><h2 id="bc-h"><?= $word('ITEM_PAGE', 'barcodes') ?></h2></div>
 <?php if ($canEditBarcodes): ?>

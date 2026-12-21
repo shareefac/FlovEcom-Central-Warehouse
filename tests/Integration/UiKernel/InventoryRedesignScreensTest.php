@@ -358,9 +358,13 @@ final class InventoryRedesignScreensTest extends KernelUiTestCase
         // The recent stock history and All history.
         self::assertSame([Words::ITEM_PAGE['all_history']], self::texts($page, '//section[contains(@class, "item-moves")]/div[@class="card-head"]/a'));
         self::assertSame(['+12'], self::texts($page, '//table[contains(@class, "item-history")]//td[contains(@class, "chg")]'));
-        // The side cards: Store listings, Barcodes (+ Add, each one's Change), Suppliers.
-        self::assertSame([Words::ITEM_PAGE['listings'], Words::ITEM_PAGE['barcodes'], Words::ITEM_PAGE['suppliers']],
+        // The side cards: Barcodes (+ Add, each one's Change), Suppliers (CW-1286: Store listings moved under the stock card).
+        self::assertSame([Words::ITEM_PAGE['barcodes'], Words::ITEM_PAGE['suppliers']],
             self::texts($page, '//aside[contains(@class, "item-side")]/section/div[@class="card-head"]/h2'));
+        // CW-1286 (owner 21 Dec 2026): Store listings is the section right after the stock card, full width, before the columns.
+        self::assertSame([Words::ITEM_PAGE['listings']],
+            self::texts($page, '//section[contains(@class, "item-strip")]/following-sibling::section[1][contains(@class, "item-stores-row")]/div[@class="card-head"]/h2'));
+        self::assertSame(0, $xp->query('//aside//section[contains(@class, "item-stores")] | //div[contains(@class, "item-cols")]//section[contains(@class, "item-stores")]')->length);
         self::assertSame(['4006381333931 · ' . Words::ITEM_PAGE['single']], self::texts($page, '//section[@id="barcodes"]//li/p[@class="side-line"]'));
         self::assertSame(1, $xp->query('//section[@id="barcodes"]/details[contains(@class, "card-add")]//form[@action="/ui/items/' . $sku . '/barcodes"]')->length);
         self::assertSame(1, $xp->query('//section[@id="barcodes"]//details[contains(@class, "bc-change")]//form[@action="/ui/items/' . $sku . '/barcodes/units"]')->length);
