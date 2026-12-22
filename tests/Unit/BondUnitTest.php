@@ -108,7 +108,7 @@ final class BondUnitTest extends TestCase
      */
     public function testEachPlaceLabelCarriesItsCodeAsAScanCode(): void
     {
-        $labels = [['code' => 'A1-1', 'name' => 'Elux Mr Blue'], ['code' => 'A1', 'name' => 'A1'], ['code' => 'ZZ9-99', 'name' => str_repeat('A very long place name ', 6)],
+        $labels = [['code' => 'A1-1', 'name' => 'Elux Mr Blue'], ['code' => 'A1', 'name' => 'A1'], ['code' => 'ZZ9-99', 'name' => str_repeat('A very long place name ', 12)],
             ['code' => 'AA1-10', 'name' => ''], ['code' => 'B2', 'name' => 'Top of bay B, by the door'],
             ['code' => 'C1-3', 'name' => 'Hayati Pro Max Plus 6K Fresh Mint 20mg']];
         foreach (array_keys(PdfWriter::LABELS_PER_PAGE) as $per) {
