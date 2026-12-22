@@ -128,7 +128,8 @@ final class PdfWriter
 
     /**
      * Sheets of labels (CW-1279: the bond's places; docs/decisions.md BW29): each label a box with its CODE as big as the box allows (bold, read
-     * from a distance) and its name under it; $perPage of LABELS_PER_PAGE, a new A4 page for each $perPage labels. Plain text only.
+     * from a distance), its name under it and the same code as a scan code (QR, CW-1288: a phone or a handheld reads "A1-1", nothing else);
+     * $perPage of LABELS_PER_PAGE, a new A4 page for each $perPage labels. Plain text and drawn boxes only.
      *
      * @param list<array{code: string, name: string}> $labels
      */
@@ -150,24 +151,33 @@ final class PdfWriter
             $pdf->SetDrawColor(0, 0, 0);
             $pdf->SetLineWidth(0.6);
             $pdf->Rect($x, $y, $w, $h);
+            // the scan code (CW-1288): at the left of a wide label with the code and name beside it, else under them; its light border counts in $side
+            $wide = $w > 1.25 * $h;
+            $side = $wide ? min($h - 6, $w * 0.42) : min($w - 6, $h * 0.5);
+            $textW = $wide ? $w - $side - 6 : $w - 10;
+            $textX = $wide ? $x + 2 + $side : $x + 5;
             $code = self::text((string) $l['code']);
-            // the code: the largest bold size that fits the box's width (with a margin) and about half its height
-            $size = min(400.0, ($h * 0.5) / 0.3528);
+            // the code: the largest bold size that fits the room for text, at most half a wide label's height or a third of a tall one's
+            $size = min(400.0, ($h * ($wide ? 0.5 : 0.33)) / 0.3528);
             $pdf->SetFont('Helvetica', 'B', $size);
-            while ($size > 8 && $pdf->GetStringWidth($code) > $w - 10) {
+            while ($size > 8 && $pdf->GetStringWidth($code) + 2 * $pdf->cellPadding() > $textW) {
                 $size -= 2;
                 $pdf->SetFont('Helvetica', 'B', $size);
             }
             $codeH = $size * 0.3528;
-            $pdf->SetXY($x, $y + $h * 0.42 - $codeH / 2);
-            $pdf->Cell($w, $codeH, $code, 0, 0, 'C');
             $name = (string) $l['name'];
-            if ($name !== '' && $name !== (string) $l['code']) {
-                $nameSize = max(9.0, min(28.0, $size / 3));
+            $named = $name !== '' && $name !== (string) $l['code'];
+            $nameSize = max(9.0, min(28.0, $size / 3));
+            $nameH = $named ? $nameSize * 0.3528 + 2 : 0.0;
+            $textY = $y + ($h - $codeH - ($named ? $nameH + 2 : 0.0) - ($wide ? 0.0 : $side)) / 2;
+            $pdf->SetXY($textX, $textY);
+            $pdf->Cell($textW, $codeH, $code, 0, 0, 'C');
+            if ($named) {
                 $pdf->SetFont('Helvetica', '', $nameSize);
-                $pdf->SetXY($x + 4, $y + $h * 0.42 + $codeH / 2 + 2);
-                $pdf->Cell($w - 8, $nameSize * 0.3528 + 2, $this->fit(self::text($name), $w - 8), 0, 0, 'C');
+                $pdf->SetXY($textX, $textY + $codeH + 2);
+                $pdf->Cell($textW, $nameH, $this->fit(self::text($name), $textW), 0, 0, 'C');
             }
+            $this->scanCode((string) $l['code'], $wide ? $x + 2 : $x + ($w - $side) / 2, $wide ? $y + ($h - $side) / 2 : $textY + $codeH + ($named ? $nameH + 2 : 0.0), $side);
         }
         $pdf->SetFont('Helvetica', '', 9);
         $pdf->SetAutoPageBreak(true, 18);
@@ -175,6 +185,29 @@ final class PdfWriter
     }
 
     /** The PDF file's bytes. */
+    /**
+     * $text as a QR code in black at ($x, $y), $side mm wide with its light border (QrCode::matrix): each row's neighbouring dark modules as ONE
+     * filled box, so a printer leaves no hairlines inside them. Drawn, no image.
+     */
+    private function scanCode(string $text, float $x, float $y, float $side): void
+    {
+        $rows = QrCode::matrix($text);
+        $m = $side / count($rows);
+        $this->pdf->SetFillColor(0, 0, 0);
+        foreach ($rows as $r => $row) {
+            for ($c = 0, $n = count($row); $c < $n; $c++) {
+                if (!$row[$c]) {
+                    continue;
+                }
+                $from = $c;
+                while ($c + 1 < $n && $row[$c + 1]) {
+                    $c++;
+                }
+                $this->pdf->Rect($x + $from * $m, $y + $r * $m, ($c - $from + 1) * $m, $m, 'F');
+            }
+        }
+    }
+
     public function output(): string
     {
         return $this->pdf->Output('S');
