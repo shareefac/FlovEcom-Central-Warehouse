@@ -6,7 +6,9 @@ namespace CW\Tests\Unit;
 
 use CW\Auth\Permissions;
 use CW\Bond\BondService;
+use CW\Output\Fpdf;
 use CW\Output\PdfWriter;
+use CW\Output\QrCode;
 use CW\Ui\Controller\BondController;
 use CW\Ui\Kernel;
 use CW\Ui\Sections;
@@ -97,6 +99,103 @@ final class BondUnitTest extends TestCase
         }
         $this->expectException(\InvalidArgumentException::class);
         (new PdfWriter('x', '', true, false))->labels($labels, 3);
+    }
+
+    /**
+     * CW-1288: every place label carries the place's own code as a scan code (QR), readable back from what the page draws: the grid rebuilt from
+     * the filled boxes is QrCode::matrix(code) exactly, dark on white, inside its label with its 4 light modules clear of the frame, the big code
+     * and the name, at every number of labels a page.
+     */
+    public function testEachPlaceLabelCarriesItsCodeAsAScanCode(): void
+    {
+        $labels = [['code' => 'A1-1', 'name' => 'Elux Mr Blue'], ['code' => 'A1', 'name' => 'A1'], ['code' => 'ZZ9-99', 'name' => str_repeat('A very long place name ', 6)],
+            ['code' => 'AA1-10', 'name' => '']];
+        foreach (array_keys(PdfWriter::LABELS_PER_PAGE) as $per) {
+            $pdf = (new PdfWriter('Bond place labels', '', false, false))->labels($labels, $per)->output();
+            $got = self::drawnLabels($pdf);
+            self::assertCount(count($labels), $got, "{$per} a page: a frame for each label");
+            foreach ($labels as $i => $l) {
+                $what = "{$per} a page, {$l['code']}";
+                [$fx, $fy, $fw, $fh] = $got[$i]['frame'];
+                self::assertNotSame([], $got[$i]['boxes'], "{$what}: a scan code is drawn");
+                [$grid, $x0, $y0, $m] = self::gridOf($got[$i]['boxes']);
+                self::assertSame(self::darkRows(QrCode::matrix($l['code'])), $grid, "{$what}: the scan code says the place's code and nothing else");
+                $side = strlen($grid[0]) * $m;
+                self::assertGreaterThan(20.0 * 72 / 25.4, $side, "{$what}: at least 2 cm wide, for a handheld");
+                $quiet = QrCode::QUIET * $m - 0.2;
+                self::assertTrue($x0 - $quiet >= $fx && $x0 + $side + $quiet <= $fx + $fw && $y0 - $side - $quiet >= $fy - $fh && $y0 + $quiet <= $fy,
+                    "{$what}: inside its label, its light border kept");
+                self::assertSame($l['code'], $got[$i]['texts'][0][2] ?? null, "{$what}: the big code people read stays, first");
+                foreach ($got[$i]['texts'] as [$tx, $ty, $text, $size, $width]) {
+                    $beside = $tx >= $x0 + $side + $quiet || $tx + $width <= $x0 - $quiet;
+                    $above = $ty - 0.25 * $size >= $y0 + $quiet || $ty + 0.75 * $size <= $y0 - $side - $quiet;
+                    self::assertTrue($beside || $above, "{$what}: \"{$text}\" keeps clear of the scan code");
+                    self::assertTrue($tx >= $fx && $tx + $width <= $fx + $fw + 0.1, "{$what}: \"{$text}\" inside its label");
+                }
+            }
+        }
+    }
+
+    /**
+     * The labels of an uncompressed labels PDF, in its order: each frame (x, top, w, h in points), the filled boxes and the texts drawn after it
+     * (x, baseline, text, font size, a width from Helvetica's own numbers).
+     *
+     * @return list<array{frame: array{float, float, float, float}, boxes: list<array{float, float, float, float}>, texts: list<array{float, float, string, float, float}>}>
+     */
+    private static function drawnLabels(string $pdf): array
+    {
+        $n = '(-?[\d.]+)';
+        preg_match_all("#{$n} {$n} {$n} {$n} re ([fS])\b|BT /F(\d+) {$n} Tf ET|BT {$n} {$n} Td \((.*?)\) Tj ET#", $pdf, $all, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+        $out = [];
+        $size = 0.0;
+        $fonts = [];
+        $ruler = new Fpdf();
+        foreach ($all as $a) {
+            if ($a[5] === 'S') {
+                $out[] = ['frame' => [(float) $a[1], (float) $a[2], (float) $a[3], abs((float) $a[4])], 'boxes' => [], 'texts' => []];
+            } elseif ($a[5] === 'f') {
+                $out[array_key_last($out)]['boxes'][] = [(float) $a[1], (float) $a[2], (float) $a[3], abs((float) $a[4])];
+            } elseif ($a[7] !== null) {
+                $size = (float) $a[7];
+                $fonts[$a[6]] ??= count($fonts) === 0 ? 'B' : '';
+                $ruler->SetFont('Helvetica', $fonts[$a[6]], $size);
+            } elseif ($a[10] !== null && $out !== []) {
+                $text = stripslashes($a[10]);
+                $out[array_key_last($out)]['texts'][] = [(float) $a[8], (float) $a[9], $text, $size, $ruler->GetStringWidth($text) * 72 / 25.4];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The grid the filled boxes make: rows of 1 (dark) and 0; the top-left corner of a QR code is 7 dark modules wide.
+     *
+     * @param  list<array{float, float, float, float}> $boxes
+     * @return array{list<string>, float, float, float} the rows, the left edge, the top edge, one module (points)
+     */
+    private static function gridOf(array $boxes): array
+    {
+        $x0 = min(array_column($boxes, 0));
+        $top = max(array_column($boxes, 1));
+        $first = array_values(array_filter($boxes, static fn (array $b): bool => abs($b[1] - $top) < 0.05 && abs($b[0] - $x0) < 0.05))[0];
+        $m = $first[2] / 7;
+        $right = max(array_map(static fn (array $b): float => $b[0] + $b[2], $boxes));
+        $size = (int) round(($right - $x0) / $m);
+        $grid = array_fill(0, $size, str_repeat('0', $size));
+        foreach ($boxes as [$x, $y, $w]) {
+            $row = (int) round(($top - $y) / $m);
+            for ($i = 0, $c = (int) round(($x - $x0) / $m), $k = (int) round($w / $m); $i < $k; $i++) {
+                $grid[$row][$c + $i] = '1';
+            }
+        }
+        return [$grid, $x0, $top, $m];
+    }
+
+    /** @param list<list<bool>> $matrix @return list<string> the code's rows without its light border */
+    private static function darkRows(array $matrix): array
+    {
+        $q = QrCode::QUIET;
+        return array_map(static fn (array $r): string => implode('', array_map(static fn (bool $d): string => $d ? '1' : '0', array_slice($r, $q, -$q))), array_slice($matrix, $q, -$q));
     }
 
     public function testTheKeepersBitsRoutesAndMenu(): void
