@@ -109,7 +109,7 @@ final class BondUnitTest extends TestCase
     public function testEachPlaceLabelCarriesItsCodeAsAScanCode(): void
     {
         $labels = [['code' => 'A1-1', 'name' => 'Elux Mr Blue'], ['code' => 'A1', 'name' => 'A1'], ['code' => 'ZZ9-99', 'name' => str_repeat('A very long place name ', 6)],
-            ['code' => 'AA1-10', 'name' => '']];
+            ['code' => 'AA1-10', 'name' => ''], ['code' => 'B2', 'name' => 'Top of bay B, by the door']];
         foreach (array_keys(PdfWriter::LABELS_PER_PAGE) as $per) {
             $pdf = (new PdfWriter('Bond place labels', '', false, false))->labels($labels, $per)->output();
             $got = self::drawnLabels($pdf);
@@ -131,6 +131,7 @@ final class BondUnitTest extends TestCase
                     $above = $ty - 0.25 * $size >= $y0 + $quiet || $ty + 0.75 * $size <= $y0 - $side - $quiet;
                     self::assertTrue($beside || $above, "{$what}: \"{$text}\" keeps clear of the scan code");
                     self::assertTrue($tx >= $fx && $tx + $width <= $fx + $fw + 0.1, "{$what}: \"{$text}\" inside its label");
+                    self::assertTrue($ty + 0.75 * $size <= $fy && $ty - 0.25 * $size >= $fy - $fh, "{$what}: \"{$text}\" inside its label, top to bottom");
                 }
             }
         }
