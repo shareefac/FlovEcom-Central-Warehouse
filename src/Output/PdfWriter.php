@@ -157,16 +157,18 @@ final class PdfWriter
             $textW = $wide ? $w - $side - 6 : $w - 10;
             $textX = $wide ? $x + 2 + $side : $x + 5;
             $code = self::text((string) $l['code']);
-            // the code: the largest bold size that fits the room for text, at most half a wide label's height or a third of a tall one's
-            $size = min(400.0, ($h * ($wide ? 0.5 : 0.33)) / 0.3528);
+            $name = (string) $l['name'];
+            $named = $name !== '' && $name !== (string) $l['code'];
+            // the code: the largest bold size that fits the room for text and leaves the name (a third of its size) and the scan code theirs; its
+            // line is 1.12 of the size, so the lowest letter keeps clear of what is under it
+            $room = ($wide ? $h : $h - $side) - 6 - ($named ? 4 : 0);
+            $size = min(400.0, min($h * ($wide ? 0.5 : 0.33), $room / ($named ? 1.12 + 1 / 3 : 1.12)) / 0.3528);
             $pdf->SetFont('Helvetica', 'B', $size);
             while ($size > 8 && $pdf->GetStringWidth($code) + 2 * $pdf->cellPadding() > $textW) {
                 $size -= 2;
                 $pdf->SetFont('Helvetica', 'B', $size);
             }
-            $codeH = $size * 0.3528;
-            $name = (string) $l['name'];
-            $named = $name !== '' && $name !== (string) $l['code'];
+            $codeH = $size * 0.3528 * 1.12;
             $nameSize = max(9.0, min(28.0, $size / 3));
             $nameH = $named ? $nameSize * 0.3528 + 2 : 0.0;
             $textY = $y + ($h - $codeH - ($named ? $nameH + 2 : 0.0) - ($wide ? 0.0 : $side)) / 2;
