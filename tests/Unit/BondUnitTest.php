@@ -162,6 +162,9 @@ final class BondUnitTest extends TestCase
                 $ruler->SetFont('Helvetica', $fonts[$a[6]], $size);
             } elseif ($a[10] !== null && $out !== []) {
                 $text = stripslashes($a[10]);
+                if (str_starts_with($text, 'Central Warehouse')) {
+                    continue; // the page's footer, not a label's
+                }
                 $out[array_key_last($out)]['texts'][] = [(float) $a[8], (float) $a[9], $text, $size, $ruler->GetStringWidth($text) * 72 / 25.4];
             }
         }
