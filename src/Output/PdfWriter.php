@@ -191,7 +191,7 @@ final class PdfWriter
     }
 
     /**
-     * A place's name on its label (CW-1288): smaller, to 10 points, until it fits $w mm; else on two lines at a space, the second cut with "…" if
+     * A place's name on its label (CW-1288): smaller, to 10 points, until it fits $w mm; else on two lines (at a space, or inside a word wider than the label), the second cut with "…" if
      * it is still too long. $size: the size to start from in, the size used out.
      *
      * @return list<string> one line or two (Windows-1252)
@@ -216,7 +216,13 @@ final class PdfWriter
             }
             $first = $longer;
         }
-        return $first === '' ? [$this->fit($name, $w)] : [$first, $this->fit(ltrim(substr($name, strlen($first))), $w)];
+        if ($first === '') {
+            // one word wider than the label: on to the second line after its last hyphen that fits, else after the last letter that fits
+            for ($n = strlen($name); $n > 1 && $pdf->GetStringWidth(substr($name, 0, $n)) > $room; $n--);
+            $hyphen = strrpos(substr($name, 0, $n), '-');
+            $first = substr($name, 0, $hyphen === false || $hyphen === 0 ? $n : $hyphen + 1);
+        }
+        return [$first, $this->fit(ltrim(substr($name, strlen($first))), $w)];
     }
 
     /**
