@@ -127,6 +127,8 @@ final class BondUnitTest extends TestCase
                 self::assertTrue($x0 - $quiet >= $fx && $x0 + $side + $quiet <= $fx + $fw && $y0 - $side - $quiet >= $fy - $fh && $y0 + $quiet <= $fy,
                     "{$what}: inside its label, its light border kept");
                 self::assertSame($l['code'], $got[$i]['texts'][0][2] ?? null, "{$what}: the big code people read stays, first");
+                $sizes = array_column($got[$i]['texts'], 3);
+                self::assertGreaterThan(2 * max([10.0, ...array_slice($sizes, 1)]), $sizes[0], "{$what}: the code is the big text, more than twice the name");
                 $name = implode(' ', array_column(array_slice($got[$i]['texts'], 1), 2));
                 if (strlen($l['name']) > 100) {
                     self::assertStringEndsWith("\x85", $name, "{$what}: a name too long for two lines is cut with an ellipsis");
