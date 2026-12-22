@@ -173,6 +173,7 @@ final class PdfWriter
             $lines = $named ? $this->nameLines(self::text($name), $textW, $nameSize) : [];
             $nameH = $named ? count($lines) * $nameSize * 0.3528 * 1.12 + 1 : 0.0;
             $textY = $y + ($h - $codeH - ($named ? $nameH + 2 : 0.0) - ($wide ? 0.0 : $side)) / 2;
+            $pdf->SetFont('Helvetica', 'B', $size); // nameLines measured in the name's font
             $pdf->SetXY($textX, $textY);
             $pdf->Cell($textW, $codeH, $code, 0, 0, 'C');
             if ($named) {
