@@ -110,7 +110,8 @@ final class BondUnitTest extends TestCase
     {
         $labels = [['code' => 'A1-1', 'name' => 'Elux Mr Blue'], ['code' => 'A1', 'name' => 'A1'], ['code' => 'ZZ9-99', 'name' => str_repeat('A very long place name ', 12)],
             ['code' => 'AA1-10', 'name' => ''], ['code' => 'B2', 'name' => 'Top of bay B, by the door'],
-            ['code' => 'C1-3', 'name' => 'Hayati Pro Max Plus 6K Fresh Mint 20mg']];
+            ['code' => 'C1-3', 'name' => 'Hayati Pro Max Plus 6K Fresh Mint 20mg'], ['code' => 'C1-4', 'name' => 'STRAWBERRY-WATERMELON-20MG'],
+            ['code' => 'C1-5', 'name' => 'STRAWBERRYWATERMELONLEMONADE']];
         foreach (array_keys(PdfWriter::LABELS_PER_PAGE) as $per) {
             $pdf = (new PdfWriter('Bond place labels', '', false, false))->labels($labels, $per)->output();
             $got = self::drawnLabels($pdf);
@@ -129,7 +130,7 @@ final class BondUnitTest extends TestCase
                 self::assertSame($l['code'], $got[$i]['texts'][0][2] ?? null, "{$what}: the big code people read stays, first");
                 $sizes = array_column($got[$i]['texts'], 3);
                 self::assertGreaterThan(2 * max([10.0, ...array_slice($sizes, 1)]), $sizes[0], "{$what}: the code is the big text, more than twice the name");
-                $name = implode(' ', array_column(array_slice($got[$i]['texts'], 1), 2));
+                $name = implode(str_contains($l['name'], ' ') ? ' ' : '', array_column(array_slice($got[$i]['texts'], 1), 2)); // a word split over two lines
                 if (strlen($l['name']) > 100) {
                     self::assertStringEndsWith("\x85", $name, "{$what}: a name too long for two lines is cut with an ellipsis");
                 } else {
@@ -195,7 +196,8 @@ final class BondUnitTest extends TestCase
         $right = max(array_map(static fn (array $b): float => $b[0] + $b[2], $boxes));
         $size = (int) round(($right - $x0) / $m);
         $grid = array_fill(0, $size, str_repeat('0', $size));
-        foreach ($boxes as [$x, $y, $w]) {
+        foreach ($boxes as [$x, $y, $w, $h]) {
+            self::assertEqualsWithDelta($m, $h, 0.06, 'a filled box is one module high');
             $row = (int) round(($top - $y) / $m);
             for ($i = 0, $c = (int) round(($x - $x0) / $m), $k = (int) round($w / $m); $i < $k; $i++) {
                 $grid[$row][$c + $i] = '1';
