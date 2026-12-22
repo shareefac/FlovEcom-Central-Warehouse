@@ -186,7 +186,6 @@ final class PdfWriter
         return $this;
     }
 
-    /** The PDF file's bytes. */
     /**
      * $text as a QR code in black at ($x, $y), $side mm wide with its light border (QrCode::matrix): each row's neighbouring dark modules as ONE
      * filled box, so a printer leaves no hairlines inside them. Drawn, no image.
@@ -210,6 +209,7 @@ final class PdfWriter
         }
     }
 
+    /** The PDF file's bytes. */
     public function output(): string
     {
         return $this->pdf->Output('S');
