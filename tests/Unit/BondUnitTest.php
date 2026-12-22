@@ -109,7 +109,8 @@ final class BondUnitTest extends TestCase
     public function testEachPlaceLabelCarriesItsCodeAsAScanCode(): void
     {
         $labels = [['code' => 'A1-1', 'name' => 'Elux Mr Blue'], ['code' => 'A1', 'name' => 'A1'], ['code' => 'ZZ9-99', 'name' => str_repeat('A very long place name ', 6)],
-            ['code' => 'AA1-10', 'name' => ''], ['code' => 'B2', 'name' => 'Top of bay B, by the door']];
+            ['code' => 'AA1-10', 'name' => ''], ['code' => 'B2', 'name' => 'Top of bay B, by the door'],
+            ['code' => 'C1-3', 'name' => 'Hayati Pro Max Plus 6K Fresh Mint 20mg']];
         foreach (array_keys(PdfWriter::LABELS_PER_PAGE) as $per) {
             $pdf = (new PdfWriter('Bond place labels', '', false, false))->labels($labels, $per)->output();
             $got = self::drawnLabels($pdf);
@@ -126,6 +127,12 @@ final class BondUnitTest extends TestCase
                 self::assertTrue($x0 - $quiet >= $fx && $x0 + $side + $quiet <= $fx + $fw && $y0 - $side - $quiet >= $fy - $fh && $y0 + $quiet <= $fy,
                     "{$what}: inside its label, its light border kept");
                 self::assertSame($l['code'], $got[$i]['texts'][0][2] ?? null, "{$what}: the big code people read stays, first");
+                $name = implode(' ', array_column(array_slice($got[$i]['texts'], 1), 2));
+                if (strlen($l['name']) > 100) {
+                    self::assertStringEndsWith("\x85", $name, "{$what}: a name too long for two lines is cut with an ellipsis");
+                } else {
+                    self::assertSame($l['name'] === $l['code'] ? '' : $l['name'], $name, "{$what}: the whole name, on one line or two");
+                }
                 foreach ($got[$i]['texts'] as [$tx, $ty, $text, $size, $width]) {
                     $beside = $tx >= $x0 + $side + $quiet || $tx + $width <= $x0 - $quiet;
                     $above = $ty - 0.25 * $size >= $y0 + $quiet || $ty + 0.75 * $size <= $y0 - $side - $quiet;
