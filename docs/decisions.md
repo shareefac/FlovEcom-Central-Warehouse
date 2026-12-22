@@ -25832,10 +25832,6 @@ and duty snapshot, who, when (UK) and the ledger rows.
 **BW29. Labels.** PdfWriter gets a sheet of labels (no title page): 1, 2, 4, 6 or 8 a page, each a box with the code in bold as large as fits
 and the name under it (only when it differs). For ticked places or a whole bay (CW-1283: `bay` = its letters; was a row), in the walking order
 (BW69); bond.view (the keeper relabels).
-CW-1288 (the owner, 22 Dec 2026: "you A1-1 should have abarcode ... in future when stock is taken out staff can just scan it"; "Labels only", the
-scan page later): each label also carries its code as a QR code, at the left of a wide label (2 or 8 a page), under the code on the others. It
-says the place's code and nothing else (no address, no secret), so a scanner that types what it reads fills the place box of the record forms
-as they are, and a label stays right whatever address CW has. A long name shrinks, then takes a second line. QR and not a line barcode: phones and handhelds read it, from an angle too.
 
 **BW30. Counts are blind until they differ.** The open sheet lists the items the place holds (and lines for an admitted item found there) without
 what the place should hold; a line that differs comes back (nothing booked) with what was there and a box for its reason; then it posts. Every

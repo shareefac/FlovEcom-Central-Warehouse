@@ -128,8 +128,7 @@ final class PdfWriter
 
     /**
      * Sheets of labels (CW-1279: the bond's places; docs/decisions.md BW29): each label a box with its CODE as big as the box allows (bold, read
-     * from a distance), its name under it and the same code as a scan code (QR, CW-1288: a phone or a handheld reads "A1-1", nothing else);
-     * $perPage of LABELS_PER_PAGE, a new A4 page for each $perPage labels. Plain text and drawn boxes only.
+     * from a distance) and its name under it; $perPage of LABELS_PER_PAGE, a new A4 page for each $perPage labels. Plain text only.
      *
      * @param list<array{code: string, name: string}> $labels
      */
@@ -151,101 +150,28 @@ final class PdfWriter
             $pdf->SetDrawColor(0, 0, 0);
             $pdf->SetLineWidth(0.6);
             $pdf->Rect($x, $y, $w, $h);
-            // the scan code (CW-1288): at the left of a wide label with the code and name beside it, else under them; its light border counts in $side
-            $wide = $w > 1.25 * $h;
-            $side = $wide ? min($h - 6, $w * 0.42) : min($w - 6, $h * 0.5);
-            $textW = $wide ? $w - $side - 6 : $w - 10;
-            $textX = $wide ? $x + 2 + $side : $x + 5;
             $code = self::text((string) $l['code']);
-            $name = (string) $l['name'];
-            $named = $name !== '' && $name !== (string) $l['code'];
-            // the code: the largest bold size that fits the room for text and leaves the name (a third of its size) and the scan code theirs; its
-            // line is 1.12 of the size, so the lowest letter keeps clear of what is under it
-            $room = ($wide ? $h : $h - $side) - 6 - ($named ? 4 : 0);
-            $size = min(400.0, min($h * ($wide ? 0.5 : 0.33), $room / ($named ? 1.12 + 1 / 3 : 1.12)) / 0.3528);
+            // the code: the largest bold size that fits the box's width (with a margin) and about half its height
+            $size = min(400.0, ($h * 0.5) / 0.3528);
             $pdf->SetFont('Helvetica', 'B', $size);
-            while ($size > 8 && $pdf->GetStringWidth($code) + 2 * $pdf->cellPadding() > $textW) {
+            while ($size > 8 && $pdf->GetStringWidth($code) > $w - 10) {
                 $size -= 2;
                 $pdf->SetFont('Helvetica', 'B', $size);
             }
-            $codeH = $size * 0.3528 * 1.12;
-            $nameSize = max(9.0, min(28.0, $size / 3));
-            $lines = $named ? $this->nameLines(self::text($name), $textW, $nameSize) : [];
-            $nameH = $named ? count($lines) * $nameSize * 0.3528 * 1.12 + 1 : 0.0;
-            $textY = $y + ($h - $codeH - ($named ? $nameH + 2 : 0.0) - ($wide ? 0.0 : $side)) / 2;
-            $pdf->SetFont('Helvetica', 'B', $size); // nameLines measured in the name's font
-            $pdf->SetXY($textX, $textY);
-            $pdf->Cell($textW, $codeH, $code, 0, 0, 'C');
-            if ($named) {
+            $codeH = $size * 0.3528;
+            $pdf->SetXY($x, $y + $h * 0.42 - $codeH / 2);
+            $pdf->Cell($w, $codeH, $code, 0, 0, 'C');
+            $name = (string) $l['name'];
+            if ($name !== '' && $name !== (string) $l['code']) {
+                $nameSize = max(9.0, min(28.0, $size / 3));
                 $pdf->SetFont('Helvetica', '', $nameSize);
-                foreach ($lines as $n => $line) {
-                    $pdf->SetXY($textX, $textY + $codeH + 2 + $n * $nameSize * 0.3528 * 1.12);
-                    $pdf->Cell($textW, $nameSize * 0.3528 * 1.12, $line, 0, 0, 'C');
-                }
+                $pdf->SetXY($x + 4, $y + $h * 0.42 + $codeH / 2 + 2);
+                $pdf->Cell($w - 8, $nameSize * 0.3528 + 2, $this->fit(self::text($name), $w - 8), 0, 0, 'C');
             }
-            $this->scanCode((string) $l['code'], $wide ? $x + 2 : $x + ($w - $side) / 2, $wide ? $y + ($h - $side) / 2 : $textY + $codeH + ($named ? $nameH + 2 : 0.0), $side);
         }
         $pdf->SetFont('Helvetica', '', 9);
         $pdf->SetAutoPageBreak(true, 18);
         return $this;
-    }
-
-    /**
-     * A place's name on its label (CW-1288): smaller, to 10 points, until it fits $w mm; else on two lines (at a space, or inside a word wider than the label), the second cut with "…" if
-     * it is still too long. $size: the size to start from in, the size used out.
-     *
-     * @return list<string> one line or two (Windows-1252)
-     */
-    private function nameLines(string $name, float $w, float &$size): array
-    {
-        $pdf = $this->pdf;
-        $room = $w - 2 * $pdf->cellPadding();
-        $pdf->SetFont('Helvetica', '', $size);
-        while ($pdf->GetStringWidth($name) > $room && $size > 10) {
-            $size = max(10.0, $size - 1);
-            $pdf->SetFont('Helvetica', '', $size);
-        }
-        if ($pdf->GetStringWidth($name) <= $room) {
-            return [$name];
-        }
-        $first = '';
-        foreach (explode(' ', $name) as $word) {
-            $longer = $first === '' ? $word : $first . ' ' . $word;
-            if ($pdf->GetStringWidth($longer) > $room) {
-                break;
-            }
-            $first = $longer;
-        }
-        if ($first === '') {
-            // one word wider than the label: on to the second line after its last hyphen that fits, else after the last letter that fits
-            for ($n = strlen($name); $n > 1 && $pdf->GetStringWidth(substr($name, 0, $n)) > $room; $n--);
-            $hyphen = strrpos(substr($name, 0, $n), '-');
-            $first = substr($name, 0, $hyphen === false || $hyphen === 0 ? $n : $hyphen + 1);
-        }
-        return [$first, $this->fit(ltrim(substr($name, strlen($first))), $w)];
-    }
-
-    /**
-     * $text as a QR code in black at ($x, $y), $side mm wide with its light border (QrCode::matrix): each row's neighbouring dark modules as ONE
-     * filled box, so a printer leaves no hairlines inside them. Drawn, no image.
-     */
-    private function scanCode(string $text, float $x, float $y, float $side): void
-    {
-        $rows = QrCode::matrix($text);
-        $m = $side / count($rows);
-        $this->pdf->SetFillColor(0, 0, 0);
-        foreach ($rows as $r => $row) {
-            for ($c = 0, $n = count($row); $c < $n; $c++) {
-                if (!$row[$c]) {
-                    continue;
-                }
-                $from = $c;
-                while ($c + 1 < $n && $row[$c + 1]) {
-                    $c++;
-                }
-                $this->pdf->Rect($x + $from * $m, $y + $r * $m, ($c - $from + 1) * $m, $m, 'F');
-            }
-        }
     }
 
     /** The PDF file's bytes. */
