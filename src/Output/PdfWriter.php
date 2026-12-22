@@ -170,20 +170,52 @@ final class PdfWriter
             }
             $codeH = $size * 0.3528 * 1.12;
             $nameSize = max(9.0, min(28.0, $size / 3));
-            $nameH = $named ? $nameSize * 0.3528 + 2 : 0.0;
+            $lines = $named ? $this->nameLines(self::text($name), $textW, $nameSize) : [];
+            $nameH = $named ? count($lines) * $nameSize * 0.3528 * 1.12 + 1 : 0.0;
             $textY = $y + ($h - $codeH - ($named ? $nameH + 2 : 0.0) - ($wide ? 0.0 : $side)) / 2;
             $pdf->SetXY($textX, $textY);
             $pdf->Cell($textW, $codeH, $code, 0, 0, 'C');
             if ($named) {
                 $pdf->SetFont('Helvetica', '', $nameSize);
-                $pdf->SetXY($textX, $textY + $codeH + 2);
-                $pdf->Cell($textW, $nameH, $this->fit(self::text($name), $textW), 0, 0, 'C');
+                foreach ($lines as $n => $line) {
+                    $pdf->SetXY($textX, $textY + $codeH + 2 + $n * $nameSize * 0.3528 * 1.12);
+                    $pdf->Cell($textW, $nameSize * 0.3528 * 1.12, $line, 0, 0, 'C');
+                }
             }
             $this->scanCode((string) $l['code'], $wide ? $x + 2 : $x + ($w - $side) / 2, $wide ? $y + ($h - $side) / 2 : $textY + $codeH + ($named ? $nameH + 2 : 0.0), $side);
         }
         $pdf->SetFont('Helvetica', '', 9);
         $pdf->SetAutoPageBreak(true, 18);
         return $this;
+    }
+
+    /**
+     * A place's name on its label (CW-1288): smaller, to 10 points, until it fits $w mm; else on two lines at a space, the second cut with "…" if
+     * it is still too long. $size: the size to start from in, the size used out.
+     *
+     * @return list<string> one line or two (Windows-1252)
+     */
+    private function nameLines(string $name, float $w, float &$size): array
+    {
+        $pdf = $this->pdf;
+        $room = $w - 2 * $pdf->cellPadding();
+        $pdf->SetFont('Helvetica', '', $size);
+        while ($pdf->GetStringWidth($name) > $room && $size > 10) {
+            $size = max(10.0, $size - 1);
+            $pdf->SetFont('Helvetica', '', $size);
+        }
+        if ($pdf->GetStringWidth($name) <= $room) {
+            return [$name];
+        }
+        $first = '';
+        foreach (explode(' ', $name) as $word) {
+            $longer = $first === '' ? $word : $first . ' ' . $word;
+            if ($pdf->GetStringWidth($longer) > $room) {
+                break;
+            }
+            $first = $longer;
+        }
+        return $first === '' ? [$this->fit($name, $w)] : [$first, $this->fit(ltrim(substr($name, strlen($first))), $w)];
     }
 
     /**
