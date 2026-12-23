@@ -332,14 +332,14 @@ final class BondEasyFixTest extends KernelUiTestCase
         try {
             $r = $web->post($post, ['csrf' => $t, 'right' => '360', 'reason' => 'a 0 too many'] + $f);
         } finally {
-            self::$appDb->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\PDOStatement::class, []]);
+            self::$appDb->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\PDOStatement::class]);
         }
         self::assertSame(1, $times);
         self::assertSame([409, 'correct_changed'], [$r->status, $r->errorCode()], $r->describe());
         self::assertSame([3500, 1], [self::held($ice, 'A2'), (int) self::$db->value("SELECT COUNT(*) FROM bond_doc WHERE kind = 'correction'")], 'only the other one');
         self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '3,500'), $r->text(), 'what it stands at now');
         $again = $web->post($post, ['csrf' => $t, 'form_key' => $r->form($post)['form_key'] ?? '', 'right' => '360', 'reason' => 'a 0 too many']);
-        self::assertSame(303, $again->status, $again->describe());
+        self::assertSame(303, $again->status, implode(' | ', array_slice(self::$log, -2)) . ' ' . $again->describe());
         self::assertSame(360, self::held($ice, 'A2'));
     }
 
