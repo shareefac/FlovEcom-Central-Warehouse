@@ -11491,27 +11491,21 @@
         halt(); // the whole save of another supplier is in: its packs and prices are to be seen before Confirm is pressed again (KG30)
         each(before, sinceThen);
       });
-      // A line as the supplier's whole save took it ($tr), and the row its answer drew. What was said of it not saved is said there still. The figures typed
-      // while that save was out go into their boxes and are saved as a change of their own; for another pack now, or for a product chosen meanwhile (never
-      // taken then), they are said.
+      // A line as the supplier's whole save took it ($tr), and the row its answer drew: what was put in it while that save was out is not saved, and is said;
+      // else what was said of it before is said there still.
       var sinceThen = function (tr) {
         var row = uidOf(tr) ? rowOf(uidOf(tr)) : null;
-        var since = row ? cells(tr).filter(function (el) { return el.value !== was(el) && el.value.trim() !== ''; }) : [];
-        var item = since.filter(function (el) { return el.getAttribute('data-kg-cell') === 'item'; })[0];
-        var figures = since.filter(function (el) { return el !== item; });
-        var boxes = figures.map(function (el) { return row.querySelector('input[data-kg-cell="' + el.getAttribute('data-kg-cell') + '"]'); });
-        var fits = !item && !!row && row.getAttribute('data-kg-upp') === tr.getAttribute('data-kg-upp') && boxes.indexOf(null) < 0;
-        var name = item ? item.value.trim() : tr.getAttribute('data-name') || '';
-        var said = (item ? [text(say('not-changed'), [name])] : []).concat(fits || figures.length === 0 ? []
-          : [text(say('typed-for'), [figures.map(function (el) { return el.value.trim(); }).join(', '), name])]);
-        if (said.length > 0) {
-          words(row, said.join(' '));
-        } else if (row && tr.getAttribute('data-live-words')) {
-          row.setAttribute('data-live-words', tr.getAttribute('data-live-words'));
-          drawWords(row);
+        var since = cells(tr).filter(function (el) { return el.value !== was(el) && el.value.trim() !== ''; });
+        var item = since.filter(function (el) { return el.getAttribute('data-kg-cell') === 'item'; }).map(function (el) { return el.value.trim(); });
+        var figures = since.filter(function (el) { return el.getAttribute('data-kg-cell') !== 'item'; }).map(function (el) { return el.value.trim(); });
+        var said = item.map(function (name) { return text(say('not-changed'), [name]); })
+          .concat(figures.length > 0 ? [text(say('typed-for'), [figures.join(', '), item[0] || tr.getAttribute('data-name') || ''])] : []).join(' ');
+        if (row && (said !== '' || tr.getAttribute('data-live-words'))) {
+          words(row, said || tr.getAttribute('data-live-words'));
         }
-        each(fits ? boxes : [], function (box, i) { box.value = figures[i].value; });
-        each(fits ? boxes : [], function (box) { left(row, box); });
+        if (row && said !== '') {
+          status('not-saved');
+        }
       };
 
       // What the grid hands over.

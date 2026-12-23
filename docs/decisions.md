@@ -18783,9 +18783,9 @@ new line not added yet goes when its product is changed (said on the line), and 
 the server works the price out (SP8). A price typed beside items per pack that are no whole number waits and goes with the right one, in one save.
 A line taken out (its removal waiting, out, or 0 packs) sends nothing more; what waited for it goes with it, and Undo puts the line back as it is
 stored, saying so when something typed was not saved (after 0 packs with the packs it had, as after x). The words of a refusal stay on their line until the person changes that line again or takes it
-out, also while the whole order is saved for another supplier; a refusal after them is said behind them, and a Confirm that waits stops whenever such words are drawn. A
-figure put in a line while that whole save is out goes into the line its answer draws and is saved as a change of its own; for another pack there, or beside a
-product chosen in that moment (never taken), it is said on the line. A new line refused for its packs, put right before the answer came, is added again by
+out, also while the whole order is saved for another supplier; a refusal after them is said behind them, and a Confirm that waits stops whenever such words are drawn. What is
+put in a line while that whole save is out (a figure, a product) is not saved and is said on the line its answer draws ("Not saved: 9.99. It was typed for
+Mint."), the bar saying "Not saved". A new line refused for its packs, put right before the answer came, is added again by
 itself unless the cursor is still in that box.
 
 **LS13. Tests.** Red first on main's code (`runs/livesave_red_all.log`: 26 tests): `LiveLinesTest` (every row of section 5's table, in place vs
