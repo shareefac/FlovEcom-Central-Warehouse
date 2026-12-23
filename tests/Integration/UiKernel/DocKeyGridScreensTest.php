@@ -970,7 +970,7 @@ final class DocKeyGridScreensTest extends KernelUiTestCase
         $buyer = $this->uiUser('buyer');
         $s = $this->supplier('Grid Keys Ltd');
         $d = $this->pos()->createDraft(Caller::staff($buyer['id']), (int) $s['id'], []);
-        $d = $this->pos()->saveDraft(Caller::staff($buyer['id']), $d->id, $d->version, [], [['sku_id' => self::makeSku('Keys pod'), 'packs' => 1]]);
+        $d = $this->pos()->saveDraft(Caller::staff($buyer['id']), $d->id, $d->version, [], [['sku_id' => self::makeSku('Keys pod'), 'packs' => 1, 'pack_price' => '1.00']]);
         $this->pos()->approve(Caller::staff($buyer['id']), $d->id, (new Documents(self::$db, DocumentHandlers::all(self::$db)))->get($d->id)->version);
         $web = $this->signIn($buyer);
         $list = $web->get('/ui/purchasing/orders');
@@ -1028,8 +1028,8 @@ final class DocKeyGridScreensTest extends KernelUiTestCase
             DocGrid::FIELD => self::grid([['si' => (int) $siAx['id'], 'q' => '1', 'p' => '1.00']])] + $f); // £: read as the save reads it (Codex finding 8)
         self::assertSame("/ui/purchasing/orders/{$d->id}?notice=supplier_changed&unpriced=1#scan", $r->location(), self::why($r));
         self::assertSame((int) $b['id'], (int) self::$db->value('SELECT supplier_id FROM purchase_order WHERE document_id = ?', [$d->id]));
-        self::assertSame([[(int) $siBx['id'], 2, '1.5000'], [(int) $siBy['id'], 2, '10.8000'], [0, 1, '3.0000'], [(int) $siBx['id'], 1, '1.5000']], self::poLines($d->id),
-            'x at B\'s price; y in B\'s 6-pack, 12 units kept, the typed 1.80 a unit kept; z (B sells none) kept; the new line moved too');
+        self::assertSame([[(int) $siBx['id'], 2, '1.5000'], [(int) $siBy['id'], 2, '10.8000'], [0, 1, '0.0000'], [(int) $siBx['id'], 1, '1.5000']], self::poLines($d->id),
+            'x at B\'s price; y in B\'s 6-pack, 12 units kept, the typed 1.80 a unit kept; z (B sells none) kept, without A\'s price (CW-1301, SP9); the new line moved too');
         self::assertSame([$x, $y, $z, $x], array_column(self::poItems($d->id), 0), 'never a line dropped');
         self::assertNull(self::$db->value('SELECT supplier_code FROM po_line WHERE document_id = ? AND line_no = 3', [$d->id]), 'the old supplier\'s code gone');
         $ed = $web->follow($r);
