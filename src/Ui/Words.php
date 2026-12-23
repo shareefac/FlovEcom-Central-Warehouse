@@ -7380,7 +7380,7 @@ final class Words
         // --- end of pack PO
     ];
 
-    /** Notices after a click on a purchase order (PurchaseOrdersController::NOTICES). %s: the PO number or the limit. */
+    /** Notices after a click on a purchase order (PurchaseOrdersController::NOTICES). %s: the PO number, the limit or how many lines. */
     public const PO_NOTICE = [
         'created' => 'Draft order started. Scan or search to add products, then press "Confirm order".',
         'saved' => 'Saved: your changes to the draft.',
@@ -7405,6 +7405,8 @@ final class Words
         'removed' => 'Removed from the order.', // PO on one page (PX4): a row's remove
         'supplier_changed' => 'Saved: the supplier is changed. The lines stayed; their prices are the new supplier\'s where it has them.', // KG30
         'supplier_not_confirmed' => 'Saved, but not confirmed: the supplier is changed. Check the packs and prices, they are the new supplier\'s now. Then press Confirm.', // SP9
+        'prices_not_confirmed_one' => 'Saved, but not confirmed: CW filled in the price of 1 line. Check it, then press Confirm.', // SP9
+        'prices_not_confirmed' => 'Saved, but not confirmed: CW filled in the prices of %s lines. Check them, then press Confirm.',
         'approved_review' => 'Saved: you said OK.',
         'approved_posted' => 'Done: the order has its PO number now, in the buyer\'s name.',
         'rejected_recorded' => 'Saved: you said not OK. The buyer will cancel or correct the order.',

@@ -52,7 +52,7 @@ use CW\Ui\Words;
  */
 final class PurchaseOrdersController
 {
-    /** The notices named in a redirect (their words: Words::PO_NOTICE; `approved`, `submitted`, `cancelled_posted` name a number). */
+    /** The notices named in a redirect (their words: Words::PO_NOTICE; `approved`, `submitted`, `cancelled_posted`, `prices_not_confirmed` name a number). */
     public const NOTICES = Words::PO_NOTICE;
     /** The status filter (the URL values stay; their words: Words::PO_FILTER). */
     public const STATE_FILTERS = Words::PO_FILTER;
@@ -318,15 +318,15 @@ final class PurchaseOrdersController
             $lines = self::withCharge($req, $lines);
             $r = FormOnce::run($ctx, 'ui.po.create', self::request($req), function (Db $db) use ($ctx, $sid, $header, $lines, $ask): OpResult {
                 $svc = $this->service($ctx);
-                $lines = $svc->moveLines(0, $sid, $lines); // a line picked before the supplier box changed: the chosen supplier's (KG30)
+                $moved = $svc->moveLines(0, $sid, $lines); // a line picked before the supplier box changed: the chosen supplier's (KG30)
                 $d = $svc->createDraft($ctx->caller(), $sid, []);
-                $res = $this->apply($ctx, $svc, $d->id, $d->version, $header, $lines, $ask);
+                $res = $this->apply($ctx, $svc, $d->id, $d->version, $header, $moved, $ask, $lines);
                 if ($res['status'] === 'choices' || $res['status'] === 'not_found') {
                     // Nothing to keep yet: the draft goes with the rest of the transaction, and the page shows the choices or says so.
                     throw new CwException('one_page_' . $res['status'], '', $res['status'] === 'choices' ? 200 : 422, ['choices' => $res['choices'] ?? []]);
                 }
                 $status = $res['status'] === 'saved' ? 'created' : $res['status'];
-                return OpResult::of(303, ['result' => $status, 'document_id' => $d->id, 'redirect' => self::after($d->id, $status)]);
+                return OpResult::of(303, ['result' => $status, 'document_id' => $d->id, 'redirect' => self::after($d->id, $status, $res['filled'] ?? null)]);
             });
         } catch (CwException $e) {
             $extra = ['typed' => self::askedEmpty($e, $req->post, $new ?? [], $keys ?? []), 'q' => $ask['q'], 'packs' => $req->field('packs') ?? '1', 'formKey' => PoAddNew::keyAgain($ctx, $e),
@@ -579,9 +579,10 @@ final class PurchaseOrdersController
      * @param array<string, mixed> $header
      * @param list<array<string, mixed>> $lines
      * @param array{action: string, q: string, packs: int, si: ?int, sku: ?int} $ask
-     * @return array{status: string, document: Document, choices?: list<array<string, mixed>>, unpriced?: int}
+     * @param list<array<string, mixed>>|null $sent the lines as the page sent them, when they were moved to another supplier since (a new order)
+     * @return array{status: string, document: Document, choices?: list<array<string, mixed>>, unpriced?: int, filled?: int}
      */
-    private function apply(Context $ctx, PurchaseOrders $svc, int $id, int $version, array $header, array $lines, array $ask): array
+    private function apply(Context $ctx, PurchaseOrders $svc, int $id, int $version, array $header, array $lines, array $ask, ?array $sent = null): array
     {
         $adding = $ask['action'] === 'new_item' || ($ask['action'] === 'add' && ($ask['si'] !== null || $ask['sku'] !== null || $ask['q'] !== ''));
         if ($adding && ($ask['packs'] < 1 || $ask['packs'] > PoMath::MAX_PACKS)) {
@@ -602,6 +603,9 @@ final class PurchaseOrdersController
             : ['status' => 'saved', 'document' => $doc];
         if ($ask['action'] === 'approve' && $saved['status'] === 'supplier_changed') {
             return ['status' => 'supplier_not_confirmed'] + $saved; // the new supplier's packs and prices are looked at first, then confirmed (SP9)
+        }
+        if ($ask['action'] === 'approve' && ($n = $svc->pricesNotGiven($id, $sent ?? $lines)) > 0) {
+            return ['status' => 'prices_not_confirmed', 'filled' => $n] + $saved; // so are prices this save filled in: the page did not show them (SP9)
         }
         switch ($ask['action']) {
             case 'approve':
@@ -627,11 +631,14 @@ final class PurchaseOrdersController
         }
     }
 
-    /** Where a done form leads: the draft's page with its notice (at the scan box, after anything but a confirmation or a new supplier). */
-    private static function after(int $id, string $status, ?int $unpriced = null): string
+    /** Where a done form leads: the draft's page with its notice (at the scan box, after anything but a confirmation or a new supplier); $n: the lines it counts. */
+    private static function after(int $id, string $status, ?int $n = null): string
     {
-        return Html::url('/ui/purchasing/orders/' . $id, ['notice' => $status]
-            + (in_array($status, ['supplier_changed', 'supplier_not_confirmed'], true) ? ['unpriced' => (int) $unpriced] : []))
+        return Html::url('/ui/purchasing/orders/' . $id, ['notice' => $status] + match ($status) {
+            'supplier_changed', 'supplier_not_confirmed' => ['unpriced' => (int) $n],
+            'prices_not_confirmed' => ['filled' => (int) $n],
+            default => [],
+        })
             . (in_array($status, ['approved', 'submitted', 'supplier_added'], true) ? '' : '#scan');
     }
 
@@ -909,6 +916,8 @@ final class PurchaseOrdersController
             'submitted' => Words::say('PO_NOTICE', 'submitted', Html::money((int) $ctx->documents()->typeInfo('PO')['approval_limit_units'])),
             'cancelled_posted' => Words::say('PO_NOTICE', 'cancelled_posted',
                 (string) ($ctx->db->value("SELECT number FROM document WHERE reverses_id = ? AND number IS NOT NULL ORDER BY id DESC LIMIT 1", [$doc->id]) ?? '')),
+            'prices_not_confirmed' => ($n = UiRequest::id($ctx->req->param('filled')) ?? 1) === 1 ? Words::PO_NOTICE['prices_not_confirmed_one']
+                : Words::say('PO_NOTICE', 'prices_not_confirmed', number_format(min($n, 99999))),
             default => Words::PO_NOTICE[$key],
         };
     }
@@ -1092,7 +1101,7 @@ final class PurchaseOrdersController
                         throw new CwException('one_page_' . $res['status'], '', $res['status'] === 'choices' ? 200 : 422, ['choices' => $res['choices'] ?? []]);
                     }
                     return OpResult::of(303, ['result' => $res['status'], 'document_id' => $id,
-                        'redirect' => self::after($id, $res['status'] === 'saved' && $remove !== null ? 'removed' : $res['status'], $res['unpriced'] ?? null)]);
+                        'redirect' => self::after($id, $res['status'] === 'saved' && $remove !== null ? 'removed' : $res['status'], $res['unpriced'] ?? $res['filled'] ?? null)]);
                 });
                 return FormOnce::redirect($r);
             }
@@ -1129,7 +1138,7 @@ final class PurchaseOrdersController
             return $this->page($ctx, $id, 422, new CwException('not_found', Words::say('BUY_ERROR', 'not_found', $q), 422), null, ['q' => $q,
                 'packs' => $req->field('packs') ?? '1'] + $unsaved);
         }
-        return HtmlResponse::redirect(self::after($id, $result['status'] === 'saved' && $remove !== null ? 'removed' : $result['status'], $result['unpriced'] ?? null));
+        return HtmlResponse::redirect(self::after($id, $result['status'] === 'saved' && $remove !== null ? 'removed' : $result['status'], $result['unpriced'] ?? $result['filled'] ?? null));
     }
 
     /** The lines file import (multipart `file`, `mode` append | replace, `version`): all or nothing. */

@@ -1239,6 +1239,23 @@ final class PurchaseOrders
         return true;
     }
 
+    /**
+     * How many lines of a draft just saved hold a price that is not the one given for them ($given: the lines as they came, in the save's order): one filled in
+     * for an empty price, worked out again for other items per pack (SP8) or taken from another supplier (KG30). Nobody saw it yet, so a Confirm that came
+     * with them waits (SP9). A line without a price is not counted: Confirm asks about it (SP10).
+     *
+     * @param list<array<string, mixed>> $given
+     */
+    public function pricesNotGiven(int $id, array $given): int
+    {
+        $n = 0;
+        foreach ($this->db->all("SELECT line_no, pack_price FROM po_line WHERE document_id = ? AND kind = 'item' AND pack_price > 0", [$id]) as $l) {
+            $price = trim((string) ($given[(int) $l['line_no'] - 1]['pack_price'] ?? ''));
+            $n += $price === '' || PoMath::e4(SupplierItems::packPrice($price)) !== PoMath::e4((string) $l['pack_price']) ? 1 : 0;
+        }
+        return $n;
+    }
+
     /** How many of an order's products its supplier has no price for (SP9: "N lines have no price from X yet"). */
     public function withoutSupplierPrice(int $id): int
     {
