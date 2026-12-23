@@ -161,7 +161,7 @@ $out['refresh']['from_a_delivery_or_invoice'] = count(array_filter($prices->of($
 RecordingStatement::$sql = [];
 $prices->of(array_slice($rows, 0, 500));
 $out['statements_per_500'] = count(RecordingStatement::$sql);
-[$out['site_view']['lines_ms'], $l] = $ms(static fn (): array => $list->lines(['stock' => 'site']));
+[$out['site_view']['lines_ms'], $l] = $ms(static fn (): array => $list->lines(ReorderList::filters(['stock' => 'site', 'show' => 'all'])));
 $out['site_view']['lines'] = count($l);
 [$out['site_view']['prices_ms']] = $ms(static fn (): array => $prices->of($rows));
 RecordingStatement::$sql = [];
