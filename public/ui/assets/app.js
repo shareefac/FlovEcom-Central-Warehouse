@@ -6368,7 +6368,7 @@
     var now = ''; // the scan whose turn it is
     var last = null; // the line of the last scan that found one: the cursor goes to its units
     var notes = []; // the sentences of these scans: they stay until the next one
-    var later = null; // a list to open as soon as the label being read in is whole
+    var choosing = false; // the products of a place are asked: a label read meanwhile waits too
     var SLOW = 5000;
 
     // ---- what the bar says: a refusal (red), a note, "Looking up", or (heard, not seen: the marked line shows it) what was found ------------
@@ -6521,28 +6521,18 @@
         });
       }
     };
-    var choosing = null; // the products of a place are asked: a label read meanwhile waits
     var choose = function (field, then) {
-      var open = function () {
-        choosing = field.kind === 'product' ? field : null;
-        field.pick = function (li) {
-          choosing = null;
-          then(li);
-          done();
-        };
-        on.open(field, '');
+      var read = box.value; // the next label, half read into the box: it goes on in the list's search bar
+      box.value = '';
+      choosing = field.kind === 'product';
+      field.pick = function (li) {
+        choosing = false;
+        then(li);
+        done();
       };
-      if (box.value.trim() === '') {
-        open();
-      } else {
-        later = open;
-      }
-    };
-    var read = function () { // the box is empty again: the list that waited for it
-      if (later && box.value.trim() === '') {
-        var open = later;
-        later = null;
-        open();
+      on.open(field, read);
+      if (choosing) {
+        on.panel.querySelector('input').placeholder = field.label; // "Products on A3"
       }
     };
 
@@ -6557,9 +6547,7 @@
       if (text !== '') {
         ask(text);
       }
-      read();
     });
-    box.addEventListener('input', read);
     on.panel.addEventListener('keydown', function (ev) {
       var find = ev.target;
       if (choosing && ev.key === 'Enter' && !ev.isComposing && /^\s*[a-z]{1,2}[1-9](-[1-9][0-9]?)?\s*$/i.test(find.value || '')) {
@@ -6573,7 +6561,7 @@
     box.addEventListener('pointerdown', function () { box.setAttribute('inputmode', 'text'); }); // touched: someone types the code by hand
 
     // ---- Units ---------------------------------------------------------------------------------------------------------------------------------
-    // The product's barcode at the end of a run of figures too long for units (a GTIN by its check digit), or ''.
+    // Eight figures or more are never units: the product's barcode at their end (a GTIN by its check digit), else all of them.
     var barcodeIn = function (figures) {
       return [figures.length, 13, 12, 14, 8].filter(function (n) {
         var sum = 0;
@@ -6581,7 +6569,7 @@
           sum += parseInt(figures.charAt(figures.length - 1 - i), 10) * (i % 2 === 0 ? 1 : 3);
         }
         return [8, 12, 13, 14].indexOf(n) >= 0 && n <= figures.length && sum % 10 === 0;
-      }).map(function (n) { return figures.slice(-n); })[0] || '';
+      }).map(function (n) { return figures.slice(-n); })[0] || figures;
     };
     // What was scanned into a units box ("300A1-2", "A1-2"), '' when it holds units only. The box keeps the figures before a label, or what it held when the
     // scan took their place. Where units end and a barcode begins cannot be told ("30" "0123" or "300" "123"): the units are asked again, never guessed.
@@ -6597,11 +6585,6 @@
       return text;
     };
     var isUnits = function (el) { return /^qty_/.test(el.name || ''); };
-    form.addEventListener('focusin', function (ev) {
-      if (isUnits(ev.target)) {
-        ev.target.maxLength = 120; // a label read here is read whole; units over 7 figures are refused as before
-      }
-    });
     form.addEventListener('beforeinput', function (ev) { // the first key over a selected (or empty) box takes its place: what it held is kept
       var el = ev.target;
       if (isUnits(el) && el.selectionStart === 0 && el.selectionEnd === el.value.length) {
@@ -6650,6 +6633,8 @@
           row.removeAttribute('data-scanned');
           row.classList.remove('sc-now');
         }
+        unitsOf(row).maxLength = 120; // a label read here is read whole; units over 7 figures are refused as before
+        unitsOf(row).setAttribute('enterkeyhint', 'next'); // a phone's keypad sends Enter then, instead of going to the next box by itself
         row.classList.toggle('sc-rest', empty && one);
         one = one || empty;
       });

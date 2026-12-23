@@ -109,7 +109,7 @@ final class Words
         // CW-1198 (0088): Profit > Dashboard
         'DASH',
         // CW-1279 (0107): the Bond section
-        'BOND', 'BOND_KIND', 'BOND_STATUS', 'BOND_DUTY', 'BOND_ERROR', 'BOND_NOTICE'];
+        'BOND', 'BOND_KIND', 'BOND_STATUS', 'BOND_DUTY', 'BOND_ERROR', 'BOND_NOTICE', 'BOND_SCAN'];
 
     // ------------------------------------------------------------------------------------------------------------------
     // 1.1 Products and websites

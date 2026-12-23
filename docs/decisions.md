@@ -26155,8 +26155,9 @@ whole number above 0 it stays and says so (a scanner that sends two Enters does 
 and product on a line already: the cursor goes to that line's units, selected, and the bar says so: never a second line of the same.
 
 **SC4. A scan is taken wherever the cursor is.** In the units ("300A1-2", "A1-2"): the figures before the label stay, or what the box held when the scan took
-its place; the rest is looked up; no letter is left in the units. A product's barcode there is known by its length and check digit; figures typed right
-before it are NOT kept, because where they end cannot be told ("30" + "0123.." or "300" + "123.."): the units are asked again rather than guessed.
+its place; the rest is looked up; no letter is left in the units. Eight figures or more are never units: the barcode at their end is found by its length and
+check digit (none: all of them are looked up). Figures typed right before a barcode are NOT kept, because where they end cannot be told ("30" + "0123.."
+or "300" + "123.."): the units are asked again rather than guessed.
 In no field, or on a button: the first key brings the cursor to the scan box, so the scanner's Enter never presses the button. A closed dropdown
 keeps BE1 (its list opens with what is typed).
 
@@ -26174,12 +26175,13 @@ its places' list is open: the place's label scanned there answers it.
 all: nothing is filled, a late answer is dropped, and the sentence names that scan and the ones that waited behind it (they are to be scanned again:
 kept, they could come in minutes later, unseen). A session that ended says so; what was typed stays on the page. "Take out" pressed while a label is
 still in the box or on its way sends nothing: it is looked up first and the bar says why. While the next label is being read into the box the cursor is
-not taken from it.
+not taken from it (a choice that opens just then takes the half-read label into its search bar, and the label waits as the others do).
 
 **SC8. The handheld (360 x 640) is the main device.** The bar is at the top edge, the line just scanned right under it with its product in full, place and
 units side by side so that the line stands over the phone's keypad, "Take out" at the bottom edge (the house's save bar); the app's top bar scrolls away
 and the tab bar makes room, as on a decision page. Empty lines after the next one are not shown. The box asks for no on-screen keyboard (inputmode none)
-until it is touched: then the code can be typed.
+until it is touched: then the code can be typed. The units have enterkeyhint="next": the keypad's own key then sends Enter instead of
+going to the next box by itself.
 
 **SC9. No camera, no library.** The kernel's Permissions-Policy (camera=()) stays. The scanner must send Enter or Tab after the code, as it does for the
 bench and the receiving pages.
