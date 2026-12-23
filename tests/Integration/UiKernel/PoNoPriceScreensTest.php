@@ -429,6 +429,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::ORDER['withdraw'], $text);
         self::assertStringNotContainsString($free, $text);
         self::assertStringNotContainsString('Type the price per pack', $text);
+        self::$db->exec('UPDATE po_line SET pack_price = 1 WHERE document_id = ? AND line_no = 2', [$id]); // its amounts agree again
         // Confirmed: nothing is said, as before.
         $id = $this->draft($bid, $sid, [['supplier_item_id' => $big, 'packs' => 1], ['supplier_item_id' => $a, 'packs' => 2]]);
         self::assertSame(303, $this->confirm($web, $id, self::asked($this->confirm($web, $id), [self::named(2, 'Waiting free a')]))->status);

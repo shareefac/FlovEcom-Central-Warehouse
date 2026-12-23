@@ -616,7 +616,7 @@ final class PurchaseOrders
                 $cur = $this->liveLine($id, $uid) ?? throw $this->gone($id, $uid);
                 $line = self::asLine($cur);
                 $other = array_key_exists('supplier_item_id', $fields) || array_key_exists('sku_id', $fields);
-                if ($other && $this->sameProduct($cur, $fields)) {
+                if ($other && self::sameProduct($cur, $fields)) {
                     $other = false;
                     if (trim((string) ($fields['pack_price'] ?? '')) === '') {
                         unset($fields['pack_price']); // the page empties the box when a product is chosen: not a price taken off
@@ -666,21 +666,20 @@ final class PurchaseOrders
     }
 
     /**
-     * Whether the product fields sent for a line name the product and pack it has already (setLine): its own supplier item, still in the pack the line
-     * was ordered in; or, of an item alone, the same item with the same items per pack (none: 1, as a line of another product has it).
+     * Whether the product fields sent for a line name the product and pack it has already (setLine): its own supplier item (its pack cannot change while
+     * a draft uses it: SupplierItems); or, of an item alone, the same item with the same items per pack (none: 1, as a line of another product has it).
      *
      * @param array<string, mixed> $cur liveLine()
      * @param array<string, mixed> $fields
      */
-    private function sameProduct(array $cur, array $fields): bool
+    private static function sameProduct(array $cur, array $fields): bool
     {
         $id = static fn (mixed $v): ?string => $v === null ? null : trim((string) $v);
         if ($cur['kind'] !== 'item') {
             return false;
         }
         if (($fields['supplier_item_id'] ?? null) !== null) {
-            return $id($fields['supplier_item_id']) === $id($cur['supplier_item_id'])
-                && (int) $this->db->value('SELECT units_per_pack FROM supplier_item WHERE id = ?', [(int) $cur['supplier_item_id']]) === (int) $cur['units_per_pack'];
+            return $id($fields['supplier_item_id']) === $id($cur['supplier_item_id']);
         }
         return $cur['supplier_item_id'] === null && $id($fields['sku_id'] ?? null) === $id($cur['sku_id']) && $id($fields['units_per_pack'] ?? 1) === $id($cur['units_per_pack']);
     }

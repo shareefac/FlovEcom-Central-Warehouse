@@ -137,7 +137,9 @@ final class Migration0109Test extends IntegrationTestCase
             . "FROM config_change WHERE subject_type = 'setting' AND subject_key = ?", [self::KEY])), 'what 0037 wrote');
         $as = static function (string $value, int $provisional, string $baseline) use ($db): void {
             $db->pdo()->exec("UPDATE app_setting SET value_json = CAST('{$value}' AS JSON), provisional = {$provisional} WHERE setting_key = '" . self::KEY . "'");
-            $db->pdo()->exec("UPDATE config_change SET state = CAST('{$baseline}' AS JSON) WHERE subject_type = 'setting' AND subject_key = '" . self::KEY . "'");
+            foreach (['{}', $baseline] as $state) { // MySQL leaves a JSON 1.0 as it is when it is set to 1: emptied first
+                $db->pdo()->exec("UPDATE config_change SET state = CAST('{$state}' AS JSON) WHERE subject_type = 'setting' AND subject_key = '" . self::KEY . "'");
+            }
         };
         foreach (['off already, as 0109 leaves it' => ['false', 0, '{"value": "true", "provisional": 1}'], 'the value a JSON true' => ['true', 1, '{"value": true, "provisional": 1}'],
             'provisional a JSON true' => ['true', 1, '{"value": "true", "provisional": true}'], 'provisional a text' => ['true', 1, '{"value": "true", "provisional": "1"}'],
