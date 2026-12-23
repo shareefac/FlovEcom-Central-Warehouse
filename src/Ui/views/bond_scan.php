@@ -1,6 +1,6 @@
 <?php
 // The scan bar of New take-out (CW-1308; docs/decisions.md SC1-SC12; the owner, 23 Dec 2026: "when i scan the code ... it load the product then staff just
-// have to enter in the qunity taken"): one big box over the lines. A handheld types what the label's QR code says (the place's code, BW29) and sends Enter: the
+// have to enter in the qunity taken"): one big box over the lines. A handheld types what the label's barcode says (the place's code, BW29) and sends Enter: the
 // product and the place come into the next empty line, the cursor into its units (app.js, scan-take-out). Hidden until the script shows it (without it the form is
 // as it was) and outside the form: nothing of it is ever sent. $start: the cursor begins here (a new, empty form). What the script says comes from its data-*.
 ?>
