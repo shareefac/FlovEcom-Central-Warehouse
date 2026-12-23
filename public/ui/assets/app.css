@@ -4604,6 +4604,63 @@ table.bond-places-table th.c-at { width: 13rem; }
 }
 @media print { .bp-panel, .bond-do { display: none; } }
 /* ==== end bond-easy ================================================================================================================ */
+
+/* ==== scan-take-out (CW-1308; docs/decisions.md SC1-SC10): the scan bar of New take-out (app.js, scan-take-out) ======================================
+   One card over the lines, as wide as they are, always in sight: the big box with its scan mark (drawn here: four corners and the line of light, 2 px as the
+   icons' stroke), what to do beside it, or the one sentence of the last scan. A phone is the main device: the bar at the top edge, the line just scanned right
+   under it, Take out at the bottom; the app's own two bars make room as they do for a decision page. */
+.sc-bar {
+  position: sticky; top: 0; z-index: 6; display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); align-items: center; column-gap: 20px;
+  margin: 0 0 12px; padding: 12px; background: var(--card); border: 1px solid var(--hairline); border-radius: var(--r-14);
+}
+.sc-box { position: relative; display: flex; align-items: center; min-width: 0; }
+.sc-box > input[type="text"] { min-height: 56px; padding: 8px 16px 8px 54px; border: 1.5px solid var(--accent); font: 600 18px/24px var(--font); }
+.sc-box > input::placeholder { color: var(--ink-muted); font-weight: 500; }
+.sc-mark { position: absolute; left: 16px; width: 24px; height: 24px; color: var(--accent); pointer-events: none; }
+.sc-mark::before {
+  content: ""; position: absolute; inset: 1px; border: 2px solid currentColor; border-radius: 6px;
+  -webkit-mask: linear-gradient(var(--mask), var(--mask)) 0 0 / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 0 / 7px 7px no-repeat,
+    linear-gradient(var(--mask), var(--mask)) 0 100% / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 100% / 7px 7px no-repeat;
+  mask: linear-gradient(var(--mask), var(--mask)) 0 0 / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 0 / 7px 7px no-repeat,
+    linear-gradient(var(--mask), var(--mask)) 0 100% / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 100% / 7px 7px no-repeat;
+}
+.sc-mark::after { content: ""; position: absolute; left: 5px; right: 5px; top: 11px; height: 2px; border-radius: 1px; background: currentColor; }
+.sc-hint, .sc-said { grid-column: 2; grid-row: 1; margin: 0; font: 400 14px/20px var(--font); overflow-wrap: anywhere; }
+.sc-hint, .sc-said[data-state="wait"] { color: var(--ink-muted); }
+.sc-said[data-state="bad"], .sc-said[data-state="note"] { padding: 8px 12px; border-radius: var(--r-10); font-weight: 600; }
+.sc-said[data-state="bad"] { background: var(--sf-red); color: var(--sf-red-ink); }
+.sc-said[data-state="note"] { background: var(--needs-bg); color: var(--needs-ink); }
+.sc-said:empty { padding: 0; }
+.sc-said[data-state="found"] { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); } /* heard; seen on the marked line */
+.has-scan tr[data-bond-line] { scroll-margin-top: calc(var(--sc-h, 96px) + 12px); }
+.has-scan tr.sc-now > td { background: var(--accent-soft); }
+.has-scan tr.sc-now > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+@media (max-width: 699.98px) {
+  .sc-bar { grid-template-columns: minmax(0, 1fr); margin: 0 calc(var(--gutter) * -1) 12px; padding: 10px var(--gutter); border-width: 1px 0; border-radius: 0; box-shadow: var(--shadow-up); }
+  .sc-hint, .sc-said { grid-column: 1; grid-row: auto; font-size: 13px; line-height: 18px; }
+  .sc-hint, .sc-said:not(:empty) { margin-top: 8px; }
+  .sc-bar.is-used > .sc-hint { display: none; }
+  body:has(.sc-bar:not([hidden])) .appbar { position: relative; }
+  body:has(.sc-bar:not([hidden])) .tabbar { display: none; }
+  body:has(.sc-bar:not([hidden])) { padding-bottom: 0; }
+  body:has(.sc-bar:not([hidden])) .actions.sticky { bottom: 0; margin: 0 calc(var(--gutter) * -1); padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom)); border-radius: 0; }
+  html:has(.sc-bar:not([hidden])) { scroll-padding-bottom: 88px; }
+}
+/* The line as a card: its number at the product's label, the place and the units side by side: the whole line stands over the phone's keypad. Empty lines after
+   the next one wait out of sight. */
+@container (max-width: 640px) {
+  .has-scan table.stack.doc-lines.bond-form-lines tr[data-bond-line] { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 14px; }
+  .has-scan table.stack.doc-lines.bond-form-lines tr.sc-rest:not(.bond-bad) { display: none; }
+  .has-scan table.stack.doc-lines.bond-form-lines tr.sc-now { border: 2px solid var(--accent); padding: 9px 13px; }
+  .has-scan table.stack.doc-lines.bond-form-lines tr.sc-now > td { background: none; box-shadow: none; }
+  .has-scan table.stack.bond-form-lines td.c-no[data-label] { display: flex; grid-column: 2; grid-row: 1; justify-self: end; align-self: start; gap: 4px; padding: 6px 0; font-size: 12px; line-height: 20px; }
+  .has-scan table.stack.bond-form-lines td.c-field.c-field:nth-child(2) { grid-row: 1; }
+  .has-scan table.stack.bond-form-lines td.c-field.c-field:nth-child(3) { grid-column: 1; }
+  .has-scan table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] { grid-column: 2; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: start; }
+  .has-scan table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] > .bond-of { grid-column: 1; }
+}
+@media print { .sc-bar { display: none; } }
+/* ==== end scan-take-out ============================================================================================================ */
 /* ---------- chat. The staff chat (CW-1271; PLAN 4.1-4.4; docs/decisions.md CH1-CH40): a round bubble at the bottom right with the unread number,
    and above it a panel (380 x 560; on a phone 699 px or less a full-screen sheet). The script lifts the bubble 12 px above the highest bar shown
    at the bottom (--chat-lift: the phone's tab bar, a document's bar, a list's bulk bar, a decide bar) and the toast above the bubble. Under the

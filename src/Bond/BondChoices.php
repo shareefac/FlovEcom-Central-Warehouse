@@ -31,16 +31,18 @@ final class BondChoices
      * The products of a line. put_in: the items allowed in the bond, `units` what the warehouse here holds of each, only with $showHere (a job that sees
      * only the bond sees no stock figure of the warehouse here: null), the ones with stock here first. take_out, move: what the bond holds now, `units`
      * all its places together, `one` the place when only ONE holds it and it is not being counted. count: the allowed items, no figure (a blind count).
+     * $place (take_out, move): only what that place holds, its units there (CW-1308, SC6).
      *
      * @return array{rows: list<array{sku_id: int, code: string, name: string, units: ?int, one: ?string, exact: bool}>, more: bool}
      */
-    public function products(int $bondId, string $kind, string $q = '', bool $showHere = false): array
+    public function products(int $bondId, string $kind, string $q = '', bool $showHere = false, string $place = ''): array
     {
         [$where, $args, $exact, $exactArgs] = self::find($q);
         if ($kind === 'take_out' || $kind === 'move') {
             $rows = $this->db->all("SELECT k.id, k.code, k.name, SUM(s.qty) AS units, COUNT(*) AS places, MAX(p.open_count_doc_id IS NOT NULL) AS counting, MIN(p.code) AS place, "
                 . "MIN(p.name) AS place_name, {$exact} AS hit FROM bond_stock s JOIN bond_place p ON p.id = s.place_id AND p.warehouse_id = ? JOIN sku k ON k.id = s.sku_id "
-                . "WHERE s.qty > 0{$where} GROUP BY k.id, k.code, k.name ORDER BY hit DESC, k.name, k.id LIMIT " . (self::SHOWN + 1), [...$exactArgs, $bondId, ...$args]);
+                . 'WHERE s.qty > 0' . ($place === '' ? '' : ' AND p.code = ?') . "{$where} GROUP BY k.id, k.code, k.name ORDER BY hit DESC, k.name, k.id LIMIT " . (self::SHOWN + 1),
+                [...$exactArgs, $bondId, ...($place === '' ? [] : [$place]), ...$args]);
         } elseif ($kind === 'put_in' && $showHere) {
             $rows = $this->db->all("SELECT k.id, k.code, k.name, COALESCE(h.on_hand, 0) AS units, {$exact} AS hit FROM bond_item i JOIN sku k ON k.id = i.active_sku_id "
                 . 'LEFT JOIN stock_balance h ON h.sku_id = k.id AND h.warehouse_id = (SELECT w.id FROM warehouse w WHERE w.code = ?) '
@@ -107,6 +109,82 @@ final class BondChoices
             . "WHERE s.sku_id = ? AND s.qty > 0 AND p.warehouse_id = ?{$where} ORDER BY hit DESC, p.sort_key, p.id LIMIT " . (self::SHOWN + 1), [$code, $skuId, $bondId, ...$args]);
         return self::shown($rows, static fn (array $r): array => ['place_id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => self::flat((string) $r['name']),
             'units' => (int) $r['qty'], 'off' => $r['open_count_doc_id'] === null ? null : 'counting', 'exact' => (int) $r['hit'] === 1]);
+    }
+
+    /**
+     * What a scan on New take-out names (CW-1308; docs/decisions.md SC5-SC7): the label of a place (its code, read as the form's box reads it:
+     * BondViews::placeNamed, spaces inside the code forgiven too), else a product's barcode or CW number (as the lists read them: SearchText), named exactly;
+     * words name nothing here. `rows`: a place: each product on it with its units there and `one` = the place; a product: itself, with `one` when ONE place
+     * holds it, null when several do (`units` all of them together). No rows: `why`, a word of Words::BOND_SCAN, and its `args`. ONE statement at most, no lock.
+     *
+     * @return array{rows: list<array{sku_id: int, code: string, name: string, units: int, one: ?string}>, why: string, args: list<string>}
+     */
+    public function scan(int $bondId, string $text): array
+    {
+        $text = trim($text);
+        $no = static fn (string $why, string ...$args): array => ['rows' => [], 'why' => $why, 'args' => array_values($args)];
+        if ($text === '') {
+            return $no('nothing');
+        }
+        $named = BondViews::placeNamed((string) preg_replace('/^([a-z]{1,2})\s*([1-9])(?:\s*(-)\s*([1-9]\d?))?(?=\s|$)/iDu', '$1$2$3$4', $text));
+        return $named !== null ? $this->scanPlace($bondId, $named, $no, $text) : $this->scanProduct($bondId, $no, $text);
+    }
+
+    /** @param array{code: string, rest: string} $named @param \Closure(string, string...): array<string, mixed> $no @return array<string, mixed> scan()'s */
+    private function scanPlace(int $bondId, array $named, \Closure $no, string $text): array
+    {
+        $rows = $this->db->all('SELECT p.name AS place_name, p.is_active, p.open_count_doc_id, p.parent_id IS NULL AND EXISTS (SELECT 1 FROM bond_place c WHERE c.parent_id = p.id '
+            . 'AND c.is_active = 1) AS split, k.id, k.code, k.name, s.qty FROM bond_place p LEFT JOIN (bond_stock s JOIN sku k ON k.id = s.sku_id) ON s.place_id = p.id AND s.qty > 0 '
+            . 'WHERE p.warehouse_id = ? AND p.code = ? ORDER BY k.name, k.id LIMIT ' . self::SHOWN, [$bondId, $named['code']]);
+        $code = $named['code'];
+        if ($rows === [] || !BondViews::isPlaceNamed($named, (string) $rows[0]['place_name'])) {
+            return $no('unknown', $text);
+        }
+        return match (true) {
+            (int) $rows[0]['is_active'] === 0 => $no('off', $code),
+            (int) $rows[0]['split'] === 1 => $no('split', $code, PlaceCode::line($code, 1)),
+            $rows[0]['open_count_doc_id'] !== null => $no('counting', $code),
+            $rows[0]['id'] === null => $no('empty', $code),
+            default => ['rows' => array_map(static fn (array $r): array => ['sku_id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => self::flat((string) $r['name']),
+                'units' => (int) $r['qty'], 'one' => self::placeText($code, (string) $r['place_name'])], $rows), 'why' => '', 'args' => []],
+        };
+    }
+
+    /** @param \Closure(string, string...): array<string, mixed> $no @return array<string, mixed> scan()'s */
+    private function scanProduct(int $bondId, \Closure $no, string $text): array
+    {
+        $s = SearchText::parse($text);
+        $find = [];
+        $args = [];
+        if ($s->codes !== []) {
+            // the barcode as it was scanned first, then without or with its zeros in front
+            $find[] = 'SELECT b.sku_id AS id, 1 + (b.barcode = ?) AS nearest FROM sku_barcode b WHERE b.is_usable = 1 AND b.barcode IN (' . implode(',', array_fill(0, count($s->codes), '?')) . ')';
+            array_push($args, $text, ...$s->codes);
+        }
+        if ($s->cwId() !== null && ($s->explicitCw() || strlen($s->text) >= 6)) {
+            $find[] = 'SELECT c.id, 0 AS nearest FROM sku c WHERE c.id = ?';
+            $args[] = $s->cwId();
+        }
+        if ($find === []) {
+            return $no('unknown', $text);
+        }
+        $rows = $this->db->all('SELECT f.nearest, k.id, k.code, k.name, p.code AS place, p.name AS place_name, p.open_count_doc_id, s.qty FROM (' . implode(' UNION ', $find) . ') f '
+            . 'JOIN sku k ON k.id = f.id LEFT JOIN (bond_stock s JOIN bond_place p ON p.id = s.place_id AND p.warehouse_id = ?) ON s.sku_id = k.id AND s.qty > 0 '
+            . 'ORDER BY f.nearest DESC, k.id, p.sort_key, p.id', [...$args, $bondId]);
+        $first = $rows[0] ?? null;
+        if ($first === null) {
+            return $no('unknown', $text);
+        }
+        $on = array_values(array_filter($rows, static fn (array $r): bool => $r['id'] === $first['id'] && $r['nearest'] === $first['nearest'] && $r['place'] !== null));
+        $name = self::flat((string) $first['name']);
+        if ($on === []) {
+            return $no('none_held', $name);
+        }
+        if (count($on) === 1 && $first['open_count_doc_id'] !== null) {
+            return $no('counting', (string) $first['place']);
+        }
+        return ['rows' => [['sku_id' => (int) $first['id'], 'code' => (string) $first['code'], 'name' => $name, 'units' => array_sum(array_map(static fn (array $r): int => (int) $r['qty'], $on)),
+            'one' => count($on) === 1 ? self::placeText((string) $first['place'], (string) $first['place_name']) : null]], 'why' => '', 'args' => []];
     }
 
     /**

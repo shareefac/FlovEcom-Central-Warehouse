@@ -11934,6 +11934,31 @@ final class Words
         'release_quiet_one' => '1 more item in the bond has no order waiting: nothing to do for it.',
     ];
 
+    /**
+     * CW-1308 (docs/decisions.md SC1-SC10): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
+     * then the line's number) and the server's one sentence for a scan that fills nothing (unknown .. none_held; %s: the place, the scan or the product).
+     */
+    public const BOND_SCAN = [
+        'label' => 'Scan the place label',
+        'hint' => 'Scan a label, for example A1-1, then type how many you took.',
+        'looking' => 'Looking up %s...',
+        'found' => '%s, line %s. Type how many you took.',
+        'again' => '%s is on line %s already. Type all you took from it there.',
+        'units' => 'Type how many you took on line %s first: a whole number above 0.',
+        'several' => 'Products on %s',
+        'full' => 'This form is full, so %s was not added. Save it with Take out, then scan it again on a new one.',
+        'failed' => 'No answer for %s. Check the connection, then scan it again.',
+        'out' => 'You were signed out, so %s was not looked up. What you typed is still on this page, but it is not saved.',
+        'wait' => '%s was scanned just before Take out, so nothing is saved yet. Check the lines, then press Take out again.',
+        'nothing' => 'Scan a label first.',
+        'unknown' => 'No place or product has the code %s.',
+        'empty' => '%s is empty: there is nothing to take out.',
+        'split' => '%s is split into lines. Scan the label of the line, for example %s.',
+        'off' => '%s is switched off: it holds nothing.',
+        'counting' => '%s is being counted: nothing leaves it until the count is done.',
+        'none_held' => 'The bond holds none of %s now.',
+    ];
+
     /** CW-1279: a bond record's kind (bond_doc.kind). */
     public const BOND_KIND = ['put_in' => 'Put-in', 'take_out' => 'Take-out', 'move' => 'Move', 'count' => 'Count', 'correction' => 'Correction'];
 

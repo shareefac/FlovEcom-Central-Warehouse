@@ -34,6 +34,9 @@ $into = \CW\Ui\Html::url('/ui/bond/choices/places', ['side' => 'into']);
 <?php else: ?>
 <section class="doc-lines-box" aria-label="<?= $word('BOND', 'lines') ?>">
 <?= $partial('bond_words') ?>
+<?php if ($kind === 'take_out'): ?>
+<?= $partial('bond_scan', ['start' => $error === null && ($lines[1]['item'] ?? '') === '']) ?>
+<?php endif; ?>
 <form class="record stock-lines bond-form" method="post" action="<?= $u($action) ?>" data-bond-form="<?= $e($kind) ?>" data-max="<?= $e(\CW\Ui\Controller\BondController::FORM_LINES_MAX) ?>" data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>">
   <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
   <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">

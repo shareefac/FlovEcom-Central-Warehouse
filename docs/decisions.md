@@ -26135,6 +26135,58 @@ offer it: StockOps::formChoices (stock in, stock out, adjustments and the quick 
 filter), supplier returns, hand-overs and take-backs, repacks and Items to count (kind <> 'bond'). The Bond pages are its only way in. The count
 sheets' list filter (history, every warehouse ever) is left as it is: no count sheet can be at the bond.
 
+## The bonded warehouse: New take-out by scanning the place's label (CW-1308, branch `cw1308-scan-takeout`, 23 Dec 2026; SC1-SC10; no migration)
+
+The owner, 23 Dec 2026: "i need the barcode scanner so when i scan the code i think you created qr code. it load the product then staff just have to
+enter in the qunity taken". The label's QR code holds the place's code only (BW29); a scanner is a keyboard that types it and sends Enter. Built on the
+dropdowns and lines of CW-1306 (BE1-BE19, the next section): what a take-out posts, its guards and its rights did not change.
+
+**SC1. One bar over the lines.** New take-out (the release list's too) has one big box "Scan the place label" (partial bond_scan). It stands outside the
+form and its box has no name: nothing of it is sent and it never marks the form as changed. It is drawn hidden and shown by the script (app.js, block
+scan-take-out): without the script the page is as it was. The cursor starts in it on a new, empty form; started from Bond stock, or refused, it stays
+where the server put it (BE10). It is always in sight (sticky). A put-in, a move and a count have no bar.
+
+**SC2. A scan fills a line.** Enter or Tab in the box asks the server what is there; the next empty line gets the product and the place, "of 3,600
+there" stands beside its units, the cursor is in the units, empty. The form's own fields are filled (bond-easy's put()), so the total, "Only 3,600
+there." and the empty line under it work by themselves.
+
+**SC3. Enter in the units** of a line that came from a scan goes to the next scanned line still without its units, else back to the scan box; without a
+whole number above 0 it stays and says so (a scanner that sends two Enters does not leave the line). A line filled by hand keeps BE2's way. A place
+and product on a line already: the cursor goes to that line's units, selected, and the bar says so: never a second line of the same.
+
+**SC4. A scan is taken wherever the cursor is.** In the units ("300A1-2", "A1-2"): the figures before the label stay, or what the box held when the scan took
+its place; the rest is looked up; no letter is left in the units. A product's barcode there is known by its length and check digit; figures typed right
+before it are NOT kept, because where they end cannot be told ("30" + "0123.." or "300" + "123.."): the units are asked again rather than guessed.
+In no field, or on a button: the first key brings the cursor to the scan box, so the scanner's Enter never presses the button. A closed dropdown
+keeps BE1 (its list opens with what is typed).
+
+**SC5. What a scan names (Bond\BondChoices::scan; GET /ui/bond/choices/scan, bond.record, read only, one statement).** A place first, read by the
+form's own rule (BondViews::placeNamed, taken out of placeFromText without a change to it), spaces inside the code forgiven; then a product's barcode
+or CW number, named exactly. Words name nothing: that is the dropdown's work. Nothing to take gives one plain sentence and fills nothing: no such
+code, empty, a level split into lines (its lines have the labels), switched off, being counted (the service refuses it too), none held. The answer
+is the lists' own fragment (bond_choices), so the script reads one form of answer; no figure of the main warehouse, no cost.
+
+**SC6. When there is a choice.** A place with several products opens the products' list of BE1 with only that place's products and their units there
+(choices/products with `place`, for a take-out or a move only). A product scanned that is on ONE place fills both; on several, the product is on its line and
+its places' list is open: the place's label scanned there answers it.
+
+**SC7. Quick scans wait their turn.** One lookup at a time; the others wait in order, also while a choice is open. No answer after 5 seconds, or none at
+all: nothing is filled, a late answer is dropped, and the sentence names that scan and the ones that waited behind it (they are to be scanned again:
+kept, they could come in minutes later, unseen). A session that ended says so; what was typed stays on the page. "Take out" pressed while a label is
+still in the box or on its way sends nothing: it is looked up first and the bar says why. While the next label is being read into the box the cursor is
+not taken from it.
+
+**SC8. The handheld (360 x 640) is the main device.** The bar is at the top edge, the line just scanned right under it with its product in full, place and
+units side by side so that the line stands over the phone's keypad, "Take out" at the bottom edge (the house's save bar); the app's top bar scrolls away
+and the tab bar makes room, as on a decision page. Empty lines after the next one are not shown. The box asks for no on-screen keyboard (inputmode none)
+until it is touched: then the code can be typed.
+
+**SC9. No camera, no library.** The kernel's Permissions-Policy (camera=()) stays. The scanner must send Enter or Tab after the code, as it does for the
+bench and the receiving pages.
+
+**SC10. What the bar says** is one sentence in a live region: a refusal red, a note amber, "Looking up" after 150 ms; what was found is only heard (the
+marked line shows it). It stays until the next scan. The words are Words::BOND_SCAN.
+
 ## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE19; no migration)
 
 The owner after his first real use (23 Dec 2026): "the dropdown needs serious work. show the drop down list as normal drop down with search bar so

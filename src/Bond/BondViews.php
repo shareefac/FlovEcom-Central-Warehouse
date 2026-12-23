@@ -241,18 +241,24 @@ final class BondViews
      */
     public function placeFromText(int $bondId, string $text): ?int
     {
+        $named = self::placeNamed($text);
+        $p = $named === null ? null : $this->db->one('SELECT id, name FROM bond_place WHERE warehouse_id = ? AND code = ?', [$bondId, $named['code']]);
+        return $p === null || !self::isPlaceNamed($named, (string) $p['name']) ? null : (int) $p['id'];
+    }
+
+    /** What a text names as a place, by placeFromText's rule: its whole code, and the text after it; null when it is no place's code. @return array{code: string, rest: string}|null */
+    public static function placeNamed(string $text): ?array
+    {
         if (preg_match('/^\s*([A-Za-z]{1,2}[1-9](?:-[1-9]\d?)?)(?:\s+(.*?))?\s*$/sDu', $text, $m) !== 1) {
             return null;
         }
-        $p = $this->db->one('SELECT id, name FROM bond_place WHERE warehouse_id = ? AND code = ?', [$bondId, strtoupper($m[1])]);
-        if ($p === null) {
-            return null;
-        }
-        $rest = trim((string) preg_replace('/\s+/u', ' ', $m[2] ?? ''));
-        if ($rest !== '' && mb_strtolower($rest) !== mb_strtolower(trim((string) $p['name'])) && strtoupper($rest) !== strtoupper($m[1])) {
-            return null;
-        }
-        return (int) $p['id'];
+        return ['code' => strtoupper($m[1]), 'rest' => trim((string) preg_replace('/\s+/u', ' ', $m[2] ?? ''))];
+    }
+
+    /** Whether the text after the code is the place's own name (or its code again, or nothing). @param array{code: string, rest: string} $named */
+    public static function isPlaceNamed(array $named, string $name): bool
+    {
+        return $named['rest'] === '' || mb_strtolower($named['rest']) === mb_strtolower(trim($name)) || strtoupper($named['rest']) === $named['code'];
     }
 
     /**

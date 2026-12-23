@@ -95,6 +95,7 @@ final class BondController
         $r->add('POST', "{$p}/items", 'bond.setup', $c->itemsChange(...));
         $r->add('GET', "{$p}/choices/products", 'bond.record', $c->choicesProducts(...));
         $r->add('GET', "{$p}/choices/places", 'bond.record', $c->choicesPlaces(...));
+        $r->add('GET', "{$p}/choices/scan", 'bond.record', $c->choicesScan(...));
         $r->add('GET', "{$p}/choices/admit", 'bond.setup', $c->choicesAdmit(...));
         $r->add('GET', "{$p}/shops", 'bond.setup', $c->shops(...));
         $r->add('POST', "{$p}/shops", 'bond.setup', $c->shopsChange(...));
@@ -393,12 +394,16 @@ final class BondController
         if (!in_array($kind, BondChoices::KINDS, true) || $bond === null) {
             return $ctx->error(404, 'not_found', $bond === null ? Words::BOND['no_bond'] : Words::BOND_ERROR['bad_form'], [self::PATH, Words::SECTION['bond']]);
         }
+        $place = (string) ($ctx->req->param('place') ?? ''); // CW-1308 (SC6): only what one place holds, for the choice after its label
+        if ($place !== '' && (PlaceCode::parse($place) === null || !in_array($kind, ['take_out', 'move'], true))) {
+            return $ctx->error(404, 'not_found', Words::BOND_ERROR['bad_form'], [self::PATH, Words::SECTION['bond']]);
+        }
         $q = self::q($ctx);
-        $list = (new BondChoices($ctx->db))->products($bond['id'], $kind, $q, $kind === 'put_in' && self::showsHere($ctx));
+        $list = (new BondChoices($ctx->db))->products($bond['id'], $kind, $q, $kind === 'put_in' && self::showsHere($ctx), $place);
         $here = $kind === 'put_in';
         $rows = array_map(static fn (array $r): array => ['value' => BondChoices::itemText($r['code'], $r['name']), 'sku' => $r['sku_id'], 'code' => $r['code'], 'name' => $r['name'],
             'units' => $r['units'], 'one' => $r['one'], 'exact' => $r['exact'], 'off' => null,
-            'right' => $r['units'] === null ? null : Words::say('BOND', $here ? 'n_here' : 'n_in_bond', number_format($r['units']))], $list['rows']);
+            'right' => $r['units'] === null ? null : Words::say('BOND', $here ? 'n_here' : ($place === '' ? 'n_in_bond' : 'n_there'), number_format($r['units']))], $list['rows']);
         $held = $kind === 'take_out' || $kind === 'move';
         return self::choices($ctx, $rows, $list['more'], $q === '' ? ($held ? 'pick_none_held' : 'pick_none_allowed') : ($held ? 'pick_no_held' : 'pick_no_allowed'));
     }
@@ -429,6 +434,19 @@ final class BondController
                 'right' => $side === 'from' ? Words::say('BOND', 'n_there', number_format($r['units'])) : null];
         }, $list['rows']);
         return self::choices($ctx, $rows, $list['more'], $none, 'place');
+    }
+
+    /** GET /ui/bond/choices/scan?q= (CW-1308, SC5-SC7): what a scan on New take-out names (BondChoices::scan), as the script fills the line; else one sentence. */
+    public function choicesScan(Context $ctx): HtmlResponse
+    {
+        $bond = (new BondViews($ctx->db))->bond();
+        if ($bond === null) {
+            return $ctx->error(404, 'not_found', Words::BOND['no_bond'], [self::PATH, Words::SECTION['bond']]);
+        }
+        $found = (new BondChoices($ctx->db))->scan($bond['id'], self::q($ctx));
+        return $ctx->fragment('bond_choices', ['what' => 'product', 'says' => $found['rows'] === [] ? Words::say('BOND_SCAN', $found['why'], ...$found['args']) : '',
+            'rows' => array_map(static fn (array $r): array => ['value' => BondChoices::itemText($r['code'], $r['name']), 'sku' => $r['sku_id'], 'code' => $r['code'], 'name' => $r['name'],
+                'units' => $r['units'], 'one' => $r['one'], 'exact' => true, 'off' => null, 'right' => null], $found['rows'])]);
     }
 
     /** GET /ui/bond/choices/admit?q= (bond.setup): every CW item to allow in the bond, the ones allowed already greyed with the word. */
