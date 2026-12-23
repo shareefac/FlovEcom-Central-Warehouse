@@ -329,7 +329,7 @@ final class PurchaseOrdersController
                 return OpResult::of(303, ['result' => $status, 'document_id' => $d->id, 'redirect' => self::after($d->id, $status)]);
             });
         } catch (CwException $e) {
-            $extra = ['typed' => $req->post, 'q' => $ask['q'], 'packs' => $req->field('packs') ?? '1', 'formKey' => PoAddNew::keyAgain($ctx, $e),
+            $extra = ['typed' => self::askedEmpty($e, $req->post, $new ?? [], $keys ?? []), 'q' => $ask['q'], 'packs' => $req->field('packs') ?? '1', 'formKey' => PoAddNew::keyAgain($ctx, $e),
                 'gridBad' => DocGrid::rowOf($e, $keys ?? []), 'gridBadText' => self::plain($e)];
             return match (true) {
                 $e->errorCode === 'one_page_choices' => $this->newOrderPage($ctx, 200, null, null, ['choices' => $e->detail['choices'] ?? []] + $extra),
@@ -942,7 +942,7 @@ final class PurchaseOrdersController
 
     /**
      * What the page asks when Confirm was refused because products have no price (docs/decisions.md SP10): the products, and what its tick sends
-     * (the stamp of exactly these lines); null for any other answer.
+     * (the stamp of these lines, each by itself); null for any other answer.
      *
      * @return array{lines: list<array<string, mixed>>, stamp: string}|null
      */
@@ -950,6 +950,30 @@ final class PurchaseOrdersController
     {
         return $e?->errorCode === 'lines_without_price' && is_array($e->detail['lines'] ?? null) && is_string($e->detail['stamp'] ?? null)
             ? ['lines' => $e->detail['lines'], 'stamp' => $e->detail['stamp']] : null;
+    }
+
+    /**
+     * The form as sent, drawn again when Confirm asked for prices (docs/decisions.md SP10): every line the question is about has an empty price box,
+     * also when the page had a figure in it (the old supplier's: the supplier was changed in the same send, and that price did not go along, SP9). Any
+     * other answer: as sent.
+     *
+     * @param array<string, mixed> $typed
+     * @param list<array{si: ?int, sku: ?int, u: ?int, line: ?int, q: string, p: string}> $new the grid's new lines (DocGrid::read)
+     * @param list<string> $keys each line's row on the page, by its place in what was sent to the service (gridLines)
+     * @return array<string, mixed>
+     */
+    private static function askedEmpty(CwException $e, array $typed, array $new, array $keys): array
+    {
+        foreach (self::freeAsk($e)['lines'] ?? [] as $l) {
+            [$kind, $at] = explode(':', $keys[(int) $l['line'] - 1] ?? ':') + ['', ''];
+            if ($kind === 'line') {
+                $typed["line_{$at}_price"] = '';
+            } elseif ($kind === 'new' && isset($new[(int) $at - 1])) {
+                $new[(int) $at - 1]['p'] = '';
+                $typed[DocGrid::FIELD] = DocGrid::json($new);
+            }
+        }
+        return $typed;
     }
 
     /**
@@ -1087,6 +1111,7 @@ final class PurchaseOrdersController
             // Review finding 5 (pack PO, PO7): nothing was saved, so what was still to add comes back too: the scan text, its packs, the
             // charge and a "+ Add new" form (said in that form), as well as the table's edits and the grid's new lines (KG4).
             $panel = self::panelError($ask['action'], $e);
+            $kept['typed'] = self::askedEmpty($e, $typed, $new, $keys);
             return $this->page($ctx, $id, $e->httpStatus, $panel === [] ? $e : null, null, $kept + $panel + ['formKey' => PoAddNew::keyAgain($ctx, $e)] + $grid);
         }
         // The table and the charge were saved with an Add that found several products or none; the "+ Add new" forms were not: they come back
