@@ -6,13 +6,16 @@
 // difference and its reason, who decided; abandoned, why. Nothing is ever edited or deleted.
 // The look round (LOOK-1, LOOK-3; docs/decisions.md BW65): a line's ml and duty are one cell style: the figure, or the muted word in its place
 // ("Not known", the ml's alike); the duty's state is the small line under a figure only; "Put line N right" is the house fold.
+// CW-1306 (docs/decisions.md BE10, BE15): beside a put-in, take-out or move just saved "Another ..." (the next box); a line is put right from the
+// small "Correct" at its own end (the house's drawer: the same form), not from a bar under every line.
 $kind = $rec['kind'];
 $open = $kind === 'count' && $rec['status'] === 'open';
 $takeOut = $kind === 'take_out';
 $isCount = $kind === 'count';
 $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal'] : \CW\Ui\Words::MENU[\CW\Ui\Controller\BondController::entry($kind)]];
+$correct = $canCorrect && in_array($kind, ['put_in', 'take_out', 'move'], true) && $rec['status'] === 'posted';
 ?>
-<?= $head($rec['number'], back: $back, chips: $chip(\CW\Ui\Words::tone('BOND_STATUS', $rec['status']), \CW\Ui\Words::of('BOND_STATUS', $rec['status']))) ?>
+<?= $head($rec['number'], side: $another === null ? null : $partial('bond_new', ['href' => $another, 'label' => \CW\Ui\Words::BOND['another_' . $kind], 'plus' => true]), back: $back, chips: $chip(\CW\Ui\Words::tone('BOND_STATUS', $rec['status']), \CW\Ui\Words::of('BOND_STATUS', $rec['status']))) ?>
 <?php if ($error !== null): ?>
 <p class="error" role="alert" data-code="<?= $e($errorCode) ?>"><?= $e($error) ?></p>
 <?php endif; ?>
@@ -64,6 +67,9 @@ $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal
 <?php if ($takeOut || $kind === 'correction'): ?>
         <th scope="col" class="num"><?= $word('BOND', 'col_duty') ?></th>
 <?php endif; ?>
+<?php if ($correct): ?>
+        <th scope="col" class="bond-do"><span class="visually-hidden"><?= $word('BOND', 'correct') ?></span></th>
+<?php endif; ?>
 <?php endif; ?>
       </tr>
     </thead>
@@ -85,25 +91,26 @@ $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal
 <?php if ($takeOut || $kind === 'correction'): ?>
         <td class="num" data-label="<?= $word('BOND', 'col_duty') ?>"><?php if ($l['duty_pence'] !== null): ?><?= $money($l['duty_pence'] / 100) ?><span class="o-sub"><?= $word('BOND_DUTY', \CW\Ui\Controller\BondController::dutyState($l)) ?></span><?php else: ?><span class="muted"><?= $word('BOND_DUTY', \CW\Ui\Controller\BondController::dutyState($l)) ?></span><?php endif; ?></td>
 <?php endif; ?>
-<?php endif; ?>
-      </tr>
-<?php if ($canCorrect && in_array($kind, ['put_in', 'take_out', 'move'], true) && $rec['status'] === 'posted' && $l['qty'] - $l['corrected'] > 0): ?>
-      <tr class="bond-correct-row">
-        <td colspan="<?= $e($takeOut ? 7 : 6) ?>">
-          <details class="fold"<?php if (($typed['line'] ?? null) === $l['id']): ?> open<?php endif; ?>>
-            <summary><?= $say('BOND', 'correct_line', $l['line_no']) ?></summary>
+<?php if ($correct): ?>
+<?php $mine = ($typed['line'] ?? null) === $l['id']; ?>
+        <td class="bond-do"><?php if ($l['qty'] - $l['corrected'] > 0): ?>
+          <details class="fold drawer bond-fix"<?php if ($mine): ?> open<?php endif; ?>>
+            <summary><?= $word('BOND', 'correct') ?><span class="visually-hidden"> <?= $say('BOND', 'line_of', $l['line_no'], $l['name']) ?></span></summary>
             <form class="record bond-correct" method="post" action="<?= $u('/ui/bond/lines/' . $l['id'] . '/correct') ?>">
               <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
               <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
+              <h2><?= $word('BOND', 'correct_line') ?></h2>
+              <p class="bond-fix-what"><?= $e($l['name']) ?><span class="o-sub"><?= $e($l['code']) ?> &middot; <?= $say('BOND', 'units_n', $l['qty'] - $l['corrected']) ?> &middot; <?= $e((string) ($l['from'] ?? \CW\Ui\Words::BOND['here'])) ?> &rarr; <?= $e((string) ($l['to'] ?? \CW\Ui\Words::BOND['here'])) ?></span></p>
               <p class="hint"><?= $word('BOND', 'correct_hint') ?></p>
-              <label><?= $word('BOND', 'col_units') ?> <input type="text" name="qty" inputmode="numeric" maxlength="7" required value="<?= $e((string) (($typed['line'] ?? null) === $l['id'] ? $typed['qty'] : '')) ?>"></label>
-              <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e((string) (($typed['line'] ?? null) === $l['id'] ? $typed['reason'] : '')) ?></textarea></label>
+              <label><?= $word('BOND', 'correct_units') ?> <input type="text" name="qty" inputmode="numeric" maxlength="7" required value="<?= $e((string) ($mine ? $typed['qty'] : '')) ?>"></label>
+              <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e((string) ($mine ? $typed['reason'] : '')) ?></textarea></label>
               <p class="actions"><button type="submit" class="btn"><?= $word('BOND', 'correct_button') ?></button></p>
             </form>
           </details>
-        </td>
-      </tr>
+<?php endif; ?></td>
 <?php endif; ?>
+<?php endif; ?>
+      </tr>
 <?php endforeach; ?>
     </tbody>
   </table>

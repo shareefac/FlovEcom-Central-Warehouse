@@ -2,6 +2,8 @@
 // Bond > Stock (CW-1279; PLAN s9; docs/decisions.md BW27): what the bond holds now, by place (/ui/bond) or by item (/ui/bond/by-item), its
 // Show choices; one search; units and ml (ml = units x the item card's ml per unit); the file of every place and item (CSV). Read only: no
 // prices, no costs. Its figures: units, places in use, items.
+// CW-1306 (docs/decisions.md BE10): "Take out" on every row (bond.record): a new take-out with that product and that place (By item: its place when
+// only one holds it) filled in, the cursor in Units. A place being counted says so instead: nothing leaves it meanwhile.
 $byPlace = $by === 'place';
 $bar = $bond !== null && $rows !== [] ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null;
 ?>
@@ -33,6 +35,9 @@ $bar = $bond !== null && $rows !== [] ? $partial('report_bar', ['href' => $csv, 
 <?php endif; ?>
       <th scope="col" class="num"><?= $word('BOND', 'col_units') ?></th>
       <th scope="col" class="num"><?= $word('BOND', 'col_ml') ?></th>
+<?php if ($canRecord): ?>
+      <th scope="col" class="bond-do"><span class="visually-hidden"><?= $word('BOND', 'take_out') ?></span></th>
+<?php endif; ?>
     </tr>
   </thead>
   <tbody>
@@ -48,6 +53,9 @@ $bar = $bond !== null && $rows !== [] ? $partial('report_bar', ['href' => $csv, 
       <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($r['units']) ?></td>
 <?php endif; ?>
       <td class="num" data-label="<?= $word('BOND', 'col_ml') ?>"><?php if ($r['ml_total'] === null): ?><span class="muted"><?= $word('BOND', 'ml_unknown') ?></span><?php else: ?><?= $e($r['ml_total']) ?><?php endif; ?></td>
+<?php if ($canRecord): ?>
+      <td class="bond-do"><?php if ($byPlace && $r['counting']): ?><span class="muted"><?= $word('BOND', 'being_counted') ?></span><?php elseif (($byPlace ? $r['qty'] : $r['units']) > 0): ?><a class="btn sm" href="<?= $u('/ui/bond/take-outs/new', ['sku' => (string) $r['sku_id']] + ($byPlace ? ['place' => $r['place']] : [])) ?>"><?= $word('BOND', 'take_out') ?><span class="visually-hidden">: <?= $e($r['name']) ?><?php if ($byPlace): ?>, <?= $e($r['place']) ?><?php endif; ?></span></a><?php endif; ?></td>
+<?php endif; ?>
     </tr>
 <?php endforeach; ?>
   </tbody>

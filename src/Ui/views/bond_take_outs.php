@@ -10,7 +10,9 @@
 $line = $from !== null || $to !== null ? \CW\Ui\Words::say('RD_REPORTS', 'period_line', $from !== null ? \CW\Ui\Html::day($from) : '…', \CW\Ui\Html::day($to ?? date('Y-m-d')))
     : \CW\Ui\Words::BOND['all_time'];
 $more = [\CW\Ui\Words::say('BOND', 'duty_from_line', \CW\Ui\Html::day($dutyFrom))];
-$bar = $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null;
+// CW-1306 (D1, docs/decisions.md BE10): the head is the page's own (its side given), so "+ New take-out" is drawn here, FIRST: the daily job.
+$bar = $bond !== null ? $partial('bond_new', ['href' => $canRecord ? '/ui/bond/take-outs/new' : null, 'label' => \CW\Ui\Words::NEW['bond_take_outs'], 'plus' => true])
+    . $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null;
 ?>
 <?= $head(\CW\Ui\Words::MENU['bond_take_outs'], side: $bar) ?>
 <?php if ($bond === null): ?>
