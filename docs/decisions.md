@@ -18782,8 +18782,11 @@ shows it, my other waiting saves of it with it. So no price or packs is ever sav
 new line not added yet goes when its product is changed (said on the line), and items per pack typed on a line that is put back or sent whole go after it, so
 the server works the price out (SP8). A price typed beside items per pack that are no whole number waits and goes with the right one, in one save.
 A line taken out (its removal waiting, out, or 0 packs) sends nothing more; what waited for it goes with it, and Undo puts the line back as it is
-stored, saying so when something typed was not saved. The words of a refusal stay on their line until the person changes that line again or takes it
-out, also while the whole order is saved for another supplier.
+stored, saying so when something typed was not saved (after 0 packs with the packs it had, as after x). The words of a refusal stay on their line until the person changes that line again or takes it
+out, also while the whole order is saved for another supplier; a refusal after them is said behind them, and a Confirm that waits stops whenever such words are drawn. A
+figure put in a line while that whole save is out goes into the line its answer draws and is saved as a change of its own; for another pack there, or beside a
+product chosen in that moment (never taken), it is said on the line. A new line refused for its packs, put right before the answer came, is added again by
+itself unless the cursor is still in that box.
 
 **LS13. Tests.** Red first on main's code (`runs/livesave_red_all.log`: 26 tests): `LiveLinesTest` (every row of section 5's table, in place vs
 whole save over 60 random steps, the pack conversion of one line, a retried add, a final order, a stale Confirm, the jobs on every op and admin
@@ -26326,10 +26329,12 @@ sends nothing and asks for a Save first (KG25; chosen before any line, or change
 draft all the same is saved and not confirmed (`supplier_not_confirmed`: "Saved, but not confirmed"). Changed back to the supplier the prices are from,
 the page puts each price it had emptied back in its box (for the items per pack there now), unless something was typed or another product chosen there.
 The same for every price: a Confirm whose save FILLED IN a price above £0 for an empty box, or stored another than the one sent (items per pack
-changed: SP8; a product moved to another supplier), is saved and not confirmed (`prices_not_confirmed`: "Saved, but not confirmed: CW filled in the prices of 2
-lines. Check them, then press Confirm."; `PurchaseOrders::pricesNotGiven()` counts them by comparing what is stored with what was sent, after the save, in the
-one place where the whole form is saved and then approved). The next Confirm goes: every price is on the page by then. An order whose prices are on the
-page is one press, as before. While each box is saved by itself nothing changes: its Confirm sends no lines, every price is stored and shown already.
+changed: SP8; a product moved to another supplier), or stored other packs or items per pack than the ones sent, also at the same price or at £0 (a line
+chosen under another supplier, the box put back: 12 x 1 on the page, 6 x 2 stored), is saved and not confirmed (`prices_not_confirmed`: "Saved, but not confirmed: CW filled in or changed 2
+lines. Check them, then press Confirm."; `PurchaseOrders::linesNotGiven()` counts them by comparing what is stored with what was sent, after the save, in the
+one place where the whole form is saved and then approved). The next Confirm goes: every line is on the page as stored by then. An order whose lines are stored as
+the page showed them is one press, as before. A saved draft whose supplier box was changed and put back moves a line chosen in between to its own supplier's
+product, as a new order does (before: "not set up with this supplier", and the draft could not be saved). While each box is saved by itself nothing changes: its Confirm sends no lines, every price is stored and shown already.
 
 **SP10. Confirm asks about products without a price.** `PurchaseOrders::approve()`, in its transaction, on the stored lines, after the version check:
 item lines at £0.0000 (none of which CW could fill in: such a Confirm stops before, SP9) -> 422 `lines_without_price`, with the lines and a stamp; nothing is changed (I87: a refused confirm saves nothing, a new

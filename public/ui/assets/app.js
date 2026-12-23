@@ -9980,12 +9980,12 @@
         }
         return any;
       };
-      var saidOf = {};
+      var wentWith = []; // the lines as the supplier's whole save took them: what is typed there from then on, for the rows its answer draws ('kg-swapped')
       var idle = function () {
         if (wholeAfter && queue.length === 0 && !flying) {
           wholeAfter = false;
-          saidOf = {}; // the words on the lines, for the rows its answer draws ('kg-swapped')
-          each(rows(), function (tr) { saidOf[uidOf(tr)] = tr.getAttribute('data-live-words') || ''; });
+          wentWith = rows();
+          each(wentWith, keep);
           g.save(null);
           return;
         }
@@ -10013,6 +10013,7 @@
         if (sentence !== '') {
           tr.setAttribute('data-live-words', sentence);
           told(sentence);
+          halt(); // looked at before anything is confirmed
         } else {
           tr.removeAttribute('data-live-words');
         }
@@ -10074,6 +10075,7 @@
       var refusedChange = function (it, why, node) {
         var waits = queue.filter(function (q) { return q.product && q.tr === it.tr; });
         var chg = waits[waits.length - 1] || it; // the product the line shows
+        var earlier = it.tr.getAttribute('data-live-words') || ''; // said since that product was chosen: still so
         queue = queue.filter(function (q) { return waits.indexOf(q) < 0; });
         halt();
         var row = it.tr;
@@ -10089,7 +10091,7 @@
         } else {
           row = asStored(row, node);
         }
-        words(row, text(say('not-changed'), [chg.name]) + (why !== '' ? ' ' + why : '') + (it.op === 'add' ? '' : ' ' + say('as-saved')));
+        words(row, (earlier !== '' ? earlier + ' ' : '') + text(say('not-changed'), [chg.name]) + (why !== '' ? ' ' + why : '') + (it.op === 'add' ? '' : ' ' + say('as-saved')));
         return { row: row, chg: chg };
       };
       // The whole line as the page shows it.
@@ -11089,10 +11091,14 @@
               }
             });
           }
-          markBad(it);
           if (it.tr) {
             it.tr.removeAttribute('data-live-hold');
           }
+          if (it.op === 'add' && it.tr && target && named === 'packs' && target !== document.activeElement && ['', String(it.f.packs)].indexOf(target.value.trim()) < 0) {
+            left(it.tr, target); // a new line refused for packs put right meanwhile: added again with what it holds now
+            return;
+          }
+          markBad(it);
           if (target && !newer(it, named)) {
             var msg = make('span', ['kg-msg', 'live-refused'], box.textContent.replace(/\s+/g, ' ').trim());
             target.setAttribute('aria-invalid', 'true');
@@ -11358,8 +11364,9 @@
         }
       };
       var left = function (tr, el) {
-        if (!on || locked || tr.hasAttribute('data-live-drop') || leaving(tr)) {
-          return; // (a line drawn anew, or taken off: a browser says its box is left as it goes, and what was typed there is dealt with already)
+        if (!on || locked || kb.busy || tr.hasAttribute('data-live-drop') || leaving(tr)) {
+          return; // (a line drawn anew, or taken off: a browser says its box is left as it goes, and what was typed there is dealt with already;
+          // the supplier's whole save out: sinceThen)
         }
         if (tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid')) {
           if (!adding(tr)) {
@@ -11467,17 +11474,13 @@
         if (!on || locked) {
           return;
         }
-        each(rows(), function (tr) {
-          if (uidOf(tr) && saidOf[uidOf(tr)]) {
-            tr.setAttribute('data-live-words', saidOf[uidOf(tr)]); // what was not saved of it: until the person changes the line
-            drawWords(tr);
-          }
-        });
-        saidOf = {};
+        var before = wentWith;
+        wentWith = [];
         if (!form.hasAttribute('data-live-save')) {
           // The whole save was refused and drawn again with what was typed (its boxes are not the stored values): the Save button again
           // (the Codex re-check of c84b4bb), the leave guard kept (the Codex verify of be061fd, 5).
           off(true);
+          each(before, sinceThen);
           return;
         }
         each(rows(), keep);
@@ -11486,7 +11489,30 @@
         liveV = Math.max(liveV, vIn ? num(vIn.value) : 0);
         status(lastAt !== '' ? 'all-saved' : '', lastAt);
         halt(); // the whole save of another supplier is in: its packs and prices are to be seen before Confirm is pressed again (KG30)
+        each(before, sinceThen);
       });
+      // A line as the supplier's whole save took it ($tr), and the row its answer drew. What was said of it not saved is said there still. The figures typed
+      // while that save was out go into their boxes and are saved as a change of their own; for another pack now, or for a product chosen meanwhile (never
+      // taken then), they are said.
+      var sinceThen = function (tr) {
+        var row = uidOf(tr) ? rowOf(uidOf(tr)) : null;
+        var since = row ? cells(tr).filter(function (el) { return el.value !== was(el) && el.value.trim() !== ''; }) : [];
+        var item = since.filter(function (el) { return el.getAttribute('data-kg-cell') === 'item'; })[0];
+        var figures = since.filter(function (el) { return el !== item; });
+        var boxes = figures.map(function (el) { return row.querySelector('input[data-kg-cell="' + el.getAttribute('data-kg-cell') + '"]'); });
+        var fits = !item && !!row && row.getAttribute('data-kg-upp') === tr.getAttribute('data-kg-upp') && boxes.indexOf(null) < 0;
+        var name = item ? item.value.trim() : tr.getAttribute('data-name') || '';
+        var said = (item ? [text(say('not-changed'), [name])] : []).concat(fits || figures.length === 0 ? []
+          : [text(say('typed-for'), [figures.map(function (el) { return el.value.trim(); }).join(', '), name])]);
+        if (said.length > 0) {
+          words(row, said.join(' '));
+        } else if (row && tr.getAttribute('data-live-words')) {
+          row.setAttribute('data-live-words', tr.getAttribute('data-live-words'));
+          drawWords(row);
+        }
+        each(fits ? boxes : [], function (box, i) { box.value = figures[i].value; });
+        each(fits ? boxes : [], function (box) { left(row, box); });
+      };
 
       // What the grid hands over.
       var choice = null; // the product being chosen on a line: what the line was before it (choosing, then product)
@@ -11616,6 +11642,10 @@
               if (unsent[0].cut) { // a save of it was refused meanwhile (answered): drawn as the draft holds it
                 words(asStored(tr), say('back-as-saved'));
                 return;
+              }
+              var packs = cellFor(tr, 'packs');
+              if (packs && /^0+$/.test(packs.value.trim())) {
+                packs.value = was(packs); // the 0 that took it out: back with the packs it had, else it would go again
               }
               here.push(tr);
               return;
