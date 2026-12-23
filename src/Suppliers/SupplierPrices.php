@@ -19,7 +19,7 @@ use CW\PurchaseOrders\PoMath;
  *     charge. A correction in force that names the line (receipt_cost_fix `fix_invoice`) gives its price instead;
  *   - a line of a final delivery with goods kept, on the UK day they came, while no final invoice bills it (billed: the invoice's price, on
  *     the invoice's date, stands for it): not when the product was a shop's own at that moment. A correction in force gives its price.
- * A price of 0 and a day after today never count. On one day: typed, then invoice, then delivery, then ERPNext's; then the later delivery, the
+ * A price of 0 and a day after today never count (an order's neither). On one day: typed, then invoice, then delivery, then ERPNext's; then the later delivery, the
  * higher document, its later line. Only when none of these is known: the last order's price (supplier_item.last_po_pack_price).
  *
  * Each price keeps its own pack; for the pack asked for it is price x that pack / its own pack, rounded once, half up, to 4 decimals. The price
@@ -111,6 +111,56 @@ final class SupplierPrices
         return $out;
     }
 
+    /** candidates() and history() together, for offered(). @param list<int> $skuIds @return array<int, list<array<string, mixed>>> */
+    public function everOffered(int $supplierId, array $skuIds): array
+    {
+        $out = $this->candidates($supplierId, $skuIds);
+        foreach ($this->history($supplierId, $skuIds) as $sku => $earlier) {
+            $out[$sku] = [...($out[$sku] ?? []), ...$earlier];
+        }
+        return $out;
+    }
+
+    /**
+     * Prices of these products CW may have filled in on an order EARLIER, that candidates() does not give any more: every price typed or imported on
+     * file so far, a last order's price included (supplier_item_price); every goods line of the supplier's final invoices and of its deliveries with
+     * goods kept, at the price as booked, billed or corrected since or not, taken back or not; every correction ever in force (receipt_cost_fix).
+     * ONLY for offered() (everOffered()): who has to tell a price CW filled in from one a person typed (a draft's supplier or pack changed; a new line
+     * drawn again). Never a price in force, and never read by Reorder.
+     *
+     * @param list<int> $skuIds
+     * @return array<int, list<array<string, mixed>>>
+     */
+    private function history(int $supplierId, array $skuIds): array
+    {
+        $out = [];
+        $put = static function (array $r, string $source, int $num, int $den) use (&$out): void {
+            $out[(int) $r['sku_id']][] = self::candidate($source, '', $num, $den, max(1, (int) $r['units_per_pack']));
+        };
+        $booked = "SELECT DISTINCT dl.sku_id, x.units_per_pack, x.pack_price FROM document_line dl JOIN %s x ON x.document_id = dl.document_id AND x.line_no = dl.line_no "
+            . "JOIN document d ON d.id = x.document_id AND d.status IN ('posted', 'reversed') JOIN %s h ON h.document_id = d.id AND h.supplier_id = ? WHERE dl.sku_id IN (%s) AND %s";
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $skuIds))), self::CHUNK) as $skus) {
+            $in = implode(', ', array_fill(0, count($skus), '?'));
+            foreach ($this->db->all('SELECT DISTINCT si.sku_id, p.units_per_pack, p.pack_price FROM supplier_item si JOIN supplier_item_price p ON p.supplier_item_id = si.id '
+                . "WHERE si.supplier_id = ? AND si.sku_id IN ({$in})", [$supplierId, ...$skus]) as $r) {
+                $put($r, 'typed', PoMath::e4((string) $r['pack_price']), max(1, (int) $r['units_per_pack']));
+            }
+            foreach ([['invoice', 'sinv_line', 'supplier_invoice', "x.kind = 'goods' AND h.kind = 'invoice' AND h.origin <> 'erpnext' AND h.item_owner IS NULL"],
+                ['delivery', 'grn_line', 'goods_receipt', 'COALESCE(x.accepted_units, 0) + COALESCE(x.verify_units, 0) + COALESCE(x.quarantine_units, 0) > 0 '
+                    . 'AND NOT EXISTS (SELECT 1 FROM item_owner o WHERE o.sku_id = dl.sku_id AND o.from_at <= h.received_at AND (o.to_at IS NULL OR o.to_at > h.received_at))']]
+                as [$source, $line, $head, $only]) {
+                foreach ($this->db->all(sprintf($booked, $line, $head, $in, $only), [$supplierId, ...$skus]) as $r) {
+                    $put($r, $source, PoMath::e4((string) $r['pack_price']), max(1, (int) $r['units_per_pack']));
+                }
+            }
+            foreach ($this->db->all('SELECT DISTINCT f.sku_id, 1 AS units_per_pack, CAST(f.unit_cost AS CHAR) AS unit_cost FROM receipt_cost_fix f '
+                . "JOIN goods_receipt h ON h.document_id = f.document_id AND h.supplier_id = ? WHERE f.sku_id IN ({$in}) AND f.unit_cost IS NOT NULL", [$supplierId, ...$skus]) as $r) {
+                $put($r, 'delivery', PoMath::e6((string) $r['unit_cost']), 100); // the price of one unit with 6 decimals, as read()
+            }
+        }
+        return $out;
+    }
+
     /** How many of a supplier's products still bought there have no price at all ("No price yet" on its page). */
     public function withoutPrice(int $supplierId): int
     {
@@ -149,13 +199,14 @@ final class SupplierPrices
             if ($c['e4'] === null) {
                 continue;
             }
+            if ($c['on'] > $today) {
+                continue; // a day that has not come: no price yet, an order's neither ('': an order without a day on file)
+            }
             $whose = $c['upp'] === $unitsPerPack ? 'own' : 'other';
             if ($c['source'] === 'order') {
                 if ($whose === 'own' || $c['active']) {
                     $order[$whose][] = $c;
                 }
-            } elseif ($c['on'] > $today) {
-                continue;
             } elseif (!in_array($c['source'], self::ON_FILE, true)) {
                 $paid[] = $c;
             } elseif ($whose === 'own' || $c['active']) {
@@ -185,7 +236,7 @@ final class SupplierPrices
 
     /**
      * Every price these candidates give for a pack, each once: what CW may have filled in by itself (a line whose price is none of them was
-     * typed by a person).
+     * typed by a person). Asked with everOffered(), the earlier ones too: a line filled in last week holds the price of that day.
      *
      * @param list<array<string, mixed>> $candidates
      * @return list<string> pack prices, 4 decimals
@@ -301,14 +352,8 @@ final class SupplierPrices
             [$num, $den] = $unitCost !== null ? [PoMath::e6($unitCost), 100] : [PoMath::e4((string) $r['pack_price']), $upp];
             return self::candidate($source, $on, $num, $den, $upp, ['at' => $at, 'document_id' => (int) $r['document_id'], 'line_no' => (int) $r['line_no'], 'ref' => $r['number']]);
         };
-        foreach ($this->db->all('SELECT si.supplier_id, dl.sku_id, sl.document_id, sl.line_no, d.number, d.doc_date, sl.units_per_pack, sl.pack_price FROM document_line dl '
-            . 'JOIN sinv_line sl ON sl.document_id = dl.document_id AND sl.line_no = dl.line_no '
-            . "JOIN document d ON d.id = sl.document_id AND d.status = 'posted' "
-            . "JOIN supplier_invoice si ON si.document_id = d.id AND si.kind = 'invoice' AND si.origin <> 'erpnext' AND si.item_owner IS NULL "
-            . "WHERE dl.sku_id IN ({$inK}) AND si.supplier_id IN ({$inS}) AND sl.kind = 'goods'", $ids) as $r) {
-            $out[(int) $r['supplier_id'] . ':' . (int) $r['sku_id']][] = $line('invoice', $r, (string) $r['doc_date'],
-                $billFixed[(int) $r['document_id'] . ':' . (int) $r['line_no'] . ':' . (int) $r['sku_id']] ?? null);
-        }
+        // The deliveries BEFORE the invoices: each statement reads what is final at its own moment, so an invoice made final between the two gives
+        // both (the rule above picks one), never neither (the delivery left out as billed and its invoice not read yet: an older price would stand).
         $uk = new \DateTimeZone('Europe/London');
         foreach ($this->db->all('SELECT gr.supplier_id, dl.sku_id, gl.document_id, gl.line_no, d.number, gr.received_at, gl.units_per_pack, gl.pack_price FROM document_line dl '
             . 'JOIN grn_line gl ON gl.document_id = dl.document_id AND gl.line_no = dl.line_no '
@@ -325,6 +370,14 @@ final class SupplierPrices
             $f = $fixed[(int) $r['document_id'] . ':' . (int) $r['line_no'] . ':' . (int) $r['sku_id']] ?? null;
             $out[(int) $r['supplier_id'] . ':' . (int) $r['sku_id']][] = $line('delivery', $r, Clock::fromDb((string) $r['received_at'])->setTimezone($uk)->format('Y-m-d'),
                 $f !== null && $f['kind'] !== 'undo' && $f['unit_cost'] !== null ? (string) $f['unit_cost'] : null, (string) $r['received_at']);
+        }
+        foreach ($this->db->all('SELECT si.supplier_id, dl.sku_id, sl.document_id, sl.line_no, d.number, d.doc_date, sl.units_per_pack, sl.pack_price FROM document_line dl '
+            . 'JOIN sinv_line sl ON sl.document_id = dl.document_id AND sl.line_no = dl.line_no '
+            . "JOIN document d ON d.id = sl.document_id AND d.status = 'posted' "
+            . "JOIN supplier_invoice si ON si.document_id = d.id AND si.kind = 'invoice' AND si.origin <> 'erpnext' AND si.item_owner IS NULL "
+            . "WHERE dl.sku_id IN ({$inK}) AND si.supplier_id IN ({$inS}) AND sl.kind = 'goods'", $ids) as $r) {
+            $out[(int) $r['supplier_id'] . ':' . (int) $r['sku_id']][] = $line('invoice', $r, (string) $r['doc_date'],
+                $billFixed[(int) $r['document_id'] . ':' . (int) $r['line_no'] . ':' . (int) $r['sku_id']] ?? null);
         }
         return $out;
     }

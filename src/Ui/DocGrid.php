@@ -163,6 +163,7 @@ final class DocGrid
         // else the order's.
         $whose = static fn (array $l): int => $l['si'] !== null ? (int) ($bySi[$l['si']]['supplier_id'] ?? 0) : (int) $orderOf;
         $known = [];
+        $ever = [];
         $prices = new SupplierPrices($db);
         $of = [];
         foreach ($orderOf === null ? [] : $new as $j => $l) {
@@ -172,6 +173,7 @@ final class DocGrid
         }
         foreach ($of as $supplier => $ids) {
             $known[$supplier] = $prices->candidates($supplier, $ids);
+            $ever[$supplier] = $prices->everOffered($supplier, $ids);
         }
         $today = $prices->today();
         $out = [];
@@ -186,7 +188,8 @@ final class DocGrid
                 'pack' => $si === null ? PurchaseOrdersController::pack($upp > 1 ? 'case' : 'each', $upp) : PurchaseOrdersController::pack((string) $si['purchase_unit'], $upp),
                 'their' => (string) ($si['supplier_code'] ?? ''), 'upp' => $upp, 'amount' => self::amount($l['q'], $l['p']),
                 'stock' => $stock[(int) ($items[$j] ?? 0)] ?? null]
-                + ($orderOf === null ? [] : self::offer($known[$whose($l)][(int) ($items[$j] ?? 0)] ?? [], $upp, $today, $l['p']));
+                + ($orderOf === null ? [] : self::offer($known[$whose($l)][(int) ($items[$j] ?? 0)] ?? [],
+                    $ever[$whose($l)][(int) ($items[$j] ?? 0)] ?? [], $upp, $today, $l['p']));
         }
         return $out;
     }
@@ -194,20 +197,21 @@ final class DocGrid
     /**
      * What CW put in the price box of an order's new line, drawn again (docs/decisions.md SP8), as app.js says it of a line just added: `offer`, the
      * exact price of one unit in force (data-kg-offer; '' none), and `put`, the text CW's price has in the box (data-kg-offer-put). The page does
-     * not send which it was: a price the supplier's records give for that pack is CW's (as SP9), so `put` is what the box holds; any other, an
+     * not send which it was: a price the supplier's records give or gave for that pack is CW's (as SP9), so `put` is what the box holds; any other, an
      * emptied box too, was the person's, so `put` is the price it stands in place of.
      *
      * @param list<array<string, mixed>> $candidates SupplierPrices::candidates() of the line's supplier and product
+     * @param list<array<string, mixed>> $ever SupplierPrices::everOffered() of them
      * @return array{offer: string, put: string}
      */
-    private static function offer(array $candidates, int $upp, string $today, string $typed): array
+    private static function offer(array $candidates, array $ever, int $upp, string $today, string $typed): array
     {
         $now = SupplierPrices::inForce($candidates, $upp, $today);
         if ($now === null) {
             return ['offer' => '', 'put' => ''];
         }
         try {
-            $ours = in_array(SupplierItems::packPrice($typed), SupplierPrices::offered($candidates, $upp), true);
+            $ours = in_array(SupplierItems::packPrice($typed), SupplierPrices::offered($ever, $upp), true);
         } catch (CwException | \RangeException | \InvalidArgumentException) {
             $ours = false; // empty, or no figure
         }
