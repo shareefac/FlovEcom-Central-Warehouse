@@ -56,7 +56,9 @@ final class LiveLinesTest extends PurchaseOrderTestCase
         $this->vendor = $this->activeSupplier($this->fazil, ['name' => 'Live ' . bin2hex(random_bytes(3))]);
         foreach ([['pods', 10, '29.1000'], ['liquid', 1, '0.9200'], ['tank', 6, '12.0000'], ['coil', 5, '4.5000'], ['glass', 1, '1.2500']] as [$name, $upp, $price]) {
             $this->sku[$name] = self::makeSku('Live ' . $name . ' ' . bin2hex(random_bytes(2)));
-            $this->si[$name] = (int) $this->supplierItem($this->fazil, (int) $this->vendor['id'], $this->sku[$name], $upp, $price, ['supplier_code' => strtoupper($name)])['id'];
+            // Typed before this test's own day (19 Nov 2026): a price of a later day is not in force yet (CW-1301, SP1).
+            $this->si[$name] = (int) $this->items->create($this->fazil, (int) $this->vendor['id'], $this->sku[$name], ['supplier_code' => strtoupper($name),
+                'units_per_pack' => (string) $upp], ['pack_price' => $price, 'effective_on' => '2026-11-01'])['id'];
         }
         $this->sku['loose'] = self::makeSku('Live loose ' . bin2hex(random_bytes(2)));
     }
