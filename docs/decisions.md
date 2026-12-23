@@ -2898,7 +2898,7 @@ rounding to 8 decimals first turns 0.0499 / 99,999 = 0.000000499 into 0.000001 (
   part-received order (409 `po_not_receivable`), taken back also from received; audit `po.receipt`. The optional Caller
   (default `system:po_receipt`) is an addition for the audit row.
 - Warnings, never refusals: the supplier not active yet, an overseas route not approved, due diligence overdue, the net
-  below the supplier's minimum order, a £0 price, a merged item, a supplier item switched off.
+  below the supplier's minimum order, a £0 price (since CW-1301 Confirm asks about it: SP10), a merged item, a supplier item switched off.
 
 **I53. The screens (spec §8.1, §8.3).** Purchase orders is a live menu item (`purchasing.view`). The list (filters state,
 supplier, number / supplier's reference, rejected at review; cancellation documents only with `show=all`; CSV) carries the
@@ -17257,7 +17257,8 @@ where it has them." [Change] [Keep Y]; the products search then uses X. The chan
 same transaction, version, FormOnce and permission; the server moves the lines (`PurchaseOrders::saveDraft`'s `repoint`,
 `SupplierInvoices::changeSupplier`): each goods line takes X's pack of the same CW item (the same items per pack first, then X's preferred,
 then the smallest; the packs keep the units, rounded up to a whole pack), with X's code and unit and X's last price, unless the person typed
-a price (one other than the old supplier's last price for that pack): that price stays, per unit. An item X does not sell stays as a line
+a price (one other than the old supplier's last price for that pack; on an order since CW-1301 one that is none of the prices the old supplier's
+records give, and what is not typed becomes X's price or none: SP9): that price stays, per unit. An item X does not sell stays as a line
 of the item (the order: items per pack editable; its price kept; the old supplier's code gone), and the page says once "3 lines have no
 price from X yet" (`unpriced` in the address after the save). Never a line dropped. The invoice also: its lines lose their links to the
 old supplier's orders and deliveries (the old supplier's "From"; the box narrows to X's as before, and after a Save by the script it is
@@ -26199,7 +26200,7 @@ bond.line_add, the setting's name and help); "line" is the owner's word for a st
   ones every night, in the walking order.
 - Kept as phase 1 decided (BW52, the lead): a level whose lines are ALL switched off takes stock and is counted again (Codex M6).
 
-## The supplier's price in force (CW-1301, branch `cw1301-supplier-prices`, 23 Dec 2026; SP1-SP6; migration 0109)
+## The supplier's price in force (CW-1301, branch `cw1301-supplier-prices`, 23 Dec 2026; SP1-SP10; migration 0109)
 
 The owner, CW chat 23 Dec 2026 11:55 UK: "Yes, build it", to: CW knows a supplier's price from every delivery and invoice by itself; the prices
 CW already has from deliveries are filled in; a product with no price still goes on the draft order and its price is typed there. The plan and
@@ -26248,3 +26249,35 @@ lines. Measured on the test box (tests/perf/supplier_prices_bench.php; 12,000 li
 prices add 1.7 s to a refresh of 16.7 s (96 statements in 24 chunks) and 1.6 s to the "stock on the website" view of the whole list (2.9 s in all;
 the limit set was 3 s added); one order line 7 ms. The release before, put back with 0109 beside it, shows the price on file again; its rule
 to leave out unpriced products comes back with `php bin/settings.php --set=reorder.draft_skip_no_price --value=true`.
+
+**SP7. An order's line without a price: empty stays empty.** On a draft (the paper look, the old form, a new line, the answer of a box saved by
+itself) its price box is EMPTY, not £0.00, in the amber of "needs you", with "Type the price" under it and no amount; app.js marks it while it is
+typed (`noPrice`, the same rule as `DocGrid::noPrice`). A price is filled in only when a line is ADDED or its product is CHANGED. A saved line whose
+box comes back empty is 0.0000, by the whole form (`editedLines`) and by a box saved by itself (`setLine`), also when the supplier has a price by
+then: before, the save put it in without a word. A priced line whose box is emptied has no price either. The service's own contract stays (a line
+given without `pack_price` is one to fill in: Reorder, the file, the scan box). In "someone changed it too" £0 reads "no price"; an emptied box or
+"£12.50" typed there was an error page (PoMath read what was typed as a stored figure).
+
+**SP8. Another product, other items per pack.** Another product on a saved line of an order ALWAYS replaces its price: the new product's, or none
+(before, the page kept the old product's price when the new one had none: a real wrong price). The box is emptied and the live save sends it so
+(`priced()`). A line not saved yet keeps a price the person typed when the product has none; one CW filled in goes with its product. Items per pack
+of a line of an item alone: the price is the supplier's for the new pack while the line still has the one CW filled in, else it stays. A saved
+line: decided by the server against the supplier's prices, in the save of that box (`filledIn`) and in the whole form (`repacked`, by the lines'
+own ids); a new line: in the page (`data-kg-offer`, always from the pack offered, rounded once). A supplier invoice's lines are as they were.
+
+**SP9. Another supplier on a draft (KG30).** A price is TYPED when it is none of those the old supplier's records give for that pack
+(`SupplierPrices::offered`: on file, the newest invoices and deliveries, the last order), so one CW filled in last week is still known as CW's
+today. A typed price goes along, per unit; any other becomes the new supplier's price in force, or none; an old supplier's price never becomes the
+new one's by itself. Where the old supplier has no price at all, any price above £0 is a typed one. "N lines have no price from X yet" counts the products X
+has no price for (before: those not set up with X). A new order's page, its supplier box changed before the first save (from no supplier): as before,
+so a product the new supplier has not set up keeps the price it was offered with.
+
+**SP10. Confirm asks about products without a price.** `PurchaseOrders::approve()`, in its transaction, on the stored lines, after the version check:
+item lines at £0.0000 -> 422 `lines_without_price`, with the lines and a stamp; nothing is changed (I87: a refused confirm saves nothing, a new
+order is not made). The page comes back with everything typed, the products named, the cursor in the first empty price, and one tick, never ticked by
+itself, "These products are free (£0.00)", which sends the stamp in `free`. The stamp is made of CONTENT (the supplier; each such line's product, items
+per pack and packs, in any order), so it holds for a new order that has no lines stored yet, and stops holding when a free line is added or changed:
+then the page asks again. What was said free is in the audit (`po.free_confirmed`). Both confirms carry it: the whole form, and the one of an order
+saved box by box (app.js builds its own form: LS9). The ERPNext open orders pass the stamp of their own lines: a 0 in that file is ERPNext's.
+Nothing else posts an order (each caller of `Documents::post` handles its own type; the API only reads orders; no command posts one). A charge at £0
+is not asked about. An order already waiting for a reviewer's approval is not asked again: the release checks that none waits with a £0 line.
