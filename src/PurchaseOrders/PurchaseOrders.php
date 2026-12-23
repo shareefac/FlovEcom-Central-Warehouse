@@ -171,6 +171,7 @@ final class PurchaseOrders
                 throw new CwException('supplier_inactive', "supplier {$supplier['code']} is inactive: it gets no new purchase orders", 422);
             }
             $db->one('SELECT document_id FROM purchase_order WHERE document_id = ? FOR UPDATE', [$id]);
+            $lines = $this->repacked($id, $from, $lines);
             if ($changed) {
                 $lines = $this->repoint($from, $supplierId, $lines);
             }
@@ -200,7 +201,7 @@ final class PurchaseOrders
             $db->exec("UPDATE purchase_order SET {$set} WHERE document_id = ?", $params);
             Audit::write($db, $caller, 'po.save', 'document', (string) $id, null, ['version' => $doc->version, 'lines' => count($norm),
                 'net' => PoMath::fromE2($t['net_e2'])] + ($changed ? ['supplier' => (string) $supplier['code'], 'from_supplier' => $from,
-                    'unpriced' => count(array_filter($norm, static fn (array $n): bool => $n['po']['kind'] === 'item' && $n['po']['supplier_item_id'] === null))] : []));
+                    'unpriced' => $this->withoutSupplierPrice($id)] : []));
             if ($changed && $this->liveOn()) {
                 // Every line moved to the new supplier (KG30): the line-by-line changes say so (the History card, the other open pages: LS5).
                 $old = $db->one('SELECT name FROM supplier WHERE id = ?', [$from]);
@@ -215,10 +216,11 @@ final class PurchaseOrders
      * A draft's lines moved to its new supplier (docs/decisions.md KG30), before they are checked: an item line of another supplier's pack
      * (or of an item alone) takes the new supplier's pack of the same item when it has one (the same items per pack first, then its
      * preferred, then the smallest), with its code, unit and pack; the packs keep the units when the new pack holds them whole, else the
-     * next whole pack up. Its price is the new supplier's (normaliseLines: the pack's last price) unless the person typed one: a price
-     * other than the old pack's last price (or 0 when it had none) stays, per unit (scaled to the new pack). An item the new supplier does
-     * not sell stays as a line of the item alone, its items per pack and price kept, the old supplier's code gone (the page says how many:
-     * "N lines have no price from X yet"). Charge lines, lines of the new supplier's own packs and lines normaliseLines will refuse in words
+     * next whole pack up. Its price is the new supplier's in force, or £0 when it has none (normaliseLines, SP3), unless the person typed one
+     * (SP9): a price that is none of those the old supplier's records give for that pack (SupplierPrices::offered; £0 when they give none)
+     * stays, per unit (scaled to the new pack). An item not set up with the new supplier stays as a line of the item alone, its items per pack
+     * kept, the old supplier's code gone (the page says how many the new supplier has no price for: "N lines have no price from X yet").
+     * Charge lines, lines of the new supplier's own packs and lines normaliseLines will refuse in words
      * (no item, a pack of no supplier, packs not a whole number) go through unchanged. Public for a new order's page: a line picked
      * before its supplier box changed is moved so ($from 0: no old supplier, a price typed is any but £0). Reads only.
      *
@@ -237,62 +239,106 @@ final class PurchaseOrders
     private function repoint(int $from, int $to, array $lines): array
     {
         $out = [];
-        foreach ($lines as $l) {
+        $move = [];
+        $skus = []; // the old supplier => the products whose price may be its own
+        foreach ($lines as $i => $l) {
+            $out[$i] = $l; // unchanged, unless it is one to move
             if (!is_array($l) || ($l['kind'] ?? 'item') !== 'item') {
-                $out[] = $l;
                 continue;
             }
             $old = null;
             if (is_int($l['supplier_item_id'] ?? null)) {
                 $old = $this->db->one('SELECT * FROM supplier_item WHERE id = ?', [$l['supplier_item_id']]);
                 if ($old === null || (int) $old['supplier_id'] === $to) {
-                    $out[] = $l;
                     continue;
                 }
             } elseif (($l['supplier_item_id'] ?? null) !== null || $from === 0) {
-                $out[] = $l; // no old supplier (a new order's page): a line of an item alone is the chosen supplier's already
-                continue;
+                continue; // no old supplier (a new order's page): a line of an item alone is the chosen supplier's already
             }
             $sku = $old !== null ? (int) $old['sku_id'] : (is_int($l['sku_id'] ?? null) ? $l['sku_id'] : null);
             $packs = $l['packs'] ?? null;
             $upp = $old !== null ? (int) $old['units_per_pack'] : ($l['units_per_pack'] ?? 1);
             if ($sku === null || !is_int($packs) || $packs < 1 || !is_int($upp) || $upp < 1) {
-                $out[] = $l;
                 continue;
-            }
-            if ($old === null) {
-                $old = $this->db->one('SELECT * FROM supplier_item WHERE supplier_id = ? AND sku_id = ? AND units_per_pack = ? AND is_active = 1 ORDER BY id LIMIT 1',
-                    [$from, $sku, $upp]);
             }
             $price = $l['pack_price'] ?? null;
             $price = is_string($price) && trim($price) !== '' ? trim($price) : null;
-            $typed = false;
-            $priceE4 = null;
             if ($price !== null) {
                 try {
                     // As normaliseLines reads it (£, spaces, commas; the Codex review of 04421ad, finding 8), so a price typed so is moved too.
                     $price = SupplierItems::packPrice($price);
-                    $priceE4 = PoMath::e4($price);
-                    $typed = $priceE4 !== ($old !== null && $old['last_pack_price'] !== null ? PoMath::e4((string) $old['last_pack_price']) : 0);
                 } catch (\RangeException | \InvalidArgumentException | CwException) {
-                    $out[] = $l; // normaliseLines says what is wrong with it
-                    continue;
+                    continue; // normaliseLines says what is wrong with it
                 }
             }
+            $whose = $old !== null ? (int) $old['supplier_id'] : $from;
+            $skus[$whose][$sku] = $sku;
+            $move[$i] = ['line' => $l, 'old' => $old, 'whose' => $whose, 'sku' => $sku, 'packs' => $packs, 'upp' => $upp, 'price' => $price];
+        }
+        $prices = new SupplierPrices($this->db, $this->clock);
+        $known = [];
+        foreach ($skus as $whose => $of) {
+            $known[$whose] = $prices->candidates($whose, array_values($of));
+        }
+        foreach ($move as $i => ['line' => $l, 'old' => $old, 'whose' => $whose, 'sku' => $sku, 'packs' => $packs, 'upp' => $upp, 'price' => $price]) {
+            // Typed, or one CW filled in from the old supplier's prices (SP9): only a typed one goes with the line.
+            $offered = SupplierPrices::offered($known[$whose][$sku] ?? [], $upp);
+            $typed = $price !== null && ($offered === [] ? PoMath::e4($price) !== 0 : !in_array($price, $offered, true));
             $si = $this->db->one('SELECT * FROM supplier_item WHERE supplier_id = ? AND sku_id = ? AND is_active = 1 ORDER BY units_per_pack = ? DESC, is_preferred DESC, '
                 . 'units_per_pack, id LIMIT 1', [$to, $sku, $upp]);
             $keep = array_diff_key($l, array_flip(['supplier_item_id', 'sku_id', 'units_per_pack', 'supplier_code', 'purchase_unit', 'save_item', 'pack_price', 'packs']));
             if ($si === null) {
-                $out[] = ['sku_id' => $sku, 'units_per_pack' => $upp, 'packs' => $packs, 'purchase_unit' => $old !== null ? (string) $old['purchase_unit'] : ($l['purchase_unit'] ?? null),
-                    'pack_price' => $price ?? ($old !== null && $old['last_pack_price'] !== null ? (string) $old['last_pack_price'] : null)] + $keep;
+                $out[$i] = ['sku_id' => $sku, 'units_per_pack' => $upp, 'packs' => $packs, 'purchase_unit' => $old !== null ? (string) $old['purchase_unit'] : ($l['purchase_unit'] ?? null),
+                    'pack_price' => $typed ? $price : null] + $keep;
                 continue;
             }
             $k = (int) $si['units_per_pack'];
             $units = $packs * $upp;
-            $out[] = ['supplier_item_id' => (int) $si['id'], 'packs' => $k === $upp ? $packs : max(1, intdiv($units + $k - 1, $k)),
-                'pack_price' => !$typed || $priceE4 === null ? null : ($k === $upp ? $price : PoMath::fromE4(intdiv($priceE4 * $k * 2 + $upp, 2 * $upp)))] + $keep;
+            $out[$i] = ['supplier_item_id' => (int) $si['id'], 'packs' => $k === $upp ? $packs : max(1, intdiv($units + $k - 1, $k)),
+                'pack_price' => !$typed ? null : ($k === $upp ? $price : PoMath::fromE4(intdiv(PoMath::e4((string) $price) * $k * 2 + $upp, 2 * $upp)))] + $keep;
         }
         return $out;
+    }
+
+    /**
+     * A draft's lines before a whole save (docs/decisions.md SP8): a line of an item alone whose items per pack changed while its price stayed as it
+     * was stored takes the supplier's price for the new pack, when the stored one was a price CW filled in for the old pack (not one a person typed,
+     * and not £0: that stays empty). setLine() does the same for one box. The lines are known by their own ids; one that names none is as it came.
+     *
+     * @param list<mixed> $lines
+     * @return list<mixed>
+     */
+    private function repacked(int $id, int $supplierId, array $lines): array
+    {
+        $stored = [];
+        foreach ($this->db->all("SELECT dl.uid, dl.sku_id, pl.units_per_pack, pl.pack_price FROM po_line pl JOIN document_line dl ON dl.document_id = pl.document_id AND dl.line_no = pl.line_no "
+            . "WHERE pl.document_id = ? AND pl.kind = 'item' AND pl.supplier_item_id IS NULL AND pl.pack_price > 0 AND dl.uid IS NOT NULL", [$id]) as $r) {
+            $stored[(int) $r['uid']] = $r;
+        }
+        $moved = [];
+        foreach ($stored === [] ? [] : $lines as $i => $l) {
+            $was = is_array($l) && is_int($l['uid'] ?? null) ? ($stored[$l['uid']] ?? null) : null;
+            if ($was === null || ($l['kind'] ?? 'item') !== 'item' || ($l['supplier_item_id'] ?? null) !== null || ($l['sku_id'] ?? null) !== (int) $was['sku_id']
+                || !is_numeric($l['units_per_pack'] ?? null) || (int) $l['units_per_pack'] === (int) $was['units_per_pack'] || !is_string($l['pack_price'] ?? null)) {
+                continue;
+            }
+            try {
+                if (PoMath::e4(SupplierItems::packPrice($l['pack_price'])) === PoMath::e4((string) $was['pack_price'])) {
+                    $moved[$i] = $was;
+                }
+            } catch (\RangeException | \InvalidArgumentException | CwException) {
+                continue; // normaliseLines says what is wrong with it
+            }
+        }
+        if ($moved !== []) {
+            $known = (new SupplierPrices($this->db, $this->clock))->candidates($supplierId, array_values(array_map(static fn (array $w): int => (int) $w['sku_id'], $moved)));
+            foreach ($moved as $i => $was) {
+                if (in_array((string) $was['pack_price'], SupplierPrices::offered($known[(int) $was['sku_id']] ?? [], (int) $was['units_per_pack']), true)) {
+                    $lines[$i]['pack_price'] = null;
+                }
+            }
+        }
+        return $lines;
     }
 
     /**
@@ -540,8 +586,10 @@ final class PurchaseOrders
      *  - no longer on the draft: 409 line_gone (who removed it and when, its product);
      *  - otherwise in place: the document line (its version + 1: Documents::changeLine), its po_line, the totals over every line; the
      *    draft's version + 1; a draft_change `set`; the hour's audit row (LiveChanges::record).
-     * A product changed (supplier_item_id, or sku_id with its items per pack) keeps the line, its place and its id; its price is the new pack's
-     * last price unless one is given. Anyone who writes orders (DA1), checked again (poster()); 409 not_draft once it is not a draft.
+     * A product changed (supplier_item_id, or sku_id with its items per pack) keeps the line, its place and its id; its price is the supplier's in
+     * force for the new pack (SP3) unless one is given, never the old product's. The product as it was: a price left empty is £0, not filled in
+     * (SP7); its items per pack changed alone take the supplier's price for the new pack while the line has one CW filled in (SP8).
+     * Anyone who writes orders (DA1), checked again (poster()); 409 not_draft once it is not a draft.
      *
      * @param array<string, mixed> $fields
      * @return array{status: 'saved'|'unchanged', document: Document, uid: int, rev: int}
@@ -560,7 +608,8 @@ final class PurchaseOrders
                 $supplier = $this->lockLive($id);
                 $cur = $this->liveLine($id, $uid) ?? throw $this->gone($id, $uid);
                 $line = self::asLine($cur);
-                if (array_key_exists('supplier_item_id', $fields) || array_key_exists('sku_id', $fields)) {
+                $other = array_key_exists('supplier_item_id', $fields) || array_key_exists('sku_id', $fields);
+                if ($other) {
                     // Another product on this line (KG22 in place): the new pack's code, unit and price, unless a price is given.
                     unset($line['supplier_item_id'], $line['sku_id'], $line['supplier_code'], $line['purchase_unit'], $line['units_per_pack']);
                     $line['pack_price'] = null;
@@ -574,6 +623,12 @@ final class PurchaseOrders
                     if (array_key_exists($k, $fields)) {
                         $line[$k] = $fields[$k];
                     }
+                }
+                if (!$other && array_key_exists('pack_price', $fields) && trim((string) $fields['pack_price']) === '') {
+                    $line['pack_price'] = '0'; // an empty box is no price: only a line added, or its product changed, has one filled in (SP7)
+                } elseif (!$other && array_key_exists('units_per_pack', $fields) && !array_key_exists('pack_price', $fields)
+                    && (string) $fields['units_per_pack'] !== (string) $cur['units_per_pack'] && $this->filledIn((int) $supplier['id'], $cur)) {
+                    $line['pack_price'] = null; // the supplier's price for the new pack (SP8)
                 }
                 $n = $this->normaliseLines($caller, $supplier, [$line], (int) $cur['line_no'] - 1)[0];
                 if (self::contentKey($n['po'], $n['doc']['sku_id'] ?? null, $n['doc']['description'] ?? null) === self::rowKey($cur)) {
@@ -595,6 +650,16 @@ final class PurchaseOrders
             }
             throw $e;
         }
+    }
+
+    /** Whether a stored line of an item alone has a price CW filled in for its pack (SP8), not one a person typed nor £0. @param array<string, mixed> $cur liveLine() */
+    private function filledIn(int $supplierId, array $cur): bool
+    {
+        if ($cur['kind'] !== 'item' || $cur['supplier_item_id'] !== null) {
+            return false;
+        }
+        $known = (new SupplierPrices($this->db, $this->clock))->candidates($supplierId, [(int) $cur['sku_id']])[(int) $cur['sku_id']] ?? [];
+        return in_array((string) $cur['pack_price'], SupplierPrices::offered($known, (int) $cur['units_per_pack']), true);
     }
 
     /**
@@ -1069,17 +1134,73 @@ final class PurchaseOrders
     // After the draft
     // ------------------------------------------------------------------------------------------
 
-    /** Approves (posts) a draft: Documents::post (numbered, or waiting for the blocking approval above the value limit). */
-    public function approve(Caller $caller, int $id, int $version): Document
+    /**
+     * Approves (posts) a draft: Documents::post (numbered, or waiting for the blocking approval above the value limit).
+     *
+     * Not while a product of it has no price (CW-1301, docs/decisions.md SP10): 422 lines_without_price, the products named, unless $free says that
+     * exactly these are free (freeStamp() of them, from the refusal's `stamp`); what was said is written down (po.free_confirmed). Every way in comes
+     * through here: the page's Confirm (the whole form and the live one), the ERPNext open orders; no other code posts a purchase order.
+     */
+    public function approve(Caller $caller, int $id, int $version, ?string $free = null): Document
     {
-        return $this->db->transaction(function () use ($caller, $id, $version): Document {
+        return $this->db->transaction(function (Db $db) use ($caller, $id, $version, $free): Document {
             $this->poster($caller);
             $row = $this->lockPo($id);
             if ($row['status'] !== 'draft') {
                 throw new CwException('not_draft', "{$this->label($row)} is " . str_replace('_', ' ', (string) $row['status']) . ': only a draft is approved', 409);
             }
+            $this->checkVersion($row, $version); // changed since the page was drawn: that is said first
+            $without = $this->linesWithoutPrice($id);
+            if ($without !== []) {
+                $stamp = self::freeStamp((int) $this->poRow($id)['supplier_id'], $without);
+                if ($free === null || !hash_equals($stamp, $free)) {
+                    $codes = array_map(static fn (array $l): string => "line {$l['line']} ({$l['code']})", array_slice($without, 0, 5));
+                    throw new CwException('lines_without_price', count($without) . ' of its lines ' . (count($without) === 1 ? 'has' : 'have') . ' no price: ' . implode(', ', $codes)
+                        . (count($without) > 5 ? ' and ' . (count($without) - 5) . ' more' : '') . ': type each price, or say that these products are free', 422,
+                        ['lines' => $without, 'stamp' => $stamp]);
+                }
+                Audit::write($db, $caller, 'po.free_confirmed', 'document', (string) $id, null, ['lines' => array_map(static fn (array $l): array => ['line' => $l['line'],
+                    'sku' => $l['code'], 'units_per_pack' => $l['units_per_pack'], 'packs' => $l['packs']], $without)]);
+            }
             return $this->docs->post($caller, $id, $version);
         });
+    }
+
+    /**
+     * An order's products that have no price (£0.0000 a pack), in the order's order: what approve() asks about.
+     *
+     * @return list<array{line: int, sku_id: int, code: string, name: string, units_per_pack: int, packs: int}>
+     */
+    public function linesWithoutPrice(int $id): array
+    {
+        return array_map(static fn (array $r): array => ['line' => (int) $r['line_no'], 'sku_id' => (int) $r['sku_id'], 'code' => (string) $r['code'], 'name' => (string) $r['name'],
+            'units_per_pack' => (int) $r['units_per_pack'], 'packs' => (int) $r['packs']],
+            $this->db->all("SELECT pl.line_no, pl.units_per_pack, pl.packs, dl.sku_id, s.code, s.name FROM po_line pl JOIN document_line dl ON dl.document_id = pl.document_id "
+                . "AND dl.line_no = pl.line_no LEFT JOIN sku s ON s.id = dl.sku_id WHERE pl.document_id = ? AND pl.kind = 'item' AND pl.pack_price = 0 ORDER BY pl.line_no", [$id]));
+    }
+
+    /**
+     * What "these products are free" was said about: the supplier and each line's product, items per pack and packs, in any order ('' none). Made of
+     * their content, not their ids or numbers: a new order whose confirm was refused (nothing saved) makes the same one the next time.
+     *
+     * @param list<array<string, mixed>> $lines linesWithoutPrice()
+     */
+    public static function freeStamp(int $supplierId, array $lines): string
+    {
+        if ($lines === []) {
+            return '';
+        }
+        $what = array_map(static fn (array $l): array => [(int) $l['sku_id'], (int) $l['units_per_pack'], (int) $l['packs']], $lines);
+        sort($what);
+        return substr(sha1(json_encode([$supplierId, $what], JSON_THROW_ON_ERROR)), 0, 20);
+    }
+
+    /** How many of an order's products its supplier has no price for (SP9: "N lines have no price from X yet"). */
+    public function withoutSupplierPrice(int $id): int
+    {
+        $rows = $this->db->all("SELECT po.supplier_id, dl.sku_id, pl.units_per_pack FROM po_line pl JOIN purchase_order po ON po.document_id = pl.document_id "
+            . "JOIN document_line dl ON dl.document_id = pl.document_id AND dl.line_no = pl.line_no WHERE pl.document_id = ? AND pl.kind = 'item'", [$id]);
+        return count(array_filter((new SupplierPrices($this->db, $this->clock))->of($rows), static fn (?array $p): bool => $p === null));
     }
 
     /**
