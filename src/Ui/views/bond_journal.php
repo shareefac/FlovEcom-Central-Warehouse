@@ -28,7 +28,7 @@ $bar = $bond !== null ? $partial('report_bar', ['href' => $csv, 'xlsx' => null, 
   <tbody>
 <?php foreach ($rows as $r): ?>
     <tr>
-      <th scope="row"><?= $when($r['at']) ?><span class="o-sub"><a href="<?= $u('/ui/bond/' . \CW\Bond\BondViews::KIND_PATH[$r['kind']] . '/' . $r['doc_id']) ?>"><?= $e($r['number']) ?></a> &middot; <?= $word('BOND_KIND', $r['kind']) ?></span></th>
+      <th scope="row"><span class="bond-at"><?= $when($r['at']) ?></span><span class="o-sub"><a href="<?= $u('/ui/bond/' . \CW\Bond\BondViews::KIND_PATH[$r['kind']] . '/' . $r['doc_id']) ?>"><?= $e($r['number']) ?></a> &middot; <?= $word('BOND_KIND', $r['kind']) ?></span></th>
       <td data-label="<?= $word('BOND', 'col_place') ?>"><code><?= $e($r['place']) ?></code></td>
       <td data-label="<?= $word('BOND', 'col_item') ?>"><?= $e($r['name']) ?><span class="o-sub"><?= $e($r['code']) ?></span></td>
       <td class="num chg <?php if ($r['delta'] > 0): ?>up<?php else: ?>down<?php endif; ?>" data-label="<?= $word('BOND', 'col_change') ?>"><?= $e(($r['delta'] > 0 ? '+' : '') . \CW\Ui\Html::int($r['delta'])) ?></td>

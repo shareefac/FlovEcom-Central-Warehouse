@@ -4568,8 +4568,7 @@ table.bond-form-lines td.num input.short { width: 7rem; max-width: 100%; margin:
 ul.bond-names-list { margin: 0; padding: 0; list-style: none; }
 ul.bond-names-list > li { margin: 0; padding: 0; overflow-wrap: anywhere; }
 ul.bond-names-list > li + li { margin-top: 2px; }
-table.bond-records th.c-head, table.bond-journal tbody th, table.bond-take-outs tbody th { white-space: nowrap; }
-table.bond-records th.c-head .o-sub, table.bond-counts th.c-head .o-sub { white-space: nowrap; }
+.bond-at, table.bond-records th.c-head, table.bond-counts th.c-head .o-sub, table.bond-journal tbody th a, table.bond-take-outs tbody th a { white-space: nowrap; }
 th.bond-do, td.bond-do { width: 1%; white-space: nowrap; text-align: right; }
 details.bond-fix { display: inline-block; margin: 0; padding: 0; border: 0; background: none; white-space: normal; text-align: left; }
 details.bond-fix > summary {
@@ -4597,7 +4596,7 @@ table.bond-places-table th.c-at { width: 13rem; }
   table.stack.doc-lines.bond-form-lines td.num.c-units[data-label]::before, table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] > .bond-over { grid-column: 1 / -1; }
   table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] > input.short { grid-column: 1; width: 100%; font-size: 16px; }
   table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] > .bond-of { grid-column: 2; margin: 0; }
-  table.stack.bond-records th.c-head, table.stack.bond-journal tbody th, table.stack.bond-take-outs tbody th { white-space: normal; }
+  table.stack.bond-records th.c-head { white-space: normal; }
   table.stack th.bond-do, table.stack td.bond-do { width: auto; padding-top: 8px; text-align: left; }
   table.stack td.bond-do:empty { display: none; }
   table.stack.bond-places-table td.c-tick { width: auto; }

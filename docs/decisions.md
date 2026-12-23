@@ -26248,7 +26248,7 @@ the record.
 stands alone otherwise. The rule itself (BW8) did not change.
 
 **BE12. Several items allowed at once.** The dropdown over every CW item, with ticks; the allowed ones and a shop's own goods greyed with the word. One
-field `items` ("12,34": ids, a comma between them, anything else 400), at most 50 (BondService::ADMIT_MAX), through admitAll(): each item through admit()
+field `items` ("12,34": ids, a comma between them; anything else, or a longer list, is a 400, never cut), at most 50 (BondService::ADMIT_MAX), through admitAll(): each item through admit()
 as it is, its own bond_item row and audit row, all in one transaction: all of them or none, the refusal names the item, the ticks come back.
 
 **BE13. One filter line.** Put-ins, Moves and Journal draw the same line (bond_find): the search, From, To and Show at one height with their feet on

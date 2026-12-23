@@ -952,7 +952,8 @@ final class BondController
     }
 
     /**
-     * The ids of the ONE field `items` ("12,34": what is ticked), each once; [] when nothing was sent, null when it is anything else.
+     * The ids of the ONE field `items` ("12,34": what is ticked), each once; [] when nothing was sent, null when it is anything else, or longer than
+     * any list of BondService::ADMIT_MAX ids: never cut, a number cut short is another item.
      *
      * @return list<int>|null
      */
@@ -961,7 +962,7 @@ final class BondController
         if ($sent === '') {
             return [];
         }
-        return preg_match('/^[1-9]\d{0,8}(?:,[1-9]\d{0,8})*$/D', $sent) === 1 ? array_values(array_unique(array_map('intval', explode(',', $sent)))) : null;
+        return strlen($sent) <= 1000 && preg_match('/^[1-9]\d{0,8}(?:,[1-9]\d{0,8})*$/D', $sent) === 1 ? array_values(array_unique(array_map('intval', explode(',', $sent)))) : null;
     }
 
     /**
@@ -972,7 +973,7 @@ final class BondController
     {
         $req = $ctx->req;
         $f = static fn (string $k): string => trim((string) ($req->field($k) ?? ''));
-        $typed = ['do' => $f('do'), 'item' => mb_substr($f('item'), 0, 160), 'items' => mb_substr($f('items'), 0, 1000), 'sku' => (int) $f('sku'), 'note' => $f('note'), 'reason' => $f('reason'), 'counted' => $f('counted')];
+        $typed = ['do' => $f('do'), 'item' => mb_substr($f('item'), 0, 160), 'items' => $f('items'), 'sku' => (int) $f('sku'), 'note' => $f('note'), 'reason' => $f('reason'), 'counted' => $f('counted')];
         $s = new BondService($ctx->db);
         try {
             $notice = match ($typed['do']) {

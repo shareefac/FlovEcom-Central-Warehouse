@@ -56,7 +56,7 @@ $bar = $bond !== null ? $partial('bond_new', ['href' => $canRecord ? '/ui/bond/t
 <?php foreach ($lines as $l): ?>
 <?php $back = $l['kind'] === 'correction'; $state = \CW\Ui\Controller\BondController::dutyState($l); ?>
       <tr>
-        <th scope="row"><?= $when($l['at']) ?><span class="o-sub"><a href="<?= $u('/ui/bond/' . ($back ? 'corrections' : 'take-outs') . '/' . $l['doc_id']) ?>"><?= $e($l['number']) ?></a><?php if ($back): ?> &middot; <?= $say('BOND', 'corrects', (string) $l['corrects']) ?><?php endif; ?><?php if ($l['release_list']): ?> &middot; <?= $word('BOND', 'from_release') ?><?php endif; ?></span></th>
+        <th scope="row"><span class="bond-at"><?= $when($l['at']) ?></span><span class="o-sub"><a href="<?= $u('/ui/bond/' . ($back ? 'corrections' : 'take-outs') . '/' . $l['doc_id']) ?>"><?= $e($l['number']) ?></a><?php if ($back): ?> &middot; <?= $say('BOND', 'corrects', (string) $l['corrects']) ?><?php endif; ?><?php if ($l['release_list']): ?> &middot; <?= $word('BOND', 'from_release') ?><?php endif; ?></span></th>
         <td data-label="<?= $word('BOND', 'col_item') ?>"><?= $e($l['name']) ?><span class="o-sub"><?= $e($l['code']) ?><?php if ($l['ml'] !== null): ?> &middot; <?= $say('BOND', 'ml_each', $l['ml']) ?><?php endif; ?></span></td>
         <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $e(($back ? '-' : '') . \CW\Ui\Html::int($l['qty'])) ?></td>
         <td class="num" data-label="<?= $word('BOND', 'col_ml') ?>"><?php if ($l['ml_total'] === null): ?><span class="muted"><?= $word('BOND', 'ml_unknown') ?></span><?php else: ?><?= $e(($back ? '-' : '') . $l['ml_total']) ?><?php endif; ?></td>
