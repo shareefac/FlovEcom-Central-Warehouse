@@ -14,8 +14,9 @@ $takeOut = $kind === 'take_out';
 $isCount = $kind === 'count';
 $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal'] : \CW\Ui\Words::MENU[\CW\Ui\Controller\BondController::entry($kind)]];
 $correct = $canCorrect && in_array($kind, ['put_in', 'take_out', 'move'], true) && $rec['status'] === 'posted';
+$side = $another === null ? null : $partial('bond_new', ['href' => $another, 'label' => \CW\Ui\Words::BOND['another_' . $kind], 'plus' => true]);
 ?>
-<?= $head($rec['number'], side: $another === null ? null : $partial('bond_new', ['href' => $another, 'label' => \CW\Ui\Words::BOND['another_' . $kind], 'plus' => true]), back: $back, chips: $chip(\CW\Ui\Words::tone('BOND_STATUS', $rec['status']), \CW\Ui\Words::of('BOND_STATUS', $rec['status']))) ?>
+<?= $head($rec['number'], side: $side, back: $back, chips: $chip(\CW\Ui\Words::tone('BOND_STATUS', $rec['status']), \CW\Ui\Words::of('BOND_STATUS', $rec['status']))) ?>
 <?php if ($error !== null): ?>
 <p class="error" role="alert" data-code="<?= $e($errorCode) ?>"><?= $e($error) ?></p>
 <?php endif; ?>

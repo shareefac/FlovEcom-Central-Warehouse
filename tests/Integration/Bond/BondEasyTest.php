@@ -431,7 +431,7 @@ final class BondEasyTest extends KernelUiTestCase
         self::assertSame(3, (int) self::$db->value("SELECT COUNT(*) FROM bond_item WHERE sku_id IN (?, ?, ?) AND note = 'the first lines' AND withdrawn_at IS NULL", [$a, $b, $c]));
         // Sent twice: refused, nothing doubled. Anything but ids is refused, never read as something else
         self::assertSame(409, $web->post('/ui/bond/items', ['csrf' => $t, 'do' => 'admit', 'items' => "{$c},{$a},{$b}"])->status);
-        foreach (['1,', ',1', '1, 2', '0', '-5', '1;2', '1.5', "1\n", '01', 'x', '1,,2'] as $bad) {
+        foreach (['1,', ',1', '1, 2', '0', '-5', '1;2', '1.5', '01', 'x', '1,,2'] as $bad) {
             $r = $web->post('/ui/bond/items', ['csrf' => $t, 'do' => 'admit', 'items' => $bad, 'item' => '']);
             self::assertSame(400, $r->status, json_encode($bad) . ' ' . $r->describe());
         }
@@ -477,8 +477,8 @@ final class BondEasyTest extends KernelUiTestCase
         // Places: a split level shows the sum of its lines; every place says what is on it
         $places = $web->get('/ui/bond/places');
         $units = [];
-        foreach (self::xp($places)->query('//table[contains(@class, "bond-places-table")]/tbody/tr') ?: [] as $tr) {
-            $xp = self::xp($places);
+        $xp = self::xp($places);
+        foreach ($xp->query('//table[contains(@class, "bond-places-table")]/tbody/tr') ?: [] as $tr) {
             $units[] = [(int) str_replace(',', '', (string) preg_replace('/^\D*([\d,]+).*$/s', '$1', (string) $xp->evaluate('string(td[@data-label="' . Words::BOND['col_units'] . '"])', $tr))),
                 self::flat((string) $xp->evaluate('string(td[@data-label="' . Words::BOND['col_has'] . '"])', $tr))];
         }

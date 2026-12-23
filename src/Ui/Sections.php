@@ -135,7 +135,7 @@ final class Sections
         // looks at every page but the shops' switch (bond.setup); the create buttons are bond.record's. No prices, costs or customers on any.
         'bond' => ['tabs' => [
             'bond_stock' => ['pages' => [
-                ['key' => 'bond_by_place', 'perm' => 'bond.view', 'path' => '/ui/bond', 'match' => ['/ui/bond', '/ui/bond/stock.csv']],
+                ['key' => 'bond_by_place', 'perm' => 'bond.view', 'path' => '/ui/bond', 'match' => ['/ui/bond', '/ui/bond/stock.csv', '/ui/bond/choices*']],
                 ['key' => 'bond_by_item', 'perm' => 'bond.view', 'path' => '/ui/bond/by-item', 'match' => ['/ui/bond/by-item*']],
                 ['key' => 'bond_journal', 'perm' => 'bond.view', 'path' => '/ui/bond/journal', 'match' => ['/ui/bond/journal*', '/ui/bond/corrections/{id}*',
                     '/ui/bond/lines/{id}*']],
