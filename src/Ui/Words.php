@@ -4033,7 +4033,7 @@ final class Words
         'confirm_stopped' => 'The order was not confirmed. Look at it, then press Confirm again.',
         // A product chosen on a line and not saved: the line is drawn as it is stored (the server's reason after it), LS12.
         'not_changed' => 'The product was not changed to %s.',
-        'as_saved' => 'The line is as it was saved.',
+        'as_saved' => 'The line shows what is saved.',
         'add_instead' => 'It was added to line %s. Add %s as a new line.',
         'typed_for' => 'Not saved: %s. It was typed for %s.',
         'back_as_saved' => 'This line is back as it was last saved. What you changed after that was not saved.',

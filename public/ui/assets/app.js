@@ -2286,6 +2286,60 @@
       }
       return !item || words(item.value) === words(name);
     };
+    // The row of a saved line whose item changed: sent as a new line with its number (it takes its place).
+    var swapped = function (tr) {
+      tr.setAttribute('data-kg-swap', '1');
+      var no = tr.getAttribute('data-kg-line') || '';
+      if (!tr.querySelector('input[data-kg-flag]') && removeName !== '' && /^[1-9][0-9]*$/.test(no)) {
+        var flag = document.createElement('input');
+        flag.type = 'hidden';
+        flag.name = removeName.replace('%d', no);
+        flag.value = '1';
+        flag.setAttribute('data-kg-flag', '1');
+        tr.appendChild(flag);
+      }
+    };
+    // Another item in the row: a new line's is replaced, a saved line's changed in its place.
+    var become = function (tr, it) {
+      fill(tr, it);
+      if (!tr.hasAttribute('data-kg-new')) {
+        // The old item's "items per pack" box no longer says anything about this line (its pack is the new item's): out of sight and out of
+        // the grid's boxes (the keys never stop on it), as the saved line it belonged to goes on the save (the Codex review of look-paper,
+        // rounds 2 and 3).
+        var oldUpp = cellIn(tr, 'upp');
+        if (oldUpp) {
+          (oldUpp.closest('label') || oldUpp).hidden = true;
+          oldUpp.removeAttribute('data-kg-cell');
+        }
+        swapped(tr);
+      }
+    };
+    // A line as the row shows it now (its item, its boxes, whose its price is), and the row made to show it again (the block "live": a product
+    // chosen on it and not saved).
+    var MARKS = ['data-kg-offer', 'data-kg-offer-put', 'data-kg-copied'];
+    var faceOf = function (tr) {
+      var upp = cellIn(tr, 'upp');
+      return { it: itemOf(tr), upp: upp ? upp.value : null, marks: MARKS.map(function (k) { return tr.getAttribute(k); }) };
+    };
+    var showFace = function (tr, face) {
+      become(tr, face.it);
+      each([['upp', face.upp], ['qty', face.it.q], ['price', face.it.p]], function (kv) {
+        var box = cellIn(tr, kv[0]);
+        if (box && kv[1] !== null) {
+          box.value = kv[1];
+        }
+      });
+      each(MARKS, function (k, i) {
+        if (face.marks[i] === null) {
+          tr.removeAttribute(k);
+        } else {
+          tr.setAttribute(k, face.marks[i]);
+        }
+      });
+      check(tr);
+      totals();
+      twice();
+    };
     // A line's item changed in place: a new line's is replaced; a saved line is sent as a new line with its number (it takes its place).
     var swap = function (tr, li) {
       if (sending) {
@@ -2298,36 +2352,21 @@
         goTo(cellIn(tr, 'qty') || cellIn(tr, 'price'));
         return;
       }
-      var a = function (name) { return li.getAttribute(name) || ''; };
-      fill(tr, { si: a('data-si'), sku: a('data-sku'), u: a('data-upp'), upp: a('data-upp') || '1', name: a('data-name') || a('data-label'), code: a('data-code'),
-        pack: a('data-pack'), their: a('data-their'), stock: a('data-stock'), coming: a('data-coming') }); // its stock too (KG34, KG35)
-      if (!tr.hasAttribute('data-kg-new')) {
-        tr.setAttribute('data-kg-swap', '1');
-        // The old item's "items per pack" box no longer says anything about this line (its pack is the new item's): out of sight and out of
-        // the grid's boxes (the keys never stop on it), as the saved line it belonged to goes on the save (the Codex review of look-paper,
-        // rounds 2 and 3).
-        var oldUpp = cellIn(tr, 'upp');
-        if (oldUpp) {
-          (oldUpp.closest('label') || oldUpp).hidden = true;
-          oldUpp.removeAttribute('data-kg-cell');
-        }
-        var no = tr.getAttribute('data-kg-line') || '';
-        if (!tr.querySelector('input[data-kg-flag]') && removeName !== '' && /^[1-9][0-9]*$/.test(no)) {
-          var flag = document.createElement('input');
-          flag.type = 'hidden';
-          flag.name = removeName.replace('%d', no);
-          flag.value = '1';
-          flag.setAttribute('data-kg-flag', '1');
-          tr.appendChild(flag);
-        }
+      if (liveSave()) {
+        kb.live.choosing(tr); // what is typed on it for the product it has goes first
       }
+      var a = function (name) { return li.getAttribute(name) || ''; };
+      become(tr, { si: a('data-si'), sku: a('data-sku'), u: a('data-upp'), upp: a('data-upp') || '1', name: a('data-name') || a('data-label'), code: a('data-code'),
+        pack: a('data-pack'), their: a('data-their'), stock: a('data-stock'), coming: a('data-coming') }); // its stock too (KG34, KG35)
       // The new product's price. An order's line never keeps the old one's (SP8): the box is emptied when the new product has none, unless it is
-      // a line not saved yet whose price the person typed on it (one that came with a copy goes).
+      // a line not saved yet whose price the person typed on it (one that came with a copy goes; a new line saved by itself is not that any more
+      // once its add went).
       var price = cellIn(tr, 'price');
       var given = a('data-price');
       if (price && given !== '') {
         price.value = given;
-      } else if (price && orders && (!tr.hasAttribute('data-kg-new') || tr.hasAttribute('data-kg-replace') || offered(tr, price) || tr.hasAttribute('data-kg-copied'))) {
+      } else if (price && orders && (!tr.hasAttribute('data-kg-new') || tr.hasAttribute('data-kg-replace') || offered(tr, price) || tr.hasAttribute('data-kg-copied')
+        || (liveSave() && !kb.live.removable(tr)))) {
         price.value = '';
       }
       tr.removeAttribute('data-kg-copied');
@@ -3042,7 +3081,7 @@
         var si = tr.getAttribute('data-si') || '';
         var o = si !== '' ? { si: parseInt(si, 10) } : { sku: parseInt(tr.getAttribute('data-sku') || '0', 10) };
         var u = tr.getAttribute('data-u') || '';
-        var newUpp = tr.hasAttribute('data-kg-new') ? cellIn(tr, 'upp') : null;
+        var newUpp = cellIn(tr, 'upp'); // (a saved line whose item changed has none in use, but one that was new a moment ago: the block "live")
         var noPack = si === '' && !!newUpp && packNow(tr) === null;
         if (si === '' && newUpp) {
           u = noPack ? '' : String(packNow(tr)); // the items per pack typed on a new line (LP11)
@@ -3319,7 +3358,7 @@
     // patch, the numbers, the totals, the ticks, the checks, a whole save (the supplier changed: its lines move, KG30), and the empty line.
     if ((form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0 && form.classList.contains('kg-paper')) {
       kb.liveGrid = { form: form, table: table, body: body, empty: empty, wire: wire, offBoxes: offBoxes, renumber: renumber, totals: totals, tick: tick,
-        check: check, chosen: chosen, hideUndo: function () { undo = null; hideUndo(); }, save: function (then) { if (canSend()) { ajaxSave(null, then); return true; } return false; } };
+        check: check, chosen: chosen, swapped: swapped, face: faceOf, show: showFace, hideUndo: function () { undo = null; hideUndo(); }, save: function (then) { if (canSend()) { ajaxSave(null, then); return true; } return false; } };
     }
     // What the site's keys do in the lines (kb, KEYS): docGrid is their one place.
     kb.grid = {
@@ -9834,6 +9873,7 @@
       var flyingSince = 0;
       var docCtl = null;
       var docSince = 0;
+      var draftLines = null; // the draft's lines as the newest fragment has them
       var key = function () {
         var out = '';
         var bytes = window.crypto && window.crypto.getRandomValues ? window.crypto.getRandomValues(new window.Uint8Array(8)) : null;
@@ -9846,9 +9886,18 @@
       var rowOf = function (uid) { return g.body.querySelector('tr[data-kg-row][data-uid="' + uid + '"]'); };
       var cells = function (tr) { return Array.prototype.slice.call(tr.querySelectorAll('input[data-kg-cell]')); };
       var was = function (el) { return el.getAttribute('data-live-was'); };
+      var product = function (tr) {
+        var si = tr.getAttribute('data-si') || '';
+        return si !== '' ? { si: si } : { sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || tr.getAttribute('data-kg-upp') || '1' };
+      };
+      // The product and pack a save names, to compare (data-live-on: what the draft held on the line as this page last knew it).
+      var keyOf = function (f) { return f.si !== undefined ? 'si ' + f.si : 'sku ' + f.sku + ' x ' + String(f.u).replace(/^0+(?=[0-9])/, ''); };
       // A box holds typing not saved yet: its value is not the one last saved or drawn, or its save was refused (data-live-bad).
       var typed = function (el) { return was(el) !== null && (el.value !== was(el) || el.hasAttribute('data-live-bad')); };
-      var keep = function (tr) { each(cells(tr), function (el) { el.setAttribute('data-live-was', el.value); }); };
+      var keep = function (tr) {
+        each(cells(tr), function (el) { el.setAttribute('data-live-was', el.value); });
+        tr.setAttribute('data-live-on', keyOf(product(tr)));
+      };
       var hasChoice = function (tr) { return !!tr && !!tr.nextSibling && tr.nextSibling.hasAttribute && tr.nextSibling.hasAttribute('data-live-choice-row'); };
       var pendingFor = function (tr) {
         return queue.concat(flying ? [flying] : []).some(function (it) { return it.tr === tr; });
@@ -9871,9 +9920,6 @@
       var sentAdd = function (tr) { return queue.concat(flying ? [flying] : []).some(function (x) { return x.op === 'add' && x.tr === tr && (x === flying || !!x.read); }); };
       // A save refused without a choice (a figure that is not one): every box it carried stays marked not saved, sent again when left.
       var markBad = function (it) {
-        if (it.op === 'set' && it.tr && (it.f.si !== undefined || it.f.sku !== undefined)) {
-          it.tr.setAttribute('data-live-product', '1'); // the draft still has the product before: its next save says the product too (left)
-        }
         var boxes = it.el ? [it.el] : (it.op === 'add' && it.tr ? cells(it.tr) : Object.keys(it.f || {}).map(function (k) { return cellFor(it.tr, k); }));
         each(boxes, function (el) {
           if (el && el.getAttribute('data-kg-cell') !== 'item') {
@@ -9900,7 +9946,7 @@
       // Switched back to the Save button (off): never taken away here any more (the boxes' marks may not say what is stored: the form's own
       // guard again, sent or not; the Codex verify of 7491a84).
       var dirty = function () {
-        var any = queue.length > 0 || flying !== null || rows().some(function (tr) { return cells(tr).some(typed) || hasChoice(tr); })
+        var any = queue.length > 0 || flying !== null || rows().some(function (tr) { return cells(tr).some(typed) || hasChoice(tr) || tr.hasAttribute('data-live-take'); })
           || heads().some(function (h) { return h.value !== (h.getAttribute('data-live-base') || ''); });
         if (any) {
           form.setAttribute('data-dirty', '1');
@@ -9923,6 +9969,145 @@
         }
       };
 
+      // Another product on a line of the draft (or on its way there): one rule (docs/decisions.md LS12). The change is a save marked `product`
+      // (product(), below) and goes ALONE: what was typed on the line before it is sent and answered first, the line's own add too (choosing());
+      // what is typed after it belongs to the new product: it stays in its boxes (left() holds it) and goes once the change is saved, on the
+      // version that save gave (answered()). The change refused, or a save before it refused or in conflict: refusedChange().
+      var waiting = function () { return queue.concat.apply(queue, queue.map(function (q) { return q.sets || []; })); }; // (a removal keeps its line's: removed)
+      var changeOf = function (tr) { return queue.concat(flying ? [flying] : []).filter(function (x) { return x.product && x.tr === tr; })[0] || null; };
+      var waitingChange = function (tr) { return queue.filter(function (x) { return x.product && x.tr === tr && !x.went; })[0] || null; };
+      // Words on a line about what was not saved of it: until it is changed here again, whoever draws the line meanwhile (apply); said too.
+      var words = function (tr, sentence) {
+        if (sentence !== '') {
+          tr.setAttribute('data-live-words', sentence);
+          told(sentence);
+        } else {
+          tr.removeAttribute('data-live-words');
+        }
+        drawWords(tr);
+      };
+      var drawWords = function (tr) {
+        var now = tr.getAttribute('data-live-words') || '';
+        var el = tr.querySelector('[data-live-said]');
+        var cell = tr.querySelector('th.c-item') || tr.querySelector('th') || tr.firstChild;
+        if (el && now === '') {
+          el.parentNode.removeChild(el);
+        } else if (now !== '' && cell) {
+          el = el || cell.appendChild(make('span', ['kg-msg', 'live-refused']));
+          el.setAttribute('data-live-said', '');
+          el.textContent = now;
+        }
+      };
+      // The line as the draft holds it, by the newest fragment drawn; and drawn in place of mine (its saves waiting name the new row).
+      var stored = function (tr) { return draftLines && uidOf(tr) ? draftLines.querySelector('tr[data-kg-row][data-uid="' + uidOf(tr) + '"]') : null; };
+      var asStored = function (tr, node) {
+        var uid = uidOf(tr);
+        tr.setAttribute('data-live-take', '1');
+        tr.setAttribute('data-rev', '0');
+        tr.removeAttribute('data-live-hold');
+        if (node) {
+          apply(node);
+        }
+        if (rowOf(uid) === tr) {
+          fetchDoc(); // no fragment to draw it from: asked for
+        }
+        var row = rowOf(uid) || tr;
+        each(waiting(), function (q) { q.tr = q.tr === tr ? row : q.tr; });
+        return row;
+      };
+      // $it (the change itself, or a save of its line before it) was refused: the product chosen and what was typed after it are dropped, the line
+      // is drawn as the draft holds it, and says so and why. A line never added goes back to the product its add named (it is not on the draft).
+      var refusedChange = function (it, why, node) {
+        var waits = queue.filter(function (q) { return q.product && q.tr === it.tr; });
+        var chg = waits[waits.length - 1] || it; // the product the line shows
+        queue = queue.filter(function (q) { return waits.indexOf(q) < 0; });
+        halt();
+        var row = it.tr;
+        if (it.op === 'add') {
+          g.show(row, chg.face);
+          each(cells(row), function (el) {
+            var sent = chg.sent[el.getAttribute('data-kg-cell')];
+            el.setAttribute('data-live-was', sent === undefined || sent === null ? el.value : sent);
+          });
+          if (node) {
+            apply(node);
+          }
+        } else {
+          row = asStored(row, node);
+        }
+        words(row, text(say('not-changed'), [chg.name]) + (why !== '' ? ' ' + why : '') + (it.op === 'add' ? '' : ' ' + say('as-saved')));
+        return { row: row, chg: chg };
+      };
+      // The whole line as the page shows it.
+      var whole = function (tr) {
+        var f = product(tr);
+        each([['upp', 'u'], ['qty', 'packs'], ['price', 'price']], function (kv) {
+          var box = tr.querySelector('input[data-kg-cell="' + kv[0] + '"]');
+          if (box && (kv[1] !== 'u' || f.u !== undefined)) {
+            f[kv[1]] = box.value.trim() || (kv[1] === 'price' ? '' : '0'); // (emptied: refused, never a pack of 1)
+          }
+        });
+        return f;
+      };
+      // "Use mine" on a line: my save goes on the version now ($rev). The draft holds the product and pack it was made on: each box I did not type in
+      // takes the draft's value, one I typed in goes with it. Another product or pack: my whole line goes as my page shows it (never my price or
+      // packs alone onto theirs), and what else of mine waited on the line with it.
+      var useMine = function (it, rev) {
+        var tr = it.tr;
+        var s = stored(tr);
+        var chg = queue.filter(function (q) { return q.product && q.tr === tr; })[0] || null; // chosen while the question was open
+        var others = queue.filter(function (q) { return q.tr === tr && q.op === 'set' && !q.product; });
+        var boxes = cells(tr).filter(function (el) { return el.getAttribute('data-kg-cell') !== 'item'; });
+        var nameOf = function (el) { return { qty: 'packs', price: 'price', upp: 'upp' }[el.getAttribute('data-kg-cell')]; };
+        var same = !s || keyOf(product(s)) === it.on;
+        queue = queue.filter(function (q) { return others.indexOf(q) < 0 && (same || q !== chg); });
+        tr.setAttribute('data-live-at', String(rev));
+        if (same && chg && it.product) {
+          chg.rev = rev; // the product chosen since takes the place of the one asked about
+          send();
+          return;
+        }
+        if (same) {
+          each(others, function (q) { each(Object.keys(q.f), function (k) { it.f[k] = q.f[k]; }); });
+          each(boxes, function (el) {
+            var name = nameOf(el);
+            var chosen = it.product || chg !== null; // another product is shown: its pack and price stay as they are, what is typed for it goes after it
+            var theirs = s ? s.querySelector('input[data-kg-cell="' + el.getAttribute('data-kg-cell') + '"]') : null;
+            if (chosen && (name !== 'packs' || typed(el))) {
+              return;
+            }
+            if (typed(el)) {
+              it.f[name] = el.value.trim();
+            } else if (it.f[name] !== undefined) {
+              el.value = it.f[name];
+            } else if (theirs) {
+              el.value = theirs.value;
+            }
+            unmarkBad(el);
+            el.setAttribute('data-live-was', el.value);
+          });
+        } else {
+          if (it.cut && !chg) { // the row shows theirs (the product I had chosen on mine was dropped): mine again
+            var lost = boxes.filter(typed).map(function (el) { return el.value; });
+            each(others, function (q) { lost = q.on === it.on ? lost : lost.concat(Object.keys(q.f).map(function (k) { return q.f[k]; })); });
+            var theirName = tr.getAttribute('data-name') || '';
+            g.show(tr, it.cut);
+            words(tr, lost.length > 0 ? text(say('typed-for'), [lost.join(', '), theirName]) : '');
+          }
+          it.f = whole(tr);
+          it.product = true;
+          it.name = tr.getAttribute('data-name') || '';
+          each(cells(tr), function (el) {
+            unmarkBad(el);
+            el.setAttribute('data-live-was', el.value);
+          });
+        }
+        it.rev = rev;
+        it.cut = null;
+        g.totals();
+        enqueue(it, true);
+      };
+
       // liveQueue: enqueue (merging an unsent save of the same line or box), then send the first that may go.
       var unmarkBad = function (el) {
         if (el && el.hasAttribute('data-live-bad')) {
@@ -9933,36 +10118,21 @@
           }
         }
       };
-      // Two saves of one line made one: $next said after $f. A product comes with ALL its fields (si or sku and u, its price): of what was said
-      // before it only the packs stay, never the other product's si, pack or price; items per pack typed after a product are its pack.
-      var merged = function (f, next) {
-        var out = {};
-        var product = next.si !== undefined || next.sku !== undefined;
-        each(Object.keys(f), function (k) {
-          if (!product || k === 'packs') {
-            out[k] = f[k];
-          }
-        });
-        each(Object.keys(next), function (k) {
-          if (k === 'upp' && out.sku !== undefined) {
-            out.u = next.upp || '0'; // (emptied: refused, never a pack of 1)
-          } else {
-            out[k] = next[k];
-          }
-        });
-        return out;
-      };
       // $front: an older save sent again on the version now ("Use mine"): it goes under what was said since, never over it. Else $it is the newest
-      // and goes onto the last one waiting (one that got no answer waits in front of a newer one).
+      // and goes onto the last one waiting (one that got no answer waits in front of a newer one). A product change is never made one with another.
       var enqueue = function (it, front) {
         if (locked || !on) {
           return;
         }
-        if (it.op === 'set' || it.op === 'header') {
-          var same = queue.filter(function (q) { return q.op === it.op && q.tr === it.tr && q.field === it.field && !q.parked; });
+        if ((it.op === 'set' && !it.product) || it.op === 'header') {
+          var same = queue.filter(function (q) { return q.op === it.op && q.tr === it.tr && q.field === it.field && !q.parked && !q.product; });
           if (same.length > 0) {
             var q = front ? same[0] : same[same.length - 1];
-            q.f = front ? merged(it.f, q.f) : merged(q.f, it.f);
+            each(Object.keys(it.f), function (k) {
+              if (!front || q.f[k] === undefined) {
+                q.f[k] = it.f[k];
+              }
+            });
             if (front) {
               each(same, function (w) {
                 w.rev = it.rev;
@@ -10013,6 +10183,7 @@
           return;
         }
         flying = it;
+        it.went = true; // from now on it may be on the draft, whatever becomes of its answer
         var body = new window.URLSearchParams();
         body.append('csrf', token());
         body.append('tab', tab);
@@ -10055,6 +10226,7 @@
               it.f.u = it.tr.getAttribute('data-u');
             }
             keep(it.tr); // every box's value as sent (items per pack too): typing after it is told apart
+            it.tr.setAttribute('data-live-on', keyOf(it.f));
           }
           each(Object.keys(it.f || {}), function (k) { body.append(k, String(it.f[k])); });
           if (it.after) {
@@ -10091,8 +10263,12 @@
             }
             if (e && e.status >= 400 && e.status < 500) {
               // An answer that is no fragment (a request CW cannot take): never tried again; its boxes stay not saved.
-              markBad(it);
               halt();
+              if (it.product || (it.op === 'set' && changeOf(it.tr))) {
+                refusedChange(it, '');
+              } else {
+                markBad(it);
+              }
               status('not-saved');
               dirty();
               send();
@@ -10161,14 +10337,39 @@
           off();
           return;
         }
+        // A product chosen after this save, or this save's own: refused, it is dropped (refusedChange). My own change in conflict asks, as any save;
+        // a line gone asks too ("Put it back with my change": the line as my page shows it).
+        var chg = it.tr ? queue.filter(function (q) { return q.product && q.tr === it.tr; })[0] || null : null;
+        var going = it.tr ? queue.filter(function (q) { return q.op === 'remove' && q.tr === it.tr && !q.parked; })[0] || null : null;
+        if (clash && going && code !== 'line_gone' && (it.product || going.sets.some(function (q) { return q.product; }))) {
+          going.sets = []; // taken out meanwhile: nothing to ask; put back, it is as the draft holds it
+          going.unsaved = true;
+          it.tr.setAttribute('data-live-take', '1');
+          it.tr.setAttribute('data-rev', '0');
+          apply(node);
+          return;
+        }
+        if (clash && it.tr && code !== 'line_gone' && (chg || (it.product && code !== 'line_conflict'))) {
+          var why = Array.prototype.map.call(clash.querySelectorAll('p'), function (p) { return p.textContent.replace(/\s+/g, ' ').trim(); })
+            .filter(function (w) { return w !== ''; });
+          var asks = clash.querySelectorAll('button[data-live-choice]').length > 0 && !it.product;
+          var back = refusedChange(it, (asks ? why.slice(0, 1) : why).join(' '), node);
+          if (asks || it.op === 'add') {
+            it.tr = back.row;
+            it.cut = it.op === 'set' ? back.chg.face : null; // my line as it was before that choice, if I use mine
+            refused(it, clash);
+          }
+          return;
+        }
         if (clash && it.tr) {
           it.tr.setAttribute('data-live-hold', '1'); // my values stay on the line while I choose
         }
         var carry = null;
-        var onto = null;
+        var instead = null; // a product chosen on a new line that was added to one already there
         if (done !== 'refused' && done !== '') {
           var uid = num(node.getAttribute('data-op-uid'));
           if ((it.op === 'add' || it.op === 'restore') && it.tr && uid) {
+            var twins = rows().filter(function (r) { return r !== it.tr && uidOf(r) === uid; });
             it.tr.setAttribute('data-uid', String(uid)); // the line it became (later saves of this line name it, on the version the add gave it)
             it.tr.setAttribute('data-rev', String(num(node.getAttribute('data-op-rev')) || 0));
             // Drawn by the server's row now (added to a line already there: that line). What was typed in it since it went is carried over to
@@ -10176,46 +10377,51 @@
             // time did, data-op-rev the version it gave). On a line it was added to, the packs typed since go as the difference from the packs
             // sent (5 there, 1 added, 3 typed since: 7), never as that line's packs; the other boxes as typed (the Codex verify of be061fd, 1).
             var opWas = node.getAttribute('data-op-was') || done;
-            var opRev = num(node.getAttribute('data-op-rev'));
-            var since = queue.filter(function (q) { return q.op === 'set' && q.tr === it.tr && (q.f.si !== undefined || q.f.sku !== undefined); })[0] || null;
-            // Its waiting saves go on naming the line it became, by the row the page shows from now on, on the version the add gave it.
-            onto = function () {
-              var row = rows().filter(function (r) { return r.getAttribute('data-uid') === String(uid) && !r.hasAttribute('data-live-drop'); })[0];
-              each(row ? queue : [], function (q) {
-                if (q.tr === it.tr && q.op === 'set') {
-                  q.tr = row;
-                  q.rev = q.rev || opRev || 1;
-                }
-              });
-            };
-            if (opWas === 'added' || opWas === 'incremented') {
+            var opRev = num(node.getAttribute('data-op-rev')) || 1;
+            if (chg && opWas === 'added' && !twins.some(busyRow)) {
+              // Another product was chosen on it meanwhile: my row stays, it is that line now (as a saved line whose item changed), and shows the
+              // product chosen; what was typed before the choice goes first, then the choice.
+              each(twins, function (r) { r.parentNode.removeChild(r); });
+              var srow = node.querySelector('[data-live-part="lines"] tr[data-uid="' + uid + '"]');
+              it.tr.removeAttribute('data-kg-new');
+              it.tr.setAttribute('data-kg-line', srow ? srow.getAttribute('data-kg-line') || '' : '');
+              it.tr.setAttribute('data-live-at', String(opRev));
+              it.tr.setAttribute('data-live-on', chg.on);
+              g.swapped(it.tr);
+              chg.rev = opRev;
+              if (Object.keys(chg.before).length > 0) {
+                var f = {};
+                each(Object.keys(chg.before), function (k) { f[{ qty: 'packs', price: 'price', upp: 'upp' }[k]] = chg.before[k].value.trim(); });
+                queue.splice(queue.indexOf(chg), 0, { op: 'set', tr: it.tr, f: f, rev: opRev, on: chg.on });
+              }
+            } else if (chg) {
+              // Added to a line already there: that line is never replaced by the choice.
+              queue = queue.filter(function (q) { return !(q.product && q.tr === it.tr); });
+              instead = chg.name;
+              carry = Object.keys(chg.before).length > 0 ? { uid: uid, rev: num(node.getAttribute('data-op-rev')), grew: opWas === 'incremented', boxes: chg.before,
+                on: chg.on, name: chg.face.it.name } : null;
+              it.tr.setAttribute('data-live-drop', '1');
+            } else if (opWas === 'added' || opWas === 'incremented') {
               var boxes = {};
               each(cells(it.tr), function (el) {
-                var cell = el.getAttribute('data-kg-cell');
-                if (!typed(el) || cell === 'item') {
-                  return;
+                if (typed(el) && el.getAttribute('data-kg-cell') !== 'item') {
+                  boxes[el.getAttribute('data-kg-cell')] = { value: el.value, sent: was(el) };
                 }
-                if (since && (cell !== 'qty' || (opWas === 'added' && !/^0*$/.test(el.value.trim())))) {
-                  // Typed for the product chosen since the add went: saved with it (the server's row still shows the product before, maybe without
-                  // that box). Packs added to a line already there, and 0 packs, as without a new product.
-                  var now = {};
-                  now[{ qty: 'packs', price: 'price', upp: 'upp' }[cell]] = el.value.trim();
-                  since.f = merged(since.f, now);
-                  return;
-                }
-                boxes[cell] = { value: el.value, sent: was(el) };
               });
               if (Object.keys(boxes).length > 0) {
-                carry = { uid: uid, rev: num(node.getAttribute('data-op-rev')), grew: opWas === 'incremented', boxes: boxes };
+                carry = { uid: uid, rev: num(node.getAttribute('data-op-rev')), grew: opWas === 'incremented', boxes: boxes, on: it.tr.getAttribute('data-live-on'),
+                  name: it.tr.getAttribute('data-name') || '' };
               }
             }
-            it.tr.setAttribute('data-live-drop', '1');
+            if (!chg) {
+              it.tr.setAttribute('data-live-drop', '1');
+            }
           }
           var mineRev = num(node.getAttribute('data-op-rev'));
           if (it.op === 'set' && it.tr && done === 'saved' && mineRev > 0) {
             // The version this save itself wrote: my waiting saves of the line based on the version I sent move onto it (never onto a version
             // someone else wrote, nor after an unchanged answer: their change is then a choice, never overwritten).
-            each(queue, function (q) {
+            each(waiting(), function (q) {
               if (q.tr === it.tr && (q.op === 'set' || q.op === 'remove') && (q.rev || 0) === it.sentRev) {
                 q.rev = mineRev;
               }
@@ -10224,13 +10430,19 @@
               it.tr.setAttribute('data-live-at', String(mineRev));
             }
           }
+          if (it.op === 'set' && it.tr && (it.product || it.f.upp !== undefined)) {
+            // The product and pack the draft holds on the line now, for my saves of it that wait.
+            var held = it.product ? keyOf(it.f) : String(it.on).replace(/ x [^ ]*$/, ' x ' + it.f.upp);
+            each(waiting(), function (q) { q.on = q.tr === it.tr && q.on === it.on ? held : q.on; });
+            it.tr.setAttribute('data-live-on', held);
+          }
           if (it.op === 'header' && it.el) {
             // The value this save stored (or found stored), never the fragment's (read later: maybe someone else's since).
             var now = node.hasAttribute('data-op-value') ? node.getAttribute('data-op-value') : it.f.value;
             it.el.setAttribute('data-live-base', now);
             each(queue, function (q) {
               if (q.op === 'header' && q.el === it.el && q.base === it.base) {
-                q.base = now; // my own value is the base of my next save of that box
+                q.base = now; // my own value is the base of my chg save of that box
               }
             });
           }
@@ -10238,21 +10450,33 @@
             it.el.value = '';
           }
           if (it.op === 'remove') {
-            removedLast.push({ uid: it.uid || uidOf(it.tr), after: it.after || 0 });
+            removedLast.push({ uid: it.uid || uidOf(it.tr), after: it.after || 0, unsaved: it.unsaved });
             if (it.undo) {
-              enqueue({ op: 'restore', uid: it.uid || uidOf(it.tr), after: it.after || 0, f: {}, key: key() }); // Undo pressed while it went
+              enqueue({ op: 'restore', uid: it.uid || uidOf(it.tr), after: it.after || 0, f: {}, key: key(), unsaved: it.unsaved }); // Undo pressed while it went
             }
           }
           lastAt = node.getAttribute('data-at') || lastAt;
         }
         // The carried typing is put in before the page takes the draft's version: a line someone changed since my add keeps the whole form on
         // the version it had until that save is answered (the Codex verify of be061fd, 2).
-        apply(node, function () {
-          if (onto) {
-            onto();
+        apply(node, carry === null ? null : function () { return carried(carry); });
+        var there = done !== 'refused' ? rowOf(num(node.getAttribute('data-op-uid'))) : null;
+        if (instead !== null) {
+          halt(); // the line is not what I chose: looked at before anything is confirmed
+          if (there) {
+            words(there, text(say('add-instead'), [there.getAttribute('data-kg-line') || '', instead]));
           }
-          return carry !== null && carried(carry);
-        });
+        }
+        if (it.op === 'restore' && it.unsaved && there) {
+          words(there, say('back-as-saved'));
+        }
+        if (it.product && !clash && it.tr.parentNode && !changeOf(it.tr)) {
+          each(cells(it.tr), function (el) { // typed for the product since: on the version its save gave (the box the cursor is in: when it is left)
+            if (typed(el) && el.getAttribute('data-kg-cell') !== 'item' && el !== document.activeElement) {
+              left(it.tr, el);
+            }
+          });
+        }
         if (clash) {
           halt(); // a refusal stops a Confirm that waited for my saves: the person looks first
           refused(it, clash);
@@ -10279,6 +10503,12 @@
             r.parentNode.removeChild(r); // an answer older than the page: my new line, already drawn as the server's row
           }
         });
+        if (target.getAttribute('data-live-on') !== c.on) {
+          // Someone put another product or pack on it meanwhile: my figures are not for that one.
+          words(target, text(say('typed-for'), [Object.keys(c.boxes).map(function (k) { return c.boxes[k].value; }).join(', '), c.name]));
+          halt();
+          return false;
+        }
         // Based on the version the add gave the line, unless I was typing on that line already (that typing keeps the version it saw).
         if (!cells(target).some(typed)) {
           target.setAttribute('data-live-at', String(c.rev > 0 ? c.rev : 1));
@@ -10363,6 +10593,7 @@
         var focusCell = active && active.getAttribute ? active.getAttribute('data-kg-cell') : null;
         var refocus = null;
         if (lines) {
+          draftLines = lines;
           var theirs = Array.prototype.slice.call(lines.querySelectorAll('tr[data-kg-row][data-uid]'));
           var want = [];
           var seen = {};
@@ -10420,6 +10651,10 @@
             }
             var next = document.importNode(srow, true);
             keep(next);
+            if (mine.getAttribute('data-live-words')) {
+              next.setAttribute('data-live-words', mine.getAttribute('data-live-words'));
+              drawWords(next);
+            }
             if (mine === focusRow) {
               refocus = uid;
             } else if ((srow.getAttribute('data-by') || '') !== String(meId())) {
@@ -10609,15 +10844,14 @@
         var choose = function (choice) {
           close();
           if (choice === 'mine') {
+            it.parked = false;
             if (it.op === 'header') {
               it.base = box.getAttribute('data-theirs') || '';
               it.el.setAttribute('data-live-base', it.base);
+              enqueue(it, true);
             } else {
-              it.rev = num(box.getAttribute('data-rev'));
-              it.tr.setAttribute('data-live-at', String(it.rev));
+              useMine(it, num(box.getAttribute('data-rev')));
             }
-            it.parked = false;
-            enqueue(it, true);
           } else if (choice === 'theirs' || choice === 'keep') {
             if (it.op === 'header') {
               it.el.value = box.getAttribute('data-theirs') || '';
@@ -10630,6 +10864,9 @@
               it.tr.removeAttribute('data-live-at');
               it.tr.setAttribute('data-live-take', '1');
               it.tr.setAttribute('data-rev', '0');
+              if (it.unsaved) {
+                words(it.tr, say('back-as-saved')); // its removal taken back: what waited on it went with that
+              }
               fetchDoc();
             }
           } else if (choice === 'remove') {
@@ -10657,6 +10894,9 @@
             tr.setAttribute('data-kg-new', '');
             queue = queue.filter(function (q) { return q.tr !== tr; }); // the add says all the line holds: nothing more waits for the line gone
             enqueue({ op: 'add', tr: tr, f: f, key: key() }, true);
+          } else if (choice === 'leave' && it.op === 'add' && changeOf(it.tr)) {
+            queue = queue.filter(function (q) { return q.tr !== it.tr; }); // left as it is: my new line is another product since, added as that
+            enqueue({ op: 'add', tr: it.tr, f: {}, key: key() });
           } else if (choice === 'leave') {
             queue = queue.filter(function (q) { return !it.tr || q.tr !== it.tr; }); // its other waiting saves go with it
             if (it.tr && it.tr.parentNode) {
@@ -10872,7 +11112,7 @@
           return '';
         }
         locked = true;
-        var lost = it ? (it.el || (it.op === 'set' ? cellFor(it.tr, Object.keys(it.f || {})[0] || 'packs') : null)) : null;
+        var lost = it ? (it.el || (it.product ? cells(it.tr)[0] : (it.op === 'set' ? cellFor(it.tr, Object.keys(it.f || {})[0] || 'packs') : null))) : null;
         each(rows(), function (tr) {
           each(cells(tr), function (el) {
             if (!lost && (typed(el) || pendingFor(tr))) {
@@ -10968,14 +11208,14 @@
           kb.grid.removeAt(el);
           return;
         }
+        if (changeOf(tr)) {
+          return; // typed for a product not saved yet: held in its box until it is
+        }
         var f = {};
         f[name] = el.value.trim();
         el.setAttribute('data-live-was', el.value);
         unmarkBad(el);
-        if (tr.hasAttribute('data-live-product')) {
-          f = merged(priced(tr), f); // its product was refused: never this box alone, it would go onto the product before
-        }
-        enqueue({ op: 'set', tr: tr, f: f, rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')) });
+        enqueue({ op: 'set', tr: tr, f: f, rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')), on: tr.getAttribute('data-live-on') });
       };
       var headLeft = function (el) {
         if (!on || locked || el.disabled) {
@@ -11004,6 +11244,9 @@
         var tr = t && t.closest ? t.closest('tr[data-kg-row]') : null;
         if (tr && t.hasAttribute('data-kg-cell') && !tr.hasAttribute('data-live-at')) {
           tr.setAttribute('data-live-at', tr.getAttribute('data-rev') || ''); // the version this typing is based on
+        }
+        if (tr && tr.getAttribute('data-live-words')) {
+          words(tr, '');
         }
         dirty();
       });
@@ -11060,6 +11303,7 @@
       });
 
       // What the grid hands over.
+      var choice = null; // the product being chosen on a line: what the line was before it (choosing, then product)
       kb.live = {
         on: function (f) { return on && f === form; },
         locked: function () { return locked; },
@@ -11075,17 +11319,55 @@
           }
         },
         added: function (tr) { enqueue({ op: 'add', tr: tr, f: {}, key: key() }); },
+        // Another product is about to be put in the line's boxes: what is typed there for the one it has goes first; the line's look is kept (its
+        // add refused, or "Use mine" after all, shows it again).
+        choosing: function (tr) {
+          words(tr, '');
+          if (changeOf(tr)) {
+            return; // what the boxes hold was typed for a product not saved yet: it stays with the line
+          }
+          choice = { tr: tr, face: g.face(tr), sent: {}, before: {}, on: tr.getAttribute('data-live-on') };
+          var fresh = tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid');
+          each(cells(tr), function (el) {
+            var cell = el.getAttribute('data-kg-cell');
+            choice.sent[cell] = was(el);
+            if (cell === 'item' || !typed(el)) {
+              return;
+            }
+            if (!fresh) {
+              if (!/^0+$/.test(el.value.trim())) { // (0 packs in a box a copy is put over: no removal)
+                left(tr, el);
+              }
+            } else if (sentAdd(tr)) {
+              choice.before[cell] = { value: el.value, sent: was(el) }; // since its add went: after that is answered
+            }
+          });
+        },
         product: function (tr) {
-          if (!tr.getAttribute('data-uid') || tr.hasAttribute('data-kg-new')) {
-            var unsent = queue.filter(function (q) { return q.op === 'add' && q.tr === tr && !q.read; })[0];
-            if (unsent) {
-              unsent.f = {}; // not sent yet: it goes with the product it holds now
+          var add = queue.concat(flying ? [flying] : []).filter(function (x) { return x.op === 'add' && x.tr === tr; })[0];
+          if (tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid') && (!add || !add.read)) {
+            if (add) {
+              add.f = {}; // not sent yet: it goes with the product it holds now
             } else {
-              enqueue({ op: 'set', tr: tr, f: priced(tr), rev: 0 }); // its add went (maybe to be sent again, as it was): the product after it
+              left(tr, cells(tr)[0]); // refused before: added again with what it holds now
             }
             return;
           }
-          enqueue({ op: 'set', tr: tr, f: priced(tr), rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')) });
+          var was_ = choice && choice.tr === tr ? choice : { before: {}, sent: {}, face: null, on: tr.getAttribute('data-live-on') };
+          var it = waitingChange(tr);
+          if (!it) {
+            it = { op: 'set', product: true, tr: tr, rev: add ? 0 : num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')),
+              on: was_.on, before: was_.before, sent: was_.sent, face: was_.face };
+          }
+          choice = null;
+          it.f = priced(tr);
+          it.name = tr.getAttribute('data-name') || '';
+          if (!add && !tr.getAttribute('data-live-at')) {
+            tr.setAttribute('data-live-at', tr.getAttribute('data-rev') || '');
+          }
+          if (queue.indexOf(it) < 0) {
+            enqueue(it);
+          }
         },
         // A line may be taken out unless it is a new line whose add went (on its way, or waiting to be sent again): it may be on the draft
         // already (its answer lost), so it waits for that answer (the Codex verify of be061fd, 3).
@@ -11106,8 +11388,12 @@
             while (prev && (!prev.getAttribute || !prev.getAttribute('data-uid') || prev.hidden)) {
               prev = prev.previousSibling;
             }
-            queue = queue.filter(function (q) { return !(q.tr === tr && q.op === 'set'); });
-            enqueue({ op: 'remove', tr: tr, f: {}, uid: uidOf(tr), rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')), after: prev ? uidOf(prev) : 0 });
+            // Its waiting saves go with it: Undo before the removal is sent takes them up again; after it, the line comes back as it was stored,
+            // and says so when more was on it (unsaved).
+            var sets = queue.filter(function (q) { return q.tr === tr && q.op === 'set'; });
+            queue = queue.filter(function (q) { return sets.indexOf(q) < 0; });
+            enqueue({ op: 'remove', tr: tr, f: {}, uid: uidOf(tr), rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')), after: prev ? uidOf(prev) : 0,
+              sets: sets, unsaved: sets.length > 0 || cells(tr).some(typed) });
           });
         },
         undo: function (trs) {
@@ -11121,36 +11407,42 @@
               enqueue(gone.add); // a new line taken out before its add went: back, and added (never sent: its own key still)
               return;
             }
-            if (flying && flying.op === 'remove' && flying.tr === tr) {
-              flying.undo = true; // put back once its removal is done
+            var sentOne = queue.concat(flying ? [flying] : []).filter(function (q) { return q.op === 'remove' && q.tr === tr && q.went && !q.parked; })[0];
+            if (sentOne) {
+              sentOne.undo = true; // put back once its removal is done (sent, maybe done already: its answer lost)
               return;
             }
-            var waiting = queue.filter(function (q) { return q.op === 'remove' && q.tr === tr && !q.parked; });
-            if (waiting.length > 0) {
-              queue = queue.filter(function (q) { return waiting.indexOf(q) < 0; });
+            var unsent = queue.filter(function (q) { return q.op === 'remove' && q.tr === tr && !q.parked; });
+            if (unsent.length > 0) {
+              queue = queue.filter(function (q) { return unsent.indexOf(q) < 0; }).concat(unsent[0].sets);
+              if (tr.hasAttribute('data-live-take')) { // a save of it was refused meanwhile (answered): drawn as the draft holds it
+                words(tr, say('back-as-saved'));
+                fetchDoc();
+              }
               here.push(tr);
               return;
             }
             var done = removedLast.filter(function (r) { return r.uid === uidOf(tr); })[0];
             if (done) {
-              enqueue({ op: 'restore', uid: done.uid, after: done.after, f: {}, key: key() });
+              enqueue({ op: 'restore', uid: done.uid, after: done.after, f: {}, key: key(), unsaved: done.unsaved });
             }
           });
           dirty();
+          send();
           return here;
         },
       };
-      var product = function (tr) {
-        var si = tr.getAttribute('data-si') || '';
-        return si !== '' ? { si: si } : { sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || tr.getAttribute('data-kg-upp') || '1' };
-      };
-      // A line's new product with the price its box holds now, an empty one too: the old product's price never stays (docs/decisions.md SP8).
+      // A line's new product with the price its box holds now, an empty one too: the old product's price never stays (docs/decisions.md SP8). What
+      // the boxes hold is said with it: typing in them from now on is told apart.
       var priced = function (tr) {
-        tr.removeAttribute('data-live-product');
         var f = product(tr);
         var upp = tr.querySelector('input[data-kg-cell="upp"]');
         if (upp && f.u !== undefined) {
-          upp.setAttribute('data-live-was', f.u); // shown for this product (a supplier's pack has no such box): typing in it from now on is told
+          upp.setAttribute('data-live-was', f.u); // (a supplier's pack has no such box)
+        }
+        var item = tr.querySelector('input[data-kg-cell="item"]');
+        if (item) {
+          item.setAttribute('data-live-was', item.value);
         }
         var price = tr.querySelector('input[data-kg-cell="price"]');
         if (price) {
