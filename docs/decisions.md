@@ -17191,7 +17191,10 @@ the editor's form as before.
 name is a box (one more use of `combo()`, with its own list); its page is the CW code's link. Choosing another item for a saved line sends
 that line as removed and a new line with `line: N`, which the server puts in N's place (`DocGrid::order`): a line's item is part of what the
 line is (its supplier's pack, its VAT, its links to deliveries and orders), so changing it is honestly "line N removed, a new line N".
-The order's items per pack stays editable on a line without the supplier's pack. Only an editable draft's lines.
+The order's items per pack stays editable on a line without the supplier's pack. Only an editable draft's lines. Enter in the box with nothing
+marked in its list chooses the one item its words find (asked at once: a scanner's Enter comes before the list), as in the empty line; several, the
+list stays open and the cursor in the box; none, the box says so; the line's own name unchanged, the cursor goes on (CW-1301). The item and pack the
+line has already, chosen again, change nothing: its price stays, nothing is sent, its name is back in the box.
 
 **KG23. Many lines quickly.** "+ Add row" goes to the empty line; "Add several" is a search with ticks ("Add 3 lines": each a line, 1 pack,
 the supplier's price); scanning keeps adding (the cursor stays in the box; the same item scanned again is one pack more on its line, as Add
@@ -17212,7 +17215,11 @@ service's limits, the price money (4 decimals at most), the supplier, the invoic
 date: red edge and words under the box (`aria-invalid`, `aria-describedby`), and on Save nothing is sent and the top says "2 lines need a
 look" with links. These are the server's own rules, so they block only what the server would refuse. A rule the server does not have
 (the same item on two lines) only warns (amber, both lines). Confirm and make final are never stopped by the browser: the server checks
-them and says so on the rows (`DocGrid::rowOf`).
+them and says so on the rows (`DocGrid::rowOf`). One exception (CW-1301): words in an item box that are no chosen item, a line's or the empty
+row's, stop both (the whole form and the live Confirm, before make final's question), said as on Save with the cursor in that box, because those
+words are never sent: the server would go through with the old item, or without the new one, and could not say so. A line's item box emptied has
+its name again. A new line's items per pack emptied or no whole number (1 to 100,000) is marked as the other boxes are and never sent as another
+pack: the whole form sends its packs as no figure ("2 × ?") and a line saved by itself sends 0, so the server refuses that line and keeps it.
 
 **KG26. ERPNext's layout** (the owner: "keep style erpnext, layout all details"; `runs/kg_erpnext_ref/`). The order's and the invoice's
 editor: the actions in the head (`doc_head_bar`: "Leave without saving", the "..." menu of the page's other steps, Save, Confirm / Save and
@@ -18735,6 +18742,7 @@ its part `conflict`, status 400, 409 or 422); live.mode not on: 409 `live_off`; 
 ("Fazil is typing on line 4. [Confirm anyway] [Not now]"), then posts `/approve` with the version the page shows; changed since, the order's
 page says who changed which line ("Fazil changed line 3 a moment ago. Look, then confirm again.", `LiveSaveWords::confirmChanged`). Someone
 else confirming or cancelling: the next poll or save locks every box and says who and the number, and which box of mine was not saved.
+Words in an item box that are no chosen item stop it first (KG25).
 
 **LS10. The fragment `po_live`.** Root `data-live-fragment="po:<id>"` with `data-v`, `data-e` (the newest change), `data-status`, `data-at`
 (UK time), and what the page's own save did (`data-op`, `data-op-status`, `data-op-uid`, `data-op-key`); parts header (values, supplier,
@@ -18746,7 +18754,9 @@ rows of a document that is no longer a draft once they are older; a draft's rows
 
 **LS12. The page's script** (app.js block "live", its part `saving()`; the grid hands each change over through `kb.live`, and lends its parts
 through `kb.liveGrid`). liveQueue: one save on its way, in order; two waiting saves of the same line become one (the version of the first: the
-line's version at my first key in it); my own new version carried to the line's next save; no answer: again after each of
+line's version at my first key in it; what I said last wins, also after "Use mine", and a product takes ALL its fields with it: its si or sku and
+pack, its price, never one of the product before, whose packs alone stay: CW-1301); a product the server refused goes again with the line's next
+save, never that box alone onto the product before; my own new version carried to the line's next save; no answer: again after each of
 `data-live-retry-ms` (1, 3, 10 s, then 10 s), the bar saying "Not saved yet: no connection. Trying again."; a redirect or 401: signed out.
 liveApply: an answer older than the page is not drawn; each line by its id: the same version kept, another version replaces it unless I have
 typing not saved, a save on its way or a choice there (my boxes stay; the line says who changed it); a line gone is taken out, or marked when
@@ -26272,6 +26282,8 @@ own ids); a new line: in the page, from the exact price of ONE unit that comes w
 £10.00; never from the rounded price of one, which made that case £9.9999), so rounded once (SP2), as the server does. A new line drawn
 again after a refusal (Confirm's question, a wrong figure) still says what CW put in its box (`DocGrid::rows()`, `data-kg-offer` / `-offer-put`): the
 page does not send it, so the server works it out as SP9 does (a price the supplier's records give for that pack is CW's, any other the person's).
+A new line that says nothing of the kind has a typed price: Ctrl+D copies the line above with the pack on the screen, and says the price is CW's
+only while the line above's box still holds CW's own; a line above without a whole number of items per pack is not copied.
 A supplier invoice's lines are as they were.
 
 **SP9. Another supplier on a draft (KG30).** A price is TYPED when it is none of those the old supplier's records give for that pack
@@ -26283,16 +26295,19 @@ typed one: it takes the new supplier's, also when the old supplier got a price s
 "free" (free is said to one supplier's order, on Confirm: SP10). Nor is a price equal to the one on file of the line's own pack: ERPNext's penny a
 unit, on a draft of before the release, does not go along. "N lines have no price from X yet" counts the products X
 has no price for (before: those not set up with X). A new order's page, its supplier box changed before the first save (from no supplier): the same
-rule, so a product the new supplier has not set up keeps only a price that was typed; a £0 typed there stands (that page sends an empty box as none).
+rule, so a product the new supplier has not set up keeps only a price that was typed; the server cannot know whose price a line of an item alone
+holds, so app.js empties the price of every new line of an item alone that still holds what CW put there (a typed one stays), and the save fills in
+the new supplier's, or none; a £0 typed there stands (that page sends an empty box as none).
 
 **SP10. Confirm asks about products without a price.** `PurchaseOrders::approve()`, in its transaction, on the stored lines, after the version check:
 item lines at £0.0000 -> 422 `lines_without_price`, with the lines and a stamp; nothing is changed (I87: a refused confirm saves nothing, a new
 order is not made). The page comes back with everything typed, except that each line asked about has an EMPTY price box (also when the page had the
 old supplier's figure in it: the supplier changed in the same send), the products named, the cursor in the first empty price, and one tick, never ticked by
-itself, "These products are free (£0.00)", which sends the stamp in `free`. The stamp says each line by its CONTENT (one short hash of the
-supplier, the product, items per pack and packs; 13 characters a line), so it holds for a new order that has no lines stored yet; Confirm passes when
-every line still at £0 is among those ticked, each used once: a price typed after the tick needs no second question, another free line, other packs or
-another supplier do. What was said free is in the audit (`po.free_confirmed`). Both confirms carry it: the whole form, and the one of an order
+itself, "These products are free (£0.00)", which sends the stamp in `free`. app.js keeps the page at its top with the question in sight: the cursor
+stays in that price box only when it is in sight too, else it goes to the question (`#po-free`). The stamp says each line by its CONTENT (one short
+hash of the supplier, the product, items per pack and packs; 13 characters a line), so it holds for a new order that has no lines stored yet; Confirm
+passes when every line still at £0 is among those ticked, each used once: a price typed after the tick needs no second question, another free line,
+other packs or another supplier do. What was said free is in the audit (`po.free_confirmed`). Both confirms carry it: the whole form, and the one of an order
 saved box by box (app.js builds its own form: LS9). The ERPNext open orders pass the stamp of their own lines: a 0 in that file is ERPNext's.
 Nothing else posts an order (each caller of `Documents::post` handles its own type; the API only reads orders; no command posts one). A charge at £0
 is not asked about. An order already waiting for a reviewer's approval is not asked again: the release checks that none waits with a £0 line. While an order waits, the page says of a line at £0 that the buyer said it
