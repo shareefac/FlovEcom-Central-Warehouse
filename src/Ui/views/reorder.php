@@ -140,7 +140,7 @@ foreach ($history['channels'] as $c) {
 <div class="grp-block doc-group <?= $e($g['tone']) ?>">
   <h3 class="grp-title"><button class="grp-toggle" type="button" aria-expanded="true" aria-controls="g-<?= $e($g['key']) ?>"><?= $e($g['name']) ?></button> <span class="grp-count"><?php if (count($g['rows']) === 1): ?><?= $word('REORDER', 'group_one') ?><?php else: ?><?= $say('REORDER', 'group_many', count($g['rows'])) ?><?php endif; ?></span></h3>
   <div class="table-wrap doc-board" id="g-<?= $e($g['key']) ?>">
-  <table class="stack list board doc-list reorder">
+  <table class="stack list board doc-list reorder reorder-list">
     <thead>
       <tr>
         <th scope="col" class="c-item"><?= $word('REORDER', 'product') ?></th>
