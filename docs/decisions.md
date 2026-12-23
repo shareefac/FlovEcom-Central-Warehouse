@@ -17253,13 +17253,13 @@ a radius over 8 px. `UiUnitTest::testEveryCornerIsSmallAndNoneIsOval` pins it.
 **KG30. The supplier changed on a draft** (the owner: "also in draft and new easily supplier change option"; the one service rule changed).
 The supplier box is the same on a new document and on its creator's draft (it was a fixed link once a line was there, PX3). Choosing
 another supplier with lines on the page asks in the page, never a browser dialog: "Change supplier to X? Lines stay; prices come from X
-where it has them." [Change] [Keep Y]; the products search then uses X. The change is part of the same Save (by the script or not): the
+where it has them." [Change] [Keep Y]; an order's question adds "Type a price for the others." (CW-1301, SP9); the products search then uses X. The change is part of the same Save (by the script or not): the
 same transaction, version, FormOnce and permission; the server moves the lines (`PurchaseOrders::saveDraft`'s `repoint`,
 `SupplierInvoices::changeSupplier`): each goods line takes X's pack of the same CW item (the same items per pack first, then X's preferred,
 then the smallest; the packs keep the units, rounded up to a whole pack), with X's code and unit and X's last price, unless the person typed
 a price (one other than the old supplier's last price for that pack; on an order since CW-1301 one that is none of the prices the old supplier's
 records give, and what is not typed becomes X's price or none: SP9): that price stays, per unit. An item X does not sell stays as a line
-of the item (the order: items per pack editable; its price kept; the old supplier's code gone), and the page says once "3 lines have no
+of the item (the order: items per pack editable; since CW-1301 only a typed price kept, SP9; the old supplier's code gone), and the page says once "3 lines have no
 price from X yet" (`unpriced` in the address after the save). Never a line dropped. The invoice also: its lines lose their links to the
 old supplier's orders and deliveries (the old supplier's "From"; the box narrows to X's as before, and after a Save by the script it is
 the server's list for X; a draft's page lists its own supplier's only, so the list works without the script), its number is checked against X's
@@ -26215,7 +26215,8 @@ its review: the design's last section (R1-R6) stands; its first idea, writing th
   (a line of the invoice names it, or the delivery was made from an invoice that has the product); not of a product that was a shop's own at
   that moment. Once billed, the invoice's price on the invoice's date stands for it.
 A reversed or cancelled document, a price of 0 and a day after today never count. Nothing is stored: a document taken back takes its price with
-it, so the append-only price history (S4) keeps its meaning. On one day: typed, then invoice, then delivery, then ERPNext's; then the later
+it, so the append-only price history (S4) keeps its meaning. The deliveries are read before the invoices, so an invoice posted between the two
+reads gives both, never neither. On one day: typed, then invoice, then delivery, then ERPNext's; then the later
 delivery, the higher document, the later line.
 
 **SP2. The pack, corrections, jumps, and the last order.** Every price keeps its own pack; for the pack asked for it is price x that pack / its
@@ -26223,7 +26224,7 @@ own pack, rounded ONCE, half up, to 4 decimals (PoMath, whole numbers only). The
 the same product, however new: a case has its own price, and a piece's typed price must not overwrite it (deliveries and invoices, being what
 was really paid, count in every pack). A correction in force of a receipt's line (receipt_cost_fix, the newest row, an undo ends it) gives the
 delivery's price, and with `fix_invoice` its invoice line's too. When the price is more than twice or less than half of the one before it, `was`
-carries that one and its day. The price of the last confirmed order (last_po_pack_price) only when nothing else is known, with no day shown.
+carries that one and its day. The price of the last confirmed order (last_po_pack_price) only when nothing else is known and its day is not after today, with no day shown.
 
 **SP3. Who uses it: buying suggestions, and what a person reads.** The Reorder list (price, cost, "No price yet", the order of the list, its
 file; the lines stored ahead (ReorderRefresh) and those worked out at the view are the same code) and the first price of a line ADDED to a
@@ -26236,16 +26237,18 @@ back (the supplier's items file keeps the stored columns).
 **SP4. A product with no price goes on the draft.** 0109 switches `reorder.draft_skip_no_price` off: "Create draft orders" puts it on the order
 at 0.0000 and says how many wait for a price ("3 products have no price yet: type it on the order"; with one order made and nothing left out,
 the order itself says it once). Switched on, it is left out and listed as before (PG8). A shop's own product (item_owner open) is never put on
-CW's order: left out with "<shop>'s own product: the shop buys it itself", even when the page was drawn before it became the shop's.
+CW's order: left out with "<shop>'s own product: the shop buys it itself", even when the page was drawn before it became the shop's: the products'
+rows are held (FOR SHARE, in id order) before it is read whose they are, so one being given to a shop at that moment is the shop's or ours, never both.
 
 **SP5. The words.** `Ui\PriceFrom`, beside the price: "typed 14 Dec 2026", "from a price list, 3 Oct 2026", "from a supplier invoice, 1 Oct 2026"
 (ERPNext's), "from invoice SINV-000263, 20 Dec 2026", "from delivery GRN-000031, 21 Dec 2026", "last order price"; a jump adds "was £0.45 on
 23 Sep 2026". On Reorder, the product's page (Suppliers), a supplier's products, one of them, and the supplier's page, whose "No price yet"
 counts the products with no price of any kind. A line stored before the release has no words until the next refresh. The NUMBER of a supplier's
-invoice is only for who may open it (invoices.view): goods in and the stock controller read the same price "from a supplier invoice, 20 Dec 2026".
+invoice is only for who may open it (invoices.view): goods in and the stock controller read the same price "from a supplier invoice, 20 Dec 2026"; Reorder too asks the reader's own right, as the Access page has it at that moment.
 
 **SP6. 0109, speed, the way back.** One setting switched, agreed, with its version 2 and one audit row, in one transaction; a value or history a
-person touched is left; run again it changes nothing. No table, no grant. Four reads per 500 products, each by the products' ids, however many
+person touched is left; run again it changes nothing. The version and the audit row are written only when that run's own update changed the
+setting, and the starting state is known by its JSON types too (the text "true", the number 1). No table, no grant. Four reads per 500 products, each by the products' ids, however many
 lines. Measured on the test box (tests/perf/supplier_prices_bench.php; 12,000 lines on the list, 8,000 delivery lines of which 3,000 billed): the
 prices add 1.7 s to a refresh of 16.7 s (96 statements in 24 chunks) and 1.6 s to the "stock on the website" view of the whole list (2.9 s in all;
 the limit set was 3 s added); one order line 7 ms. The release before, put back with 0109 beside it, shows the price on file again; its rule
@@ -26261,7 +26264,8 @@ given without `pack_price` is one to fill in: Reorder, the file, the scan box). 
 
 **SP8. Another product, other items per pack.** Another product on a saved line of an order ALWAYS replaces its price: the new product's, or none
 (before, the page kept the old product's price when the new one had none: a real wrong price). The box is emptied and the live save sends it so
-(`priced()`). A line not saved yet keeps a price the person typed when the product has none; one CW filled in goes with its product. Items per pack
+(`priced()`). The product and pack the line has already, chosen again, are not another product (`setLine`): its price stays unless one is sent with
+them. A line not saved yet keeps a price the person typed when the product has none; one CW filled in goes with its product. Items per pack
 of a line of an item alone: the price is the supplier's for the new pack while the line still has the one CW filled in, else it stays. A saved
 line: decided by the server against the supplier's prices, in the save of that box (`filledIn`) and in the whole form (`repacked`, by the lines'
 own ids); a new line: in the page, from the exact price of ONE unit that comes with the choice (`data-unit`, a fraction: "100000/3" for a case of 3 at
@@ -26271,24 +26275,28 @@ page does not send it, so the server works it out as SP9 does (a price the suppl
 A supplier invoice's lines are as they were.
 
 **SP9. Another supplier on a draft (KG30).** A price is TYPED when it is none of those the old supplier's records give for that pack
-(`SupplierPrices::offered`: on file, the newest invoices and deliveries, the last order), so one CW filled in last week is still known as CW's
-today. A typed price goes along, per unit; any other becomes the new supplier's price in force, or none; an old supplier's price never becomes the
+(`SupplierPrices::offered`: on file, the newest invoices and deliveries, the last order) nor of those they gave before (`everOffered`: every earlier
+price on file, a delivery billed since, a correction's price before and after, a document taken back), so one CW filled in last week is still
+known as CW's today. A typed price goes along, per unit; any other becomes the new supplier's price in force, or none; an old supplier's price never becomes the
 new one's by itself. Where the old supplier has no price at all, any price above £0 is a typed one. A line at £0 has NO price (SP7), so it is never a
 typed one: it takes the new supplier's, also when the old supplier got a price since (a delivery in between), and also when it was once meant as
 "free" (free is said to one supplier's order, on Confirm: SP10). Nor is a price equal to the one on file of the line's own pack: ERPNext's penny a
 unit, on a draft of before the release, does not go along. "N lines have no price from X yet" counts the products X
-has no price for (before: those not set up with X). A new order's page, its supplier box changed before the first save (from no supplier): as before,
-so a product the new supplier has not set up keeps the price it was offered with; a £0 typed there stands (that page sends an empty box as none).
+has no price for (before: those not set up with X). A new order's page, its supplier box changed before the first save (from no supplier): the same
+rule, so a product the new supplier has not set up keeps only a price that was typed; a £0 typed there stands (that page sends an empty box as none).
 
 **SP10. Confirm asks about products without a price.** `PurchaseOrders::approve()`, in its transaction, on the stored lines, after the version check:
 item lines at £0.0000 -> 422 `lines_without_price`, with the lines and a stamp; nothing is changed (I87: a refused confirm saves nothing, a new
-order is not made). The page comes back with everything typed, the products named, the cursor in the first empty price, and one tick, never ticked by
-itself, "These products are free (£0.00)", which sends the stamp in `free`. The stamp is made of CONTENT (the supplier; each such line's product, items
-per pack and packs, in any order), so it holds for a new order that has no lines stored yet, and stops holding when a free line is added or changed:
-then the page asks again. What was said free is in the audit (`po.free_confirmed`). Both confirms carry it: the whole form, and the one of an order
+order is not made). The page comes back with everything typed, except that each line asked about has an EMPTY price box (also when the page had the
+old supplier's figure in it: the supplier changed in the same send), the products named, the cursor in the first empty price, and one tick, never ticked by
+itself, "These products are free (£0.00)", which sends the stamp in `free`. The stamp says each line by its CONTENT (one short hash of the
+supplier, the product, items per pack and packs; 13 characters a line), so it holds for a new order that has no lines stored yet; Confirm passes when
+every line still at £0 is among those ticked, each used once: a price typed after the tick needs no second question, another free line, other packs or
+another supplier do. What was said free is in the audit (`po.free_confirmed`). Both confirms carry it: the whole form, and the one of an order
 saved box by box (app.js builds its own form: LS9). The ERPNext open orders pass the stamp of their own lines: a 0 in that file is ERPNext's.
 Nothing else posts an order (each caller of `Documents::post` handles its own type; the API only reads orders; no command posts one). A charge at £0
-is not asked about. An order already waiting for a reviewer's approval is not asked again: the release checks that none waits with a £0 line.
+is not asked about. An order already waiting for a reviewer's approval is not asked again: the release checks that none waits with a £0 line. While an order waits, the page says of a line at £0 that the buyer said it
+is free (`po.free_confirmed` since it was last a draft), else that it has no price and that the requester's "Cancel my request" makes it a draft again.
 
 ## Reorder's list, how it looks (CW-1305, branch `cw1305-reorder-look`, 23 Dec 2026; RL1)
 
@@ -26298,4 +26306,4 @@ The owner, 23 Dec 2026, on the live page: "also check live page alignment and al
 this amount?" went from the last column to under the product, so opening it no longer makes a tall, narrow row, and the tick stands beside the
 amount it belongs to. A line without a price shows "–" in Cost ("No price yet" stays its chip). The table fits its card at every width: closer
 columns from 641 to 850 px of room, cards below it with the figures two by two (five in a row from 500 px). The filters' panel opens to the left
-beside the search, so it never leaves the page; on a phone "Buy for" stands over its choice. Form field names, words and the draft are unchanged.
+beside the search, so it never leaves the page; on a phone "Buy for" stands over its choice. Form field names, words and the draft are unchanged. These rules are of the table's own class (`reorder-list`): Low stock, a `reorder` table too, looks as before.
