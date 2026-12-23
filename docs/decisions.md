@@ -26241,7 +26241,8 @@ CW's order: left out with "<shop>'s own product: the shop buys it itself", even 
 **SP5. The words.** `Ui\PriceFrom`, beside the price: "typed 14 Dec 2026", "from a price list, 3 Oct 2026", "from a supplier invoice, 1 Oct 2026"
 (ERPNext's), "from invoice SINV-000263, 20 Dec 2026", "from delivery GRN-000031, 21 Dec 2026", "last order price"; a jump adds "was £0.45 on
 23 Sep 2026". On Reorder, the product's page (Suppliers), a supplier's products, one of them, and the supplier's page, whose "No price yet"
-counts the products with no price of any kind. A line stored before the release has no words until the next refresh.
+counts the products with no price of any kind. A line stored before the release has no words until the next refresh. The NUMBER of a supplier's
+invoice is only for who may open it (invoices.view): goods in and the stock controller read the same price "from a supplier invoice, 20 Dec 2026".
 
 **SP6. 0109, speed, the way back.** One setting switched, agreed, with its version 2 and one audit row, in one transaction; a value or history a
 person touched is left; run again it changes nothing. No table, no grant. Four reads per 500 products, each by the products' ids, however many

@@ -234,12 +234,13 @@ final class ItemController
                 [$id],
             );
             $now = (new SupplierPrices($ctx->db))->of($supplies); // each supplier's price in force and where it comes from (CW-1301, SP5)
+            $invoices = $ctx->me()->can('invoices.view');
             $suppliers = array_map(static fn (array $r, int $i): array => [
                 'id' => (int) $r['id'], 'supplier_id' => (int) $r['supplier_id'], 'supplier' => (string) $r['supplier_code'], 'name' => (string) $r['supplier_name'],
                 'status' => (string) $r['status'], 'code' => self::s($r['supplier_code_item']),
                 'pack' => PurchaseOrdersController::pack((string) $r['purchase_unit'], (int) $r['units_per_pack']),
                 'preferred' => (int) $r['is_preferred'] === 1 && (int) $r['is_active'] === 1, 'active' => (int) $r['is_active'] === 1,
-                'price' => $now[$i] === null ? null : Html::money($now[$i]['pack_price']), 'price_words' => PriceFrom::words($now[$i]), 'price_was' => PriceFrom::was($now[$i]),
+                'price' => $now[$i] === null ? null : Html::money($now[$i]['pack_price']), 'price_words' => PriceFrom::words($now[$i], $invoices), 'price_was' => PriceFrom::was($now[$i]),
             ], $supplies, array_keys($supplies));
         }
         // The duplicate groups of its listings (now or before a merge, M44): the group page holds the decision and its undo.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CW\Tests\Unit;
 
+use CW\Auth\Permissions;
 use CW\Ui\PriceFrom;
 use PHPUnit\Framework\TestCase;
 
@@ -27,6 +28,12 @@ final class PriceFromTest extends TestCase
     {
         self::assertSame(['typed 14 Dec 2026', 'from a price list, 3 Oct 2026', 'from a supplier invoice, 1 Oct 2026', 'from a supplier invoice, 20 Dec 2026',
             'from delivery GRN-000031, 21 Dec 2026', 'last order price', 'last order price', null], array_map(static fn (?array $p): ?string => PriceFrom::words($p, false), self::each()));
+    }
+
+    /** Reorder shows the number to everyone it lets in (ReorderController::screenLine): each of them may open the invoices. */
+    public function testWhoeverSeesReorderMayOpenTheInvoices(): void
+    {
+        self::assertSame([], array_values(array_diff(Permissions::MAP['reorder.view'], Permissions::MAP['invoices.view'])));
     }
 
     /** @return list<array<string, mixed>|null> one of each source */

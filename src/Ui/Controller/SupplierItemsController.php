@@ -40,7 +40,7 @@ final class SupplierItemsController
         return $ctx->page('supplier_items', [
             's' => $s,
             'title' => $title,
-            'rows' => self::rowsOf($ctx->db, (int) $s['id'], true),
+            'rows' => self::rowsOf($ctx->db, (int) $s['id'], true, null, $ctx->me()->can('invoices.view')),
             'canManage' => $canManage,
             'lookOnly' => $canManage ? null : Words::whoCan('suppliers.manage'),
             'notice' => null,
@@ -193,11 +193,12 @@ final class SupplierItemsController
                 'invoice' => Words::SUPPLIER_ITEMS['source_invoice'],
                 default => Words::SUPPLIER_ITEMS['source_manual'],
             }], $svc->history($id));
+        $invoices = $ctx->me()->can('invoices.view');
         return $ctx->page('supplier_item', [
             'i' => self::shown($ctx->db, [$i + ['sku_code' => $sku['code'] ?? null, 'sku_name' => $sku['name'] ?? null, 'brand' => $sku['brand'] ?? null,
-                'merged_into_sku_id' => $sku['merged_into_sku_id'] ?? null, 'merged_code' => $sku['merged_code'] ?? null]])[0],
+                'merged_into_sku_id' => $sku['merged_into_sku_id'] ?? null, 'merged_code' => $sku['merged_code'] ?? null]], $invoices)[0],
             's' => $s,
-            'others' => self::shown($ctx->db, $others),
+            'others' => self::shown($ctx->db, $others, $invoices),
             'history' => $history,
             'canManage' => $ctx->me()->can('suppliers.manage'),
             'priceKey' => $priceKey ?? FormOnce::newKey(),
@@ -268,11 +269,11 @@ final class SupplierItemsController
      * A supplier's items, raw (the CSV) or with their display texts (`shown`: the items page and the supplier's "Items and packs" tab,
      * docs/decisions.md W9.3). Every one (the items page, the CSV), or the first $limit in the board's group order (the tab, W9.16: main
      * supplier, a backup supplier, no longer bought here; within a group by name and pack, as the board draws them), so only the last
-     * group drawn can be cut.
+     * group drawn can be cut. $invoices: who reads them may open the suppliers' invoices (PriceFrom::words).
      *
      * @return list<array<string, mixed>>
      */
-    public static function rowsOf(Db $db, int $supplierId, bool $shown = false, ?int $limit = null): array
+    public static function rowsOf(Db $db, int $supplierId, bool $shown = false, ?int $limit = null, bool $invoices = false): array
     {
         $rows = $db->all(
             'SELECT i.*, k.code AS sku_code, k.name AS sku_name, k.brand, k.merged_into_sku_id, m.code AS merged_code FROM supplier_item i '
@@ -281,7 +282,7 @@ final class SupplierItemsController
                 : 'ORDER BY CASE WHEN i.is_active <> 1 THEN 2 WHEN i.is_preferred = 1 THEN 0 ELSE 1 END, k.name, i.units_per_pack, i.id LIMIT ' . max(1, $limit)),
             [$supplierId],
         );
-        return $shown ? self::shown($db, $rows) : $rows;
+        return $shown ? self::shown($db, $rows, $invoices) : $rows;
     }
 
     /**
@@ -307,7 +308,7 @@ final class SupplierItemsController
      * @param list<array<string, mixed>> $rows
      * @return list<array<string, mixed>>
      */
-    private static function shown(Db $db, array $rows): array
+    private static function shown(Db $db, array $rows, bool $invoices): array
     {
         $now = (new SupplierPrices($db))->of($rows);
         return array_map(static fn (array $r, int $i): array => $r + [
@@ -315,7 +316,7 @@ final class SupplierItemsController
             'price_text' => $now[$i] === null ? null : Html::money($now[$i]['pack_price']),
             'unit_text' => $now[$i] === null ? null : Html::money(SupplierItems::unitPrice($now[$i]['pack_price'], (int) $r['units_per_pack'])),
             'po_text' => $r['last_po_pack_price'] === null ? null : Html::money($r['last_po_pack_price']),
-            'price_words' => PriceFrom::words($now[$i]),
+            'price_words' => PriceFrom::words($now[$i], $invoices),
             'price_was' => PriceFrom::was($now[$i]),
         ], $rows, array_keys($rows));
     }

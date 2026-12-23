@@ -507,7 +507,8 @@ final class ReorderController
             'per_day' => ReorderList::perDay((int) $l['d_e6']),
             'value' => Html::money(ReorderList::amount($l['value_e4'])),
             'price' => Html::money($l['pack_price']),
-            'price_words' => PriceFrom::words($l['price_from'] ?? null), // CW-1301 (SP5); a line stored before it has none until the next refresh
+            // CW-1301 (SP5): a line stored before it has none until the next refresh. Everyone with reorder.view has invoices.view.
+            'price_words' => PriceFrom::words($l['price_from'] ?? null, true),
             'price_was' => PriceFrom::was($l['price_from'] ?? null),
             'days_left' => ReorderWhy::daysLeft($l['cover_now_e1']),
             'why' => ReorderWhy::sentences($l),

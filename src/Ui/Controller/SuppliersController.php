@@ -454,7 +454,7 @@ final class SuppliersController
                 'href' => $k === $tab ? null : Html::url('/ui/purchasing/suppliers/' . $id, $k === 'details' ? [] : ['tab' => $k]) . '#record-tabs'];
         }
         // The Items and packs tab: its first ITEM_TAB_ROWS records only (a supplier may have thousands; the products page has them all).
-        $itemRows = $tab === 'items' ? SupplierItemsController::rowsOf($db, $id, true, self::ITEM_TAB_ROWS) : [];
+        $itemRows = $tab === 'items' ? SupplierItemsController::rowsOf($db, $id, true, self::ITEM_TAB_ROWS, $me->can('invoices.view')) : [];
         $invoiceRows = null;
         if ($tab === 'invoices') {
             $listed = array_slice($ctx->supplierInvoices()->list('invoice', ['supplier' => $id, 'show' => 'all']), 0, self::TAB_ROWS);
