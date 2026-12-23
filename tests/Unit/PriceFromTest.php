@@ -19,9 +19,21 @@ final class PriceFromTest extends TestCase
     public function testEachSourceInWords(): void
     {
         self::assertSame(['typed 14 Dec 2026', 'from a price list, 3 Oct 2026', 'from a supplier invoice, 1 Oct 2026', 'from invoice SINV-000263, 20 Dec 2026',
-            'from delivery GRN-000031, 21 Dec 2026', 'last order price', 'last order price', null], array_map(PriceFrom::words(...), [
-                self::p('typed', '2026-12-14'), self::p('import', '2026-10-03'), self::p('copied', '2026-10-01'), self::p('invoice', '2026-12-20', 'SINV-000263'),
-                self::p('delivery', '2026-12-21', 'GRN-000031'), self::p('order', '2026-11-02'), self::p('order', null), null]));
+            'from delivery GRN-000031, 21 Dec 2026', 'last order price', 'last order price', null], array_map(static fn (?array $p): ?string => PriceFrom::words($p, true), self::each()));
+    }
+
+    /** Who may not open the supplier's invoices reads that one gave the price, never its number (Permissions: invoices.view). */
+    public function testTheInvoicesNumberIsForWhoMayOpenIt(): void
+    {
+        self::assertSame(['typed 14 Dec 2026', 'from a price list, 3 Oct 2026', 'from a supplier invoice, 1 Oct 2026', 'from a supplier invoice, 20 Dec 2026',
+            'from delivery GRN-000031, 21 Dec 2026', 'last order price', 'last order price', null], array_map(static fn (?array $p): ?string => PriceFrom::words($p, false), self::each()));
+    }
+
+    /** @return list<array<string, mixed>|null> one of each source */
+    private static function each(): array
+    {
+        return [self::p('typed', '2026-12-14'), self::p('import', '2026-10-03'), self::p('copied', '2026-10-01'), self::p('invoice', '2026-12-20', 'SINV-000263'),
+            self::p('delivery', '2026-12-21', 'GRN-000031'), self::p('order', '2026-11-02'), self::p('order', null), null];
     }
 
     public function testAJumpSaysThePriceBeforeAndItsDay(): void

@@ -1807,8 +1807,17 @@ final class UiUnitTest extends TestCase
         $from = (int) strpos($js, 'var docGrid = function (table, box) {');
         $grid = substr($js, $from, (int) strpos($js, '// (the lines\' grid ends here)') - $from);
         foreach (["var orders = (form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0;", "return /^0*\\.?0*$/.test(", "querySelector('[data-kg-need]')",
-            "classList.toggle('kg-noprice', none)", "price && orders && (!tr.hasAttribute('data-kg-new')"] as $pin) {
+            "classList.toggle('kg-noprice', none)", "price && orders && (!tr.hasAttribute('data-kg-new')",
+            // What CW put in a new line's price box: the exact price of one unit and the box's text, as DocGrid::rows() draws them again (SP8).
+            "tr.setAttribute('data-kg-offer', ", "tr.setAttribute('data-kg-offer-put', price)", "Math.floor((2 * num * to + den) / (2 * den))",
+            "offer(tr, given, a('data-upp'), a('data-unit'))", "offer(tr, it.price, it.upp, it.unit)"] as $pin) {
             self::assertStringContainsString($pin, $grid, $pin);
+        }
+        // Both lists that copy a choice of the products route copy its unit price.
+        self::assertSame(2, substr_count($js, "'data-price', 'data-unit', 'data-stock', 'data-coming'"));
+        foreach (['po_products', 'po_new_item'] as $view) {
+            $html = (string) file_get_contents(dirname(__DIR__, 2) . "/src/Ui/views/{$view}.php");
+            self::assertSame(substr_count($html, ' data-price="'), substr_count($html, ' data-unit="'), $view);
         }
         $live = substr($js, (int) strpos($js, '  // live drafts'), (int) strpos($js, '  // (live ends here)') - (int) strpos($js, '  // live drafts'));
         self::assertStringContainsString("document.querySelector('input[data-po-free]')", $live);

@@ -215,6 +215,42 @@ final class PoDraftPriceTest extends ArrivalsTestCase
         self::assertSame([null, '3.1000', '9.0000'], array_column($moved, 'pack_price'));
     }
 
+    /** SP9: £0.00 on a stored line is no price, so never a typed one, whatever the old supplier's records say by now; nor is ERPNext's penny. */
+    public function testALineWithoutAPriceTakesTheNewSuppliersPrice(): void
+    {
+        ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Blank From Ltd');
+        $from = (int) $s['id'];
+        $to = (int) $this->activeSupplier($buyer, ['name' => 'Blank To Ltd'])['id'];
+        $si = [];
+        $k = [];
+        foreach (['never' => 1, 'later' => 1, 'loose' => 1, 'nowhere' => 1, 'penny' => 10] as $n => $upp) {
+            $k[$n] = self::makeSku("Blank moved {$n}");
+            if ($n !== 'loose') {
+                $si[$n] = (int) $this->supply($buyer, $from, $k[$n], $upp, $n === 'penny' ? '0.1000' : null)['id'];
+            }
+            if ($n !== 'nowhere') {
+                $this->supply($buyer, $to, $k[$n], $upp, '3.0000');
+            }
+        }
+        // ERPNext's way of writing "free": a penny a unit, from its price list (a draft made before the release has it on its line).
+        self::$db->exec("UPDATE supplier_item SET last_price_source = 'import' WHERE id = ?", [$si['penny']]);
+        $lines = [['supplier_item_id' => $si['never'], 'packs' => 2], ['supplier_item_id' => $si['later'], 'packs' => 2], ['sku_id' => $k['loose'], 'packs' => 2],
+            ['supplier_item_id' => $si['nowhere'], 'packs' => 1], ['supplier_item_id' => $si['penny'], 'packs' => 1, 'pack_price' => '0.1000']];
+        $d = $this->draftPo($buyer, $from, $lines);
+        self::assertSame(['0.0000', '0.0000', '0.0000', '0.0000', '0.1000'], $this->linePrices($d->id));
+        // The old supplier has a price of three of them by now: a delivery came in between.
+        $this->came($desk, $from, [self::row($k['later'], '2.9000'), self::row($k['loose'], '2.8000'), self::row($k['nowhere'], '2.7000')], 1);
+        $this->whole($buyer, $d->id, [], ['supplier_id' => $to]);
+        self::assertSame(['3.0000', '3.0000', '3.0000', '0.0000', '3.0000'], $this->linePrices($d->id), 'the new supplier\'s in force, or none');
+        self::assertSame(1, $this->pos->withoutSupplierPrice($d->id), 'the page says how many wait: the same one Confirm asks about');
+        $e = self::refusal(fn () => $this->pos->approve($buyer, $d->id, $this->docs->get($d->id)->version));
+        self::assertSame(['lines_without_price', [4]], [$e->errorCode, array_column($e->detail['lines'], 'line')]);
+        // A new order's page (no old supplier yet) sends an empty box as nothing: a 0 there was typed, and stands (SP3).
+        $moved = $this->pos->moveLines(0, $to, [['supplier_item_id' => $si['later'], 'packs' => 1, 'pack_price' => '0'], ['supplier_item_id' => $si['later'], 'packs' => 1],
+            ['supplier_item_id' => $si['never'], 'packs' => 1, 'pack_price' => '0.00']]);
+        self::assertSame(['0.0000', null, '0.0000'], array_column($moved, 'pack_price'));
+    }
+
     public function testAnOrderIsNotConfirmedWhileAProductHasNoPrice(): void
     {
         ['buyer' => $buyer, 'supplier' => $s] = $this->people('No Price Ltd');

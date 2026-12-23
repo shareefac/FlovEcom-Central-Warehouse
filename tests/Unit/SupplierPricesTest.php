@@ -127,6 +127,18 @@ final class SupplierPricesTest extends TestCase
         self::assertSame('9.0000', self::got([$order, self::c('order', '2026-11-01', 90000, 5)], 5)[0], 'this pack\'s own last order');
     }
 
+    /** The price of one unit, exactly, beside the rounded pack price: whoever works out another pack from it rounds once (SP2, SP8). */
+    public function testThePriceInForceSaysItsUnitExactly(): void
+    {
+        $case = [self::c('typed', '2026-12-01', 100000, 3)];
+        foreach ([[1, '3.3333'], [3, '10.0000'], [120, '400.0000']] as [$upp, $pack]) {
+            $r = SupplierPrices::inForce($case, $upp, self::TODAY);
+            self::assertSame([$pack, '100000/3'], [$r['pack_price'] ?? null, $r['unit'] ?? null], "a pack of {$upp}");
+        }
+        // Of the price in force, not of the one before it.
+        self::assertSame('9500/1', SupplierPrices::inForce([...$case, self::c('delivery', '2026-12-20', 9500)], 1, self::TODAY)['unit'] ?? null);
+    }
+
     public function testAJumpNamesTheOneBefore(): void
     {
         $was = static fn (array $c, int $upp = 1): ?array => SupplierPrices::inForce($c, $upp, self::TODAY)['was'] ?? null;

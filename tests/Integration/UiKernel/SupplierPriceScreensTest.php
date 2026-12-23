@@ -10,6 +10,7 @@ use CW\Documents\DocumentHandlers;
 use CW\Documents\Documents;
 use CW\Files\FileStore;
 use CW\Files\LocalFileStorage;
+use CW\Invoices\SupplierInvoices;
 use CW\Receiving\GoodsReceipts;
 use CW\Suppliers\SupplierItems;
 use CW\Tests\Integration\Reorder\ReorderFixtures;
@@ -68,6 +69,18 @@ final class SupplierPriceScreensTest extends KernelUiTestCase
         $d = $grns->bench(Caller::staff($this->uiUser('goods_in')['id']), $d->id, $docs->get($d->id)->version, ['paperwork_ok' => '1'],
             array_fill_keys(range(1, count($lines)), ['stamp_on_pack' => '1', 'stamp_type' => 'digital']));
         return (string) $grns->post($desk, $d->id, $docs->get($d->id)->version)->number;
+    }
+
+    /** The final invoice of a final delivery, at its prices, dated yesterday. @return array{0: int, 1: string} its id and number */
+    private function billed(string $grn): array
+    {
+        $docs = new Documents(self::$db, DocumentHandlers::all(self::$db));
+        $inv = new SupplierInvoices(self::$db, $docs, fn (): FileStore => new FileStore(self::$db, new LocalFileStorage($this->dir . '/store')));
+        $desk = Caller::staff($this->uiUser('purchasing_desk')['id']);
+        $d = $inv->createFromReceipt($desk, (int) self::$db->value('SELECT id FROM document WHERE number = ?', [$grn]))['document'];
+        $net = (string) self::$db->value('SELECT CAST(COALESCE(SUM(amount), 0) AS DECIMAL(14,2)) FROM document_line WHERE document_id = ?', [$d->id]);
+        $d = $inv->saveHeader($desk, $d->id, $docs->get($d->id)->version, ['net_total' => $net, 'vat_total' => '0.00', 'invoice_date' => self::ago(1)]);
+        return [$d->id, (string) $inv->post($desk, $d->id, $d->version)->number];
     }
 
     /** A product on the Reorder list (a smallest stock of 50), bought from $supplierId, its price typed 20 days ago (none: no price). @return array{0: int, 1: int} */
@@ -153,8 +166,40 @@ final class SupplierPriceScreensTest extends KernelUiTestCase
         self::assertSame([['0.95'], ['6.00'], ['1.75'], ['']], array_map(static fn (int $sku): array => $box($web->get('/ui/purchasing/orders/products', $ask($sku))),
             [$jump, $filled, $loose, $none]));
         self::assertSame(['0.95'], $box($web->get('/ui/purchasing/orders/products', ['supplier' => (string) $sid, 'q' => 'elux jumped'])), 'found by its name');
+        // ... with the price of one unit, exactly (SP8: the page works out another pack from it, rounded once): here a case of 3 at £10.00.
+        $third = $this->brandItem('Elux sold by three', 'Elux');
+        (new SupplierItems(self::$db))->create($buyer, $sid, $third, ['units_per_pack' => '3'], ['pack_price' => '10.0000']);
+        $unit = static fn (UiResponse $r): array => array_map(static fn (\DOMElement $li): array => [$li->getAttribute('data-upp'), $li->getAttribute('data-price'), $li->getAttribute('data-unit')],
+            iterator_to_array((new \DOMXPath($r->dom()))->query('//ul[@data-po-choices]/li')));
+        self::assertSame([[['1', '0.95', '9500/1']], [['10', '8.00', '80000/10']], [['5', '6.00', '12000/1']], [['1', '1.75', '17500/1']], [['1', '', '']], [['3', '10.00', '100000/3']]],
+            array_map(static fn (int $sku): array => $unit($web->get('/ui/purchasing/orders/products', $ask($sku))), [$jump, $typed, $filled, $loose, $none, $third]));
         $desk = $this->signIn($this->uiUser('purchasing_desk'));
-        self::assertSame([['0.45'], ['']], array_map(static fn (int $sku): array => $box($desk->get('/ui/purchasing/invoices/products', $ask($sku))), [$jump, $loose]));
+        self::assertSame([[['1', '0.45', '']], [['1', '', '']]], array_map(static fn (int $sku): array => $unit($desk->get('/ui/purchasing/invoices/products', $ask($sku))), [$jump, $loose]),
+            'an invoice\'s: the price on file, as before');
+    }
+
+    /** SP5: the number of a supplier's invoice is only for who may open it; the others read the price and that a supplier invoice gave it, with its day. */
+    public function testTheInvoicesNumberIsForWhoMayOpenIt(): void
+    {
+        $buyer = $this->staffUser('buyer');
+        $sid = (int) $this->reorderSupplier($buyer, 'Billed Wholesale')['id'];
+        [$sku, $si] = $this->wanted($buyer, $sid, 'Elux billed price', 1, '1.00');
+        [$invoice, $number] = $this->billed($this->came($sid, [$sku => '1.20']));
+        $day = Html::day(self::ago(1));
+        $pages = ["/ui/items/{$sku}" => "price £1.20, %s", "/ui/purchasing/suppliers/{$sid}/items" => '£1.20 %s', "/ui/purchasing/suppliers/{$sid}?tab=items" => '£1.20 %s',
+            "/ui/purchasing/supplier-items/{$si}" => '£1.20 a pack (£1.20 an item), %s'];
+        foreach (['buyer' => true, 'purchasing_desk' => true, 'goods_in' => false, 'stock_controller' => false] as $role => $may) {
+            $web = $this->signIn($this->uiUser($role));
+            self::assertSame($may ? 200 : 403, $web->get("/ui/purchasing/invoices/{$invoice}")->status, $role);
+            $words = $may ? "from invoice {$number}, {$day}" : "from a supplier invoice, {$day}";
+            foreach ($pages as $path => $says) {
+                [$at, $tab] = [...explode('?tab=', $path), null];
+                $r = $web->get($at, $tab === null ? [] : ['tab' => $tab]);
+                self::assertSame(200, $r->status, "{$role} {$path}");
+                self::assertStringContainsString(sprintf($says, $words), self::squash($r->text()), "{$role} {$path}");
+                $may ? self::assertStringContainsString($number, $r->body) : self::assertStringNotContainsString($number, $r->body, "{$role} {$path}");
+            }
+        }
     }
 
     public function testCreateDraftOrdersSaysHowManyNeedAPrice(): void

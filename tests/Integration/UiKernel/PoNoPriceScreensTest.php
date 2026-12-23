@@ -321,6 +321,57 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         }
     }
 
+    /**
+     * SP8: a new line drawn again after a refusal still says what CW put in its price box (data-kg-offer: the price of one unit, exactly;
+     * data-kg-offer-put: the box's text), as app.js says it of a line just added; so its items per pack and its product still move that price, and
+     * never one the person typed. By the server's own records, whatever the page sent.
+     */
+    public function testANewLineDrawnAgainStillKnowsThePriceCwPutInIt(): void
+    {
+        $me = $this->uiUser('buyer');
+        $buyer = Caller::staff($me['id']);
+        $sid = $this->supplier($me['id'], 'Drawn Again');
+        $other = $this->supplier($me['id'], 'Drawn Elsewhere');
+        $items = new SupplierItems(self::$db);
+        $case = [self::makeSku('Drawn case a'), self::makeSku('Drawn case b'), self::makeSku('Drawn case c'), self::makeSku('Drawn case d')];
+        foreach ($case as $sku) {
+            $items->create($buyer, $sid, $sku, ['units_per_pack' => '3'], ['pack_price' => '10.0000']);
+        }
+        $own = $this->pack($me['id'], $sid, 'Drawn own pack', '2.5000');
+        $theirs = $this->pack($me['id'], $other, 'Drawn other pack', '4.0000');
+        $none = self::makeSku('Drawn without a price');
+        $new = [
+            [['sku' => $case[0], 'q' => '1', 'p' => '3.3333'], '100000/3', '3.3333'],             // as CW put it in
+            [['sku' => $case[1], 'u' => 12, 'q' => '1', 'p' => '40.00'], '100000/3', '40.00'],    // moved to 12 a pack by the page
+            [['sku' => $case[2], 'q' => '1', 'p' => '5.00'], '100000/3', '3.3333'],               // typed: not what CW puts in
+            [['sku' => $case[3], 'q' => '1', 'p' => ''], '100000/3', '3.3333'],                   // emptied: the same
+            [['si' => $own, 'q' => '1', 'p' => '2.50'], '25000/1', '2.50'],
+            [['si' => $theirs, 'q' => '1', 'p' => '4.00'], '40000/1', '4.00'],                    // picked before the supplier box changed
+            [['sku' => $none, 'q' => '1', 'p' => ''], '', ''],
+        ];
+        $web = $this->signIn($me);
+        $offers = static fn (UiResponse $r): array => array_map(null, self::attrs($r, '//table//tr[@data-kg-new][@data-name!=""]', 'data-kg-offer'),
+            self::attrs($r, '//table//tr[@data-kg-new][@data-name!=""]', 'data-kg-offer-put'));
+        $want = array_map(static fn (array $n): array => [$n[1], $n[2]], $new);
+        foreach (['paper', 'form'] as $look) {
+            self::setTo('po.draft_look', $look);
+            $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $sid, 'action' => 'approve', DocGrid::FIELD => json_encode(array_column($new, 0), JSON_THROW_ON_ERROR)]
+                + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
+            self::assertSame(422, $r->status, self::why($r));
+            self::assertSame($want, $offers($r), $look);
+            // The empty row the script copies says nothing: app.js writes it when a line is added.
+            self::assertCount(0, self::els($r, '//template//tr[@data-kg-offer]'), $look);
+        }
+        // A saved draft's page drawn again the same (its whole form).
+        self::setTo('live.mode', 'presence');
+        self::setTo('po.draft_look', 'paper');
+        $id = $this->draft($me['id'], $sid, [['supplier_item_id' => $own, 'packs' => 1]]);
+        $r = $web->post("/ui/purchasing/orders/{$id}/lines", ['action' => 'save', DocGrid::FIELD => json_encode([['q' => 'x'] + $new[0][0], $new[2][0]], JSON_THROW_ON_ERROR)]
+            + $web->get("/ui/purchasing/orders/{$id}")->form("/ui/purchasing/orders/{$id}/lines"));
+        self::assertSame(422, $r->status, self::why($r));
+        self::assertSame([$want[0], $want[2]], $offers($r));
+    }
+
     public function testAnotherSupplierSaysHowManyHaveNoPriceThere(): void
     {
         $me = $this->uiUser('buyer');
