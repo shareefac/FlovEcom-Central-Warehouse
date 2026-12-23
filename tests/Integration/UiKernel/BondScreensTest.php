@@ -168,7 +168,7 @@ final class BondScreensTest extends KernelUiTestCase
             }
             return $out;
         };
-        $web = $this->signIn($this->uiUser('superadmin'));
+        $web = $this->signIn($this->uiUser('stock_controller'));
         $page = $web->get("/ui/items/{$in}");
         $got = $cells($page);
         self::assertCount(5, $got);
