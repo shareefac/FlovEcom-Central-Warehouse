@@ -191,6 +191,12 @@ final class DocGrid
         return array_map(static fn (array $s): array => ['on_hand' => (int) $s['on_hand'], 'coming' => (int) $s['incoming']], (new \CW\Purchasing($db))->stockOf($ids));
     }
 
+    /** Whether a price box holds no price: empty, or £0 (docs/decisions.md SP7; app.js's noPrice reads it the same). */
+    public static function noPrice(string $p): bool
+    {
+        return preg_match('/^0*\.?0*$/D', str_replace([',', '£', ' ', "\u{00A0}"], '', trim($p))) === 1;
+    }
+
     /** packs x a pack's price, half-up to the penny (PoMath, as both services work a line out), in words; '' when either is not a figure. */
     public static function amount(string $q, string $p): string
     {

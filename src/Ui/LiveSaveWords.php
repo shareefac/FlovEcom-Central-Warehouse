@@ -8,6 +8,7 @@ use CW\CwException;
 use CW\Db;
 use CW\Live\LiveChanges;
 use CW\PurchaseOrders\PoMath;
+use CW\Suppliers\SupplierItems;
 use CW\Ui\Controller\PurchaseOrdersController;
 
 /**
@@ -28,7 +29,8 @@ final class LiveSaveWords
 
     /**
      * A line's values in words, only those named ($only: packs, pack_price, units_per_pack, product; null: packs and price): "8 × box of 10 at
-     * £12.50", "12 items per pack", the product's name.
+     * £12.50", "12 items per pack", the product's name; "8 × box of 10, no price" (£0, or a price box emptied: SP7); a price that is not a figure
+     * as it was typed.
      *
      * @param array<string, mixed> $v a line as PurchaseOrders names it (packs, pack_price, units_per_pack, purchase_unit, name)
      * @param list<string>|null $only
@@ -42,11 +44,11 @@ final class LiveSaveWords
         }
         $packs = in_array('packs', $only, true) && isset($v['packs'])
             ? self::packs((int) $v['packs'], (string) ($v['purchase_unit'] ?? 'each'), (int) ($v['units_per_pack'] ?? 1)) : null;
-        $price = in_array('pack_price', $only, true) && isset($v['pack_price']) ? '£' . PoMath::price((string) $v['pack_price']) : null;
-        if ($packs !== null && $price !== null) {
+        $price = in_array('pack_price', $only, true) && isset($v['pack_price']) ? self::money((string) $v['pack_price']) : null;
+        if ($packs !== null && $price !== null && $price !== Words::LIVE_SAVE['no_price']) {
             $parts[] = Words::say('LIVE_SAVE', 'at_price', $packs, $price);
-        } elseif ($packs !== null || $price !== null) {
-            $parts[] = (string) ($packs ?? $price);
+        } else {
+            array_push($parts, ...array_values(array_filter([$packs, $price], static fn (?string $p): bool => $p !== null)));
         }
         if (in_array('units_per_pack', $only, true) && isset($v['units_per_pack'])) {
             $parts[] = Words::say('LIVE_SAVE', 'per_pack', Html::int((int) $v['units_per_pack']));
@@ -266,10 +268,30 @@ final class LiveSaveWords
         }
     }
 
+    /** A price in words, stored or as a person typed it. */
+    private static function money(string $p): string
+    {
+        if (DocGrid::noPrice($p)) {
+            return Words::LIVE_SAVE['no_price'];
+        }
+        try {
+            return '£' . PoMath::price(SupplierItems::packPrice($p));
+        } catch (\Throwable) {
+            return trim($p);
+        }
+    }
+
+    /** The same amount; an empty price box is £0 (SP7). */
     private static function sameMoney(mixed $a, mixed $b): bool
     {
+        if ($a === null || $b === null) {
+            return false;
+        }
+        if (DocGrid::noPrice((string) $a) || DocGrid::noPrice((string) $b)) {
+            return DocGrid::noPrice((string) $a) && DocGrid::noPrice((string) $b);
+        }
         try {
-            return $a !== null && $b !== null && PoMath::e4((string) $a) === PoMath::e4(str_replace(['£', ',', ' '], '', (string) $b));
+            return PoMath::e4((string) $a) === PoMath::e4(SupplierItems::packPrice((string) $b));
         } catch (\Throwable) {
             return false;
         }

@@ -64,7 +64,7 @@ final class PurchaseOrdersController
     /**
      * The editor's fields outside its line rows, with room to spare: csrf, version, line_count, lines_editable, form_key, the pressed button,
      * the supplier and the three of "+ Add new supplier", 3 order details, q and the choice's two hidden fields, packs, the 7 of "+ Add new
-     * item", the delivery charge (25 in fact since PO on one page, PX4).
+     * item", the delivery charge, the tick that products are free (26 in fact since CW-1301, SP10).
      */
     public const EDITOR_FIXED_FIELDS = 28;
 
@@ -595,15 +595,15 @@ final class PurchaseOrdersController
         }
         $from = (int) $ctx->db->value('SELECT supplier_id FROM purchase_order WHERE document_id = ?', [$id]);
         $doc = $svc->saveDraft($caller, $id, $version, $header, $lines);
-        // Another supplier (docs/decisions.md KG30): a save says so, and once how many lines it does not sell (lines of an item alone).
+        // Another supplier (docs/decisions.md KG30): a save says so, and once how many lines the new one has no price for (SP9).
         $saved = UiRequest::id((string) ($header['supplier_id'] ?? '')) !== null && (int) $header['supplier_id'] !== $from
-            ? ['status' => 'supplier_changed', 'document' => $doc, 'unpriced' => (int) $ctx->db->value("SELECT COUNT(*) FROM po_line WHERE document_id = ? AND kind = 'item' "
-                . 'AND supplier_item_id IS NULL', [$id])]
+            ? ['status' => 'supplier_changed', 'document' => $doc, 'unpriced' => $svc->withoutSupplierPrice($id)]
             : ['status' => 'saved', 'document' => $doc];
         switch ($ask['action']) {
             case 'approve':
                 // Confirm sits in the one form, so what is approved is what the buyer sees, typed edits included; a refused approval saves nothing.
-                $d = $svc->approve($caller, $id, $doc->version);
+                // A product without a price is asked about; its tick says exactly which are free (SP10).
+                $d = $svc->approve($caller, $id, $doc->version, $ctx->req->field('free'));
                 return ['status' => $d->status === 'awaiting_approval' ? 'submitted' : 'approved', 'document' => $d];
             case 'new_item':
                 [$item, $supply] = PoAddNew::itemInput(PoAddNew::itemTyped($ctx->req));
@@ -675,6 +675,7 @@ final class PurchaseOrdersController
             'limit' => $type['approval_rule'] !== 'none' ? Html::money((int) $type['approval_limit_units']) : null,
             'overLimit' => false,
             'error' => $error === null ? null : self::plain($error),
+            'freeAsk' => self::freeAsk($error),
             'importErrors' => [],
             'editable' => true,
             'maxLines' => self::editorMaxLines(),
@@ -925,6 +926,8 @@ final class PurchaseOrdersController
             $code === 'too_large' && $e->getMessage() === Words::say('BUY_ERROR', 'too_large', intdiv(UiRequest::MAX_UPLOAD_BYTES, 1_048_576)) => $e->getMessage(),
             $code === 'too_large' => Words::BUY_ERROR['too_large_inside'],
             $code === 'note_required' => Words::noteRequired($e->detail),
+            $code === 'lines_without_price' => count($e->detail['lines'] ?? []) === 1 ? Words::BUY_ERROR['lines_without_price_one']
+                : Words::say('BUY_ERROR', 'lines_without_price', count($e->detail['lines'] ?? [])),
             $code === 'bad_line' && is_int($e->detail['line'] ?? null) && isset(Words::LINE_FIELD[$e->detail['field'] ?? ''])
                 => Words::say('BUY_ERROR', 'line_field', $e->detail['line'], sprintf(Words::LINE_FIELD[(string) $e->detail['field']],
                     Html::money(intdiv(PoMath::MAX_PACK_PRICE_E4, 10_000)))),
@@ -934,6 +937,29 @@ final class PurchaseOrdersController
             isset(Words::BUY_ERROR[$code]) && !in_array($code, ['other', 'nothing_ordered', 'supplier_incomplete', 'scan_pending', 'not_found'], true) => Words::BUY_ERROR[$code],
             default => Words::say('BUY_ERROR', 'other', self::sentence($e->getMessage())),
         };
+    }
+
+    /**
+     * What the page asks when Confirm was refused because products have no price (docs/decisions.md SP10): the products, and what its tick sends
+     * (the stamp of exactly these lines); null for any other answer.
+     *
+     * @return array{lines: list<array<string, mixed>>, stamp: string}|null
+     */
+    private static function freeAsk(?CwException $e): ?array
+    {
+        return $e?->errorCode === 'lines_without_price' && is_array($e->detail['lines'] ?? null) && is_string($e->detail['stamp'] ?? null)
+            ? ['lines' => $e->detail['lines'], 'stamp' => $e->detail['stamp']] : null;
+    }
+
+    /**
+     * The service's warnings without its "has a price of £0" ones while the page asks about those very lines (they are named there).
+     *
+     * @param list<string> $warnings
+     * @return list<string>
+     */
+    private static function notAsked(array $warnings, ?CwException $e): array
+    {
+        return self::freeAsk($e) === null ? $warnings : array_values(array_filter($warnings, static fn (string $w): bool => !str_ends_with($w, ' has a price of £0.')));
     }
 
     /** "line 2, packs: a whole number" -> "Line 2, packs: a whole number." */
@@ -1144,7 +1170,7 @@ final class PurchaseOrdersController
     {
         return $this->act($ctx, function (PurchaseOrders $svc, int $id, int $version) use ($ctx): string {
             try {
-                $d = $svc->approve($ctx->caller(), $id, $version);
+                $d = $svc->approve($ctx->caller(), $id, $version, $ctx->req->field('free')); // the tick of the page's question goes with it (SP10)
             } catch (CwException $e) {
                 // Saved box by box (docs/decisions.md LS9): the page sends the version it shows; changed since, it says who changed which line.
                 if ($e->errorCode === 'version_conflict' && Presence::settings($ctx->db)['mode'] === 'on') {
@@ -1282,7 +1308,7 @@ final class PurchaseOrdersController
             'vatLabels' => $vatLabels,
             'state' => $state,
             'warnings' => in_array($doc->status, ['draft', 'awaiting_approval'], true)
-                ? self::withoutSupplierWarning(PoWarnings::plain($svc->warnings($doc->id), $supplierName, $products), $supplier, $supplierName) : [],
+                ? self::withoutSupplierWarning(PoWarnings::plain(self::notAsked($svc->warnings($doc->id), $error), $supplierName, $products), $supplier, $supplierName) : [],
             'supplierNeeds' => $doc->status === 'draft' ? self::supplierNeeds($supplier, $supplierName) : null, // pack PO (PO3); one line since PX9
             'companyNote' => self::companyNote($ctx, $po),
             'limit' => $okFirst ? Html::money($limit) : null,
@@ -1290,6 +1316,7 @@ final class PurchaseOrdersController
             // Someone's save after this page was drawn: who and when (DA3).
             'error' => $error === null ? null : ($error->errorCode === 'version_conflict' ? DocumentsController::conflictText($ctx, $doc->id, self::plain($error)) : self::plain($error)),
             'errorCode' => $error?->errorCode,
+            'freeAsk' => self::freeAsk($error),
             'changes' => DocumentsController::changes($db, $doc->id), // who started it and who changed it (DA2)
             // A cancel or correct sent without a reason (behaviour item 6), or with a reason that needs a note and none (the Codex review of
             // 8f6fbb7, L3; PV32): that form opens again at its list, the action that was sent.
@@ -1996,7 +2023,7 @@ final class PurchaseOrdersController
      * The editor's lines with the table's edits applied (rows 1..$count): packs (0 removes the line), pack price, VAT code,
      * note; for a line without a supplier item also units per pack and "save as supplier item"; a line's "remove" (`line_N_remove`: a
      * charge's box, PO7; any line the grid removed, docs/decisions.md KG4); $remove: the row whose remove was pressed (PO on one page, PX4).
-     * A field the page does not draw keeps the line's value. $keys: each line kept, its row on the page ('line:N'), in order.
+     * A field the page does not draw keeps the line's value; a price box that comes back empty is £0 (docs/decisions.md SP7). $keys: each line kept, its row on the page ('line:N'), in order.
      *
      * @param list<array<string, mixed>> $current
      * @param list<string> $keys
@@ -2037,7 +2064,7 @@ final class PurchaseOrdersController
             } else {
                 $price = $req->field("line_{$n}_price");
                 if ($price !== null) {
-                    $l['pack_price'] = trim($price) === '' ? null : $price;
+                    $l['pack_price'] = trim($price) === '' ? '0' : $price; // empty is no price, never filled in by the save (SP7)
                 }
                 $vat = $req->field("line_{$n}_vat");
                 if ($vat !== null && $vat !== '') {

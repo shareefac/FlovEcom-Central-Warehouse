@@ -34,6 +34,9 @@ $headSide = $partial('doc_head_bar', ['form' => 'po-form', 'default' => \CW\Ui\W
 <?php if ($error !== null): ?>
 <p class="error" role="alert"><?= $e($error) ?></p>
 <?php endif; ?>
+<?php if (($freeAsk ?? null) !== null): ?>
+<?= $partial('po_free_ask', ['ask' => $freeAsk]) ?>
+<?php endif; ?>
 <?php if ($importErrors !== []): ?>
 <section class="error" aria-labelledby="import-errors-h">
   <h2 id="import-errors-h"><?= $word('ORDER', 'import_failed') ?></h2>
@@ -118,6 +121,13 @@ $headSide = $partial('doc_head_bar', ['form' => 'po-form', 'default' => \CW\Ui\W
 // box). The data-kg-* attributes are app.js's (one engine for the order and the supplier invoice): the cells a key moves between, each line's
 // figures for the totals, the order's limit, the VAT of a new line (the supplier's, kept in its option for the new page).
 $rowNo = 0;
+$ask = ($freeAsk ?? null) !== null; // Confirm asked about the products without a price (SP10): the cursor starts in the first one's price
+$first = $ask;
+$focused = static function (string $price) use (&$first): bool {
+    $now = $first && \CW\Ui\DocGrid::noPrice($price);
+    $first = $first && !$now;
+    return $now;
+};
 ?>
     <div class="table-wrap">
     <table class="stack list board po-lines doc-lines kg-grid" data-kg-grid data-kg-max="<?= $e($grid['max']) ?>" data-kg-remove="line_%d_remove" data-kg-vat="<?= $e($gridVat['code']) ?>" data-kg-rates="<?= $e(json_encode($gridVat['rates'], JSON_UNESCAPED_UNICODE)) ?>" data-kg-max-qty="<?= $e(\CW\PurchaseOrders\PoMath::MAX_PACKS) ?>" data-kg-min-qty="0"<?= $partial('doc_grid_words', []) ?>>
@@ -137,6 +147,12 @@ $rowNo = 0;
       <tbody>
 <?php foreach ($lines as $i => $l): ?>
 <?php $no = $i + 1; $gone = $editable && isset($grid['removed'][$no]); $bad = $grid['bad'] === 'line:' . $no; if (!$gone) { $rowNo++; } ?>
+<?php
+$free0 = $l['kind'] !== 'charge' && $editable && \CW\Ui\DocGrid::noPrice((string) $l['price']); // no price yet (SP7): an empty box, marked
+$priceNow = (string) ($typed['line_' . $no . '_price'] ?? ($free0 ? '' : $l['price']));
+$need = $l['kind'] !== 'charge' && $editable && \CW\Ui\DocGrid::noPrice($priceNow);
+$focus = !$gone && $need && $focused($priceNow);
+?>
         <tr data-kg-row data-kg-line="<?= $e($no) ?>"<?php if (($l['uid'] ?? null) !== null && !$gone): ?> data-uid="<?= $e($l['uid']) ?>"<?php endif; ?><?php if ($l['kind'] !== 'charge'): ?> data-si="<?= $e($l['supplier_item_id'] ?? '') ?>" data-sku="<?= $e($l['supplier_item_id'] === null ? $l['sku_id'] : '') ?>" data-u="<?= $e($l['supplier_item_id'] === null && (int) $l['units_per_pack'] > 1 ? $l['units_per_pack'] : '') ?>" data-name="<?= $e($l['sku_name']) ?>" data-code="<?= $e($l['sku_code']) ?>" data-pack="<?= $e($l['pack_label']) ?>" data-their="<?= $e($l['code'] ?? '') ?>" data-stock="<?= $e(($stock ?? [])[(int) $l['sku_id']]['on_hand'] ?? '') ?>" data-coming="<?= $e(($stock ?? [])[(int) $l['sku_id']]['coming'] ?? '') ?>"<?php endif; ?> data-kg-upp="<?= $e($l['units_per_pack']) ?>" data-kg-vat="<?= $e($l['vat_code']) ?>" data-kg-rate="<?= $e($l['vat_rate']) ?>" data-kg-e2="<?= $e(\CW\PurchaseOrders\PoMath::e2((string) $l['amount'])) ?>"<?php if ($l['kind'] === 'charge'): ?> data-kg-charge<?php endif; ?><?php if ($l['merged_into_sku_id'] !== null || ($l['si_active'] !== null && (int) $l['si_active'] !== 1) || $bad): ?> class="<?php if ($l['merged_into_sku_id'] !== null || ($l['si_active'] !== null && (int) $l['si_active'] !== 1)): ?>differs<?php endif; ?><?php if ($bad): ?> kg-bad<?php endif; ?>"<?php endif; ?><?php if ($gone): ?> hidden<?php endif; ?>>
           <td class="c-no" data-label="<?= $word('DOC_GRID', 'no') ?>" data-kg-no><?php if (!$gone): ?><?= $e($rowNo) ?><?php endif; ?></td>
 <?php if ($l['kind'] === 'charge'): ?>
@@ -152,26 +168,26 @@ $rowNo = 0;
           <td data-label="<?= $word('ORDER', 'their_code') ?>"><?= $e($l['code']) ?></td>
           <td data-label="<?= $word('ORDER', 'pack') ?>"><?php if ($l['supplier_item_id'] === null && $editable): ?><label data-live-cell="upp"><?= $word('ORDER', 'items_per_pack') ?> <input type="number" name="line_<?= $e($no) ?>_upp" min="1" max="100000" value="<?= $e($typed['line_' . $no . '_upp'] ?? $l['units_per_pack']) ?>" class="short" data-kg-cell="upp"></label><?php else: ?><?= $e($l['pack_label']) ?><?php endif; ?></td>
           <td class="num" data-label="<?= $word('ORDER', 'packs') ?>" data-live-cell="qty"><?php if ($editable): ?><input type="number" name="line_<?= $e($no) ?>_packs" min="0" max="1000000" value="<?= $e($typed['line_' . $no . '_packs'] ?? $l['packs']) ?>" class="short" data-kg-cell="qty" aria-keyshortcuts="Control+Delete Meta+Backspace" aria-label="<?= $say('ORDER', 'line', $no) ?>: <?= $word('ORDER', 'packs') ?>"><?php else: ?><?= $n($l['packs']) ?><?php endif; ?></td>
-          <td class="num" data-label="<?= $word('ORDER', 'per_pack') ?>" data-live-cell="price"><?php if ($editable): ?><input type="text" name="line_<?= $e($no) ?>_price" value="<?= $e($typed['line_' . $no . '_price'] ?? $l['price']) ?>" class="short" inputmode="decimal" autocomplete="off" data-kg-cell="price" aria-keyshortcuts="Control+Delete Meta+Backspace" aria-label="<?= $say('ORDER', 'line', $no) ?>: <?= $word('ORDER', 'per_pack') ?>"><?php else: ?><?= $e($l['price']) ?><?php endif; ?></td>
+          <td class="num<?php if ($need): ?> kg-noprice<?php endif; ?>" data-label="<?= $word('ORDER', 'per_pack') ?>" data-live-cell="price"><?php if ($editable): ?><input type="text" name="line_<?= $e($no) ?>_price" value="<?= $e($priceNow) ?>" class="short" inputmode="decimal" autocomplete="off" data-kg-cell="price" aria-keyshortcuts="Control+Delete Meta+Backspace" aria-label="<?= $say('ORDER', 'line', $no) ?>: <?= $word('ORDER', 'per_pack') ?>"<?php if ($focus): ?> autofocus<?php endif; ?>><span class="o-sub kg-need" data-kg-need<?php if (!$need): ?> hidden<?php endif; ?>><?= $word('PO_ONE', 'type_price') ?></span><?php else: ?><?= $e($l['price']) ?><?php endif; ?></td>
 <?php endif; ?>
-          <td class="num" data-label="<?= $word('ORDER', 'total') ?>" data-kg-amount><?= $e($l['net']) ?></td>
+          <td class="num" data-label="<?= $word('ORDER', 'total') ?>" data-kg-amount><?php if (!$free0): ?><?= $e($l['net']) ?><?php endif; ?></td>
           <td class="c-status"><?php if ($editable): ?><button type="submit" name="remove_line" value="<?= $e($no) ?>" class="btn ghost po-x" data-kg-x aria-label="<?= $say('PO_ONE', 'remove', $no) ?>">&times;</button><?php if ($gone): ?><input type="hidden" name="line_<?= $e($no) ?>_remove" value="1"><?php endif; ?><?php endif; ?></td>
         </tr>
 <?php if ($gone && isset($grid['swapped'][$no])): ?>
 <?php $rowNo++; $sw = $grid['swapped'][$no]; ?>
-<?= $partial('po_grid_line', ['r' => $sw, 'no' => $rowNo, 'bad' => $grid['bad'] === $sw['key'] ? $grid['badText'] : null, 'replace' => $no, 'takesUid' => $l['uid'] ?? null]) ?>
+<?= $partial('po_grid_line', ['r' => $sw, 'no' => $rowNo, 'bad' => $grid['bad'] === $sw['key'] ? $grid['badText'] : null, 'replace' => $no, 'takesUid' => $l['uid'] ?? null, 'focus' => $focused((string) $sw['p'])]) ?>
 <?php endif; ?>
 <?php endforeach; ?>
 <?php foreach ($grid['newRows'] as $r): ?>
 <?php $rowNo++; ?>
-<?= $partial('po_grid_line', ['r' => $r, 'no' => $rowNo, 'bad' => $grid['bad'] === $r['key'] ? $grid['badText'] : null]) ?>
+<?= $partial('po_grid_line', ['r' => $r, 'no' => $rowNo, 'bad' => $grid['bad'] === $r['key'] ? $grid['badText'] : null, 'focus' => $focused((string) $r['p'])]) ?>
 <?php endforeach; ?>
         <tr class="grp-add po-add-row" data-kg-empty>
           <td class="c-no" data-label="<?= $word('DOC_GRID', 'no') ?>" data-kg-no><?= $e($rowNo + 1) ?></td>
           <td class="c-item" colspan="4" data-label="">
             <div class="po-box-field">
               <label for="po-q" class="visually-hidden"><?= $word('PO_ONE', 'product_box') ?></label>
-              <input id="po-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="100" autocomplete="off" placeholder="<?= $word('PO_ONE', 'add_product') ?>"<?php if (!$isNew): ?> autofocus<?php endif; ?> aria-keyshortcuts="Control+Enter Meta+Enter Insert" data-po-pick data-options="<?= $e($productsUrl) ?>" data-loading="<?= $word('PO_ONE', 'loading') ?>" data-failed="<?= $word('PO_ONE', 'failed') ?>"<?php if ($canAddItem): ?> data-add="<?= $word('PO_ADD', 'new_item') ?>" data-panel="po-add-item"<?php else: ?> data-ask="<?= $e($askItem) ?>"<?php endif; ?>>
+              <input id="po-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="100" autocomplete="off" placeholder="<?= $word('PO_ONE', 'add_product') ?>"<?php if (!$isNew && !$ask): ?> autofocus<?php endif; ?> aria-keyshortcuts="Control+Enter Meta+Enter Insert" data-po-pick data-options="<?= $e($productsUrl) ?>" data-loading="<?= $word('PO_ONE', 'loading') ?>" data-failed="<?= $word('PO_ONE', 'failed') ?>"<?php if ($canAddItem): ?> data-add="<?= $word('PO_ADD', 'new_item') ?>" data-panel="po-add-item"<?php else: ?> data-ask="<?= $e($askItem) ?>"<?php endif; ?>>
               <input type="hidden" name="pick_si" value="<?= $e($pick['si']) ?>">
               <input type="hidden" name="pick_sku" value="<?= $e($pick['sku']) ?>">
               <ul class="sm-list" id="po-q-list" role="listbox" aria-label="<?= $word('PO_ONE', 'products') ?>" data-po-list hidden><?php if ($pick['choice'] !== null): ?><li role="option" aria-selected="false" data-label="<?= $e($pick['choice']['label']) ?>" data-si="<?= $e($pick['choice']['si']) ?>" data-sku="<?= $e($pick['choice']['sku']) ?>"><span class="sm-opt-name"><?= $e($pick['choice']['name']) ?></span> <span class="sm-opt-meta"><?= $e($pick['choice']['meta']) ?></span></li><?php endif; ?></ul>
