@@ -322,6 +322,60 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
     }
 
     /**
+     * What app.js sends for a new line whose items per pack is no whole number (docs/decisions.md KG25): its packs as no figure ("2 × ?"), never
+     * another pack. Save and Confirm are refused on that line, nothing is made, and the line is drawn again with the others; saved by itself: "0".
+     */
+    public function testItemsPerPackThatIsNoFigureIsRefusedOnItsLineAndTheLineStays(): void
+    {
+        $me = $this->uiUser('buyer');
+        $sid = $this->supplier($me['id'], 'No Pack Figure');
+        $loose = self::makeSku('No pack figure a');
+        $own = $this->pack($me['id'], $sid, 'No pack figure b', '2.5000');
+        $new = json_encode([['sku' => $loose, 'q' => '2 × ?', 'p' => ''], ['si' => $own, 'q' => '1', 'p' => '2.50']], JSON_THROW_ON_ERROR);
+        $web = $this->signIn($me);
+        $before = (int) self::$db->value('SELECT COUNT(*) FROM document');
+        foreach (['paper', 'form'] as $look) {
+            self::setTo('po.draft_look', $look);
+            foreach (['save', 'approve'] as $action) {
+                $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $sid, 'action' => $action, DocGrid::FIELD => $new]
+                    + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
+                self::assertSame(422, $r->status, "{$look} {$action}: " . self::why($r));
+                $row = '//table//tr[@data-kg-new][@data-name!=""]';
+                self::assertSame(['No pack figure a', 'No pack figure b'], self::attrs($r, $row, 'data-name'), "{$look} {$action}: no line is lost");
+                self::assertSame(['2 × ?', '1'], self::attrs($r, $row . '//input[@data-kg-cell="qty"]', 'value'));
+                self::assertSame(['true', ''], self::attrs($r, $row . '//input[@data-kg-cell="qty"]', 'aria-invalid'), "{$look} {$action}: said on that line");
+            }
+        }
+        self::assertSame($before, (int) self::$db->value('SELECT COUNT(*) FROM document'), 'nothing is made');
+        // Each box by itself: the new line's add says 0 for an emptied box.
+        self::setTo('po.draft_look', 'paper');
+        $id = $this->draft($me['id'], $sid, [['supplier_item_id' => $own, 'packs' => 1]]);
+        $r = $web->post("/ui/purchasing/orders/{$id}/live/line", ['csrf' => $this->token($web), 'tab' => self::TAB, 'op' => 'add', 'sku' => (string) $loose, 'u' => '0', 'packs' => '2',
+            'price' => '12.00', 'k' => 'aabbccdd00112233']);
+        self::assertSame(422, $r->status, self::why($r));
+        self::assertSame(['2.5000'], self::prices($id), 'and not added as a pack of 1 at the price of six');
+    }
+
+    /** SP9: a new order's supplier changed: app.js empties the prices CW put in for the supplier before, and the save fills in the new one's. */
+    public function testANewOrdersLineSentWithoutAPriceTakesItsSuppliersOwn(): void
+    {
+        $me = $this->uiUser('buyer');
+        $items = new SupplierItems(self::$db);
+        [$a, $b] = [$this->supplier($me['id'], 'Changed From'), $this->supplier($me['id'], 'Changed To')];
+        [$both, $onlyA] = [self::makeSku('Changed both have it'), self::makeSku('Changed only a has it')];
+        $items->create(Caller::staff($me['id']), $a, $both, ['units_per_pack' => '3'], ['pack_price' => '10.0000']);
+        $items->create(Caller::staff($me['id']), $b, $both, ['units_per_pack' => '3'], ['pack_price' => '6.0000']);
+        $items->create(Caller::staff($me['id']), $a, $onlyA, ['units_per_pack' => '3'], ['pack_price' => '10.0000']);
+        $web = $this->signIn($me);
+        $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $b, 'action' => 'save', DocGrid::FIELD => json_encode([['sku' => $both, 'q' => '1', 'p' => ''],
+            ['sku' => $both, 'u' => 6, 'q' => '1', 'p' => ''], ['sku' => $onlyA, 'q' => '1', 'p' => '']], JSON_THROW_ON_ERROR)]
+            + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
+        self::assertSame(303, $r->status, self::why($r));
+        self::assertSame(1, preg_match('#/orders/(\d+)#', (string) $r->location(), $m));
+        self::assertSame(['2.0000', '12.0000', '0.0000'], self::prices((int) $m[1]));
+    }
+
+    /**
      * SP8: a new line drawn again after a refusal still says what CW put in its price box (data-kg-offer: the price of one unit, exactly;
      * data-kg-offer-put: the box's text), as app.js says it of a line just added; so its items per pack and its product still move that price, and
      * never one the person typed. By the server's own records, whatever the page sent.

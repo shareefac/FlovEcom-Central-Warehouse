@@ -1911,6 +1911,23 @@ final class UiUnitTest extends TestCase
         self::assertStringNotContainsString('who-c', (string) preg_replace('/\.who-c[1-8]\b/', '', $plain), 'only as classes');
     }
 
+    /**
+     * What the server could not see the page stops or says (docs/decisions.md KG25, LS12; CW-1301): words in an item box that are no item stop Confirm
+     * both ways and make final before its question; items per pack that is no whole number never goes as another pack; and of two waiting saves of a
+     * line a product takes all its own fields with it. (What each does is run on the real script in run_fix.js, outside the repo.)
+     */
+    public function testTheGridNeverSendsWhatThePersonDoesNotSee(): void
+    {
+        $js = (string) file_get_contents(Assets::dir() . '/app.js');
+        self::assertStringContainsString('var MAX_UPP = ' . \CW\PurchaseOrders\PoMath::MAX_UNITS_PER_PACK . ';', $js, 'the server\'s own limit');
+        self::assertSame(1, substr_count($js, 'if ((isSave && !validate()) || (isFinal && !chosen())) {'), 'the whole form: Save its checks, Confirm and make final only this one');
+        self::assertSame(1, substr_count($js, 'if (g.chosen && !g.chosen()) {'), 'saved box by box: Confirm');
+        self::assertSame(1, substr_count($js, 'if (kb.grid && kb.grid.chosen && !kb.grid.chosen()) {'), 'make final: before its question');
+        self::assertStringContainsString("it.f.u = upp.value.trim() || '0';", $js, 'an emptied pack is refused, never a pack of 1');
+        self::assertStringContainsString("f.u = vals.upp !== undefined ? vals.upp || '0' : ", $js);
+        self::assertStringContainsString('q.f = front ? merged(it.f, q.f) : merged(q.f, it.f);', $js, 'what was said last wins, a product whole');
+    }
+
     public function testThePapersBoxesAreScopedToThePaperAndTheEngineIsStillOne(): void
     {
         $css = (string) file_get_contents(Assets::dir() . '/app.css');
