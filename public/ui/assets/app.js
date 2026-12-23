@@ -1600,13 +1600,13 @@
     // What CW put in a new line's price box: that price goes with its product and follows the items per pack only while the box still holds it (a
     // price the person typed stays). data-kg-offer-put: the box's text; data-kg-offer: the price of ONE unit exactly, a fraction of 1/10000 of a
     // pound ("100000/3"), as the server sends it with the choice (data-unit; none sent: the price over its own pack). A line drawn again after a
-    // refusal says both (DocGrid::rows).
+    // refusal says both (DocGrid::rows). A new line that says neither (copied from a line whose price is not CW's: Ctrl+D) has a typed price.
     var offer = function (tr, price, upp, unit) {
       var n = e4(price);
       tr.setAttribute('data-kg-offer', unit || (n ? n + '/' + (whole(upp || '1') || 1) : ''));
       tr.setAttribute('data-kg-offer-put', price);
     };
-    var offered = function (tr, price) { return !tr.hasAttribute('data-kg-offer') || price.value === tr.getAttribute('data-kg-offer-put'); };
+    var offered = function (tr, price) { return tr.hasAttribute('data-kg-offer') && price.value === tr.getAttribute('data-kg-offer-put'); };
     var repack = function (tr) { // a new line's items per pack typed: the price CW put in, for the new pack (as SupplierPrices::packE4: rounded once, half up)
       var price = cellIn(tr, 'price');
       var uppBox = cellIn(tr, 'upp');
@@ -2041,17 +2041,40 @@
       tickDelete.addEventListener('click', function () { removeLines(ticked(), 'qty'); });
     }
     // A line as the page knows it, to copy (Ctrl+D) or to compare (the same item twice): its item (data-si / data-sku / data-u and its
-    // words, data-name...) and its figures.
+    // words, data-name...) and its figures. now: its items per pack as its box says them (null: the box holds no whole number). price and
+    // unit only while a new line's price box still holds what CW put there (a copy's is CW's too then; any other is a typed one: SP8).
     var itemOf = function (tr) {
       if (!tr || tr.getAttribute('data-name') === null || tr.hasAttribute('data-kg-charge')) {
         return null;
       }
       var qty = cellIn(tr, 'qty');
       var price = cellIn(tr, 'price');
-      return { si: tr.getAttribute('data-si') || '', sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || '',
+      var ours = !!price && tr.hasAttribute('data-kg-new') && offered(tr, price);
+      return { now: packNow(tr), price: ours ? price.value : undefined, unit: ours ? tr.getAttribute('data-kg-offer') : undefined,
+        si: tr.getAttribute('data-si') || '', sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || '',
         upp: tr.getAttribute('data-kg-upp') || '1', name: tr.getAttribute('data-name') || '', code: tr.getAttribute('data-code') || '',
         pack: tr.getAttribute('data-pack') || '', their: tr.getAttribute('data-their') || '', q: qty ? qty.value : '1', p: price ? price.value : '',
         stock: tr.getAttribute('data-stock') || '', coming: tr.getAttribute('data-coming') || '' };
+    };
+    // A line's items per pack: as typed in its box, where it has one (none typed, or no whole number the server takes: null), else its item's.
+    var MAX_UPP = 100000; // PoMath::MAX_UNITS_PER_PACK
+    var packNow = function (tr) {
+      var upp = cellIn(tr, 'upp');
+      var n = whole(upp ? upp.value : tr.getAttribute('data-kg-upp') || '1');
+      return n !== null && n >= 1 && n <= MAX_UPP ? n : null;
+    };
+    // The choice is the product and the pack the line has already. (A saved invoice line names its item alone, the choice maybe the supplier's
+    // pack of it: told by its CW code then.)
+    var hasIt = function (tr, li) {
+      var a = function (name) { return li.getAttribute(name) || ''; };
+      var it = itemOf(tr);
+      if (!it || whole(a('data-upp') || '1') !== it.now) {
+        return false;
+      }
+      if (it.si === '' && a('data-si') !== '') {
+        return !orders && !isNew(tr) && it.code !== '' && a('data-code') === it.code;
+      }
+      return it.si !== '' ? a('data-si') === it.si : a('data-sku') === it.sku;
     };
     var sameItem = function (a, b) { return !!a && !!b && (a.si !== '' ? a.si === b.si : (b.si === '' && a.sku === b.sku && (a.u || '1') === (b.u || '1'))); };
     // A line's item, put in its row: its attributes (what the server is sent) and its words (what the person sees: the item box, the CW code,
@@ -2206,6 +2229,13 @@
     var swap = function (tr, li) {
       if (sending) {
         return; // a save is on its way (hold)
+      }
+      if (hasIt(tr, li)) { // its own product and pack chosen again: nothing changes (the price stays, nothing is sent), its name back in the box
+        cellIn(tr, 'item').value = tr.getAttribute('data-name');
+        check(tr);
+        twice();
+        goTo(cellIn(tr, 'qty') || cellIn(tr, 'price'));
+        return;
       }
       var a = function (name) { return li.getAttribute(name) || ''; };
       fill(tr, { si: a('data-si'), sku: a('data-sku'), u: a('data-upp'), upp: a('data-upp') || '1', name: a('data-name') || a('data-label'), code: a('data-code'),
@@ -2528,6 +2558,14 @@
       }
       return bad.length === 0;
     };
+    // Whose the price in a new line's box is (SP8): the choice's, or the line above's while that one is CW's (Ctrl+D); none said: typed.
+    var copied = function (tr, it) {
+      tr.removeAttribute('data-kg-offer');
+      tr.removeAttribute('data-kg-offer-put');
+      if (it.price !== undefined) {
+        offer(tr, it.price, it.upp, it.unit);
+      }
+    };
     // The next box after (or before) one, in the page's order: every line's boxes, then the empty line's Item box.
     var step = function (from, by) {
       var all = [];
@@ -2557,8 +2595,8 @@
       if (price) {
         price.value = pv;
       }
-      if (orders && it.price !== undefined) {
-        offer(tr, it.price, it.upp, it.unit); // a line copied from another (Ctrl+D) says no price of its own
+      if (orders) {
+        copied(tr, it);
       }
       flash(tr);
       dirty();
@@ -3141,6 +3179,13 @@
         if (!src) {
           return;
         }
+        if (src.now === null) { // the line above's items per pack is no figure: nothing is copied (its price is for no pack), that box first
+          check(all[at - 1]);
+          goTo(cellIn(all[at - 1], 'upp'));
+          return;
+        }
+        src.upp = String(src.now); // its pack as it stands there, not the one it was picked with
+        src.u = src.si !== '' ? '' : src.upp;
         if (tr === empty) {
           box.clear();
           addLine(src, src.q, src.p);
@@ -3149,11 +3194,10 @@
         if (tr.hasAttribute('data-kg-new') || cellIn(tr, 'item')) {
           var li = document.createElement('li');
           each(['si', 'sku', 'name', 'code', 'pack', 'their'], function (k) { li.setAttribute('data-' + k, src[k]); });
-          li.setAttribute('data-upp', src.u || src.upp);
+          li.setAttribute('data-upp', src.upp);
           li.setAttribute('data-price', src.p);
-          if (!sameItem(itemOf(tr), src)) {
+          if (!hasIt(tr, li)) {
             swap(tr, li);
-            tr.removeAttribute('data-kg-offer'); // the line above's figure, maybe typed: not a price of this product's
           }
         }
         var qty = cellIn(tr, 'qty');
@@ -3163,6 +3207,9 @@
         }
         if (price) {
           price.value = src.p;
+        }
+        if (orders && tr.hasAttribute('data-kg-new')) {
+          copied(tr, src);
         }
         dirty();
         totals();
