@@ -10025,8 +10025,14 @@
         }
         row = document.importNode(srow, true);
         keep(row);
+        var cursor = tr.contains(document.activeElement) ? document.activeElement.getAttribute('data-kg-cell') : null;
+        tr.setAttribute('data-live-drop', '1'); // (left(): nothing of it is sent any more)
         tr.parentNode.replaceChild(row, tr);
         g.wire(row);
+        var box = cursor ? row.querySelector('input[data-kg-cell="' + cursor + '"]') || cells(row)[0] : null;
+        if (box) {
+          box.focus();
+        }
         g.renumber();
         g.totals();
         each(waiting(), function (q) { q.tr = q.tr === tr ? row : q.tr; });
@@ -10725,6 +10731,7 @@
               next.setAttribute('data-live-words', mine.getAttribute('data-live-words'));
               drawWords(next);
             }
+            mine.setAttribute('data-live-drop', '1');
             if (mine === focusRow) {
               refocus = uid;
             } else if ((srow.getAttribute('data-by') || '') !== String(meId())) {
@@ -11257,8 +11264,8 @@
         }
       };
       var left = function (tr, el) {
-        if (!on || locked) {
-          return;
+        if (!on || locked || tr.hasAttribute('data-live-drop')) {
+          return; // (a line drawn anew, or taken off: a browser says its box is left as it goes, and what was typed there is dealt with already)
         }
         if (tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid')) {
           if (!adding(tr)) {
