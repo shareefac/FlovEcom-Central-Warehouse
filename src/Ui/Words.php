@@ -4030,6 +4030,13 @@ final class Words
         'removed_by' => '%s removed this line while you were typing in it.',
         'confirm_first' => 'Choose on the marked line first: someone changed it at the same moment as you.',
         'confirm_saving' => 'Saving your changes, then confirming the order.',
+        'confirm_stopped' => 'The order was not confirmed. Look at it, then press Confirm again.',
+        // A product chosen on a line and not saved: the line is drawn as it is stored (the server's reason after it), LS12.
+        'not_changed' => 'The product was not changed to %s.',
+        'as_saved' => 'The line is as it was saved.',
+        'add_instead' => 'It was added to line %s. Add %s as a new line.',
+        'typed_for' => 'Not saved: %s. It was typed for %s.',
+        'back_as_saved' => 'This line is back as it was last saved. What you changed after that was not saved.',
         'typing_line' => '%s is typing on line %s.',
         'typing_head' => '%s is typing in the order\'s details.',
         'confirm_anyway' => 'Confirm anyway',
