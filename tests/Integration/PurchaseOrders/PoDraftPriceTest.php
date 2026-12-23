@@ -234,6 +234,7 @@ final class PoDraftPriceTest extends ArrivalsTestCase
         }
         // ERPNext's way of writing "free": a penny a unit, from its price list (a draft made before the release has it on its line).
         self::$db->exec("UPDATE supplier_item SET last_price_source = 'import' WHERE id = ?", [$si['penny']]);
+        self::$db->exec("UPDATE supplier_item_price SET source = 'import' WHERE supplier_item_id = ?", [$si['penny']]);
         $lines = [['supplier_item_id' => $si['never'], 'packs' => 2], ['supplier_item_id' => $si['later'], 'packs' => 2], ['sku_id' => $k['loose'], 'packs' => 2],
             ['supplier_item_id' => $si['nowhere'], 'packs' => 1], ['supplier_item_id' => $si['penny'], 'packs' => 1, 'pack_price' => '0.1000']];
         $d = $this->draftPo($buyer, $from, $lines);
