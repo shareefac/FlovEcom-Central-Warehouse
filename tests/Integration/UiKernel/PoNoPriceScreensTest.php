@@ -614,12 +614,11 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
             // The empty row the script copies says nothing: app.js writes it when a line is added.
             self::assertCount(0, self::els($r, '//template//tr[@data-kg-offer]'), $look);
         }
-        // No price in force now, but this one was CW's once (typed on the supplier's page, put back to none since): still CW's, never the person's; there
-        // is nothing to work another pack out from. One that never was: typed.
+        // No price in force now (typed 0 since), but this one was CW's once: still CW's, never the person's; there is nothing to work another pack out
+        // from. One that never was CW's: typed.
         $gone = [self::makeSku('Drawn price gone a'), self::makeSku('Drawn price gone b')];
         foreach ($gone as $sku) {
-            $gs = $items->create($buyer, $sid, $sku, ['units_per_pack' => '1'], ['pack_price' => '7.0000']);
-            self::$db->exec('UPDATE supplier_item SET last_pack_price = NULL, last_price_on = NULL, last_price_source = NULL WHERE id = ?', [(int) $gs['id']]);
+            $this->priceNow($me['id'], (int) $items->create($buyer, $sid, $sku, ['units_per_pack' => '1'], ['pack_price' => '7.0000'])['id'], '0');
         }
         $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $sid, 'action' => 'approve', DocGrid::FIELD => json_encode([['sku' => $gone[0], 'q' => '1', 'p' => '7.00'],
             ['sku' => $gone[0], 'q' => '1', 'p' => '7.50'], ['sku' => $gone[1], 'q' => '1', 'p' => '']], JSON_THROW_ON_ERROR)]
