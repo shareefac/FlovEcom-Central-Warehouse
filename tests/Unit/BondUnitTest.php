@@ -6,9 +6,9 @@ namespace CW\Tests\Unit;
 
 use CW\Auth\Permissions;
 use CW\Bond\BondService;
+use CW\Output\Code128;
 use CW\Output\Fpdf;
 use CW\Output\PdfWriter;
-use CW\Output\QrCode;
 use CW\Ui\Controller\BondController;
 use CW\Ui\Kernel;
 use CW\Ui\Sections;
@@ -102,11 +102,11 @@ final class BondUnitTest extends TestCase
     }
 
     /**
-     * CW-1288: every place label carries the place's own code as a scan code (QR), readable back from what the page draws: the grid rebuilt from
-     * the filled boxes is QrCode::matrix(code) exactly, dark on white, inside its label with its 4 light modules clear of the frame, the big code
-     * and the name, at every number of labels a page.
+     * CW-1308 (the owner, 23 Dec 2026: "why cant wee switch ours to barcode"; was a QR code, CW-1288): every place label carries the place's own
+     * code as a line barcode (Code 128), readable back from what the page draws: the bars and gaps are Code128::widths(code) exactly, dark on
+     * white, level, under the big code and the name, inside its label with its light border kept, at every number of labels a page.
      */
-    public function testEachPlaceLabelCarriesItsCodeAsAScanCode(): void
+    public function testEachPlaceLabelCarriesItsCodeAsABarcode(): void
     {
         $labels = [['code' => 'A1-1', 'name' => 'Elux Mr Blue'], ['code' => 'A1', 'name' => 'A1'], ['code' => 'ZZ9-99', 'name' => str_repeat('A very long place name ', 12)],
             ['code' => 'AA1-10', 'name' => ''], ['code' => 'B2', 'name' => 'Top of bay B, by the door'],
@@ -120,12 +120,26 @@ final class BondUnitTest extends TestCase
                 $what = "{$per} a page, {$l['code']}";
                 [$fx, $fy, $fw, $fh] = $got[$i]['frame'];
                 self::assertNotSame([], $got[$i]['boxes'], "{$what}: a scan code is drawn");
-                [$grid, $x0, $y0, $m] = self::gridOf($got[$i]['boxes']);
-                self::assertSame(self::darkRows(QrCode::matrix($l['code'])), $grid, "{$what}: the scan code says the place's code and nothing else");
-                $side = strlen($grid[0]) * $m;
-                self::assertGreaterThan(20.0 * 72 / 25.4, $side, "{$what}: at least 2 cm wide, for a handheld");
-                $quiet = QrCode::QUIET * $m - 0.2;
-                self::assertTrue($x0 - $quiet >= $fx && $x0 + $side + $quiet <= $fx + $fw && $y0 - $side - $quiet >= $fy - $fh && $y0 + $quiet <= $fy,
+                $boxes = $got[$i]['boxes'];
+                $widths = Code128::widths($l['code']);
+                [$x0, $y0, , $high] = $boxes[0]; // the left edge, the top edge
+                $last = $boxes[count($boxes) - 1];
+                $side = $last[0] + $last[2] - $x0;
+                $m = $side / array_sum($widths);
+                $drawn = [];
+                foreach ($boxes as $k => [$x, $y, $w, $h]) {
+                    self::assertEqualsWithDelta([$y0, $high], [$y, $h], 0.02, "{$what}: every bar starts and ends level");
+                    if ($k > 0) {
+                        $drawn[] = (int) round(($x - $boxes[$k - 1][0] - $boxes[$k - 1][2]) / $m);
+                    }
+                    $drawn[] = (int) round($w / $m);
+                }
+                self::assertSame($widths, $drawn, "{$what}: the barcode says the place's code and nothing else");
+                $mm = 25.4 / 72;
+                self::assertTrue($m * $mm >= 0.5 && $m * $mm <= 1.01, "{$what}: a narrow bar of " . round($m * $mm, 2) . ' mm (half to one), for a cheap scanner and an office printer');
+                self::assertGreaterThanOrEqual(15.0, $high * $mm, "{$what}: bars at least 15 mm high, to hit at an angle");
+                $quiet = Code128::QUIET * $m - 0.2;
+                self::assertTrue($x0 - $quiet >= $fx && $x0 + $side + $quiet <= $fx + $fw && $y0 - $high - 2 / $mm >= $fy - $fh && $y0 <= $fy,
                     "{$what}: inside its label, its light border kept");
                 self::assertSame($l['code'], $got[$i]['texts'][0][2] ?? null, "{$what}: the big code people read stays, first");
                 $sizes = array_column($got[$i]['texts'], 3);
@@ -137,9 +151,7 @@ final class BondUnitTest extends TestCase
                     self::assertSame($l['name'] === $l['code'] ? '' : $l['name'], $name, "{$what}: the whole name, on one line or two");
                 }
                 foreach ($got[$i]['texts'] as [$tx, $ty, $text, $size, $width]) {
-                    $beside = $tx >= $x0 + $side + $quiet || $tx + $width <= $x0 - $quiet;
-                    $above = $ty - 0.25 * $size >= $y0 + $quiet || $ty + 0.75 * $size <= $y0 - $side - $quiet;
-                    self::assertTrue($beside || $above, "{$what}: \"{$text}\" keeps clear of the scan code");
+                    self::assertGreaterThanOrEqual($y0 + 1.0 / $mm, $ty - 0.25 * $size, "{$what}: \"{$text}\" above the barcode, clear of it");
                     self::assertTrue($tx >= $fx && $tx + $width <= $fx + $fw + 0.1, "{$what}: \"{$text}\" inside its label");
                     self::assertTrue($ty + 0.75 * $size <= $fy && $ty - 0.25 * $size >= $fy - $fh, "{$what}: \"{$text}\" inside its label, top to bottom");
                 }
@@ -181,36 +193,29 @@ final class BondUnitTest extends TestCase
         return $out;
     }
 
-    /**
-     * The grid the filled boxes make: rows of 1 (dark) and 0; the top-left corner of a QR code is 7 dark modules wide.
-     *
-     * @param  list<array{float, float, float, float}> $boxes
-     * @return array{list<string>, float, float, float} the rows, the left edge, the top edge, one module (points)
-     */
-    private static function gridOf(array $boxes): array
+    /** Code 128 itself: a label worked out by hand from the standard's table, the shape of every sign, and what it refuses. */
+    public function testABarcodeIsCode128(): void
     {
-        $x0 = min(array_column($boxes, 0));
-        $top = max(array_column($boxes, 1));
-        $first = array_values(array_filter($boxes, static fn (array $b): bool => abs($b[1] - $top) < 0.05 && abs($b[0] - $x0) < 0.05))[0];
-        $m = $first[2] / 7;
-        $right = max(array_map(static fn (array $b): float => $b[0] + $b[2], $boxes));
-        $size = (int) round(($right - $x0) / $m);
-        $grid = array_fill(0, $size, str_repeat('0', $size));
-        foreach ($boxes as [$x, $y, $w, $h]) {
-            self::assertEqualsWithDelta($m, $h, 0.06, 'a filled box is one module high');
-            $row = (int) round(($top - $y) / $m);
-            for ($i = 0, $c = (int) round(($x - $x0) / $m), $k = (int) round($w / $m); $i < $k; $i++) {
-                $grid[$row][$c + $i] = '1';
+        // start B (104), A (33), 1 (17), - (13), 1 (17), the check sign (104 + 33 + 2 x 17 + 3 x 13 + 4 x 17 = 278, 72 over 2 x 103), stop
+        self::assertSame(array_map(intval(...), str_split('211214' . '111323' . '123221' . '122132' . '123221' . '122411' . '2331112')), Code128::widths('A1-1'));
+        $seen = [];
+        for ($c = 32; $c < 127; $c++) {
+            $w = Code128::widths(chr($c));
+            self::assertCount(6 * 3 + 7, $w);
+            $sign = array_slice($w, 6, 6);
+            self::assertSame(11, array_sum($sign), 'a sign is 11 wide');
+            self::assertSame(0, ($sign[0] + $sign[2] + $sign[4]) % 2, 'its bars are an even number wide');
+            $seen[implode('', $sign)] = true;
+        }
+        self::assertCount(95, $seen, 'every sign has its own bars');
+        foreach (['', "A1\n", 'Ä1', str_repeat('A', Code128::MAX_TEXT + 1)] as $bad) {
+            try {
+                Code128::widths($bad);
+                self::fail('refused: ' . $bad);
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
             }
         }
-        return [$grid, $x0, $top, $m];
-    }
-
-    /** @param list<list<bool>> $matrix @return list<string> the code's rows without its light border */
-    private static function darkRows(array $matrix): array
-    {
-        $q = QrCode::QUIET;
-        return array_map(static fn (array $r): string => implode('', array_map(static fn (bool $d): string => $d ? '1' : '0', array_slice($r, $q, -$q))), array_slice($matrix, $q, -$q));
     }
 
     public function testTheKeepersBitsRoutesAndMenu(): void
