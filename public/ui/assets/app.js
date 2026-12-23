@@ -1600,7 +1600,8 @@
     // What CW put in a new line's price box: that price goes with its product and follows the items per pack only while the box still holds it (a
     // price the person typed stays). data-kg-offer-put: the box's text; data-kg-offer: the price of ONE unit exactly, a fraction of 1/10000 of a
     // pound ("100000/3"), as the server sends it with the choice (data-unit; none sent: the price over its own pack). A line drawn again after a
-    // refusal says both (DocGrid::rows). A new line that says neither (copied from a line whose price is not CW's: Ctrl+D) has a typed price.
+    // refusal says both (DocGrid::rows). A new line that says neither (copied from a line whose price is not CW's: Ctrl+D) has a typed price:
+    // data-kg-copied, until a price is typed on the copy itself: the price came with the line above's product and goes with it (swap).
     var offer = function (tr, price, upp, unit) {
       var n = e4(price);
       tr.setAttribute('data-kg-offer', unit || (n ? n + '/' + (whole(upp || '1') || 1) : ''));
@@ -2002,6 +2003,9 @@
       }
       var u = undo;
       undo = null;
+      if (u.from && pricesFrom() && pricesFrom().value === '') {
+        pricesFrom().value = u.from;
+      }
       // Saved by itself: a removal already sent comes back from the server (my own line, a new id); one not sent yet is put back here.
       each(liveSave() ? kb.live.undo(u.items.map(function (x) { return x.tr; })).map(function (tr) {
         return u.items.filter(function (x) { return x.tr === tr; })[0];
@@ -2318,14 +2322,15 @@
         }
       }
       // The new product's price. An order's line never keeps the old one's (SP8): the box is emptied when the new product has none, unless it is
-      // a line not saved yet whose price the person typed.
+      // a line not saved yet whose price the person typed on it (one that came with a copy goes).
       var price = cellIn(tr, 'price');
       var given = a('data-price');
       if (price && given !== '') {
         price.value = given;
-      } else if (price && orders && (!tr.hasAttribute('data-kg-new') || tr.hasAttribute('data-kg-replace') || offered(tr, price))) {
+      } else if (price && orders && (!tr.hasAttribute('data-kg-new') || tr.hasAttribute('data-kg-replace') || offered(tr, price) || tr.hasAttribute('data-kg-copied'))) {
         price.value = '';
       }
+      tr.removeAttribute('data-kg-copied');
       if (orders && tr.hasAttribute('data-kg-new')) {
         offer(tr, given, a('data-upp'), a('data-unit'));
       }
@@ -2408,6 +2413,9 @@
         if (ev.target.getAttribute('data-kg-cell') === 'upp') {
           repack(ev.target.closest('tr'));
         }
+        if (ev.target.getAttribute('data-kg-cell') === 'price') {
+          ev.target.closest('tr').removeAttribute('data-kg-copied');
+        }
         totals();
       }
     });
@@ -2448,9 +2456,39 @@
     // new lines of a product alone are emptied of it, those Undo can put back too, and the server fills in the new supplier's on the save
     // (docs/decisions.md SP9). A typed price stays; a supplier's own pack (data-si) is the server's to move (KG30); a draft's lines too.
     var supplierWas = supplier() ? supplier().value : '';
-    var supplierChanged = function () {
+    // The supplier whose prices the lines hold (an order's hidden prices_from: a draft's supplier as it is saved; on a new order '' until the
+    // supplier is changed under its lines, then the one before; '0': none was chosen). Another one chosen since: nobody has seen its prices yet, so
+    // Confirm waits for a Save (SP9).
+    var pricesFrom = function () { return form.querySelector('input[type="hidden"][name="prices_from"]'); };
+    var products = function (trs) { return trs.some(function (tr) { return !tr.hasAttribute('data-kg-charge'); }); };
+    var moved = function () {
+      var from = pricesFrom();
+      var s = supplier();
+      return !!from && from.value !== '' && !!s && s.value !== '' && s.value !== from.value && products(lines());
+    };
+    var supplierBox = function () { return document.getElementById('po-supplier-box') || supplier(); };
+    var askSave = function (yes) { // said at the supplier's box; no longer so: only these words go
+      var el = supplierBox();
+      if (el && (yes || el.hasAttribute('data-kg-moved'))) {
+        var o = supplier() ? supplier().options[supplier().selectedIndex] : null;
+        say(el, yes ? word('v-moved').replace('%s', o ? o.getAttribute('data-name') || o.text : '') : '', false);
+        el.removeAttribute('data-kg-moved');
+        if (yes) {
+          el.setAttribute('data-kg-moved', '1');
+        }
+      }
+    };
+    var supplierChanged = function (was) {
       if (!orders || editor.split(':')[1] !== 'new') {
         return;
+      }
+      var from = pricesFrom();
+      if (from) {
+        was = from.value || was || '0';
+        from.value = products(lines()) ? was : '';
+        if (undo && from.value === '') {
+          undo.from = was; // the lines taken out before it: Undo puts them back with whose prices they hold
+        }
       }
       each(Array.prototype.slice.call(body.querySelectorAll('tr[data-kg-new]')).concat(undo ? undo.items.map(function (u) { return u.tr; }) : []), function (tr) {
         var price = cellIn(tr, 'price');
@@ -2463,8 +2501,10 @@
     document.addEventListener('change', function (ev) {
       if (ev.target === supplier()) {
         if (ev.target.value !== supplierWas) {
+          var before = supplierWas;
           supplierWas = ev.target.value;
-          supplierChanged();
+          supplierChanged(before);
+          askSave(false);
         }
         if (untick) {
           untick();
@@ -2511,6 +2551,15 @@
       var msg = document.getElementById((el.id || '') + '-msg');
       return msg && msg.className.indexOf('warn') < 0 ? msg.textContent : '';
     };
+    // A line's items per pack box, a new line's or a saved one's: a whole number from 1 to 100,000, else said on it. True: right, or no such box.
+    var packed = function (tr) {
+      var upp = cellIn(tr, 'upp');
+      var bad = !!upp && packNow(tr) === null;
+      if (upp) {
+        say(upp, bad ? word('v-qty').replace('%s', MAX_UPP.toLocaleString('en-GB')) : '', false);
+      }
+      return !bad;
+    };
     var check = function (tr) {
       var out = [];
       var keep = function (el, text, warn) {
@@ -2533,8 +2582,9 @@
         var charge = tr.hasAttribute('data-kg-charge');
         keep(price, price.value.trim() !== '' && (charge ? e2(price.value, false) === null : e4(price.value) === null) ? word(charge ? 'v-money' : 'v-price') : '', false);
       }
-      var upp = tr.hasAttribute('data-kg-new') ? cellIn(tr, 'upp') : null; // a new line's items per pack (a saved line's is the server's)
-      keep(upp, upp && packNow(tr) === null ? word('v-qty').replace('%s', MAX_UPP.toLocaleString('en-GB')) : '', false);
+      if (!packed(tr)) {
+        out.push(cellIn(tr, 'upp'));
+      }
       var amount = cellIn(tr, 'amount');
       keep(amount, amount && e2(amount.value, true) === null ? word('v-money') : '', false);
       return out;
@@ -2637,12 +2687,16 @@
       }
       return bad.length === 0;
     };
-    // Whose the price in a new line's box is (SP8): the choice's, or the line above's while that one is CW's (Ctrl+D); none said: typed.
+    // Whose the price in a new line's box is (SP8): the choice's, or the line above's while that one is CW's (Ctrl+D); none said: typed, on the
+    // line above (it.p).
     var copied = function (tr, it) {
       tr.removeAttribute('data-kg-offer');
       tr.removeAttribute('data-kg-offer-put');
+      tr.removeAttribute('data-kg-copied');
       if (it.price !== undefined) {
         offer(tr, it.price, it.upp, it.unit);
+      } else if (it.p !== undefined) {
+        tr.setAttribute('data-kg-copied', '1');
       }
     };
     // The page's checks before a save.
@@ -2654,10 +2708,15 @@
       say(box.input, box.input.value.trim() !== '' ? word('v-item') : '', true);
       return clear(bad);
     };
-    // Before Confirm and make final only this (docs/decisions.md KG25): words in an item box that are no chosen item, a line's or the empty
-    // line's. They are never sent, so the server could not refuse them: it would go through with the old item, or without the new one.
+    // Before Confirm and make final only these (docs/decisions.md KG25): words in an item box that are no chosen item, a line's or the empty
+    // line's (they are never sent, so the server could not refuse them: it would go through with the old item, or without the new one); an items
+    // per pack box that is no whole number; and an order whose supplier was changed since its lines were priced (SP9).
     var chosen = function () {
       var bad = [];
+      askSave(!liveSave() && moved()); // each box saved by itself: the change of supplier is saved at once, and stops a Confirm itself (LS9)
+      if (!liveSave() && moved()) {
+        bad.push(supplierBox());
+      }
       each(lines(), function (tr) {
         var item = cellIn(tr, 'item');
         if (item) {
@@ -2665,6 +2724,9 @@
         }
         if (!named(tr)) {
           bad.push(item);
+        }
+        if (!packed(tr)) {
+          bad.push(cellIn(tr, 'upp'));
         }
       });
       twice();
@@ -9757,6 +9819,13 @@
       var removedLast = [];
       var localGone = []; // new lines taken out before their add went (Undo puts them back and adds them)
       var confirming = false;
+      // A Confirm that waited for my saves goes no further: its words make way for "The order was not confirmed." (LS9)
+      var halt = function () {
+        if (confirming) {
+          confirming = false;
+          setNote('stopped', function (el) { el.appendChild(make('span', [], say('confirm-stopped'))); });
+        }
+      };
       var askedTyping = false;
       var cmdS = false;
       var seq = 0;
@@ -10023,6 +10092,7 @@
             if (e && e.status >= 400 && e.status < 500) {
               // An answer that is no fragment (a request CW cannot take): never tried again; its boxes stay not saved.
               markBad(it);
+              halt();
               status('not-saved');
               dirty();
               send();
@@ -10184,7 +10254,7 @@
           return carry !== null && carried(carry);
         });
         if (clash) {
-          confirming = false; // a refusal stops a Confirm that waited for my saves: the person looks first
+          halt(); // a refusal stops a Confirm that waited for my saves: the person looks first
           refused(it, clash);
         }
         if (confirming && queue.length === 0 && !flying) {
@@ -10461,6 +10531,10 @@
             if (shownBox && opt) {
               shownBox.value = opt.getAttribute('data-name') || opt.textContent;
             }
+            var from = form.querySelector('input[type="hidden"][name="prices_from"]');
+            if (from) {
+              from.value = sid; // the lines came with it: the prices the page shows are that supplier's
+            }
           }
           var party = head.querySelector('[data-live-party]');
           var mineParty = form.querySelector('[data-kg-swap-part="party"]');
@@ -10734,11 +10808,14 @@
         }
       };
       var confirmNow = function () {
-        confirming = false;
         if (g.chosen && !g.chosen()) {
-          setNote('', null); // words in an item box that are no chosen item: said there and at the top, nothing is confirmed (KG25)
+          if (!confirming) {
+            setNote('', null);
+          }
+          halt(); // words in an item box that are no chosen item, items per pack that are none: said there and at the top, nothing is confirmed (KG25)
           return;
         }
+        confirming = false;
         flushAll(); // every box with typing not saved yet goes first, also what was typed while Confirm waited
         if (choiceOpen()) {
           setNote('confirm', function (el) { el.appendChild(make('span', [], say('confirm-first'))); });
@@ -10979,9 +11056,7 @@
         var vIn = form.querySelector('input[type="hidden"][name="version"]');
         liveV = Math.max(liveV, vIn ? num(vIn.value) : 0);
         status(lastAt !== '' ? 'all-saved' : '', lastAt);
-        if (confirming) {
-          confirmNow(); // the supplier's whole save is in: Confirm goes on
-        }
+        halt(); // the supplier's whole save is in: the packs and prices are the new supplier's, to be seen before Confirm is pressed again (KG30)
       });
 
       // What the grid hands over.
