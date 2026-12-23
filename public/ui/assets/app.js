@@ -2387,8 +2387,31 @@
       paperTidy(form.querySelector('input[name="net_total"]'));
       paperTidy(form.querySelector('input[name="vat_total"]'));
     });
+    // Another supplier on a new order: a price CW put in is the supplier's before, and the server cannot know that (nothing is saved yet). The
+    // new lines of a product alone are emptied of it, those Undo can put back too, and the server fills in the new supplier's on the save
+    // (docs/decisions.md SP9). A typed price stays; a supplier's own pack (data-si) is the server's to move (KG30); a draft's lines too.
+    var supplierWas = supplier() ? supplier().value : '';
+    var supplierChanged = function () {
+      if (!orders || editor.split(':')[1] !== 'new') {
+        return;
+      }
+      each(Array.prototype.slice.call(body.querySelectorAll('tr[data-kg-new]')).concat(undo ? undo.items.map(function (u) { return u.tr; }) : []), function (tr) {
+        var price = cellIn(tr, 'price');
+        if (price && (tr.getAttribute('data-si') || '') === '' && offered(tr, price)) {
+          price.value = '';
+          offer(tr, '', '', '');
+        }
+      });
+    };
     document.addEventListener('change', function (ev) {
       if (ev.target === supplier()) {
+        if (ev.target.value !== supplierWas) {
+          supplierWas = ev.target.value;
+          supplierChanged();
+          if (untick) {
+            untick();
+          }
+        }
         totals();
       }
     });
@@ -2454,6 +2477,8 @@
         var charge = tr.hasAttribute('data-kg-charge');
         keep(price, price.value.trim() !== '' && (charge ? e2(price.value, false) === null : e4(price.value) === null) ? word(charge ? 'v-money' : 'v-price') : '', false);
       }
+      var upp = tr.hasAttribute('data-kg-new') ? cellIn(tr, 'upp') : null; // a new line's items per pack (a saved line's is the server's)
+      keep(upp, upp && packNow(tr) === null ? word('v-qty').replace('%s', MAX_UPP.toLocaleString('en-GB')) : '', false);
       var amount = cellIn(tr, 'amount');
       keep(amount, amount && e2(amount.value, true) === null ? word('v-money') : '', false);
       return out;
@@ -2752,6 +2777,7 @@
     // "Add several" (ERPNext's "Add multiple"): one search of the supplier's items (the products route), a tick each; "Add N lines" adds
     // the items ticked as lines (1 pack, the supplier's price), the ticks kept while the words change.
     var several = section.querySelector('[data-kg-several]');
+    var untick = null; // another supplier: its ticks and what it found were the supplier's before, with its prices
     if (several) {
       var sq = several.querySelector('input[data-kg-several-q]');
       var sout = several.querySelector('ul[data-kg-several-list]');
@@ -2832,6 +2858,14 @@
           several.hidden = true;
           goTo(first ? cellIn(first, 'qty') : box.input);
         });
+        untick = function () {
+          window.clearTimeout(stimer);
+          sturn++;
+          picked = [];
+          count();
+          sq.value = '';
+          drawSeveral([]);
+        };
         each(section.querySelectorAll('button[data-kg-several-open]'), function (b) {
           b.addEventListener('click', function () {
             several.hidden = !several.hidden;
@@ -2864,8 +2898,9 @@
         var o = si !== '' ? { si: parseInt(si, 10) } : { sku: parseInt(tr.getAttribute('data-sku') || '0', 10) };
         var u = tr.getAttribute('data-u') || '';
         var newUpp = tr.hasAttribute('data-kg-new') ? cellIn(tr, 'upp') : null;
-        if (si === '' && newUpp && whole(newUpp.value) !== null) {
-          u = String(whole(newUpp.value)); // the items per pack typed on a new line (LP11)
+        var noPack = si === '' && !!newUpp && packNow(tr) === null;
+        if (si === '' && newUpp) {
+          u = noPack ? '' : String(packNow(tr)); // the items per pack typed on a new line (LP11)
         }
         if (si === '' && /^[1-9][0-9]*$/.test(u) && u !== '1') {
           o.u = parseInt(u, 10);
@@ -2881,6 +2916,12 @@
         var price = cellIn(tr, 'price');
         o.q = qty ? qty.value.trim() : '';
         o.p = price ? price.value.trim() : '';
+        if (noPack && whole(o.q) !== 0) {
+          // Items per pack emptied or no whole number: never sent as another pack. Its packs go as no figure ("3 × ?"), so the server refuses this
+          // line and draws it again (a malformed `u` would refuse the whole form and lose the line); a price CW worked out for a pack goes too.
+          o.q = (o.q + ' × ?').slice(-16);
+          o.p = price && offered(tr, price) ? '' : o.p;
+        }
         out.push(o);
       });
       field.value = out.length > 0 ? JSON.stringify(out) : '';
