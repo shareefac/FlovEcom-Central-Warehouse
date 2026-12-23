@@ -10,6 +10,7 @@
 // back with that change chosen (L2).
 // CW-1306 (docs/decisions.md BE16): the labels' choice and its button on one line; the tick box right beside its place; each place says what is on it
 // (the two items with the most units, then "and 2 more"); a level split into lines shows the sum of its lines, not its own 0.
+// CW-1306/1308 (BE27): a place that can be counted leads to the new count with it chosen (bond.record).
 // Fix round (BE26): a bay's labels are a button of the labels' form: with the number of labels a page chosen there; whatever is ticked, only the bay.
 $levelWord = static fn (array $p): string => $p['parent_id'] === null
     ? \CW\Ui\Words::say('BOND', $p['level_no'] === 1 ? 'level_floor' : 'level_name', $p['code'])
@@ -104,7 +105,7 @@ $typedDo = (string) ($typed['do'] ?? '');
         <th scope="row" class="c-at"><?php if (!$level): ?><span class="muted" aria-hidden="true">&#8627; </span><?php endif; ?><code><?= $e($p['code']) ?></code><span class="o-sub"><?= $e($what) ?><?php if ($p['name'] !== $p['code']): ?> &middot; <?= $e($p['name']) ?><?php endif; ?></span></th>
         <td data-label="<?= $word('BOND', 'col_has') ?>"><?php if ($p['has']['items'] !== []): ?><ul class="plain bond-names-list"><?php foreach ($p['has']['items'] as $h): ?><li><?= $e($h['name']) ?><?php if (count($p['has']['items']) + $p['has']['more'] > 1): ?> <span class="muted"><?= $n($h['units']) ?></span><?php endif; ?></li><?php endforeach; ?><?php if ($p['has']['more'] > 0): ?><li class="muted"><?= $say('BOND', 'more_items', $p['has']['more']) ?></li><?php endif; ?></ul><?php elseif ($p['units_all'] === 0): ?><span class="muted"><?= $word('BOND', 'place_empty') ?></span><?php elseif ($p['lines'] > 0): ?><span class="muted"><?= $word('BOND', 'see_lines') ?></span><?php endif; ?></td>
         <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($p['units_all']) ?><?php if ($p['lines'] > 0): ?><span class="o-sub"><?= $say('BOND', 'place_lines_n', $p['lines']) ?></span><?php endif; ?></td>
-        <td data-label="<?= $word('BOND', 'col_state') ?>"><?php if ($p['counting'] !== null): ?><a href="<?= $u('/ui/bond/counts/' . $p['counting']) ?>"><?= $word('BOND', 'being_counted') ?></a><?php elseif ($p['is_active']): ?><?= $word('BOND', 'place_on') ?><?php else: ?><?= $word('BOND', 'place_off') ?><?php endif; ?></td>
+        <td data-label="<?= $word('BOND', 'col_state') ?>"><?php if ($p['counting'] !== null): ?><a href="<?= $u('/ui/bond/counts/' . $p['counting']) ?>"><?= $word('BOND', 'being_counted') ?></a><?php elseif ($p['is_active']): ?><?= $word('BOND', 'place_on') ?><?php else: ?><?= $word('BOND', 'place_off') ?><?php endif; ?><?php if ($canRecord && $p['can_count']): ?><span class="o-sub"><a class="bond-count-it" href="<?= $u('/ui/bond/counts', ['place' => $p['code']]) ?>#new"><?= $word('BOND', 'count_place') ?><span class="visually-hidden">: <?= $e($p['code']) ?></span></a></span><?php endif; ?></td>
 <?php if ($canSetup): ?>
         <td class="bond-do">
           <details class="fold drawer bond-fix"<?php if ($mine): ?> open<?php endif; ?>>

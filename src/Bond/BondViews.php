@@ -125,7 +125,7 @@ final class BondViews
     /**
      * What each place holds now (qty > 0), places in the walking order then the items by name; $q finds a place code or name, an item's code or name.
      *
-     * @return list<array{place_id: int, place: string, place_name: string, counting: bool, sku_id: int, code: string, name: string, barcode: ?string, qty: int, ml: ?string, ml_total: ?string}>
+     * @return list<array{place_id: int, place: string, place_name: string, counting: ?int, sku_id: int, code: string, name: string, barcode: ?string, qty: int, ml: ?string, ml_total: ?string}>
      */
     public function stockByPlace(int $bondId, string $q = '', int $limit = self::PAGE_ROWS, int $offset = 0): array
     {
@@ -135,7 +135,7 @@ final class BondViews
             . 'FROM bond_stock s JOIN bond_place p ON p.id = s.place_id JOIN sku k ON k.id = s.sku_id LEFT JOIN item_card c ON c.sku_id = k.id '
             . "WHERE p.warehouse_id = ? AND s.qty > 0{$where} ORDER BY p.sort_key, p.id, k.name, k.id LIMIT " . max(1, $limit) . ' OFFSET ' . max(0, $offset), [$bondId, ...$args]);
         return array_map(static fn (array $r): array => ['place_id' => (int) $r['place_id'], 'place' => (string) $r['place'], 'place_name' => (string) $r['place_name'],
-            'counting' => $r['open_count_doc_id'] !== null, 'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'], 'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'],
+            'counting' => $r['open_count_doc_id'] === null ? null : (int) $r['open_count_doc_id'], 'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'], 'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'],
             'qty' => (int) $r['qty'], 'ml' => self::ml($r['liquid_ml']), 'ml_total' => self::mlTotal((int) $r['qty'], $r['liquid_ml'])], $rows);
     }
 

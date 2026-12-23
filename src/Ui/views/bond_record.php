@@ -12,13 +12,14 @@ $kind = $rec['kind'];
 $open = $kind === 'count' && $rec['status'] === 'open';
 $takeOut = $kind === 'take_out';
 $isCount = $kind === 'count';
+$state = $isCount && $rec['status'] === 'posted' ? 'final' : $rec['status']; // CW-1306/1308 (BE27): the word of the warehouse's own counts
 $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal'] : \CW\Ui\Words::MENU[\CW\Ui\Controller\BondController::entry($kind)]];
 $mistakes = in_array($kind, ['put_in', 'take_out', 'move'], true) && $rec['status'] === 'posted';
 $correct = $canCorrect && $mistakes;
 $ask = $canRecord && !$canCorrect && $mistakes; // CW-1306 (BE22): who records but may not put a line right is told who can
 $side = $another === null ? null : $partial('bond_new', ['href' => $another, 'label' => \CW\Ui\Words::BOND['another_' . $kind], 'plus' => true]);
 ?>
-<?= $head($rec['number'], side: $side, back: $back, chips: $chip(\CW\Ui\Words::tone('BOND_STATUS', $rec['status']), \CW\Ui\Words::of('BOND_STATUS', $rec['status']))) ?>
+<?= $head($rec['number'], side: $side, back: $back, chips: $chip(\CW\Ui\Words::tone('BOND_STATUS', $state), \CW\Ui\Words::of('BOND_STATUS', $state))) ?>
 <?php if ($error !== null): ?>
 <p class="error" role="alert" data-code="<?= $e($errorCode) ?>"><?= $e($error) ?></p>
 <?php endif; ?>

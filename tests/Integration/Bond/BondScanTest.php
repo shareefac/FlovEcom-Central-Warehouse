@@ -12,7 +12,7 @@ use CW\Tests\Support\UiResponse;
 use CW\Ui\Words;
 
 /**
- * CW-1308 (docs/decisions.md SC1-SC12; the owner, 23 Dec 2026: "when i scan the code ... it load the product then staff just have to enter in the qunity
+ * CW-1308 (docs/decisions.md SC1-SC13; the owner, 23 Dec 2026: "when i scan the code ... it load the product then staff just have to enter in the qunity
  * taken"): what a scan on New take-out is answered (GET /ui/bond/choices/scan: a place's label, a product's barcode or CW number), and the bar on the
  * form, as served through the real /ui kernel. NOTHING here runs app.js: the script (the queue, the cursor, Units, the lists, the note) is driven key by key by
  * tools/bond/js/scan.js, a required step after a change of its two blocks (docs/dev.md). What a take-out posts, its guards and its rights are the other Bond

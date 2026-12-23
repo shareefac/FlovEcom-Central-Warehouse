@@ -4592,6 +4592,7 @@ html.js details.bond-by-head:not([open]) { display: none; }
 /* Places: the tick box right beside its place, what is on it, its units */
 table.bond-places-table th.c-tick, table.bond-places-table td.c-tick { width: 2.75rem; padding-right: 0; }
 table.bond-places-table th.c-at { width: 13rem; }
+@media (max-width: 699.98px), (pointer: coarse) { .bond-count-it { display: inline-block; padding: 12px 0; } } /* Count this place: a finger's height */
 .bond-quiet, .bond-ask { margin: 0; }
 /* A narrow column: the search on its own line, From, To and Show together under it; the wide lists with less air between their columns, so they fit */
 @container (max-width: 740px) { .bond-find .tb-search { flex: 1 1 100%; } }
@@ -4617,7 +4618,7 @@ table.bond-places-table th.c-at { width: 13rem; }
 @media print { .bp-panel, .bond-do { display: none; } }
 /* ==== end bond-easy ================================================================================================================ */
 
-/* ==== scan-take-out (CW-1308; docs/decisions.md SC1-SC12): the scan bar of New take-out (app.js, scan-take-out) ======================================
+/* ==== scan-take-out (CW-1308; docs/decisions.md SC1-SC13): the scan bar of New take-out (app.js, scan-take-out) ======================================
    One card over the lines, as wide as they are, always in sight: the big box with its scan mark (drawn here: four corners and the line of light, 2 px as the
    icons' stroke), what to do beside it, or the one sentence of the last scan. A phone is the main device: the bar at the top edge, the line just scanned right
    under it, Take out at the bottom; the app's own two bars make room as they do for a decision page. */

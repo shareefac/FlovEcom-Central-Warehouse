@@ -586,6 +586,9 @@ final class Sections
         $bar = isset($tabsOf['home']) ? self::PHONE : (isset($tabsOf['profit']['profit_dashboard']) ? self::PHONE_NO_HOME
             : (isset($tabsOf['bond']) ? self::PHONE_BOND : null)); // CW-1279 (BW26): the bond keeper's bar
         if ($bar !== null) {
+            if (isset($bar['count']) && $inSection('bond') && Permissions::can($roles, 'bond.record')) {
+                $bar['count'] = self::PHONE_BOND['bond_count']; // CW-1306/1308 (BE27): on a Bond page Count is the bond's
+            }
             $sections = array_column($nav, null, 'key');
             foreach ($bar as $key => [$s, $t]) {
                 $to = $t === null ? ($sections[$s] ?? null) : ($tabsOf[$s][$t] ?? null);

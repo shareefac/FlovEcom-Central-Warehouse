@@ -54,7 +54,7 @@ $bar = $bond !== null && $rows !== [] ? $partial('report_bar', ['href' => $csv, 
 <?php endif; ?>
       <td class="num" data-label="<?= $word('BOND', 'col_ml') ?>"><?php if ($r['ml_total'] === null): ?><span class="muted"><?= $word('BOND', 'ml_unknown') ?></span><?php else: ?><?= $e($r['ml_total']) ?><?php endif; ?></td>
 <?php if ($canRecord): ?>
-      <td class="bond-do"><?php if ($byPlace && $r['counting']): ?><span class="muted"><?= $word('BOND', 'being_counted') ?></span><?php elseif (($byPlace ? $r['qty'] : $r['units']) > 0): ?><a class="btn sm" href="<?= $u('/ui/bond/take-outs/new', ['sku' => (string) $r['sku_id']] + ($byPlace ? ['place' => $r['place']] : [])) ?>"><?= $word('BOND', 'take_out') ?><span class="visually-hidden">: <?= $e($r['name']) ?><?php if ($byPlace): ?>, <?= $e($r['place']) ?><?php endif; ?></span></a><?php endif; ?></td>
+      <td class="bond-do"><?php if ($byPlace && $r['counting'] !== null): ?><a href="<?= $u('/ui/bond/counts/' . $r['counting']) ?>"><?= $word('BOND', 'being_counted') ?></a><?php elseif (($byPlace ? $r['qty'] : $r['units']) > 0): ?><a class="btn sm" href="<?= $u('/ui/bond/take-outs/new', ['sku' => (string) $r['sku_id']] + ($byPlace ? ['place' => $r['place']] : [])) ?>"><?= $word('BOND', 'take_out') ?><span class="visually-hidden">: <?= $e($r['name']) ?><?php if ($byPlace): ?>, <?= $e($r['place']) ?><?php endif; ?></span></a><?php endif; ?></td>
 <?php endif; ?>
     </tr>
 <?php endforeach; ?>

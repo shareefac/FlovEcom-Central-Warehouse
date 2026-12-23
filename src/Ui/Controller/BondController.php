@@ -34,7 +34,7 @@ use CW\Ui\Words;
  *                  reason), or abandon with a reason
  *   Release list   the selling side's list (Bond\ReleaseList, B2): paid orders short here; "Take out" caps by them    bond.view
  *   Places         bays, levels, lines (CW-1283: A1, A1-3), names, on/off, labels (PDF), in the walking order       bond.view / bond.setup
- *   Allowed items  allow one or several (CW-1306; the service's word is admit), end, close an item's opening          bond.view / bond.setup
+ *   Allowed items  allow one or several (CW-1306; the service's word is admit), end, finish its first stock-in        bond.view / bond.setup
  *   Choices        the dropdowns' answers (CW-1306, BE1-BE5): products, places (bond.record), items to allow (bond.setup): GET, a fragment
  *   Shops          "Show bond stock on the shops" (Bond\BondSwitch, B2): its state, who changed it last, the switch    bond.setup
  */
@@ -647,13 +647,23 @@ final class BondController
         $v = new BondViews($ctx->db);
         $bond = $v->bond();
         [$from, $to] = self::days($ctx);
-        // fix round 2 (#17, BW52): a level is counted as a place of its own while none of its lines is switched on (BondService::openCount)
-        $places = $bond === null ? [] : array_values(array_filter($v->places($bond['id']),
-            static fn (array $p): bool => $p['is_active'] && $p['counting'] === null && $p['active_lines'] === 0));
+        $places = $bond === null ? [] : array_values(array_filter($v->places($bond['id']), self::countable(...)));
+        if ($typed === []) {
+            $typed = ['place' => (string) ($ctx->req->param('place') ?? '')]; // CW-1306/1308 (BE27): from "Count this place"; one not offered: nothing chosen
+        }
         return $ctx->page('bond_counts', ['bond' => $bond, 'rows' => $v->records('count', $from, $to, self::q($ctx)), 'from' => $from, 'to' => $to, 'q' => self::q($ctx),
             'places' => $places, 'canRecord' => $ctx->me()->can('bond.record'), 'formKey' => FormOnce::newKey(), 'typed' => $typed,
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx), $error?->httpStatus ?? 200,
             ['title' => Words::MENU['bond_counts'], 'notice' => self::notice($ctx)['notice']]);
+    }
+
+    /**
+     * May a new count sheet be opened of the place? fix round 2 (#17, BW52): a level is counted as a place of its own while none of its lines is
+     * switched on (BondService::openCount).
+     */
+    private static function countable(array $p): bool
+    {
+        return $p['is_active'] && $p['counting'] === null && $p['active_lines'] === 0;
     }
 
     /** POST /ui/bond/counts: opens a count sheet of one place (the place is frozen from now on), then the sheet. */
@@ -846,6 +856,7 @@ final class BondController
         foreach ($all as $p) {
             $p['units_all'] = $p['units'] + ($onLines[$p['id']] ?? 0);
             $p['has'] = $has[$p['id']] ?? ['items' => [], 'more' => 0];
+            $p['can_count'] = $p['units'] > 0 && self::countable($p); // CW-1306/1308 (BE27)
             $code = PlaceCode::parse($p['code']);
             $p['level_no'] = $code['level'] ?? 0;
             $p['line_no'] = $code['line'] ?? null;
@@ -871,7 +882,7 @@ final class BondController
         $nextBay = $asked === '' ? ($free[0] ?? null) : (in_array($asked, $free, true) ? $asked : null);
         $askedNote = $asked !== '' && $nextBay === null ? (isset($tops[$asked]) ? Words::say('BOND', 'bay_taken', $asked) : Words::BOND['bay_choose']) : null;
         return $ctx->page('bond_places', ['bond' => $bond, 'places' => $all, 'bays' => $bays, 'free' => $free, 'nextBay' => $nextBay, 'askedNote' => $askedNote,
-            'canSetup' => $ctx->me()->can('bond.setup'), 'typed' => $typed,
+            'canSetup' => $ctx->me()->can('bond.setup'), 'canRecord' => $ctx->me()->can('bond.record'), 'typed' => $typed,
             'formKey' => FormOnce::newKey(), 'perPage' => array_keys(PdfWriter::LABELS_PER_PAGE),
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx), $error?->httpStatus ?? 200,
             ['title' => Words::SEGMENT['bond_places'], 'notice' => self::notice($ctx)['notice']]);

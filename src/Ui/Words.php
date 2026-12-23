@@ -382,7 +382,7 @@ final class Words
         // CW-1279 (0107): the Bond section's Show choices
         'bond_by_place' => 'By place',
         'bond_by_item' => 'By item',
-        'bond_journal' => 'Journal',
+        'bond_journal' => 'History', // CW-1306/1308 (BE27): was "Journal"
         'bond_places' => 'Places',
         'bond_items' => 'Allowed items', // CW-1306 (BE19): was "Admitted items"
         'bond_shops' => 'Shops',
@@ -4849,7 +4849,7 @@ final class Words
         // CW-1279 (0107; docs/decisions.md BW1)
         'bond.shown_on_shops' => 'On: the websites that sell from the warehouse here also show the stock in the bond (orders are still packed only '
             . 'here: stock comes over by a take-out). Off: they show the stock here only. Changed only on the Bond pages (Show bond stock on the shops).',
-        'bond.put_in_from_main_until' => 'The last UK day stock may be put into the bond from the warehouse here (the opening of the bond). After it '
+        'bond.put_in_from_main_until' => 'The last UK day stock may be put into the bond from the warehouse here (the bond\'s first stock-in). After it '
             . 'stock comes into the bond only with its own delivery papers.',
         'bond.duty_from' => 'The first UK day a take-out from the bond owes vaping duty. Take-outs before it are a trial: they show the duty they '
             . 'would owe, marked "trial - no duty owed".',
@@ -11262,7 +11262,7 @@ final class Words
         'bond.warehouse' => 'Bonded warehouse added',
         'bond.admit' => 'Item allowed in the bond',
         'bond.withdraw' => 'Item no longer allowed in the bond',
-        'bond.opening_close' => 'Bond opening of an item closed',
+        'bond.opening_close' => 'First stock-in of an item into the bond finished',
         'bond.bay_add' => 'Bond bay of places added', // CW-1283 (0108): bays, levels and lines
         'bond.level_add' => 'Bond level added',
         'bond.line_add' => 'Bond line added',
@@ -11274,8 +11274,8 @@ final class Words
         'bond.take_out' => 'Stock taken out of the bond',
         'bond.move' => 'Stock moved inside the bond',
         'bond.count_open' => 'Bond count sheet opened',
-        'bond.count_post' => 'Bond count posted',
-        'bond.count_abandon' => 'Bond count sheet abandoned',
+        'bond.count_post' => 'Bond count made final',
+        'bond.count_abandon' => 'Bond count sheet stopped',
         'bond.correct' => 'Bond record put right',
         'bond.shops_switch' => 'Bond stock on the shops switched on or off',
         'staff.bond_keeper_end' => 'Bond keeper job ended',
@@ -11709,7 +11709,7 @@ final class Words
         'col_apart' => 'Also short here',
         'col_in_bond' => 'In the bond',
         'col_admitted' => 'Allowed',
-        'col_opening' => 'Opening',
+        'col_opening' => 'First stock-in', // CW-1306/1308 (BE27): was "Opening"
         'ml_unknown' => 'Not known',
         'ml_each' => '%s ml each',
         'not_admitted_now' => 'no longer allowed',
@@ -11753,8 +11753,8 @@ final class Words
         'kind' => 'Kind',
         'made' => 'Made',
         'opened' => 'Opened',
-        'decided' => 'Posted',
-        'abandoned' => 'Abandoned',
+        'decided' => 'Made final', // CW-1306/1308 (BE27): the words of the warehouse's own counts (Words::COUNTS)
+        'abandoned' => 'Stopped',
         'corrects_label' => 'Puts right',
         'reason' => 'Reason',
         'note' => 'Note',
@@ -11793,9 +11793,10 @@ final class Words
         'count_sheet_hint' => 'Type what is on the place, 0 when an item is not there. An item found there that is not listed: on an empty line. A difference needs a reason.',
         'found_item' => 'An item found here',
         'reason_if_different' => 'Only if different',
-        'count_post' => 'Post the count',
-        'count_abandon' => 'Abandon this count',
-        'count_abandon_button' => 'Abandon',
+        'count_post' => 'Make the count final',
+        'count_abandon' => 'Stop this sheet',
+        'count_abandon_button' => 'Stop this sheet',
+        'count_place' => 'Count this place', // CW-1306/1308 (BE27)
         'count_open_look' => 'This place is being counted.',
         'release_not_ready' => 'The release list comes with the websites\' view of the bond.',
         'release_shown' => 'The websites show the bond\'s stock now.',
@@ -11860,12 +11861,12 @@ final class Words
         'admit_item_hint' => 'Its CW number or barcode',
         'admit_button' => 'Allow',
         'withdrawn_on' => 'no longer allowed since %s',
-        'opening_closed_on' => 'Closed %s',
-        'opening_open' => 'Open',
-        'do_close' => 'Close its opening',
+        'opening_closed_on' => 'Finished %s',
+        'opening_open' => 'Not finished',
+        'do_close' => 'First stock-in is finished',
         'do_withdraw' => 'No longer allow it (only when the bond holds none)',
         'counted_here' => 'Units counted here',
-        'close_hint' => 'The units counted here must be what CW holds here: then every later put-in of it is the stock controller\'s.',
+        'close_hint' => 'First stock-in is finished: from then on only the stock controller puts more of it in. The units counted here must be what CW holds here.',
         'here_holds' => 'here: %s',
         'place_holds' => 'the place holds %s',
         'short_now' => 'paid orders short now: %s',
@@ -11947,7 +11948,7 @@ final class Words
     ];
 
     /**
-     * CW-1308 (docs/decisions.md SC1-SC12): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
+     * CW-1308 (docs/decisions.md SC1-SC13): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
      * then the line's number) and the server's one sentence for a scan that fills nothing (unknown .. none_held; %s: the place, or what was scanned).
      */
     public const BOND_SCAN = [
@@ -11978,7 +11979,7 @@ final class Words
     public const BOND_KIND = ['put_in' => 'Put-in', 'take_out' => 'Take-out', 'move' => 'Move', 'count' => 'Count', 'correction' => 'Correction'];
 
     /** CW-1279: a bond record's state (bond_doc.status). */
-    public const BOND_STATUS = ['draft' => 'Draft', 'open' => 'Being counted', 'posted' => 'Done', 'abandoned' => 'Abandoned'];
+    public const BOND_STATUS = ['draft' => 'Draft', 'open' => 'Being counted', 'posted' => 'Done', 'final' => 'Final', 'abandoned' => 'Stopped']; // final: a count's own word for posted (BE27)
 
     /** CW-1279 (BW28): what a take-out line's duty is (the HMRC page). */
     public const BOND_DUTY = ['owed' => 'Owed', 'trial' => 'Trial: no duty owed', 'not_liable' => 'No duty', 'unknown' => 'Not known'];
@@ -11987,9 +11988,9 @@ final class Words
     public const BOND_NOTICE = [
         'saved' => 'Saved.',
         'corrected' => 'Put right.',
-        'count_open' => 'Count sheet opened: the place is frozen until it is posted or abandoned.',
-        'count_posted' => 'Count posted.',
-        'count_abandoned' => 'Count abandoned: the place is free again.',
+        'count_open' => 'Count sheet opened: the place is frozen until it is final or stopped.',
+        'count_posted' => 'The count is final.',
+        'count_abandoned' => 'Count stopped: nothing was booked, the place is free again.',
         'bond_made' => 'Bonded warehouse added.',
         'bay_added' => 'Bay added.',
         'level_added' => 'Level added.',
@@ -12001,7 +12002,7 @@ final class Words
         'admitted' => 'Item allowed in the bond.',
         'admitted_all' => 'The items are allowed in the bond.',
         'withdrawn' => 'The item is no longer allowed in the bond.',
-        'opening_closed' => 'Opening closed.',
+        'opening_closed' => 'First stock-in finished.',
         'shops_on' => 'The websites now show the bond\'s stock.',
         'shops_off' => 'The websites now show the stock here only.',
         'unchanged' => 'Nothing changed.',
@@ -12034,7 +12035,7 @@ final class Words
         'not_admitted' => 'That item is not allowed in the bond: the stock controller allows it first, on Bond set-up > Allowed items.',
         'item_in_bond' => 'The bond still holds that item: take it out first.',
         'bad_qty' => 'Units are a whole number above 0.',
-        'opening_closed' => 'That item\'s opening is closed already.',
+        'opening_closed' => 'That item\'s first stock-in is finished already.',
         'reconcile_differs' => 'The units counted here are not what CW holds here: count here first.',
         'bad_size' => 'A bay has 1 to 9 levels and 0 to 99 lines on each. A split makes 2 to 99 lines.',
         'bad_bay' => 'A bay is one or two letters (A to Z, then AA, AB ...), within the bays allowed.',
@@ -12050,7 +12051,7 @@ final class Words
         'place_changed' => 'That place changed meanwhile: try again.',
         'place_exists' => 'The bond has that place already.',
         'unknown_place' => 'That place is not one of the bond\'s.',
-        'place_counting' => 'That place is being counted: wait until its count is posted or abandoned.',
+        'place_counting' => 'That place is being counted: wait until its count is final or stopped.',
         'place_not_empty' => 'That place still holds stock: move it out first.',
         'place_off' => 'That place is switched off.',
         'level_has_spots' => 'That level is split into lines: use a line.',
@@ -12082,9 +12083,9 @@ final class Words
         // fix round 2 (docs/decisions.md BW43-)
         'deficit_here' => 'The records here are below 0 for that item: count it here first. A take-out from the release list waits until then.',
         'place_full' => 'That place would hold too many different items: use another place.',
-        'count_too_long' => 'That count sheet has too many lines: nothing was posted. Count the place on one sheet as the page shows it.',
+        'count_too_long' => 'That count sheet has too many lines: nothing was booked. Count the place on one sheet as the page shows it.',
         'form_too_long' => 'That form has too many lines: nothing was saved. Start a new form.',
-        'count_conflict' => 'Someone else finished this count meanwhile with other figures: what you typed was not kept. Look at what was posted; count again if it is wrong.',
+        'count_conflict' => 'Someone else finished this count meanwhile with other figures: what you typed was not kept. Look at the final count; count again if it is wrong.',
         'own_item' => 'That item is a shop\'s own item: the bond holds our own stock only.',
         'bad_switch_form' => 'The switch\'s form was not complete: reload the page and try again.',
     ];
@@ -16245,7 +16246,7 @@ final class Words
 
     /** group => code => tone; a code not listed is `info`. */
     public const TONE = [
-        'BOND_STATUS' => ['draft' => 'needs', 'open' => 'waiting', 'posted' => 'done', 'abandoned' => 'off'], // CW-1279
+        'BOND_STATUS' => ['draft' => 'needs', 'open' => 'waiting', 'posted' => 'done', 'final' => 'done', 'abandoned' => 'off'], // CW-1279
         'BOND_DUTY' => ['owed' => 'needs', 'trial' => 'info', 'not_liable' => 'off', 'unknown' => 'blocked'], // CW-1279
         'ARRIVAL_STATE' => ['open' => 'waiting', 'received' => 'done', 'cancelled' => 'off'], // pack J
         'LISTING_STATUS' => ['unmapped' => 'needs', 'suggested' => 'needs', 'mapped' => 'done', 'ignored' => 'off', 'quarantined' => 'blocked', 'landing' => 'off'],

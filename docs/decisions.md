@@ -26161,11 +26161,11 @@ offer it: StockOps::formChoices (stock in, stock out, adjustments and the quick 
 filter), supplier returns, hand-overs and take-backs, repacks and Items to count (kind <> 'bond'). The Bond pages are its only way in. The count
 sheets' list filter (history, every warehouse ever) is left as it is: no count sheet can be at the bond.
 
-## The bonded warehouse: New take-out by scanning the place's label (CW-1308, branch `cw1308-scan-takeout`, 23 Dec 2026; SC1-SC12; no migration)
+## The bonded warehouse: New take-out by scanning the place's label (CW-1308, branch `cw1308-scan-takeout`, 23 Dec 2026; SC1-SC13; no migration)
 
 The owner, 23 Dec 2026: "i need the barcode scanner so when i scan the code i think you created qr code. it load the product then staff just have to
 enter in the qunity taken". The label's barcode holds the place's code only (BW29); a scanner is a keyboard that types it and sends Enter. Built on the
-dropdowns and lines of CW-1306 (BE1-BE26, the next section): what a take-out posts, its guards and its rights did not change.
+dropdowns and lines of CW-1306 (BE1-BE27, the next section): what a take-out posts, its guards and its rights did not change.
 
 **SC1. One bar over the lines.** New take-out (the release list's too) has one big box "Scan the place label" (partial bond_scan). It stands outside the
 form and its box has no name: nothing of it is sent and it never marks the form as changed. It is drawn hidden and shown by the script (app.js, block
@@ -26235,7 +26235,15 @@ Enter in these lists. Only New take-out: put-ins, moves and counts keep BE2 as i
 the scan box. A place's label read there leaves the note and is looked up. It is told from words typed by hand by the time between its keys (less than 80
 thousandths of a second, by the keys' own clock), so "box of A1-2" typed by a person stays a note.
 
-## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE26; no migration)
+**SC13. The bar and the lists as one (CW-1306 and CW-1308 joined).** On New take-out no label is lost behind an answer of a list: the keys kept while an Enter
+waits for its answer (BE21) are typed again, in order, where the cursor is when the answer has acted: the line's next list, its units, the box. When the answer
+chose nothing, a code goes to the bar, which says it is unknown; words typed by hand stay in their box, marked (BE21), and the label behind them gets a line of its
+own. A list someone opened by hand stays theirs: an answer of the bar fills another line and leaves the cursor in the list, and a question of the bar (which of the
+products of A3) waits until that list is shut. Take out pressed with words typed over a choice and a label still on its way: the list with the words is back and
+that is all that is said; the label gets its line. A form started from a stock row (BE23) has the cursor on Take out after its units: a label read there goes to
+the bar and never presses it. The empty lines a phone does not draw have one rule, BE23's. The two key-by-key sets run on this: `tools/bond/js/scan.js` holds these cases.
+
+## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE27; no migration)
 
 The owner after his first real use (23 Dec 2026): "the dropdown needs serious work. show the drop down list as normal drop down with search bar so
 easy to search the product with product name and all. also do a walkthrough and make sure alignment and see how can we make things easier to use and
@@ -26357,6 +26365,18 @@ shelf") is named exactly. A refusal for more than there is marks the line where 
 **BE26. The lists search as the dropdowns do.** Bond stock (by place and by item), Put-ins, Take-outs, Moves, Bond counts, Journal, Allowed items and the
 files find an item by words in any order, a barcode (zeros in front or not) or a CW number however it is written (BondChoices::matches), beside what
 they found before (the words as one piece, a record's number, a place). Take-outs has the same filter line (BE13): "+ New take-out" is its one main button.
+
+**BE27. A place counted from its row, and the words of the warehouse's own counts (joined release, 23 Dec 2026).** Places: "Count this place" on a place that
+can be counted (on, holds stock, no line of it switched on, not being counted), for bond.record: the new count opens with it chosen (`?place=`; one that is not
+offered: nothing chosen). It says no figure (BW30). Not on Bond stock: a row there is one product, so a place would say it once per product, beside Take out.
+"Being counted" leads to the sheet on Bond stock too. On the Bond pages the phone's Count is the bond's, for bond.record; everywhere else the warehouse's.
+Words only (actions, rights, addresses, codes and the database keep their names); a word the warehouse's own counts have already is taken from them:
+| Was | Is |
+|---|---|
+| Post the count; Posted | Make the count final; Made final (a count's state: Final, was Done) |
+| Abandon this count, Abandon; Abandoned | Stop this sheet; Stopped ("Cancel" is there the cancelling of a final sheet) |
+| Close its opening; Opening; Closed, Open | First stock-in is finished; First stock-in; Finished, Not finished |
+| Journal | History |
 
 ## The bonded warehouse: the places named by bay, level and line (CW-1283, branch `cw1283-bond-names`, 21 Dec 2026; BW68-BW72; migration 0108)
 
