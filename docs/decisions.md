@@ -11390,7 +11390,14 @@ no script): it leads on at once to `/ui/login?back=<the page>`. CW itself asks f
 goes on to the page; else the sign-in form, as before. Only a safe page is carried (`safeBack`: no file, no download, no shop switch), the sign-in
 address never answers with the opening page (no circle), and everything else (no Sec-Fetch headers, a frame, a picture, a script, HEAD, a form, a
 sign-in that ended) is as it was. What it allows, and no more: another site can make a signed-in person's browser OPEN a page of CW (as SameSite=Lax
-does); it cannot read it, frame it or send a form (Origin check, token, Strict cookie). Hence a rule for every GET route: opening it changes nothing.
+does); it cannot read it, frame it or send a form (Origin check, token, Strict cookie). Hence two rules for every GET route: opening it changes nothing
+that matters, and it never tells from Sec-Fetch-Site or the Referer that it was opened from outside (after the opening page both say "this site").
+The independent check of 23 Dec 2026 (every one of the 261 GET routes read and opened, every table compared) found two that take something once:
+Claude's reading of a delivery bill or an expense (`/ui/profit/delivery/read/{id}`, `/ui/profit/expenses/read/{id}`: DocumentReader::take gives the
+answer once). They are never opened by a link from outside (`Kernel::USED_UP_BY_OPENING`; the sign-in form, as before); a new page like that belongs
+in that list. An expense's paper (`/file`) is a file like the others: not returned to; the endings of files are looked for in the path only, so
+`/ui/search?q=report.pdf` is a page. After a sign-in that ended, the form says why for a link from outside too (`Context::sessionEnded`). Accepted:
+a link to a file opens Home; an `#anchor` is lost; Firefox still asks for the sign-in when an app's link goes through a redirector (it says `none`).
 
 **SL4. Words.** `Words::UI['signed_out']` names no number ("you were away for too long, your sign-in reached its time limit, or your
 password changed"), true for any setting. The two settings have a name and a help text under Staff (`SETTING_TOPIC['session']`); the
