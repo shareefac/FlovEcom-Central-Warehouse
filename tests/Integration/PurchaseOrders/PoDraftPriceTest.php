@@ -171,13 +171,14 @@ final class PoDraftPriceTest extends ArrivalsTestCase
         $from = (int) $s['id'];
         $to = (int) $this->activeSupplier($buyer, ['name' => 'Moved To Ltd'])['id'];
         $k = [];
-        foreach (['file', 'came', 'typed', 'loose', 'nowhere', 'blank', 'kept'] as $n) {
+        foreach (['file', 'came', 'typed', 'loose', 'nowhere', 'blank', 'kept', 'only'] as $n) {
             $k[$n] = self::makeSku("Moved item {$n}");
         }
         $file = $this->supply($buyer, $from, $k['file'], 1, '2.0000');
         $came = $this->supply($buyer, $from, $k['came'], 1, '3.0000');
         $typed = $this->supply($buyer, $from, $k['typed'], 1, '4.0000');
         $blank = $this->supply($buyer, $from, $k['blank'], 1);
+        $only = $this->supply($buyer, $from, $k['only'], 1, '9.0000');
         $this->came($desk, $from, [self::row($k['came'], '3.5000'), self::row($k['loose'], '0.5000'), self::row($k['nowhere'], '7.0000')], 2);
         foreach (['file' => '2.2000', 'came' => '3.3000', 'typed' => '4.4000', 'blank' => '6.6000'] as $n => $p) {
             $this->supply($buyer, $to, $k[$n], $n === 'typed' ? 10 : 1, $p);
@@ -206,11 +207,12 @@ final class PoDraftPriceTest extends ArrivalsTestCase
         $d = $this->draftPo($buyer, $from, [['sku_id' => $k['loose'], 'packs' => 1, 'units_per_pack' => 12]]);
         $this->whole($buyer, $d->id, [1 => ['units_per_pack' => 6]], ['supplier_id' => $to]);
         self::assertSame(['3.6000'], $this->linePrices($d->id));
-        // A new order's page (no old supplier yet): a line of the item alone is as it was typed; another supplier's pack moves, CW's price with it.
+        // A new order's page (no old supplier yet), as before: a line of the item alone is as it was typed; another supplier's pack moves, CW's price of
+        // it (the delivery's £3.50 it was offered with) becomes the chosen supplier's; one the chosen supplier has not set up keeps its price.
         self::assertSame([['sku_id' => $k['loose'], 'packs' => 1, 'pack_price' => '0.50']], $this->pos->moveLines(0, $to, [['sku_id' => $k['loose'], 'packs' => 1, 'pack_price' => '0.50']]));
         $moved = $this->pos->moveLines(0, $to, [['supplier_item_id' => (int) $came['id'], 'packs' => 1, 'pack_price' => '3.50'],
-            ['supplier_item_id' => (int) $came['id'], 'packs' => 1, 'pack_price' => '3.10']]);
-        self::assertSame([null, '3.1000'], array_column($moved, 'pack_price'));
+            ['supplier_item_id' => (int) $came['id'], 'packs' => 1, 'pack_price' => '3.10'], ['supplier_item_id' => (int) $only['id'], 'packs' => 1, 'pack_price' => '9.00']]);
+        self::assertSame([null, '3.1000', '9.0000'], array_column($moved, 'pack_price'));
     }
 
     public function testAnOrderIsNotConfirmedWhileAProductHasNoPrice(): void

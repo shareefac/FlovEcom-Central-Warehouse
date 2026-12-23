@@ -222,7 +222,7 @@ final class PurchaseOrders
      * kept, the old supplier's code gone (the page says how many the new supplier has no price for: "N lines have no price from X yet").
      * Charge lines, lines of the new supplier's own packs and lines normaliseLines will refuse in words
      * (no item, a pack of no supplier, packs not a whole number) go through unchanged. Public for a new order's page: a line picked
-     * before its supplier box changed is moved so ($from 0: no old supplier, a price typed is any but £0). Reads only.
+     * before its supplier box changed is moved so ($from 0: no old supplier; an item not set up with this one keeps its price). Reads only.
      *
      * @param list<mixed> $lines
      * @return list<mixed>
@@ -289,7 +289,8 @@ final class PurchaseOrders
             $keep = array_diff_key($l, array_flip(['supplier_item_id', 'sku_id', 'units_per_pack', 'supplier_code', 'purchase_unit', 'save_item', 'pack_price', 'packs']));
             if ($si === null) {
                 $out[$i] = ['sku_id' => $sku, 'units_per_pack' => $upp, 'packs' => $packs, 'purchase_unit' => $old !== null ? (string) $old['purchase_unit'] : ($l['purchase_unit'] ?? null),
-                    'pack_price' => $typed ? $price : null] + $keep;
+                    // A new order's page ($from 0): its price stays with the item, as before CW-1301.
+                    'pack_price' => $typed || $from === 0 ? ($price ?? $old['last_pack_price'] ?? null) : null] + $keep;
                 continue;
             }
             $k = (int) $si['units_per_pack'];
