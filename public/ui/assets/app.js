@@ -5821,13 +5821,16 @@
         was.pick = null;
         pick(null);
       }
+      if (bondLines && bondLines.shut) {
+        bondLines.shut(); // a choice of the scan bar may be waiting for it
+      }
     };
     // The list left for something else on the page, not given up: words nobody chose stay (BE21).
     var leave = function (pressed) {
       var field = opened;
       var text = find.value.trim();
       close(false);
-      if (!field || field.kind === 'tick') {
+      if (!field || field.kind === 'tick' || !field.wrap) { // (no wrap: the products of a scanned place, no box of the form)
         return;
       }
       if (field.box.value.trim() === '' || loose(field)) {
@@ -6013,6 +6016,7 @@
             return;
           }
           pressed = enterNext;
+          var keys = later;
           waiting = enterNext = false;
           later = [];
           rows.removeAttribute('aria-busy');
@@ -6022,6 +6026,9 @@
           place();
           if (pressed) {
             missed(true);
+            if (bondLines && bondLines.feed) {
+              bondLines.feed(keys, false, null);
+            }
           }
         });
     };
@@ -6057,6 +6064,10 @@
     // is looked up there and said.
     var feed = function (keys, asked) {
       if (keys.length === 0) {
+        return;
+      }
+      if (bondLines && bondLines.feed) { // New take-out: no label is dropped there (scan-take-out, below)
+        bondLines.feed(keys, chosen, asked);
         return;
       }
       var end = keys.indexOf('Enter');
@@ -6123,6 +6134,8 @@
       } else if (enterNext && waiting && ev.target === find) {
         if (ev.key === 'Enter' || ev.key.length === 1) {
           later.push(ev.key);
+        } else if (ev.key === 'Tab' && !ev.shiftKey && later.length > 0 && bondLines && bondLines.feed) {
+          later.push('Enter'); // a scanner that ends with Tab (SC11)
         } else if (ev.key !== 'Backspace' || later.length === 0) {
           return;
         } else {
@@ -6533,7 +6546,8 @@
       });
       refresh();
       bondLines = { form: form, panel: panel, lines: lines, used: used, add: add, inRow: inRow, put: put, parts: parts, skuOf: skuOf, open: open, close: close, place: place,
-        amount: amount, plain: plain, fire: fire, fill: fill, press: press, opened: function () { return opened; } }; // for the scan bar (scan-take-out, below): it fills these same lines
+        amount: amount, plain: plain, fire: fire, fill: fill, press: press, leave: leave, opened: function () { return opened; },
+        held: function (ev) { return heldBack(ev, form); } }; // for the scan bar (scan-take-out, below): it fills these same lines
     });
 
     // ---- a count sheet: the items found there (no figure: a blind count); Enter goes to the next line, never sends the sheet --------------
@@ -6627,7 +6641,7 @@
   })();
   // ==== end bond-easy ================================================================================================================
 
-  // ==== scan-take-out (CW-1308; docs/decisions.md SC1-SC12): New take-out by scanning the labels of the places =======================
+  // ==== scan-take-out (CW-1308; docs/decisions.md SC1-SC13): New take-out by scanning the labels of the places =======================
   // The owner, 23 Dec 2026: "when i scan the code ... it load the product then staff just have to enter in the qunity taken". A scanner is a keyboard: it types
   // what the label says ("A1-1") and sends Enter (or Tab). The box over the lines takes it, asks the server what is there (the fragment of
   // /ui/bond/choices/scan: read only), and the product and the place go into the next empty line of bond-easy's form, the cursor into its units; Enter there
@@ -6651,6 +6665,7 @@
     var last = null; // the line of the last scan that found one: the cursor goes to its units
     var notes = []; // the sentences of these scans: they stay until the next one
     var choosing = false; // the products of a place are asked: a label read meanwhile waits too
+    var asks = null; // a choice that waits until the list someone opened by hand is shut
     var SLOW = 5000;
     var LABEL = /^[a-z]{1,2}[1-9](-[1-9][0-9]?)?$/i; // a place's label
     var CODE = /^([a-z]{1,2}[1-9](-[1-9][0-9]?)?|[0-9]{8,}|(cw-|#)[0-9]+)$/i; // what a scanner reads: a label, a barcode, a CW number
@@ -6699,7 +6714,8 @@
       if (same) {
         note(word('again', [code, numberOf(same)]), false);
       } else {
-        row = row || first(function (r) { return !on.used(r); }) || on.add();
+        var by = on.opened() ? on.opened().box.closest('tr') : null; // someone is choosing the product of this line: another one
+        row = row || first(function (r) { return !on.used(r) && r !== by; }) || on.add();
         if (!row) {
           note(word('full', [now.text]), true);
           return null;
@@ -6750,9 +6766,9 @@
       } else {
         tellNotes();
       }
-      // The cursor moves only from the box, the list just shut, Take out, or nowhere; never while the next label is being read into the box
+      // The cursor moves only from the box, the list just shut, Take out, or nowhere; never while the next label is being read into the box, or into a list
       var at = document.activeElement;
-      if (last && box.value.trim() === '' && (!at || at === document.body || at === box || on.panel.contains(at) || (form.contains(at) && at.type === 'submit'))) {
+      if (last && box.value.trim() === '' && !on.opened() && (!at || at === document.body || at === box || on.panel.contains(at) || (form.contains(at) && at.type === 'submit'))) {
         toUnits(last);
       }
     };
@@ -6846,6 +6862,10 @@
       }
     };
     var choose = function (field, then) {
+      if (on.opened()) { // the list someone is in is not taken from them (SC13)
+        asks = function () { choose(field, then); };
+        return;
+      }
       var read = box.value; // the next label, half read into the box: it goes on in the list's search bar
       box.value = '';
       choosing = field.kind === 'product';
@@ -6858,6 +6878,15 @@
       if (choosing) {
         on.panel.querySelector('input').placeholder = field.label; // "Products on A3"
       }
+    };
+    on.shut = function () {
+      window.setTimeout(function () { // (the next list of the line may open right after it: BE23)
+        var ask = asks;
+        if (ask && !on.opened()) {
+          asks = null;
+          ask();
+        }
+      }, 0);
     };
 
     // ---- the box ------------------------------------------------------------------------------------------------------------------------------
@@ -6878,7 +6907,7 @@
       var find = ev.target;
       var field = on.opened();
       var text = (find.value || '').trim();
-      if (!field || ev.isComposing || text === '' || (ev.key !== 'Enter' && (ev.key !== 'Tab' || ev.shiftKey))) {
+      if (!field || ev.defaultPrevented || ev.isComposing || text === '' || (ev.key !== 'Enter' && (ev.key !== 'Tab' || ev.shiftKey))) {
         return;
       }
       var label = field.kind === 'product' && LABEL.test(text) && !on.panel.querySelector('li.is-active'); // (the arrows chose one: that one)
@@ -6910,6 +6939,39 @@
       on.close(false);
       toBox();
       ask({ text: text });
+    };
+    // The keys that came after an Enter in a list whose answer was still on its way (BE21), now that it has acted: they are typed where the cursor is, one after
+    // the other, as they would have been (SC13): the next list, the units, the box. A code that a list opened by hand did not have goes to the bar first, which
+    // says so; words nobody chose stay in their box, marked.
+    on.feed = function (keys, chosen, asked) {
+      var field = on.opened();
+      var end = keys.indexOf('Enter');
+      if (keys.length > 0 && !chosen && field && !field.pick) {
+        var text = on.panel.querySelector('input').value.trim();
+        if (CODE.test(text)) {
+          on.close(false);
+          toBox();
+          ask({ text: text });
+        } else if (end >= 0) {
+          on.leave();
+          toBox();
+        }
+      }
+      var out = chosen && asked && asked.kind === 'product' ? on.inRow(asked.box.closest('tr'), 'from') : null; // its only place, filled in with it: its label is that place
+      if (out && end > 0 && out.box.value.trim() !== '' && keys.slice(0, end).join('').trim().toUpperCase() === on.parts(out).code) {
+        keys = keys.slice(end + 1);
+      }
+      keys.forEach(function (key, i) {
+        var el = document.activeElement || document.body;
+        if (key === 'Enter' && (i === 0 || keys[i - 1] === 'Enter')) {
+          return; // a scanner that ends with two Enters
+        }
+        if (el.dispatchEvent(new window.KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true })) && key !== 'Enter' && el.setRangeText) {
+          el.dispatchEvent(new window.InputEvent('beforeinput', { data: key, inputType: 'insertText', bubbles: true, cancelable: true }));
+          el.setRangeText(key, el.selectionStart, el.selectionEnd, 'end');
+          el.dispatchEvent(new window.InputEvent('input', { data: key, inputType: 'insertText', bubbles: true }));
+        }
+      });
     };
     box.addEventListener('pointerdown', function () { box.setAttribute('inputmode', 'text'); }); // touched: someone types the code by hand
 
@@ -7046,31 +7108,28 @@
         ask({ text: text });
       }
     });
-    // After every change: a line emptied is no scanned line any more; a phone shows the lines used and one empty one (app.css).
+    // After every change: a line emptied is no scanned line any more.
     var tidy = function () {
-      var one = false;
       each(on.lines(), function (row) {
-        var empty = !on.used(row);
-        if (empty) {
+        if (!on.used(row)) {
           row.removeAttribute('data-scanned');
           row.classList.remove('sc-now');
         }
         unitsOf(row).maxLength = 120; // a label read here is read whole; units over 7 figures are refused as before
         unitsOf(row).removeAttribute('aria-describedby'); // (bond-easy judged them all again)
         unitsOf(row).setAttribute('enterkeyhint', 'next'); // a phone's keypad sends Enter then, instead of going to the next box by itself
-        row.classList.toggle('sc-rest', empty && one);
-        one = one || empty;
       });
     };
     form.addEventListener('input', tidy);
     // Take out pressed while a label is still being read or looked up: it would be left out, so nothing is sent yet and the bar says why.
     form.addEventListener('submit', function (ev) {
       var text = box.value.trim();
+      var words = on.held(ev); // words typed over a choice: nothing is sent and their list is back (BE21): that is what is said, not this too
       box.value = '';
       if (text !== '') {
         ask({ text: text });
       }
-      if (now) {
+      if (now && !words) {
         note(word('wait', [texts([now].concat(waits))]), false, 'wait');
       }
       if (now || text !== '') {

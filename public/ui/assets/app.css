@@ -4662,7 +4662,6 @@ table.bond-places-table th.c-at { width: 13rem; }
    the next one wait out of sight. */
 @container (max-width: 640px) {
   .has-scan table.stack.doc-lines.bond-form-lines tr[data-bond-line] { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 14px; }
-  .has-scan table.stack.doc-lines.bond-form-lines tr.sc-rest:not(.bond-bad) { display: none; }
   .has-scan table.stack.doc-lines.bond-form-lines tr.sc-now { border: 2px solid var(--accent); padding: 9px 13px; }
   .has-scan table.stack.doc-lines.bond-form-lines tr.sc-now > td { background: none; box-shadow: none; }
   .has-scan table.stack.bond-form-lines td.c-no[data-label] { display: flex; grid-column: 2; grid-row: 1; justify-self: end; align-self: start; gap: 4px; padding: 6px 0; font-size: 12px; line-height: 20px; }
