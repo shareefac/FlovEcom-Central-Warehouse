@@ -2141,7 +2141,9 @@
     };
     // A line's item box (every box of every line is edited in place, KG22): the item's name in the site's one dropdown, its own list asked
     // of the products route as the empty line's is; a choice is the line's item (a saved line: replaced by a new line in its place, sent
-    // with its remove field); "+ Add new item" opens that form for this line. Made when the box is first used.
+    // with its remove field); "+ Add new item" opens that form for this line. Made when the box is first used. Enter with nothing marked
+    // chooses the one item the words name, asked at once when the answer is not there yet (a scanner's Enter comes before the 300 ms), as in
+    // the empty line's box; several: the list, the cursor stays; none: said under the box; the line's own name unchanged: on to its next box.
     var made = 0;
     var itemBox = function (tr, input) {
       var list = document.createElement('ul');
@@ -2152,6 +2154,9 @@
       list.hidden = true;
       var timer = 0;
       var turn = 0;
+      var asked = null; // the question on its way
+      var answered = null; // the question the choices on show answer (its supplier in it: another supplier's are never offered)
+      var waiting = false; // Enter came before the answer
       var options = function () { return list.querySelectorAll('li[role="option"]:not([aria-disabled="true"])'); };
       var c = null;
       var draw = function (from) {
@@ -2174,6 +2179,42 @@
         lastLine(box.input, list, n);
         c.mark(-1);
       };
+      var enter = function () { // the answer is there: the one item found is the line's; several or none: the list, the cursor stays
+        var found = list.querySelectorAll('li[role="option"][data-label]');
+        if (found.length === 1) {
+          c.choose(found[0]);
+          return;
+        }
+        c.unshut();
+        c.open();
+        if (found.length === 0) {
+          check(tr);
+        }
+      };
+      var load = function (v) {
+        var k = box.keyFor(v);
+        if (k === asked) {
+          return;
+        }
+        asked = k;
+        var mine = ++turn;
+        var end = function (node) {
+          if (mine !== turn) {
+            return;
+          }
+          var enterNow = waiting && document.activeElement === input; // gone to another box meanwhile: only the list is drawn
+          asked = null;
+          waiting = false;
+          answered = node && k === box.keyFor(v) ? k : null;
+          draw(answered !== null ? node.querySelectorAll('ul[data-po-choices] > li[data-label]') : []);
+          if (enterNow) {
+            enter();
+          } else if (node) {
+            c.open();
+          }
+        };
+        fragment(box.base + k, '[data-po-fragment]').then(end, function () { end(null); });
+      };
       c = combo(input, list, {
         options: options,
         choose: function (li) {
@@ -2184,9 +2225,26 @@
           swap(tr, li);
         },
         enter: function (ev) {
-          ev.preventDefault(); // Enter in a line's item box never sends the form; with no choice marked it goes on to the line's next box
-          goTo(step(input, 1));
+          ev.preventDefault(); // Enter in a line's item box never sends the form
+          var v = input.value.trim();
+          if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || v.length < 2 || named(tr)) {
+            goTo(step(input, 1)); // nothing to choose: on to the line's next box
+            return;
+          }
+          if (answered === box.keyFor(v)) {
+            enter();
+            return;
+          }
+          waiting = true;
+          window.clearTimeout(timer);
+          load(v);
         },
+      });
+      input.addEventListener('focus', function () {
+        if (answered !== null && answered !== box.keyFor(input.value.trim())) {
+          answered = null;
+          draw([]); // the supplier changed since (or the box was filled again): what it showed was for another question
+        }
       });
       // The keys' layer knows this box as it knows the empty line's (the Codex review of 04421ad, finding 11): Tab takes its marked choice,
       // Alt+C is "+ Add new item" with what was typed, for who may add one.
@@ -2202,28 +2260,27 @@
       input.addEventListener('input', function () {
         window.clearTimeout(timer);
         turn++;
+        asked = null;
+        answered = null;
+        waiting = false;
         c.unshut();
         draw([]);
         var v = input.value.trim();
         if (v.length < 2) {
           return;
         }
-        timer = window.setTimeout(function () {
-          var mine = ++turn;
-          fragment(box.base + box.keyFor(v), '[data-po-fragment]')
-            .then(function (node) {
-              if (mine === turn) {
-                draw(node.querySelectorAll('ul[data-po-choices] > li[data-label]'));
-                c.open();
-              }
-            })
-            .catch(function () {
-              if (mine === turn) {
-                draw([]);
-              }
-            });
-        }, 300);
+        timer = window.setTimeout(function () { load(v); }, 300);
       });
+    };
+    // A line's item box holds the line's own item: its name (spaces told alike). Emptied, it has its name again: a line always has an item.
+    var words = function (s) { return String(s).replace(/\s+/g, ' ').trim(); };
+    var named = function (tr) {
+      var item = cellIn(tr, 'item');
+      var name = tr.getAttribute('data-name') || '';
+      if (item && item.value.trim() === '') {
+        item.value = name;
+      }
+      return !item || words(item.value) === words(name);
     };
     // A line's item changed in place: a new line's is replaced; a saved line is sent as a new line with its number (it takes its place).
     var swap = function (tr, li) {
@@ -2408,9 +2465,9 @@
         if (ev.target.value !== supplierWas) {
           supplierWas = ev.target.value;
           supplierChanged();
-          if (untick) {
-            untick();
-          }
+        }
+        if (untick) {
+          untick();
         }
         totals();
       }
@@ -2465,8 +2522,7 @@
           out.push(el);
         }
       };
-      var item = cellIn(tr, 'item');
-      keep(item, item && item.value.trim() !== (tr.getAttribute('data-name') || '') ? word('v-item') : '', false);
+      keep(cellIn(tr, 'item'), named(tr) ? '' : word('v-item'), false);
       var qty = cellIn(tr, 'qty');
       if (qty) {
         var n = whole(qty.value);
@@ -2501,6 +2557,9 @@
       });
     };
     table.addEventListener('focusout', function (ev) {
+      if (ev.target === box.input && box.input.value.trim() === '') {
+        say(box.input, '', true); // cleared: what was said about the words in it goes
+      }
       var tr = ev.target && ev.target.closest ? ev.target.closest('tr[data-kg-row]') : null;
       if (tr && ev.target.hasAttribute('data-kg-cell')) {
         check(tr);
@@ -2544,13 +2603,8 @@
       return out;
     };
     var look = form.querySelector('[data-kg-look]');
-    // The page's checks before a save: the list at the top of the form ("2 things need a look", each a link to its box), the cursor on the first.
-    var validate = function () {
-      var bad = head();
-      each(lines(), function (tr) { bad = bad.concat(check(tr)); });
-      twice();
-      // Words left in the empty line's box are not saved (a Save is not an Add): said, as a warning only (the server takes the Save).
-      say(box.input, box.input.value.trim() !== '' ? word('v-item') : '', true);
+    // What stops a send: the list at the top of the form ("2 things need a look", each a link to its box), the cursor on the first. True: nothing.
+    var clear = function (bad) {
       if (look) {
         while (look.firstChild) {
           look.removeChild(look.firstChild);
@@ -2590,6 +2644,31 @@
       if (it.price !== undefined) {
         offer(tr, it.price, it.upp, it.unit);
       }
+    };
+    // The page's checks before a save.
+    var validate = function () {
+      var bad = head();
+      each(lines(), function (tr) { bad = bad.concat(check(tr)); });
+      twice();
+      // Words left in the empty line's box are not saved (a Save is not an Add): said, as a warning only (the server takes the Save).
+      say(box.input, box.input.value.trim() !== '' ? word('v-item') : '', true);
+      return clear(bad);
+    };
+    // Before Confirm and make final only this (docs/decisions.md KG25): words in an item box that are no chosen item, a line's or the empty
+    // line's. They are never sent, so the server could not refuse them: it would go through with the old item, or without the new one.
+    var chosen = function () {
+      var bad = [];
+      each(lines(), function (tr) {
+        if (!named(tr)) {
+          say(cellIn(tr, 'item'), word('v-item'), false);
+          bad.push(cellIn(tr, 'item'));
+        }
+      });
+      say(box.input, box.input.value.trim() !== '' ? word('v-item') : '', false);
+      if (box.input.value.trim() !== '') {
+        bad.push(box.input);
+      }
+      return clear(bad);
     };
     // The next box after (or before) one, in the page's order: every line's boxes, then the empty line's Item box.
     var step = function (from, by) {
@@ -3153,7 +3232,8 @@
       serialise();
       var by = ev.submitter;
       var isSave = !!by && by.getAttribute('name') === 'action' && by.getAttribute('value') === 'save';
-      if (isSave && !validate()) {
+      var isFinal = !!by && ((by.getAttribute('name') === 'action' && /^(approve|post|post_now)$/.test(by.getAttribute('value') || '')) || by.hasAttribute('data-kg-confirm-now'));
+      if ((isSave && !validate()) || (isFinal && !chosen())) {
         ev.preventDefault(); // the page's checks first: nothing is sent
         return;
       }
@@ -3173,7 +3253,7 @@
     // patch, the numbers, the totals, the ticks, the checks, a whole save (the supplier changed: its lines move, KG30), and the empty line.
     if ((form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0 && form.classList.contains('kg-paper')) {
       kb.liveGrid = { form: form, table: table, body: body, empty: empty, wire: wire, offBoxes: offBoxes, renumber: renumber, totals: totals, tick: tick,
-        check: check, hideUndo: function () { undo = null; hideUndo(); }, save: function (then) { if (canSend()) { ajaxSave(null, then); return true; } return false; } };
+        check: check, chosen: chosen, hideUndo: function () { undo = null; hideUndo(); }, save: function (then) { if (canSend()) { ajaxSave(null, then); return true; } return false; } };
     }
     // What the site's keys do in the lines (kb, KEYS): docGrid is their one place.
     kb.grid = {
@@ -3197,6 +3277,7 @@
         }
       },
       toEmpty: function () { goTo(box.input); }, // a new line: the empty line's Item box
+      chosen: chosen, // the invoice's make final asks this before its question
       removeAt: function (from) { // the line the cursor is on (not the empty line, nor a line shown as saved)
         var tr = from.closest('tr');
         if (!removable(tr)) {
@@ -3316,6 +3397,7 @@
         var tr = addLine(it, '1', it.price, scan);
         if (tr) {
           box.clear();
+          say(box.input, '', true);
           if (scan) {
             box.input.focus();
           } else {
@@ -3754,6 +3836,10 @@
         }
         var by = ev.submitter || null;
         if (by && by.hasAttribute('data-kg-final') && empty()) {
+          if (kb.grid && kb.grid.chosen && !kb.grid.chosen()) {
+            stop(ev); // words in an item box that are no item: said first, nothing is asked yet
+            return;
+          }
           stop(ev);
           ask.hidden = false;
           (cancel || ask).focus();
@@ -10560,6 +10646,10 @@
       };
       var confirmNow = function () {
         confirming = false;
+        if (g.chosen && !g.chosen()) {
+          setNote('', null); // words in an item box that are no chosen item: said there and at the top, nothing is confirmed (KG25)
+          return;
+        }
         flushAll(); // every box with typing not saved yet goes first, also what was typed while Confirm waited
         if (choiceOpen()) {
           setNote('confirm', function (el) { el.appendChild(make('span', [], say('confirm-first'))); });
