@@ -11382,6 +11382,16 @@ changed: every sign-in makes a new random token and revokes the one the browser 
 person's next sign-in (the browser keeps the Max-Age it was given); cookies issued before this change have no Max-Age and still end
 with the browser.
 
+**OL1. A link from outside (CW-1307; the owner, 23 Dec 2026: "why is it asking me to login when i click on the link you gave me. and on another
+tab i am actually signed in").** SameSite=Strict keeps the session cookie back when another site, a web mail or a chat opens a page of CW, so the
+person was asked to sign in again. The cookie stays Strict. Instead a GET without a session cookie that the browser marks as a page opened from
+elsewhere (`Sec-Fetch-Site: cross-site`, `-Mode: navigate`, `-Dest: document`) is answered by the opening page (`Kernel::opening`, 200, no cookie,
+no script): it leads on at once to `/ui/login?back=<the page>`. CW itself asks for that address, so the cookies come along: signed in, the person
+goes on to the page; else the sign-in form, as before. Only a safe page is carried (`safeBack`: no file, no download, no shop switch), the sign-in
+address never answers with the opening page (no circle), and everything else (no Sec-Fetch headers, a frame, a picture, a script, HEAD, a form, a
+sign-in that ended) is as it was. What it allows, and no more: another site can make a signed-in person's browser OPEN a page of CW (as SameSite=Lax
+does); it cannot read it, frame it or send a form (Origin check, token, Strict cookie). Hence a rule for every GET route: opening it changes nothing.
+
 **SL4. Words.** `Words::UI['signed_out']` names no number ("you were away for too long, your sign-in reached its time limit, or your
 password changed"), true for any setting. The two settings have a name and a help text under Staff (`SETTING_TOPIC['session']`); the
 help gives the day and the week in the unit of the setting and never repeats the value (rule 20), and says that on a shared computer a

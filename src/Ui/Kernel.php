@@ -355,6 +355,9 @@ final class Kernel
                 // sign-in page says why (plan F056). A cookie nobody issued is the same as none.
                 $id = $cookie === null ? null : Sessions::idOf($cookie);
                 $ended = $id !== null && $ctx->db->value('SELECT 1 FROM staff_session WHERE id = ?', [$id]) !== null;
+                if ($cookie === null && self::openedFromElsewhere($req)) {
+                    return self::opening(self::signInPath($req, false));
+                }
                 return HtmlResponse::redirect(self::signInPath($req, $ended)); // handle() clears the cookie
             }
             if ($who->mustChangePassword && !in_array($req->path, ['/ui/password', '/ui/logout'], true)) {
@@ -456,6 +459,28 @@ final class Kernel
         }
         $query = array_filter($query, static fn (?string $v): bool => $v !== null);
         return '/ui/login' . ($query === [] ? '' : '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986));
+    }
+
+    /**
+     * A page of its own opened by a link on another site, in a web mail or a chat (OL1): the browser says so (Sec-Fetch-*). It then keeps our
+     * SameSite=Strict cookies back, so CW cannot know whether this person is signed in. Never a form, a frame, a picture or a script.
+     */
+    private static function openedFromElsewhere(UiRequest $req): bool
+    {
+        return $req->method === 'GET' && $req->header('sec-fetch-site') === 'cross-site' && $req->header('sec-fetch-mode') === 'navigate'
+            && $req->header('sec-fetch-dest') === 'document';
+    }
+
+    /**
+     * The opening page (OL1): it leads on at once to the sign-in address, asked for by this site itself this time, so the cookies come along: a
+     * signed-in person goes on to the page (guarded()), anybody else gets the sign-in form. That address never answers with this page: no circle.
+     */
+    private static function opening(string $signInPath): HtmlResponse
+    {
+        $to = Html::e($signInPath);
+        return new HtmlResponse(200, '<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            . '<meta http-equiv="refresh" content="0;url=' . $to . '"><title>' . Html::e(Words::UI['opening']) . '</title></head><body><p><a href="' . $to . '">'
+            . Html::e(Words::UI['opening_go']) . '</a></p></body></html>');
     }
 
     /** The path and query of the Referer when it is this site's own page, else null. */

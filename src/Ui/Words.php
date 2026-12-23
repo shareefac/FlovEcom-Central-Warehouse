@@ -3453,6 +3453,8 @@ final class Words
 
     /** The frame's own words. */
     public const UI = [
+        'opening' => 'Opening Central Warehouse', // CW-1307 (OL1): the page between a link from outside and its page
+        'opening_go' => 'Go to the page',
         // CW-1198 (OV9): an open-to-all page that is not for the business owner's job
         'limited_refused' => 'This page is not for your job. You work as: %s. Your pages are in the Profit menu.',
         'keeper_refused' => 'This page is not for your job. You work as: %s. Your pages are in the Bond menu.', // CW-1279 (BW26)
