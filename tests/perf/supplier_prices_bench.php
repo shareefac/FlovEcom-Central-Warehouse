@@ -18,6 +18,8 @@ declare(strict_types=1);
 
 use CW\Clock;
 use CW\Db;
+use CW\Documents\DocumentHandlers;
+use CW\Documents\Documents;
 use CW\PurchaseOrders\PurchaseOrders;
 use CW\Reorder\ReorderList;
 use CW\Reorder\ReorderRefresh;
@@ -133,7 +135,7 @@ $ms = static function (callable $f): array {
 $rec = TestDb::connect();
 $rec->pdo()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [RecordingStatement::class, []]);
 $settings = new Settings($rec);
-$pos = new PurchaseOrders($rec);
+$pos = new PurchaseOrders($rec, new Documents($rec, DocumentHandlers::all($rec)));
 $refresh = new ReorderRefresh($rec, $pos, $settings);
 $list = new ReorderList($rec, $pos, $settings);
 $prices = new SupplierPrices($rec);
