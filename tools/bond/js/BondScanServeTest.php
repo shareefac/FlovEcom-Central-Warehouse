@@ -145,6 +145,9 @@ final class BondScanServeTest extends KernelUiTestCase
                 return $this->svc()->putIn($sys, bin2hex(random_bytes(16)), [['sku_id' => $a['sku'], 'place_id' => self::place($a['place']), 'qty' => $a['qty']]], $a['reason'] ?? null)['doc_id'];
             case 'count':
                 return $this->svc()->openCount($sys, bin2hex(random_bytes(16)), self::place($a['place']))['doc_id'];
+            case 'abandon':
+                $this->svc()->abandonCount($sys, $a['doc'], 1, 'the run');
+                return true;
             case 'held':
                 return (int) (self::$db->value('SELECT qty FROM bond_stock WHERE place_id = ? AND sku_id = ?', [self::place($a['place']), $a['sku']]) ?? 0);
             case 'lines':

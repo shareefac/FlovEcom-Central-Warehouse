@@ -393,7 +393,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertSame(['item_1'], self::texts($web->get("/ui/bond/counts/{$empty}"), $auto));
         $bad = $web->post("/ui/bond/counts/{$id}/post", ['csrf' => $t, 'version' => '1', 'rows' => '4', 'item_1' => self::cwNo($ice), 'counted_1' => '99']);
         self::assertSame('reason_required', $bad->errorCode(), $bad->describe());
-        self::assertSame([], self::texts($bad, $auto), 'a sheet sent back is not a fresh one');
+        self::assertSame(['reason_1'], self::texts($bad, $auto), 'a sheet sent back is not a fresh one: the cursor is where the answer is needed (BE28)');
     }
 
     /** Tester 2, L15, L17, L18: By item names the places; a split level says where its stock is; a bay's labels take the chosen number a page. */
@@ -538,5 +538,187 @@ final class BondEasyFixTest extends KernelUiTestCase
         }
         self::assertDoesNotMatchRegularExpression('/opening/i', Words::SETTING['bond.put_in_from_main_until']);
         self::assertSame('History', Words::SEGMENT['bond_journal']);
+    }
+
+    // ---- the joined release's fix round (BE28): two checkers, 23 Dec 2026 ----------------------------------------------------------------------
+
+    /** Checker 2, MEDIUM 1: "A1" also listed "Banana 10mg" on B1 and "E2" "Pineapple Ice 20mg": the names are searched with their spaces taken out. */
+    public function testAPlaceTypedInASearchIsThatPlaceOnly(): void
+    {
+        $this->makeBond();
+        $this->svc->addBay(self::sys(), 'B', 3, 0, 'the second bay');
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        foreach (['A1-1' => 'Blue Razz 5mg', 'A1-2' => 'Mr Blue 20mg', 'B1' => 'Strawberry Banana 10mg', 'B2' => 'Pineapple Ice 20mg', 'B3' => 'Pod V2 5mg'] as $code => $name) {
+            $sku[$code] = $this->allowed($name, 500);
+            $this->putIn($sku[$code], $code, 100);
+            $this->svc->takeOut(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $sku[$code], 'place_id' => self::place($code), 'qty' => 5]]);
+        }
+        $on = static fn (string $path, string $q): array => self::texts($web->get($path, ['q' => $q]), '//main//table/tbody/tr');
+        $names = static function (array $rows): array {
+            $out = [];
+            foreach ($rows as $row) {
+                $out[] = preg_match('/Blue Razz|Mr Blue|Banana|Pineapple|Pod V2/', $row, $m) === 1 ? $m[0] : $row;
+            }
+            sort($out);
+            return $out;
+        };
+        foreach (['A1', 'a1', 'A1-'] as $q) {
+            self::assertSame(['Blue Razz', 'Mr Blue'], $names($on('/ui/bond', $q)), "Bond stock, {$q}");
+            self::assertSame(['Blue Razz', 'Blue Razz', 'Mr Blue', 'Mr Blue'], $names($on('/ui/bond/journal', $q)), "History, {$q}");
+        }
+        self::assertSame(['Mr Blue'], $names($on('/ui/bond', 'A1-2')));
+        foreach (['/ui/bond', '/ui/bond/by-item', '/ui/bond/put-ins', '/ui/bond/take-outs', '/ui/bond/journal', '/ui/bond/items'] as $path) {
+            self::assertSame([], $on($path, 'E2'), "{$path}: a place that is not there finds no name");
+            self::assertNotSame([], $on($path, 'V2'), "{$path}: what stands in a name is found as before");
+            self::assertNotSame([], $on($path, '20mg'), "{$path}: a strength is a word");
+        }
+        foreach (['/ui/bond/take-outs.csv' => 'E2', '/ui/bond/journal.csv' => 'E2'] as $file => $q) {
+            self::assertStringNotContainsString('Pineapple', $web->get($file, ['q' => $q])->body, $file);
+        }
+    }
+
+    /** @return array{0: string, 1: list<string>, 2: list<string>} what a refused form says, where the cursor is, the marked line */
+    private static function refusal(UiResponse $r): array
+    {
+        return [implode(' ', self::texts($r, '(//main//p[@role="alert"])[1]')), self::texts($r, '//form[@data-bond-form]//input[@autofocus]/@name'),
+            self::texts($r, '//tr[contains(@class, "bond-bad")]//input[starts-with(@name, "item_")]/@name')];
+    }
+
+    /** Checker 2, LOW 1 and 2: a move's wrong To put the cursor in From; a full place marked no line and named none. */
+    public function testARefusedPlaceIsNamedAndHasTheCursor(): void
+    {
+        $this->makeBond();
+        $this->svc->addBay(self::sys(), 'B', 3, 0, 'the second bay');
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 900);
+        $this->putIn($ice, 'A2', 100);
+        $this->putIn($ice, 'B1', 50);
+        self::$db->exec('UPDATE bond_place SET is_active = 0 WHERE id = ?', [self::place('A3')]);
+        $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('B1'));
+        $form = static fn (string $path, array $f): UiResponse => $web->post('/ui/bond/' . $path, ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '4'] + $f);
+        // line 2 is left empty: the refused one is the form's third
+        $move = static fn (string $from, string $to): array => self::refusal($form('moves', ['item_1' => self::cwNo($ice), 'from_1' => 'A2', 'to_1' => 'B2', 'qty_1' => '1',
+            'item_3' => self::cwNo($ice), 'from_3' => $from, 'to_3' => $to, 'qty_3' => '5']));
+        $says = static fn (string $code, string $place): string => 'Line 3: ' . Words::BOND_ERROR[$code] . ' (' . $place . ')';
+        self::assertSame([$says('place_off', 'A3'), ['to_3'], ['item_3']], $move('A2', 'A3'));
+        self::assertSame([$says('place_counting', 'B1'), ['to_3'], ['item_3']], $move('A2', 'B1'));
+        self::assertSame([$says('place_counting', 'B1'), ['from_3'], ['item_3']], $move('B1', 'A2'));
+        self::assertSame([$says('level_has_spots', 'A1'), ['to_3'], ['item_3']], $move('A2', 'A1'));
+        self::assertSame(['Line 3: ' . Words::BOND_ERROR['form_place'], ['to_3'], ['item_3']], $move('A2', 'Z9'));
+        self::assertSame(['Line 3: ' . Words::BOND_ERROR['form_place'], ['from_3'], ['item_3']], $move('Z9', 'A2'));
+        self::assertSame(['Line 3: ' . Words::BOND_ERROR['same_place'], ['to_3'], ['item_3']], $move('A2', 'A2'));
+        // a place with one room left: the line where it goes over, not the first one into it
+        $skus = [];
+        for ($i = 1; $i < BondService::PLACE_ITEMS_MAX; $i++) {
+            $skus[] = $this->allowed(sprintf('Flavour %03d', $i), 9);
+        }
+        $this->svc->putIn(self::sys(), bin2hex(random_bytes(16)), array_map(static fn (int $s): array => ['sku_id' => $s, 'place_id' => self::place('B3'), 'qty' => 1], $skus));
+        [$last, $over] = [$this->allowed('The last one', 9), $this->allowed('One too many', 9)];
+        $full = static fn (string $path, string $box): array => self::refusal($form($path, ['item_1' => self::cwNo($skus[0]), "{$box}_1" => 'B3', 'qty_1' => '1',
+            'item_2' => self::cwNo($last), "{$box}_2" => 'B3', 'qty_2' => '1', 'item_4' => self::cwNo($over), "{$box}_4" => 'B3', 'qty_4' => '1'] + ($box === 'to' ? ['from_1' => 'A2', 'from_2' => 'A2', 'from_4' => 'A2'] : ['reason' => 'more of it'])));
+        $text = 'Line 4: ' . Words::BOND_ERROR['place_full'] . ' (' . self::cwNo($over) . ' One too many; B3)';
+        self::assertSame([$text, ['place_4'], ['item_4']], $full('put-ins', 'place'));
+        foreach ([$skus[0], $last, $over] as $s) {
+            $this->svc->putIn(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $s, 'place_id' => self::place('A2'), 'qty' => 2]], 'for the move');
+        }
+        self::assertSame([$text, ['to_4'], ['item_4']], $full('moves', 'to'));
+        self::assertSame(0, self::held($over, 'B3'));
+    }
+
+    /** Checker 1, 5: 9,999,999 units said "A line is not complete". Checker 2: a barcode read into Units or Counted was cut to 7 figures by the box. */
+    public function testTooManyUnitsAreSaidAsThat(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 900);
+        $this->putIn($ice, 'A2', 100);
+        self::assertStringContainsString(number_format(BondService::MAX_QTY), Words::BOND_ERROR['form_many'], 'the words name the service\'s own number');
+        $docs = static fn (): int => (int) self::$db->value('SELECT COUNT(*) FROM bond_doc');
+        $n = $docs();
+        foreach (['9999999', '1000001', '5056168833440'] as $units) {
+            foreach (['take-outs' => ['place_2' => 'A2'], 'put-ins' => ['place_2' => 'A3'], 'moves' => ['from_2' => 'A2', 'to_2' => 'A3']] as $path => $places) {
+                $r = $web->post('/ui/bond/' . $path, ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '3', 'item_2' => self::cwNo($ice), 'qty_2' => $units] + $places);
+                self::assertSame([422, 'form_many'], [$r->status, $r->errorCode()], "{$path} {$units}: " . $r->describe());
+                self::assertSame(['Line 2: ' . Words::BOND_ERROR['form_many'], ['qty_2'], ['item_2']], self::refusal($r), "{$path} {$units}");
+                self::assertSame($units, self::attr($r, '//input[@name="qty_2"]', 'value'), 'as it was typed');
+            }
+        }
+        foreach (['take-outs', 'put-ins', 'moves'] as $path) {
+            self::assertGreaterThanOrEqual(14, (int) self::attr($web->get("/ui/bond/{$path}/new"), '//input[@name="qty_1"]', 'maxlength'), "{$path}: a barcode is never cut to a number of units");
+        }
+        self::assertSame($n, $docs());
+        $id = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A2'))['doc_id'];
+        self::assertGreaterThanOrEqual(14, (int) self::attr($web->get("/ui/bond/counts/{$id}"), '//input[@name="counted_1"]', 'maxlength'));
+        foreach (['9999999', '5056168833440'] as $units) {
+            $r = $web->post("/ui/bond/counts/{$id}/post", ['csrf' => $t, 'version' => '1', 'rows' => '4', 'item_1' => self::cwNo($ice), 'counted_1' => $units, 'reason_1' => 'as read']);
+            self::assertSame([422, 'form_many'], [$r->status, $r->errorCode()], $r->describe());
+            self::assertSame($units, self::attr($r, '//input[@name="counted_1"]', 'value'));
+        }
+        self::assertSame(100, self::held($ice, 'A2'));
+    }
+
+    /** Checker 1, 4: the browser's Back, a line more, Take out: refused; pressed again it booked the first line a second time. */
+    public function testAFormThatMadeARecordNeverMakesAnother(): void
+    {
+        $this->makeBond();
+        $this->svc->addBay(self::sys(), 'B', 3, 0, 'the second bay');
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 900);
+        $this->putIn($ice, 'A2', 100);
+        $this->putIn($ice, 'A1-1', 100);
+        foreach (['take-outs' => [['place_1' => 'A2'], ['place_2' => 'A1-1'], 'Another take-out'], 'put-ins' => [['place_1' => 'A3'], ['place_2' => 'B1'], 'Another put-in'],
+            'moves' => [['from_1' => 'A2', 'to_1' => 'A1-2'], ['from_2' => 'A1-1', 'to_2' => 'A1-2'], 'Another move']] as $path => [$one, $two, $another]) {
+            $key = bin2hex(random_bytes(16));
+            $first = ['csrf' => $t, 'form_key' => $key, 'rows' => '3', 'item_1' => self::cwNo($ice), 'qty_1' => '9'] + $one;
+            $made = $web->post('/ui/bond/' . $path, $first);
+            self::assertSame(303, $made->status, $made->describe());
+            $at = strtok((string) $made->location(), '?');
+            $docs = (int) self::$db->value('SELECT COUNT(*) FROM bond_doc');
+            $number = (string) self::$db->value('SELECT number FROM bond_doc WHERE form_key = ?', [$key]);
+            $more = $first + ['item_2' => self::cwNo($ice), 'qty_2' => '4'] + $two;
+            for ($press = 1; $press <= 3; $press++) {
+                $r = $web->post('/ui/bond/' . $path, $more);
+                self::assertSame([422, 'form_used'], [$r->status, $r->errorCode()], "{$path}, press {$press}: " . $r->describe());
+                self::assertSame(Words::BOND_ERROR['form_used'], self::refusal($r)[0]);
+                self::assertSame([$number, $another], self::texts($r, '//p[contains(@class, "bond-saved")]/a'), 'the record it made, and a new form');
+                self::assertSame([$at, "/ui/bond/{$path}/new"], self::texts($r, '//p[contains(@class, "bond-saved")]/a/@href'));
+                $more = ['form_key' => $r->form('/ui/bond/' . $path)['form_key'] ?? ''] + $more; // what the page sends when it is pressed again
+            }
+            self::assertSame($docs, (int) self::$db->value('SELECT COUNT(*) FROM bond_doc'), "{$path}: nothing booked twice");
+            self::assertSame($at, strtok((string) $web->post('/ui/bond/' . $path, $first)->location(), '?'), 'the same form as it was: its first answer, as before');
+            $new = $web->post('/ui/bond/' . $path, ['form_key' => bin2hex(random_bytes(16)), 'csrf' => $t, 'rows' => '3', 'item_2' => self::cwNo($ice), 'qty_2' => '4'] + $two);
+            self::assertSame(303, $new->status, 'a new form books the line that was left: ' . $new->describe());
+        }
+    }
+
+    /** Checker 1, 6: a count sheet that came back refused had the cursor nowhere. The line is the sheet's, also with an empty one before it. */
+    public function testARefusedCountSheetHasTheCursorWhereTheAnswerIsNeeded(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 403);
+        $cola = $this->allowed('Cola 5mg', 40);
+        $not = $this->item('strict', 5, 'Not allowed 10mg');
+        $this->putIn($ice, 'A2', 100);
+        $id = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A2'))['doc_id'];
+        $send = static function (array $f) use ($web, $t, $id, $ice): array {
+            $r = $web->post("/ui/bond/counts/{$id}/post", $f + ['csrf' => $t, 'version' => '1', 'rows' => '4', 'item_1' => self::cwNo($ice), 'counted_1' => '100']);
+            return [$r->errorCode(), implode(' ', self::texts($r, '(//main//p[@role="alert"])[1]')), self::texts($r, '//form[contains(@class, "bond-count-sheet")]//input[@autofocus]/@name')];
+        };
+        $say = static fn (string $code, int $line): string => "Line {$line}: " . Words::BOND_ERROR[$code];
+        self::assertSame(['reason_required', $say('reason_required', 1), ['reason_1']], $send(['counted_1' => '99']));
+        self::assertSame(['bad_reason', Words::BOND_ERROR['bad_reason']], array_slice($send(['counted_1' => '99', 'reason_1' => 'x']), 0, 2));
+        self::assertSame(['form_counted', $say('form_counted', 1), ['counted_1']], $send(['counted_1' => '9x']));
+        self::assertSame(['form_counted', $say('form_counted', 3), ['counted_3']], $send(['item_3' => self::cwNo($cola)]));
+        self::assertSame(['form_item', $say('form_item', 3), ['item_3']], $send(['item_3' => 'nothing like it', 'counted_3' => '2']));
+        self::assertSame(['item_twice', $say('item_twice', 3), ['item_3']], $send(['item_3' => self::cwNo($ice), 'counted_3' => '2']));
+        // the service counts the lines it was given (line 2 is empty): the sheet's own number is said, and has the cursor
+        self::assertSame(['reason_required', $say('reason_required', 3), ['reason_3']], $send(['item_3' => self::cwNo($cola), 'counted_3' => '2']));
+        self::assertSame(['not_admitted', $say('not_admitted', 3), ['item_3']], $send(['item_3' => self::cwNo($not), 'counted_3' => '2', 'reason_3' => 'found here']));
+        self::assertSame(100, self::held($ice, 'A2'));
     }
 }

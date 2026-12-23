@@ -353,6 +353,11 @@ final class BondFinalReview2Test extends BondTestCase
         $code = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$ours]);
         self::refused(409, 'bond_item', fn () => $owners->add(Caller::system('own_items_kit'), $code, 'by mistake'));
         self::refused(409, 'bond_item', fn () => $owners->markItems(Caller::system('own_items_kit'), [$ours], '2026-09-26 00:00:00', 'by mistake'));
+        try {
+            $owners->markItems(Caller::system('own_items_kit'), [$ours], '2026-09-26 00:00:00', 'by mistake');
+        } catch (\CW\CwException $e) {
+            self::assertStringContainsString('allowed in the bonded warehouse', $e->getMessage(), 'the word of the pages (BE19), as add() says it');
+        }
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM item_owner WHERE sku_id = ?', [$ours]));
     }
 
