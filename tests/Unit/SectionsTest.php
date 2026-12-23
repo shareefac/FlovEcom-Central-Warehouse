@@ -546,4 +546,18 @@ final class SectionsTest extends TestCase
             }
         }
     }
+
+    /** CW-1306/1308 joined (docs/decisions.md BE27): on a Bond page the phone's Count is the bond's, for who may count there; the bar stays the same. */
+    public function testOnABondPageThePhonesCountIsTheBonds(): void
+    {
+        $bar = static fn (array $roles, string $path): array => array_column(Sections::frame($roles, [], $path)['phone'], 'href', 'key');
+        $here = $bar(['stock_controller'], '/ui/stock');
+        $bond = $bar(['stock_controller'], '/ui/bond/places');
+        self::assertSame('/ui/bond/counts', $bond['count']);
+        self::assertStringStartsNotWith('/ui/bond', $here['count']);
+        self::assertSame(['count'], array_keys(array_diff_assoc($bond, $here)), 'nothing else of the bar changes');
+        self::assertSame(['count'], array_values(array_column(array_filter(Sections::frame(['stock_controller'], [], '/ui/bond/counts')['phone'],
+            static fn (array $x): bool => $x['current']), 'key')));
+        self::assertSame($bar(['bond_keeper'], '/ui/bond'), $bar(['bond_keeper'], '/ui/bond/counts'), 'the keeper\'s own bar as it was');
+    }
 }

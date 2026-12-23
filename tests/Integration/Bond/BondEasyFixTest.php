@@ -447,4 +447,96 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertStringContainsString(Words::BOND['release_none'], $none);
         self::assertStringContainsString(Words::BOND['release_quiet_one'], $none);
     }
+
+    // ---- CW-1306 and CW-1308 joined (docs/decisions.md BE27) ------------------------------------------------------------------------------------
+
+    /** A place is counted from its row in Places: the new count opens with it chosen. Only one that holds stock, is on, is not split, not being counted. */
+    public function testAPlaceIsCountedFromItsRow(): void
+    {
+        $this->makeBond();
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('\"on\"' AS JSON) WHERE setting_key = 'staff.bond_keeper'");
+        $ice = $this->allowed('Banana Ice 20mg', 9000);
+        $this->putIn($ice, 'A1-2', 4500);
+        $this->putIn($ice, 'A2', 1000);
+        $doc = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A2'))['doc_id'];
+        $of = static fn (UiResponse $r, string $code): array => self::texts($r, '//tr[@id="place-' . self::place($code) . '"]//a[contains(@href, "/ui/bond/counts")]/@href');
+        foreach (['stock_controller', 'bond_keeper'] as $role) {
+            $web = $this->signIn($this->uiUser($role));
+            $places = $web->get('/ui/bond/places');
+            self::assertSame(['/ui/bond/counts?place=A1-2#new'], $of($places, 'A1-2'), $role);
+            self::assertSame(['Count this place: A1-2'], self::texts($places, '//tr[@id="place-' . self::place('A1-2') . '"]//a[contains(@href, "/ui/bond/counts")]'));
+            self::assertSame(["/ui/bond/counts/{$doc}"], $of($places, 'A2'), 'being counted: its sheet, not a new count');
+            self::assertSame([[], [], []], [$of($places, 'A1'), $of($places, 'A1-1'), $of($places, 'A3')], 'split; holds nothing');
+            $page = $web->get('/ui/bond/counts', ['place' => 'A1-2']);
+            self::assertSame(['A1-2'], self::texts($page, '//details[@id="new"]//select[@name="place"]/option[@selected]/@value'));
+            self::assertSame(0, self::many($page, '//p[contains(@class, "error")]'));
+            foreach (['A2', 'A1', 'Z9', ''] as $no) {
+                self::assertSame([], self::texts($web->get('/ui/bond/counts', ['place' => $no]), '//details[@id="new"]//select[@name="place"]/option[@selected]/@value'), "{$no}: nothing chosen");
+            }
+            self::assertSame(200, $web->send('GET', '/ui/bond/counts', ['place' => ['A1-2']], [])->status, 'a list in the address is no place');
+            // the row of Bond stock that says it is being counted leads to the sheet
+            self::assertSame(["/ui/bond/counts/{$doc}"], self::texts($web->get('/ui/bond'), '//table[contains(@class, "bond-stock")]//a[contains(@href, "/ui/bond/counts/")]/@href'));
+        }
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        self::assertSame(1, self::many($web->get('/ui/bond/places'), '//tr[@id="place-' . self::place('A1-2') . '"]//summary'), 'its Change stays');
+    }
+
+    /** The phone's Count on a Bond page is the bond's count; everywhere else the warehouse's own. */
+    public function testThePhonesCountOnABondPageIsTheBonds(): void
+    {
+        $this->makeBond();
+        $count = static fn (UiResponse $r): array => self::texts($r, '//nav[contains(@class, "tabbar")]//a[contains(@href, "/counts")]/@href');
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        foreach (['/ui/bond', '/ui/bond/places', '/ui/bond/take-outs/new', '/ui/bond/counts'] as $path) {
+            self::assertSame(['/ui/bond/counts'], $count($web->get($path)), $path);
+        }
+        $main = $count($web->get('/ui/stock'));
+        self::assertCount(1, $main);
+        self::assertStringStartsNotWith('/ui/bond', $main[0]);
+        self::assertSame(Words::NAV['count'], self::texts($web->get('/ui/bond'), '//nav[contains(@class, "tabbar")]//a[@href="/ui/bond/counts"]')[0] ?? '');
+    }
+
+    /** The bond's count is made final or stopped, as the warehouse's own; "First stock-in" and "History" for what "opening" and "journal" said. */
+    public function testTheBondSaysWhatTheWarehouseSays(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 403);
+        $this->putIn($ice, 'A2', 100);
+        $id = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A2'))['doc_id'];
+        $sheet = $web->get("/ui/bond/counts/{$id}");
+        self::assertSame(['Make the count final'], self::texts($sheet, '//form[contains(@class, "bond-count-sheet")]//p[contains(@class, "actions")]/button'));
+        self::assertSame(['Stop this sheet', 'Stop this sheet'], self::texts($sheet, '//details[contains(@class, "bond-abandon")]/summary | //details[contains(@class, "bond-abandon")]//button'));
+        $done = $web->post("/ui/bond/counts/{$id}/post", ['csrf' => $t, 'version' => '1', 'rows' => '4', 'item_1' => self::cwNo($ice), 'counted_1' => '100']);
+        self::assertSame(303, $done->status, $done->describe());
+        $chip = '//h1//*[contains(@class, "chip")]';
+        $final = $web->get("/ui/bond/counts/{$id}", ['notice' => 'count_posted']);
+        self::assertSame(['Final'], self::texts($final, $chip));
+        self::assertSame(1, self::many($final, '//dt[.="Made final"]'));
+        self::assertStringContainsString('The count is final.', $final->text());
+        $two = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A2'))['doc_id'];
+        self::assertSame(303, $web->post("/ui/bond/counts/{$two}/abandon", ['csrf' => $t, 'version' => '1', 'reason' => 'wrong place'])->status);
+        $stopped = $web->get("/ui/bond/counts/{$two}");
+        self::assertSame(['Stopped'], self::texts($stopped, $chip));
+        self::assertSame(1, self::many($stopped, '//dt[.="Stopped"]'));
+        self::assertSame(['Stopped', 'Final'], self::texts($web->get('/ui/bond/counts'), '//table[contains(@class, "bond-counts")]//*[contains(@class, "chip")]'));
+        $items = $web->get('/ui/bond/items');
+        self::assertSame(['First stock-in is finished'], self::texts($items, '//select[@name="do"]/option[@value="close"]'));
+        self::assertSame(['Not finished'], self::texts($items, '//td[@data-label="First stock-in"]'));
+        self::assertSame(['History'], self::texts($web->get('/ui/bond/journal'), '//h1'));
+        // the old words are gone from everything the bond says (a word list, not a page: every hint, notice and refusal)
+        foreach (['BOND', 'BOND_KIND', 'BOND_STATUS', 'BOND_NOTICE', 'BOND_ERROR', 'BOND_SCAN'] as $list) {
+            foreach (constant(Words::class . '::' . $list) as $k => $words) {
+                self::assertDoesNotMatchRegularExpression('/\b(abandon\w*|post(ed)? |posted|opening|journal)\b/i', $words, "{$list}.{$k}");
+            }
+        }
+        foreach (Words::AUDIT_ACTION as $k => $words) {
+            if (str_starts_with($k, 'bond.')) {
+                self::assertDoesNotMatchRegularExpression('/\b(abandon\w*|posted|opening of|journal)\b/i', $words, $k);
+            }
+        }
+        self::assertDoesNotMatchRegularExpression('/opening/i', Words::SETTING['bond.put_in_from_main_until']);
+        self::assertSame('History', Words::SEGMENT['bond_journal']);
+    }
 }
