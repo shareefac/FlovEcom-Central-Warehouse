@@ -6,6 +6,7 @@ namespace CW\Tests\Unit;
 
 use CW\Live\LiveChanges;
 use CW\PurchaseOrders\PoMath;
+use CW\Ui\DocGrid;
 use CW\Ui\LiveSaveWords;
 use CW\Ui\Words;
 use PHPUnit\Framework\TestCase;
@@ -88,5 +89,24 @@ final class LiveSaveUnitTest extends TestCase
         self::assertSame('£12.50', LiveSaveWords::values(['packs' => 8, 'pack_price' => '12.5000', 'units_per_pack' => 10, 'purchase_unit' => 'box'], ['pack_price']),
             'only the boxes that differ');
         self::assertSame(Words::say('LIVE_SAVE', 'per_pack', '12'), LiveSaveWords::values(['units_per_pack' => 12], ['units_per_pack']));
+        // CW-1301 (SP7): £0, or a price box emptied, is "no price"; a price as it was typed never breaks the page.
+        $none = Words::LIVE_SAVE['no_price'];
+        foreach (['', '0', '0.0000', ' £0.00 '] as $p) {
+            self::assertSame($none, LiveSaveWords::values(['pack_price' => $p], ['pack_price']));
+            self::assertSame("8, {$none}", LiveSaveWords::values(['packs' => 8, 'pack_price' => $p, 'purchase_unit' => 'each', 'units_per_pack' => 1]));
+        }
+        self::assertSame('£1200.50', LiveSaveWords::values(['pack_price' => '£1,200.50'], ['pack_price']));
+        self::assertSame('abc', LiveSaveWords::values(['pack_price' => 'abc'], ['pack_price']));
+    }
+
+    /** CW-1301 (SP7): what counts as no price in a box, on the server as in app.js. */
+    public function testAnEmptyPriceBox(): void
+    {
+        foreach (['', ' ', '0', '00', '0.0', '0.0000', '.0', '£0', '£ 0.00', "0\u{00A0}"] as $p) {
+            self::assertTrue(DocGrid::noPrice($p), var_export($p, true));
+        }
+        foreach (['0.0001', '1', '10', '100', '0.10', '1,000', 'abc', '-', '-0'] as $p) {
+            self::assertFalse(DocGrid::noPrice($p), var_export($p, true));
+        }
     }
 }

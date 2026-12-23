@@ -1796,6 +1796,29 @@ final class UiUnitTest extends TestCase
     }
 
     /**
+     * An order's line without a price (CW-1301, docs/decisions.md SP7, SP8, SP10; driven in node outside the repo): the grid marks it by the same
+     * rule as the server (DocGrid::noPrice), another product never keeps the old one's price, on an order only (a supplier invoice's lines as
+     * before), the live save sends the box as it is, empty too, and the live Confirm sends the tick of "These products are free".
+     */
+    public function testAnOrdersLineWithoutAPriceInTheScript(): void
+    {
+        $js = (string) file_get_contents(Assets::dir() . '/app.js');
+        $css = (string) file_get_contents(Assets::dir() . '/app.css');
+        $from = (int) strpos($js, 'var docGrid = function (table, box) {');
+        $grid = substr($js, $from, (int) strpos($js, '// (the lines\' grid ends here)') - $from);
+        foreach (["var orders = (form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0;", "return /^0*\\.?0*$/.test(", "querySelector('[data-kg-need]')",
+            "classList.toggle('kg-noprice', none)", "price && orders && (!tr.hasAttribute('data-kg-new')"] as $pin) {
+            self::assertStringContainsString($pin, $grid, $pin);
+        }
+        $live = substr($js, (int) strpos($js, '  // live drafts'), (int) strpos($js, '  // (live ends here)') - (int) strpos($js, '  // live drafts'));
+        self::assertStringContainsString("document.querySelector('input[data-po-free]')", $live);
+        self::assertStringContainsString("values.push(['free', free.value])", $live, 'only when it is ticked');
+        self::assertStringContainsString('f.price = price.value.trim();', $live);
+        self::assertStringNotContainsString("if (price && price.value.trim() !== '') {\n            f.price", $live, 'an empty box is sent too');
+        self::assertStringContainsString('table.kg-grid td.kg-noprice input[data-kg-cell="price"]', $css);
+    }
+
+    /**
      * One look for a purchase order (docs/decisions.md LP1-LP8): the paper's boxes (input.kg-flat) are plain text until the mouse is on one or
      * the cursor is in it, and every rule of that look is scoped to .kg-paper, so the supplier invoice (the same grid engine, its own
      * form.kg-doc) is drawn as before; the focus ring always shows; a touch screen (no hover) shows the boxes; no movement when reduced motion is
