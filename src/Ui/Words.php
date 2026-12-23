@@ -7503,6 +7503,9 @@ final class Words
         'dd_due' => 'The background check of %s was due on %s. Check the supplier again (on its page).',
         'below_minimum' => 'The total before VAT, %s, is below the smallest order %s takes (%s).',
         'no_price' => 'Line %s (%s) has no price. Type the price per pack, or say that it is free when you confirm.',
+        // ... while the order waits for a reviewer's OK (CW-1301, SP10): nothing can be typed on it then
+        'free_waiting' => 'Line %s (%s) is at £0.00: the buyer said it is free.',
+        'no_price_waiting' => 'Line %s (%s) has no price. If it should have one, the person who confirmed it presses "Cancel my request": the order is a draft again.',
         'merged' => 'Line %s (%s) was joined into %s. Replace the line: the order cannot be saved or confirmed with it.',
         'switched_off' => 'Line %s (%s): we no longer buy it from this supplier. Remove the line, or start buying it here again.',
         'blocked' => 'Line %s (%s) is blocked by its product card (%s). The order cannot be confirmed with it.',
@@ -7806,7 +7809,9 @@ final class Words
         'final_ask' => 'Make it final now? The stock goes to the websites now.',
         'final_cancel' => 'Cancel',
         // The supplier changed on a draft (the owner, 6 Nov 2026: "also in draft and new easily supplier change option"; KG30)
-        'change_ask' => 'Change supplier to %s? Lines stay; prices come from %s where it has them.',
+        'change_ask' => 'Change supplier to %s? Lines stay; prices come from %s where it has them. Type a price for the others.',
+        // A supplier invoice's: a line the new supplier has no price for keeps its own (it is the paper's)
+        'change_ask_invoice' => 'Change supplier to %s? Lines stay; prices come from %s where it has them.',
         // Each line's item's current stock (the owner, 6 Nov 2026: "in purchase order and purchase invoice need to show current item stock"; KG34)
         'stock' => 'Stock',
         'coming' => '+%s coming',

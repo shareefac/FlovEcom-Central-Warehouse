@@ -44,6 +44,8 @@ final class PoWarnings
             preg_match('/^The net total (£[\d,.]+) is below \S+ minimum order of (£[\d,.]+)\.$/', $w, $m) === 1
                 => Words::say('PO_WARN', 'below_minimum', $m[1], $supplier, $m[2]),
             preg_match('/^Line (\d+) \((\S+)\) has a price of £0\.$/', $w, $m) === 1 => Words::say('PO_WARN', 'no_price', $m[1], $product($m[2])),
+            preg_match('/^Line (\d+) \((\S+)\) is at £0: said to be free when it was confirmed\.$/', $w, $m) === 1 => Words::say('PO_WARN', 'free_waiting', $m[1], $product($m[2])),
+            preg_match('/^Line (\d+) \((\S+)\) is at £0 and was not said to be free\.$/', $w, $m) === 1 => Words::say('PO_WARN', 'no_price_waiting', $m[1], $product($m[2])),
             preg_match('/^Line (\d+): item (\S+) was merged into (\S+): replace the line/', $w, $m) === 1
                 => Words::say('PO_WARN', 'merged', $m[1], $product($m[2]), $m[3]),
             preg_match('/^Line (\d+): the supplier item of (\S+) was switched off/', $w, $m) === 1 => Words::say('PO_WARN', 'switched_off', $m[1], $product($m[2])),

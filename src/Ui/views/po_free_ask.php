@@ -1,7 +1,7 @@
 <?php
 // What Confirm asks when products of the order have no price (CW-1301, docs/decisions.md SP10), under the refusal's words: the products it is about,
-// and one tick "These products are free (£0.00)" (never ticked by itself). The tick sends what it was ticked for (the stamp of exactly these
-// lines), so an order with another free line, or another number of packs, is asked again. It belongs to the order's form (form="po-form"): the whole
+// and one tick "These products are free (£0.00)" (never ticked by itself). The tick sends what it was ticked for (the stamp of these lines, each by
+// itself), so an order with another free line, or another number of packs, is asked again; one that got its price since is not. It belongs to the order's form (form="po-form"): the whole
 // form's Confirm sends it by itself, the live Confirm (each box saved by itself) by app.js (data-po-free).
 // $ask: PurchaseOrdersController::freeAsk() (lines: line, name, code; stamp).
 ?>
