@@ -1125,6 +1125,8 @@
       rows[kb.row].click();
       return true;
     } },
+    // A label scanned with the cursor in no field: New take-out's scan box takes it (scan-take-out; docs/decisions.md SC4)
+    { id: 'scan', test: function (ev, t) { return !!kb.scan && /^[a-z0-9#]$/i.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey && kb.scan.free(t); }, run: function (ev) { kb.scan.take(ev.key); } },
   ];
   document.addEventListener('keydown', function (ev) {
     if (ev.defaultPrevented || ev.isComposing) {
@@ -6653,17 +6655,14 @@
       }
     }, true);
 
-    // ---- a scan with the cursor in no field ----------------------------------------------------------------------------------------------------
-    document.addEventListener('keydown', function (ev) {
-      var at = document.activeElement;
-      if (ev.defaultPrevented || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey || !/^[a-z0-9#]$/i.test(ev.key)
-        || (at && at !== document.body && at.closest('input, select, textarea, [contenteditable], .bp-box, [role="dialog"], .chat-widget'))) {
-        return;
-      }
-      ev.preventDefault(); // (on a button too: the scanner's Enter must not press it)
-      toBox();
-      box.value += ev.key;
-    });
+    // ---- a scan with the cursor in no field, or on a button (the scanner's Enter must not press it): the keys' layer brings it here (KEYS, `scan`) ----
+    kb.scan = {
+      free: function (t) { return !t.closest || !t.closest('input, select, textarea, [contenteditable], .bp-box, [role="dialog"], .chat-widget'); },
+      take: function (key) {
+        toBox();
+        box.value += key;
+      },
+    };
 
     form.classList.add('has-scan');
     if (!isWide()) {

@@ -4618,13 +4618,13 @@ table.bond-places-table th.c-at { width: 13rem; }
 .sc-box > input::placeholder { color: var(--ink-muted); font-weight: 500; }
 .sc-mark { position: absolute; left: 16px; width: 24px; height: 24px; color: var(--accent); pointer-events: none; }
 .sc-mark::before {
-  content: ""; position: absolute; inset: 1px; border: 2px solid currentColor; border-radius: 6px;
+  content: ""; position: absolute; inset: 1px; border: 2px solid currentColor; border-radius: 4px;
   -webkit-mask: linear-gradient(var(--mask), var(--mask)) 0 0 / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 0 / 7px 7px no-repeat,
     linear-gradient(var(--mask), var(--mask)) 0 100% / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 100% / 7px 7px no-repeat;
   mask: linear-gradient(var(--mask), var(--mask)) 0 0 / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 0 / 7px 7px no-repeat,
     linear-gradient(var(--mask), var(--mask)) 0 100% / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 100% / 7px 7px no-repeat;
 }
-.sc-mark::after { content: ""; position: absolute; left: 5px; right: 5px; top: 11px; height: 2px; border-radius: 1px; background: currentColor; }
+.sc-mark::after { content: ""; position: absolute; left: 5px; right: 5px; top: 11px; height: 2px; background: currentColor; }
 .sc-hint, .sc-said { grid-column: 2; grid-row: 1; margin: 0; font: 400 14px/20px var(--font); overflow-wrap: anywhere; }
 .sc-hint, .sc-said[data-state="wait"] { color: var(--ink-muted); }
 .sc-said[data-state="bad"], .sc-said[data-state="note"] { padding: 8px 12px; border-radius: var(--r-10); font-weight: 600; }

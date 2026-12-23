@@ -26158,7 +26158,8 @@ and product on a line already: the cursor goes to that line's units, selected, a
 its place; the rest is looked up; no letter is left in the units. Eight figures or more are never units: the barcode at their end is found by its length and
 check digit (none: all of them are looked up). Figures typed right before a barcode are NOT kept, because where they end cannot be told ("30" + "0123.."
 or "300" + "123.."): the units are asked again rather than guessed.
-In no field, or on a button: the first key brings the cursor to the scan box, so the scanner's Enter never presses the button. A closed dropdown
+In no field, or on a button: the first key brings the cursor to the scan box, so the scanner's Enter never presses the button (one more key of the
+site's one key layer, KG13: `scan`). A closed dropdown
 keeps BE1 (its list opens with what is typed).
 
 **SC5. What a scan names (Bond\BondChoices::scan; GET /ui/bond/choices/scan, bond.record, read only, one statement).** A place first, read by the
