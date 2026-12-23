@@ -198,7 +198,8 @@ final class DocGrid
      * What CW put in the price box of an order's new line, drawn again (docs/decisions.md SP8), as app.js says it of a line just added: `offer`, the
      * exact price of one unit in force (data-kg-offer; '' none), and `put`, the text CW's price has in the box (data-kg-offer-put). The page does
      * not send which it was: a price the supplier's records give or gave for that pack is CW's (as SP9), so `put` is what the box holds; any other, an
-     * emptied box too, was the person's, so `put` is the price it stands in place of.
+     * emptied box too, was the person's, so `put` is the price it stands in place of. No price in force now: one that was CW's once is still CW's
+     * (`put` what the box holds), with nothing to work another pack out from.
      *
      * @param list<array<string, mixed>> $candidates SupplierPrices::candidates() of the line's supplier and product
      * @param list<array<string, mixed>> $ever SupplierPrices::everOffered() of them
@@ -206,14 +207,14 @@ final class DocGrid
      */
     private static function offer(array $candidates, array $ever, int $upp, string $today, string $typed): array
     {
-        $now = SupplierPrices::inForce($candidates, $upp, $today);
-        if ($now === null) {
-            return ['offer' => '', 'put' => ''];
-        }
         try {
             $ours = in_array(SupplierItems::packPrice($typed), SupplierPrices::offered($ever, $upp), true);
         } catch (CwException | \RangeException | \InvalidArgumentException) {
             $ours = false; // empty, or no figure
+        }
+        $now = SupplierPrices::inForce($candidates, $upp, $today);
+        if ($now === null) {
+            return ['offer' => '', 'put' => $ours ? $typed : ''];
         }
         return ['offer' => $now['unit'], 'put' => $ours ? $typed : PoMath::price($now['pack_price'])];
     }

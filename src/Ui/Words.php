@@ -7397,6 +7397,7 @@ final class Words
         'item_added' => 'The new item was made and added to the order.',
         'removed' => 'Removed from the order.', // PO on one page (PX4): a row's remove
         'supplier_changed' => 'Saved: the supplier is changed. The lines stayed; their prices are the new supplier\'s where it has them.', // KG30
+        'supplier_not_confirmed' => 'Saved, but not confirmed: the supplier is changed. Check the packs and prices, they are the new supplier\'s now. Then press Confirm.', // SP9
         'approved_review' => 'Saved: you said OK.',
         'approved_posted' => 'Done: the order has its PO number now, in the buyer\'s name.',
         'rejected_recorded' => 'Saved: you said not OK. The buyer will cancel or correct the order.',
@@ -7766,6 +7767,7 @@ final class Words
         'v_money' => 'An amount in £ like 12.50.',
         'v_twice' => 'The same item is on line %s too.',
         'v_supplier' => 'Choose the supplier.',
+        'v_moved' => 'The prices now come from %s. Press Save, check them, then confirm.', // the supplier changed on an order with lines (KG25)
         'v_number' => 'Type the supplier\'s invoice number: it is needed to make it final.',
         'v_date' => 'Type a real date.',
         'v_due' => 'The due date is before the invoice date.',

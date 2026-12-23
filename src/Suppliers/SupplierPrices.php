@@ -305,7 +305,8 @@ final class SupplierPrices
     // ------------------------------------------------------------------------------------------
 
     /**
-     * The candidates of these products at these suppliers ("supplier:product" => list): four reads, each by the products' ids.
+     * The candidates of these products at these suppliers ("supplier:product" => list): three reads, each by the products' ids (the prices on file, the
+     * corrections, the deliveries with the invoices).
      *
      * @param list<int> $suppliers
      * @param list<int> $skus at most CHUNK
@@ -352,10 +353,11 @@ final class SupplierPrices
             [$num, $den] = $unitCost !== null ? [PoMath::e6($unitCost), 100] : [PoMath::e4((string) $r['pack_price']), $upp];
             return self::candidate($source, $on, $num, $den, $upp, ['at' => $at, 'document_id' => (int) $r['document_id'], 'line_no' => (int) $r['line_no'], 'ref' => $r['number']]);
         };
-        // The deliveries BEFORE the invoices: each statement reads what is final at its own moment, so an invoice made final between the two gives
-        // both (the rule above picks one), never neither (the delivery left out as billed and its invoice not read yet: an older price would stand).
+        // The deliveries and the invoices in ONE statement, so both as they are at one moment: an invoice made final, or taken back, meanwhile is never seen
+        // by one of them only (the delivery left out as billed while its invoice is not there: an older price would stand).
         $uk = new \DateTimeZone('Europe/London');
-        foreach ($this->db->all('SELECT gr.supplier_id, dl.sku_id, gl.document_id, gl.line_no, d.number, gr.received_at, gl.units_per_pack, gl.pack_price FROM document_line dl '
+        foreach ($this->db->all("SELECT 'delivery' AS kind, gr.supplier_id, dl.sku_id, gl.document_id, gl.line_no, d.number, gr.received_at, NULL AS doc_date, gl.units_per_pack, "
+            . 'gl.pack_price FROM document_line dl '
             . 'JOIN grn_line gl ON gl.document_id = dl.document_id AND gl.line_no = dl.line_no '
             . "JOIN document d ON d.id = gl.document_id AND d.status = 'posted' JOIN goods_receipt gr ON gr.document_id = d.id "
             . "WHERE dl.sku_id IN ({$inK}) AND gr.supplier_id IN ({$inS}) "
@@ -366,18 +368,21 @@ final class SupplierPrices
             . "AND bi.kind = 'invoice' WHERE b.grn_document_id = gl.document_id AND b.grn_line_no = gl.line_no) "
             . "AND NOT EXISTS (SELECT 1 FROM goods_receipt_invoice gi JOIN document bd ON bd.id = gi.sinv_document_id AND bd.status = 'posted' JOIN document_line bl "
             . "ON bl.document_id = bd.id AND bl.sku_id = dl.sku_id JOIN sinv_line b ON b.document_id = bl.document_id AND b.line_no = bl.line_no AND b.kind = 'goods' "
-            . 'WHERE gi.grn_document_id = gl.document_id)', $ids) as $r) {
-            $f = $fixed[(int) $r['document_id'] . ':' . (int) $r['line_no'] . ':' . (int) $r['sku_id']] ?? null;
-            $out[(int) $r['supplier_id'] . ':' . (int) $r['sku_id']][] = $line('delivery', $r, Clock::fromDb((string) $r['received_at'])->setTimezone($uk)->format('Y-m-d'),
-                $f !== null && $f['kind'] !== 'undo' && $f['unit_cost'] !== null ? (string) $f['unit_cost'] : null, (string) $r['received_at']);
-        }
-        foreach ($this->db->all('SELECT si.supplier_id, dl.sku_id, sl.document_id, sl.line_no, d.number, d.doc_date, sl.units_per_pack, sl.pack_price FROM document_line dl '
+            . 'WHERE gi.grn_document_id = gl.document_id) '
+            . "UNION ALL SELECT 'invoice', si.supplier_id, dl.sku_id, sl.document_id, sl.line_no, d.number, NULL, d.doc_date, sl.units_per_pack, sl.pack_price FROM document_line dl "
             . 'JOIN sinv_line sl ON sl.document_id = dl.document_id AND sl.line_no = dl.line_no '
             . "JOIN document d ON d.id = sl.document_id AND d.status = 'posted' "
             . "JOIN supplier_invoice si ON si.document_id = d.id AND si.kind = 'invoice' AND si.origin <> 'erpnext' AND si.item_owner IS NULL "
-            . "WHERE dl.sku_id IN ({$inK}) AND si.supplier_id IN ({$inS}) AND sl.kind = 'goods'", $ids) as $r) {
-            $out[(int) $r['supplier_id'] . ':' . (int) $r['sku_id']][] = $line('invoice', $r, (string) $r['doc_date'],
-                $billFixed[(int) $r['document_id'] . ':' . (int) $r['line_no'] . ':' . (int) $r['sku_id']] ?? null);
+            . "WHERE dl.sku_id IN ({$inK}) AND si.supplier_id IN ({$inS}) AND sl.kind = 'goods'", [...$ids, ...$ids]) as $r) {
+            $key = (int) $r['supplier_id'] . ':' . (int) $r['sku_id'];
+            $at = (int) $r['document_id'] . ':' . (int) $r['line_no'] . ':' . (int) $r['sku_id'];
+            if ($r['kind'] === 'invoice') {
+                $out[$key][] = $line('invoice', $r, (string) $r['doc_date'], $billFixed[$at] ?? null);
+                continue;
+            }
+            $f = $fixed[$at] ?? null;
+            $out[$key][] = $line('delivery', $r, Clock::fromDb((string) $r['received_at'])->setTimezone($uk)->format('Y-m-d'),
+                $f !== null && $f['kind'] !== 'undo' && $f['unit_cost'] !== null ? (string) $f['unit_cost'] : null, (string) $r['received_at']);
         }
         return $out;
     }

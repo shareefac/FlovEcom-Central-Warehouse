@@ -355,6 +355,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
                     static fn (array $l): array => [(string) $l['units_per_pack'], (string) $l['packs'], (string) $l['pack_price']],
                     self::$db->all('SELECT units_per_pack, packs, pack_price FROM po_line WHERE document_id = ? ORDER BY line_no', [$id])), "{$what}: as Save has it");
                 $page = $web->follow($r);
+                self::assertSame([(string) $from, (string) $to], [$f['prices_from'], $page->form('/lines')['prices_from']], "{$what}: whose prices the page shows");
                 self::assertStringContainsString('Saved, but not confirmed', $page->text(), $what);
                 self::assertStringNotContainsString(Words::PO_NOTICE['supplier_changed'], $page->text());
                 self::assertStringContainsString($n === 0 ? Words::say('DOC_GRID', 'unpriced_one', 'Asked To') : Words::say('DOC_GRID', 'unpriced_many', '2', 'Asked To'), $page->text(),
@@ -449,10 +450,11 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         $web = $this->signIn($me);
         foreach (['paper', 'form'] as $look) {
             self::setTo('po.draft_look', $look);
-            $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $to, 'action' => 'approve',
+            $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $to, 'action' => 'approve', 'prices_from' => (string) $from,
                 DocGrid::FIELD => json_encode([['si' => $a, 'q' => '0', 'p' => '2.50'], ['si' => $a, 'q' => '2', 'p' => '2.50'], ['si' => $b, 'q' => '1', 'p' => '1.30']], JSON_THROW_ON_ERROR)]
                 + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
             $stamp = self::asked($r, [self::named(1, 'New asked a')]);
+            self::assertSame([(string) $from], self::attrs($r, '//form[@id="po-form"]/input[@name="prices_from"]', 'value'), 'whose prices the lines hold: the page asks for a Save first (KG25)');
             $rows = '//table//tr[@data-kg-new][@data-name!=""]';
             self::assertSame(['2.50', '', '1.30'], self::attrs($r, $rows . '//input[@data-kg-cell="price"]', 'value'), "{$look}: the line asked about, not the one of 0 packs before it");
             self::assertCount(1, self::els($r, $rows . '//td[contains(@class, "kg-noprice")]' . self::NEED), $look);

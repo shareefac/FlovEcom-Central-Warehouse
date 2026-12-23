@@ -66,6 +66,9 @@ $headSide = $partial('doc_head_bar', ['form' => 'po-form', 'default' => \CW\Ui\W
   <input type="hidden" name="lines_editable" value="<?php if ($editable): ?>1<?php else: ?>0<?php endif; ?>">
 <?php endif; ?>
   <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
+<?php if (!$supplierFixed): ?>
+  <input type="hidden" name="prices_from" value="<?= $e($pricesFrom) ?>">
+<?php endif; ?>
   <input type="hidden" name="<?= $e(\CW\Ui\DocGrid::FIELD) ?>" value="<?= $e($grid['newJson']) ?>" data-kg-field>
   <button type="submit" name="action" value="add" class="po-default" tabindex="-1" aria-hidden="true"><?= $word('ORDER', 'add_button') ?></button>
   <div class="kg-look" data-kg-look role="alert" hidden></div>

@@ -314,7 +314,7 @@ final class PurchaseOrdersController
             }
             $header = self::header($req, false);
             // The grid's new lines (docs/decisions.md KG4), then the delivery charge: saved with the draft in its one transaction.
-            [$lines, $keys] = self::gridLines($ctx->db, [], [], $new, []);
+            [$lines, $keys] = self::gridLines($ctx->db, [], [], $new, [], [], self::ticked($req, $ask));
             $lines = self::withCharge($req, $lines);
             $r = FormOnce::run($ctx, 'ui.po.create', self::request($req), function (Db $db) use ($ctx, $sid, $header, $lines, $ask): OpResult {
                 $svc = $this->service($ctx);
@@ -600,6 +600,9 @@ final class PurchaseOrdersController
         $saved = UiRequest::id((string) ($header['supplier_id'] ?? '')) !== null && (int) $header['supplier_id'] !== $from
             ? ['status' => 'supplier_changed', 'document' => $doc, 'unpriced' => $svc->withoutSupplierPrice($id)]
             : ['status' => 'saved', 'document' => $doc];
+        if ($ask['action'] === 'approve' && $saved['status'] === 'supplier_changed') {
+            return ['status' => 'supplier_not_confirmed'] + $saved; // the new supplier's packs and prices are looked at first, then confirmed (SP9)
+        }
         switch ($ask['action']) {
             case 'approve':
                 // Confirm sits in the one form, so what is approved is what the buyer sees, typed edits included; a refused approval saves nothing.
@@ -627,7 +630,8 @@ final class PurchaseOrdersController
     /** Where a done form leads: the draft's page with its notice (at the scan box, after anything but a confirmation or a new supplier). */
     private static function after(int $id, string $status, ?int $unpriced = null): string
     {
-        return Html::url('/ui/purchasing/orders/' . $id, ['notice' => $status] + ($status === 'supplier_changed' ? ['unpriced' => (int) $unpriced] : []))
+        return Html::url('/ui/purchasing/orders/' . $id, ['notice' => $status]
+            + (in_array($status, ['supplier_changed', 'supplier_not_confirmed'], true) ? ['unpriced' => (int) $unpriced] : []))
             . (in_array($status, ['approved', 'submitted', 'supplier_added'], true) ? '' : '#scan');
     }
 
@@ -748,6 +752,7 @@ final class PurchaseOrdersController
             'formKey' => (string) ($extra['formKey'] ?? FormOnce::newKey()),
             'supplierFixed' => $fixed,
             'supplierId' => $supplierId,
+            'pricesFrom' => preg_match('/^(0|[1-9][0-9]{0,18})$/D', $text('prices_from')) === 1 ? $text('prices_from') : '', // a new order's page writes it (KG25)
             'supplierChoices' => $fixed ? [] : self::supplierChoices($ctx->db, $supplierId),
             'unpriced' => $doc === null ? null : self::unpriced($ctx, $supplierId),
             'canAddSupplier' => !$fixed && $me->can('suppliers.manage'),
@@ -856,12 +861,12 @@ final class PurchaseOrdersController
     }
 
     /**
-     * Right after the supplier of a draft changed (notice supplier_changed, docs/decisions.md KG30), or a draft was made from Reorder (notice
+     * Right after the supplier of a draft changed (notice supplier_changed or supplier_not_confirmed, docs/decisions.md KG30), or a draft was made from Reorder (notice
      * created; CW-1301, SP4), once: "N lines have no price from X yet" (counted by the save: `unpriced` of the address); null otherwise or for none.
      */
     public static function unpriced(Context $ctx, ?int $supplierId): ?string
     {
-        $n = in_array($ctx->req->param('notice'), ['supplier_changed', 'created'], true) ? UiRequest::id($ctx->req->param('unpriced')) : null;
+        $n = in_array($ctx->req->param('notice'), ['supplier_changed', 'supplier_not_confirmed', 'created'], true) ? UiRequest::id($ctx->req->param('unpriced')) : null;
         if ($n === null || $supplierId === null) {
             return null;
         }
@@ -1050,7 +1055,7 @@ final class PurchaseOrdersController
         // The draft's lines as the form edited them, read and checked when the work is done: for a "+ Add new" inside FormOnce, so the same
         // form sent again is answered by its first answer, never refused by the line it added (the Codex review of bd26fc3, finding 3). The
         // grid's new lines follow the saved ones, then the delivery charge (docs/decisions.md KG4): one list, one save.
-        $edited = function () use ($svc, $id, $req, $editable, $count, $remove, &$keys, &$new, $ctx): array {
+        $edited = function () use ($svc, $id, $req, $editable, $count, $remove, &$keys, &$new, $ctx, $ask): array {
             $current = $svc->lines($id);
             if ($editable) {
                 $lines = self::editedLines($req, $current, $count, $remove, $keys);
@@ -1059,7 +1064,7 @@ final class PurchaseOrdersController
                 $keys = array_map(static fn (int $i): string => 'line:' . ($i + 1), array_keys($current));
             }
             [$lines, $keys] = self::gridLines($ctx->db, $lines, $keys, $new, $editable ? DocGrid::removedLines($req->post, 'line_%d_remove') : [],
-                array_column($current, 'uid'));
+                array_column($current, 'uid'), self::ticked($req, $ask));
             return self::withCharge($req, $lines);
         };
         try {
@@ -1365,6 +1370,7 @@ final class PurchaseOrdersController
                 'maxMb' => intdiv(PoLinesFile::MAX_BYTES, 1_048_576),
                 'maxRows' => PoLinesFile::MAX_ROWS,
                 'cancelReasons' => self::reasonChoices($db, 'draft_cancel'),
+                'pricesFrom' => (string) ($po['supplier_id'] ?? ''), // the lines hold the stored supplier's prices, whatever the box says (KG25, KG30)
             ] + $this->oneData($ctx, $doc, UiRequest::id(is_string($extra['typed']['supplier_id'] ?? null) ? $extra['typed']['supplier_id'] : null) ?? (int) ($po['supplier_id'] ?? 0),
                 count($lines), $extra);
             // Who is here (live drafts step 3b, docs/decisions.md LV18): the poll and its words on the editor's form, the version it was drawn with.
@@ -2117,6 +2123,18 @@ final class PurchaseOrdersController
     }
 
     /**
+     * Whether Confirm comes with "These products are free (£0.00)" ticked (docs/decisions.md SP10). The page drew the price box of each product it asked about
+     * empty, so an empty box of a new line is then no price, never one to fill in: a product said free goes in at £0.00, not at the supplier's price, and
+     * one changed since the tick is asked about again (approve() checks each line against what was ticked).
+     *
+     * @param array{action: string, ...} $ask
+     */
+    private static function ticked(UiRequest $req, array $ask): bool
+    {
+        return $ask['action'] === 'approve' && trim($req->field('free') ?? '') !== '';
+    }
+
+    /**
      * The lines saved: the saved lines kept ($kept, their rows $keptKeys) and the grid's new lines (docs/decisions.md KG4) as the service's
      * lines, in DocGrid::order (a new line that replaces a saved line removed in the same post takes its place, KG22; the others follow).
      * A new line is one of the supplier's packs (`si`: PurchaseOrders checks it is this supplier's and switched on, as Add does) or an item
@@ -2132,9 +2150,10 @@ final class PurchaseOrdersController
      * @param list<array{si: ?int, sku: ?int, u: ?int, line: ?int, q: string, p: string}> $new
      * @param array<int, true> $removed
      * @param list<?int> $uids the draft's line ids now, line order (line N's at N - 1)
+     * @param bool $free Confirm with "These products are free" ticked: an empty price is no price (ticked())
      * @return array{0: list<array<string, mixed>>, 1: list<string>} the lines and each one's row ('line:N', 'new:J')
      */
-    private static function gridLines(Db $db, array $kept, array $keptKeys, array $new, array $removed, array $uids = []): array
+    private static function gridLines(Db $db, array $kept, array $keptKeys, array $new, array $removed, array $uids = [], bool $free = false): array
     {
         $taken = [];
         $skus = array_values(array_unique(array_filter(array_column($new, 'sku'))));
@@ -2171,7 +2190,7 @@ final class PurchaseOrdersController
                 $taken[$l['line']] = true;
             }
             $lines[] = ['kind' => 'item'] + ($l['si'] !== null ? ['supplier_item_id' => $l['si']] : ['sku_id' => $l['sku']] + ($l['u'] !== null ? ['units_per_pack' => $l['u']] : []))
-                + ['packs' => $packs, 'pack_price' => trim($l['p']) === '' ? null : $l['p']] + ($uid !== null ? ['uid' => $uid] : []);
+                + ['packs' => $packs, 'pack_price' => trim($l['p']) === '' ? ($free ? '0' : null) : $l['p']] + ($uid !== null ? ['uid' => $uid] : []);
             $keys[] = $row;
         }
         return [$lines, $keys];

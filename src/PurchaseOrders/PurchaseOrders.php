@@ -595,7 +595,7 @@ final class PurchaseOrders
      * A product changed (supplier_item_id, or sku_id with its items per pack) keeps the line, its place and its id; its price is the supplier's in
      * force for the new pack (SP3) unless one is given, never the old product's. The product as it was: a price left empty is £0, not filled in
      * (SP7); its items per pack changed alone take the supplier's price for the new pack while the line has one CW filled in (SP8). The product and
-     * pack the line has already, chosen again, are no other product: its price stays unless one is sent with them (an empty one is none sent).
+     * pack the line has already, chosen again, are no other product: its price stays unless one is sent with them (an empty one: no price, £0).
      * Anyone who writes orders (DA1), checked again (poster()); 409 not_draft once it is not a draft.
      *
      * @param array<string, mixed> $fields
@@ -616,12 +616,7 @@ final class PurchaseOrders
                 $cur = $this->liveLine($id, $uid) ?? throw $this->gone($id, $uid);
                 $line = self::asLine($cur);
                 $other = array_key_exists('supplier_item_id', $fields) || array_key_exists('sku_id', $fields);
-                if ($other && self::sameProduct($cur, $fields)) {
-                    $other = false;
-                    if (trim((string) ($fields['pack_price'] ?? '')) === '') {
-                        unset($fields['pack_price']); // the page empties the box when a product is chosen: not a price taken off
-                    }
-                }
+                $other = $other && !self::sameProduct($cur, $fields);
                 if ($other) {
                     // Another product on this line (KG22 in place): the new pack's code, unit and price, unless a price is given.
                     unset($line['supplier_item_id'], $line['sku_id'], $line['supplier_code'], $line['purchase_unit'], $line['units_per_pack']);
