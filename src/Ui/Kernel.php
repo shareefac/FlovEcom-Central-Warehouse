@@ -135,6 +135,11 @@ final class Kernel
     private ?bool $isTestSystem = null;
     /** This request's session cookie was checked and resolved to nobody (dispatch): its answer clears it, whatever the answer is. */
     private bool $deadCookie = false;
+    /**
+     * The pages whose GET takes something once (OL1): Claude's reading of a delivery bill or an expense (DocumentReader::take: the answer is shown
+     * once and then gone). A new page like that belongs here.
+     */
+    private const USED_UP_BY_OPENING = '#^/ui/profit/(delivery|expenses)/read/#';
 
     /**
      * @param \Closure(): Db $connect
@@ -350,12 +355,11 @@ final class Kernel
                 return $ctx->json(['signed_out' => true], 401);
             }
             if ($who === null) {
-                $cookie = $req->cookie(self::SESSION_COOKIE);
-                // A cookie of a session that ended (away too long, too old, signed out or switched off elsewhere): the
-                // sign-in page says why (plan F056). A cookie nobody issued is the same as none.
-                $id = $cookie === null ? null : Sessions::idOf($cookie);
-                $ended = $id !== null && $ctx->db->value('SELECT 1 FROM staff_session WHERE id = ?', [$id]) !== null;
-                return HtmlResponse::redirect(self::signInPath($req, $ended)); // handle() clears the cookie
+                if ($req->cookie(self::SESSION_COOKIE) === null && self::openedFromElsewhere($req)) {
+                    return self::opening(self::signInPath($req, false));
+                }
+                // A session that ended: the sign-in page says why (plan F056)
+                return HtmlResponse::redirect(self::signInPath($req, $ctx->sessionEnded())); // handle() clears the cookie
             }
             if ($who->mustChangePassword && !in_array($req->path, ['/ui/password', '/ui/logout'], true)) {
                 return HtmlResponse::redirect('/ui/password');
@@ -456,6 +460,29 @@ final class Kernel
         }
         $query = array_filter($query, static fn (?string $v): bool => $v !== null);
         return '/ui/login' . ($query === [] ? '' : '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986));
+    }
+
+    /**
+     * A page of its own opened by a link on another site, in a web mail or a chat (OL1): the browser says so (Sec-Fetch-*). It then keeps our
+     * SameSite=Strict cookies back, so CW cannot know whether this person is signed in. Never a form, a frame, a picture or a script, and
+     * never a page that uses something up when it opens (USED_UP_BY_OPENING): another site must not be able to open that one.
+     */
+    private static function openedFromElsewhere(UiRequest $req): bool
+    {
+        return $req->method === 'GET' && $req->header('sec-fetch-site') === 'cross-site' && $req->header('sec-fetch-mode') === 'navigate'
+            && $req->header('sec-fetch-dest') === 'document' && preg_match(self::USED_UP_BY_OPENING, $req->path) !== 1;
+    }
+
+    /**
+     * The opening page (OL1): it leads on at once to the sign-in address, asked for by this site itself this time, so the cookies come along: a
+     * signed-in person goes on to the page (guarded()), anybody else gets the sign-in form. That address never answers with this page: no circle.
+     */
+    private static function opening(string $signInPath): HtmlResponse
+    {
+        $to = Html::e($signInPath);
+        return new HtmlResponse(200, '<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            . '<meta http-equiv="refresh" content="0;url=' . $to . '"><title>' . Html::e(Words::UI['opening']) . '</title></head><body><p><a href="' . $to . '">'
+            . Html::e(Words::UI['opening_go']) . '</a></p></body></html>');
     }
 
     /** The path and query of the Referer when it is this site's own page, else null. */
