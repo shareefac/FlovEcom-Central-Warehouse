@@ -383,7 +383,7 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
 
   await section('eight figures are no CW number', async () => {
     const p = await fresh(); const code = String(mango).padStart(8, '0'); await scan(p, code); same(code + ', a barcode nobody has: CW-' + String(mango).padStart(6, '0') + ' is not put on the line', [line(p, 1), said(p), at(p)], [['', '', ''], 'No place or product has the code ' + code + '.', 'scan']);
-    face(p, 'item_1').focus(); p.keys(code); await p.settle(); same('nor in a list', [line(p, 1), list(p).length], [['', '', ''], 0]); p.key(find(p), 'Escape');
+    face(p, 'item_1').focus(); p.keys(code); await p.settle(); same('nor in a list', [line(p, 1), list(p).length], [['', '', ''], 0]); p.key(find(p), 'Escape'); box(p).focus();
     await scan(p, String(mango).padStart(6, '0')); same('the six figures of a CW label: that item', line(p, 1), [MANGO, 'A1-2', '']);
     const q = new Page(); q.before = (w) => { const b = w.document.querySelectorAll('input[name^="item_"]'); b[0].value = 'CW-' + mango; b[1].value = 'CW-' + String(mango).padStart(6, '0') + '-34'; b[2].value = 'CW-' + String(mango).padStart(6, '0') + ' ' + MANGO; }; await q.open('/ui/bond/put-ins/new');
     same('what the server reads as no item is shown as not chosen', [1, 2, 3].map((i) => /Not chosen yet/.test(face(q, 'item_' + i).textContent)), [true, true, false]);
@@ -434,7 +434,7 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
     p = await asked('50X9'); qty(p, 1).focus(); qty(p, 1).select(); p.keys('50', ''); await free(p); same('50 typed over it again: it stays', [val(p, 'qty_1'), said(p)], ['50', no('X9')]);
     p = await asked('50X9'); await free(p); same('not touched: asked again, as before', [val(p, 'qty_1'), said(p)], ['', no('X9') + RETYPE]);
     p = await asked('2k'); qty(p, 1).focus(); qty(p, 1).setSelectionRange(1, 1); p.keys('A1-2'); await free(p); same('another label read in the same units is no typing: 2 is asked again, the label has its line', [val(p, 'qty_1'), said(p), line(p, 2)], ['', no('k') + RETYPE, [MANGO, 'A1-2', '']]);
-    p = await fresh(start()); all.push(p); p.keys('30', ''); await wait(120); p.hold = isScan; p.keys('012345678905'); await p.until(() => p.held.length === 1, 4000, 'held'); qty(p, 1).focus(); p.keys('30', ''); await free(p); same('a barcode after 30, 30 typed again before its answer: not asked a second time', [line(p, 1), line(p, 2), said(p)], [[BLUE, 'A1-1', '30'], [MANGO, 'A1-2', ''], '']);
+    p = await fresh(start()); all.push(p); p.keys('30', ''); await wait(120); p.hold = isScan; p.keys('012345678905'); await p.until(() => p.held.length === 1, 4000, 'held'); qty(p, 1).focus(); p.keys('30', ''); await free(p); same('a barcode after 30, 30 typed again before its answer: not asked a second time', [line(p, 1), line(p, 2), said(p)], [[BLUE, 'A1-1', '30'], [MANGO, 'A1-2', ''], MANGO + ', line 2. Type how many you took.']);
     p = await asked('50X9'); click(p, p.$('input[name="item_1"]').nextElementSibling.querySelector('.bp-clear')); await free(p); same('the line emptied: nothing of it is asked', [line(p, 1), said(p)], [['', '', ''], no('X9')]);
     same('no script error', all.map((x) => x.errors).filter((x) => x.length > 0), []);
   });

@@ -793,6 +793,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::$db->exec("INSERT INTO bond_stock (place_id, sku_id, qty) SELECT id, ?, 1 FROM bond_place WHERE parent_id IS NOT NULL AND code LIKE 'B%' ORDER BY sort_key LIMIT 205", [$ice]);
         $page = $this->signIn($this->uiUser('stock_controller'))->get("/ui/items/{$ice}");
         self::assertSame(['B1-1, B1-2, B1-3, B1-4 ' . Words::say('BOND', 'more_items', 201)], self::texts($page, '//div[contains(@class, "item-bond")]/p[@class="step-sub"]'));
+        self::$db->exec('DELETE FROM bond_stock WHERE sku_id = ?', [$ice]); // (written past the service: no record behind them)
     }
 
     /** The outside review, 12: By item offered "Take out" for an item whose only place is being counted: a form with no place to choose. */

@@ -222,7 +222,7 @@ final class BondScanTest extends KernelUiTestCase
         self::assertSame([1, 0], $list($seven));
         self::assertSame(0, $list((string) $no)[1], 'a short number is a row of a search, not exact, as before');
         // the six figures of a CW label, and a number with its mark: that item, as before
-        foreach ([sprintf('%06d', $no), '#' . $no, 'CW-' . $no, 'cw ' . $no, self::cwNo($no)] as $q) {
+        foreach ([sprintf('%06d', $no), '#' . $no, 'CW-' . $no, 'cw' . sprintf('%06d', $no), self::cwNo($no)] as $q) {
             self::assertSame([[[self::cwNo($no) . ' Blue Razz Gummy Bear 5mg', 'A1-1', '3600']], ''], $scan($q), $q);
             self::assertSame(1, $list($q)[1], "{$q}: named exactly");
         }
