@@ -81,7 +81,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
     /** A price for a pack, typed on the supplier's page today. */
     private function priceNow(int $buyer, int $si, string $price): void
     {
-        self::$db->exec("UPDATE supplier_item SET last_pack_price = ?, last_price_on = CURRENT_DATE - INTERVAL 1 DAY, last_price_source = 'manual' WHERE id = ?", [$price, $si]);
+        (new SupplierItems(self::$db))->recordPrice(Caller::staff($buyer), $si, $price, null, null);
     }
 
     /** @param list<array<string, mixed>> $lines */
@@ -247,14 +247,13 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         $me = $this->uiUser('buyer');
         $bid = $me['id'];
         $sid = $this->supplier($bid, 'No Price Whole');
-        $a = $this->pack($bid, $sid, 'No price whole a', null);
         $b = $this->pack($bid, $sid, 'No price whole b', '2.5000');
         $c = $this->pack($bid, $sid, 'No price whole c', null);
         $web = $this->signIn($me);
         foreach ([['presence', 'paper'], ['presence', 'form']] as [$mode, $look]) {
             self::setTo('live.mode', $mode);
             self::setTo('po.draft_look', $look);
-            self::$db->exec('UPDATE supplier_item SET last_pack_price = NULL, last_price_on = NULL, last_price_source = NULL WHERE id = ?', [$a]);
+            $a = $this->pack($bid, $sid, "No price whole {$look}", null);
             $id = $this->draft($bid, $sid, [['supplier_item_id' => $a, 'packs' => 2], ['supplier_item_id' => $b, 'packs' => 1]]);
             $page = $web->get("/ui/purchasing/orders/{$id}");
             self::assertSame(200, $page->status, self::why($page));
@@ -269,7 +268,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
             // Confirm with an edit typed: refused, nothing saved, what was typed is on the page.
             $f = $web->get("/ui/purchasing/orders/{$id}")->form('/lines');
             $r = $web->post("/ui/purchasing/orders/{$id}/lines", ['line_1_packs' => '6', 'line_2_price' => '2.70', 'note' => 'Ring first', 'action' => 'approve'] + $f);
-            $stamp = self::asked($r, [self::named(1, 'No price whole a')]);
+            $stamp = self::asked($r, [self::named(1, "No price whole {$look}")]);
             self::assertSame([5, ['0.0000', '2.5000'], 'draft'], [(int) self::$db->value('SELECT packs FROM po_line WHERE document_id = ? AND line_no = 1', [$id]), self::prices($id),
                 self::docStatus($id)], 'nothing saved, as every refusal');
             $f = $r->form('/lines');
@@ -278,7 +277,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
             // A second product without a price after the tick: asked again about both.
             $r = $web->post("/ui/purchasing/orders/{$id}/lines", ['free' => $stamp, 'action' => 'approve',
                 DocGrid::FIELD => json_encode([['si' => $c, 'q' => '4', 'p' => '']], JSON_THROW_ON_ERROR)] + $f);
-            $both = self::asked($r, [self::named(1, 'No price whole a'), self::named(3, 'No price whole c')]);
+            $both = self::asked($r, [self::named(1, "No price whole {$look}"), self::named(3, 'No price whole c')]);
             $f = $r->form('/lines');
             self::assertNotSame('', $f[DocGrid::FIELD], 'the new line is still there');
             $ok = $web->post("/ui/purchasing/orders/{$id}/lines", ['free' => $both, 'action' => 'approve'] + $f);
