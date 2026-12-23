@@ -25925,8 +25925,15 @@ for every shop at once: Availability::shopWarehouses() / shopWarehouseSql() (eve
 top): Stock by product's "available" (sorting, in / out counts) and its "in stock" tile, Home's units tile, Reports > Low stock, the Goods in
 stock hint's "free to sell". "Where it is" stays visible: Stock by product keeps one column per warehouse (the bond its own); the item page keeps
 one row per warehouse, its total is the shops' figure (a shown bond row loses the "not for sale" tag), "On the shelf" is only where it is sold
-from (the packer picks there) with "<the bond's name>: N" under it; Low stock and the Goods in hint add "<the bond's name>: N" beside the figure
+from (the packer picks there), the bond in a cell of its own beside it (BE20); Low stock and the Goods in hint add "<the bond's name>: N" beside the figure
 (shown or not). The bond's own name is data, so no new words are needed. Off: every screen is as before but the bond's line.
+
+**BE20. The item page: a cell for the other warehouse (CW-1306; the owner, 23 Dec 2026: "i think you should add one more cell here to show what
+on the other warehouse").** The stock strip's second cell, right after "On the shelf": the bond's own name (data, no new words), its units, and the
+codes of the places that hold them in the walking order, four at most, then "and N more"; the places are a link to Bond > Stock for who may open it
+(bond.view), plain text for everyone else. It is there only for an item the bond holds or may hold (an open admission: 0 then); every other item keeps
+its four cells. The line "<the bond's name>: N" under "On the shelf" is gone: the figure stands once. "Free to sell" is unchanged: here + the bond
+while the shops show it, less what is held for orders.
 
 ## The bonded warehouse, phase 1: fix round 1 after the final review (CW-1279, branch `cw1279-bond`, 18 Dec 2026; BW34-BW42; review/fable_final.md)
 
