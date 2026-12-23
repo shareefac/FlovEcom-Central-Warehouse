@@ -61,7 +61,6 @@ final class ReorderLookScreensTest extends KernelUiTestCase
         $s = $this->listScenario();
         $this->builder()->rebuild();
         $this->refreshLines();
-        self::$db->exec('UPDATE reorder_line SET value_e4 = NULL WHERE sku_id = ?', [$s['a']]);
         self::$db->exec("UPDATE reorder_line_detail SET line = JSON_SET(line, '$.pack_price', NULL, '$.value_e4', NULL, '$.price_from', NULL) WHERE sku_id = ?", [$s['a']]);
         $page = $this->signIn($this->uiUser('buyer'))->get('/ui/purchasing/reorder');
         self::assertSame(200, $page->status, $page->describe());

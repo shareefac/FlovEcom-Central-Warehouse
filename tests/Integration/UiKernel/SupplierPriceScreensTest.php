@@ -116,7 +116,7 @@ final class SupplierPriceScreensTest extends KernelUiTestCase
         self::assertStringContainsString('£8.00 a pack typed ' . Html::day(self::ago(20)), $cost($typed));
         self::assertStringContainsString("£6.00 a pack {$from}", $cost($filled));
         self::assertStringNotContainsString('was', $cost($filled));
-        self::assertSame('', $cost($none));
+        self::assertSame('–', $cost($none), 'no price: a dash (RL1), and its chip');
         self::assertStringContainsString(Words::REORDER_FLAG['no_price'], self::text($page, '//table[contains(@class, "reorder")]/tbody/tr/th[a[normalize-space(.)="'
             . sprintf('CW-%06d', $none) . '"]]'));
         self::assertStringContainsString(',0.9500,', $web->get('/ui/purchasing/reorder.csv', ['show' => 'all'])->body);
