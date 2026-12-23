@@ -1898,7 +1898,8 @@ final class PurchaseOrders
 
     /**
      * The order page's choices (resolve()'s, a `found` as a choice row too) with `price_now`: the supplier's price in force for the choice's pack
-     * (CW-1301, docs/decisions.md SP3), the price a line added without one gets; null when none is known. One read for all of them.
+     * (CW-1301, docs/decisions.md SP3), the price a line added without one gets, and `unit_now`, the same price of one unit exactly
+     * (SupplierPrices::inForce); null when none is known. One read for all of them.
      *
      * @param list<array<string, mixed>> $rows
      * @return list<array<string, mixed>>
@@ -1907,7 +1908,7 @@ final class PurchaseOrders
     {
         $prices = $supplierId < 1 ? [] : (new SupplierPrices($this->db, $this->clock))->of(array_map(static fn (array $c): array => [
             'supplier_id' => $supplierId, 'sku_id' => (int) $c['sku_id'], 'units_per_pack' => max(1, (int) ($c['units_per_pack'] ?? 1))], $rows));
-        return array_map(static fn (array $c, int $i): array => ['price_now' => $prices[$i]['pack_price'] ?? null] + $c, $rows, array_keys($rows));
+        return array_map(static fn (array $c, int $i): array => ['price_now' => $prices[$i]['pack_price'] ?? null, 'unit_now' => $prices[$i]['unit'] ?? null] + $c, $rows, array_keys($rows));
     }
 
     // ------------------------------------------------------------------------------------------

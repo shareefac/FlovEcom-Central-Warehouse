@@ -1597,24 +1597,28 @@
     var orders = (form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0; // an invoice's prices are its paper's: as they were
     var noPrice = function (v) { return /^0*\.?0*$/.test(String(v).replace(/[,£\s]/g, '')); };
     var priceText = function (n) { return Math.floor(n / 10000) + '.' + ('000' + (n % 10000)).slice(-4).replace(/0{1,2}$/, ''); }; // PoMath::price
-    // What CW put in a new line's price box, and for which pack: that price goes with its product and follows the items per pack only while the
-    // box still holds it (a price the person typed stays). A line drawn again after a refusal does not say what was put in it.
-    var offer = function (tr, price, upp) {
-      tr.setAttribute('data-kg-offer', price);
-      tr.setAttribute('data-kg-offer-upp', upp || '1');
+    // What CW put in a new line's price box: that price goes with its product and follows the items per pack only while the box still holds it (a
+    // price the person typed stays). data-kg-offer-put: the box's text; data-kg-offer: the price of ONE unit exactly, a fraction of 1/10000 of a
+    // pound ("100000/3"), as the server sends it with the choice (data-unit; none sent: the price over its own pack). A line drawn again after a
+    // refusal says both (DocGrid::rows).
+    var offer = function (tr, price, upp, unit) {
+      var n = e4(price);
+      tr.setAttribute('data-kg-offer', unit || (n ? n + '/' + (whole(upp || '1') || 1) : ''));
       tr.setAttribute('data-kg-offer-put', price);
     };
     var offered = function (tr, price) { return !tr.hasAttribute('data-kg-offer') || price.value === tr.getAttribute('data-kg-offer-put'); };
-    var repack = function (tr) { // a new line's items per pack typed: the price put in for its pack, for the new one (rounded once, half up)
+    var repack = function (tr) { // a new line's items per pack typed: the price CW put in, for the new pack (as SupplierPrices::packE4: rounded once, half up)
       var price = cellIn(tr, 'price');
       var uppBox = cellIn(tr, 'upp');
-      var base = e4(tr.getAttribute('data-kg-offer') || '');
-      var from = whole(tr.getAttribute('data-kg-offer-upp') || '');
+      var one = /^([1-9][0-9]{0,15})\/([1-9][0-9]{0,5})$/.exec(tr.getAttribute('data-kg-offer') || '');
       var to = uppBox ? whole(uppBox.value) : null;
-      if (!orders || !tr.hasAttribute('data-kg-new') || !price || !base || !from || !to || !offered(tr, price)) {
+      if (!orders || !tr.hasAttribute('data-kg-new') || !price || !one || !to || !offered(tr, price)) {
         return;
       }
-      price.value = priceText(Math.floor((2 * base * to + from) / (2 * from)));
+      var num = parseInt(one[1], 10);
+      var den = parseInt(one[2], 10);
+      var n = Math.floor((2 * num * to + den) / (2 * den));
+      price.value = n > 0 && n <= 99999999999 ? priceText(n) : ''; // nothing, or more than an order's line can hold: no price
       tr.setAttribute('data-kg-offer-put', price.value);
     };
     var e2 = function (v, signed) {
@@ -2137,7 +2141,7 @@
           li.id = list.id + '-' + n++;
           li.setAttribute('role', 'option');
           li.setAttribute('aria-selected', 'false');
-          each(['data-label', 'data-si', 'data-sku', 'data-name', 'data-code', 'data-pack', 'data-upp', 'data-their', 'data-price', 'data-stock', 'data-coming'], function (name) {
+          each(['data-label', 'data-si', 'data-sku', 'data-name', 'data-code', 'data-pack', 'data-upp', 'data-their', 'data-price', 'data-unit', 'data-stock', 'data-coming'], function (name) {
             li.setAttribute(name, o.getAttribute(name) || '');
           });
           var part = function (cls) { var p = o.querySelector('.' + cls); return p ? p.textContent.trim() : ''; };
@@ -2236,7 +2240,7 @@
         price.value = '';
       }
       if (orders && tr.hasAttribute('data-kg-new')) {
-        offer(tr, given, a('data-upp'));
+        offer(tr, given, a('data-upp'), a('data-unit'));
       }
       flash(tr);
       dirty();
@@ -2554,7 +2558,7 @@
         price.value = pv;
       }
       if (orders && it.price !== undefined) {
-        offer(tr, it.price, it.upp); // a line copied from another (Ctrl+D) says no price of its own
+        offer(tr, it.price, it.upp, it.unit); // a line copied from another (Ctrl+D) says no price of its own
       }
       flash(tr);
       dirty();
@@ -2572,7 +2576,7 @@
     var fromLi = function (li) {
       var a = function (name) { return li.getAttribute(name) || ''; };
       return { si: a('data-si'), sku: a('data-sku'), u: a('data-upp'), upp: a('data-upp') || '1', name: a('data-name') || a('data-label'), code: a('data-code'),
-        pack: a('data-pack'), their: a('data-their'), price: a('data-price'), stock: a('data-stock'), coming: a('data-coming') };
+        pack: a('data-pack'), their: a('data-their'), price: a('data-price'), unit: a('data-unit'), stock: a('data-stock'), coming: a('data-coming') };
     };
     // "+ Add new item" (KG21): the form's fields, sent by the one fetch to the page's new-item route (the item and its pack, never the
     // document; its own FormOnce key), and the item made added as a line (or, opened from a line's item box, put in that line); a refusal
@@ -3289,7 +3293,7 @@
         li.id = list.id + '-' + n++;
         li.setAttribute('role', 'option');
         li.setAttribute('aria-selected', 'false');
-        each(['data-label', 'data-si', 'data-sku', 'data-name', 'data-code', 'data-pack', 'data-upp', 'data-their', 'data-price', 'data-stock', 'data-coming'], function (name) {
+        each(['data-label', 'data-si', 'data-sku', 'data-name', 'data-code', 'data-pack', 'data-upp', 'data-their', 'data-price', 'data-unit', 'data-stock', 'data-coming'], function (name) {
           li.setAttribute(name, o.getAttribute(name) || '');
         });
         var part = function (cls) { var p = o.querySelector('.' + cls); return p ? p.textContent.trim() : ''; };

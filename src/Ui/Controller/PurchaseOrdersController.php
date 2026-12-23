@@ -378,10 +378,11 @@ final class PurchaseOrdersController
      * the CW number, the brand and how this supplier sells it) and what Add sends (its supplier item, else the item). For the lines' grid
      * (docs/decisions.md KG2), what fills a line in place: the item's name and CW number, the pack and its items, their code and the
      * supplier's price for that pack (none: ''); the server stays the authority on the save. On an order it is the price in force (`price_now`,
-     * PurchaseOrders::withPrices: also for an item not set up with the supplier; CW-1301, SP3); elsewhere the price on file.
+     * PurchaseOrders::withPrices: also for an item not set up with the supplier; CW-1301, SP3), with the exact price of one unit (`unit`, SP8);
+     * elsewhere the price on file (`unit` '').
      *
      * @param array<string, mixed> $c a resolve() choice
-     * @return array{label: string, name: string, meta: string, si: string, sku: string, code: string, pack: string, upp: string, their: string, price: string}
+     * @return array{label: string, name: string, meta: string, si: string, sku: string, code: string, pack: string, upp: string, their: string, price: string, unit: string}
      */
     public static function productChoice(array $c): array
     {
@@ -399,7 +400,7 @@ final class PurchaseOrdersController
             'si' => $si === null ? '' : (string) $si, 'sku' => $si === null ? (string) $c['sku_id'] : '', 'code' => (string) $c['sku_code'],
             'pack' => self::pack($si === null ? ($upp > 1 ? 'case' : 'each') : (string) $c['purchase_unit'], $upp), 'upp' => (string) $upp,
             'their' => $si === null ? '' : (string) ($c['supplier_code'] ?? ''), 'price' => $last === null ? '' : PoMath::price((string) $last),
-            'stock' => '', 'coming' => ''];
+            'unit' => (string) ($c['unit_now'] ?? ''), 'stock' => '', 'coming' => ''];
     }
 
     /**

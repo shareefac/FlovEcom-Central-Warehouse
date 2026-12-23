@@ -57,7 +57,7 @@ final class SupplierPrices
      * under the rows' own keys; null: none known. One read of each kind per CHUNK products, however many rows.
      *
      * @param array<array-key, array<string, mixed>> $rows supplier_id, sku_id, units_per_pack
-     * @return array<array-key, array{pack_price: string, source: string, on: ?string, ref: ?string, document_id: ?int,
+     * @return array<array-key, array{pack_price: string, unit: string, source: string, on: ?string, ref: ?string, document_id: ?int,
      *   was: ?array{pack_price: string, on: string, source: string, ref: ?string}}|null>
      */
     public function of(array $rows): array
@@ -132,10 +132,11 @@ final class SupplierPrices
 
     /**
      * Which of a supplier's prices of a product is in force for a pack of $unitsPerPack on $today, and the one before it when the new one is
-     * more than twice or less than half of it (`was`). Null: none known.
+     * more than twice or less than half of it (`was`). `unit`: the price of one unit exactly, as a fraction of GBP x 10,000 ("100000/3"), for who
+     * works out another pack from it (an order's new line, app.js: never from a price already rounded). Null: none known.
      *
      * @param list<array<string, mixed>> $candidates of one supplier and product
-     * @return array{pack_price: string, source: string, on: ?string, ref: ?string, document_id: ?int,
+     * @return array{pack_price: string, unit: string, source: string, on: ?string, ref: ?string, document_id: ?int,
      *   was: ?array{pack_price: string, on: string, source: string, ref: ?string}}|null
      */
     public static function inForce(array $candidates, int $unitsPerPack, string $today): ?array
@@ -177,7 +178,7 @@ final class SupplierPrices
             }
         }
         $jump = $before !== null && ($last['e4'] > 2 * $before['e4'] || 2 * $last['e4'] < $before['e4']);
-        return ['pack_price' => PoMath::fromE4($last['e4']), 'source' => $last['source'], 'on' => $last['on'] === '' ? null : $last['on'], 'ref' => $last['ref'],
+        return ['pack_price' => PoMath::fromE4($last['e4']), 'unit' => $last['num'] . '/' . $last['den'], 'source' => $last['source'], 'on' => $last['on'] === '' ? null : $last['on'], 'ref' => $last['ref'],
             'document_id' => $last['document_id'],
             'was' => $jump ? ['pack_price' => PoMath::fromE4($before['e4']), 'on' => $before['on'], 'source' => $before['source'], 'ref' => $before['ref']] : null];
     }

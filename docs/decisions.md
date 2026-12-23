@@ -26263,7 +26263,9 @@ given without `pack_price` is one to fill in: Reorder, the file, the scan box). 
 (`priced()`). A line not saved yet keeps a price the person typed when the product has none; one CW filled in goes with its product. Items per pack
 of a line of an item alone: the price is the supplier's for the new pack while the line still has the one CW filled in, else it stays. A saved
 line: decided by the server against the supplier's prices, in the save of that box (`filledIn`) and in the whole form (`repacked`, by the lines'
-own ids); a new line: in the page (`data-kg-offer`, always from the pack offered, rounded once). A supplier invoice's lines are as they were.
+own ids); a new line: in the page, from the exact price of ONE unit that comes with the choice (`data-unit`, a fraction: "100000/3" for a case of 3 at
+£10.00; never from the rounded price of one, which made that case £9.9999), so rounded once (SP2) and the same as the server's. A supplier invoice's
+lines are as they were.
 
 **SP9. Another supplier on a draft (KG30).** A price is TYPED when it is none of those the old supplier's records give for that pack
 (`SupplierPrices::offered`: on file, the newest invoices and deliveries, the last order), so one CW filled in last week is still known as CW's
