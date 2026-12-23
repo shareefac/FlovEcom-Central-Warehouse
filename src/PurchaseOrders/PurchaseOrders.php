@@ -217,12 +217,14 @@ final class PurchaseOrders
      * (or of an item alone) takes the new supplier's pack of the same item when it has one (the same items per pack first, then its
      * preferred, then the smallest), with its code, unit and pack; the packs keep the units when the new pack holds them whole, else the
      * next whole pack up. Its price is the new supplier's in force, or £0 when it has none (normaliseLines, SP3), unless the person typed one
-     * (SP9): a price that is none of those the old supplier's records give for that pack (SupplierPrices::offered; £0 when they give none)
+     * (SP9): a price above £0 (a stored £0 is no price) that is none of those the old supplier's records give for that pack
+     * (SupplierPrices::offered) nor the price on file of the line's own pack (ERPNext's penny, which offered() leaves out)
      * stays, per unit (scaled to the new pack). An item not set up with the new supplier stays as a line of the item alone, its items per pack
      * kept, the old supplier's code gone (the page says how many the new supplier has no price for: "N lines have no price from X yet").
      * Charge lines, lines of the new supplier's own packs and lines normaliseLines will refuse in words
      * (no item, a pack of no supplier, packs not a whole number) go through unchanged. Public for a new order's page: a line picked
-     * before its supplier box changed is moved so ($from 0: no old supplier; an item not set up with this one keeps its price). Reads only.
+     * before its supplier box changed is moved so ($from 0: no old supplier; an item not set up with this one keeps its price, and a £0 there was
+     * typed: that page sends an empty box as none). Reads only.
      *
      * @param list<mixed> $lines
      * @return list<mixed>
@@ -282,8 +284,12 @@ final class PurchaseOrders
         }
         foreach ($move as $i => ['line' => $l, 'old' => $old, 'whose' => $whose, 'sku' => $sku, 'packs' => $packs, 'upp' => $upp, 'price' => $price]) {
             // Typed, or one CW filled in from the old supplier's prices (SP9): only a typed one goes with the line.
-            $offered = SupplierPrices::offered($known[$whose][$sku] ?? [], $upp);
-            $typed = $price !== null && ($offered === [] ? PoMath::e4($price) !== 0 : !in_array($price, $offered, true));
+            $typed = match (true) {
+                $price === null => false,
+                PoMath::e4($price) === 0 => $from === 0,
+                default => !in_array($price, SupplierPrices::offered($known[$whose][$sku] ?? [], $upp), true)
+                    && PoMath::e4($price) !== PoMath::e4((string) ($old['last_pack_price'] ?? '0')),
+            };
             $si = $this->db->one('SELECT * FROM supplier_item WHERE supplier_id = ? AND sku_id = ? AND is_active = 1 ORDER BY units_per_pack = ? DESC, is_preferred DESC, '
                 . 'units_per_pack, id LIMIT 1', [$to, $sku, $upp]);
             $keep = array_diff_key($l, array_flip(['supplier_item_id', 'sku_id', 'units_per_pack', 'supplier_code', 'purchase_unit', 'save_item', 'pack_price', 'packs']));

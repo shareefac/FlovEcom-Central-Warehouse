@@ -26268,9 +26268,12 @@ own ids); a new line: in the page (`data-kg-offer`, always from the pack offered
 **SP9. Another supplier on a draft (KG30).** A price is TYPED when it is none of those the old supplier's records give for that pack
 (`SupplierPrices::offered`: on file, the newest invoices and deliveries, the last order), so one CW filled in last week is still known as CW's
 today. A typed price goes along, per unit; any other becomes the new supplier's price in force, or none; an old supplier's price never becomes the
-new one's by itself. Where the old supplier has no price at all, any price above £0 is a typed one. "N lines have no price from X yet" counts the products X
+new one's by itself. Where the old supplier has no price at all, any price above £0 is a typed one. A line at £0 has NO price (SP7), so it is never a
+typed one: it takes the new supplier's, also when the old supplier got a price since (a delivery in between), and also when it was once meant as
+"free" (free is said to one supplier's order, on Confirm: SP10). Nor is a price equal to the one on file of the line's own pack: ERPNext's penny a
+unit, on a draft of before the release, does not go along. "N lines have no price from X yet" counts the products X
 has no price for (before: those not set up with X). A new order's page, its supplier box changed before the first save (from no supplier): as before,
-so a product the new supplier has not set up keeps the price it was offered with.
+so a product the new supplier has not set up keeps the price it was offered with; a £0 typed there stands (that page sends an empty box as none).
 
 **SP10. Confirm asks about products without a price.** `PurchaseOrders::approve()`, in its transaction, on the stored lines, after the version check:
 item lines at £0.0000 -> 422 `lines_without_price`, with the lines and a stamp; nothing is changed (I87: a refused confirm saves nothing, a new
