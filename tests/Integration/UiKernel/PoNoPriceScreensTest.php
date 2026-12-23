@@ -210,10 +210,9 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         $again = self::asked($this->confirm($web, $id, $stamp), $named);
         self::assertNotSame($stamp, $again);
         self::assertSame('draft', self::docStatus($id));
-        // One price typed: only the other is asked about, and its tick confirms the order.
+        // One price typed after the tick: the other was among the products ticked, so the order is confirmed, asked once (the lead's hand test).
         self::assertSame(200, $this->box($web, $id, 2, ['price' => '1.05'])->status);
-        $one = self::asked($this->confirm($web, $id, $again), [$named[0]]);
-        $ok = $this->confirm($web, $id, $one);
+        $ok = $this->confirm($web, $id, $again);
         self::assertSame(303, $ok->status, self::why($ok));
         self::assertSame(['posted', ['0.0000', '1.0500']], [self::docStatus($id), self::prices($id)]);
         self::assertStringContainsString('£0.00', $web->get("/ui/purchasing/orders/{$id}")->text(), 'the confirmed order says £0.00');
@@ -319,6 +318,126 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
             self::assertSame(['posted', ['2.5000', '0.0000']], [self::docStatus((int) $m[1]), self::prices((int) $m[1])]);
             self::assertSame($before + 1, (int) self::$db->value('SELECT COUNT(*) FROM document'), 'one order');
         }
+    }
+
+    /**
+     * SP9, SP10: Confirm sent together with another supplier. The old supplier's price does not go along, so the products are without one and are asked
+     * about; their boxes come back empty and marked, never with the old supplier's figure in them. The person's own price stays.
+     */
+    public function testConfirmWithAnotherSupplierAsksForThePricesInEmptyBoxes(): void
+    {
+        $me = $this->uiUser('buyer');
+        $bid = $me['id'];
+        $from = $this->supplier($bid, 'Asked From');
+        $to = $this->supplier($bid, 'Asked To');
+        $web = $this->signIn($me);
+        $amounts = '//table//tr[@data-kg-row][@data-name!=""]//td[@data-kg-amount]';
+        $boxes = '//table//tr[@data-kg-row][@data-name!=""]//input[@data-kg-cell="price"]';
+        $marked = '//table//tr[@data-kg-row][@data-name!=""]//td[contains(@class, "kg-noprice")]' . self::NEED;
+        foreach ([['on', 'paper'], ['presence', 'paper'], ['presence', 'form']] as [$mode, $look]) {
+            self::setTo('live.mode', $mode);
+            self::setTo('po.draft_look', $look);
+            $a = $this->pack($bid, $from, "Asked a {$mode} {$look}", '2.5000');
+            $b = $this->pack($bid, $from, "Asked b {$mode} {$look}", '1.0000');
+            $c = $this->pack($bid, $from, "Asked c {$mode} {$look}", '4.0000');
+            $id = $this->draft($bid, $from, [['supplier_item_id' => $b, 'packs' => 1, 'pack_price' => '1.3000'], ['supplier_item_id' => $a, 'packs' => 2]]);
+            $f = $web->get("/ui/purchasing/orders/{$id}")->form('/lines');
+            self::assertSame(['1.30', '2.50'], [$f['line_1_price'], $f['line_2_price']]);
+            $r = $web->post("/ui/purchasing/orders/{$id}/lines", ['supplier_id' => (string) $to, 'action' => 'approve',
+                DocGrid::FIELD => json_encode([['si' => $c, 'q' => '3', 'p' => '4.00'], ['si' => $c, 'q' => '1', 'p' => '4.20']], JSON_THROW_ON_ERROR)] + $f);
+            $named = [self::named(2, "Asked a {$mode} {$look}"), self::named(3, "Asked c {$mode} {$look}")];
+            $stamp = self::asked($r, $named);
+            self::assertSame(['1.30', '', '', '4.20'], self::attrs($r, $boxes, 'value'), "{$mode} {$look}: each product asked about has an empty box");
+            self::assertCount(2, self::els($r, $marked), "{$mode} {$look}");
+            self::assertSame(['£1.30', '', '', '£4.20'], self::texts($r, $amounts), "{$mode} {$look}: no total of the old price");
+            self::assertSame(['draft', $from], [self::docStatus($id), (int) self::$db->value('SELECT supplier_id FROM purchase_order WHERE document_id = ?', [$id])], 'nothing saved');
+            // What comes back is what is sent again: empty, so with the tick it is confirmed at £0.00.
+            $again = $r->form('/lines');
+            self::assertSame(['1.30', '', (string) $to], [$again['line_1_price'], $again['line_2_price'], $again['supplier_id']]);
+            self::assertSame(['', '4.20'], array_column(json_decode($again[DocGrid::FIELD], true), 'p'));
+            $ok = $web->post("/ui/purchasing/orders/{$id}/lines", ['free' => $stamp, 'action' => 'approve'] + $again);
+            self::assertSame(303, $ok->status, self::why($ok));
+            self::assertSame(['posted', ['1.3000', '0.0000', '0.0000', '4.2000']], [self::docStatus($id), self::prices($id)]);
+        }
+    }
+
+    /** The same on a new order never saved: lines picked before its supplier box changed. */
+    public function testANewOrdersLinesOfAnotherSupplierAreAskedInEmptyBoxes(): void
+    {
+        $me = $this->uiUser('buyer');
+        $bid = $me['id'];
+        $from = $this->supplier($bid, 'New Asked From');
+        $to = $this->supplier($bid, 'New Asked To');
+        $a = $this->pack($bid, $from, 'New asked a', '2.5000');
+        $b = $this->pack($bid, $from, 'New asked b', '1.0000');
+        $web = $this->signIn($me);
+        foreach (['paper', 'form'] as $look) {
+            self::setTo('po.draft_look', $look);
+            $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $to, 'action' => 'approve',
+                DocGrid::FIELD => json_encode([['si' => $a, 'q' => '0', 'p' => '2.50'], ['si' => $a, 'q' => '2', 'p' => '2.50'], ['si' => $b, 'q' => '1', 'p' => '1.30']], JSON_THROW_ON_ERROR)]
+                + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
+            $stamp = self::asked($r, [self::named(1, 'New asked a')]);
+            $rows = '//table//tr[@data-kg-new][@data-name!=""]';
+            self::assertSame(['2.50', '', '1.30'], self::attrs($r, $rows . '//input[@data-kg-cell="price"]', 'value'), "{$look}: the line asked about, not the one of 0 packs before it");
+            self::assertCount(1, self::els($r, $rows . '//td[contains(@class, "kg-noprice")]' . self::NEED), $look);
+            self::assertSame(['', '£1.30'], array_slice(self::texts($r, $rows . '//td[@data-kg-amount]'), 1), $look);
+            $ok = $web->post('/ui/purchasing/orders', ['action' => 'approve', 'free' => $stamp] + $r->form('/ui/purchasing/orders'));
+            self::assertSame(303, $ok->status, self::why($ok));
+            self::assertSame(1, preg_match('#/orders/(\d+)#', (string) $ok->location(), $m));
+            self::assertSame(['posted', ['0.0000', '1.3000']], [self::docStatus((int) $m[1]), self::prices((int) $m[1])]);
+        }
+    }
+
+    /**
+     * An order that waits for a reviewer's OK (above the limit) is not typed on any more: a product at £0.00 the buyer said is free says so; one nobody
+     * said it of (an order from before CW-1301, or since the request was taken back) says how it gets its price. A confirmed order says nothing.
+     */
+    public function testAnOrderWaitingForApprovalSaysWhatWasSaidOfAProductAtNothing(): void
+    {
+        $me = $this->uiUser('buyer');
+        $bid = $me['id'];
+        $sid = $this->supplier($bid, 'Waiting Free');
+        $a = $this->pack($bid, $sid, 'Waiting free a', null);
+        $big = $this->pack($bid, $sid, 'Waiting big b', '10000.0100');
+        $id = $this->draft($bid, $sid, [['supplier_item_id' => $big, 'packs' => 1], ['supplier_item_id' => $a, 'packs' => 2]]);
+        $path = "/ui/purchasing/orders/{$id}";
+        $web = $this->signIn($me);
+        $reviewer = $this->signIn($this->uiUser('reviewer'));
+        $type = Words::say('PO_WARN', 'no_price', '2', 'Waiting free a');
+        $free = 'Line 2 (Waiting free a) is at £0.00: the buyer said it is free.';
+        $none = 'Line 2 (Waiting free a) has no price.';
+        self::assertStringContainsString($type, $web->get($path)->text());
+        self::assertSame(303, $this->confirm($web, $id, self::asked($this->confirm($web, $id), [self::named(2, 'Waiting free a')]))->status);
+        self::assertSame('awaiting_approval', self::docStatus($id));
+        foreach ([$web, $reviewer] as $who) {
+            $text = $who->get($path)->text();
+            self::assertStringContainsString($free, $text);
+            self::assertStringNotContainsString($none, $text);
+        }
+        // Taken back: a draft again, its price can be typed; asked again when it is confirmed.
+        $r = $web->post($path . '/withdraw', ['csrf' => $this->token($web), 'version' => self::docVersion($id)]);
+        self::assertSame([303, 'draft'], [$r->status, self::docStatus($id)], self::why($r));
+        $text = $web->get($path)->text();
+        self::assertStringContainsString($type, $text);
+        self::assertStringNotContainsString($free, $text);
+        // Waiting again without a word about it (the price it had then is taken off here, as in an order from before CW-1301).
+        self::assertSame(200, $this->box($web, $id, 2, ['price' => '1.00'])->status);
+        self::assertSame([303, 'awaiting_approval'], [$this->confirm($web, $id)->status, self::docStatus($id)]);
+        self::$db->exec('UPDATE po_line SET pack_price = 0 WHERE document_id = ? AND line_no = 2', [$id]);
+        $text = $reviewer->get($path)->text();
+        self::assertStringContainsString($none . ' If it should have one, ', $text);
+        self::assertStringContainsString(Words::ORDER['withdraw'], $text);
+        self::assertStringNotContainsString($free, $text);
+        self::assertStringNotContainsString('Type the price per pack', $text);
+        // Confirmed: nothing is said, as before.
+        $id = $this->draft($bid, $sid, [['supplier_item_id' => $big, 'packs' => 1], ['supplier_item_id' => $a, 'packs' => 2]]);
+        self::assertSame(303, $this->confirm($web, $id, self::asked($this->confirm($web, $id), [self::named(2, 'Waiting free a')]))->status);
+        $task = (int) self::$db->value("SELECT id FROM review_task WHERE subject_type = 'document' AND subject_id = ? AND kind = 'approval' AND state = 'open'", [$id]);
+        (new Documents(self::$db, DocumentHandlers::all(self::$db)))->approve(Caller::staff($this->uiUser('reviewer')['id']), $task, null);
+        self::assertSame('posted', self::docStatus($id));
+        $text = $web->get("/ui/purchasing/orders/{$id}")->text();
+        self::assertStringNotContainsString($none, $text);
+        self::assertStringNotContainsString($free, $text);
     }
 
     /**

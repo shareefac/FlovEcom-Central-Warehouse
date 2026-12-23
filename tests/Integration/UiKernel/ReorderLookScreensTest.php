@@ -56,6 +56,29 @@ final class ReorderLookScreensTest extends KernelUiTestCase
         }
     }
 
+    /**
+     * The layout of Reorder's list is its own: a class of its own on its table and on every rule made for it, so Low stock (the same `stack list board
+     * reorder`) looks as it did before. The four rules both share are the ones there were.
+     */
+    public function testReordersLayoutIsItsOwnAndLowStockKeepsItsLook(): void
+    {
+        $s = $this->listScenario();
+        self::$db->exec("INSERT INTO item_reorder (sku_id, low_stock_level, updated_actor) VALUES (?, 5, 'system:test') ON DUPLICATE KEY UPDATE low_stock_level = 5", [$s['a']]);
+        $this->builder()->rebuild();
+        $this->refreshLines();
+        $web = $this->signIn($this->uiUser('buyer'));
+        $tables = static fn (string $path): array => array_values(array_unique(array_map(static fn (\DOMNode $t): string => $t instanceof \DOMElement ? $t->getAttribute('class') : '',
+            iterator_to_array((new \DOMXPath($web->get($path)->dom()))->query('//table[contains(@class, "reorder")]') ?: []))));
+        self::assertSame(['stack list board doc-list reorder reorder-list'], $tables('/ui/purchasing/reorder'));
+        self::assertSame(['stack list board reorder low-stock'], $tables('/ui/purchasing/reorder/low-stock'));
+        $css = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css'));
+        preg_match_all('/[^{}\n]*\.reorder(?![\w-])[^{}]*\{[^}]*\}/', $css, $m);
+        self::assertSame(['table.reorder input.packs { width: 6rem; }',
+            'table.reorder tr.urgent > th:first-of-type, table.reorder tr.urgent > td:first-child { border-left-color: var(--block-icon); }',
+            'table.list.reorder .o-line { max-width: none; }', 'table.list.reorder .chip { margin: 4px 4px 0 0; }'], array_map('trim', $m[0]), 'as before CW-1305');
+        self::assertStringContainsString('table.list.reorder-list th.c-item { width: 100%; }', $css);
+    }
+
     public function testALineWithoutAPriceShowsADash(): void
     {
         $s = $this->listScenario();

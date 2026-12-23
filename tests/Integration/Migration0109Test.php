@@ -124,4 +124,36 @@ final class Migration0109Test extends IntegrationTestCase
         self::runSql($db, $statements);
         self::assertSame($was, self::state($db));
     }
+
+    /**
+     * What it writes down is what it changed itself: the setting found off already (its history still 0037's one version) is not claimed by it, and a
+     * baseline that only reads like 0037's (another JSON type) is not it.
+     */
+    public function testNothingIsWrittenUnlessThisRunSwitchedItOff(): void
+    {
+        [$db, $statements] = $this->before();
+        $start = self::state($db);
+        self::assertSame(['STRING', 'INTEGER'], array_values((array) $db->one("SELECT JSON_TYPE(JSON_EXTRACT(state, '$.value')) AS v, JSON_TYPE(JSON_EXTRACT(state, '$.provisional')) AS p "
+            . "FROM config_change WHERE subject_type = 'setting' AND subject_key = ?", [self::KEY])), 'what 0037 wrote');
+        $as = static function (string $value, int $provisional, string $baseline) use ($db): void {
+            $db->pdo()->exec("UPDATE app_setting SET value_json = CAST('{$value}' AS JSON), provisional = {$provisional} WHERE setting_key = '" . self::KEY . "'");
+            $db->pdo()->exec("UPDATE config_change SET state = CAST('{$baseline}' AS JSON) WHERE subject_type = 'setting' AND subject_key = '" . self::KEY . "'");
+        };
+        foreach (['off already, as 0109 leaves it' => ['false', 0, '{"value": "true", "provisional": 1}'], 'the value a JSON true' => ['true', 1, '{"value": true, "provisional": 1}'],
+            'provisional a JSON true' => ['true', 1, '{"value": "true", "provisional": true}'], 'provisional a text' => ['true', 1, '{"value": "true", "provisional": "1"}'],
+            'provisional 1.0' => ['true', 1, '{"value": "true", "provisional": 1.0}'], 'the setting a text' => ['"true"', 1, '{"value": "true", "provisional": 1}']] as $what => $x) {
+            $as(...$x);
+            $was = self::state($db);
+            self::runSql($db, $statements);
+            self::assertSame($was, self::state($db), $what);
+        }
+        // From 0037's own state it runs, twice on the same connection: once.
+        $as('true', 1, '{"value": "true", "provisional": 1}');
+        self::assertSame($start, self::state($db));
+        self::runSql($db, $statements);
+        $after = self::state($db);
+        self::assertSame(['false', 2, 1], [$after['setting'][0]['v'], count($after['history']), count($after['audit'])]);
+        self::runSql($db, $statements);
+        self::assertSame($after, self::state($db));
+    }
 }

@@ -202,6 +202,36 @@ final class SupplierPriceScreensTest extends KernelUiTestCase
         }
     }
 
+    /** SP5 on Reorder: the reader's own right at that moment (who holds "See supplier invoices" is changed on the Access page), not the job's usual one. */
+    public function testReorderShowsTheInvoicesNumberOnlyToWhoMayOpenIt(): void
+    {
+        $buyer = $this->staffUser('buyer');
+        $sid = (int) $this->reorderSupplier($buyer, 'Billed Reorder')['id'];
+        [$sku] = $this->wanted($buyer, $sid, 'Elux billed on the list', 1, '1.00');
+        [, $number] = $this->billed($this->came($sid, [$sku => '1.20']));
+        $this->refreshLines();
+        $day = Html::day(self::ago(1));
+        $web = $this->signIn($this->uiUser('buyer'));
+        $pages = ['/ui/purchasing/reorder' => ['show' => 'all'], "/ui/purchasing/reorder/items/{$sku}" => []];
+        foreach ($pages as $path => $q) {
+            self::assertStringContainsString("from invoice {$number}, {$day}", self::squash($web->get($path, $q)->text()), $path);
+        }
+        $held = (string) self::$db->value("SELECT roles FROM role_permission WHERE permission = 'invoices.view'");
+        self::$db->exec("UPDATE role_permission SET roles = ? WHERE permission = 'invoices.view'", [implode(',', array_diff(explode(',', $held), ['buyer']))]);
+        try {
+            foreach ($pages as $path => $q) {
+                $r = $web->get($path, $q);
+                self::assertSame(200, $r->status, "{$path} " . $r->describe());
+                self::assertStringContainsString("from a supplier invoice, {$day}", self::squash($r->text()), $path);
+                self::assertStringNotContainsString($number, $r->body, $path);
+            }
+            self::assertStringNotContainsString($number, $web->get('/ui/purchasing/reorder.csv', ['show' => 'all'])->body, 'the file names no source');
+        } finally {
+            self::$db->exec("UPDATE role_permission SET roles = ? WHERE permission = 'invoices.view'", [$held]);
+            \CW\Auth\RoleMap::load(self::$db);
+        }
+    }
+
     public function testCreateDraftOrdersSaysHowManyNeedAPrice(): void
     {
         $s = $this->listScenario();

@@ -64,6 +64,12 @@ final class SupplierPricesTest extends TestCase
         self::assertSame(['2.0000', 'typed', '2026-12-01'], self::got([self::c('invoice', '2026-12-24', 30000), self::c('typed', '2026-12-01', 20000)]));
         self::assertSame('invoice', self::got([self::c('invoice', self::TODAY, 30000), self::c('typed', '2026-12-01', 20000)])[1], 'today does');
         self::assertNull(self::got([self::c('typed', '2027-01-02', 20000)])[0]);
+        // The last order's price the same, also when nothing else is known.
+        $order = self::c('order', '2026-12-24', 30000);
+        self::assertNull(self::got([$order])[0], 'an order dated after today');
+        self::assertSame(['8.0000', 'order', '2026-12-01'], self::got([$order, self::c('order', '2026-12-01', 40000, 5)], 10), 'the one of another pack, of a day that was');
+        self::assertSame(['3.0000', 'order', self::TODAY], self::got([self::c('order', self::TODAY, 30000)]), 'today does');
+        self::assertSame(['3.0000', 'order', null], self::got([self::c('order', '', 30000)]), 'an order without a day on file, as before');
     }
 
     public function testThePackIsWorkedOutBothWaysWithOneRounding(): void

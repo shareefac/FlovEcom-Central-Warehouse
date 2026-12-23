@@ -6,14 +6,20 @@ namespace CW\Tests\Integration\Reorder;
 
 use CW\Caller;
 use CW\Db;
+use CW\Documents\DocumentHandlers;
+use CW\Documents\Documents;
 use CW\Idempotency;
+use CW\Items\ItemOwners;
 use CW\OpResult;
+use CW\PurchaseOrders\PurchaseOrders;
 use CW\Reorder\DraftPos;
 use CW\Reorder\ReorderLines;
 use CW\Reorder\ReorderList;
 use CW\Reorder\ReorderRefresh;
 use CW\Tests\Integration\Arrivals\ArrivalsTestCase;
 use CW\Tests\Integration\Suppliers\SupplierPriceFixtures;
+use CW\Tests\Support\HookStatement;
+use CW\Tests\Support\TestDb;
 
 /**
  * CW-1301 on Reorder (docs/decisions.md SP3, SP4; the owner, 23 Dec 2026: "Yes, build it"): the list, its stored lines and the draft orders use the
@@ -143,5 +149,55 @@ final class ReorderPriceInForceTest extends ArrivalsTestCase
         self::assertSame([[1, 0]], array_map(static fn (array $d): array => [$d['lines'], $d['no_price']], $r['drafts']));
         $shop = (string) self::$db->value('SELECT name FROM channel WHERE id = ?', [$s['vpg']]);
         self::assertSame([[$none, $shop . '\'s own item (its own purchases, not ours)']], array_map(static fn (array $x): array => [$x['sku_id'], $x['reason']], $r['skipped']));
+    }
+
+    /**
+     * A product given to a shop while the drafts are being made: the shop's before (left out, with its reason) or after (on the order, the mark waits
+     * for it), never both at once. The products are held, in id order, before it is read whose they are.
+     */
+    public function testAProductGivenToAShopMeanwhileIsNeverTheShopsAndOnOurDraft(): void
+    {
+        $s = $this->listScenario();
+        $sid = (int) $s['s1']['id'];
+        $own = [$this->wanted($s['buyer'], $sid, 'Elux given away meanwhile', 10, '8.0000'), $this->wanted($s['buyer'], $sid, 'Elux given away before', 10, '8.0000')];
+        $this->setting('stock.own_items_shop', (string) json_encode((string) self::$db->value('SELECT code FROM channel WHERE id = ?', [$s['vpg']])));
+        $code = static fn (int $sku): string => (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$sku]);
+        $other = TestDb::connect();
+        $other->pdo()->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $give = static function (int $sku) use ($other, $code): string {
+            try {
+                (new ItemOwners($other))->add(Caller::system('own_items_kit'), $code($sku), 'the shop own');
+                return 'given';
+            } catch (\PDOException $e) {
+                return str_contains($e->getMessage(), 'Lock wait timeout') ? 'waited' : throw $e;
+            }
+        };
+        self::assertSame('given', $give($own[1]));
+        $rec = TestDb::connect();
+        $rec->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [HookStatement::class, []]);
+        $pos = new PurchaseOrders($rec, new Documents($rec, DocumentHandlers::all($rec)));
+        $drafts = new DraftPos($rec, $pos, new ReorderList($rec, $pos), new ReorderRefresh($rec, $pos));
+        $seen = [];
+        $did = null;
+        HookStatement::$hook = static function (string $sql) use (&$seen, &$did, $give, $own): void {
+            if (preg_match('/^SELECT id FROM sku WHERE id IN .* ORDER BY id FOR SHARE$/', $sql) === 1) {
+                $seen[] = 'held';
+            } elseif ($did === null && str_contains($sql, 'item_owner')) {
+                $seen[] = 'whose';
+                $did = $give($own[0]); // right after the list read whose the products are
+            }
+        };
+        try {
+            $r = $drafts->create($s['buyer'], [['sku_id' => $own[1], 'packs' => 4], ['sku_id' => $own[0], 'packs' => 4], ['sku_id' => $s['a'], 'packs' => 2]]);
+        } finally {
+            HookStatement::$hook = null;
+        }
+        $marked = (int) self::$db->value('SELECT COUNT(*) FROM item_owner WHERE sku_id = ? AND to_at IS NULL', [$own[0]]);
+        $on = array_map('intval', self::$db->column('SELECT sku_id FROM document_line WHERE document_id = ?', [$r['drafts'][0]['document_id']]));
+        self::assertSame(['waited', 0, true], [$did, $marked, in_array($own[0], $on, true)], 'on our order: the mark waited for it');
+        self::assertSame(['held', 'whose'], array_slice($seen, 0, 2), 'held before it is read whose they are');
+        self::assertSame([$own[1]], array_column($r['skipped'], 'sku_id'));
+        self::assertNotContains($own[1], $on);
+        self::assertSame('given', $give($own[0]), 'after it: the mark goes through');
     }
 }

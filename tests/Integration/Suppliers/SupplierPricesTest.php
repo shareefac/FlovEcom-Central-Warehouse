@@ -6,6 +6,7 @@ namespace CW\Tests\Integration\Suppliers;
 
 use CW\Suppliers\SupplierPrices;
 use CW\Tests\Integration\Arrivals\ArrivalsTestCase;
+use CW\Tests\Support\HookStatement;
 use CW\Tests\Support\RecordingStatement;
 use CW\Tests\Support\TestDb;
 
@@ -115,6 +116,35 @@ final class SupplierPricesTest extends ArrivalsTestCase
             'grn_document_id' => $g->id, 'grn_line_no' => 1]]);
         self::assertSame('posted', $this->returns->post($desk, $dn->id, $dn->version)->status);
         self::assertSame('2.1000', $this->price($sid, $sku)[0]);
+    }
+
+    /**
+     * An invoice made final between the two reads (each reads what is there at its own moment): the delivery it bills and the invoice are both found, or
+     * the delivery alone, never neither, so an older price is never shown as the newest.
+     */
+    public function testAnInvoiceMadeFinalBetweenTheReadsNeverHidesBoth(): void
+    {
+        ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Between Reads Ltd');
+        $sid = (int) $s['id'];
+        $sku = self::makeSku('Between reads item');
+        $this->supply($buyer, $sid, $sku, 1, '1.0000', '-25 days');
+        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 3);
+        $rec = TestDb::connect();
+        $rec->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [HookStatement::class, []]);
+        $bill = null;
+        HookStatement::$hook = function (string $sql) use (&$bill, $desk, $g): void {
+            if (str_contains($sql, 'JOIN sinv_line sl') || str_contains($sql, 'JOIN grn_line gl')) {
+                HookStatement::$hook = null;
+                $bill = $this->billed($desk, $g, '2.3000');
+            }
+        };
+        try {
+            $r = (new SupplierPrices($rec))->one($sid, $sku, 1);
+        } finally {
+            HookStatement::$hook = null;
+        }
+        self::assertSame('posted', $bill?->status, 'the invoice came in between');
+        self::assertSame(['2.3000', 'invoice', $bill->number], [$r['pack_price'] ?? null, $r['source'] ?? null, $r['ref'] ?? null]);
     }
 
     /** An invoice of goods on their way, then the delivery made from it: the delivery is billed by it (goods_receipt_invoice). */

@@ -125,6 +125,14 @@ final class BuyingWordsTest extends TestCase
         self::assertSame('The total before VAT, £60.00, is below the smallest order Northern Vape Supplies takes (£100.00).',
             $w("The net total £60.00 is below NORTHERNVAPE's minimum order of £100.00."));
         self::assertSame('Line 3 (Elux Legend Mint) has no price. Type the price per pack, or say that it is free when you confirm.', $w('Line 3 (CW-000004) has a price of £0.'));
+        // The same while the order waits for a reviewer's OK: no price can be typed then.
+        self::assertSame('Line 5 (Elux Legend Mint) is at £0.00: the buyer said it is free.', $w('Line 5 (CW-000004) is at £0: said to be free when it was confirmed.'));
+        $wait = $w('Line 5 (CW-000004) is at £0 and was not said to be free.');
+        self::assertSame('Line 5 (Elux Legend Mint) has no price. If it should have one, the person who confirmed it presses "Cancel my request": the order is a draft again.', $wait);
+        self::assertStringContainsString('"' . Words::ORDER['withdraw'] . '"', $wait, 'the button\'s own words');
+        // Another supplier on an order: the products it has no price for need one typed; a supplier invoice's lines keep theirs, so its question is as it was.
+        self::assertSame('Change supplier to A? Lines stay; prices come from A where it has them. Type a price for the others.', Words::say('DOC_GRID', 'change_ask', 'A', 'A'));
+        self::assertSame('Change supplier to A? Lines stay; prices come from A where it has them.', Words::say('DOC_GRID', 'change_ask_invoice', 'A', 'A'));
         self::assertSame(Words::say('PO_WARN', 'merged', 2, 'Elux Legend Mint', 'CW-000009'),
             $w('Line 2: item CW-000004 was merged into CW-000009: replace the line (the order cannot be saved or approved with it).'));
         self::assertSame(Words::say('PO_WARN', 'switched_off', 2, 'Elux Legend Mint'),
