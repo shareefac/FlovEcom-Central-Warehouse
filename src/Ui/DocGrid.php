@@ -9,6 +9,7 @@ use CW\Db;
 use CW\PurchaseOrders\PoLinesFile;
 use CW\PurchaseOrders\PoMath;
 use CW\Suppliers\SupplierItems;
+use CW\Suppliers\SupplierPrices;
 use CW\Ui\Controller\PurchaseOrdersController;
 
 /**
@@ -130,18 +131,19 @@ final class DocGrid
     /**
      * The new lines drawn again after a refusal (every typed line kept: the owner's rule, KG4), each as the script draws it: the item's
      * name and CW number, the pack and their code (a pack of any supplier: another supplier's is shown as typed, with its refusal), the
-     * figures as typed and the amount when they are figures. Two statements however many lines.
+     * figures as typed and the amount when they are figures. Two statements however many lines. $orderOf: a purchase order's lines, its supplier (0:
+     * none chosen yet): each also says what CW put in its price box (`offer`, `put`: self::offer), read for all of them at once.
      *
      * @param list<array{si: ?int, sku: ?int, u: ?int, line: ?int, q: string, p: string}> $new
-     * @return list<array{key: string, si: string, sku: string, u: string, line: string, q: string, p: string, name: string, code: string, item: ?int, pack: string, their: string, upp: int, amount: string}>
+     * @return list<array{key: string, si: string, sku: string, u: string, line: string, q: string, p: string, name: string, code: string, item: ?int, pack: string, their: string, upp: int, amount: string, offer?: string, put?: string}>
      */
-    public static function rows(Db $db, array $new): array
+    public static function rows(Db $db, array $new, ?int $orderOf = null): array
     {
         $sis = array_values(array_unique(array_filter(array_column($new, 'si'))));
         $skus = array_values(array_unique(array_filter(array_column($new, 'sku'))));
         $bySi = [];
         foreach (array_chunk($sis, 1000) as $chunk) {
-            foreach ($db->all('SELECT si.id, si.sku_id, si.supplier_code, si.purchase_unit, si.units_per_pack, s.code, s.name FROM supplier_item si JOIN sku s ON s.id = si.sku_id '
+            foreach ($db->all('SELECT si.id, si.supplier_id, si.sku_id, si.supplier_code, si.purchase_unit, si.units_per_pack, s.code, s.name FROM supplier_item si JOIN sku s ON s.id = si.sku_id '
                 . 'WHERE si.id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk) as $r) {
                 $bySi[(int) $r['id']] = $r;
             }
@@ -157,6 +159,21 @@ final class DocGrid
             $items[] = $l['si'] !== null ? (isset($bySi[$l['si']]) ? (int) $bySi[$l['si']]['sku_id'] : null) : $l['sku'];
         }
         $stock = self::stock($db, $items); // KG34: one query for all the lines
+        // Whose price an order's line was filled with: the supplier of its pack (picked before the supplier box changed, it is still the old one's),
+        // else the order's.
+        $whose = static fn (array $l): int => $l['si'] !== null ? (int) ($bySi[$l['si']]['supplier_id'] ?? 0) : (int) $orderOf;
+        $known = [];
+        $prices = new SupplierPrices($db);
+        $of = [];
+        foreach ($orderOf === null ? [] : $new as $j => $l) {
+            if ($items[$j] !== null && $whose($l) > 0) {
+                $of[$whose($l)][] = (int) $items[$j];
+            }
+        }
+        foreach ($of as $supplier => $ids) {
+            $known[$supplier] = $prices->candidates($supplier, $ids);
+        }
+        $today = $prices->today();
         $out = [];
         foreach ($new as $j => $l) {
             $si = $l['si'] !== null ? ($bySi[$l['si']] ?? null) : null;
@@ -168,9 +185,33 @@ final class DocGrid
                 'item' => $si !== null ? (int) $si['sku_id'] : ($sku !== null ? (int) $sku['id'] : null),
                 'pack' => $si === null ? PurchaseOrdersController::pack($upp > 1 ? 'case' : 'each', $upp) : PurchaseOrdersController::pack((string) $si['purchase_unit'], $upp),
                 'their' => (string) ($si['supplier_code'] ?? ''), 'upp' => $upp, 'amount' => self::amount($l['q'], $l['p']),
-                'stock' => $stock[(int) ($items[$j] ?? 0)] ?? null];
+                'stock' => $stock[(int) ($items[$j] ?? 0)] ?? null]
+                + ($orderOf === null ? [] : self::offer($known[$whose($l)][(int) ($items[$j] ?? 0)] ?? [], $upp, $today, $l['p']));
         }
         return $out;
+    }
+
+    /**
+     * What CW put in the price box of an order's new line, drawn again (docs/decisions.md SP8), as app.js says it of a line just added: `offer`, the
+     * exact price of one unit in force (data-kg-offer; '' none), and `put`, the text CW's price has in the box (data-kg-offer-put). The page does
+     * not send which it was: a price the supplier's records give for that pack is CW's (as SP9), so `put` is what the box holds; any other, an
+     * emptied box too, was the person's, so `put` is the price it stands in place of.
+     *
+     * @param list<array<string, mixed>> $candidates SupplierPrices::candidates() of the line's supplier and product
+     * @return array{offer: string, put: string}
+     */
+    private static function offer(array $candidates, int $upp, string $today, string $typed): array
+    {
+        $now = SupplierPrices::inForce($candidates, $upp, $today);
+        if ($now === null) {
+            return ['offer' => '', 'put' => ''];
+        }
+        try {
+            $ours = in_array(SupplierItems::packPrice($typed), SupplierPrices::offered($candidates, $upp), true);
+        } catch (CwException | \RangeException | \InvalidArgumentException) {
+            $ours = false; // empty, or no figure
+        }
+        return ['offer' => $now['unit'], 'put' => $ours ? $typed : PoMath::price($now['pack_price'])];
     }
 
     /**
@@ -231,19 +272,19 @@ final class DocGrid
     /**
      * What a page draws of the grid besides its saved lines: the new lines typed (drawn again after a refusal, in the form's field too), the
      * lines the person removed (drawn hidden with their remove, $removed: the page's remove field of a saved line, `%d` its number), the row a
-     * refusal is about and its words, the document's limit (the script adds no line past it).
+     * refusal is about and its words, the document's limit (the script adds no line past it). $orderOf: rows()'s, a purchase order's supplier.
      *
      * @param array<string, mixed> $typed the form as sent (none: the page as saved)
      * @return array{newRows: list<array<string, mixed>>, swapped: array<int, array<string, mixed>>, newJson: string, removed: array<int, true>, bad: ?string, badText: ?string, max: int}
      */
-    public static function view(Db $db, array $typed, int $max, string $removed, ?string $bad = null, ?string $badText = null): array
+    public static function view(Db $db, array $typed, int $max, string $removed, ?string $bad = null, ?string $badText = null, ?int $orderOf = null): array
     {
         $new = self::read($typed[self::FIELD] ?? null, $max, false);
         $gone = self::removedLines($typed, $removed);
         // A saved line whose item was changed in place (a new line that replaces it, KG22) is drawn as that new line, in its place.
         $swapped = [];
         $rows = [];
-        foreach (self::rows($db, $new) as $r) {
+        foreach (self::rows($db, $new, $orderOf) as $r) {
             if ($r['line'] !== '' && isset($gone[(int) $r['line']]) && !isset($swapped[(int) $r['line']])) {
                 $swapped[(int) $r['line']] = $r;
             } else {

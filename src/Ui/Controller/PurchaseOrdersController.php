@@ -771,7 +771,7 @@ final class PurchaseOrdersController
             // The lines' grid (docs/decisions.md KG): the new lines typed and the lines removed (drawn again after a refusal), the row a
             // refusal is about, the order's limit; the VAT the script works the totals out with (each code's rate and words; a new line's
             // code: the supplier's, else the setting, as the service sets it), the server's figures win on the save.
-            'grid' => DocGrid::view($ctx->db, $typed, PurchaseOrders::MAX_LINES, 'line_%d_remove', $extra['gridBad'] ?? null, $extra['gridBadText'] ?? null),
+            'grid' => DocGrid::view($ctx->db, $typed, PurchaseOrders::MAX_LINES, 'line_%d_remove', $extra['gridBad'] ?? null, $extra['gridBadText'] ?? null, $supplierId ?? 0),
             'gridVat' => self::gridVat($ctx, $supplierId),
         ];
     }
