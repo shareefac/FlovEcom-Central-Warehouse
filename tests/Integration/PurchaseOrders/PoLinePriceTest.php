@@ -50,7 +50,7 @@ final class PoLinePriceTest extends ArrivalsTestCase
         $r = $this->pos->addSupplierItem($buyer, $e->id, $e->version, (int) $siCase['id']);
         $r = $this->pos->addLine($buyer, $e->id, $r['document']->version, sprintf('CW-%06d', $loose));
         self::assertSame('added', $r['status']);
-        $r = $this->pos->addLineLive($buyer, $e->id, ['sku_id' => $loose, 'units_per_pack' => 6], 1, null, str_repeat('c', 32));
+        $r = $this->pos->addLineLive($buyer, $e->id, ['sku_id' => $loose, 'units_per_pack' => 6], 1, null, str_repeat('c', 16));
         self::assertSame(['11.6665', '1.1500', '6.9000'], $this->linePrices($e->id));
         // Reading them wrote nothing on file.
         self::assertSame(['12.0000', '3.3000', null], self::$db->column('SELECT last_pack_price FROM supplier_item WHERE supplier_id = ? ORDER BY id', [$sid]));

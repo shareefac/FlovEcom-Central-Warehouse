@@ -51,10 +51,10 @@ final class Migration0109Test extends IntegrationTestCase
             'setting' => $db->all('SELECT CAST(value_json AS CHAR) AS v, provisional, updated_actor FROM app_setting WHERE setting_key = ?', [self::KEY]),
             'history' => $db->all("SELECT version, action, CAST(state AS CHAR) AS state, CAST(before_state AS CHAR) AS before_state, reason, actor, staff_user_id FROM config_change "
                 . "WHERE subject_type = 'setting' AND subject_key = ? ORDER BY version", [self::KEY]),
-            'audit' => $db->all("SELECT actor, staff_user_id, entity_type, entity_id, CAST(detail AS CHAR) AS detail FROM audit_log WHERE action = 'setting.change' ORDER BY id"),
+            'audit' => $db->all("SELECT actor, staff_user_id, entity_type, entity_id, CAST(detail AS CHAR) AS detail FROM audit_log WHERE action = 'setting.change' AND entity_id = ? ORDER BY id", [self::KEY]),
             'others' => [$db->all('SELECT setting_key, CAST(value_json AS CHAR) AS v, provisional, updated_actor FROM app_setting WHERE setting_key <> ? ORDER BY setting_key', [self::KEY]),
                 (int) $db->value("SELECT COUNT(*) FROM config_change WHERE NOT (subject_type = 'setting' AND subject_key = ?)", [self::KEY]),
-                (int) $db->value("SELECT COUNT(*) FROM audit_log WHERE action <> 'setting.change'"),
+                (int) $db->value("SELECT COUNT(*) FROM audit_log WHERE action <> 'setting.change' OR entity_id <> ?", [self::KEY]),
                 $db->column("SELECT CONCAT(table_name, '.', column_name, ':', column_type) FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY 1")],
         ];
     }

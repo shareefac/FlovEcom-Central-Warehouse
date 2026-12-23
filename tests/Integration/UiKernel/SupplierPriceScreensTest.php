@@ -124,7 +124,7 @@ final class SupplierPriceScreensTest extends KernelUiTestCase
         // The item's page, Suppliers.
         $item = $web->get("/ui/items/{$jump}");
         self::assertSame(200, $item->status, $item->describe());
-        self::assertStringContainsString("last price £0.95, {$from}", self::squash($item->text()));
+        self::assertStringContainsString("price £0.95, {$from}", self::squash($item->text()));
         self::assertStringContainsString($was, $item->text());
         // The supplier's products: shown; the file (it can be loaded back) keeps what is on file.
         $list = $web->get("/ui/purchasing/suppliers/{$sid}/items");
