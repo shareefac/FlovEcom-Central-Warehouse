@@ -119,32 +119,57 @@ final class SupplierPricesTest extends ArrivalsTestCase
     }
 
     /**
-     * An invoice made final between the two reads (each reads what is there at its own moment): the delivery it bills and the invoice are both found, or
-     * the delivery alone, never neither, so an older price is never shown as the newest.
+     * The deliveries and the invoices are read in ONE statement, so both at one moment (docs/decisions.md SP1): an invoice made final, or taken back, while
+     * the prices are read never hides both the delivery it bills and itself, so an older price is never shown as the newest. Whatever another process
+     * does right after that statement, the answer is the one of its moment.
      */
-    public function testAnInvoiceMadeFinalBetweenTheReadsNeverHidesBoth(): void
+    public function testAnInvoiceMadeFinalOrTakenBackDuringTheReadsNeverHidesBoth(): void
     {
         ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Between Reads Ltd');
         $sid = (int) $s['id'];
-        $sku = self::makeSku('Between reads item');
-        $this->supply($buyer, $sid, $sku, 1, '1.0000', '-25 days');
-        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 3);
         $rec = TestDb::connect();
         $rec->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [HookStatement::class, []]);
-        $bill = null;
-        HookStatement::$hook = function (string $sql) use (&$bill, $desk, $g): void {
-            if (str_contains($sql, 'JOIN sinv_line sl') || str_contains($sql, 'JOIN grn_line gl')) {
+        $during = function (int $sku, callable $what) use ($rec, $sid): array {
+            $seen = [];
+            HookStatement::$hook = static function (string $sql) use (&$seen, $what): void {
+                $kinds = array_values(array_filter(['grn_line gl', 'sinv_line sl'], static fn (string $t): bool => str_contains($sql, 'JOIN ' . $t)));
+                if ($kinds !== []) {
+                    $seen[] = $kinds;
+                    if (count($seen) === 1) {
+                        $hook = HookStatement::$hook;
+                        HookStatement::$hook = null;
+                        $what();
+                        HookStatement::$hook = $hook;
+                    }
+                }
+            };
+            try {
+                $r = (new SupplierPrices($rec))->one($sid, $sku, 1);
+            } finally {
                 HookStatement::$hook = null;
-                $bill = $this->billed($desk, $g, '2.3000');
             }
+            return [$seen, $r['pack_price'] ?? null, $r['source'] ?? null, $r['ref'] ?? null];
         };
-        try {
-            $r = (new SupplierPrices($rec))->one($sid, $sku, 1);
-        } finally {
-            HookStatement::$hook = null;
-        }
-        self::assertSame('posted', $bill?->status, 'the invoice came in between');
-        self::assertSame(['2.3000', 'invoice', $bill->number], [$r['pack_price'] ?? null, $r['source'] ?? null, $r['ref'] ?? null]);
+        $both = [['grn_line gl', 'sinv_line sl']];
+        // Made final right after they are read: the delivery, as it was at that moment.
+        $sku = self::makeSku('Between reads made final');
+        $this->supply($buyer, $sid, $sku, 1, '1.0000', '-25 days');
+        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 3);
+        $bill = null;
+        $got = $during($sku, function () use (&$bill, $desk, $g): void { $bill = $this->billed($desk, $g, '2.3000'); });
+        self::assertSame('posted', $bill?->status);
+        self::assertSame(['2.1000', 'delivery', $g->number], array_slice($got, 1), 'made final meanwhile: never the older price on file');
+        self::assertSame($both, $got[0], 'one statement for both');
+        self::assertSame(['2.3000', 'invoice'], array_slice($this->price($sid, $sku), 0, 2), 'the next read');
+        // Taken back right after they are read: the invoice's price, as it was at that moment.
+        $sku = self::makeSku('Between reads taken back');
+        $this->supply($buyer, $sid, $sku, 1, '1.0000', '-25 days');
+        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 3);
+        $bill = $this->billed($desk, $g, '2.3000');
+        $got = $during($sku, function () use ($desk, $bill): void { $this->invoices->reverse($desk, $bill->id, 'entered_in_error', null); });
+        self::assertSame(['2.3000', 'invoice', $bill->number], array_slice($got, 1), 'taken back meanwhile: never the older price on file');
+        self::assertSame($both, $got[0]);
+        self::assertSame(['2.1000', 'delivery'], array_slice($this->price($sid, $sku), 0, 2), 'the next read');
     }
 
     /** An invoice of goods on their way, then the delivery made from it: the delivery is billed by it (goods_receipt_invoice). */
@@ -282,7 +307,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         RecordingStatement::$sql = [];
         $all = (new SupplierPrices($rec))->of($rows);
         $n = count(RecordingStatement::$sql);
-        self::assertLessThanOrEqual(4, $n, 'one read of each kind for up to 500 products');
+        self::assertLessThanOrEqual(3, $n, 'the prices on file, the corrections, then the deliveries with the invoices: for up to 500 products');
         self::assertSame(array_keys($rows), array_keys($all), 'the caller\'s own keys, every one');
         foreach ($rows as $k => $r) {
             self::assertSame($this->prices()->one($sid, (int) $r['sku_id'], (int) $r['units_per_pack']), $all[$k], $k);

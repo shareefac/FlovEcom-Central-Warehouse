@@ -287,9 +287,11 @@ final class PoDraftPriceTest extends ArrivalsTestCase
 
     /**
      * A box saved with the product and pack the line has already (its own supplier item; or, of an item alone, the same item and items per pack): not
-     * another product, so its price stays unless one is sent with it. Another pack of the item is another product, as before.
+     * another product, so its price stays when none is sent with it. A price sent with it is taken, an EMPTY one too: the page's box is empty (another
+     * product was chosen in between), so the line has no price and Confirm asks; never the old one behind an empty box. Another pack of the item is
+     * another product, as before.
      */
-    public function testTheSameProductChosenAgainKeepsItsPrice(): void
+    public function testTheSameProductChosenAgainKeepsItsPriceUnlessOneIsSent(): void
     {
         ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Same Again Ltd');
         $sid = (int) $s['id'];
@@ -303,13 +305,19 @@ final class PoDraftPriceTest extends ArrivalsTestCase
         $id = $d->id;
         $same = [1 => ['supplier_item_id' => (int) $si['id']], 2 => ['sku_id' => $loose, 'units_per_pack' => '12']];
         foreach ($same as $uid => $f) {
-            foreach ([$f, $f + ['pack_price' => ''], $f + ['pack_price' => null]] as $sent) {
-                self::assertSame('unchanged', $this->box($buyer, $id, $uid, $sent), "line {$uid}");
-            }
-            self::assertSame('saved', $this->box($buyer, $id, $uid, $f + ['packs' => '7', 'pack_price' => '']), "line {$uid}");
+            self::assertSame('unchanged', $this->box($buyer, $id, $uid, $f), "line {$uid}");
+            self::assertSame('saved', $this->box($buyer, $id, $uid, $f + ['packs' => '7']), "line {$uid}");
         }
         self::assertSame(['11.0000', '9.5000'], $this->linePrices($id));
         self::assertSame([7, 7], array_map('intval', self::$db->column('SELECT packs FROM po_line WHERE document_id = ? ORDER BY line_no', [$id])));
+        // An empty price sent with it: no price, though the supplier has one (£12.50; £0.90 a unit).
+        foreach ($same as $uid => $f) {
+            foreach (['', ' ', null] as $n => $empty) {
+                self::assertSame($n === 0 ? 'saved' : 'unchanged', $this->box($buyer, $id, $uid, $f + ['pack_price' => $empty]), "line {$uid}");
+            }
+        }
+        self::assertSame(['0.0000', '0.0000'], $this->linePrices($id));
+        self::assertSame('lines_without_price', self::refusal(fn () => $this->pos->approve($buyer, $id, $this->docs->get($id)->version))->errorCode);
         // A price sent with it is taken; a price emptied by itself is no price, and stays none when the product is chosen again.
         $this->box($buyer, $id, 1, $same[1] + ['pack_price' => '10.7500']);
         $this->box($buyer, $id, 2, ['pack_price' => '']);
