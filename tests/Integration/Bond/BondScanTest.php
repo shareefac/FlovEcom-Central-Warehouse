@@ -14,8 +14,9 @@ use CW\Ui\Words;
 /**
  * CW-1308 (docs/decisions.md SC1-SC10; the owner, 23 Dec 2026: "when i scan the code ... it load the product then staff just have to enter in the qunity
  * taken"): what a scan on New take-out is answered (GET /ui/bond/choices/scan: a place's label, a product's barcode or CW number), and the bar on the
- * form, as served through the real /ui kernel. The script (the queue, the cursor, Units) is driven for real by the change's own end-to-end run; what a
- * take-out posts, its guards and its rights are the other Bond tests' and did not change.
+ * form, as served through the real /ui kernel. NOTHING here runs app.js: the script (the queue, the cursor, Units, the lists, the note) is driven key by key by
+ * tools/bond/js/scan.js, a required step after a change of its two blocks (docs/dev.md). What a take-out posts, its guards and its rights are the other Bond
+ * tests' and did not change.
  */
 final class BondScanTest extends KernelUiTestCase
 {
@@ -178,7 +179,15 @@ final class BondScanTest extends KernelUiTestCase
         self::assertSame(self::says('unknown', 'blue razz'), $scan('blue razz'), 'a scan names one thing exactly: words are the dropdown\'s');
         $none = $this->allowed('Cola Ice 20mg', 50);
         self::barcode('5056168800073', $none);
-        self::assertSame(self::says('none_held', 'Cola Ice 20mg'), $scan('5056168800073'));
+        self::assertSame(self::says('none_held', '5056168800073'), $scan('5056168800073'));
+        // An item that was never in the bond: what was scanned is said again, never its name (a bond keeper sees the bond's items only)
+        $other = $this->item('strict', 50, 'Never In The Bond 10mg');
+        self::barcode('5056168877771', $other);
+        foreach (['5056168877771', self::cwNo($other), '#' . $other] as $q) {
+            $r = $web->get(self::SCAN, ['q' => $q]);
+            self::assertSame(self::says('none_held', $q), self::read($r), $q);
+            self::assertStringNotContainsString('Never In The Bond', $r->body);
+        }
         // A number that is one item's barcode and another's CW number: the barcode, as the form's box reads it
         self::barcode(substr(self::cwNo($none), 3), $this->blue);
         self::assertSame($no . ' Blue Razz Gummy Bear 5mg', $scan(substr(self::cwNo($none), 3))[0][0][0] ?? null);
@@ -195,6 +204,12 @@ final class BondScanTest extends KernelUiTestCase
             $c->scan($this->bondId, $q);
             self::assertLessThanOrEqual(1, $asked() - $before, json_encode($q) . ': one statement at most');
         }
+        // Its right is the record's (bond.record), not the look's (bond.view): today both belong to the same jobs, so the route itself is read
+        $access = [];
+        foreach ($this->kernel()->router()->routes() as $route) {
+            $access["{$route->method} {$route->pattern}"] = $route->access;
+        }
+        self::assertSame(['bond.record', 'bond.record'], [$access['GET ' . self::SCAN] ?? null, $access['POST /ui/bond/take-outs'] ?? null]);
         foreach (['stock_controller' => 200, 'buyer' => 403, 'viewer' => 403] as $job => $status) {
             self::assertSame($status, $this->signIn($this->uiUser($job))->get(self::SCAN, ['q' => 'A1-1'])->status, $job);
         }
@@ -228,7 +243,7 @@ final class BondScanTest extends KernelUiTestCase
             $box = $x->query($bar . '//input[@id="bond-scan"][@type="text"]')->item(0);
             self::assertInstanceOf(\DOMElement::class, $box);
             self::assertFalse($box->hasAttribute('name'));
-            self::assertSame(1, $x->query($bar . '//p[@role="status"]')->length);
+            self::assertSame(1, $x->query($bar . '//p[@role="status"][@id="bond-scan-said"]')->length, 'a units box without its units points to the sentence');
             foreach ($x->query($bar)->item(0)->attributes ?? [] as $a) {
                 self::assertTrue(in_array($a->nodeName, ['hidden', 'data-bond-scan', 'data-start'], true) || trim((string) $a->nodeValue) !== '', $a->nodeName);
             }
