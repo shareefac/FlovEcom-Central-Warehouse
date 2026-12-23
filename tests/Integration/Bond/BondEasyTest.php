@@ -443,6 +443,9 @@ final class BondEasyTest extends KernelUiTestCase
         $many = $web->post('/ui/bond/items', ['csrf' => $t, 'do' => 'admit', 'items' => implode(',', range(1, BondService::ADMIT_MAX + 1))]);
         self::assertSame([422, 'admit_too_many'], [$many->status, $many->errorCode()]);
         self::assertStringContainsString((string) BondService::ADMIT_MAX, Words::BOND_ERROR['admit_too_many'], 'the words name the real number');
+        // an id sent twice is one item (BE12): 50 of them and one again is not too many (these are no items: that is what is said)
+        $twice = $web->post('/ui/bond/items', ['csrf' => $t, 'do' => 'admit', 'items' => implode(',', range(900001, 900000 + BondService::ADMIT_MAX)) . ',900001']);
+        self::assertSame([404, 'unknown_sku'], [$twice->status, $twice->errorCode()], $twice->describe());
         self::assertSame($n + 3, $rows());
         // The keeper of no such right: refused by the service too, none written
         try {

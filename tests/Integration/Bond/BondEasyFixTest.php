@@ -6,6 +6,7 @@ namespace CW\Tests\Integration\Bond;
 
 use CW\Bond\BondChoices;
 use CW\Bond\BondService;
+use CW\Bond\BondViews;
 use CW\Caller;
 use CW\Tests\Support\KernelUiTestCase;
 use CW\Tests\Support\StatementHook;
@@ -720,5 +721,102 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertSame(['reason_required', $say('reason_required', 3), ['reason_3']], $send(['item_3' => self::cwNo($cola), 'counted_3' => '2']));
         self::assertSame(['not_admitted', $say('not_admitted', 3), ['item_3']], $send(['item_3' => self::cwNo($not), 'counted_3' => '2', 'reason_3' => 'found here']));
         self::assertSame(100, self::held($ice, 'A2'));
+    }
+
+    // ---- the outside review (BE29), 23 Dec 2026 ------------------------------------------------------------------------------------------------
+
+    /** The outside review, 5: "CW-12-34" and More lines (or a refusal) wrote CW-000012 in the box; the next Save booked it. */
+    public function testWhatIsNoItemStaysAsItWasTypedAndBooksNothing(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 900);
+        $this->putIn($ice, 'A2', 100);
+        $docs = static fn (): int => (int) self::$db->value('SELECT COUNT(*) FROM bond_doc');
+        $n = $docs();
+        $v = new BondViews(self::$db);
+        $no = self::cwNo($ice);
+        foreach (["CW-{$ice}-34", "{$no}-34", "{$no}/2", "{$no}.5", "{$no}x", "{$no}9", "CW-{$ice}", 'CW-0' . substr($no, 3), "CW-{$ice} Banana", "{$no},"] as $typed) {
+            self::assertNull($v->skuFromText($typed), $typed);
+            foreach (['put-ins' => ['place_1' => 'A3'], 'take-outs' => ['place_1' => 'A2'], 'moves' => ['from_1' => 'A2', 'to_1' => 'A3']] as $path => $at) {
+                $sent = ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '3', 'item_1' => $typed, 'qty_1' => '5'] + $at;
+                $more = $web->post('/ui/bond/' . $path, ['action' => 'more'] + $sent);
+                self::assertSame($typed, self::attr($more, '//input[@name="item_1"]', 'value'), "{$path}, More lines: as it was typed");
+                self::assertSame('', self::texts($more, '//span[@data-bond-of]')[0] ?? null, 'and no figure of another item');
+                $r = $web->post('/ui/bond/' . $path, $sent);
+                self::assertSame([422, 'form_item'], [$r->status, $r->errorCode()], "{$path} {$typed}: " . $r->describe());
+                self::assertSame($typed, self::attr($r, '//input[@name="item_1"]', 'value'), "{$path}, refused: as it was typed");
+            }
+        }
+        self::assertSame($n, $docs());
+        $id = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A2'))['doc_id'];
+        self::assertSame('form_item', $web->post("/ui/bond/counts/{$id}/post", ['csrf' => $t, 'version' => '1', 'rows' => '4', 'item_1' => "{$no}-34", 'counted_1' => '100'])->errorCode());
+        $new = $this->item('strict', 5, 'Not allowed yet 10mg');
+        self::assertSame('form_item', $web->post('/ui/bond/items', ['csrf' => $t, 'do' => 'admit', 'item' => self::cwNo($new) . '-34'])->errorCode());
+        self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM bond_item WHERE sku_id = ?', [$new]));
+        // written whole it is the item, with or without its name, in small letters too: named in full, as before
+        foreach ([$no, strtolower($no), "{$no} Banana Ice 20mg", "{$no}\u{a0}Banana Ice"] as $typed) {
+            self::assertSame($ice, $v->skuFromText($typed), $typed);
+            $more = $web->post('/ui/bond/put-ins', ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'action' => 'more', 'rows' => '3', 'item_1' => $typed, 'place_1' => 'A3', 'qty_1' => '5']);
+            self::assertSame("{$no} Banana Ice 20mg", self::attr($more, '//input[@name="item_1"]', 'value'), $typed);
+        }
+    }
+
+    /** The outside review, 10: more than the paid orders are short of marked line 1 and its product, not the line that goes over it. */
+    public function testATakeOutOverThePaidShortageMarksTheLineThatGoesOver(): void
+    {
+        $this->makeBond();
+        $site = $this->site('vpg', 'live');
+        $ice = $this->allowed('Banana Ice 20mg', 20);
+        $this->putIn($ice, 'A2', 10);
+        $this->putIn($ice, 'A3', 10);
+        $this->listing($site, 'V1', $ice);
+        $this->ok($this->commit($site, 'R-1', [self::line('V1', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8')], 'unreserved'));
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $send = static fn (array $f): UiResponse => $web->post('/ui/bond/take-outs', ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'release' => '1', 'rows' => '3'] + $f);
+        $two = ['item_1' => self::cwNo($ice), 'place_1' => 'A2', 'qty_1' => '5', 'item_3' => self::cwNo($ice), 'place_3' => 'A3', 'qty_3' => '5'];
+        $r = $send($two);
+        self::assertSame([409, 'over_shortage'], [$r->status, $r->errorCode()], $r->describe());
+        self::assertSame([['qty_3'], ['item_3']], array_slice(self::refusal($r), 1), 'five and five, eight are short: the second five go over it');
+        self::assertSame([['qty_1'], ['item_1']], array_slice(self::refusal($send(['qty_1' => '9'] + $two)), 1), 'the first line alone is over');
+        self::assertSame(303, $send(['qty_3' => '3'] + $two)->status, 'eight are taken');
+    }
+
+    /** The outside review, 11: the places were cut at 200 before they were counted: "and 196 more" for an item on 201 of them. */
+    public function testEveryPlaceOfAnItemIsCounted(): void
+    {
+        $this->makeBond();
+        $this->svc->addBay(self::sys(), 'B', 3, 70, 'many places');
+        $ice = $this->allowed('Banana Ice 20mg', 500);
+        self::$db->exec("INSERT INTO bond_stock (place_id, sku_id, qty) SELECT id, ?, 1 FROM bond_place WHERE parent_id IS NOT NULL AND code LIKE 'B%' ORDER BY sort_key LIMIT 205", [$ice]);
+        $page = $this->signIn($this->uiUser('stock_controller'))->get("/ui/items/{$ice}");
+        self::assertSame(['B1-1, B1-2, B1-3, B1-4 ' . Words::say('BOND', 'more_items', 201)], self::texts($page, '//div[contains(@class, "item-bond")]/p[@class="step-sub"]'));
+    }
+
+    /** The outside review, 12: By item offered "Take out" for an item whose only place is being counted: a form with no place to choose. */
+    public function testByItemSaysBeingCountedWhenNothingCanLeaveIt(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $ice = $this->allowed('Banana Ice 20mg', 900);
+        $cola = $this->allowed('Cola 5mg', 90);
+        $this->putIn($ice, 'A2', 100);
+        $this->putIn($cola, 'A3', 9);
+        $this->putIn($cola, 'A1-1', 9);
+        $sheet = fn (string $code): int => $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place($code))['doc_id'];
+        $does = static function () use ($web): array {
+            $r = $web->get('/ui/bond/by-item');
+            return array_combine(self::texts($r, '//td[contains(@class, "bond-do")]/preceding-sibling::th/text()[1]'), self::texts($r, '//td[contains(@class, "bond-do")]/a/@href'));
+        };
+        $new = '/ui/bond/take-outs/new?sku=';
+        self::assertSame(['Banana Ice 20mg' => $new . $ice, 'Cola 5mg' => $new . $cola], $does());
+        $of = [$sheet('A2'), $sheet('A3')];
+        self::assertSame(['Banana Ice 20mg' => '/ui/bond/counts/' . $of[0], 'Cola 5mg' => $new . $cola], $does(), 'its only place is being counted; the other one has a place left');
+        self::assertSame([Words::BOND['being_counted']], self::texts($web->get('/ui/bond/by-item'), '//td[contains(@class, "bond-do")]/a[starts-with(@href, "/ui/bond/counts/")]'));
+        $of[] = $sheet('A1-1');
+        self::assertStringStartsWith('/ui/bond/counts/', $does()['Cola 5mg'], 'both its places are being counted');
+        self::assertSame(3, count($of));
     }
 }

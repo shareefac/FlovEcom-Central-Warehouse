@@ -193,6 +193,45 @@ final class BondScanTest extends KernelUiTestCase
         self::assertSame($no . ' Blue Razz Gummy Bear 5mg', $scan(substr(self::cwNo($none), 3))[0][0][0] ?? null);
     }
 
+    /** The outside review, 4 (BE29): "00001236", a barcode nobody has, named CW-001236 and its product went on the line. */
+    public function testANumberOfEightFiguresIsABarcodeNeverACwNumber(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $scan = static fn (string $q): array => self::read($web->get(self::SCAN, ['q' => $q]));
+        $list = static function (string $q, string $kind = 'take_out') use ($web): array {
+            $r = $web->get('/ui/bond/choices/' . ($kind === 'admit' ? 'admit' : 'products'), ['kind' => $kind, 'q' => $q]);
+            self::assertSame(200, $r->status, $r->describe());
+            $xp = new \DOMXPath($r->dom());
+            return [$xp->query('//li')->length, $xp->query('//li[@data-exact]')->length];
+        };
+        $no = $this->blue;
+        foreach (['%08d', '%09d', '%010d'] as $as) {
+            $q = sprintf($as, $no);
+            self::assertSame(self::says('unknown', $q), $scan($q), "{$q}: a barcode nobody has");
+            foreach (['put_in', 'take_out', 'move', 'count', 'admit'] as $kind) {
+                self::assertSame([0, 0], $list($q, $kind), "{$q} in the list of {$kind}: not even a row");
+            }
+            foreach (['/ui/bond', '/ui/bond/by-item', '/ui/bond/put-ins', '/ui/bond/items'] as $path) {
+                self::assertSame(0, (new \DOMXPath($web->get($path, ['q' => $q])->dom()))->query('//main//table/tbody/tr')->length, "{$path}, {$q}");
+            }
+        }
+        // seven figures are no CW label either: a scan names nothing, a list may show it, never as named exactly
+        $seven = sprintf('%07d', $no);
+        self::assertSame(self::says('unknown', $seven), $scan($seven));
+        self::assertSame([1, 0], $list($seven));
+        self::assertSame(0, $list((string) $no)[1], 'a short number is a row of a search, not exact, as before');
+        // the six figures of a CW label, and a number with its mark: that item, as before
+        foreach ([sprintf('%06d', $no), '#' . $no, 'CW-' . $no, 'cw ' . $no, self::cwNo($no)] as $q) {
+            self::assertSame([[[self::cwNo($no) . ' Blue Razz Gummy Bear 5mg', 'A1-1', '3600']], ''], $scan($q), $q);
+            self::assertSame(1, $list($q)[1], "{$q}: named exactly");
+        }
+        // and a barcode of eight figures is its own item's
+        self::barcode(sprintf('%08d', $no), $this->ice);
+        self::assertSame(self::cwNo($this->ice) . ' Banana Ice 20mg', $scan(sprintf('%08d', $no))[0][0][0] ?? null);
+        self::assertSame([1, 1], $list(sprintf('%08d', $no)));
+    }
+
     public function testTheAnswerIsOneReadForWhoRecordsInTheBond(): void
     {
         $this->makeBond();
