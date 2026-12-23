@@ -4480,7 +4480,8 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
 .bp-name { color: var(--ink); overflow-wrap: anywhere; }
 .bp-own { color: var(--ink-muted); font-weight: 400; }
 .bp-code { color: var(--ink-muted); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
-.bond-bad .bp-field > .bp-box, .bond-bad input.short { border-color: var(--st-red); }
+.bond-bad .bp-field > .bp-box, .bond-bad input.short, .bp-field.is-loose > .bp-box { border-color: var(--st-red); }
+.bp-field.is-loose .bp-code { color: var(--sf-red-ink); } /* words typed and not chosen: they stay and say so (BE21) */
 .bp-panel {
   position: fixed; z-index: 82; top: 0; left: 0; display: flex; flex-direction: column; width: 36rem; max-width: 100vw; margin: 0; padding: 0; overflow: hidden;
   background: var(--card); color: var(--ink-body); border: 1px solid var(--hairline); border-radius: var(--r-12); box-shadow: var(--shadow-float);
@@ -4527,7 +4528,7 @@ table.bond-form-lines td.c-no { padding-top: 22px; }
 table.bond-form-lines td.c-field { padding-left: 8px; padding-right: 8px; }
 table.bond-form-lines th.c-product, table.bond-form-lines th.c-place, table.bond-form-lines th.c-units { padding-left: 8px; padding-right: 8px; }
 table.bond-form-lines td.c-units { display: table-cell; text-align: left; white-space: normal; }
-table.bond-form-lines input[type="text"] { min-height: 44px; }
+table.bond-form-lines input[type="text"], table.bond-count-table input[type="text"] { min-height: 44px; }
 table.bond-form-lines td.num input.short { width: 7rem; max-width: 100%; margin: 0; text-align: right; }
 .bond-of { display: block; margin-top: 4px; color: var(--ink-muted); font: 400 13px/18px var(--font); font-variant-numeric: tabular-nums; }
 .bond-of:empty, .bond-over:empty { display: none; }
@@ -4548,8 +4549,9 @@ table.bond-form-lines td.num input.short { width: 7rem; max-width: 100%; margin:
 .bond-form > .table-wrap { margin-bottom: 0; }
 .bond-total { margin: 0; color: var(--ink); font: 600 14px/20px var(--font); font-variant-numeric: tabular-nums; }
 .bond-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
-.bond-form > fieldset.bond-words-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 14px; align-items: start; max-width: 56rem; }
-.bond-form > fieldset.bond-words-two > label { align-content: start; max-width: 36rem; }
+.bond-form > fieldset.bond-words-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 14px; align-items: start; }
+.bond-form > fieldset.bond-words-two > label { align-content: start; max-width: none; }
+.bond-form > fieldset.bond-words-two > label:only-of-type { grid-column: 1 / -1; } /* the note alone: as wide as the lines above it */
 
 /* The lists: the search, From, To and Show stand on one foot line at one height; the number and its date have their room; names in full, one under
    the other; what a row offers (Take out, Correct, Change) a small button at its end. */
@@ -4581,13 +4583,21 @@ details.bond-fix[open] { min-width: min(20rem, 100%); }
 details.bond-fix h2 { margin: 0; font: 600 16px/24px var(--font); }
 .bond-fix-what { margin: 0; color: var(--ink); font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
 @media (max-width: 699.98px), (pointer: coarse) { details.bond-fix > summary { min-height: 44px; } }
-@media (min-width: 700px) { html.js details.drawer.bond-fix[open]:not(.is-inline) { display: block; background: var(--card); } }
+@media (min-width: 700px) {
+  html.js details.drawer.bond-fix[open]:not(.is-inline) { display: block; background: var(--card); }
+  html.js details.drawer.bond-fix[open]:not(.is-inline) > summary { display: flex; border-width: 0 0 1px; border-radius: 0; }
+}
 /* The one way in to a new bond count is the head's button: with the script the closed form draws no second bar */
 html.js details.bond-by-head:not([open]) { display: none; }
 /* Places: the tick box right beside its place, what is on it, its units */
 table.bond-places-table th.c-tick, table.bond-places-table td.c-tick { width: 2.75rem; padding-right: 0; }
 table.bond-places-table th.c-at { width: 13rem; }
-.bond-quiet { margin: 0; }
+.bond-quiet, .bond-ask { margin: 0; }
+/* A narrow column: the search on its own line, From, To and Show together under it; the wide lists with less air between their columns, so they fit */
+@container (max-width: 740px) { .bond-find .tb-search { flex: 1 1 100%; } }
+@container (min-width: 640.02px) and (max-width: 780px) {
+  :is(table.bond-release, table.bond-journal, table.bond-take-outs, table.bond-lines-table) :is(th, td) { padding-left: 8px; padding-right: 8px; }
+}
 @container (max-width: 640px) {
   table.stack.bond-form-lines { table-layout: auto; }
   table.stack.bond-form-lines td.c-field[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; width: auto; padding: 6px 0; text-align: left; }
@@ -4599,7 +4609,10 @@ table.bond-places-table th.c-at { width: 13rem; }
   table.stack.bond-records th.c-head { white-space: normal; }
   table.stack th.bond-do, table.stack td.bond-do { width: auto; padding-top: 8px; text-align: left; }
   table.stack td.bond-do:empty { display: none; }
-  table.stack.bond-places-table td.c-tick { width: auto; }
+  table.stack.bond-places-table tr { grid-template-columns: auto minmax(0, 1fr); }
+  table.stack.bond-places-table td.c-tick { grid-column: 1; grid-row: 1; align-self: center; width: auto; }
+  table.stack.bond-places-table th.c-at { grid-column: 2; grid-row: 1; width: auto; }
+  table.stack.bond-form-lines tr.bond-rest:not(.bond-bad):not(:focus-within) { display: none; } /* one empty line is enough: the next comes when it is used */
 }
 @media print { .bp-panel, .bond-do { display: none; } }
 /* ==== end bond-easy ================================================================================================================ */

@@ -1,0 +1,450 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Tests\Integration\Bond;
+
+use CW\Bond\BondChoices;
+use CW\Bond\BondService;
+use CW\Caller;
+use CW\Tests\Support\KernelUiTestCase;
+use CW\Tests\Support\StatementHook;
+use CW\Tests\Support\UiResponse;
+use CW\Ui\Controller\BondController;
+use CW\Ui\Words;
+
+/**
+ * CW-1306, the fix round after two testers (docs/decisions.md BE21-BE26): what the pages and the dropdowns' answers do now, as served through the real /ui
+ * kernel. The searches of the Bond lists find what the dropdown finds; a correction asks for the right number; a full place is not offered; the refused
+ * line is the one that asks too much; the tidy points of the lists, Places, the count sheet and the release list. The script's own half (words left in a
+ * list, "3,6", a double scan, the card layout's lines) is driven in the real app.js by the change's end-to-end run.
+ */
+final class BondEasyFixTest extends KernelUiTestCase
+{
+    private BondService $svc;
+    private int $bondId = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->svc = new BondService(self::$db, $this->stock, fn (): \DateTimeImmutable => $this->now);
+    }
+
+    protected function tearDown(): void
+    {
+        BondController::$releaseSource = null;
+        parent::tearDown();
+    }
+
+    private static function sys(): Caller
+    {
+        return Caller::system('bond_test');
+    }
+
+    private static function place(string $code): int
+    {
+        return (int) (self::$db->value('SELECT id FROM bond_place WHERE code = ?', [$code]) ?? self::fail("no place {$code}"));
+    }
+
+    private static function cwNo(int|string $sku): string
+    {
+        return sprintf('CW-%06d', (int) $sku);
+    }
+
+    /** The bond with bay A: the levels A1 (split into A1-1 .. A1-3), A2 and A3. */
+    private function makeBond(): void
+    {
+        $this->bondId = $this->svc->createWarehouse(self::sys(), 'BOND', 'Bonded warehouse', 'the HMRC trial');
+        $this->svc->addBay(self::sys(), 'A', 3, 0, 'the first bay');
+        $this->svc->splitLevel(self::sys(), self::place('A1'), 3, 'three flavours');
+    }
+
+    private function allowed(string $name, int $here): int
+    {
+        $sku = $this->item('strict', $here, $name);
+        $this->svc->admit(self::sys(), $sku);
+        return $sku;
+    }
+
+    private function putIn(int $sku, string $code, int $qty): int
+    {
+        return $this->svc->putIn(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $sku, 'place_id' => self::place($code), 'qty' => $qty]])['doc_id'];
+    }
+
+    private static function held(int $sku, string $code): int
+    {
+        return (int) (self::$db->value('SELECT qty FROM bond_stock WHERE place_id = ? AND sku_id = ?', [self::place($code), $sku]) ?? 0);
+    }
+
+    private static function xp(UiResponse $r): \DOMXPath
+    {
+        return new \DOMXPath($r->dom());
+    }
+
+    private static function flat(string $s): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', $s));
+    }
+
+    /** @return list<string> the trimmed texts of what $query finds */
+    private static function texts(UiResponse $r, string $query): array
+    {
+        $out = [];
+        foreach (self::xp($r)->query($query) ?: [] as $n) {
+            $out[] = self::flat((string) $n->textContent);
+        }
+        return $out;
+    }
+
+    private static function many(UiResponse $r, string $query): int
+    {
+        $n = self::xp($r)->query($query);
+        return $n === false ? 0 : $n->length;
+    }
+
+    private static function attr(UiResponse $r, string $query, string $name): string
+    {
+        $n = self::xp($r)->query($query);
+        $el = $n === false ? null : $n->item(0);
+        self::assertInstanceOf(\DOMElement::class, $el, $query);
+        return $el->getAttribute($name);
+    }
+
+    /** @return list<string> the codes a dropdown's answer offers (the greyed ones left out) */
+    private static function offered(UiResponse $r): array
+    {
+        self::assertSame(200, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
+        $out = [];
+        foreach (self::xp($r)->query('//*[@data-bond-fragment]//li[not(@data-off)]') ?: [] as $li) {
+            $out[] = $li instanceof \DOMElement ? $li->getAttribute('data-code') : '?';
+        }
+        return $out;
+    }
+
+    // ---- the searches ------------------------------------------------------------------------------------------------------------------------
+
+    /** Tester 2, M1: "elux banana", "banana elux" and the barcode printed on the row gave 0 rows on Bond stock while the dropdown found the item. */
+    public function testTheBondListsFindWhatTheDropdownFinds(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $ice = $this->allowed('Elux Legend Banana Ice 20mg', 403);
+        $cola = $this->allowed('Gummy Cola 5mg', 90);
+        self::$db->exec("INSERT INTO sku_barcode (barcode, sku_id, source) VALUES ('5056168833440', ?, 'test')", [$ice]);
+        $this->putIn($cola, 'A2', 9);
+        $this->putIn($ice, 'A1-2', 100);
+        $this->svc->move(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $ice, 'from_place_id' => self::place('A1-2'), 'to_place_id' => self::place('A3'), 'qty' => 30]]);
+        $this->svc->move(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $cola, 'from_place_id' => self::place('A2'), 'to_place_id' => self::place('A3'), 'qty' => 1]]);
+        $this->svc->takeOut(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $ice, 'place_id' => self::place('A3'), 'qty' => 5]]);
+        $this->svc->takeOut(self::sys(), bin2hex(random_bytes(16)), [['sku_id' => $cola, 'place_id' => self::place('A2'), 'qty' => 2]]);
+        $pages = ['/ui/bond', '/ui/bond/by-item', '/ui/bond/put-ins', '/ui/bond/take-outs', '/ui/bond/moves', '/ui/bond/journal', '/ui/bond/items'];
+        foreach (['elux banana', 'banana elux', '5056168833440', '05056168833440', self::cwNo($ice), 'cw' . $ice, self::cwNo($ice) . ' Elux Legend Banana Ice 20mg', 'anana Ic'] as $q) {
+            foreach ($pages as $path) {
+                $r = $web->get($path, ['q' => $q]);
+                self::assertSame(200, $r->status, "{$path} {$q}: " . $r->describe() . ' ' . implode(' | ', self::$log));
+                $names = implode(' | ', self::texts($r, '//main//table/tbody'));
+                self::assertStringContainsString('Elux Legend Banana Ice 20mg', $names, "{$path}: \"{$q}\" finds it");
+                self::assertStringNotContainsString('Gummy Cola', $names, "{$path}: \"{$q}\" finds nothing else");
+            }
+            foreach (['/ui/bond/take-outs.csv', '/ui/bond/journal.csv'] as $file) {
+                $csv = $web->get($file, ['q' => $q]);
+                self::assertSame(200, $csv->status, $csv->describe());
+                self::assertStringContainsString('Elux Legend Banana Ice 20mg', $csv->body, "{$file}: the file holds what the page shows");
+                self::assertStringNotContainsString('Gummy Cola', $csv->body);
+            }
+        }
+        // what the lists found before, they still do: a place, a record's number; and nothing where there is nothing
+        self::assertCount(1, self::texts($web->get('/ui/bond', ['q' => 'A1-2']), '//main//table/tbody/tr'));
+        self::assertCount(2, self::texts($web->get('/ui/bond/put-ins'), '//main//table/tbody/tr'));
+        $number = (string) self::$db->value("SELECT number FROM bond_doc WHERE kind = 'put_in' ORDER BY id LIMIT 1");
+        self::assertCount(1, self::texts($web->get('/ui/bond/put-ins', ['q' => $number]), '//main//table/tbody/tr'));
+        foreach ($pages as $path) {
+            self::assertSame(0, self::many($web->get($path, ['q' => 'elux cola']), '//main//table/tbody/tr'), $path);
+        }
+    }
+
+    /** Tester 1, 6: pasting an item (or a place) the way CW writes it found nothing. */
+    public function testAnItemOrAPlacePastedAsCwWritesItIsNamedExactly(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $ice = $this->allowed('Banana Ice 20mg', 403);
+        $other = $this->item('strict', 1, 'Banana Split 20mg');
+        $this->svc->renamePlace(self::sys(), self::place('A2'), 'Top shelf', 'its name');
+        $this->putIn($ice, 'A2', 100);
+        $exact = static fn (UiResponse $r): array => [self::texts($r, '//li[@data-exact]/@data-code'), self::many($r, '//li')];
+        foreach (['put_in', 'take_out', 'move', 'count'] as $kind) {
+            self::assertSame([[self::cwNo($ice)], 1], $exact($web->get('/ui/bond/choices/products', ['kind' => $kind, 'q' => self::cwNo($ice) . '  Banana Ice 20mg'])), $kind);
+        }
+        self::assertSame([[self::cwNo($other)], 1], $exact($web->get('/ui/bond/choices/admit', ['q' => self::cwNo($other) . ' Banana Split 20mg'])));
+        self::assertSame([['A2'], 1], $exact($web->get('/ui/bond/choices/places', ['side' => 'into', 'q' => 'a2 top shelf'])));
+        self::assertSame([['A2'], 1], $exact($web->get('/ui/bond/choices/places', ['side' => 'from', 'item' => (string) $ice, 'q' => 'A2 Top shelf'])));
+        self::assertSame([[], 0], $exact($web->get('/ui/bond/choices/places', ['side' => 'into', 'q' => 'A2 Bottom shelf'])), 'another name is not that place');
+    }
+
+    // ---- the places --------------------------------------------------------------------------------------------------------------------------
+
+    /** Tester 1, 8: a place that already holds the most different items a place may was offered, and the put-in then refused (place_full). */
+    public function testAFullPlaceIsOfferedOnlyForAnItemItHolds(): void
+    {
+        $this->makeBond();
+        $skus = [];
+        for ($i = 0; $i <= BondService::PLACE_ITEMS_MAX; $i++) {
+            $skus[] = $this->allowed(sprintf('Flavour %03d', $i), 3);
+        }
+        $extra = array_pop($skus);
+        $this->svc->putIn(self::sys(), bin2hex(random_bytes(16)), array_map(static fn (int $s): array => ['sku_id' => $s, 'place_id' => self::place('A2'), 'qty' => 1], $skus));
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $into = static fn (array $q): UiResponse => $web->get('/ui/bond/choices/places', ['side' => 'into'] + $q);
+        self::assertSame(['A1-1', 'A1-2', 'A1-3', 'A3'], self::offered($into(['item' => (string) $extra])));
+        self::assertSame(['A1-1', 'A1-2', 'A1-3', 'A3', 'A2'], self::offered($into(['item' => (string) $skus[0]])), 'more of an item it holds is fine');
+        self::assertSame(['A1-1', 'A1-2', 'A1-3', 'A3', 'A2'], self::offered($into([])), 'no product yet: nothing to judge by');
+        $named = $into(['item' => (string) $extra, 'q' => 'A2']);
+        self::assertSame([], self::offered($named));
+        self::assertSame([Words::say('BOND', 'pick_off_full', BondService::PLACE_ITEMS_MAX)], self::texts($named, '//li[@data-exact][@data-off]//span[contains(@class, "bp-why")]'), 'its label scanned says why');
+        // the script puts a place another line uses after the empty ones: the answer says which are empty
+        self::assertSame(4, self::many($into([]), '//li[@data-empty]'));
+        $c = new BondChoices(self::$db);
+        $asked = static fn (): int => (int) self::$db->one("SHOW SESSION STATUS LIKE 'Com_select'")['Value'];
+        $before = $asked();
+        $c->placesInto($this->bondId, 'a', $extra);
+        self::assertSame(1, $asked() - $before, 'one statement');
+    }
+
+    // ---- the form ----------------------------------------------------------------------------------------------------------------------------
+
+    /** Tester 1: two lines of one item that ask too much together: the refusal marks the line where the sum goes over, as the screen does. */
+    public function testTheRefusedLineIsTheOneThatAsksTooMuch(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 403);
+        $this->putIn($ice, 'A2', 100);
+        $sent = ['csrf' => $t, 'rows' => '5', 'item_1' => self::cwNo($ice), 'place_1' => 'A2', 'qty_1' => '60', 'item_3' => self::cwNo($ice), 'place_3' => 'A2', 'qty_3' => '30',
+            'item_4' => self::cwNo($ice), 'place_4' => 'A2', 'qty_4' => '11'];
+        $r = $web->post('/ui/bond/take-outs', $sent + ['form_key' => bin2hex(random_bytes(16))]);
+        self::assertSame([409, 'short_place'], [$r->status, $r->errorCode()], $r->describe());
+        self::assertSame(['item_4'], self::texts($r, '//tr[contains(@class, "bond-bad")]//input[starts-with(@name, "item_")]/@name'));
+        self::assertSame(['qty_4'], self::texts($r, '//form[@data-bond-form]//input[@autofocus]/@name'));
+        // a put-in asks for more than is here the same way
+        $put = $web->post('/ui/bond/put-ins', ['place_1' => 'A1-1', 'place_3' => 'A1-2', 'place_4' => 'A1-3', 'qty_1' => '200', 'qty_3' => '104', 'qty_4' => '1', 'form_key' => bin2hex(random_bytes(16))] + $sent);
+        self::assertSame([409, 'short_here'], [$put->status, $put->errorCode()], $put->describe());
+        self::assertSame(['item_3'], self::texts($put, '//tr[contains(@class, "bond-bad")]//input[starts-with(@name, "item_")]/@name'));
+        // one line alone that asks too much is that line, as before
+        $one = $web->post('/ui/bond/take-outs', ['csrf' => $t, 'rows' => '3', 'item_2' => self::cwNo($ice), 'place_2' => 'A2', 'qty_2' => '101', 'form_key' => bin2hex(random_bytes(16))]);
+        self::assertSame(['item_2'], self::texts($one, '//tr[contains(@class, "bond-bad")]//input[starts-with(@name, "item_")]/@name'));
+    }
+
+    /** Tester 2, M4, M6, L4: what the script needs to know of the page. */
+    public function testTheFormTellsTheScriptWhatItWasStartedFromAndWhoMayAllow(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $ice = $this->allowed('Banana Ice 20mg', 403);
+        $this->putIn($ice, 'A2', 100);
+        $one = '//form[@data-bond-form][@data-bond-one]';
+        self::assertSame(1, self::many($web->get('/ui/bond/take-outs/new', ['sku' => (string) $ice, 'place' => 'A2']), $one), 'started from a stock row: one line, then Save');
+        self::assertSame(0, self::many($web->get('/ui/bond/take-outs/new'), $one), 'a new form: line after line');
+        self::assertSame(0, self::many($web->get('/ui/bond/take-outs/new', ['sku' => '999999']), $one));
+        $words = $web->get('/ui/bond/moves/new');
+        foreach (['data-choose' => 'choose', 'data-total-unit' => 'total_unit', 'data-on-line' => 'pick_on_line', 'data-not-chosen' => 'pick_not_chosen', 'data-ticked' => 'pick_ticked'] as $attr => $word) {
+            self::assertSame(Words::BOND[$word], self::attr($words, '//div[@data-bond-words]', $attr), $attr);
+        }
+        // Nothing found, not allowed yet: who may allow it gets the page in a new tab (the half-filled form stays); anyone else only the words
+        $link = '//*[@data-bond-says]//a[@href="/ui/bond/items#new"][@target="_blank"][contains(@rel, "noopener")]';
+        foreach (['put_in', 'count'] as $kind) {
+            $none = $web->get('/ui/bond/choices/products', ['kind' => $kind, 'q' => 'no such thing']);
+            self::assertSame([Words::BOND['pick_allow_link']], self::texts($none, $link), $kind);
+            self::assertSame([Words::BOND['pick_not_allowed'] . ' ' . Words::BOND['pick_allow_link']], self::texts($none, '//*[@data-bond-says]'));
+        }
+        self::assertSame([], self::texts($web->get('/ui/bond/choices/products', ['kind' => 'take_out', 'q' => 'no such thing']), $link), 'the bond holds none: allowing it helps nothing');
+        self::assertSame([], self::texts($web->get('/ui/bond/choices/products', ['kind' => 'put_in']), $link), 'something was found');
+    }
+
+    // ---- a record --------------------------------------------------------------------------------------------------------------------------
+
+    /** Tester 2, M2: "Units to put back" was the difference: who recorded 3,600 instead of 360 typed 360. The form asks for the right number now. */
+    public function testACorrectionAsksForTheRightNumber(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 5000);
+        $doc = $this->putIn($ice, 'A2', 3600);
+        $line = (int) self::$db->value('SELECT id FROM bond_line WHERE doc_id = ?', [$doc]);
+        $post = "/ui/bond/lines/{$line}/correct";
+        $page = $web->get("/ui/bond/put-ins/{$doc}");
+        self::assertSame(1, self::many($page, '//form[@action="' . $post . '"]//label[contains(., "' . Words::BOND['correct_right'] . '")]//input[@name="right"]'));
+        self::assertSame(0, self::many($page, '//form[@action="' . $post . '"]//input[@name="qty"]'));
+        self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '3,600'), $page->text());
+        $f = $page->form($post);
+        $r = $web->post($post, ['csrf' => $t, 'right' => '360', 'reason' => 'a 0 too many'] + $f);
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame([360, 4640], [self::held($ice, 'A2'), (int) self::$db->value("SELECT b.on_hand FROM stock_balance b JOIN warehouse w ON w.id = b.warehouse_id WHERE w.code <> 'BOND' AND b.sku_id = ?", [$ice])]);
+        self::assertSame(3240, (int) self::$db->value("SELECT l.qty FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id WHERE d.kind = 'correction'"), 'the service is asked for the difference, as before');
+        // the same form sent again: the same correction, not "it says that already"
+        $again = $web->post($post, ['csrf' => $t, 'right' => '360', 'reason' => 'a 0 too many'] + $f);
+        self::assertSame([303, $r->location()], [$again->status, $again->location()], $again->describe());
+        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM bond_doc WHERE kind = 'correction'"));
+
+        // What cannot be put right here says so, what was typed kept, nothing changed
+        $new = static fn (): string => $web->get("/ui/bond/put-ins/{$doc}")->form($post)['form_key'] ?? '';
+        self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '360'), $web->get("/ui/bond/put-ins/{$doc}")->text(), 'what it stands at now');
+        foreach (['400' => [409, 'correct_more'], '360' => [409, 'correct_same'], '' => [422, 'form_right'], '3,6' => [422, 'form_right'], '-1' => [422, 'form_right'], '12345678' => [422, 'form_right']] as $typed => $want) {
+            $typed = (string) $typed;
+            $bad = $web->post($post, ['csrf' => $t, 'form_key' => $new(), 'right' => $typed, 'reason' => 'try ' . $want[1]]);
+            self::assertSame($want, [$bad->status, $bad->errorCode()], "\"{$typed}\" " . $bad->describe());
+            self::assertSame(self::flat(Words::BOND_ERROR[$want[1]]), self::texts($bad, '//main//p[@role="alert"]')[0] ?? null);
+            self::assertSame([$typed, 'try ' . $want[1]], [$bad->form($post)['right'] ?? null, $bad->form($post, true)['reason'] ?? null], 'kept');
+        }
+        self::assertSame(360, self::held($ice, 'A2'));
+        // 0: it never went in. A page opened before the change sends the units to put back (`qty`), read as before
+        $old = $web->post($post, ['csrf' => $t, 'form_key' => $new(), 'qty' => '60', 'reason' => 'the old form']);
+        self::assertSame(303, $old->status, $old->describe());
+        self::assertSame(300, self::held($ice, 'A2'));
+        $none = $web->post($post, ['csrf' => $t, 'form_key' => $new(), 'right' => '0', 'reason' => 'it never went in']);
+        self::assertSame(303, $none->status, $none->describe());
+        self::assertSame([0, 0], [self::held($ice, 'A2'), self::many($web->get("/ui/bond/put-ins/{$doc}"), '//form[@action="' . $post . '"]')], 'nothing left to correct');
+        // one unit is "1 unit"
+        $one = $this->putIn($this->allowed('Cola Ice 20mg', 5), 'A3', 1);
+        self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '1'), $web->get("/ui/bond/put-ins/{$one}")->text());
+        self::assertStringNotContainsString('1 units', $web->get("/ui/bond/put-ins/{$one}")->text());
+    }
+
+    /** Another correction of the same line between the reading of its number and the lock (BE22): what would be left is not what was asked for, nothing is changed. */
+    public function testACorrectionWithAnotherOneInBetweenChangesNothing(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 5000);
+        $doc = $this->putIn($ice, 'A2', 3600);
+        $line = (int) self::$db->value('SELECT id FROM bond_line WHERE doc_id = ?', [$doc]);
+        $post = "/ui/bond/lines/{$line}/correct";
+        $f = $web->get("/ui/bond/put-ins/{$doc}")->form($post);
+        $times = 0;
+        self::$appDb->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [StatementHook::class, [function (string $sql) use (&$times, $line): void {
+            if (str_starts_with($sql, 'SELECT CAST(l.qty AS SIGNED) - ') && $times++ === 0) {
+                $this->svc->correct(self::sys(), bin2hex(random_bytes(16)), $line, 100, 'someone else, just now');
+            }
+        }]]);
+        try {
+            $r = $web->post($post, ['csrf' => $t, 'right' => '360', 'reason' => 'a 0 too many'] + $f);
+        } finally {
+            self::$appDb->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\PDOStatement::class]);
+        }
+        self::assertSame(1, $times);
+        self::assertSame([409, 'correct_changed'], [$r->status, $r->errorCode()], $r->describe());
+        self::assertSame([3500, 1], [self::held($ice, 'A2'), (int) self::$db->value("SELECT COUNT(*) FROM bond_doc WHERE kind = 'correction'")], 'only the other one');
+        self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '3,500'), $r->text(), 'what it stands at now');
+        $again = $web->post($post, ['csrf' => $t, 'form_key' => $r->form($post)['form_key'] ?? '', 'right' => '360', 'reason' => 'a 0 too many']);
+        self::assertSame(303, $again->status, implode(' | ', array_slice(self::$log, -2)) . ' ' . $again->describe());
+        self::assertSame(360, self::held($ice, 'A2'));
+    }
+
+    /** Tester 2, L12: who records but may not correct is told who can. */
+    public function testTheKeeperIsToldWhoPutsAMistakeRight(): void
+    {
+        $this->makeBond();
+        self::$db->exec("UPDATE app_setting SET value_json = CAST('\"on\"' AS JSON) WHERE setting_key = 'staff.bond_keeper'");
+        $ice = $this->allowed('Banana Ice 20mg', 403);
+        $doc = $this->putIn($ice, 'A2', 100);
+        $ask = '//main//p[contains(@class, "bond-ask")]';
+        self::assertSame([Words::BOND['correct_ask']], self::texts($this->signIn($this->uiUser('bond_keeper'))->get("/ui/bond/put-ins/{$doc}"), $ask));
+        $controller = $this->signIn($this->uiUser('stock_controller'));
+        self::assertSame([], self::texts($controller->get("/ui/bond/put-ins/{$doc}"), $ask), 'has the button');
+        $count = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A2'))['doc_id'];
+        self::assertSame([], self::texts($controller->get("/ui/bond/counts/{$count}"), $ask));
+    }
+
+    // ---- the pages ---------------------------------------------------------------------------------------------------------------------------
+
+    /** Tester 2, L2, L8, L10: Take-outs has the Bond lists' own filter line; one main button on the page; a hint that fits a phone's box. */
+    public function testTakeOutsHasTheFilterLineOfTheOtherLists(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $page = $web->get('/ui/bond/take-outs', ['q' => 'x', 'from' => '2026-12-01', 'to' => '2026-12-23']);
+        self::assertSame(200, $page->status, $page->describe());
+        $form = '//main//form[contains(@class, "toolbar") and contains(@class, "bond-find")]';
+        self::assertSame(['q', 'from', 'to'], self::texts($page, $form . '//input/@name'));
+        self::assertSame(['x', '2026-12-01', '2026-12-23'], self::texts($page, $form . '//input/@value'));
+        self::assertSame([Words::BOND['show']], self::texts($page, $form . '//button'));
+        self::assertSame(0, self::many($page, '//main//form[contains(@class, "rp-options")]'));
+        self::assertSame([Words::NEW['bond_take_outs']], self::texts($page, '//main//*[contains(concat(" ", @class, " "), " primary ")]'), 'one main button');
+        $items = $web->get('/ui/bond/items');
+        self::assertSame([Words::BOND['search_items_short']], self::texts($items, '//input[@id="tb-q"]/@placeholder'));
+        self::assertSame([Words::BOND['search_items']], self::texts($items, '//label[@for="tb-q"]'), 'the whole hint for a screen reader');
+    }
+
+    /** Tester 2, L13: the cursor stands in the first Counted box of a fresh sheet; on a place that should hold nothing, on the first item found. */
+    public function testAFreshCountSheetStartsInItsFirstBox(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 403);
+        $this->putIn($ice, 'A2', 100);
+        $auto = '//form[contains(@class, "bond-count-sheet")]//input[@autofocus]/@name';
+        $id = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A2'))['doc_id'];
+        self::assertSame(['counted_1'], self::texts($web->get("/ui/bond/counts/{$id}"), $auto));
+        $empty = $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A3'))['doc_id'];
+        self::assertSame(['item_1'], self::texts($web->get("/ui/bond/counts/{$empty}"), $auto));
+        $bad = $web->post("/ui/bond/counts/{$id}/post", ['csrf' => $t, 'version' => '1', 'rows' => '4', 'item_1' => self::cwNo($ice), 'counted_1' => '99']);
+        self::assertSame('reason_required', $bad->errorCode(), $bad->describe());
+        self::assertSame([], self::texts($bad, $auto), 'a sheet sent back is not a fresh one');
+    }
+
+    /** Tester 2, L15, L17, L18: By item names the places; a split level says where its stock is; a bay's labels take the chosen number a page. */
+    public function testThePlacesAreNamedAndABaysLabelsTakeTheChosenNumber(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $ice = $this->allowed('Banana Ice 20mg', 9000);
+        $this->putIn($ice, 'A1-2', 4500);
+        $this->putIn($ice, 'A2', 1000);
+        $cell = '//main//table//td[@data-label="' . Words::BOND['col_places'] . '"]';
+        self::assertSame(['A1-2 (4,500), A2 (1,000)'], self::texts($web->get('/ui/bond/by-item'), $cell));
+        $this->svc->addBay(self::sys(), 'B', 9, 0, 'the second bay');
+        for ($i = 1; $i <= 9; $i++) {
+            $this->putIn($ice, 'B' . $i, 10);
+        }
+        self::assertSame(['A1-2 (4,500), A2 (1,000), B1 (10), B2 (10), B3 (10), B4 (10) ' . Words::say('BOND', 'more_items', 5)], self::texts($web->get('/ui/bond/by-item'), $cell), 'the first six, then how many more');
+
+        $places = $web->get('/ui/bond/places');
+        self::assertSame([Words::BOND['see_lines']], self::texts($places, '//tr[@id="place-' . self::place('A1') . '"]/td[@data-label="' . Words::BOND['col_has'] . '"]'));
+        $bay = '//section[@id="bay-A"]//h2//button[@type="submit"][@form="labels-form"][@name="bay"][@value="A"]';
+        self::assertSame([Words::BOND['labels_bay']], self::texts($places, $bay));
+        self::assertSame(0, self::many($places, '//a[contains(@href, "labels.pdf")]'), 'not a link of its own with 4 a page');
+        // what the button sends: the chosen number a page, the bay, and whatever is ticked: the bay it is, only the bay
+        $pdf = $web->send('GET', '/ui/bond/places/labels.pdf', ['per' => '1', 'bay' => 'A', 'place' => [(string) self::place('B1'), (string) self::place('A2')]], []);
+        self::assertSame(200, $pdf->status, $pdf->describe());
+        self::assertSame(6, preg_match_all('#/Type\s*/Page\b#', $pdf->body), 'A1, A1-1, A1-2, A1-3, A2, A3: one a page');
+    }
+
+    /** Tester 2, L16: an item only in a basket not paid yet is nothing to do: counted in the line under the list, not a row. */
+    public function testAnItemOnlyInABasketIsNoRowOfTheReleaseList(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $row = static fn (int $id, string $name, array $more): array => $more + ['sku_id' => $id, 'code' => self::cwNo($id), 'name' => $name, 'here' => ['on_hand' => 0, 'allocated' => 0, 'held' => 0, 'incoming' => 0],
+            'bond_on_hand' => 45, 'paid_short' => 0, 'packs_waiting' => 0, 'holds_short' => 0, 'deficit' => 0, 'suggest' => 0, 'oldest_waiting_at' => null, 'orders' => [], 'places' => []];
+        $all = [$row(1, 'Waited for', ['paid_short' => 5, 'packs_waiting' => 5, 'suggest' => 5, 'holds_short' => 3]), $row(2, 'In a basket', ['holds_short' => 2]), $row(3, 'Below zero', ['deficit' => 4]), $row(4, 'Quiet one', [])];
+        BondController::$releaseSource = static function () use (&$all): array {
+            return ['bond' => ['id' => 9, 'code' => 'BOND'], 'shown' => true, 'at' => '2026-12-18T10:00:00+00:00', 'items' => $all];
+        };
+        $page = $web->get('/ui/bond/release');
+        self::assertSame(200, $page->status, $page->describe());
+        $rows = implode(' | ', self::texts($page, '//main//table/tbody/tr'));
+        self::assertStringContainsString('Waited for', $rows);
+        self::assertStringContainsString(Words::BOND['holds_short'], $rows, 'its basket is still said beside it');
+        self::assertStringContainsString('Below zero', $rows);
+        self::assertStringNotContainsString('In a basket', $rows);
+        self::assertStringContainsString(Words::say('BOND', 'release_quiet', 2), $page->text(), 'the basket and the quiet one');
+        $all = [$all[1]];
+        $none = $web->get('/ui/bond/release')->text();
+        self::assertStringContainsString(Words::BOND['release_none'], $none);
+        self::assertStringContainsString(Words::BOND['release_quiet_one'], $none);
+    }
+}

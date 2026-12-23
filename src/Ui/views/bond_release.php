@@ -4,9 +4,10 @@
 // take-out it suggests), the checkout holds and the unexplained shortfall here apart (never suggested), the bond's units and its places, how
 // long the oldest paid order has waited. "Take out" (bond.record) opens a take-out of the suggestion; posting it is capped again by the paid
 // shortage under the lock. No customer, no order's details, no prices.
-// CW-1306 (docs/decisions.md BE18): only an item with something to do is a row of the list: a paid order waits, or something else is short here (a basket
-// at the till, a count below 0), in plain words. The items the bond holds that nobody waits for are said once, in one line under it, not as rows of 0.
-$items = array_values(array_filter($list['items'] ?? [], static fn (array $i): bool => (int) $i['paid_short'] > 0 || (int) $i['holds_short'] > 0 || (int) $i['deficit'] > 0));
+// CW-1306 (docs/decisions.md BE18): only an item with something to do is a row of the list: a paid order waits, or it stands below 0 here, in plain words
+// (what is only in a basket not paid yet is said beside them, never a row: nothing to do for it). The other items the bond holds are said once, in one
+// line under it, not as rows of 0.
+$items = array_values(array_filter($list['items'] ?? [], static fn (array $i): bool => (int) $i['paid_short'] > 0 || (int) $i['deficit'] > 0));
 $quiet = count($list['items'] ?? []) - count($items);
 ?>
 <?= $head(\CW\Ui\Words::MENU['bond_release']) ?>

@@ -77,21 +77,23 @@ final class BondChoices
     /**
      * The places stock may go ONTO (BondService::checkInto: on, not being counted, a level only while none of its lines is on): the empty ones first,
      * then in the walking order, each with what is on it now: `items` how many different ones, the one with the most units (`first`, `first_units`). A
-     * place named by its whole code that can take none is listed too, `off` saying why (counting | split | off): a scanned label is never "not found".
+     * place named by its whole code that can take none is listed too, `off` saying why (counting | split | off | full): a scanned label is never "not found".
+     * $skuId: the line's product, when it has one: a place that holds PLACE_ITEMS_MAX other items already can take no more of it (BE25; BondService's rule).
      *
      * @return array{rows: list<array{place_id: int, code: string, name: string, items: int, first: ?string, first_units: int, off: ?string, exact: bool}>, more: bool}
      */
-    public function placesInto(int $bondId, string $q = ''): array
+    public function placesInto(int $bondId, string $q = '', ?int $skuId = null): array
     {
         [$where, $args, $code] = self::findPlace($q);
         $rows = $this->db->all('SELECT t.*, (SELECT k.name FROM bond_stock s JOIN sku k ON k.id = s.sku_id WHERE s.place_id = t.id AND s.qty > 0 ORDER BY s.qty DESC, s.sku_id LIMIT 1) AS first_name, '
             . '(SELECT MAX(s.qty) FROM bond_stock s WHERE s.place_id = t.id) AS first_units '
             . 'FROM (SELECT u.* FROM (SELECT p.id, p.code, p.name, p.sort_key, p.code = ? AS hit, '
             . "CASE WHEN p.is_active = 0 THEN 'off' WHEN p.open_count_doc_id IS NOT NULL THEN 'counting' "
-            . "WHEN p.parent_id IS NULL AND EXISTS (SELECT 1 FROM bond_place c WHERE c.parent_id = p.id AND c.is_active = 1) THEN 'split' END AS off, "
+            . "WHEN p.parent_id IS NULL AND EXISTS (SELECT 1 FROM bond_place c WHERE c.parent_id = p.id AND c.is_active = 1) THEN 'split' "
+            . ($skuId === null ? '' : 'WHEN (SELECT COUNT(*) FROM bond_stock o WHERE o.place_id = p.id AND o.qty > 0 AND o.sku_id <> ?) >= ' . BondService::PLACE_ITEMS_MAX . " THEN 'full' ") . 'END AS off, '
             . '(SELECT COUNT(*) FROM bond_stock s WHERE s.place_id = p.id AND s.qty > 0) AS items '
             . "FROM bond_place p WHERE p.warehouse_id = ?{$where}) u WHERE u.off IS NULL OR u.hit = 1 "
-            . 'ORDER BY u.hit DESC, u.items > 0, u.sort_key, u.id LIMIT ' . (self::SHOWN + 1) . ') t ORDER BY t.hit DESC, t.items > 0, t.sort_key, t.id', [$code, $bondId, ...$args]);
+            . 'ORDER BY u.hit DESC, u.items > 0, u.sort_key, u.id LIMIT ' . (self::SHOWN + 1) . ') t ORDER BY t.hit DESC, t.items > 0, t.sort_key, t.id', [$code, ...($skuId === null ? [] : [$skuId]), $bondId, ...$args]);
         return self::shown($rows, static fn (array $r): array => ['place_id' => (int) $r['id'], 'code' => (string) $r['code'], 'name' => self::flat((string) $r['name']),
             'items' => (int) $r['items'], 'first' => $r['first_name'] === null ? null : self::flat((string) $r['first_name']), 'first_units' => (int) $r['first_units'],
             'off' => $r['off'] === null ? null : (string) $r['off'], 'exact' => (int) $r['hit'] === 1]);
@@ -229,13 +231,26 @@ final class BondChoices
     }
 
     /**
+     * What was typed as a condition on the item k, as the dropdowns read it, for the Bond lists' own searches (BE26): the condition and its values, null
+     * for nothing typed.
+     *
+     * @return array{0: string, 1: list<int|string>}|null
+     */
+    public static function matches(string $q): ?array
+    {
+        [$where, $args] = self::find($q);
+        return $where === '' ? null : [substr($where, strlen(' AND ')), $args];
+    }
+
+    /**
      * What was typed as a condition on the item k (' AND (...)', '' for nothing typed) and "it was named exactly" (1 or 0) for the order.
      *
      * @return array{0: string, 1: list<int|string>, 2: string, 3: list<int|string>}
      */
     private static function find(string $q): array
     {
-        $s = SearchText::parse($q);
+        // an item pasted as CW writes it everywhere ("CW-000123 Name"): its number names it, as in the form's box (BondViews::skuFromText)
+        $s = SearchText::parse(preg_match('/^\s*(CW-\d{6,})\s+\S/i', $q, $m) === 1 ? $m[1] : $q);
         if ($s->isEmpty()) {
             return ['', [], '0', []];
         }
@@ -271,7 +286,8 @@ final class BondChoices
     }
 
     /**
-     * What was typed as a condition on the place p: the start of its code, or words of its name; and its whole code as a label's QR gives it.
+     * What was typed as a condition on the place p: the start of its code, or words of its name; or both as the form's box writes it ("A2 Top shelf");
+     * and its whole code as a label's QR gives it.
      *
      * @return array{0: string, 1: list<string>, 2: string}
      */
@@ -282,7 +298,11 @@ final class BondChoices
             return ['', [], ''];
         }
         $code = strtoupper(str_replace(' ', '', $q));
-        return [' AND (p.code LIKE ? OR p.name LIKE ?)', [addcslashes($code, '%_\\') . '%', '%' . addcslashes($q, '%_\\') . '%'], $code];
+        $like = [addcslashes($code, '%_\\') . '%', '%' . addcslashes($q, '%_\\') . '%'];
+        if (PlaceCode::parse($code) === null && preg_match('/^([A-Za-z]{1,2}[1-9](?:-[1-9]\d?)?) (.+)$/Du', $q, $m) === 1) {
+            return [' AND (p.code LIKE ? OR p.name LIKE ? OR (p.code = ? AND p.name = ?))', [...$like, strtoupper($m[1]), $m[2]], strtoupper($m[1])];
+        }
+        return [' AND (p.code LIKE ? OR p.name LIKE ?)', $like, $code];
     }
 
     /**

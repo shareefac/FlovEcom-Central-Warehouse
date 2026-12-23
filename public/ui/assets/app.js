@@ -5617,6 +5617,8 @@
   // list open at a time is still comboOpen (it follows its field, a press elsewhere shuts it), so no two lists are ever open.
   // Keys in the search bar: Down and Up move, Enter chooses the one marked, else the one named exactly (a scanned barcode or place label), else the
   // only one, else marks the first; Enter waits for an answer on its way, so a scanner's Enter is never lost. Escape shuts the list and nothing else.
+  // Words typed and not chosen are given up with Escape or Close only (BE21): left any other way they stay in the box, marked, and the server refuses the
+  // line or knows the barcode; over a choice made before, the Save pressed at that moment is held and the list comes back with them.
   // Every word comes from the page (div[data-bond-words], the fragment's lines); nothing here posts anything: the server judges every line as before.
   (function () {
     var said = document.querySelector('[data-bond-words]');
@@ -5629,8 +5631,11 @@
       return text.replace(/%s/g, function () { return String(args[i++]); });
     };
     var commas = function (n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
-    // Units as typed ("3,600", "3 600") as the number the server takes, or 0.
-    var plain = function (text) { return text.replace(/[\s,]+/g, ''); };
+    // Units as typed ("3,600", "3 600") as the number the server takes, or 0. Only thousands are taken out: "3,6" stays as typed and is refused (BE21).
+    var plain = function (text) {
+      var t = text.trim();
+      return /^[0-9]{1,3}([,\s])[0-9]{3}(?:\1[0-9]{3})*$/.test(t) ? t.replace(/[,\s]/g, '') : t;
+    };
     var amount = function (text) { return /^[1-9][0-9]{0,6}$/.test(plain(text)) ? parseInt(plain(text), 10) : 0; };
     var make = function (tag, cls, text) {
       var el = document.createElement(tag);
@@ -5668,6 +5673,10 @@
         }
       }
       return null;
+    };
+    // Whether the box holds words nobody chose: left in the list, or sent back by the server (it writes a product with its CW number).
+    var loose = function (field) {
+      return field.kind !== 'tick' && field.box.value.trim() !== '' && (field.loose || (field.kind === 'product' && parts(field).code === ''));
     };
     var inRow = function (row, kind) {
       return row ? fieldOf(row.querySelector('input[data-bond-pick="' + kind + '"]')) : null;
@@ -5712,6 +5721,9 @@
     var timer = 0;
     var waiting = false; // the answer to the words in the bar is on its way
     var enterNext = false; // Enter was pressed meanwhile: it acts when the answer is there
+    var later = []; // the keys pressed after that Enter (the next label): fed on when it has acted
+    var chosen = false; // whether that Enter chose something
+    var left = null; // words typed over a choice, their list shut by this very press: a Save it makes is held
     var active = null; // the choice the keys are on
     var ticks = null; // the ticked items of "Allow items" (below), or null
 
@@ -5763,19 +5775,22 @@
       }
       var r = opened.face.getBoundingClientRect();
       if ((r.bottom < 0 || r.top > window.innerHeight) && window.matchMedia('(pointer: fine)').matches) {
-        close(false); // scrolled out of sight (never on a touch screen: there its own keyboard moves the page)
+        leave(); // scrolled out of sight (never on a touch screen: there its own keyboard moves the page)
         return;
       }
       var least = opened.kind === 'from' || opened.kind === 'into' ? 26 : 36;
-      var wideAs = Math.min(Math.max(least * rem, r.width), vw - 32);
-      var left = Math.max(16, Math.min(r.left, vw - 16 - wideAs));
+      // never over the menu: from the form's own left edge on, and no wider than the room there
+      var form = opened.face.closest('form');
+      var edge = Math.max(16, Math.min(r.left, form ? form.getBoundingClientRect().left : r.left));
+      var wideAs = Math.min(Math.max(least * rem, r.width), vw - 16 - edge);
+      var start = Math.max(edge, Math.min(r.left, vw - 16 - wideAs));
       var below = to - r.bottom - 12;
       var above = r.top - from - 12;
       if (below < 15 * rem && above > below) {
         var high = Math.max(160, Math.min(26 * rem, above));
-        set(left, Math.max(from + 8, r.top - 4 - high), wideAs, high, high);
+        set(start, Math.max(from + 8, r.top - 4 - high), wideAs, high, high);
       } else {
-        set(left, Math.min(r.bottom + 4, Math.max(from + 8, to - 172)), wideAs, Math.max(160, Math.min(30 * rem, below)));
+        set(start, Math.min(r.bottom + 4, Math.max(from + 8, to - 172)), wideAs, Math.max(160, Math.min(30 * rem, below)));
       }
     };
     // Shut; `back`: the cursor goes back to the field it belongs to.
@@ -5788,6 +5803,7 @@
       turn++;
       window.clearTimeout(timer);
       waiting = enterNext = false;
+      later = [];
       panel.hidden = true;
       find.setAttribute('aria-expanded', 'false');
       was.face.setAttribute('aria-expanded', 'false');
@@ -5804,6 +5820,64 @@
         var pick = was.pick;
         was.pick = null;
         pick(null);
+      }
+    };
+    // The list left for something else on the page, not given up: words nobody chose stay (BE21).
+    var leave = function (pressed) {
+      var field = opened;
+      var text = find.value.trim();
+      close(false);
+      if (!field || field.kind === 'tick') {
+        return;
+      }
+      if (field.box.value.trim() === '' || loose(field)) {
+        if (text !== field.box.value.trim()) {
+          put(field, text, null, true);
+        }
+      } else if (text !== '' && pressed) {
+        left = { field: field, text: text, now: true };
+      }
+    };
+    // A place another line of this form uses already: said, and after the empty ones (BE25).
+    var usedPlaces = function () {
+      var form = opened.kind === 'into' ? opened.box.closest('form[data-bond-form]') : null;
+      var at = {};
+      each(form ? form.querySelectorAll('tr[data-bond-line]') : [], function (row, i) {
+        var f = inRow(row, 'into');
+        var code = f && f !== opened && !loose(f) ? parts(f).code : '';
+        if (code !== '' && !at[code]) {
+          at[code] = i + 1;
+        }
+      });
+      var lastEmpty = null;
+      var moved = [];
+      each(rows.children, function (li) {
+        var no = at[li.getAttribute('data-code') || ''];
+        var has = li.querySelector('.bp-code');
+        if (no && has) {
+          has.textContent = has.textContent.trim() + ', ' + fill(word('on-line'), [no]);
+        }
+        if (li.hasAttribute('data-empty')) {
+          lastEmpty = li;
+          if (no && find.value.trim() === '') {
+            moved.push(li);
+          }
+        }
+      });
+      var after = lastEmpty ? lastEmpty.nextSibling : null;
+      each(moved, function (li) { rows.insertBefore(li, after); });
+    };
+    // The line under the list: the answer's words, and its one link (who may allow an item: that page, in a tab of its own).
+    var say = function (line) {
+      var a = line ? line.querySelector('a[href^="/ui/"]') : null;
+      says.textContent = line ? (a ? line.textContent.replace(a.textContent, '') : line.textContent).trim() : '';
+      if (a) {
+        var link = make('a', '', a.textContent.trim());
+        link.href = a.getAttribute('href');
+        link.target = '_blank';
+        link.rel = 'noopener';
+        says.appendChild(document.createTextNode(' '));
+        says.appendChild(link);
       }
     };
     var draw = function (node) {
@@ -5834,7 +5908,12 @@
         }
         rows.appendChild(li);
       });
-      says.textContent = hidden && !rows.firstChild ? word('same') : (line ? line.textContent.trim() : '');
+      usedPlaces();
+      if (hidden && !rows.firstChild) {
+        says.textContent = word('same');
+      } else {
+        say(line);
+      }
       if (ticks && opened.kind === 'tick') {
         ticks.show();
       }
@@ -5887,10 +5966,13 @@
       var mine = ++turn;
       var url = opened.url;
       var pressed = enterNext;
-      if (opened.kind === 'from') {
-        var sku = skuOf(inRow(opened.box.closest('tr'), 'product'));
+      var sku = opened.kind === 'from' || opened.kind === 'into' ? skuOf(inRow(opened.box.closest('tr'), 'product')) : null;
+      if (opened.kind === 'into' && sku !== null) {
+        url += '&item=' + sku; // a place too full for it is not offered
+      } else if (opened.kind === 'from') {
         if (sku === null) {
           waiting = enterNext = false;
+          later = [];
           empty(rows);
           says.textContent = word('item-first');
           if (pressed) {
@@ -5918,7 +6000,12 @@
           place();
           if (enterNext) {
             enterNext = false;
+            var keys = later;
+            var asked = opened;
+            later = [];
+            chosen = false;
             enter();
+            feed(keys, asked);
           }
         })
         .catch(function () {
@@ -5927,6 +6014,7 @@
           }
           pressed = enterNext;
           waiting = enterNext = false;
+          later = [];
           rows.removeAttribute('aria-busy');
           mark(null);
           empty(rows);
@@ -5941,6 +6029,7 @@
       if (comboOpen) {
         comboOpen.close(); // another list, of this block or of combo()
       }
+      left = null;
       opened = field;
       comboOpen = field.mine;
       var product = field.kind === 'product' || field.kind === 'tick';
@@ -5962,6 +6051,100 @@
       find.focus();
       load();
     };
+    // The keys that came after an Enter whose answer was still on its way (a scanner reads the next label within half a second), now that it has acted:
+    // nothing was chosen: letters go on with the words, a whole scan is dropped (it is not part of them); else each one where the cursor would have been:
+    // the next list, the units (figures only), the next line. The label of the only place, filled in by itself meanwhile, is that place; another label
+    // is looked up there and said.
+    var feed = function (keys, asked) {
+      if (keys.length === 0) {
+        return;
+      }
+      var end = keys.indexOf('Enter');
+      var text = (end < 0 ? keys : keys.slice(0, end)).join('');
+      var rest = end < 0 ? [] : keys.slice(end + 1);
+      if (!chosen) {
+        if (end < 0 && opened) {
+          find.value = (find.value + text).slice(0, find.maxLength);
+          find.dispatchEvent(new window.Event('input', { bubbles: true }));
+        }
+        return;
+      }
+      if (text.trim() === '') {
+        feed(rest, null); // a scanner that ends with two Enters
+        return;
+      }
+      var at = document.activeElement;
+      var row = at ? at.closest('tr') : null;
+      var units = !opened && at && at.matches('input[name^="qty_"], input[data-bond-next]');
+      var out = asked && asked.kind === 'product' ? inRow(asked.box.closest('tr'), 'from') : null; // filled in with the product
+      if (out && out.box.value.trim() !== '' && text.trim().toUpperCase() === parts(out).code) {
+        feed(rest, null);
+        return;
+      }
+      if (units && /^[0-9]{1,7}$/.test(text)) {
+        at.value = text;
+        fire(at);
+        if (end >= 0) {
+          at.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          feed(rest, null);
+        }
+        return;
+      }
+      var to = opened || (units ? (out && out.box.value.trim() !== '' && row === out.box.closest('tr') ? out : null) : (at ? faceOf(at) : null));
+      if (!to) {
+        return;
+      }
+      if (opened === to) {
+        find.value = text;
+        load();
+      } else {
+        open(to, text);
+      }
+      if (end >= 0 && waiting) {
+        enterNext = true;
+        later = rest;
+      }
+    };
+    var faceOf = function (el) {
+      for (var i = 0; i < fields.length; i++) {
+        if (fields[i].face === el) {
+          return fields[i];
+        }
+      }
+      return null;
+    };
+    panel.addEventListener('keydown', function (ev) {
+      if (!opened || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey) {
+        return;
+      }
+      if (ev.key === 'Enter' && ev.repeat && ev.target === find) {
+        ev.preventDefault(); // held down: one Enter is one choice, not the first of the next list too
+        ev.stopPropagation();
+      } else if (enterNext && waiting && ev.target === find) {
+        if (ev.key === 'Enter' || ev.key.length === 1) {
+          later.push(ev.key);
+        } else if (ev.key !== 'Backspace' || later.length === 0) {
+          return;
+        } else {
+          later.pop();
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+      } else if (ev.target !== find && (ev.key === 'Escape' || (ev.key === 'Tab' && !ev.shiftKey))) {
+        // on the link under the list
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        close(true);
+      }
+    }, true);
+    // Back from that link's tab with the item allowed: the same words are looked up again.
+    window.addEventListener('focus', function () {
+      if (opened && says.querySelector('a')) {
+        load();
+      }
+    });
     find.addEventListener('input', function () {
       if (!opened) {
         return;
@@ -5970,6 +6153,7 @@
       turn++; // the words changed: no answer asked for before them is drawn
       waiting = true;
       enterNext = false;
+      later = [];
       mark(null);
       timer = window.setTimeout(load, 200);
     });
@@ -5991,8 +6175,10 @@
         ev.preventDefault();
         ev.stopPropagation(); // this list only, not the drawer it may stand in
         close(true);
-      } else if (ev.key === 'Tab') {
-        close(true); // back on the field: the browser's own Tab goes on from there
+      } else if (ev.key === 'Tab' && (ev.shiftKey || !says.querySelector('a'))) {
+        var on = opened.face;
+        leave();
+        on.focus(); // back on the field: the browser's own Tab goes on from there
       }
     });
     // A press in the panel keeps the cursor in the search bar; a click or a tap chooses.
@@ -6001,17 +6187,35 @@
         ev.preventDefault();
       }
     });
+    // The press that shut a list over a choice (just heard by the page's own listener) may be on Save; any later press, or a key in the form, is not that one.
+    document.addEventListener('mousedown', function () {
+      if (left && left.now) {
+        left.now = false;
+      } else {
+        left = null;
+      }
+    }, true);
+    var keyed = function () { left = null; }; // heard by the form itself: the site has one layer of keys (KG13)
+    var heldBack = function (ev, form) {
+      if (left === null || !form.contains(left.field.box)) {
+        return false;
+      }
+      var back = left;
+      ev.preventDefault();
+      open(back.field, back.text);
+      return true;
+    };
     rows.addEventListener('click', function (ev) {
       var li = ev.target && ev.target.closest ? ev.target.closest('li[role="option"]') : null;
       if (li && can(li)) {
-        choose(li);
+        choose(li, true);
       }
     });
     shutter.setAttribute('tabindex', '-1');
     shutter.addEventListener('click', function () { close(true); });
     document.addEventListener('focusin', function (ev) {
       if (opened && !panel.contains(ev.target) && ev.target !== opened.face) {
-        close(false);
+        leave();
       }
     });
     if (window.visualViewport) {
@@ -6023,8 +6227,12 @@
       var p = parts(field);
       var full = field.kind !== 'tick' && field.box.value.trim() !== '';
       empty(field.face);
+      var words = full && loose(field);
       if (!full) {
         field.face.appendChild(make('span', 'bp-ask', field.ask));
+      } else if (words) {
+        field.face.appendChild(make('span', 'bp-name', field.box.value.trim()));
+        field.face.appendChild(make('span', 'bp-code', word('not-chosen')));
       } else if (field.kind === 'product') {
         field.face.appendChild(make('span', 'bp-name', p.name || p.code));
         if (p.name !== '' && p.code !== '') {
@@ -6038,13 +6246,17 @@
         }
         field.face.appendChild(line);
       }
-      field.face.setAttribute('aria-label', field.label + ': ' + (full ? (p.code !== '' && field.kind === 'product' ? p.name + ' ' + p.code : field.box.value.trim()) : field.ask));
+      field.face.setAttribute('aria-label', field.label + ': ' + (full ? (p.code !== '' && field.kind === 'product' ? p.name + ' ' + p.code : field.box.value.trim()) : field.ask)
+        + (words ? '. ' + word('not-chosen') : ''));
+      field.wrap.classList.toggle('is-loose', words);
       field.wrap.classList.toggle('has-clear', full);
       field.clear.hidden = !full;
     };
     // A new choice (or none): what the box posts, its figure, the field; the page's guard of unsaved changes and the lines hear of it.
-    var put = function (field, value, units) {
+    // `words`: typed, not chosen.
+    var put = function (field, value, units, words) {
       field.box.value = value;
+      field.loose = words === true;
       if (units === null) {
         field.box.removeAttribute('data-units');
       } else {
@@ -6054,7 +6266,7 @@
       fire(field.box);
     };
     var wipe = function (field) {
-      var row = field.box.closest('tr[data-bond-line]');
+      var row = field.box.closest('tr');
       if (field.kind === 'product' && row) {
         // A line without its product is an empty line: nothing of it is left to be sent
         each(['from', 'into'], function (kind) {
@@ -6063,10 +6275,11 @@
             put(other, '', null);
           }
         });
-        var qty = row.querySelector('input[name^="qty_"]');
-        if (qty) {
-          qty.value = '';
-        }
+        each(row.querySelectorAll('input[name]'), function (el) { // its units; on a count sheet its count and its reason
+          if (el.type === 'text' && !fieldOf(el)) {
+            el.value = '';
+          }
+        });
       }
       put(field, '', null);
       field.face.focus();
@@ -6079,8 +6292,8 @@
       }
       var name = box.id !== '' ? document.querySelector('label[for="' + box.id + '"]') : null;
       var field = { box: box, kind: kind, url: url, wrap: make('div', 'bp-field'), face: make('button', 'bp-box'), clear: make('button', 'bp-clear', '\u00d7'),
-        label: box.getAttribute('aria-label') || (name ? name.textContent.trim() : ''), ask: word(kind === 'product' ? 'product' : (kind === 'tick' ? 'products' : 'place')) };
-      field.mine = { input: field.face, list: panel, close: function () { close(false); }, place: place };
+        label: box.getAttribute('aria-label') || (name ? name.textContent.trim() : ''), ask: word(kind === 'product' ? 'product' : (kind === 'tick' ? 'products' : (box.closest('form[data-bond-form="move"]') ? 'choose' : 'place'))) }; // a move's two columns are narrow
+      field.mine = { input: field.face, list: panel, close: function () { leave(true); }, place: place };
       field.face.type = field.clear.type = 'button';
       field.face.setAttribute('aria-haspopup', 'listbox');
       field.face.setAttribute('aria-expanded', 'false');
@@ -6103,7 +6316,7 @@
         if (opened === field) {
           close(true);
         } else {
-          open(field, '');
+          open(field, loose(field) ? field.box.value.trim() : '');
         }
       });
       field.face.addEventListener('keydown', function (ev) {
@@ -6112,7 +6325,7 @@
         }
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
           ev.preventDefault();
-          open(field, '');
+          open(field, loose(field) ? field.box.value.trim() : '');
         } else if ((ev.key === 'Delete' || ev.key === 'Backspace') && !field.clear.hidden) {
           ev.preventDefault();
           wipe(field);
@@ -6139,21 +6352,27 @@
         }
       }
     };
-    // The next thing a line needs: its product, its place(s), then its units.
-    var goOn = function (row) {
+    // The next thing a line needs: its product, its place(s), then its units. `on`: its list opens too (BE23: after a choice in the same line; after the
+    // units the next line's product only gets the cursor, its list would lie over the button that saves).
+    var goOn = function (row, on) {
       var next = null;
       each(['product', 'from', 'into'], function (kind) {
         var f = inRow(row, kind);
-        if (f && next === null && f.box.value.trim() === '') {
-          next = f.face;
+        if (f && next === null && (f.box.value.trim() === '' || loose(f))) {
+          next = f;
         }
       });
-      step(next || row.querySelector('input[name^="qty_"], input[data-bond-next]'));
+      if (next && on) {
+        open(next, loose(next) ? next.box.value.trim() : '');
+        return;
+      }
+      step(next ? next.face : row.querySelector('input[name^="qty_"], input[data-bond-next]'));
     };
-    var choose = function (li) {
+    var choose = function (li, pressed) {
       var field = opened;
+      chosen = true;
       if (field.kind === 'tick') {
-        ticks.turn(li);
+        ticks.turn(li, pressed);
         return;
       }
       if (field.pick) { // opened by a scan: it says which line the choice goes on
@@ -6176,7 +6395,11 @@
           put(out, one || '', one ? li.getAttribute('data-units') : null);
         }
       }
-      goOn(row);
+      var into = inRow(row, 'into');
+      if (into && inRow(row, 'from') && into.box.value.trim() !== '' && parts(into).code === parts(inRow(row, 'from')).code) {
+        put(into, '', null); // a move to the place it comes from: asked again
+      }
+      goOn(row, true);
     };
     each(document.querySelectorAll('form[data-bond-form]'), function (form) {
       var body = form.querySelector('table.bond-form-lines > tbody');
@@ -6196,6 +6419,7 @@
       blank.classList.remove('bond-bad');
       each(blank.querySelectorAll('input'), function (el) {
         each(['value', 'data-units', 'autofocus'], function (a) { el.removeAttribute(a); });
+        el.value = ''; // typed before the script came: a copy keeps it
       });
       each(blank.querySelectorAll('[data-bond-of], [data-bond-over]'), empty);
       var lines = function () { return body.querySelectorAll('tr[data-bond-line]'); };
@@ -6253,11 +6477,18 @@
         });
         if (total) {
           total.hidden = n === 0;
-          total.textContent = n === 1 ? fill(word('total-one'), [commas(units)]) : fill(word('total'), [commas(n), commas(units)]);
+          total.textContent = n === 1 && units === 1 ? word('total-unit') : n === 1 ? fill(word('total-one'), [commas(units)]) : fill(word('total'), [commas(n), commas(units)]);
         }
         if (used(body.lastElementChild)) {
           add();
         }
+        // On cards one empty line is enough (app.css hides the others: .bond-rest)
+        var free = false;
+        each(lines(), function (row) {
+          var filled = used(row);
+          row.classList.toggle('bond-rest', free && !filled);
+          free = free || !filled;
+        });
       };
       each(form.querySelectorAll('input[data-bond-pick]'), takeOver);
       form.addEventListener('input', refresh);
@@ -6273,12 +6504,31 @@
         }
         ev.preventDefault(); // Enter goes to the next line, it never sends the form
         var row = ev.target.closest('tr[data-bond-line]');
+        if (form.hasAttribute('data-bond-one') && Array.prototype.filter.call(lines(), used).length === 1 && used(row)) {
+          step(save); // started from a page with its product: one line is all (BE23); the next Enter presses it
+          return;
+        }
         var next = row.nextElementSibling || add();
+        if (next && window.getComputedStyle(next).display === 'none') {
+          next = Array.prototype.filter.call(lines(), function (l) { return !used(l); })[0];
+        }
         if (next) {
           goOn(next);
         }
       });
-      form.addEventListener('submit', function () {
+      var save = form.querySelector('.actions button[type="submit"]');
+      if (save) {
+        save.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' && ev.repeat) {
+            ev.preventDefault(); // the Enter that brought the cursor here, still held down
+          }
+        });
+      }
+      form.addEventListener('keydown', keyed, true);
+      form.addEventListener('submit', function (ev) {
+        if (heldBack(ev, form)) {
+          return;
+        }
         each(form.querySelectorAll('input[name^="qty_"]'), function (el) { el.value = plain(el.value); });
       });
       refresh();
@@ -6289,6 +6539,8 @@
     // ---- a count sheet: the items found there (no figure: a blind count); Enter goes to the next line, never sends the sheet --------------
     each(document.querySelectorAll('form.bond-count-sheet'), function (form) {
       each(form.querySelectorAll('input[data-bond-pick]'), takeOver);
+      form.addEventListener('keydown', keyed, true);
+      form.addEventListener('submit', function (ev) { heldBack(ev, form); });
       form.addEventListener('keydown', function (ev) {
         if (ev.key !== 'Enter' || ev.isComposing || !ev.target.hasAttribute || !ev.target.hasAttribute('data-bond-next')) {
           return;
@@ -6342,9 +6594,14 @@
         show: function () {
           each(rows.children, function (li) { li.setAttribute('aria-selected', held(li.getAttribute('data-sku')) ? 'true' : 'false'); });
         },
-        turn: function (li) {
+        turn: function (li, pressed) {
           var id = li.getAttribute('data-sku') || '';
           var have = held(id);
+          if (have && !pressed) {
+            says.textContent = word('ticked'); // Enter, or its label scanned twice, only ever ticks; a click unticks
+            find.select();
+            return;
+          }
           if (have) {
             list.removeChild(have);
           } else if (list.children.length >= max) {

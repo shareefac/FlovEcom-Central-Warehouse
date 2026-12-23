@@ -1,7 +1,7 @@
 <?php
 // One bond record (CW-1279; PLAN s4, s9; docs/decisions.md BW27): its number, kind and state, who and when; its lines as posted (the
 // snapshot: ml, duty, trial) and, for a put-in, take-out or move line, what was put right since (its corrections, each a record of its own).
-// The stock controller (bond.correct) puts a line right from here: units and a reason (one record per form). A count: open, the sheet to fill
+// The stock controller (bond.correct) puts a line right from here: the right number and a reason (CW-1306, BE22; one record per form). A count: open, the sheet to fill
 // in (each item the place holds, and lines for items found; a difference needs a reason); posted, what was there, what was counted, the
 // difference and its reason, who decided; abandoned, why. Nothing is ever edited or deleted.
 // The look round (LOOK-1, LOOK-3; docs/decisions.md BW65): a line's ml and duty are one cell style: the figure, or the muted word in its place
@@ -13,7 +13,9 @@ $open = $kind === 'count' && $rec['status'] === 'open';
 $takeOut = $kind === 'take_out';
 $isCount = $kind === 'count';
 $back = [$listPath, $kind === 'correction' ? \CW\Ui\Words::SEGMENT['bond_journal'] : \CW\Ui\Words::MENU[\CW\Ui\Controller\BondController::entry($kind)]];
-$correct = $canCorrect && in_array($kind, ['put_in', 'take_out', 'move'], true) && $rec['status'] === 'posted';
+$mistakes = in_array($kind, ['put_in', 'take_out', 'move'], true) && $rec['status'] === 'posted';
+$correct = $canCorrect && $mistakes;
+$ask = $canRecord && !$canCorrect && $mistakes; // CW-1306 (BE22): who records but may not put a line right is told who can
 $side = $another === null ? null : $partial('bond_new', ['href' => $another, 'label' => \CW\Ui\Words::BOND['another_' . $kind], 'plus' => true]);
 ?>
 <?= $head($rec['number'], side: $side, back: $back, chips: $chip(\CW\Ui\Words::tone('BOND_STATUS', $rec['status']), \CW\Ui\Words::of('BOND_STATUS', $rec['status']))) ?>
@@ -101,9 +103,9 @@ $side = $another === null ? null : $partial('bond_new', ['href' => $another, 'la
               <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
               <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
               <h2><?= $word('BOND', 'correct_line') ?></h2>
-              <p class="bond-fix-what"><?= $e($l['name']) ?><span class="o-sub"><?= $e($l['code']) ?> &middot; <?= $say('BOND', 'units_n', $l['qty'] - $l['corrected']) ?> &middot; <?= $e((string) ($l['from'] ?? \CW\Ui\Words::BOND['here'])) ?> &rarr; <?= $e((string) ($l['to'] ?? \CW\Ui\Words::BOND['here'])) ?></span></p>
+              <p class="bond-fix-what"><?= $e($l['name']) ?><span class="o-sub"><?= $e($l['code']) ?> &middot; <?= $say('BOND', 'correct_recorded', $l['qty'] - $l['corrected']) ?> &middot; <?= $e((string) ($l['from'] ?? \CW\Ui\Words::BOND['here'])) ?> &rarr; <?= $e((string) ($l['to'] ?? \CW\Ui\Words::BOND['here'])) ?></span></p>
               <p class="hint"><?= $word('BOND', 'correct_hint') ?></p>
-              <label><?= $word('BOND', 'correct_units') ?> <input type="text" name="qty" inputmode="numeric" maxlength="7" required value="<?= $e((string) ($mine ? $typed['qty'] : '')) ?>"></label>
+              <label><?= $word('BOND', 'correct_right') ?> <input type="text" name="right" inputmode="numeric" maxlength="7" autocomplete="off" required value="<?= $e((string) ($mine ? $typed['right'] ?? '' : '')) ?>"></label>
               <label><?= $word('BOND', 'reason') ?> <textarea name="reason" rows="2" minlength="3" maxlength="500" required><?= $e((string) ($mine ? $typed['reason'] : '')) ?></textarea></label>
               <p class="actions"><button type="submit" class="btn"><?= $word('BOND', 'correct_button') ?></button></p>
             </form>
@@ -116,6 +118,9 @@ $side = $another === null ? null : $partial('bond_new', ['href' => $another, 'la
     </tbody>
   </table>
   </div>
+<?php if ($ask): ?>
+  <p class="muted bond-ask"><?= $word('BOND', 'correct_ask') ?></p>
+<?php endif; ?>
 </section>
 <?php endif; ?>
 <?php if ($rec['corrections'] !== []): ?>

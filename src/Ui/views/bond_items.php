@@ -35,7 +35,7 @@ $nextHref = ($list['more'] ?? false) ? \CW\Ui\Html::url('/ui/bond/items', array_
 </details>
 <?php endif; ?>
 <form class="toolbar" method="get" aria-label="<?= $word('UI', 'filter') ?>">
-  <div class="tb-search"><span class="ico ico-search" aria-hidden="true"></span><label class="visually-hidden" for="tb-q"><?= $word('BOND', 'search_items') ?></label><input id="tb-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="100" placeholder="<?= $word('BOND', 'search_items') ?>"></div>
+  <div class="tb-search"><span class="ico ico-search" aria-hidden="true"></span><label class="visually-hidden" for="tb-q"><?= $word('BOND', 'search_items') ?></label><input id="tb-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="100" placeholder="<?= $word('BOND', 'search_items_short') ?>"></div>
 </form>
 <p class="muted bond-items-count"><?= $say('BOND', 'items_count', (int) ($list['active'] ?? 0), (int) ($list['ended'] ?? 0)) ?></p>
 <?php if ($rows === [] && $q !== ''): ?>
