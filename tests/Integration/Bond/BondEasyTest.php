@@ -312,7 +312,7 @@ final class BondEasyTest extends KernelUiTestCase
         $r = $web->post('/ui/bond/put-ins', $sent);
         self::assertSame(409, $r->status, $r->describe());
         $f = $r->form('/ui/bond/put-ins');
-        self::assertSame(['4', 'from the van', self::cwNo($blue), 'a2', '10', $text, 'A3', '404'],
+        self::assertSame(['4', 'from the van', self::cwNo($blue) . ' Blue Razz Gummy Bear 5mg', 'a2', '10', $text, 'A3', '404'],
             [$f['rows'] ?? null, $f['note'] ?? null, $f['item_1'] ?? null, $f['place_1'] ?? null, $f['qty_1'] ?? null, $f['item_2'] ?? null, $f['place_2'] ?? null, $f['qty_2'] ?? null]);
         self::assertSame([Words::say('BOND', 'of_here', '1,400'), Words::say('BOND', 'of_here', '403'), '', ''], self::texts($r, '//span[@data-bond-of]'), 'of 1,400 here, of 403 here');
         self::assertSame('item_2', (string) self::xp($r)->evaluate('string(//tr[contains(@class, "bond-bad")]//input/@name)'), 'the refused line is marked');
@@ -376,7 +376,7 @@ final class BondEasyTest extends KernelUiTestCase
         self::assertSame(303, $r->status, $r->describe());
         $rec = $web->get((string) parse_url((string) $r->location(), PHP_URL_PATH), ['notice' => 'saved']);
         self::assertSame([Words::BOND['another_take_out']], self::texts($rec, $head . '//a[@href="/ui/bond/take-outs/new"][contains(@class, "primary")]'));
-        self::assertSame([Words::BOND['another_put_in']], self::texts($web->get('/ui/bond/put-ins/1'), $head . '//a[@href="/ui/bond/put-ins/new"][contains(@class, "primary")]'));
+        self::assertSame([Words::BOND['another_put_in']], self::texts($web->get('/ui/bond/put-ins/' . (int) self::$db->value("SELECT MIN(id) FROM bond_doc WHERE kind = 'put_in'")), $head . '//a[@href="/ui/bond/put-ins/new"][contains(@class, "primary")]'));
 
         // A place being counted offers no take-out: it says so
         $this->svc->openCount(self::sys(), bin2hex(random_bytes(16)), self::place('A1-2'));
@@ -457,8 +457,8 @@ final class BondEasyTest extends KernelUiTestCase
         $web = $this->signIn($this->uiUser('stock_controller'));
         $names = ['Blue Razz Gummy Bear 5mg', 'Banana Ice 20mg', 'Cola Ice 20mg', 'Mr Blue 10mg'];
         $skus = array_map(fn (string $n): int => $this->allowed($n, 5000), $names);
-        $this->svc->putIn(self::sys(), bin2hex(random_bytes(16)), array_map(static fn (int $sku, int $i): array => ['sku_id' => $sku, 'place_id' => self::place('A1-1'), 'qty' => 100 * ($i + 1)], $skus, array_keys($skus)));
-        $this->putIn($skus[0], 'A1-2', 4500);
+        $this->svc->putIn(self::sys(), bin2hex(random_bytes(16)), [...array_map(static fn (int $sku, int $i): array => ['sku_id' => $sku, 'place_id' => self::place('A1-1'), 'qty' => 100 * ($i + 1)],
+            $skus, array_keys($skus)), ['sku_id' => $skus[0], 'place_id' => self::place('A1-2'), 'qty' => 4500]]);
         $this->putIn($skus[1], 'A2', 40);
 
         // Put-ins, Moves, Journal: the same line of search, From, To and Show
@@ -488,7 +488,7 @@ final class BondEasyTest extends KernelUiTestCase
 
         // A record: "Correct" at the end of its line opens the same form; no bar under it
         $rec = $web->get('/ui/bond/put-ins/' . (int) self::$db->value("SELECT MIN(id) FROM bond_doc WHERE kind = 'put_in'"));
-        self::assertCount(4, self::texts($rec, '//table//tr/td[last()][contains(@class, "bond-do")]/details/summary'));
+        self::assertCount(5, self::texts($rec, '//table//tr/td[last()][contains(@class, "bond-do")]/details/summary'));
         self::assertSame(0, self::xp($rec)->query('//tr[contains(@class, "bond-correct-row")]')->length);
         self::assertSame([Words::BOND['correct_line']], array_values(array_unique(self::texts($rec, '//td[contains(@class, "bond-do")]//form//h2'))));
         $lineId = (int) self::$db->value('SELECT MIN(id) FROM bond_line');

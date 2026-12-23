@@ -317,7 +317,8 @@ final class BondController
     }
 
     /**
-     * The typed lines with each item's name in full: what was posted is cut at the box's 160 characters, a longer name would come back short.
+     * The typed lines with each item named in full where its CW number was typed or chosen: what is posted is cut at the box's 160 characters, a longer name
+     * would come back short.
      *
      * @param array<int, array<string, string>> $lines
      * @return array<int, array<string, string>>
@@ -327,7 +328,7 @@ final class BondController
         $names = self::names($db, array_filter(array_map(self::skuOf(...), array_column($lines, 'item'))));
         foreach ($lines as $i => $l) {
             $sku = self::skuOf($l['item']);
-            if ($sku !== null && isset($names[$sku]) && mb_strlen($l['item']) >= 160) {
+            if ($sku !== null && isset($names[$sku])) {
                 $lines[$i]['item'] = $names[$sku];
             }
         }
@@ -927,7 +928,7 @@ final class BondController
         $page = preg_match('/^\d{1,6}$/D', (string) ($ctx->req->param('page') ?? '')) === 1 ? (int) $ctx->req->param('page') : 0;
         $list = $bond === null ? ['rows' => [], 'page' => 0, 'more' => false, 'active' => 0, 'ended' => 0] : $v->admitted($bond['id'], $q, $page);
         return $ctx->page('bond_items', ['bond' => $bond, 'rows' => $list['rows'], 'list' => $list, 'q' => $q, 'canSetup' => $ctx->me()->can('bond.setup'),
-            'ticked' => self::names($ctx->db, self::ids((string) ($typed['items'] ?? '')) ?? []), 'admitMax' => BondService::ADMIT_MAX,
+            'ticked' => self::ticked($ctx->db, (string) ($typed['items'] ?? '')), 'admitMax' => BondService::ADMIT_MAX,
             'typed' => $typed, 'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx),
             $error?->httpStatus ?? 200, ['title' => Words::SEGMENT['bond_items'], 'notice' => self::notice($ctx)['notice']]);
     }
@@ -967,6 +968,19 @@ final class BondController
             return $this->items($ctx, $e, $typed);
         }
         return HtmlResponse::redirect(Html::url(self::PATH . '/items', ['notice' => $notice]));
+    }
+
+    /** What a refused form had ticked, in the order it was ticked. @return array<int, string> item id => "CW-000123 Name" */
+    private static function ticked(Db $db, string $sent): array
+    {
+        $names = self::names($db, self::ids($sent) ?? []);
+        $out = [];
+        foreach (self::ids($sent) ?? [] as $id) {
+            if (isset($names[$id])) {
+                $out[$id] = $names[$id];
+            }
+        }
+        return $out;
     }
 
     /** @param array<string, mixed> $typed @return string the notice */

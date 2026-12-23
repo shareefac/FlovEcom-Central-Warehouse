@@ -26135,6 +26135,87 @@ offer it: StockOps::formChoices (stock in, stock out, adjustments and the quick 
 filter), supplier returns, hand-overs and take-backs, repacks and Items to count (kind <> 'bond'). The Bond pages are its only way in. The count
 sheets' list filter (history, every warehouse ever) is left as it is: no count sheet can be at the bond.
 
+## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE19; no migration)
+
+The owner after his first real use (23 Dec 2026): "the dropdown needs serious work. show the drop down list as normal drop down with search bar so
+easy to search the product with product name and all. also do a walkthrough and make sure alignment and see how can we make things easier to use and
+all"; on the Put-ins list: "you need to fix thee alignment". The daily job: "just taking a box from there. and recording it". Screens only: what a
+put-in, take-out, move, count or correction posts, its guards, locks and rights, the shops' figures and the tables are as they were.
+
+**BE1. A dropdown with a search bar.** The product and the place boxes of the record forms, the "item found there" of a count sheet and "Allow items
+in the bond" are marked data-bond-pick; app.js (block bond-easy) hides the text box, which keeps its name and what it posts, and puts a field in its
+place that looks like a closed dropdown. A click, Enter, Space, Down, Up or a letter opens ONE panel at the page's top level: a search bar with the cursor in it,
+the choices under it (there before anything is typed), then a line of words. It is a second engine beside combo() (PX6), on purpose: with combo() the
+box typed in IS the box of the form and its words are what is sent; here the search is the list's own and the form holds only a choice. What is
+shared: comboOpen (one list open at a time on the page, a press elsewhere shuts it, it follows its field), fragment() (one marker, one path:
+data-bond-fragment, /ui/bond/choices/). Without the script the boxes, their datalists and "More lines" work as before.
+
+**BE2. The keys.** Down and Up move; Enter takes the marked choice, else the one NAMED EXACTLY (a barcode, a CW number written whole, a place's whole
+code: data-exact), else the only one, else it marks the first and waits for a second Enter (a wrong product is never taken by one hasty Enter). Enter
+waits for an answer on its way, so a scanner's Enter is not lost, and an answer to older words is never drawn. Escape shuts the list and nothing
+else (not the drawer it stands in); Tab shuts it and goes on from the field; Delete on the field empties it (a product: its whole line). After a
+product the cursor goes to the place, after the place to the units.
+
+**BE3. What a list offers (Bond\BondChoices).** Read only, GET, one statement each, 50 rows at most and a line that says when there are more. A put-in:
+the allowed items, those with stock here first, "383 here" at the right. A take-out and a move: only what the bond holds, "3,600 in the bond". A
+count: the allowed items without a figure (BW30: a blind count). The search is the house's (SearchText): words of the name in any order, a CW number,
+a barcode as the scanner sends it (with the zeros in front). Nothing found says so and why.
+
+**BE4. The stock here is not the bond keeper's.** The "here" figures, in the list and beside the units, need catalogue.view: the keeper's job has only
+bond.view and bond.record whatever the stored rows say (BW21), so the figure is left out, also from what the script reads. (A put-in refused for more than
+there is here names the figure to the keeper too, as it did before: short_here.)
+
+**BE5. A typed barcode with zeros in front.** BondViews::skuFromText looked a barcode up as typed only; it is kept without its leading zeros
+(Gtin::key), so both are looked up. The other reading of the box did not change.
+
+**BE6. The places.** Onto (a put-in, a move's To): the ones that can take stock now (on, not being counted, a level only without lines on it), the
+empty ones first, then in the walking order, each with what is on it ("Empty"; "Blue Razz Gummy 5mg, 3,600"; "... and 2 more"). A move's To leaves out
+the place it comes from. From (a take-out, a move): only the places that hold the chosen product, each with its units of it. A place that cannot be
+used is not in the list, but named by its whole code (a label scanned) it is shown greyed with the reason.
+
+**BE7. One place is filled in.** When only one place holds the chosen product and it is not being counted, it is filled in and the cursor goes to the
+units; the server does the same for a form started from a page (BE10, the release list).
+
+**BE8. The lines.** 3 to start with (FORM_LINES, was 8); an empty one is added whenever the last one is used, up to 64 (FORM_LINES_MAX, unchanged: more is refused
+whole). "More lines" is for a page without the script (8 more). Enter in Units goes to the next line and never sends the form. A refusal marks its line by the FORM's number
+(the service counts the filled lines only: onRow) and puts the cursor where the answer is needed.
+
+**BE9. The figures beside Units.** "of 3,600 there" (a take-out, a move) or "of 383 here" (a put-in), and "Only 3,600 there." at once when the lines
+of one product and place ask for more, all of them together. It says so and stops nothing: the service's refusal under its locks is the guard.
+Under the table the total: "2 lines, 7,200 units". On a count sheet Enter goes to the next line too, and never posts the sheet.
+
+**BE10. Taking a box.** "+ New take-out" stands first in the head of Take-outs (its head had only the file buttons: a page that gives its own head
+side draws the create button itself). Every row of Bond stock has "Take out" (bond.record): a new take-out with that product and that place (By item: its place
+when only one holds it) and the cursor in Units; a place being counted says so instead. After saving, "Another take-out" (put-in, move) is beside
+the record.
+
+**BE11. The reason only when it is asked.** The box comes with the server's refusal (a second put-in of an item on a level) or when one was typed; the note
+stands alone otherwise. The rule itself (BW8) did not change.
+
+**BE12. Several items allowed at once.** The dropdown over every CW item, with ticks; the allowed ones and a shop's own goods greyed with the word. One
+field `items` ("12,34": ids, a comma between them, anything else 400), at most 50 (BondService::ADMIT_MAX), through admitAll(): each item through admit()
+as it is, its own bond_item row and audit row, all in one transaction: all of them or none, the refusal names the item, the ticks come back.
+
+**BE13. One filter line.** Put-ins, Moves and Journal draw the same line (bond_find): the search, From, To and Show at one height with their feet on
+one line. The labels' choice on Places uses the same rule.
+
+**BE14. The lists' columns.** The number and its date have their room (a date never breaks over two lines on a wide screen); the item names in full, one under the other: the first two,
+then "and 2 more" (was three, joined by commas).
+
+**BE15. "Correct" at the end of the line.** The bar "Put line N right" under every line of a record is a small button at the end of the row; it opens the
+same form (as the house's drawer; a fold in the page on a phone, without the script and after a refusal). "Change" on Places and Allowed items is the same.
+
+**BE16. Places.** The tick box stands beside its place; a column says what is on each place (the two items with the most units and how many more, one
+read for the page); a level that is split shows the sum of its lines, not its own 0.
+
+**BE17. One way to a new count.** With the script the closed bar "Count a place" is not drawn: "+ New bond count" in the head opens the form.
+
+**BE18. The release list is work.** Only items with something to do are rows (a paid order waits; a basket not paid yet or a count below zero, said in plain words
+under "Also short here"); the items nobody waits for are one sentence under the list. Units in the Places column have their comma.
+
+**BE19. "Allow" for staff, "admit" in the service.** The page is "Allowed items", its button "Allow"; the notices and refusals say "allowed in the bond".
+Routes, rights (bond.setup), audit actions (bond.admit, bond.withdraw), error codes and columns keep their names.
+
 ## The bonded warehouse: the places named by bay, level and line (CW-1283, branch `cw1283-bond-names`, 21 Dec 2026; BW68-BW72; migration 0108)
 
 The owner's naming for the real building (CW chat 20 Dec 2026; "Yes change it" on 21 Dec 2026), quoted in BW3: bays A .. Z, AA .. ZZ from the
