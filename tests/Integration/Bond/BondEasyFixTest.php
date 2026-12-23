@@ -324,7 +324,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         $post = "/ui/bond/lines/{$line}/correct";
         $f = $web->get("/ui/bond/put-ins/{$doc}")->form($post);
         $times = 0;
-        self::$db->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [StatementHook::class, [function (string $sql) use (&$times, $line): void {
+        self::$appDb->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [StatementHook::class, [function (string $sql) use (&$times, $line): void {
             if (str_starts_with($sql, 'SELECT CAST(l.qty AS SIGNED) - ') && $times++ === 0) {
                 $this->svc->correct(self::sys(), bin2hex(random_bytes(16)), $line, 100, 'someone else, just now');
             }
@@ -332,7 +332,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         try {
             $r = $web->post($post, ['csrf' => $t, 'right' => '360', 'reason' => 'a 0 too many'] + $f);
         } finally {
-            self::$db->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\PDOStatement::class, []]);
+            self::$appDb->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\PDOStatement::class, []]);
         }
         self::assertSame(1, $times);
         self::assertSame([409, 'correct_changed'], [$r->status, $r->errorCode()], $r->describe());

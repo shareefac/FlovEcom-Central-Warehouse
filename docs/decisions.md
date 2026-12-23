@@ -26236,7 +26236,8 @@ sent and the list comes back with the words. Units: only real thousands are take
 (they were read as 36 and 15). A copied empty line is empty also when something was typed before the script came. Enter and a scan only ever tick in
 "Allow items", a click unticks: a label scanned twice stays ticked and says so. The keys that come after an Enter whose answer is still on its way (the
 next label of a scanner) are kept and fed on in order: the next list, the units (figures only), the next line; the label of the only place, filled in by
-itself meanwhile, is that place; when nothing was chosen, letters go on with the words and a whole scan is dropped, it is no part of them.
+itself meanwhile, is that place; when nothing was chosen, letters go on with the words and a whole scan is dropped, it is no part of them. An Enter
+held down chooses once.
 
 **BE22. A correction asks what the number should have been.** "Units to put back" was the difference: who recorded 3,600 for 360 typed 360, and 3,240
 stayed. The form says what is recorded and asks "What should it have been?" (`right`, a whole number, 0 for none); the controller gives
