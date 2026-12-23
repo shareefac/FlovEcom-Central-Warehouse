@@ -319,9 +319,9 @@ final class PoDraftPriceTest extends ArrivalsTestCase
         $this->box($buyer, $id, 1, ['supplier_item_id' => (int) $case['id'], 'pack_price' => '']);
         $this->box($buyer, $id, 2, ['sku_id' => $loose, 'units_per_pack' => '10', 'pack_price' => '']);
         self::assertSame(['99.0000', '9.0000'], $this->linePrices($id));
-        // The item alone, chosen on a line of the supplier's pack of it, is another product too.
+        // The item typed with the items per pack the supplier has set up is that pack of its (as before); the price sent with it is taken.
         $this->box($buyer, $id, 1, ['sku_id' => $a, 'units_per_pack' => '10', 'pack_price' => '95.0000']);
-        self::assertSame([[null, '95.0000']], array_map(static fn (array $r): array => [$r['supplier_item_id'], (string) $r['pack_price']],
+        self::assertSame([[(int) $case['id'], '95.0000']], array_map(static fn (array $r): array => [(int) $r['supplier_item_id'], (string) $r['pack_price']],
             self::$db->all('SELECT supplier_item_id, pack_price FROM po_line WHERE document_id = ? AND line_no = 1', [$id])));
     }
 
