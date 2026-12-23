@@ -1,8 +1,9 @@
 <?php
-// Bond > Set-up > Allowed items (CW-1279, "Admitted items" until CW-1306, docs/decisions.md BE19: the service's word stays admit; PLAN s4, R3-6, BW7, BW8; the owner: "only lines he chooses", Elux first): the items the bond may
-// hold, open admissions first: the item, who admitted it and when, what the bond holds of it, its opening (closed with the count here, BW8).
-// The stock controller (bond.setup) admits an item (its CW number or barcode), ends an admission (only when the bond holds none of it) and
-// closes an item's opening (the units counted here must be what CW holds here); each with its note or reason.
+// Bond > Set-up > Allowed items (CW-1279; PLAN s4, R3-6, BW7, BW8; the owner: "only lines he chooses", Elux first; "Admitted items" until CW-1306,
+// docs/decisions.md BE19: the service's word stays admit): the items the bond may hold, open admissions first: the item, who admitted it and
+// when, what the bond holds of it, its opening (closed with the count here, BW8). The stock controller (bond.setup) admits an item (its CW number
+// or barcode), ends an admission (only when the bond holds none of it) and closes an item's opening (the units counted here must be what CW holds
+// here); each with its note or reason.
 // Fix round 2 (#26, BW55): a search (CW number, name, barcode) and pages of BondViews::ITEMS_PAGE, the open admissions first, so every one of
 // them is reachable however many there are.
 // CW-1306 (docs/decisions.md BE12): with the script "Allow items" is the dropdown with the search bar over every CW item, with ticks: several are

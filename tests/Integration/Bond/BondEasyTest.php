@@ -479,7 +479,7 @@ final class BondEasyTest extends KernelUiTestCase
         $units = [];
         $xp = self::xp($places);
         foreach ($xp->query('//table[contains(@class, "bond-places-table")]/tbody/tr') ?: [] as $tr) {
-            $units[] = [(int) str_replace(',', '', (string) preg_replace('/^\D*([\d,]+).*$/s', '$1', (string) $xp->evaluate('string(td[@data-label="' . Words::BOND['col_units'] . '"])', $tr))),
+            $units[] = [(int) str_replace(',', '', trim((string) $xp->evaluate('string(td[@data-label="' . Words::BOND['col_units'] . '"]/text()[1])', $tr))),
                 self::flat((string) $xp->evaluate('string(td[@data-label="' . Words::BOND['col_has'] . '"])', $tr))];
         }
         self::assertSame([5500, 1000, 4500, 0, 40, 0], array_column($units, 0), 'A1 = A1-1 + A1-2 + A1-3');
