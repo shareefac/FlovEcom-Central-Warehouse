@@ -11,6 +11,7 @@ use CW\PurchaseOrders\PoMath;
 use CW\PurchaseOrders\PurchaseOrders;
 use CW\Purchasing;
 use CW\Settings;
+use CW\Suppliers\SupplierPrices;
 
 /**
  * The IM9 basic reorder list (spec §7.4; docs/decisions.md I64, I65): one line per item with a demand row (reorder_demand)
@@ -154,7 +155,7 @@ final class ReorderList
             'SELECT s.id, s.code, s.name, s.brand, s.merged_into_sku_id, m.code AS merged_code, d.rate, d.rate_raw_30, d.computed_at, '
             . 'r.safety_days, r.lead_days_override, r.min_stock, r.max_stock, r.demand_factor, r.pack_rounding, r.do_not_reorder, r.low_stock_level, rs.safety_days AS supplier_safety, '
             . 'rb.demand_factor AS brand_factor, rb.safety_days AS brand_safety, si.id AS si_id, si.supplier_id, si.supplier_code, si.purchase_unit, si.units_per_pack, '
-            . 'si.moq_packs, si.order_multiple_packs, si.lead_days AS si_lead, si.last_pack_price, sup.code AS supplier_code_cw, sup.name AS supplier_name, '
+            . 'si.moq_packs, si.order_multiple_packs, si.lead_days AS si_lead, sup.code AS supplier_code_cw, sup.name AS supplier_name, '
             . 'sup.status AS supplier_status, sup.default_lead_days, sup.review_days, ic.product_type AS card_type, ic.liquid_ml AS card_ml, '
             . 'ic.nicotine_mg AS card_mg, ic.single_use AS card_single_use, ic.discontinued AS card_discontinued, ic.first_confirmed_at AS card_first_confirmed, '
             . 'ic.confirmed_at AS card_confirmed_at, ic.confirmed_breaches AS card_confirmed_breaches, '
@@ -181,6 +182,9 @@ final class ReorderList
             'unreliable' => false], (new Purchasing($this->db))->stockOf($ids));
         $onOrder = $this->pos->onOrder($ids);
         $inDrafts = $this->pos->inDrafts($ids);
+        // The main supplier's price in force (CW-1301; docs/decisions.md SP3), for its own pack: one read of each kind for all of them.
+        $prices = (new SupplierPrices($this->db, $this->clock))->of(array_map(static fn (array $r): array => ['supplier_id' => $r['supplier_id'], 'sku_id' => $r['id'],
+            'units_per_pack' => $r['units_per_pack']], array_column(array_filter($rows, static fn (array $r): bool => $r['si_id'] !== null), null, 'id')));
         $out = [];
         foreach ($rows as $r) {
             $id = (int) $r['id'];
@@ -204,7 +208,8 @@ final class ReorderList
                 $cardLevel === 'block' => 'blocked by its item card: ' . ItemRules::labels($card['blocked']),
                 default => null,
             };
-            $price = $r['last_pack_price'] === null ? null : PoMath::e4((string) $r['last_pack_price']);
+            $from = $prices[$id] ?? null;
+            $price = $from === null ? null : PoMath::e4($from['pack_price']);
             $rate = $r['rate'] === null ? 0 : DemandMath::toE4((string) $r['rate']);
             $a = $stock[$id]['available'] ?? 0;
             $line = ReorderMath::line([
@@ -261,13 +266,15 @@ final class ReorderList
                 'supplier_code' => $r['supplier_code'], 'purchase_unit' => $hasSupplier ? (string) $r['purchase_unit'] : 'each',
                 'upp' => $hasSupplier ? (int) $r['units_per_pack'] : 1, 'moq' => $hasSupplier ? (int) $r['moq_packs'] : 1,
                 'mult' => $hasSupplier ? (int) $r['order_multiple_packs'] : 1, 'rounding' => (string) ($r['pack_rounding'] ?? 'up'),
-                'pack_price' => $r['last_pack_price'] === null ? null : (string) $r['last_pack_price'],
+                'pack_price' => $from['pack_price'] ?? null,
+                'price_from' => $from === null ? null : ['source' => $from['source'], 'on' => $from['on'], 'ref' => $from['ref'], 'was' => $from['was']],
                 'rate_e4' => $rate, 'rate_raw_30_e4' => $r['rate_raw_30'] === null ? 0 : DemandMath::toE4((string) $r['rate_raw_30']),
                 'factor_e2' => $factorE2, 'factor_source' => $factorSource, 'lead' => (int) $lead, 'review' => (int) $review, 'safety' => (int) $safety,
                 'safety_source' => $safetySource, 'low_stock_level' => $r['low_stock_level'] === null ? null : (int) $r['low_stock_level'],
                 'min_stock' => $r['min_stock'] === null ? null : (int) $r['min_stock'], 'max_stock' => $r['max_stock'] === null ? null : (int) $r['max_stock'],
                 'available' => $a, 'on_order' => $onOrder[$id] ?? 0, 'in_drafts' => $inDrafts[$id] ?? 0, 'stock_source' => $f['stock'],
-                'site_date' => $stock[$id]['date'] ?? null, 'site_unreliable' => $stock[$id]['unreliable'] ?? false, 'site_channel' => self::SITE_CHANNEL, 'never' => $never, 'no_supplier' => !$hasSupplier, 'flags' => $flags,
+                'site_date' => $stock[$id]['date'] ?? null, 'site_unreliable' => $stock[$id]['unreliable'] ?? false, 'site_channel' => self::SITE_CHANNEL, 'never' => $never,
+                'own_shop' => $r['own_shop'] === null ? null : (string) $r['own_shop'], 'no_supplier' => !$hasSupplier, 'flags' => $flags,
                 'card_blocked' => $card['blocked'], 'card_warnings' => $card['warnings'], 'card_level' => $cardLevel,
                 'computed_at' => $r['computed_at'],
             ];

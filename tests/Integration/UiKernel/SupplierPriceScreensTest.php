@@ -168,7 +168,7 @@ final class SupplierPriceScreensTest extends KernelUiTestCase
         // Drawn before the product became the shop's own: it stays ticked on the page.
         $form = $web->get('/ui/purchasing/reorder', ['show' => 'all'])->form('/ui/purchasing/reorder/draft');
         self::assertArrayHasKey("packs_{$own}", $form);
-        self::$db->exec("INSERT INTO item_owner (sku_id, channel_id, from_at, add_reason, added_actor) VALUES (?, ?, NOW(6), 'the shop own', 'system:test')", [$own, $s['vpg']]);
+        self::$db->exec("INSERT INTO item_owner (sku_id, channel_id, from_at, add_reason, added_actor, added_at) VALUES (?, ?, NOW(6), 'the shop own', 'system:test', NOW(6))", [$own, $s['vpg']]);
         $shop = (string) self::$db->value('SELECT name FROM channel WHERE id = ?', [$s['vpg']]);
         foreach ([$s['d'], $s['e']] as $sku) {
             unset($form["pick_{$sku}"]);

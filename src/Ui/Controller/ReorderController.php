@@ -26,6 +26,7 @@ use CW\Ui\Context;
 use CW\Ui\FormOnce;
 use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
+use CW\Ui\PriceFrom;
 use CW\Ui\ReorderWhy;
 use CW\Ui\UiRequest;
 use CW\Ui\Words;
@@ -145,7 +146,9 @@ final class ReorderController
                         array_slice($res['skipped'], 0, 10))) . (count($res['skipped']) > 10 ? '; …' : '')), 422);
                 }
                 $redirect = count($res['drafts']) === 1 && $res['skipped'] === []
-                    ? Html::url('/ui/purchasing/orders/' . $res['drafts'][0]['document_id'], ['notice' => 'created'])
+                    // SP4: the order says once how many of its products still need a price (PurchaseOrdersController::unpriced).
+                    ? Html::url('/ui/purchasing/orders/' . $res['drafts'][0]['document_id'], ['notice' => 'created',
+                        'unpriced' => $res['drafts'][0]['no_price'] > 0 ? (string) $res['drafts'][0]['no_price'] : null])
                     : Html::url('/ui/purchasing/reorder', ['notice' => 'drafts', 'drafts' => implode(',', array_column($res['drafts'], 'document_id')),
                         'skipped' => implode(',', array_slice(array_column($res['skipped'], 'sku_id'), 0, self::SKIPPED_IN_URL)),
                         'skipped_n' => count($res['skipped']) > self::SKIPPED_IN_URL ? (string) count($res['skipped']) : null,
@@ -504,6 +507,8 @@ final class ReorderController
             'per_day' => ReorderList::perDay((int) $l['d_e6']),
             'value' => Html::money(ReorderList::amount($l['value_e4'])),
             'price' => Html::money($l['pack_price']),
+            'price_words' => PriceFrom::words($l['price_from'] ?? null), // CW-1301 (SP5); a line stored before it has none until the next refresh
+            'price_was' => PriceFrom::was($l['price_from'] ?? null),
             'days_left' => ReorderWhy::daysLeft($l['cover_now_e1']),
             'why' => ReorderWhy::sentences($l),
             'flag_list' => $flags,
@@ -542,7 +547,9 @@ final class ReorderController
         $ids = self::ids($ctx->req->param('drafts'), 100);
         $drafts = $ids === [] ? [] : $ctx->db->all(
             'SELECT d.id, d.status, d.number, s.code AS supplier, s.name AS supplier_name, s.min_order_value, po.net_total, '
-            . '(SELECT COUNT(*) FROM document_line l WHERE l.document_id = d.id) AS `lines` FROM document d JOIN purchase_order po ON po.document_id = d.id '
+            . '(SELECT COUNT(*) FROM document_line l WHERE l.document_id = d.id) AS `lines`, '
+            . "(SELECT COUNT(*) FROM po_line pl WHERE pl.document_id = d.id AND pl.kind = 'item' AND pl.pack_price = 0) AS no_price "
+            . 'FROM document d JOIN purchase_order po ON po.document_id = d.id '
             . "JOIN supplier s ON s.id = po.supplier_id WHERE d.doc_type = 'PO' AND po.source = 'reorder' AND d.id IN (" . implode(', ', array_fill(0, count($ids), '?'))
             . ') ORDER BY d.id', $ids);
         foreach ($drafts as &$d) {
@@ -550,6 +557,8 @@ final class ReorderController
             $n = (int) $d['lines'];
             $d['line'] = Words::say('REORDER', 'made_line', (string) $d['supplier_name'], $n === 1 ? Words::ORDERS['products_one'] : Words::say('ORDERS', 'products_many', $n),
                 Html::money($d['net_total']));
+            $k = (int) $d['no_price'];
+            $d['no_price_text'] = $k === 0 ? null : ($k === 1 ? Words::REORDER_ENGINE['made_no_price_one'] : Words::say('REORDER_ENGINE', 'made_no_price_many', $k)); // SP4
         }
         unset($d);
         $skus = self::ids($ctx->req->param('skipped'), self::SKIPPED_IN_URL);
@@ -560,6 +569,7 @@ final class ReorderController
                 $skipped[] = ['sku_id' => $l['sku_id'], 'code' => $l['code'], 'name' => $l['name'], 'reason' => match (true) {
                     isset($changed[(int) $l['sku_id']]) => Words::REORDER['skip_changed'], // pack PO (PO11)
                     $l['never'] !== null && in_array('merged', $l['flags'], true) => Words::REORDER['skip_merged'],
+                    in_array('own_item', $l['flags'], true) => Words::say('REORDER_ENGINE', 'skip_own_item', (string) $l['own_shop']), // SP4
                     in_array('card_blocked', $l['flags'], true) => Words::say('REORDER', 'skip_blocked', ItemRules::labels($l['card_blocked'])),
                     // Pack G (PG8): never suggested, a main supplier not approved yet, no price.
                     in_array('discontinued', $l['flags'], true) => Words::REORDER_ENGINE['skip_discontinued'],

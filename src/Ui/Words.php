@@ -2700,7 +2700,7 @@ final class Words
         'not_usable' => 'cannot be used',
         'suppliers' => 'Suppliers',
         'main' => 'Main',
-        'last_price' => 'last price %s',
+        'last_price' => 'price %s, %s', // the price a pack, and where it comes from (PRICE_FROM)
         'no_suppliers' => 'No supplier yet.',
         'not_used' => 'Not used any more',
         'f_each' => 'Stock in each warehouse',
@@ -4762,7 +4762,7 @@ final class Words
         'reorder.fold_refold_days' => 'The last days of CW\'s own sales are read again each night, so a late cancellation is counted.',
         'reorder.fold_days_per_run' => 'One run reads at most this many days of CW\'s own sales. The next run goes on.',
         'reorder.low_stock_bulk_max' => 'One click on Low-stock warnings changes at most this many products.',
-        'reorder.draft_skip_no_price' => 'When on, "Create draft orders" leaves out a product with no price yet and lists it.',
+        'reorder.draft_skip_no_price' => 'Off: "Create draft orders" puts a product with no price yet on the order, and you type its price there. On: it is left out and listed.',
         'reorder.own_store_silent_days' => 'When a shop whose sales come from CW\'s own record has no sale for more than this many days, its link may be down: '
             . 'its days since its last sale are left out (not counted as days without a sale), and Home names the shop.',
         'reorder.own_stock_from' => 'From this day, the days a product was sold out in CW at the end of the day are left out of the shops\' sales, as the '
@@ -7955,7 +7955,7 @@ final class Words
         'on_draft_more' => 'Buy %s more.',
         'open_draft' => 'Open the draft',
         'create' => 'Create draft orders',
-        'create_text' => 'One draft per main supplier, at the last price. Lines already on a draft are not ticked: tick one only to buy more.',
+        'create_text' => 'One draft per main supplier, at the newest price we know. Lines already on a draft are not ticked: tick one only to buy more.',
         'previous' => 'Previous page',
         'next' => 'Next page',
         // After "Create draft orders" (F323)
@@ -8235,6 +8235,9 @@ final class Words
         'skip_never' => 'marked "never suggest": add it to an order by hand if you mean it',
         'skip_supplier_waiting' => 'its main supplier, %s, is not approved yet',
         'skip_no_price' => 'no price yet at its main supplier: record the price first',
+        'skip_own_item' => '%s\'s own product: the shop buys it itself', // CW-1301 (SP4)
+        'made_no_price_one' => '1 product has no price yet: type it on the order',
+        'made_no_price_many' => '%s products have no price yet: type it on the order',
     ];
 
     /**
@@ -9007,6 +9010,17 @@ final class Words
         'alone_checked' => 'Done: you gave your OK. The supplier is no longer marked "approved alone".',
     ];
 
+    /** Where a supplier's price now comes from, beside the price (CW-1301; docs/decisions.md SP5; Ui\PriceFrom). */
+    public const PRICE_FROM = [
+        'typed' => 'typed %s',
+        'import' => 'from a price list, %s',
+        'copied' => 'from a supplier invoice, %s',
+        'invoice' => 'from invoice %s, %s',
+        'delivery' => 'from delivery %s, %s',
+        'order' => 'last order price',
+        'was' => 'was %s on %s', // it more than doubled or halved
+    ];
+
     /** A supplier's products (/ui/purchasing/suppliers/{id}/items, supplier-items/{id}, plan §6.30). */
     public const SUPPLIER_ITEMS = [
         'title' => 'Products from %s',
@@ -9047,7 +9061,7 @@ final class Words
         'in_use' => 'Still bought here',
         'no' => 'No',
         'price_now' => 'Price now',
-        'price_line' => '%s a pack (%s an item), %s on %s',
+        'price_line' => '%s a pack (%s an item), %s',
         'none_yet' => 'none yet',
         'po_price' => 'Price on the last order',
         'po_line' => '%s on %s',

@@ -518,7 +518,7 @@
 <?php foreach ([...$supplierRows, ...$supplierRowsOff] as $r): ?>
   <div class="side-row">
     <p class="side-line"><span><a href="<?= $u('/ui/purchasing/supplier-items/' . $r['id']) ?>"><?= $e($r['name']) ?></a><?php if ($r['preferred']): ?> <span class="tag info"><?= $word('ITEM_PAGE', 'main') ?></span><?php endif; ?><?php if ($r['status'] !== 'active'): ?> <?= $stateChip('SUPPLIER_STATUS', $r['status']) ?><?php endif; ?><?php if (!$r['active']): ?> <span class="tag off"><?= $word('ITEM_PAGE', 'not_used') ?></span><?php endif; ?></span></p>
-    <p class="side-sub"><?= $e($r['pack']) ?><?php if ($r['price'] !== null): ?> · <?= $say('ITEM_PAGE', 'last_price', (string) $r['price']) ?><?php endif; ?><?php if ($r['code'] !== null): ?> · <?= $e($r['code']) ?><?php endif; ?></p>
+    <p class="side-sub"><?= $e($r['pack']) ?><?php if ($r['price'] !== null): ?> · <?= $say('ITEM_PAGE', 'last_price', (string) $r['price'], (string) $r['price_words']) ?><?php if ($r['price_was'] !== null): ?> <span class="tag needs"><?= $e($r['price_was']) ?></span><?php endif; ?><?php endif; ?><?php if ($r['code'] !== null): ?> · <?= $e($r['code']) ?><?php endif; ?></p>
   </div>
 <?php endforeach; ?>
 </section>

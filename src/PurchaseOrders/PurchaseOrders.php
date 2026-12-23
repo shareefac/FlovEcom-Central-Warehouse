@@ -24,6 +24,7 @@ use CW\Matching\Gtin;
 use CW\Settings;
 use CW\Staff\StaffRoles;
 use CW\Suppliers\SupplierItems;
+use CW\Suppliers\SupplierPrices;
 use CW\Suppliers\Suppliers;
 use CW\Ui\Queries;
 
@@ -145,7 +146,7 @@ final class PurchaseOrders
      * pack_price?, vat_code?, description?, suggested_units?, save_item?}. An item line with a supplier item takes its pack,
      * unit and code; without one, the units per pack given (default 1, 'each'), linked to the supplier's active supplier item
      * of that item and pack when there is one; save_item creates that supplier item in the same transaction. The price
-     * defaults to the supplier item's last price (none: 0, warned). The VAT code defaults to the supplier's, then
+     * defaults to the supplier's price in force for its pack (CW-1301, SP3; none: 0, warned). The VAT code defaults to the supplier's, then
      * po.default_vat_code. A charge line (delivery, ...) has a description and an amount (its pack_price, whole pence > 0).
      *
      * @param array<string, mixed> $header
@@ -1701,7 +1702,8 @@ final class PurchaseOrders
     /**
      * Resolves what was scanned or typed to an item of this supplier (addLine's order): `found` (sku_id, supplier_item or
      * null, units_per_pack, purchase_unit), `choices` (several candidates, each with its supply's last pack price: the lines' grid fills a
-     * line with it, docs/decisions.md KG2) or `not_found`.
+     * line with it, docs/decisions.md KG2) or `not_found`. That price is the one ON FILE, for the supplier invoice's and Goods In's pages too; the
+     * order's page offers the price in force instead (withPrices(); CW-1301, SP3).
      *
      * @return array<string, mixed>
      */
@@ -1764,6 +1766,20 @@ final class PurchaseOrders
         }
         uksort($choices, static fn (int $a, int $b): int => $rank[$a] <=> $rank[$b]);
         return ['status' => 'choices', 'choices' => array_values($choices)];
+    }
+
+    /**
+     * The order page's choices (resolve()'s, a `found` as a choice row too) with `price_now`: the supplier's price in force for the choice's pack
+     * (CW-1301, docs/decisions.md SP3), the price a line added without one gets; null when none is known. One read for all of them.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    public function withPrices(int $supplierId, array $rows): array
+    {
+        $prices = $supplierId < 1 ? [] : (new SupplierPrices($this->db, $this->clock))->of(array_map(static fn (array $c): array => [
+            'supplier_id' => $supplierId, 'sku_id' => (int) $c['sku_id'], 'units_per_pack' => max(1, (int) ($c['units_per_pack'] ?? 1))], $rows));
+        return array_map(static fn (array $c, int $i): array => ['price_now' => $prices[$i]['pack_price'] ?? null] + $c, $rows, array_keys($rows));
     }
 
     // ------------------------------------------------------------------------------------------
@@ -1920,8 +1936,7 @@ final class PurchaseOrders
         }
         $si = $r['supplier_item'];
         return ['sku_id' => (int) $r['sku_id'], 'sku_code' => (string) $s['code'], 'supplier_item' => $si === null ? null : ['id' => (int) $si['id'],
-            'units_per_pack' => (int) $si['units_per_pack'], 'purchase_unit' => (string) $si['purchase_unit'], 'supplier_code' => $si['supplier_code'],
-            'last_pack_price' => $si['last_pack_price'] === null ? null : (string) $si['last_pack_price']]];
+            'units_per_pack' => (int) $si['units_per_pack'], 'purchase_unit' => (string) $si['purchase_unit'], 'supplier_code' => $si['supplier_code']]];
     }
 
     /**
@@ -1995,6 +2010,21 @@ final class PurchaseOrders
                 $byPack[(int) $r['sku_id'] . ':' . (int) $r['units_per_pack']] = $r;
             }
         }
+        // The first price of a line that comes without one (CW-1301, docs/decisions.md SP3): the supplier's price in force for the line's own pack, set
+        // up with the supplier or not. Everything known about these products, read once.
+        $blank = [];
+        foreach ($lines as $line) {
+            if (is_array($line) && ($line['kind'] ?? 'item') === 'item' && (($line['pack_price'] ?? null) === null || $line['pack_price'] === '' || (is_string($line['pack_price'])
+                && trim($line['pack_price']) === ''))) {
+                $sku = is_int($line['supplier_item_id'] ?? null) ? ($byId[$line['supplier_item_id']]['sku_id'] ?? null) : ($line['sku_id'] ?? null);
+                if (is_numeric($sku)) {
+                    $blank[(int) $sku] = true;
+                }
+            }
+        }
+        $supplierPrices = new SupplierPrices($this->db, $this->clock);
+        $known = $supplierPrices->candidates($supplierId, array_keys($blank));
+        $today = $supplierPrices->today();
         $out = [];
         foreach ($lines as $i => $line) {
             $no = $i + 1 + $offset; // one line saved by itself names its own number (setLine, addLineLive)
@@ -2093,12 +2123,14 @@ final class PurchaseOrders
             if ($si !== null) {
                 $code = $si['supplier_code'] === null ? null : (string) $si['supplier_code'];
                 $unit = (string) $si['purchase_unit'];
-                $price ??= $si['last_pack_price'] === null ? null : (string) $si['last_pack_price'];
             } else {
                 $code = self::text($line['supplier_code'] ?? null, 64, $bad, 'supplier_code');
                 $unit = self::text($line['purchase_unit'] ?? null, SupplierItems::PURCHASE_UNIT_MAX, $bad, 'purchase_unit') ?? ($upp > 1 ? 'case' : 'each');
             }
-            $price ??= '0.0000';
+            if ($price === null) {
+                $known[$skuId] ??= $supplierPrices->candidates($supplierId, [$skuId])[$skuId] ?? [];
+                $price = SupplierPrices::inForce($known[$skuId], $upp, $today)['pack_price'] ?? '0.0000'; // SP3; nothing known: 0, typed on the order
+            }
             $qty = $packs * $upp;
             if ($qty > Documents::MAX_QTY) {
                 throw $bad('packs', "{$packs} packs of {$upp} is more than " . number_format(Documents::MAX_QTY) . ' units on one line');

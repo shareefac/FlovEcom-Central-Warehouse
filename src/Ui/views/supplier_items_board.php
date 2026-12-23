@@ -40,7 +40,7 @@ $lastGroup = array_key_last($groups);
         <td class="num" data-label="<?= $word('SUPPLIER_ITEMS', 'moq') ?>"><?= $n($r['moq_packs']) ?></td>
         <td class="num" data-label="<?= $word('SUPPLIER_ITEMS', 'steps') ?>"><?= $n($r['order_multiple_packs']) ?></td>
         <td class="num" data-label="<?= $word('SUPPLIER_ITEMS', 'lead') ?>"><?php if ($r['lead_days'] === null): ?><span class="muted"><?= $word('SUPPLIER_ITEMS', 'supplier_days') ?></span><?php else: ?><?= $n($r['lead_days']) ?><?php endif; ?></td>
-        <td class="num" data-label="<?= $word('SUPPLIER_ITEMS', 'per_pack') ?>"><?= $e($r['price_text']) ?><?php if ($r['last_price_on'] !== null): ?> <span class="o-sub"><?= $day($r['last_price_on']) ?></span><?php endif; ?></td>
+        <td class="num" data-label="<?= $word('SUPPLIER_ITEMS', 'per_pack') ?>"><?= $e($r['price_text']) ?><?php if ($r['price_words'] !== null): ?> <span class="o-sub"><?= $e($r['price_words']) ?></span><?php endif; ?><?php if ($r['price_was'] !== null): ?> <span class="tag needs"><?= $e($r['price_was']) ?></span><?php endif; ?></td>
         <td class="num" data-label="<?= $word('SUPPLIER_ITEMS', 'per_item') ?>"><?= $e($r['unit_text']) ?></td>
         <td class="num" data-label="<?= $word('SUPPLIER_ITEMS', 'last_order') ?>"><?= $e($r['po_text']) ?></td>
       </tr>

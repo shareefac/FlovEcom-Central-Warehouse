@@ -29,7 +29,7 @@ foreach ($history['channels'] as $c) {
 <?php else: ?>
   <ul class="plain">
 <?php foreach ($created['drafts'] as $d): ?>
-    <li><a href="<?= $u('/ui/purchasing/orders/' . $d['id']) ?>"><?= $e($d['line']) ?></a><?php if ($d['below_minimum']): ?> <span class="tag needs"><?= $say('REORDER', 'below_minimum', \CW\Ui\Html::money($d['min_order_value'])) ?></span><?php endif; ?></li>
+    <li><a href="<?= $u('/ui/purchasing/orders/' . $d['id']) ?>"><?= $e($d['line']) ?></a><?php if ($d['no_price_text'] !== null): ?> <span class="tag needs"><?= $e($d['no_price_text']) ?></span><?php endif; ?><?php if ($d['below_minimum']): ?> <span class="tag needs"><?= $say('REORDER', 'below_minimum', \CW\Ui\Html::money($d['min_order_value'])) ?></span><?php endif; ?></li>
 <?php endforeach; ?>
   </ul>
 <?php endif; ?>
@@ -179,7 +179,7 @@ foreach ($history['channels'] as $c) {
           <span class="o-sub"><?= $say('REORDER', 'pack_of', $r['upp']) ?></span>
 <?php endif; ?>
         </td>
-        <td class="num" data-label="<?= $word('REORDER', 'value_label') ?>"><?= $e($r['value']) ?><?php if ($r['price'] !== ''): ?> <span class="o-sub"><?= $say('REORDER', 'per_pack', $r['price']) ?></span><?php endif; ?></td>
+        <td class="num" data-label="<?= $word('REORDER', 'value_label') ?>"><?= $e($r['value']) ?><?php if ($r['price'] !== ''): ?> <span class="o-sub"><?= $say('REORDER', 'per_pack', $r['price']) ?></span><?php endif; ?><?php if ($r['price_words'] !== null): ?> <span class="o-sub"><?= $e($r['price_words']) ?></span><?php endif; ?><?php if ($r['price_was'] !== null): ?> <span class="tag needs"><?= $e($r['price_was']) ?></span><?php endif; ?></td>
         <td class="c-wide" data-label="">
           <details class="why">
             <summary><?= $word('REORDER', 'why') ?></summary>

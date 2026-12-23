@@ -138,7 +138,7 @@ final class ReorderPriceInForceTest extends ArrivalsTestCase
     {
         $s = $this->listScenario();
         $none = $this->wanted($s['buyer'], (int) $s['s1']['id'], 'Elux of the shop', 10, null);
-        self::$db->exec("INSERT INTO item_owner (sku_id, channel_id, from_at, add_reason, added_actor) VALUES (?, ?, NOW(6), 'the shop own', 'system:test')", [$none, $s['vpg']]);
+        self::$db->exec("INSERT INTO item_owner (sku_id, channel_id, from_at, add_reason, added_actor, added_at) VALUES (?, ?, NOW(6), 'the shop own', 'system:test', NOW(6))", [$none, $s['vpg']]);
         $r = $this->drafts()->create($s['buyer'], [['sku_id' => $s['a'], 'packs' => 2], ['sku_id' => $none, 'packs' => 4]]);
         self::assertSame([[1, 0]], array_map(static fn (array $d): array => [$d['lines'], $d['no_price']], $r['drafts']));
         $shop = (string) self::$db->value('SELECT name FROM channel WHERE id = ?', [$s['vpg']]);

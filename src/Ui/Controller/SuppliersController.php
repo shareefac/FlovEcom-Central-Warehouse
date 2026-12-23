@@ -9,6 +9,7 @@ use CW\CwException;
 use CW\Db;
 use CW\OpResult;
 use CW\Output\CsvWriter;
+use CW\Suppliers\SupplierPrices;
 use CW\Suppliers\Suppliers;
 use CW\Ui\Context;
 use CW\Ui\FormOnce;
@@ -400,8 +401,9 @@ final class SuppliersController
             $f = $fid === null ? null : $db->one('SELECT id, original_name, mime, size_bytes, sha256, created_at FROM stored_file WHERE id = ?', [(int) $fid]);
             $files[$k] = $f === null ? null : $f + ['size' => Html::size((int) $f['size_bytes'])];
         }
-        $items = $db->one('SELECT COUNT(*) AS n, COALESCE(SUM(is_active), 0) AS active, COALESCE(SUM(is_preferred = 1 AND is_active = 1), 0) AS preferred, '
-            . 'COALESCE(SUM(last_pack_price IS NULL AND is_active = 1), 0) AS no_price FROM supplier_item WHERE supplier_id = ?', [$id]) ?? [];
+        $items = $db->one('SELECT COUNT(*) AS n, COALESCE(SUM(is_active), 0) AS active, COALESCE(SUM(is_preferred = 1 AND is_active = 1), 0) AS preferred '
+            . 'FROM supplier_item WHERE supplier_id = ?', [$id]) ?? [];
+        $items['no_price'] = (new SupplierPrices($db))->withoutPrice($id); // no price at all: typed, delivered, invoiced or ordered (CW-1301, SP5)
         $canManage = $me->can('suppliers.manage');
         $missing = Suppliers::missing($s, Suppliers::needs($db));
         $canPost = \CW\Documents\Documents::mayPost($me->roles, 'PO');

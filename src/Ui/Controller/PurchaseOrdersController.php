@@ -354,8 +354,9 @@ final class PurchaseOrdersController
         $sid = UiRequest::id($ctx->req->param('supplier')) ?? 0;
         $choices = [];
         if (mb_strlen($q) >= 2) {
-            $r = $this->service($ctx)->resolve($sid, $q);
-            $rows = $r['status'] === 'choices' ? $r['choices'] : ($r['status'] === 'found' ? [self::foundRow($ctx->db, $r)] : []);
+            $svc = $this->service($ctx);
+            $r = $svc->resolve($sid, $q);
+            $rows = $svc->withPrices($sid, $r['status'] === 'choices' ? $r['choices'] : ($r['status'] === 'found' ? [self::foundRow($ctx->db, $r)] : []));
             $choices = self::withStock($ctx->db, $rows, array_map(self::productChoice(...), $rows));
         }
         return $ctx->fragment('po_products', ['choices' => $choices, 'says' => $choices === [] && mb_strlen($q) >= 2 ? Words::say('PO_ONE', 'none', $q) : '']);
@@ -376,7 +377,8 @@ final class PurchaseOrdersController
      * two lines (the name;
      * the CW number, the brand and how this supplier sells it) and what Add sends (its supplier item, else the item). For the lines' grid
      * (docs/decisions.md KG2), what fills a line in place: the item's name and CW number, the pack and its items, their code and the
-     * supplier's last price for that pack (none: ''); the server stays the authority on the save.
+     * supplier's price for that pack (none: ''); the server stays the authority on the save. On an order it is the price in force (`price_now`,
+     * PurchaseOrders::withPrices: also for an item not set up with the supplier; CW-1301, SP3); elsewhere the price on file.
      *
      * @param array<string, mixed> $c a resolve() choice
      * @return array{label: string, name: string, meta: string, si: string, sku: string, code: string, pack: string, upp: string, their: string, price: string}
@@ -391,12 +393,12 @@ final class PurchaseOrdersController
         // never share their words (the Codex review of bd26fc3, finding 1; one supply a pack: uq_supplier_item_pack).
         $label = $name . ' · ' . $c['sku_code'] . ($si === null ? '' : ' · ' . self::pack((string) $c['purchase_unit'], (int) $c['units_per_pack']));
         $upp = max(1, (int) ($c['units_per_pack'] ?? 1)); // an item not set up: 1, or the units a case's barcode stands for (resolve()'s pack_of)
-        $last = $c['last_pack_price'] ?? null;
+        $last = array_key_exists('price_now', $c) ? $c['price_now'] : ($si === null ? null : ($c['last_pack_price'] ?? null));
         return ['label' => $label, 'name' => $name,
             'meta' => implode(' · ', array_filter([(string) $c['sku_code'], (string) ($c['brand'] ?? ''), $supply], static fn (string $v): bool => $v !== '')),
             'si' => $si === null ? '' : (string) $si, 'sku' => $si === null ? (string) $c['sku_id'] : '', 'code' => (string) $c['sku_code'],
             'pack' => self::pack($si === null ? ($upp > 1 ? 'case' : 'each') : (string) $c['purchase_unit'], $upp), 'upp' => (string) $upp,
-            'their' => $si === null ? '' : (string) ($c['supplier_code'] ?? ''), 'price' => $si === null || $last === null ? '' : PoMath::price((string) $last),
+            'their' => $si === null ? '' : (string) ($c['supplier_code'] ?? ''), 'price' => $last === null ? '' : PoMath::price((string) $last),
             'stock' => '', 'coming' => ''];
     }
 
@@ -852,12 +854,12 @@ final class PurchaseOrdersController
     }
 
     /**
-     * Right after the supplier of a draft changed (notice supplier_changed, docs/decisions.md KG30), once: "N lines have no price from X
-     * yet" (the lines the new supplier does not sell, counted by the save: `unpriced` of the address); null otherwise or for none.
+     * Right after the supplier of a draft changed (notice supplier_changed, docs/decisions.md KG30), or a draft was made from Reorder (notice
+     * created; CW-1301, SP4), once: "N lines have no price from X yet" (counted by the save: `unpriced` of the address); null otherwise or for none.
      */
     public static function unpriced(Context $ctx, ?int $supplierId): ?string
     {
-        $n = $ctx->req->param('notice') === 'supplier_changed' ? UiRequest::id($ctx->req->param('unpriced')) : null;
+        $n = in_array($ctx->req->param('notice'), ['supplier_changed', 'created'], true) ? UiRequest::id($ctx->req->param('unpriced')) : null;
         if ($n === null || $supplierId === null) {
             return null;
         }

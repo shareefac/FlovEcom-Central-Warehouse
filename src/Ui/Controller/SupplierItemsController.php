@@ -9,10 +9,12 @@ use CW\Db;
 use CW\OpResult;
 use CW\Output\CsvWriter;
 use CW\Suppliers\SupplierItems;
+use CW\Suppliers\SupplierPrices;
 use CW\Ui\Context;
 use CW\Ui\FormOnce;
 use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
+use CW\Ui\PriceFrom;
 use CW\Ui\UiRequest;
 use CW\Ui\Words;
 
@@ -38,7 +40,7 @@ final class SupplierItemsController
         return $ctx->page('supplier_items', [
             's' => $s,
             'title' => $title,
-            'rows' => array_map(self::row(...), $this->rows($ctx, (int) $s['id'])),
+            'rows' => self::rowsOf($ctx->db, (int) $s['id'], true),
             'canManage' => $canManage,
             'lookOnly' => $canManage ? null : Words::whoCan('suppliers.manage'),
             'notice' => null,
@@ -180,7 +182,7 @@ final class SupplierItemsController
         $sku = $ctx->db->one('SELECT s.id, s.code, s.name, s.brand, s.merged_into_sku_id, m.code AS merged_code FROM sku s LEFT JOIN sku m ON m.id = s.merged_into_sku_id '
             . 'WHERE s.id = ?', [(int) $i['sku_id']]);
         $others = $ctx->db->all(
-            'SELECT i.id, i.units_per_pack, i.purchase_unit, i.is_preferred, i.is_active, i.last_pack_price, s.id AS supplier_id, s.code AS supplier_code, s.name AS supplier_name, s.status '
+            'SELECT i.id, i.sku_id, i.units_per_pack, i.purchase_unit, i.is_preferred, i.is_active, i.last_po_pack_price, s.id AS supplier_id, s.code AS supplier_code, s.name AS supplier_name, s.status '
             . 'FROM supplier_item i JOIN supplier s ON s.id = i.supplier_id WHERE i.sku_id = ? AND i.id <> ? ORDER BY i.is_preferred DESC, s.name',
             [(int) $i['sku_id'], $id],
         );
@@ -192,11 +194,10 @@ final class SupplierItemsController
                 default => Words::SUPPLIER_ITEMS['source_manual'],
             }], $svc->history($id));
         return $ctx->page('supplier_item', [
-            'i' => self::row($i + ['sku_code' => $sku['code'] ?? null, 'sku_name' => $sku['name'] ?? null, 'brand' => $sku['brand'] ?? null,
-                'merged_into_sku_id' => $sku['merged_into_sku_id'] ?? null, 'merged_code' => $sku['merged_code'] ?? null]),
+            'i' => self::shown($ctx->db, [$i + ['sku_code' => $sku['code'] ?? null, 'sku_name' => $sku['name'] ?? null, 'brand' => $sku['brand'] ?? null,
+                'merged_into_sku_id' => $sku['merged_into_sku_id'] ?? null, 'merged_code' => $sku['merged_code'] ?? null]])[0],
             's' => $s,
-            'others' => array_map(static fn (array $o): array => $o + ['pack' => PurchaseOrdersController::pack((string) $o['purchase_unit'], (int) $o['units_per_pack']),
-                'price_text' => Html::money($o['last_pack_price'])], $others),
+            'others' => self::shown($ctx->db, $others),
             'history' => $history,
             'canManage' => $ctx->me()->can('suppliers.manage'),
             'priceKey' => $priceKey ?? FormOnce::newKey(),
@@ -280,7 +281,7 @@ final class SupplierItemsController
                 : 'ORDER BY CASE WHEN i.is_active <> 1 THEN 2 WHEN i.is_preferred = 1 THEN 0 ELSE 1 END, k.name, i.units_per_pack, i.id LIMIT ' . max(1, $limit)),
             [$supplierId],
         );
-        return $shown ? array_map(self::row(...), $rows) : $rows;
+        return $shown ? self::shown($db, $rows) : $rows;
     }
 
     /**
@@ -299,20 +300,24 @@ final class SupplierItemsController
             'off' => ['off', Words::SUPPLIER_ITEMS['group_off']]]);
     }
 
-    /** @param array<string, mixed> $r @return array<string, mixed> a supplier item row with its display texts (money as £1,234.56, F397) */
-    private static function row(array $r): array
+    /**
+     * Supplier item rows with their display texts (money as £1,234.56, F397). The price shown is the supplier's price in force and where it comes
+     * from (CW-1301, docs/decisions.md SP5), read for all of them at once; what is on file stays in the rows' own columns (the CSV, the history).
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private static function shown(Db $db, array $rows): array
     {
-        return $r + [
+        $now = (new SupplierPrices($db))->of($rows);
+        return array_map(static fn (array $r, int $i): array => $r + [
             'pack' => PurchaseOrdersController::pack((string) $r['purchase_unit'], (int) $r['units_per_pack']),
-            'price_text' => $r['last_pack_price'] === null ? null : Html::money($r['last_pack_price']),
-            'unit_text' => $r['last_pack_price'] === null ? null : Html::money(SupplierItems::unitPrice((string) $r['last_pack_price'], (int) $r['units_per_pack'])),
+            'price_text' => $now[$i] === null ? null : Html::money($now[$i]['pack_price']),
+            'unit_text' => $now[$i] === null ? null : Html::money(SupplierItems::unitPrice($now[$i]['pack_price'], (int) $r['units_per_pack'])),
             'po_text' => $r['last_po_pack_price'] === null ? null : Html::money($r['last_po_pack_price']),
-            'price_source' => lcfirst(Words::SUPPLIER_ITEMS[match ((string) ($r['last_price_source'] ?? '')) {
-                'import' => 'source_import',
-                'invoice' => 'source_invoice',
-                default => 'source_manual',
-            }]),
-        ];
+            'price_words' => PriceFrom::words($now[$i]),
+            'price_was' => PriceFrom::was($now[$i]),
+        ], $rows, array_keys($rows));
     }
 
     private static function noSupplier(Context $ctx): HtmlResponse
