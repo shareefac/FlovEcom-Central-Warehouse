@@ -26374,7 +26374,7 @@ shelf") is named exactly. A refusal for more than there is marks the line where 
 
 **BE26. The lists search as the dropdowns do.** Bond stock (by place and by item), Put-ins, Take-outs, Moves, Bond counts, Journal, Allowed items and the
 files find an item by words in any order, a barcode (zeros in front or not) or a CW number however it is written (BondChoices::matches), beside what
-they found before (the words as one piece, a record's number, a place). A place's code ("A1", "A1-", "E2") is searched as it is written only (BE28). Take-outs has the same filter line (BE13): "+ New take-out" is its one main button.
+they found before (the words as one piece, a record's number, a place). A place's code ("A1", "A1-", "E2") is searched as it is written only (BE28; "CW1" is a CW number). Take-outs has the same filter line (BE13): "+ New take-out" is its one main button.
 
 **BE27. A place counted from its row, and the words of the warehouse's own counts (joined release, 23 Dec 2026).** Places: "Count this place" on a place that
 can be counted (on, holds stock, no line of it switched on, not being counted), for bond.record: the new count opens with it chosen (`?place=`; one that is not

@@ -600,6 +600,7 @@ final class BondViews
      * " AND (a LIKE ? OR b LIKE ?)" for a search box; '' when empty. $items: the statement has the item as `k`, and what the dropdowns find is found here
      * too (CW-1306, BE26: words in any order, a barcode, a CW number however it is written); it only adds to what the columns find. A place's code ("A1",
      * "A1-", "E2") is searched as it is written only (BE28): with the spaces of a name taken out "A1" is found in "Banana 10mg".
+     * ("CW1" is a CW number, not the bay CW.)
      *
      * @param list<string> $columns fixed column names
      * @return array{0: string, 1: list<int|string>}
@@ -613,7 +614,7 @@ final class BondViews
         $like = '%' . addcslashes($q, '%_\\') . '%';
         $or = array_map(static fn (string $c): string => "{$c} LIKE ?", $columns);
         $args = array_fill(0, count($columns), $like);
-        $of = $items && preg_match('/^[A-Z]{1,2}\d(-\d{0,2})?$/iD', $q) !== 1 ? BondChoices::matches($q) : null;
+        $of = $items && preg_match('/^(?!CW)[A-Z]{1,2}\d(-\d{0,2})?$/iD', $q) !== 1 ? BondChoices::matches($q) : null;
         if ($of !== null) {
             $or[] = $of[0];
             array_push($args, ...$of[1]);
