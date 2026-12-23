@@ -1,0 +1,280 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CW\Tests\Integration\PurchaseOrders;
+
+use CW\Caller;
+use CW\CwException;
+use CW\PurchaseOrders\PurchaseOrders;
+use CW\Tests\Integration\Arrivals\ArrivalsTestCase;
+use CW\Tests\Integration\Suppliers\SupplierPriceFixtures;
+
+/**
+ * CW-1301 (docs/decisions.md SP7-SP10): the prices of a draft order, both ways it is saved (box by box: setLine; the whole form: saveDraft), and
+ * its confirmation.
+ *  - a price left empty stays £0.00, whatever price the supplier has by now: only a line added, or its product changed, gets a first price;
+ *  - another product never keeps the old product's price; another number of items per pack takes the supplier's price for that pack only while the
+ *    line still has a price CW filled in;
+ *  - another supplier: a typed price goes with the line, any other becomes the new supplier's, or £0.00;
+ *  - an order is not confirmed while a product has no price, unless exactly those lines were said to be free (the stamp of their content).
+ */
+final class PoDraftPriceTest extends ArrivalsTestCase
+{
+    use SupplierPriceFixtures;
+
+    /** What a price on an order must never change by itself. */
+    private const PRICES = ['supplier_item', 'supplier_item_price', 'item_cost', 'item_cost_event', 'item_cost_document', 'receipt_cost_fix'];
+
+    /** @return list<string> the order's prices a pack, by line */
+    private function linePrices(int $id): array
+    {
+        return array_map('strval', self::$db->column('SELECT pack_price FROM po_line WHERE document_id = ? ORDER BY line_no', [$id]));
+    }
+
+    private static function rev(int $id, int $uid): int
+    {
+        return (int) self::$db->value('SELECT rev FROM document_line WHERE document_id = ? AND uid = ?', [$id, $uid]);
+    }
+
+    /** One line's boxes saved by themselves. @param array<string, mixed> $fields */
+    private function box(Caller $who, int $id, int $uid, array $fields): string
+    {
+        return $this->pos->setLine($who, $id, $uid, self::rev($id, $uid), $fields)['status'];
+    }
+
+    /** The whole form saved: the draft's lines with these fields changed (line number => fields). @param array<int, array<string, mixed>> $changes */
+    private function whole(Caller $who, int $id, array $changes, array $header = []): void
+    {
+        $lines = $this->pos->lines($id);
+        foreach ($changes as $no => $f) {
+            $lines[$no - 1] = $f + $lines[$no - 1];
+        }
+        $this->pos->saveDraft($who, $id, $this->docs->get($id)->version, $header, $lines);
+    }
+
+    /** @return array<string, string> */
+    private static function sums(): array
+    {
+        $out = [];
+        foreach (self::$db->all('CHECKSUM TABLE ' . implode(', ', self::PRICES)) as $r) {
+            $out[(string) $r['Table']] = (string) $r['Checksum'];
+        }
+        return $out;
+    }
+
+    private static function refusal(callable $fn): CwException
+    {
+        try {
+            $fn();
+        } catch (CwException $e) {
+            return $e;
+        }
+        self::fail('expected a refusal');
+    }
+
+    public function testAnEmptyPriceStaysEmptyWhateverPriceTheSupplierHasByNow(): void
+    {
+        ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Blank Stays Ltd');
+        $sid = (int) $s['id'];
+        $new = self::makeSku('Blank item');
+        $priced = self::makeSku('Blank priced item');
+        $si = $this->supply($buyer, $sid, $new, 1);
+        $siPriced = $this->supply($buyer, $sid, $priced, 1, '3.0000');
+        $d = $this->draftPo($buyer, $sid, [['supplier_item_id' => (int) $si['id'], 'packs' => 2], ['supplier_item_id' => (int) $siPriced['id'], 'packs' => 1]]);
+        self::assertSame(['0.0000', '3.0000'], $this->linePrices($d->id));
+        // The supplier's price is known now.
+        $this->came($desk, $sid, [self::row($new, '1.1500')], 1);
+        $before = self::sums();
+        // Box by box: the packs changed, then the empty price sent.
+        self::assertSame('saved', $this->box($buyer, $d->id, 1, ['packs' => '5']));
+        self::assertSame('unchanged', $this->box($buyer, $d->id, 1, ['pack_price' => '']));
+        self::assertSame('unchanged', $this->box($buyer, $d->id, 1, ['pack_price' => null]));
+        self::assertSame(['0.0000', '3.0000'], $this->linePrices($d->id));
+        // A price emptied is no price, not the supplier's again.
+        self::assertSame('saved', $this->box($buyer, $d->id, 2, ['pack_price' => ' ']));
+        self::assertSame(['0.0000', '0.0000'], $this->linePrices($d->id));
+        $this->whole($buyer, $d->id, [1 => ['packs' => 6]]);
+        self::assertSame(['0.0000', '0.0000'], $this->linePrices($d->id), 'the whole form the same');
+        // A line added has its first price.
+        $this->pos->addLineLive($buyer, $d->id, ['sku_id' => $new, 'units_per_pack' => 12], 1, null, str_repeat('a', 16));
+        self::assertSame(['0.0000', '0.0000', '13.8000'], $this->linePrices($d->id));
+        self::assertSame($before, self::sums(), 'an order\'s prices change nothing on file, no buying price');
+    }
+
+    public function testAnotherProductNeverKeepsTheOldOnesPrice(): void
+    {
+        ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Product Change Ltd');
+        $sid = (int) $s['id'];
+        $a = self::makeSku('Swap item a');
+        $none = self::makeSku('Swap item without a price');
+        $loose = self::makeSku('Swap item delivered only');
+        $siA = $this->supply($buyer, $sid, $a, 1, '12.5000');
+        $siNone = $this->supply($buyer, $sid, $none, 1);
+        $this->came($desk, $sid, [self::row($loose, '0.9000')], 1);
+        $d = $this->draftPo($buyer, $sid, [['supplier_item_id' => (int) $siA['id'], 'packs' => 4]]);
+        $this->box($buyer, $d->id, 1, ['pack_price' => '11.0000']);
+        // The page empties the price box and sends it empty: no price, never the old one.
+        $this->box($buyer, $d->id, 1, ['supplier_item_id' => (int) $siNone['id'], 'pack_price' => '']);
+        self::assertSame(['0.0000'], $this->linePrices($d->id));
+        $this->box($buyer, $d->id, 1, ['sku_id' => $loose, 'units_per_pack' => '10', 'pack_price' => '']);
+        self::assertSame(['9.0000'], $this->linePrices($d->id), 'a price known for it: that one, for its pack');
+        $this->box($buyer, $d->id, 1, ['supplier_item_id' => (int) $siA['id'], 'pack_price' => '10.00']);
+        self::assertSame(['10.0000'], $this->linePrices($d->id), 'the price sent with it');
+    }
+
+    public function testAnotherItemsPerPackMovesOnlyAPriceCwFilledIn(): void
+    {
+        ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Case Size Ltd');
+        $sid = (int) $s['id'];
+        $sku = self::makeSku('Case size item');
+        $free = self::makeSku('Case size item without a price');
+        $this->came($desk, $sid, [self::row($sku, '1.1500')], 1);
+        $lines = [['sku_id' => $sku, 'packs' => 2], ['sku_id' => $free, 'packs' => 1]];
+        foreach (['box', 'whole'] as $way) {
+            $d = $this->draftPo($buyer, $sid, $lines);
+            $set = function (int $no, array $f) use ($way, $buyer, $d): void {
+                $way === 'box' ? $this->box($buyer, $d->id, $no, array_map('strval', $f)) : $this->whole($buyer, $d->id, [$no => $f]);
+            };
+            self::assertSame(['1.1500', '0.0000'], $this->linePrices($d->id), $way);
+            $set(1, ['units_per_pack' => 12]);
+            self::assertSame(['13.8000', '0.0000'], $this->linePrices($d->id), "{$way}: the price for 12");
+            $set(1, ['units_per_pack' => 6]);
+            self::assertSame(['6.9000', '0.0000'], $this->linePrices($d->id), "{$way}: and for 6");
+            $set(1, ['pack_price' => '7.0000']);
+            $set(1, ['units_per_pack' => 12]);
+            self::assertSame(['7.0000', '0.0000'], $this->linePrices($d->id), "{$way}: a typed price stays as typed");
+            $set(1, ['units_per_pack' => 24, 'pack_price' => '25.0000']);
+            self::assertSame(['25.0000', '0.0000'], $this->linePrices($d->id), "{$way}: both typed");
+            $this->came($desk, $sid, [self::row($free, '0.5000')], 1);
+            $set(2, ['units_per_pack' => 10]);
+            self::assertSame(['25.0000', '0.0000'], $this->linePrices($d->id), "{$way}: no price stays no price");
+            $free = self::makeSku('Case size item without a price 2');
+            $lines[1]['sku_id'] = $free;
+        }
+    }
+
+    public function testACaseBarcodeOfAProductNotSetUpTakesThePriceForTheCase(): void
+    {
+        ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Case Scan Ltd');
+        $sku = $this->itemWithBarcode('Case scan item', '5099999000147', '15099999000144', 12);
+        $this->came($desk, (int) $s['id'], [self::row($sku, '1.1500')], 1);
+        $d = $this->draftPo($buyer, (int) $s['id'], []);
+        $r = $this->pos->addLine($buyer, $d->id, $d->version, '15099999000144');
+        self::assertSame('added', $r['status']);
+        self::assertSame([[null, 12, '13.8000']], array_map(static fn (array $l): array => [$l['supplier_item_id'], $l['units_per_pack'], $l['pack_price']], $this->pos->lines($d->id)));
+    }
+
+    public function testAnotherSupplierKeepsOnlyATypedPrice(): void
+    {
+        ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Moved From Ltd');
+        $from = (int) $s['id'];
+        $to = (int) $this->activeSupplier($buyer, ['name' => 'Moved To Ltd'])['id'];
+        $k = [];
+        foreach (['file', 'came', 'typed', 'loose', 'nowhere', 'blank', 'kept'] as $n) {
+            $k[$n] = self::makeSku("Moved item {$n}");
+        }
+        $file = $this->supply($buyer, $from, $k['file'], 1, '2.0000');
+        $came = $this->supply($buyer, $from, $k['came'], 1, '3.0000');
+        $typed = $this->supply($buyer, $from, $k['typed'], 1, '4.0000');
+        $blank = $this->supply($buyer, $from, $k['blank'], 1);
+        $this->came($desk, $from, [self::row($k['came'], '3.5000'), self::row($k['loose'], '0.5000'), self::row($k['nowhere'], '7.0000')], 2);
+        foreach (['file' => '2.2000', 'came' => '3.3000', 'typed' => '4.4000', 'blank' => '6.6000'] as $n => $p) {
+            $this->supply($buyer, $to, $k[$n], $n === 'typed' ? 10 : 1, $p);
+        }
+        $this->came($desk, $to, [self::row($k['loose'], '0.6000')], 2);
+        $lines = [
+            ['supplier_item_id' => (int) $file['id'], 'packs' => 1],
+            ['supplier_item_id' => (int) $came['id'], 'packs' => 1],               // £3.50, the delivery's: CW's, though not the price on file
+            ['supplier_item_id' => (int) $typed['id'], 'packs' => 10, 'pack_price' => '3.9000'],
+            ['sku_id' => $k['loose'], 'packs' => 1, 'units_per_pack' => 12],         // £6.00
+            ['sku_id' => $k['nowhere'], 'packs' => 1],
+            ['supplier_item_id' => (int) $blank['id'], 'packs' => 1],
+            ['sku_id' => $k['kept'], 'packs' => 1, 'pack_price' => '8.0000'],
+        ];
+        $d = $this->draftPo($buyer, $from, $lines);
+        self::assertSame(['2.0000', '3.5000', '3.9000', '6.0000', '7.0000', '0.0000', '8.0000'], $this->linePrices($d->id));
+        $before = self::sums();
+        $this->whole($buyer, $d->id, [], ['supplier_id' => $to]);
+        self::assertSame(['2.2000', '3.3000', '39.0000', '7.2000', '0.0000', '6.6000', '8.0000'], $this->linePrices($d->id),
+            'the new supplier\'s, for its pack; the typed one kept, per unit; what the new one never sold: no price, unless typed');
+        self::assertSame(2, $this->pos->withoutSupplierPrice($d->id), 'the two the new supplier has no price for');
+        self::assertSame(2, (int) (json_decode((string) self::$db->value("SELECT detail FROM audit_log WHERE action = 'po.save' AND entity_id = ? ORDER BY id DESC LIMIT 1",
+            [(string) $d->id]), true)['unpriced'] ?? -1));
+        self::assertSame($before, self::sums());
+        // A line whose items per pack changed in the same save: its price was CW's, so it is the new supplier's for the new pack.
+        $d = $this->draftPo($buyer, $from, [['sku_id' => $k['loose'], 'packs' => 1, 'units_per_pack' => 12]]);
+        $this->whole($buyer, $d->id, [1 => ['units_per_pack' => 6]], ['supplier_id' => $to]);
+        self::assertSame(['3.6000'], $this->linePrices($d->id));
+        // A new order's page (no old supplier yet): a line of the item alone is as it was typed; another supplier's pack moves, CW's price with it.
+        self::assertSame([['sku_id' => $k['loose'], 'packs' => 1, 'pack_price' => '0.50']], $this->pos->moveLines(0, $to, [['sku_id' => $k['loose'], 'packs' => 1, 'pack_price' => '0.50']]));
+        $moved = $this->pos->moveLines(0, $to, [['supplier_item_id' => (int) $came['id'], 'packs' => 1, 'pack_price' => '3.50'],
+            ['supplier_item_id' => (int) $came['id'], 'packs' => 1, 'pack_price' => '3.10']]);
+        self::assertSame([null, '3.1000'], array_column($moved, 'pack_price'));
+    }
+
+    public function testAnOrderIsNotConfirmedWhileAProductHasNoPrice(): void
+    {
+        ['buyer' => $buyer, 'supplier' => $s] = $this->people('No Price Ltd');
+        $sid = (int) $s['id'];
+        $a = self::makeSku('No price item a');
+        $b = self::makeSku('No price item b');
+        $c = self::makeSku('No price item c');
+        $siC = $this->supply($buyer, $sid, $c, 1, '5.0000');
+        $line = static fn (int $sku, int $packs = 1, int $upp = 1): array => ['sku_id' => $sku, 'packs' => $packs, 'units_per_pack' => $upp];
+        // A normal order: as before.
+        $ok = $this->draftPo($buyer, $sid, [['supplier_item_id' => (int) $siC['id'], 'packs' => 1]]);
+        self::assertSame('posted', $this->pos->approve($buyer, $ok->id, $ok->version)->status);
+        self::assertNotContains('po.free_confirmed', $this->audits($ok->id));
+
+        $d = $this->draftPo($buyer, $sid, [$line($b, 3, 10), ['supplier_item_id' => (int) $siC['id'], 'packs' => 1], $line($a, 2)]);
+        $row = self::$db->one('SELECT * FROM document WHERE id = ?', [$d->id]);
+        $before = self::sums();
+        foreach ([null, '', '1', str_repeat('0', 20)] as $free) {
+            $e = self::refusal(fn () => $this->pos->approve($buyer, $d->id, $d->version, $free));
+            self::assertSame(['lines_without_price', 422], [$e->errorCode, $e->httpStatus]);
+        }
+        self::assertSame([[1, $b, 'No price item b', 10, 3], [3, $a, 'No price item a', 1, 2]],
+            array_map(static fn (array $l): array => [$l['line'], $l['sku_id'], $l['name'], $l['units_per_pack'], $l['packs']], $e->detail['lines']), 'the lines named');
+        self::assertSame(sprintf('CW-%06d', $b), $e->detail['lines'][0]['code']);
+        self::assertStringContainsString(sprintf('CW-%06d', $a), $e->getMessage());
+        self::assertSame($row, self::$db->one('SELECT * FROM document WHERE id = ?', [$d->id]), 'nothing changed');
+        self::assertSame($before, self::sums());
+        $stamp = $e->detail['stamp'];
+        self::assertSame($stamp, PurchaseOrders::freeStamp($sid, $this->pos->linesWithoutPrice($d->id)));
+
+        // Another free line, more packs of one, or one priced meanwhile: not what was said to be free.
+        $v = $this->docs->get($d->id)->version;
+        $this->box($buyer, $d->id, 1, ['packs' => '4']);
+        self::assertSame('lines_without_price', self::refusal(fn () => $this->pos->approve($buyer, $d->id, $v + 1, $stamp))->errorCode, 'more packs');
+        $this->box($buyer, $d->id, 1, ['packs' => '3']);
+        $this->pos->addLineLive($buyer, $d->id, $line(self::makeSku('No price item d')), 1, null, str_repeat('b', 16));
+        self::assertSame('lines_without_price', self::refusal(fn () => $this->pos->approve($buyer, $d->id, $this->docs->get($d->id)->version, $stamp))->errorCode, 'a second free line');
+        $this->pos->removeLine($buyer, $d->id, 4, self::rev($d->id, 4));
+        $this->box($buyer, $d->id, 3, ['pack_price' => '1.00']);
+        self::assertSame('lines_without_price', self::refusal(fn () => $this->pos->approve($buyer, $d->id, $this->docs->get($d->id)->version, $stamp))->errorCode, 'only one left');
+        $this->box($buyer, $d->id, 3, ['pack_price' => '0']);
+        // Changed since the page was drawn: that is said first, whatever was ticked.
+        self::assertSame('version_conflict', self::refusal(fn () => $this->pos->approve($buyer, $d->id, $d->version, $stamp))->errorCode);
+        // Exactly those lines again (their order and their ids do not matter): confirmed, and written down.
+        $p = $this->pos->approve($buyer, $d->id, $this->docs->get($d->id)->version, $stamp);
+        self::assertSame('posted', $p->status);
+        self::assertSame(['0.0000', '5.0000', '0.0000'], $this->linePrices($d->id));
+        $said = json_decode((string) self::$db->value("SELECT detail FROM audit_log WHERE action = 'po.free_confirmed' AND entity_id = ?", [(string) $d->id]), true);
+        self::assertSame([[1, sprintf('CW-%06d', $b), 3], [3, sprintf('CW-%06d', $a), 2]], array_map(static fn (array $l): array => [$l['line'], $l['sku'], $l['packs']], $said['lines'] ?? []));
+        self::assertSame('not_draft', self::refusal(fn () => $this->pos->approve($buyer, $d->id, $p->version, $stamp))->errorCode);
+    }
+
+    public function testTheStampIsTheContentOfTheFreeLines(): void
+    {
+        $l = static fn (int $sku, int $upp, int $packs, int $no): array => ['line' => $no, 'sku_id' => $sku, 'units_per_pack' => $upp, 'packs' => $packs, 'code' => '', 'name' => ''];
+        $one = PurchaseOrders::freeStamp(7, [$l(10, 1, 2, 1), $l(9, 6, 1, 2)]);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{20}$/', $one);
+        self::assertSame($one, PurchaseOrders::freeStamp(7, [$l(9, 6, 1, 5), $l(10, 1, 2, 8)]), 'the same lines in another place');
+        foreach ([[8, [$l(10, 1, 2, 1), $l(9, 6, 1, 2)]], [7, [$l(10, 1, 2, 1)]], [7, [$l(10, 2, 1, 1), $l(9, 6, 1, 2)]], [7, [$l(10, 1, 3, 1), $l(9, 6, 1, 2)]],
+            [7, [$l(11, 1, 2, 1), $l(9, 6, 1, 2)]], [7, [$l(10, 1, 2, 1), $l(9, 6, 1, 2), $l(9, 6, 1, 3)]]] as [$sid, $lines]) {
+            self::assertNotSame($one, PurchaseOrders::freeStamp($sid, $lines));
+        }
+        self::assertSame('', PurchaseOrders::freeStamp(7, []), 'none: nothing to say');
+    }
+}
