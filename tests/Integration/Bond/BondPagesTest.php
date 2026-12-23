@@ -139,7 +139,7 @@ final class BondPagesTest extends KernelUiTestCase
         // "More lines" keeps what was typed and saves nothing
         $more = $web->post('/ui/bond/put-ins', ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '8', 'item_1' => $item['text'], 'action' => 'more']);
         self::assertSame(200, $more->status);
-        self::assertSame('16', $more->form('/ui/bond/put-ins')['rows'] ?? null);
+        self::assertSame((string) (8 + BondController::FORM_LINES_MORE), $more->form('/ui/bond/put-ins')['rows'] ?? null);
         self::assertSame($item['text'], $more->form('/ui/bond/put-ins')['item_1'] ?? null);
 
         // A take-out: the HMRC page shows the line, its ml and its duty (trial: before bond.duty_from), rounded once on the line

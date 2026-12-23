@@ -1678,8 +1678,8 @@ final class UiUnitTest extends TestCase
         self::assertSame(1, preg_match_all('/\bsendBeacon\s*\(/', $live));
         self::assertStringContainsString("var FRAGMENTS = { '[data-qp-fragment]': '/ui/review/products/', '[data-lc-fragment]': '/ui/review/listing/', "
             . "'[data-sm-fragment]': '/ui/match/options?', '[data-po-fragment]': '/ui/purchasing/orders/products?', '[data-lq-fragment]': '/ui/queues/suspense/items?', '[data-aj-fragment]': '/ui/stock/adjustments/products?', "
-            . "'[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/' };", $js,
-            'each marker with the path of its own route, nothing else');
+            . "'[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/', '[data-bond-fragment]': '/ui/bond/choices/' };", $js,
+            'each marker with the path of its own route, nothing else (the last: the Bond forms\' dropdowns, CW-1306, docs/decisions.md BE1)');
         self::assertStringContainsString("if ((!sent && (!path || url.indexOf(path) !== 0 || body !== undefined)) || !window.fetch || !window.DOMParser) {", $js, 'a path of that route, or no request');
         // Two kinds are SENT (docs/decisions.md KG21, KG24): the lines' grid's "+ Add new item" and the editor's Save, each only to its own
         // routes (a whole-address pattern), with the form's body (its CSRF token and FormOnce key); everything else is the GET of a fragment.

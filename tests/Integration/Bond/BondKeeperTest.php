@@ -41,6 +41,8 @@ final class BondKeeperTest extends OwnerViewTestCase
         'GET /ui/bond/moves' => 'READ', 'GET /ui/bond/moves/new' => 'READ', 'GET /ui/bond/moves/{id}' => 'READ', 'GET /ui/bond/corrections/{id}' => 'READ',
         'GET /ui/bond/counts' => 'READ', 'GET /ui/bond/counts/{id}' => 'READ', 'GET /ui/bond/release' => 'READ', 'GET /ui/bond/places' => 'READ',
         'GET /ui/bond/places/labels.pdf' => 'READ', 'GET /ui/bond/items' => 'READ',
+        // CW-1306 (BE1): what the record forms' dropdowns are answered (never the items to allow: bond.setup)
+        'GET /ui/bond/choices/products' => 'READ', 'GET /ui/bond/choices/places' => 'READ',
         'POST /ui/bond/put-ins' => 'ACT', 'POST /ui/bond/take-outs' => 'ACT', 'POST /ui/bond/moves' => 'ACT', 'POST /ui/bond/counts' => 'ACT',
         'POST /ui/bond/counts/{id}/post' => 'ACT', 'POST /ui/bond/counts/{id}/abandon' => 'ACT',
     ];
@@ -255,6 +257,45 @@ final class BondKeeperTest extends OwnerViewTestCase
             self::assertSame($before, self::checksums(), "{$variant}: nothing changed (no bond yet: every form refused)");
             self::assertSame(0, (int) self::sessionRow($web)['revoked'], "{$variant}: still signed in");
         }
+    }
+
+    /**
+     * CW-1306 (BE4): the bond keeper sees no stock figure of the warehouse here on a put-in's product list, nor beside its units, whatever the stored rows
+     * say; the stock controller does. What the BOND holds the keeper sees, as on its stock page.
+     */
+    public function testTheKeepersPutInListSaysNoFigureOfTheWarehouseHere(): void
+    {
+        $sys = Caller::system('bond_test');
+        $svc = new \CW\Bond\BondService(self::$db, $this->stock, fn (): \DateTimeImmutable => $this->now);
+        $svc->createWarehouse($sys, 'BOND', 'Bonded warehouse', 'the HMRC trial');
+        $svc->addBay($sys, 'A', 2, 0, 'the first bay');
+        $sku = $this->item('strict', 7383, 'Elux Banana Ice 20mg');
+        $svc->admit($sys, $sku);
+        $place = (int) self::$db->value("SELECT id FROM bond_place WHERE code = 'A1'");
+        $svc->putIn($sys, bin2hex(random_bytes(16)), [['sku_id' => $sku, 'place_id' => $place, 'qty' => 60]]); // 7,323 left here
+        $code = sprintf('CW-%06d', $sku);
+        $keeper = $this->keeperUser();
+        foreach (['code' => false, 'overbroad' => true] as $variant => $wide) {
+            if ($wide) {
+                self::overbroadRows();
+                self::storedRow('catalogue.view', implode(',', Permissions::defaults()['catalogue.view']) . ',bond_keeper');
+            }
+            $web = $this->signIn($keeper, new KernelBrowser($this->kernel()));
+            $t = $this->token2($web);
+            $list = $web->get('/ui/bond/choices/products', ['kind' => 'put_in']);
+            self::assertSame(200, $list->status, $list->describe());
+            self::assertStringContainsString('Elux Banana Ice 20mg', $list->text(), 'the item is offered');
+            $form = $web->get('/ui/bond/put-ins/new', ['sku' => (string) $sku]);
+            $refused = $web->post('/ui/bond/put-ins', ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '3', 'item_1' => $code, 'place_1' => 'Z9', 'qty_1' => '1']);
+            self::assertSame(422, $refused->status, $refused->describe());
+            foreach (['the list' => $list, 'the form' => $form, 'the refused form' => $refused] as $what => $page) {
+                self::assertSame(0, preg_match('/7,?323/', $page->body), "{$variant}: {$what} says nothing of the stock here, not even to the script");
+            }
+            self::assertStringContainsString(Words::say('BOND', 'n_in_bond', '60'), $web->get('/ui/bond/choices/products', ['kind' => 'take_out'])->text(), 'what the bond holds, it sees');
+        }
+        $controller = $this->signIn($this->uiUser('stock_controller'));
+        self::assertStringContainsString(Words::say('BOND', 'n_here', '7,323'), $controller->get('/ui/bond/choices/products', ['kind' => 'put_in'])->text());
+        self::assertStringContainsString(Words::say('BOND', 'of_here', '7,323'), $controller->get('/ui/bond/put-ins/new', ['sku' => (string) $sku])->text());
     }
 
     public function testBothJobsHeldByDifferentPeopleAtOnce(): void
