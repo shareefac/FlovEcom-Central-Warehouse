@@ -87,7 +87,7 @@
   <h2 id="settings-h"><?= $word('REORDER_ITEM', 'settings') ?></h2>
   <p class="hint"><?= $say('REORDER_ITEM', 'settings_note', (int) ($brand['safety_days'] ?? $params['safety'])) ?><?php if ($brand !== null && $brand['demand_factor'] !== null): ?> <?= $say('REORDER_ITEM', 'settings_brand', \CW\Ui\Html::dec($brand['demand_factor'])) ?><?php endif; ?></p>
 <?php if ($canManage): ?>
-  <form class="record" method="post" action="<?= $u('/ui/purchasing/reorder/items/' . $sku['id']) ?>">
+  <form class="record rl-item" method="post" action="<?= $u('/ui/purchasing/reorder/items/' . $sku['id']) ?>">
     <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
     <input type="hidden" name="version" value="<?= $e($version) ?>">
     <fieldset>

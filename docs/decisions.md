@@ -26248,3 +26248,13 @@ lines. Measured on the test box (tests/perf/supplier_prices_bench.php; 12,000 li
 prices add 1.7 s to a refresh of 16.7 s (96 statements in 24 chunks) and 1.6 s to the "stock on the website" view of the whole list (2.9 s in all;
 the limit set was 3 s added); one order line 7 ms. The release before, put back with 0109 beside it, shows the price on file again; its rule
 to leave out unpriced products comes back with `php bin/settings.php --set=reorder.draft_skip_no_price --value=true`.
+
+## Reorder's list, how it looks (CW-1305, branch `cw1305-reorder-look`, 23 Dec 2026; RL1)
+
+The owner, 23 Dec 2026, on the live page: "also check live page alignment and all on the reorder page fix anything looks wrong".
+
+**RL1. One row, six columns.** Product, Sells a day, Have + ordered, Buy?, Suggest, Cost. The State column went: the group's heading says it. "Why
+this amount?" went from the last column to under the product, so opening it no longer makes a tall, narrow row, and the tick stands beside the
+amount it belongs to. A line without a price shows "–" in Cost ("No price yet" stays its chip). The table fits its card at every width: closer
+columns from 641 to 850 px of room, cards below it with the figures two by two (five in a row from 500 px). The filters' panel opens to the left
+beside the search, so it never leaves the page; on a phone "Buy for" stands over its choice. Form field names, words and the draft are unchanged.
