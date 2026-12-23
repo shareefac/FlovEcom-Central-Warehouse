@@ -2848,7 +2848,8 @@ a line has receipts (close it instead) and 409 `po_completed` when received or c
 - **Prices at approval:** each item line with a supplier item adds a price-history row `source 'po'` (`source_ref` = the
   number, `document_id`, `effective_on` = the order date) and sets `supplier_item.last_po_*` (only when the order date is on
   or after the current `last_po_on`), never the last price (I44, S4): the next PO is pre-filled from the last invoice or
-  manual price, not from the previous PO.
+  manual price, not from the previous PO (since CW-1301 from the supplier's price in force, and from the previous PO when nothing else is
+  known: SP1, SP3).
 - **No stock:** the handler books nothing; `Movements::reverseDocument` on its cancellation finds no ledger rows.
 - Grants (§4.4): `purchase_order` NO_DELETE, `po_posting` APPEND_ONLY, `po_line` FULL.
 
@@ -3016,7 +3017,7 @@ characters. One transaction (the row FOR UPDATE), audit `document_type.change {t
   key, 0 when nothing) and `PurchaseOrders::inDrafts(list<int> $skuIds): array<int, int>` — central units on PO drafts and on
   POs waiting for approval (shown, not counted); both chunk the ids by 1,000 and read `document_line` by `ix_document_line_sku`.
   "Create draft PO" builds drafts with `createDraft(Caller, supplierId, [], 'reorder')` then `saveDraft(..., [], lines)` where a
-  line is `['supplier_item_id' => id, 'packs' => k, 'suggested_units' => units]` (price = the last price, VAT = the supplier's),
+  line is `['supplier_item_id' => id, 'packs' => k, 'suggested_units' => units]` (price = the last price, since CW-1301 the price in force: SP3; VAT = the supplier's),
   inside its FormOnce transaction (both join it). `PurchaseOrders::resolve()` is public if the reorder screens need the scan rules.
 - *Open for I-3:* `openLines` / `applyReceipt` / `reverseReceipt` as specified (I52); the over-delivery tolerance
   (`po.over_delivery_tolerance_pct`) is enforced there; a closed PO's receipts cannot be taken back (409) — decide if a GRN
@@ -3108,7 +3109,7 @@ central units (u × units) — left for the full engine (I-6). Merged items are 
 
 **I64. The reorder line and the list (`ReorderMath`, `ReorderList`, spec §7.4) as built.** L / R / S / φ precedence, target
 (min then max), ROP, P = A + O (drafts shown, never counted), need, packs (up, or nearest = ⌊2N + upp⌋ / 2upp; MOQ, then the
-multiple), value = packs × last pack price, urgent ⇔ P < ROP, cover now in tenths of days (∞ when d = 0), the order urgent →
+multiple), value = packs × last pack price (since CW-1301 the price in force: SP3), urgent ⇔ P < ROP, cover now in tenths of days (∞ when d = 0), the order urgent →
 cover now → value → item. Choices:
 - **The list's items** are the demand rows plus the items with a minimum stock (a minimum set since the last build shows at
   once). A preferred supplier item comes from the generated `preferred_sku_id`; a supplier not active is a flag
@@ -3139,7 +3140,7 @@ audits `reorder.recalculate {items, listings, ms, channels}`.
 
 **I67. "Create draft PO" (`DraftPos`, spec §7.4).** The ticked items are grouped by their preferred supplier (by supplier id,
 lines by item code), one `PurchaseOrders::createDraft(…, 'reorder')` + `saveDraft` per supplier with `{supplier_item_id,
-packs, suggested_units}` (price = last price, VAT = the supplier's), all in the caller's transaction (FormOnce on the screen).
+packs, suggested_units}` (price = last price, since CW-1301 the price in force: SP3; VAT = the supplier's), all in the caller's transaction (FormOnce on the screen).
 Skipped and listed: no preferred supplier, an inactive preferred supplier, a merged item, an item not on the list. Packs 0 are
 left out; nothing left is 422 `nothing_picked`; an item twice or negative packs is 400 `bad_pick`. **The signature gained the
 stock source** (`create(Caller, picks, 'cw'|'site', ?formKey)`): `suggested_units` is the suggestion the buyer saw (with the
@@ -5154,7 +5155,8 @@ receipts would reopen the order; I59's open question, decided "refuse" for now: 
 to 6 decimals, `PoMath`) goes on every ledger row of the line with cost source `document` (C0, I1: compulsory on a receipt's lines).
 It is provisional: the supplier invoice's match (IM7) and landed costs (IM8) settle it. A receipt writes no supplier price history
 yet: whether the receipt's price becomes the supplier item's "last price" (IM4: "the last price comes from the latest invoice") is
-IM7's, once an invoice is matched (open item).
+IM7's, once an invoice is matched (open item; ANSWERED by SP1-SP3, CW-1301: nothing is written; what is suggested when buying is read from
+the deliveries and invoices themselves, and a receipt's own default stays as above).
 
 **I147. Deviations, measurements, open items.**
 - *Not as the brief says, or beyond it:* quarantined unstamped units go to UNSTAMPED (I132); the invoice copy may be a photo (I130);
@@ -9460,12 +9462,13 @@ tolerances a stored match was worked out with now include the switch; a match st
 **Not done (out of scope or left for the owner):** supplier payments, the ledger, bank, VAT returns and the accountant's files (scope);
 the supplier item's "last price from the latest invoice" (IM4; I146's open item): an invoice records no `supplier_item_price` row, because a
 price row cannot be taken back when the invoice is cancelled (append-only) and S4 would then keep a cancelled price: a decision for the
-owner; a price-variance report as a file (the match is on each invoice and the "To match" list); an invoice line allocated over several
+owner (ANSWERED, 23 Dec 2026, CW-1301, SP1: still no row; the price in force is read from the invoices that stand, so a cancelled one takes its
+price with it); a price-variance report as a file (the match is on each invoice and the "To match" list); an invoice line allocated over several
 delivery lines (PC2); freight across invoices (IM8 W2); a foreign-currency invoice (GBP only, I1).
 
 **Open for the owner:** PC3 ("or" in the price tolerance, which applies only with `invoices.check_price` on since PC19; the exact
 quantity); PC6 (no reviewer check after posting by default for invoices
-and returns); PC7 (who); the "last price" question above; whether a return's units are valued at the claimed price or the average (PC8 (4)).
+and returns); PC7 (who); the "last price" question above (answered: SP1); whether a return's units are valued at the claimed price or the average (PC8 (4)).
 ## Going live, the CW side: the stores' queues, the relay intake, alerts, clean-up (pack F, slot `packf`, 14 Oct 2026)
 
 Numbered PF1-PF14 (prefix PF: packs B-E, QC and arrival 2b are built at the same time). Source: the go-live plan part 6 ("The relay",
@@ -10049,7 +10052,7 @@ one audit row `reorder.low_stock`, the feed rows last, then the stored lines. Th
 **PG8. "Create draft orders" skips the doubtful lines (E4; amends I105).** The owner's rule. Skipped and listed besides I67's: a product
 never suggested that was ticked anyway (discontinued on its item card, marked "do not reorder": I105 let a buyer order it from the list;
 now the buyer adds it in the order editor, which warns), a main supplier not approved yet (draft or waiting for its OK), and, while
-`reorder.draft_skip_no_price` is on (the default), a supplier item without a price (a £0 line). A line already on a draft is still drafted
+`reorder.draft_skip_no_price` is on (the default until 0109; OFF since: SP4), a supplier item without a price (a £0 line). A line already on a draft is still drafted
 when ticked: the list never ticks it (I79), so a tick is the buyer's own. The same form twice makes the drafts once (FormOnce, as before).
 The drafted items' stored lines are worked out again in the same transaction, so the list shows them on their drafts at once.
 
@@ -10081,7 +10084,7 @@ safety-stock list, the drafts and the low-stock click. Brand is `sku.brand`: a f
 | `reorder.fold_refold_days` | 3 | 1-31 |
 | `reorder.fold_days_per_run` | 31 | 1-400 |
 | `reorder.low_stock_bulk_max` | 200 | 1-200 (a page) |
-| `reorder.draft_skip_no_price` | on | PG8 |
+| `reorder.draft_skip_no_price` | on (0109: off, SP4) | PG8 |
 
 The figure's maximum (100,000) is the site writer's existing threshold limit (`SiteModes::THRESHOLD_MAX`, I156), not a new number.
 
@@ -10133,7 +10136,7 @@ supplier's spare days with 409/422, the low-stock click idempotent with its skip
 (PG11); the store list for CW's own record starts empty (PG2: a go-live step); the brand's spare days before the supplier's (PG6); the
 safety stock floored by the smallest stock and "below" read on the stock now (PG5); no job overwrites low-stock figures by itself, and a
 product's figure is single items written as floor(figure ÷ units per sale) on a multipack (PG7); a ticked discontinued or "do not
-reorder" product is skipped from "create draft orders" (PG8, amends I105); a £0 line is skipped while `reorder.draft_skip_no_price` is on.
+reorder" product is skipped from "create draft orders" (PG8, amends I105); a £0 line is skipped while `reorder.draft_skip_no_price` is on (off since 0109: SP4).
 
 **PG16. Left out, and why.** (1) CW's own record has no prices yet (D41/F1-lite) and no daily site snapshot: promotions and sold-out
 days are not left out on its days (PG2). (2) Stock moved out by hand-overs and trade issues (pack H, IM11) is not demand here: whether
@@ -17049,7 +17052,7 @@ Item box is the product box (the site's one dropdown, `combo()`: the supplier's 
 
 **KG2. A line filled in place.** With the script, a choice in the empty line's list (or a scan with Enter that the products route answers
 with exactly one item; asked at once, so a scanner's Enter does not wait for the 300 ms) is a new line: the item's name and CW number, its
-pack, 1 pack, the supplier's last price for that pack (`resolve()`'s choices now carry `last_pack_price`; the fragment's `data-name`,
+pack, 1 pack, the supplier's last price for that pack (since CW-1301 the price in force: SP3; `resolve()`'s choices now carry `last_pack_price`; the fragment's `data-name`,
 `data-code`, `data-pack`, `data-upp`, `data-their`, `data-price`), its amount; the empty line stays last and the cursor is in the new line's
 Packs (Qty) box. Words naming several items open the list; none: said under the box; the route failing brings Add back (Enter is Add, as
 without the script). The amounts and the totals (the order: products and items, net, delivery, VAT by code, total; the invoice: sub total,
@@ -26195,3 +26198,53 @@ bond.line_add, the setting's name and help); "line" is the owner's word for a st
 - The nightly checks (L3): every limited BI query is ordered (places by sort_key then id, records by id), so the first 50 found are the same
   ones every night, in the walking order.
 - Kept as phase 1 decided (BW52, the lead): a level whose lines are ALL switched off takes stock and is counted again (Codex M6).
+
+## The supplier's price in force (CW-1301, branch `cw1301-supplier-prices`, 23 Dec 2026; SP1-SP6; migration 0109)
+
+The owner, CW chat 23 Dec 2026 11:55 UK: "Yes, build it", to: CW knows a supplier's price from every delivery and invoice by itself; the prices
+CW already has from deliveries are filled in; a product with no price still goes on the draft order and its price is typed there. The plan and
+its review: the design's last section (R1-R6) stands; its first idea, writing the delivery's price onto the supplier item, was dropped.
+
+**SP1. The rule.** `Suppliers\SupplierPrices`, READ ONLY. The price in force of a supplier and a product is the newest of
+- the price on file (supplier_item.last_pack_price: typed, or from ERPNext) on its day; not 0, and not a price of ERPNext's of at most £0.01 a
+  unit (its way of writing "free"); a typed one counts whatever it is above 0;
+- a goods line of a posted supplier invoice made in CW, on the paper's date; not a copy of an ERPNext invoice (its price is on file already),
+  not a shop's own bill (item_owner), never a charge line (freight, duty) and never a credit note;
+- a line of a posted delivery with goods kept (accepted, to check or quarantined), on the UK day they came, while no posted invoice bills it
+  (a line of the invoice names it, or the delivery was made from an invoice that has the product); not of a product that was a shop's own at
+  that moment. Once billed, the invoice's price on the invoice's date stands for it.
+A reversed or cancelled document, a price of 0 and a day after today never count. Nothing is stored: a document taken back takes its price with
+it, so the append-only price history (S4) keeps its meaning. On one day: typed, then invoice, then delivery, then ERPNext's; then the later
+delivery, the higher document, the later line.
+
+**SP2. The pack, corrections, jumps, and the last order.** Every price keeps its own pack; for the pack asked for it is price x that pack / its
+own pack, rounded ONCE, half up, to 4 decimals (PoMath, whole numbers only). The pack's own price on file comes before that of another pack of
+the same product, however new: a case has its own price, and a piece's typed price must not overwrite it (deliveries and invoices, being what
+was really paid, count in every pack). A correction in force of a receipt's line (receipt_cost_fix, the newest row, an undo ends it) gives the
+delivery's price, and with `fix_invoice` its invoice line's too. When the price is more than twice or less than half of the one before it, `was`
+carries that one and its day. The price of the last confirmed order (last_po_pack_price) only when nothing else is known, with no day shown.
+
+**SP3. Who uses it: buying suggestions, and what a person reads.** The Reorder list (price, cost, "No price yet", the order of the list, its
+file; the lines stored ahead (ReorderRefresh) and those worked out at the view are the same code) and the first price of a line ADDED to a
+purchase order without one: from Reorder, "Choose", the scan box, the grid's empty line, a lines file; also when the product is not set up with
+the supplier (`PurchaseOrders::normaliseLines`; what the product box offers is `withPrices()`). A typed price stands, a typed 0 too. NOT: the
+defaults of a delivery, a supplier invoice or a return, stock adjustments' cost hints, the cost engine, any nightly check, anything ERPNext's
+jobs read: they keep the price on file, so a wrong price never becomes a stock cost by itself. NOT a form's field or a file that can be loaded
+back (the supplier's items file keeps the stored columns).
+
+**SP4. A product with no price goes on the draft.** 0109 switches `reorder.draft_skip_no_price` off: "Create draft orders" puts it on the order
+at 0.0000 and says how many wait for a price ("3 products have no price yet: type it on the order"; with one order made and nothing left out,
+the order itself says it once). Switched on, it is left out and listed as before (PG8). A shop's own product (item_owner open) is never put on
+CW's order: left out with "<shop>'s own product: the shop buys it itself", even when the page was drawn before it became the shop's.
+
+**SP5. The words.** `Ui\PriceFrom`, beside the price: "typed 14 Dec 2026", "from a price list, 3 Oct 2026", "from a supplier invoice, 1 Oct 2026"
+(ERPNext's), "from invoice SINV-000263, 20 Dec 2026", "from delivery GRN-000031, 21 Dec 2026", "last order price"; a jump adds "was £0.45 on
+23 Sep 2026". On Reorder, the product's page (Suppliers), a supplier's products, one of them, and the supplier's page, whose "No price yet"
+counts the products with no price of any kind. A line stored before the release has no words until the next refresh.
+
+**SP6. 0109, speed, the way back.** One setting switched, agreed, with its version 2 and one audit row, in one transaction; a value or history a
+person touched is left; run again it changes nothing. No table, no grant. Four reads per 500 products, each by the products' ids, however many
+lines. Measured on the test box (tests/perf/supplier_prices_bench.php; 12,000 lines on the list, 8,000 delivery lines of which 3,000 billed): the
+prices add 1.7 s to a refresh of 16.7 s (96 statements in 24 chunks) and 1.6 s to the "stock on the website" view of the whole list (2.9 s in all;
+the limit set was 3 s added); one order line 7 ms. The release before, put back with 0109 beside it, shows the price on file again; its rule
+to leave out unpriced products comes back with `php bin/settings.php --set=reorder.draft_skip_no_price --value=true`.
