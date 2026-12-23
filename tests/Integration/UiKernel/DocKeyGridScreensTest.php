@@ -298,12 +298,15 @@ final class DocKeyGridScreensTest extends KernelUiTestCase
             [$r->form('/ui/purchasing/orders')['external_ref'], $r->form('/ui/purchasing/orders')[DocGrid::FIELD]], 'what was typed is in the form again');
         self::assertSame(1, self::nodes($r, '//p[@class="error"][@role="alert"]'), 'said at the top too');
         // Another supplier's pack (picked before the supplier box changed): moved to this supplier (KG30, which replaced the refusal of KG11):
-        // its item, as this supplier has no pack of it switched on, its units and price kept.
-        $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $s['id'], 'action' => 'save', DocGrid::FIELD => self::grid([
-            ['si' => (int) $siOther['id'], 'q' => '3', 'p' => '15.00']])] + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
-        $moved = self::idOf($r->location(), '/ui/purchasing/orders');
-        self::assertSame([[$cherry, 3, 12, '15.0000']], self::poItems($moved), self::why($r));
-        self::assertSame([[0, 3, '15.0000']], self::poLines($moved));
+        // its item, as this supplier has no pack of it switched on, its units kept; the other supplier's own price is not this one's (CW-1301, SP9: a
+        // new order as a saved draft), a price the person typed is kept.
+        foreach (['15.00' => '0.0000', '14.40' => '14.4000'] as $box => $price) {
+            $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $s['id'], 'action' => 'save', DocGrid::FIELD => self::grid([
+                ['si' => (int) $siOther['id'], 'q' => '3', 'p' => (string) $box]])] + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
+            $moved = self::idOf($r->location(), '/ui/purchasing/orders');
+            self::assertSame([[$cherry, 3, 12, $price]], self::poItems($moved), self::why($r));
+            self::assertSame([[0, 3, $price]], self::poLines($moved));
+        }
 
         // A switched-off pack, on a draft: refused, nothing saved, the edits and the new line kept.
         $d = $this->pos()->createDraft(Caller::staff($bid), (int) $s['id'], []);
