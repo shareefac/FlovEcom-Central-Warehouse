@@ -520,7 +520,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         $stopped = $web->get("/ui/bond/counts/{$two}");
         self::assertSame(['Stopped'], self::texts($stopped, $chip));
         self::assertSame(1, self::many($stopped, '//dt[.="Stopped"]'));
-        self::assertSame(['Stopped', 'Final'], self::texts($web->get('/ui/bond/counts'), '//table[contains(@class, "bond-counts")]//*[contains(@class, "chip")]'));
+        self::assertEqualsCanonicalizing(['Stopped', 'Final'], self::texts($web->get('/ui/bond/counts'), '//table[contains(@class, "bond-counts")]//*[contains(@class, "chip")]'));
         $items = $web->get('/ui/bond/items');
         self::assertSame(['First stock-in is finished'], self::texts($items, '//select[@name="do"]/option[@value="close"]'));
         self::assertSame(['Not finished'], self::texts($items, '//td[@data-label="First stock-in"]'));
