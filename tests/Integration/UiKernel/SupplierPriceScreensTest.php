@@ -212,20 +212,21 @@ final class SupplierPriceScreensTest extends KernelUiTestCase
         $this->refreshLines();
         $day = Html::day(self::ago(1));
         $web = $this->signIn($this->uiUser('buyer'));
-        $pages = ['/ui/purchasing/reorder' => ['show' => 'all'], "/ui/purchasing/reorder/items/{$sku}" => []];
-        foreach ($pages as $path => $q) {
-            self::assertStringContainsString("from invoice {$number}, {$day}", self::squash($web->get($path, $q)->text()), $path);
-        }
+        $list = static fn (): UiResponse => $web->get('/ui/purchasing/reorder', ['show' => 'all']);
+        self::assertStringContainsString("from invoice {$number}, {$day}", self::squash($list()->text()));
         $held = (string) self::$db->value("SELECT roles FROM role_permission WHERE permission = 'invoices.view'");
         self::$db->exec("UPDATE role_permission SET roles = ? WHERE permission = 'invoices.view'", [implode(',', array_diff(explode(',', $held), ['buyer']))]);
         try {
-            foreach ($pages as $path => $q) {
+            $r = $list();
+            self::assertSame(200, $r->status, $r->describe());
+            self::assertStringContainsString("from a supplier invoice, {$day}", self::squash($r->text()));
+            self::assertStringNotContainsString($number, $r->body);
+            // The product's own Reorder page and the file name no source at all.
+            foreach (["/ui/purchasing/reorder/items/{$sku}" => [], '/ui/purchasing/reorder.csv' => ['show' => 'all']] as $path => $q) {
                 $r = $web->get($path, $q);
-                self::assertSame(200, $r->status, "{$path} " . $r->describe());
-                self::assertStringContainsString("from a supplier invoice, {$day}", self::squash($r->text()), $path);
+                self::assertSame(200, $r->status, $path);
                 self::assertStringNotContainsString($number, $r->body, $path);
             }
-            self::assertStringNotContainsString($number, $web->get('/ui/purchasing/reorder.csv', ['show' => 'all'])->body, 'the file names no source');
         } finally {
             self::$db->exec("UPDATE role_permission SET roles = ? WHERE permission = 'invoices.view'", [$held]);
             \CW\Auth\RoleMap::load(self::$db);
