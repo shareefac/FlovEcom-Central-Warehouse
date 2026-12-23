@@ -150,7 +150,7 @@ final class BondEasyTest extends KernelUiTestCase
         self::assertSame(0, self::xp($get(['kind' => 'put_in', 'q' => 'elux']))->query('//li[@data-exact]')->length, 'words name nothing exactly');
         $r = $get(['kind' => 'put_in', 'q' => 'not allowed yet']);
         self::assertSame([], self::rows($r));
-        self::assertSame(Words::BOND['pick_no_allowed'], self::says($r), 'nothing found says why and where to allow it');
+        self::assertSame(Words::BOND['pick_not_allowed'] . ' ' . Words::BOND['pick_allow_link'], self::says($r), 'nothing found says why and where to allow it (a link for who may: BE24)');
 
         // A count's products say no figure (a blind count); a kind that does not exist is no list; only who records reads them
         $count = $get(['kind' => 'count']);
@@ -466,8 +466,8 @@ final class BondEasyTest extends KernelUiTestCase
             $skus, array_keys($skus)), ['sku_id' => $skus[0], 'place_id' => self::place('A1-2'), 'qty' => 4500]]);
         $this->putIn($skus[1], 'A2', 40);
 
-        // Put-ins, Moves, Journal: the same line of search, From, To and Show
-        foreach (['put-ins', 'moves', 'journal'] as $path) {
+        // Put-ins, Moves, Journal, Take-outs: the same line of search, From, To and Show
+        foreach (['put-ins', 'moves', 'journal', 'take-outs'] as $path) {
             $page = $web->get('/ui/bond/' . $path);
             $form = $this->one($page, '//main//form[contains(@class, "toolbar") and contains(@class, "bond-find")]');
             self::assertSame('get', strtolower($form->getAttribute('method')));
@@ -488,7 +488,7 @@ final class BondEasyTest extends KernelUiTestCase
                 self::flat((string) $xp->evaluate('string(td[@data-label="' . Words::BOND['col_has'] . '"])', $tr))];
         }
         self::assertSame([5500, 1000, 4500, 0, 40, 0], array_column($units, 0), 'A1 = A1-1 + A1-2 + A1-3');
-        self::assertSame(['', 'Mr Blue 10mg 400Cola Ice 20mg 300' . Words::say('BOND', 'more_items', 2), 'Blue Razz Gummy Bear 5mg', Words::BOND['place_empty'], 'Banana Ice 20mg', Words::BOND['place_empty']],
+        self::assertSame([Words::BOND['see_lines'], 'Mr Blue 10mg 400Cola Ice 20mg 300' . Words::say('BOND', 'more_items', 2), 'Blue Razz Gummy Bear 5mg', Words::BOND['place_empty'], 'Banana Ice 20mg', Words::BOND['place_empty']],
             array_column($units, 1));
 
         // A record: "Correct" at the end of its line opens the same form; no bar under it
@@ -499,10 +499,10 @@ final class BondEasyTest extends KernelUiTestCase
         $lineId = (int) self::$db->value('SELECT MIN(id) FROM bond_line');
         $t = $this->token($web);
         $f = $rec->form('/ui/bond/lines/' . $lineId . '/correct');
-        $bad = $web->post('/ui/bond/lines/' . $lineId . '/correct', ['csrf' => $t, 'form_key' => $f['form_key'] ?? '', 'qty' => '101', 'reason' => 'typed too many']);
+        $bad = $web->post('/ui/bond/lines/' . $lineId . '/correct', ['csrf' => $t, 'form_key' => $f['form_key'] ?? '', 'right' => '101', 'reason' => 'typed too many']); // BE22: 100 recorded, a number above it
         self::assertSame(409, $bad->status, $bad->describe());
         self::assertSame(1, self::xp($bad)->query('//td[contains(@class, "bond-do")]/details[@open]')->length, 'refused: that line\'s form open, as typed');
-        self::assertSame('101', $bad->form('/ui/bond/lines/' . $lineId . '/correct')['qty'] ?? null);
+        self::assertSame(['correct_more', '101'], [$bad->errorCode(), $bad->form('/ui/bond/lines/' . $lineId . '/correct')['right'] ?? null]);
 
         // Bond counts: one way in. With the script the closed form draws no second bar (its class says so to app.css)
         self::assertSame(1, self::xp($web->get('/ui/bond/counts'))->query('//details[@id="new"][contains(@class, "bond-by-head")]')->length);
@@ -516,7 +516,7 @@ final class BondEasyTest extends KernelUiTestCase
             'bond_on_hand' => 4500, 'paid_short' => 0, 'packs_waiting' => 0, 'holds_short' => 0, 'deficit' => 0, 'suggest' => 0, 'oldest_waiting_at' => null, 'orders' => [],
             'places' => [['place_id' => 1, 'code' => 'A1-1', 'name' => 'A1-1', 'qty' => 4500], ['place_id' => 2, 'code' => 'A2', 'name' => 'A2', 'qty' => 7]]];
         $all = [$row(1, 'Waited for', ['paid_short' => 5, 'packs_waiting' => 5, 'suggest' => 5, 'oldest_waiting_at' => '2026-12-18T09:00:00+00:00']), $row(2, 'In a basket', ['holds_short' => 2]),
-            $row(3, 'Quiet one', []), $row(4, 'Quiet two', [])];
+            $row(3, 'Quiet one', []), $row(4, 'Quiet two', []), $row(5, 'Below zero', ['deficit' => 3])];
         BondController::$releaseSource = static function () use (&$all): array {
             return ['bond' => ['id' => 9, 'code' => 'BOND'], 'shown' => true, 'at' => '2026-12-18T10:00:00+00:00', 'items' => $all];
         };
@@ -525,9 +525,10 @@ final class BondEasyTest extends KernelUiTestCase
             self::assertSame(200, $page->status, $page->describe());
             self::assertStringContainsString('A1-1 (4,500), A2 (7)', $page->text(), 'thousands with their comma');
             self::assertStringContainsString('Waited for', $page->text());
-            self::assertStringContainsString(Words::BOND['holds_short'], $page->text(), 'in plain words why no take-out is offered');
+            self::assertStringContainsString(Words::BOND['deficit'], $page->text(), 'in plain words why no take-out is offered');
+            self::assertStringNotContainsString('In a basket', $page->text(), 'only in a basket not paid yet: nothing to do (the fix round, BE18)');
             self::assertStringNotContainsString('Quiet', $page->text(), 'nobody waits for them: not rows of 0');
-            self::assertStringContainsString(Words::say('BOND', 'release_quiet', 2), $page->text(), 'said once');
+            self::assertStringContainsString(Words::say('BOND', 'release_quiet', 3), $page->text(), 'said once');
             $all = [$all[3]];
             $none = $web->get('/ui/bond/release');
             self::assertStringContainsString(Words::BOND['release_none'], $none->text());

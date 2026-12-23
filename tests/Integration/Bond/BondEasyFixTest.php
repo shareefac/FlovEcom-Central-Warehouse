@@ -13,7 +13,7 @@ use CW\Ui\Controller\BondController;
 use CW\Ui\Words;
 
 /**
- * CW-1306, the fix round after two testers (docs/decisions.md BE21-BE27): what the pages and the dropdowns' answers do now, as served through the real /ui
+ * CW-1306, the fix round after two testers (docs/decisions.md BE21-BE26): what the pages and the dropdowns' answers do now, as served through the real /ui
  * kernel. The searches of the Bond lists find what the dropdown finds; a correction asks for the right number; a full place is not offered; the refused
  * line is the one that asks too much; the tidy points of the lists, Places, the count sheet and the release list. The script's own half (words left in a
  * list, "3,6", a double scan, the card layout's lines) is driven in the real app.js by the change's end-to-end run.

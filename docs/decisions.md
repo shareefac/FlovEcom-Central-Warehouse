@@ -26142,7 +26142,7 @@ offer it: StockOps::formChoices (stock in, stock out, adjustments and the quick 
 filter), supplier returns, hand-overs and take-backs, repacks and Items to count (kind <> 'bond'). The Bond pages are its only way in. The count
 sheets' list filter (history, every warehouse ever) is left as it is: no count sheet can be at the bond.
 
-## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE19; no migration)
+## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE26; no migration)
 
 The owner after his first real use (23 Dec 2026): "the dropdown needs serious work. show the drop down list as normal drop down with search bar so
 easy to search the product with product name and all. also do a walkthrough and make sure alignment and see how can we make things easier to use and
@@ -26160,8 +26160,8 @@ data-bond-fragment, /ui/bond/choices/). Without the script the boxes, their data
 **BE2. The keys.** Down and Up move; Enter takes the marked choice, else the one NAMED EXACTLY (a barcode, a CW number written whole, a place's whole
 code: data-exact), else the only one, else it marks the first and waits for a second Enter (a wrong product is never taken by one hasty Enter). Enter
 waits for an answer on its way, so a scanner's Enter is not lost, and an answer to older words is never drawn. Escape shuts the list and nothing
-else (not the drawer it stands in); Tab shuts it and goes on from the field; Delete on the field empties it (a product: its whole line). After a
-product the cursor goes to the place, after the place to the units.
+else (not the drawer it stands in); Tab shuts it and goes on from the field; Delete on the field empties it (a product: its whole line; on a count sheet
+its count and reason with it). After a product the place's list opens, after the place the cursor is in the units (BE23).
 
 **BE3. What a list offers (Bond\BondChoices).** Read only, GET, one statement each, 50 rows at most and a line that says when there are more. A put-in:
 the allowed items, those with stock here first, "383 here" at the right. A take-out and a move: only what the bond holds, "3,600 in the bond". A
@@ -26207,21 +26207,62 @@ as it is, its own bond_item row and audit row, all in one transaction: all of th
 one line. The labels' choice on Places uses the same rule.
 
 **BE14. The lists' columns.** The number and its date have their room (a date never breaks over two lines on a wide screen); the item names in full, one under the other: the first two,
-then "and 2 more" (was three, joined by commas).
+then "and 2 more" (was three, joined by commas). By item names the places with their units, "A1-2 (4,500), A2 (1,000)", the first six, then how many
+more (one statement as before).
 
 **BE15. "Correct" at the end of the line.** The bar "Put line N right" under every line of a record is a small button at the end of the row; it opens the
 same form (as the house's drawer; a fold in the page on a phone, without the script and after a refusal). "Change" on Places and Allowed items is the same.
 
 **BE16. Places.** The tick box stands beside its place; a column says what is on each place (the two items with the most units and how many more, one
-read for the page); a level that is split shows the sum of its lines, not its own 0.
+read for the page); a level that is split shows the sum of its lines, not its own 0, and says "See its lines below". "Labels of this bay" is a button of
+the labels' form: the chosen number of labels a page, and only that bay whatever is ticked.
 
 **BE17. One way to a new count.** With the script the closed bar "Count a place" is not drawn: "+ New bond count" in the head opens the form.
 
 **BE18. The release list is work.** Only items with something to do are rows (a paid order waits; a basket not paid yet or a count below zero, said in plain words
-under "Also short here"); the items nobody waits for are one sentence under the list. Units in the Places column have their comma.
+under "Also short here"); the items nobody waits for are one sentence under the list. Units in the Places column have their comma. (Fix round: what is
+only in a basket not paid yet is no row, there is nothing to do for it: it is counted in that sentence, and still said beside a row that has a reason.)
 
 **BE19. "Allow" for staff, "admit" in the service.** The page is "Allowed items", its button "Allow"; the notices and refusals say "allowed in the bond".
 Routes, rights (bond.setup), audit actions (bond.admit, bond.withdraw), error codes and columns keep their names.
+
+The fix round after two testers (23 Dec 2026), BE21-BE26:
+
+**BE21. What was typed is neither lost nor changed.** Words typed in a list and not chosen were dropped when the list shut by itself, and the line saved
+without them or not at all, with no word. Now only Escape and Close give them up. Left any other way (a press elsewhere, Tab, Save) they stay in the box
+when it was empty, with a red edge and "Not chosen yet: pick it from the list"; the server then refuses that line by its number, or knows the barcode, as
+it does without the script. When the box had a choice already it keeps it; when the press that shut the list was on the button that saves, nothing is
+sent and the list comes back with the words. Units: only real thousands are taken out ("3,600", "3 600"): "3,6", "1 5" stay as typed and are refused
+(they were read as 36 and 15). A copied empty line is empty also when something was typed before the script came. Enter and a scan only ever tick in
+"Allow items", a click unticks: a label scanned twice stays ticked and says so. The keys that come after an Enter whose answer is still on its way (the
+next label of a scanner) are kept and fed on in order: the next list, the units (figures only), the next line; the label of the only place, filled in by
+itself meanwhile, is that place; when nothing was chosen, letters go on with the words and a whole scan is dropped, it is no part of them.
+
+**BE22. A correction asks what the number should have been.** "Units to put back" was the difference: who recorded 3,600 for 360 typed 360, and 3,240
+stayed. The form says what is recorded and asks "What should it have been?" (`right`, a whole number, 0 for none); the controller gives
+BondService::correct the difference, so the record, its guards and its duty are what they were. The same number, or a higher one, is refused in words
+(correct_same; correct_more: what is missing is a new record). The number it stands at is read before the transaction and judged inside FormOnce (the
+same form sent twice gets its first answer); if another correction came between, what is left is not what was asked for, and it is all rolled back
+(correct_changed). `qty` without `right` (a page opened before the change) is read as before. Who records but may not correct is told who can.
+
+**BE23. The next thing opens.** After a choice, the next empty list of the same line opens by itself. After the units, Enter puts the cursor on the next
+line's product and does not open it: its list would lie over the button that saves (Enter, a letter or a scan opens it). A form started from a page with
+its product (Take out on a stock row, the release list) is one line: Enter in its units goes to the button, and does not press it. On cards only one empty
+line is drawn (the class bond-rest; a wide table and a page without the script keep three). A fresh count sheet starts in its first Counted box; a place
+that should hold nothing, on the first item found.
+
+**BE24. Names and links by right.** ?sku= and a refused form named any CW item, also to the bond keeper, who sees the bond only: without catalogue.view a
+form and a refusal name only what the bond may hold or holds (BondViews::known). Nothing found of the allowed items: who may allow one (bond.setup) gets
+the page as a link in a tab of its own, so the half filled form stays, and back in it the words are looked up again.
+
+**BE25. The places offered.** A put-in's place and a move's To know the line's product: a place that holds PLACE_ITEMS_MAX (100) other items is not
+offered for it (its label scanned says "Full"), still one statement. A place another line of the form uses is marked "on line 2" and comes after the
+other empty ones. When From becomes the place To already has, To is asked again. An item or a place pasted as CW writes it ("CW-000123 Name", "A2 Top
+shelf") is named exactly. A refusal for more than there is marks the line where the sum of the lines goes over, as the screen does (was the first one).
+
+**BE26. The lists search as the dropdowns do.** Bond stock (by place and by item), Put-ins, Take-outs, Moves, Bond counts, Journal, Allowed items and the
+files find an item by words in any order, a barcode (zeros in front or not) or a CW number however it is written (BondChoices::matches), beside what
+they found before (the words as one piece, a record's number, a place). Take-outs has the same filter line (BE13): "+ New take-out" is its one main button.
 
 ## The bonded warehouse: the places named by bay, level and line (CW-1283, branch `cw1283-bond-names`, 21 Dec 2026; BW68-BW72; migration 0108)
 
