@@ -6,6 +6,7 @@ namespace CW\Bond;
 
 use CW\Clock;
 use CW\Db;
+use CW\Matching\Gtin;
 use CW\Receiving\ReceiptMath;
 use CW\Settings;
 
@@ -27,8 +28,10 @@ final class BondViews
      * duty-liable with no ml or no duty worked out (a device kit with ml: ReceiptMath gives none). A line not liable is "no duty", known.
      */
     public const UNKNOWN_SQL = '(t.duty_liable IS NULL OR (t.duty_liable = 1 AND (t.liquid_ml IS NULL OR t.duty_pence IS NULL)))';
-    /** The admitted items a page of Admitted items lists (#26). */
+    /** The admitted items a page of Allowed items lists (#26; "Admitted items" until CW-1306, BE19). */
     public const ITEMS_PAGE = 100;
+    /** The item names a record's row on its list says (then "and 2 more"). */
+    public const ITEMS_SHOWN = 2;
     /** The kinds of the records' list pages and their paths under /ui/bond. */
     public const KIND_PATH = ['put_in' => 'put-ins', 'take_out' => 'take-outs', 'move' => 'moves', 'count' => 'counts', 'correction' => 'corrections'];
 
@@ -68,6 +71,26 @@ final class BondViews
     }
 
     /**
+     * What is in every place now (CW-1306, BE16): the $each items with the most units of each place, and how many more it holds. ONE statement for the
+     * whole Places page, never one per place.
+     *
+     * @return array<int, array{items: list<array{name: string, units: int}>, more: int}> place id => what it holds (a place that holds nothing is not in it)
+     */
+    public function contents(int $bondId, int $each = 2): array
+    {
+        $out = [];
+        foreach ($this->db->all('SELECT t.place_id, t.name, t.qty, t.n FROM (SELECT s.place_id, k.name, s.qty, COUNT(*) OVER (PARTITION BY s.place_id) AS n, '
+            . 'ROW_NUMBER() OVER (PARTITION BY s.place_id ORDER BY s.qty DESC, k.name, k.id) AS nth FROM bond_stock s JOIN bond_place p ON p.id = s.place_id JOIN sku k ON k.id = s.sku_id '
+            . 'WHERE p.warehouse_id = ? AND s.qty > 0) t WHERE t.nth <= ? ORDER BY t.place_id, t.nth', [$bondId, max(1, $each)]) as $r) {
+            $id = (int) $r['place_id'];
+            $out[$id] ??= ['items' => [], 'more' => 0];
+            $out[$id]['items'][] = ['name' => (string) $r['name'], 'units' => (int) $r['qty']];
+            $out[$id]['more'] = max(0, (int) $r['n'] - count($out[$id]['items']));
+        }
+        return $out;
+    }
+
+    /**
      * Each bay the bond has, with its top level (round 2, Codex M5): its own grouped read of the levels (bond_place.sort_key = bay number x 1000
      * + level x 100 + line), never taken from the places list, so the free bays and each bay's next level are right however long the list.
      *
@@ -100,17 +123,17 @@ final class BondViews
     /**
      * What each place holds now (qty > 0), places in the walking order then the items by name; $q finds a place code or name, an item's code or name.
      *
-     * @return list<array{place_id: int, place: string, place_name: string, sku_id: int, code: string, name: string, barcode: ?string, qty: int, ml: ?string, ml_total: ?string}>
+     * @return list<array{place_id: int, place: string, place_name: string, counting: bool, sku_id: int, code: string, name: string, barcode: ?string, qty: int, ml: ?string, ml_total: ?string}>
      */
     public function stockByPlace(int $bondId, string $q = '', int $limit = self::PAGE_ROWS, int $offset = 0): array
     {
         [$where, $args] = self::find($q, ['p.code', 'p.name', 'k.code', 'k.name']);
-        $rows = $this->db->all('SELECT p.id AS place_id, p.code AS place, p.name AS place_name, k.id AS sku_id, k.code, k.name, s.qty, c.liquid_ml, '
+        $rows = $this->db->all('SELECT p.id AS place_id, p.code AS place, p.name AS place_name, p.open_count_doc_id, k.id AS sku_id, k.code, k.name, s.qty, c.liquid_ml, '
             . '(SELECT MIN(b.barcode) FROM sku_barcode b WHERE b.sku_id = k.id AND b.is_usable = 1) AS barcode '
             . 'FROM bond_stock s JOIN bond_place p ON p.id = s.place_id JOIN sku k ON k.id = s.sku_id LEFT JOIN item_card c ON c.sku_id = k.id '
             . "WHERE p.warehouse_id = ? AND s.qty > 0{$where} ORDER BY p.sort_key, p.id, k.name, k.id LIMIT " . max(1, $limit) . ' OFFSET ' . max(0, $offset), [$bondId, ...$args]);
         return array_map(static fn (array $r): array => ['place_id' => (int) $r['place_id'], 'place' => (string) $r['place'], 'place_name' => (string) $r['place_name'],
-            'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'], 'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'],
+            'counting' => $r['open_count_doc_id'] !== null, 'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'], 'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'],
             'qty' => (int) $r['qty'], 'ml' => self::ml($r['liquid_ml']), 'ml_total' => self::mlTotal((int) $r['qty'], $r['liquid_ml'])], $rows);
     }
 
@@ -204,7 +227,8 @@ final class BondViews
             return $id === null ? null : (int) $id;
         }
         if (preg_match('/^\d{6,20}$/D', $text) === 1) {
-            $id = $this->db->value('SELECT sku_id FROM sku_barcode WHERE barcode = ? AND is_usable = 1', [$text]);
+            // CW-1306 (BE5): a barcode is kept without the zeros at its front (Gtin::key); a scanner may send them
+            $id = $this->db->value('SELECT sku_id FROM sku_barcode WHERE barcode IN (?, ?) AND is_usable = 1 ORDER BY barcode = ? DESC LIMIT 1', [$text, Gtin::key($text) ?? $text, $text]);
             return $id === null ? null : (int) $id;
         }
         return null;
@@ -232,7 +256,8 @@ final class BondViews
     }
 
     /**
-     * The records of one kind, newest first, with their lines summed: number, when, who, lines, units, the items (first three names).
+     * The records of one kind, newest first, with their lines summed: number, when, who, lines, units, the items (the first ITEMS_SHOWN names, in
+     * full, one under the other: CW-1306, BE14).
      * $from / $to: UK days (posted, or opened for a count).
      *
      * @return list<array<string, mixed>>
@@ -260,7 +285,7 @@ final class BondViews
             return ['id' => (int) $r['id'], 'number' => (string) $r['number'], 'kind' => (string) $r['kind'], 'status' => (string) $r['status'],
                 'at' => (string) ($r['posted_at'] ?? $r['created_at']), 'who' => self::who($r['who_name'], $r['who_actor']), 'release_list' => (int) $r['release_list'] === 1,
                 'reason' => $r['reason'], 'note' => $r['note'], 'place' => $r['place'], 'lines' => (int) $r['lines_n'], 'units' => (int) $r['units'],
-                'items' => array_slice($items, 0, 3), 'more_items' => max(0, count($items) - 3), 'differences' => (int) $r['differences']];
+                'items' => array_slice($items, 0, self::ITEMS_SHOWN), 'more_items' => max(0, count($items) - self::ITEMS_SHOWN), 'differences' => (int) $r['differences']];
         }, $rows);
     }
 

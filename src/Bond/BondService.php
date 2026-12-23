@@ -208,6 +208,40 @@ final class BondService
         });
     }
 
+    /** The items one form allows at most (admitAll). */
+    public const ADMIT_MAX = 50;
+
+    /**
+     * Admits several items at once (CW-1306, docs/decisions.md BE12): each through admit() as it is (its permission, its locks, its refusals, its own
+     * bond_item row and audit row, the same note), all in ONE transaction, in the order of their ids: all of them or none. A refusal names the item it
+     * is about (`sku_id`).
+     *
+     * @param list<int> $skuIds
+     * @return list<int> the bond_item ids, in the order of the items' ids
+     */
+    public function admitAll(Caller $caller, array $skuIds, ?string $note = null): array
+    {
+        $ids = array_values(array_unique($skuIds));
+        sort($ids);
+        if ($ids === [] || $ids[0] < 1) {
+            throw new CwException('unknown_sku', 'no item to admit', 422);
+        }
+        if (count($ids) > self::ADMIT_MAX) {
+            throw new CwException('admit_too_many', 'at most ' . self::ADMIT_MAX . ' items are admitted at once', 422);
+        }
+        return $this->tx(function () use ($caller, $ids, $note): array {
+            $out = [];
+            foreach ($ids as $id) {
+                try {
+                    $out[] = $this->admit($caller, $id, $note);
+                } catch (CwException $e) {
+                    throw new CwException($e->errorCode, $e->getMessage(), $e->httpStatus, $e->detail + ['sku_id' => $id]);
+                }
+            }
+            return $out;
+        });
+    }
+
     /**
      * Ends an item's admission (bond.setup): only when the bond holds none of it. Its history stays (it is never merged or split). Lock order
      * (fix round 2, #14; BW51): the item's bond balance, THEN its row (the stock core's order: Stock::setPolicy, reservations), then the admission

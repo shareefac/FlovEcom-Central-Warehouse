@@ -314,14 +314,15 @@
   // data-kg-editor: what it gives back is the part of the page around the form, to put in place; a refusal's 409 / 422 is its answer too):
   // the order's, the supplier invoice's, a delivery's (docs/decisions.md GW7: its one form, /ui/receiving/<id>/lines) and a quick adjustment's
   // (docs/decisions.md AJ4: a new one's /ui/stock/adjustments/new, a draft's /ui/stock/adjustments/<id>/grid). A delivery's scan box reads its
-  // own choices (GW3: data-gi-fragment, /ui/receiving/<id>/products?…).
+  // own choices (GW3: data-gi-fragment, /ui/receiving/<id>/products?…). The Bond forms' dropdowns read theirs (BE1: data-bond-fragment,
+  // /ui/bond/choices/…).
   // Each box of a draft order saved by itself (docs/decisions.md LS10, LS12): the third kind sent, a line or a head box to the order's own
   // /live/line and /live/header (the session's token in the body), and the draft's own fragment read from its /live/doc (a GET the page
   // sends by itself, passive); each answers the fragment po_live (data-live-fragment), a refusal (400, 409, 422) as well; a redirect or a
   // 401 (the session ended) is never followed: the caller is told (`out`).
   var SENT = { '[data-ni-fragment]': /^\/ui\/purchasing\/(orders|invoices)\/new-item$/, '[data-kg-editor]': /^\/ui\/(purchasing\/(orders|invoices)(\/[1-9][0-9]{0,17}\/lines)?|receiving\/[1-9][0-9]{0,17}\/lines|stock\/adjustments\/(new|[1-9][0-9]{0,17}\/grid))$/,
     '[data-live-fragment]': /^\/ui\/purchasing\/orders\/[1-9][0-9]{0,17}\/live\/(line|header)$/ };
-  var FRAGMENTS = { '[data-qp-fragment]': '/ui/review/products/', '[data-lc-fragment]': '/ui/review/listing/', '[data-sm-fragment]': '/ui/match/options?', '[data-po-fragment]': '/ui/purchasing/orders/products?', '[data-lq-fragment]': '/ui/queues/suspense/items?', '[data-aj-fragment]': '/ui/stock/adjustments/products?', '[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/' };
+  var FRAGMENTS = { '[data-qp-fragment]': '/ui/review/products/', '[data-lc-fragment]': '/ui/review/listing/', '[data-sm-fragment]': '/ui/match/options?', '[data-po-fragment]': '/ui/purchasing/orders/products?', '[data-lq-fragment]': '/ui/queues/suspense/items?', '[data-aj-fragment]': '/ui/stock/adjustments/products?', '[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/', '[data-bond-fragment]': '/ui/bond/choices/' };
   var LIVE_DOC = /^\/ui\/purchasing\/orders\/[1-9][0-9]{0,17}\/live\/doc\?since=[0-9]{1,18}&tab=[0-9a-f]{16}$/;
   // The supplier invoice's item box (docs/decisions.md PV) is the order page's: the same fragment, from the invoice's own route.
   // The product box of a count sheet is the adjustment screen's (docs/decisions.md CP2): the same fragment, from the sheet's own route
@@ -5602,6 +5603,734 @@
     }
   })();
   // ==== end search-match-ux ==========================================================================================================
+
+  // ==== bond-easy (CW-1306; docs/decisions.md BE1-BE12): the Bond forms' dropdowns with a search bar, their lines, the items allowed ====
+  // The owner, 23 Dec 2026: "show the drop down list as normal drop down with search bar so easy to search the product with product name
+  // and all". A box marked data-bond-pick (product | from | into | tick) is hidden and keeps its name and what it posts; in its place
+  // stands a field that looks like a closed dropdown (.bp-field: the words, or the choice in full, and an arrow). A click, Enter, Space, Down,
+  // Up or any letter opens ONE panel at the page's top level: a search bar at its top with the cursor in it, the choices under it, already
+  // there before anything is typed (the fragment of the box's data-url, a path of /ui/bond/choices/), then one line of words. Not combo():
+  // there the box typed in is the box of the form and stays in sight; here it is the list's own, the form's box holds only a choice. The one
+  // list open at a time is still comboOpen (it follows its field, a press elsewhere shuts it), so no two lists are ever open.
+  // Keys in the search bar: Down and Up move, Enter chooses the one marked, else the one named exactly (a scanned barcode or place label), else the
+  // only one, else marks the first; Enter waits for an answer on its way, so a scanner's Enter is never lost. Escape shuts the list and nothing else.
+  // Every word comes from the page (div[data-bond-words], the fragment's lines); nothing here posts anything: the server judges every line as before.
+  (function () {
+    var said = document.querySelector('[data-bond-words]');
+    if (!said || !window.fetch || !window.DOMParser) {
+      return;
+    }
+    var word = function (name) { return said.getAttribute('data-' + name) || ''; };
+    var fill = function (text, args) {
+      var i = 0;
+      return text.replace(/%s/g, function () { return String(args[i++]); });
+    };
+    var commas = function (n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
+    // Units as typed ("3,600", "3 600") as the number the server takes, or 0.
+    var plain = function (text) { return text.replace(/[\s,]+/g, ''); };
+    var amount = function (text) { return /^[1-9][0-9]{0,6}$/.test(plain(text)) ? parseInt(plain(text), 10) : 0; };
+    var make = function (tag, cls, text) {
+      var el = document.createElement(tag);
+      if (cls) {
+        el.className = cls;
+      }
+      if (text !== undefined) {
+        el.textContent = text;
+      }
+      return el;
+    };
+    var empty = function (el) {
+      while (el.firstChild) {
+        el.removeChild(el.firstChild);
+      }
+    };
+    var fire = function (el) {
+      each(['input', 'change'], function (name) { el.dispatchEvent(new window.Event(name, { bubbles: true })); });
+    };
+    // What a box's text names, as the server writes it: "CW-000123 Name", "A1-3 Name".
+    var parts = function (field) {
+      var m = (field.kind === 'product' ? /^(CW-[0-9]+)(?:\s+([\s\S]*))?$/i : /^(\S+)(?:\s+([\s\S]*))?$/).exec(field.box.value.trim());
+      return m ? { code: m[1].toUpperCase(), name: (m[2] || '').trim() } : { code: '', name: field.box.value.trim() };
+    };
+    var skuOf = function (field) {
+      var m = field ? /^CW-0*([1-9][0-9]*)$/.exec(parts(field).code) : null;
+      return m ? m[1] : null;
+    };
+
+    var fields = [];
+    var fieldOf = function (box) {
+      for (var i = 0; i < fields.length; i++) {
+        if (fields[i].box === box) {
+          return fields[i];
+        }
+      }
+      return null;
+    };
+    var inRow = function (row, kind) {
+      return row ? fieldOf(row.querySelector('input[data-bond-pick="' + kind + '"]')) : null;
+    };
+
+    // ---- the panel: one for the page -------------------------------------------------------------------------------------------------
+    var panel = make('div', 'bp-panel');
+    var top = make('div', 'bp-find');
+    var bar = make('span', 'bp-bar');
+    var icon = make('span', 'ico ico-search');
+    var find = make('input');
+    var shutter = make('button', 'btn', word('close'));
+    var rows = make('ul', 'bp-list');
+    var says = make('p', 'bp-says');
+    icon.setAttribute('aria-hidden', 'true');
+    find.type = 'text';
+    find.maxLength = 100;
+    find.setAttribute('autocomplete', 'off');
+    find.setAttribute('autocapitalize', 'off');
+    find.setAttribute('spellcheck', 'false');
+    find.setAttribute('enterkeyhint', 'search');
+    find.setAttribute('role', 'combobox');
+    find.setAttribute('aria-autocomplete', 'list');
+    find.setAttribute('aria-controls', 'bond-pick-list');
+    find.setAttribute('aria-expanded', 'false');
+    shutter.type = 'button';
+    rows.id = 'bond-pick-list';
+    rows.setAttribute('role', 'listbox');
+    says.setAttribute('role', 'status');
+    bar.appendChild(icon);
+    bar.appendChild(find);
+    top.appendChild(bar);
+    top.appendChild(shutter);
+    panel.appendChild(top);
+    panel.appendChild(rows);
+    panel.appendChild(says);
+    panel.hidden = true;
+    document.body.appendChild(panel);
+
+    var opened = null; // the field whose list is open, or null
+    var turn = 0; // an answer asked for before the last one is dropped
+    var timer = 0;
+    var waiting = false; // the answer to the words in the bar is on its way
+    var enterNext = false; // Enter was pressed meanwhile: it acts when the answer is there
+    var active = null; // the choice the keys are on
+    var ticks = null; // the ticked items of "Allow items" (below), or null
+
+    var can = function (li) { return li.getAttribute('aria-disabled') !== 'true'; };
+    var choices = function () { return Array.prototype.filter.call(rows.children, can); };
+    var mark = function (li) {
+      active = li || null;
+      each(rows.children, function (o) {
+        o.classList.toggle('is-active', o === active);
+        if (!ticks || !opened || opened.kind !== 'tick') {
+          o.setAttribute('aria-selected', o === active ? 'true' : 'false');
+        }
+      });
+      if (!active) {
+        find.removeAttribute('aria-activedescendant');
+        return;
+      }
+      find.setAttribute('aria-activedescendant', active.id);
+      if (active.offsetTop < rows.scrollTop) {
+        rows.scrollTop = active.offsetTop;
+      } else if (active.offsetTop + active.offsetHeight > rows.scrollTop + rows.clientHeight) {
+        rows.scrollTop = active.offsetTop + active.offsetHeight - rows.clientHeight;
+      }
+    };
+    // Where the panel stands. Wide: under its field (above it when there is more room there, then at a fixed height so that the search bar never
+    // jumps while the list changes), at least as wide as the field. A phone: a sheet at the top of what the keyboard leaves free (visualViewport).
+    var place = function () {
+      if (!opened) {
+        return;
+      }
+      var root = document.documentElement;
+      var css = window.getComputedStyle(root);
+      var zoom = parseFloat(css.getPropertyValue('--zoom')) || 1; // measured on the screen, set in the page (drawn at --zoom), as the lists' place()
+      var rem = (parseFloat(css.fontSize) || 16) * zoom;
+      var vw = root.clientWidth || window.innerWidth;
+      var view = window.visualViewport;
+      var from = view ? view.offsetTop : 0;
+      var to = view ? view.offsetTop + view.height : window.innerHeight;
+      var set = function (left, y, width, max, height) {
+        panel.style.left = left / zoom + 'px';
+        panel.style.top = y / zoom + 'px';
+        panel.style.width = width / zoom + 'px';
+        panel.style.maxHeight = max / zoom + 'px';
+        panel.style.height = height ? height / zoom + 'px' : '';
+      };
+      if (!isWide()) {
+        set(8, from + 8, vw - 16, Math.max(160, to - from - 16));
+        return;
+      }
+      var r = opened.face.getBoundingClientRect();
+      if ((r.bottom < 0 || r.top > window.innerHeight) && window.matchMedia('(pointer: fine)').matches) {
+        close(false); // scrolled out of sight (never on a touch screen: there its own keyboard moves the page)
+        return;
+      }
+      var least = opened.kind === 'from' || opened.kind === 'into' ? 26 : 36;
+      var wideAs = Math.min(Math.max(least * rem, r.width), vw - 32);
+      var left = Math.max(16, Math.min(r.left, vw - 16 - wideAs));
+      var below = to - r.bottom - 12;
+      var above = r.top - from - 12;
+      if (below < 15 * rem && above > below) {
+        var high = Math.max(160, Math.min(26 * rem, above));
+        set(left, Math.max(from + 8, r.top - 4 - high), wideAs, high, high);
+      } else {
+        set(left, Math.min(r.bottom + 4, Math.max(from + 8, to - 172)), wideAs, Math.max(160, Math.min(30 * rem, below)));
+      }
+    };
+    // Shut; `back`: the cursor goes back to the field it belongs to.
+    var close = function (back) {
+      if (!opened) {
+        return;
+      }
+      var was = opened;
+      opened = null;
+      turn++;
+      window.clearTimeout(timer);
+      waiting = enterNext = false;
+      panel.hidden = true;
+      find.setAttribute('aria-expanded', 'false');
+      was.face.setAttribute('aria-expanded', 'false');
+      if (comboOpen === was.mine) {
+        comboOpen = null;
+      }
+      mark(null);
+      empty(rows);
+      says.textContent = '';
+      if (back) {
+        was.face.focus();
+      }
+    };
+    var draw = function (node) {
+      var list = node.querySelector('ul[data-bond-choices]');
+      var line = node.querySelector('[data-bond-says]');
+      var now = opened.kind === 'tick' ? '' : parts(opened).code;
+      var row = opened.box.closest('tr');
+      var out = opened.kind === 'into' ? inRow(row, 'from') : null; // a move's To never offers the place it comes from
+      var skip = out ? parts(out).code : '';
+      var current = null;
+      var hidden = false;
+      empty(rows);
+      each(list ? Array.prototype.slice.call(list.children) : [], function (li, i) {
+        var code = li.getAttribute('data-code') || '';
+        if (skip !== '' && code === skip) {
+          hidden = true;
+          return;
+        }
+        li.id = 'bond-pick-' + i;
+        li.setAttribute('role', 'option');
+        li.setAttribute('aria-selected', 'false');
+        if (li.hasAttribute('data-off')) {
+          li.setAttribute('aria-disabled', 'true');
+        }
+        if (now !== '' && code === now && can(li)) {
+          li.classList.add('is-now');
+          current = li;
+        }
+        rows.appendChild(li);
+      });
+      says.textContent = hidden && !rows.firstChild ? word('same') : (line ? line.textContent.trim() : '');
+      if (ticks && opened.kind === 'tick') {
+        ticks.show();
+      }
+      mark(find.value.trim() === '' ? current : null);
+      if (!active) {
+        rows.scrollTop = 0;
+      }
+    };
+    var enter = function () {
+      var all = choices();
+      var exact = Array.prototype.filter.call(rows.children, function (li) { return li.hasAttribute('data-exact'); });
+      if (active) {
+        choose(active);
+      } else if (exact.length === 1) {
+        if (can(exact[0])) {
+          choose(exact[0]);
+        } else {
+          var why = exact[0].querySelector('.bp-why');
+          says.textContent = (exact[0].getAttribute('data-code') || '') + ': ' + (why ? why.textContent.trim() : '');
+        }
+      } else if (all.length === 1 && find.value.trim() !== '') {
+        choose(all[0]);
+      } else if (all.length > 0) {
+        mark(all[0]);
+      }
+    };
+    var load = function () {
+      window.clearTimeout(timer);
+      timer = 0;
+      var mine = ++turn;
+      var url = opened.url;
+      if (opened.kind === 'from') {
+        var sku = skuOf(inRow(opened.box.closest('tr'), 'product'));
+        if (sku === null) {
+          waiting = enterNext = false;
+          empty(rows);
+          says.textContent = word('item-first');
+          return;
+        }
+        url += '&item=' + sku;
+      }
+      waiting = true;
+      rows.setAttribute('aria-busy', 'true');
+      window.setTimeout(function () {
+        if (mine === turn && waiting && !rows.firstChild) {
+          says.textContent = word('loading');
+        }
+      }, 150);
+      fragment(url + (url.indexOf('?') < 0 ? '?' : '&') + 'q=' + encodeURIComponent(find.value.trim()), '[data-bond-fragment]')
+        .then(function (node) {
+          if (mine !== turn || !opened) {
+            return;
+          }
+          waiting = false;
+          rows.removeAttribute('aria-busy');
+          draw(node);
+          place();
+          if (enterNext) {
+            enterNext = false;
+            enter();
+          }
+        })
+        .catch(function () {
+          if (mine !== turn || !opened) {
+            return;
+          }
+          waiting = enterNext = false;
+          rows.removeAttribute('aria-busy');
+          mark(null);
+          empty(rows);
+          says.textContent = word('failed');
+          place();
+        });
+    };
+    var open = function (field, typed) {
+      if (comboOpen) {
+        comboOpen.close(); // another list, of this block or of combo()
+      }
+      opened = field;
+      comboOpen = field.mine;
+      var product = field.kind === 'product' || field.kind === 'tick';
+      find.value = typed || '';
+      find.placeholder = word(product ? 'find-product' : 'find-place');
+      find.setAttribute('aria-label', word(product ? 'find-product' : 'find-place'));
+      rows.setAttribute('aria-label', field.label);
+      rows.classList.toggle('with-ticks', field.kind === 'tick');
+      if (field.kind === 'tick') {
+        rows.setAttribute('aria-multiselectable', 'true');
+      } else {
+        rows.removeAttribute('aria-multiselectable');
+      }
+      shutter.textContent = word(field.kind === 'tick' ? 'done' : 'close');
+      panel.hidden = false;
+      field.face.setAttribute('aria-expanded', 'true');
+      find.setAttribute('aria-expanded', 'true');
+      place();
+      find.focus();
+      load();
+    };
+    find.addEventListener('input', function () {
+      if (!opened) {
+        return;
+      }
+      window.clearTimeout(timer);
+      turn++; // the words changed: no answer asked for before them is drawn
+      waiting = true;
+      enterNext = false;
+      mark(null);
+      timer = window.setTimeout(load, 200);
+    });
+    find.addEventListener('keydown', function (ev) {
+      if (!opened || ev.isComposing) {
+        return;
+      }
+      var all = choices();
+      var at = all.indexOf(active);
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (all.length > 0) {
+          mark(ev.key === 'ArrowDown' ? all[Math.min(at + 1, all.length - 1)] : all[at < 0 ? all.length - 1 : Math.max(at - 1, 0)]);
+        }
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        if (waiting) {
+          enterNext = true;
+          if (timer) {
+            load(); // a scanner's Enter comes right after its last key: ask now, choose when the answer is there
+          }
+          return;
+        }
+        enter();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation(); // this list only, not the drawer it may stand in
+        close(true);
+      } else if (ev.key === 'Tab') {
+        close(true); // back on the field: the browser's own Tab goes on from there
+      }
+    });
+    // A press in the panel keeps the cursor in the search bar; a click or a tap chooses.
+    panel.addEventListener('mousedown', function (ev) {
+      if (ev.target !== find) {
+        ev.preventDefault();
+      }
+    });
+    rows.addEventListener('click', function (ev) {
+      var li = ev.target && ev.target.closest ? ev.target.closest('li[role="option"]') : null;
+      if (li && can(li)) {
+        choose(li);
+      }
+    });
+    shutter.setAttribute('tabindex', '-1');
+    shutter.addEventListener('click', function () { close(true); });
+    document.addEventListener('focusin', function (ev) {
+      if (opened && !panel.contains(ev.target) && ev.target !== opened.face) {
+        close(false);
+      }
+    });
+    if (window.visualViewport) {
+      each(['resize', 'scroll'], function (name) { window.visualViewport.addEventListener(name, place); });
+    }
+
+    // ---- a field: the closed dropdown in the box's place -------------------------------------------------------------------------------
+    var redraw = function (field) {
+      var p = parts(field);
+      var full = field.kind !== 'tick' && field.box.value.trim() !== '';
+      empty(field.face);
+      if (!full) {
+        field.face.appendChild(make('span', 'bp-ask', field.ask));
+      } else if (field.kind === 'product') {
+        field.face.appendChild(make('span', 'bp-name', p.name || p.code));
+        if (p.name !== '' && p.code !== '') {
+          field.face.appendChild(make('span', 'bp-code', p.code));
+        }
+      } else {
+        var line = make('span', 'bp-name', p.code || p.name);
+        if (p.code !== '' && p.name !== '') {
+          line.appendChild(document.createTextNode(' '));
+          line.appendChild(make('span', 'bp-own', p.name));
+        }
+        field.face.appendChild(line);
+      }
+      field.face.setAttribute('aria-label', field.label + ': ' + (full ? (p.code !== '' && field.kind === 'product' ? p.name + ' ' + p.code : field.box.value.trim()) : field.ask));
+      field.wrap.classList.toggle('has-clear', full);
+      field.clear.hidden = !full;
+    };
+    // A new choice (or none): what the box posts, its figure, the field; the page's guard of unsaved changes and the lines hear of it.
+    var put = function (field, value, units) {
+      field.box.value = value;
+      if (units === null) {
+        field.box.removeAttribute('data-units');
+      } else {
+        field.box.setAttribute('data-units', units);
+      }
+      redraw(field);
+      fire(field.box);
+    };
+    var wipe = function (field) {
+      var row = field.box.closest('tr[data-bond-line]');
+      if (field.kind === 'product' && row) {
+        // A line without its product is an empty line: nothing of it is left to be sent
+        each(['from', 'into'], function (kind) {
+          var other = inRow(row, kind);
+          if (other) {
+            put(other, '', null);
+          }
+        });
+        var qty = row.querySelector('input[name^="qty_"]');
+        if (qty) {
+          qty.value = '';
+        }
+      }
+      put(field, '', null);
+      field.face.focus();
+    };
+    var takeOver = function (box) {
+      var kind = box.getAttribute('data-bond-pick');
+      var url = box.getAttribute('data-url') || '';
+      if (url.indexOf('/ui/bond/choices/') !== 0 || fieldOf(box)) {
+        return;
+      }
+      var name = box.id !== '' ? document.querySelector('label[for="' + box.id + '"]') : null;
+      var field = { box: box, kind: kind, url: url, wrap: make('div', 'bp-field'), face: make('button', 'bp-box'), clear: make('button', 'bp-clear', '\u00d7'),
+        label: box.getAttribute('aria-label') || (name ? name.textContent.trim() : ''), ask: word(kind === 'product' ? 'product' : (kind === 'tick' ? 'products' : 'place')) };
+      field.mine = { input: field.face, list: panel, close: function () { close(false); }, place: place };
+      field.face.type = field.clear.type = 'button';
+      field.face.setAttribute('aria-haspopup', 'listbox');
+      field.face.setAttribute('aria-expanded', 'false');
+      field.face.setAttribute('aria-keyshortcuts', 'Delete');
+      field.clear.setAttribute('tabindex', '-1'); // Delete on the field does the same: no stop more for Tab on every line
+      field.clear.setAttribute('aria-label', fill(word('clear'), [field.label]));
+      field.wrap.appendChild(field.face);
+      field.wrap.appendChild(field.clear);
+      box.parentNode.insertBefore(field.wrap, box.nextSibling);
+      if (box.id !== '') {
+        field.face.id = box.id; // its label leads to the field now
+        box.removeAttribute('id');
+      }
+      box.hidden = true;
+      box.removeAttribute('list');
+      box.required = false;
+      fields.push(field);
+      redraw(field);
+      field.face.addEventListener('click', function () {
+        if (opened === field) {
+          close(true);
+        } else {
+          open(field, '');
+        }
+      });
+      field.face.addEventListener('keydown', function (ev) {
+        if (ev.ctrlKey || ev.metaKey || ev.isComposing) {
+          return;
+        }
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          open(field, '');
+        } else if ((ev.key === 'Delete' || ev.key === 'Backspace') && !field.clear.hidden) {
+          ev.preventDefault();
+          wipe(field);
+        } else if (!ev.altKey && ev.key.length === 1 && ev.key !== ' ' && ev.key !== '/') {
+          ev.preventDefault(); // a letter, or a scanner's first figure: the list opens with it, the rest goes on in the search bar
+          ev.stopPropagation();
+          open(field, ev.key);
+        }
+      });
+      field.clear.addEventListener('click', function () { wipe(field); });
+      if (box.hasAttribute('autofocus')) {
+        box.removeAttribute('autofocus');
+        field.face.focus();
+      }
+      return field;
+    };
+
+    // ---- the lines of a put-in, take-out or move -----------------------------------------------------------------------------------------
+    var step = function (el) {
+      if (el) {
+        el.focus();
+        if (el.select) {
+          el.select();
+        }
+      }
+    };
+    // The next thing a line needs: its product, its place(s), then its units.
+    var goOn = function (row) {
+      var next = null;
+      each(['product', 'from', 'into'], function (kind) {
+        var f = inRow(row, kind);
+        if (f && next === null && f.box.value.trim() === '') {
+          next = f.face;
+        }
+      });
+      step(next || row.querySelector('input[name^="qty_"], input[data-bond-next]'));
+    };
+    var choose = function (li) {
+      var field = opened;
+      if (field.kind === 'tick') {
+        ticks.turn(li);
+        return;
+      }
+      var row = field.box.closest('tr');
+      var value = li.getAttribute('data-value') || '';
+      var other = field.box.value !== value;
+      close(false);
+      put(field, value, li.getAttribute('data-units'));
+      if (field.kind === 'product') {
+        var out = inRow(row, 'from');
+        if (out && other) {
+          // The place belongs to the product: the only one that holds it by itself, else it is asked
+          var one = li.getAttribute('data-one');
+          put(out, one || '', one ? li.getAttribute('data-units') : null);
+        }
+      }
+      goOn(row);
+    };
+    each(document.querySelectorAll('form[data-bond-form]'), function (form) {
+      var body = form.querySelector('table.bond-form-lines > tbody');
+      var count = form.querySelector('input[data-bond-rows]');
+      var total = form.querySelector('[data-bond-total]');
+      var more = form.querySelector('[data-bond-more]');
+      var max = parseInt(form.getAttribute('data-max') || '', 10) || 1;
+      var putIn = form.getAttribute('data-bond-form') === 'put_in';
+      if (!body || !count || !body.lastElementChild) {
+        return;
+      }
+      if (more) {
+        more.parentNode.removeChild(more); // the empty line comes by itself (and Enter in the note presses Save, not this)
+      }
+      // An empty line as the server draws one, before anything is put on it: every line added is a copy of it.
+      var blank = body.lastElementChild.cloneNode(true);
+      blank.classList.remove('bond-bad');
+      each(blank.querySelectorAll('input'), function (el) {
+        each(['value', 'data-units', 'autofocus'], function (a) { el.removeAttribute(a); });
+      });
+      each(blank.querySelectorAll('[data-bond-of], [data-bond-over]'), empty);
+      var lines = function () { return body.querySelectorAll('tr[data-bond-line]'); };
+      var used = function (row) {
+        return Array.prototype.some.call(row.querySelectorAll('input[name]'), function (el) { return el.value.trim() !== ''; });
+      };
+      var add = function () {
+        var no = lines().length + 1;
+        if (no > max) {
+          return null;
+        }
+        var row = blank.cloneNode(true);
+        each(row.querySelectorAll('input[name]'), function (el) {
+          el.setAttribute('name', el.getAttribute('name').replace(/_[0-9]+$/, '_' + no));
+          el.setAttribute('aria-label', (el.getAttribute('aria-label') || '').replace(/[0-9]+(?=[^0-9]*$)/, String(no)));
+        });
+        row.querySelector('td.c-no').textContent = String(no);
+        body.appendChild(row);
+        each(row.querySelectorAll('input[data-bond-pick]'), takeOver);
+        count.value = String(no);
+        return row;
+      };
+      // After every change: "of 3,600 there" beside the units, "Only 3,600 there." when the lines of one product and place ask for more (all of them
+      // together), the total, and an empty line under the last one used. What is here says so only: the server's refusal is the guard.
+      var refresh = function () {
+        var asked = {};
+        var n = 0;
+        var units = 0;
+        each(lines(), function (row) {
+          var item = inRow(row, 'product');
+          var out = inRow(row, 'from');
+          var qty = row.querySelector('input[name^="qty_"]');
+          var of = row.querySelector('[data-bond-of]');
+          var over = row.querySelector('[data-bond-over]');
+          var sku = skuOf(item);
+          var holder = putIn ? item : out;
+          var has = sku !== null && holder && holder.box.value.trim() !== '' && holder.box.hasAttribute('data-units') ? parseInt(holder.box.getAttribute('data-units'), 10) : null;
+          var asks = amount(qty.value);
+          var key = sku + '|' + (putIn || !out ? '' : parts(out).code);
+          asked[key] = (asked[key] || 0) + asks;
+          var tooMany = has !== null && asks > 0 && asked[key] > has;
+          var text = has === null ? '' : fill(word(putIn ? 'of-here' : 'of-there'), [commas(has)]);
+          var warn = tooMany ? fill(word(putIn ? 'over-here' : 'over-there'), [commas(has)]) : '';
+          if (of.textContent !== text) {
+            of.textContent = text;
+          }
+          if (over.textContent !== warn) {
+            over.textContent = warn;
+          }
+          qty.setAttribute('aria-invalid', tooMany ? 'true' : 'false');
+          if (sku !== null && asks > 0) {
+            n++;
+            units += asks;
+          }
+        });
+        if (total) {
+          total.hidden = n === 0;
+          total.textContent = n === 1 ? fill(word('total-one'), [commas(units)]) : fill(word('total'), [commas(n), commas(units)]);
+        }
+        if (used(body.lastElementChild)) {
+          add();
+        }
+      };
+      each(form.querySelectorAll('input[data-bond-pick]'), takeOver);
+      form.addEventListener('input', refresh);
+      form.addEventListener('change', function (ev) {
+        if (ev.target && /^qty_/.test(ev.target.name || '')) {
+          ev.target.value = plain(ev.target.value); // "3,600" is 3600
+          refresh();
+        }
+      });
+      body.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Enter' || ev.isComposing || !/^qty_/.test(ev.target.name || '')) {
+          return;
+        }
+        ev.preventDefault(); // Enter goes to the next line, it never sends the form
+        var row = ev.target.closest('tr[data-bond-line]');
+        var next = row.nextElementSibling || add();
+        if (next) {
+          goOn(next);
+        }
+      });
+      form.addEventListener('submit', function () {
+        each(form.querySelectorAll('input[name^="qty_"]'), function (el) { el.value = plain(el.value); });
+      });
+      refresh();
+    });
+
+    // ---- a count sheet: the items found there (no figure: a blind count); Enter goes to the next line, never sends the sheet --------------
+    each(document.querySelectorAll('form.bond-count-sheet'), function (form) {
+      each(form.querySelectorAll('input[data-bond-pick]'), takeOver);
+      form.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Enter' || ev.isComposing || !ev.target.hasAttribute || !ev.target.hasAttribute('data-bond-next')) {
+          return;
+        }
+        ev.preventDefault();
+        var next = ev.target.closest('tr').nextElementSibling;
+        if (next) {
+          goOn(next);
+        } else {
+          step(form.querySelector('button[type="submit"]'));
+        }
+      });
+    });
+
+    // ---- "Allow items in the bond": ticks, several at once, all of them or none ------------------------------------------------------------
+    each(document.querySelectorAll('form.bond-admit'), function (form) {
+      var box = form.querySelector('input[data-bond-pick="tick"]');
+      var ids = form.querySelector('input[data-bond-items]');
+      var list = form.querySelector('ul[data-bond-ticked]');
+      var go = form.querySelector('button[data-bond-go]');
+      var field = box && ids && list && go ? takeOver(box) : null;
+      if (!field) {
+        return;
+      }
+      box.value = ''; // what is ticked is what is sent
+      redraw(field);
+      var max = parseInt(ids.getAttribute('data-max') || '', 10) || 1;
+      var held = function (id) { return list.querySelector('li[data-sku="' + id + '"]'); };
+      var off = function (li) {
+        var x = make('button', 'btn sm ghost', list.getAttribute('data-untick') || '');
+        x.type = 'button';
+        x.setAttribute('aria-label', fill(list.getAttribute('data-untick-label') || '', [li.textContent.trim()]));
+        x.addEventListener('click', function () {
+          var near = li.nextElementSibling || li.previousElementSibling;
+          list.removeChild(li);
+          count();
+          step(near ? near.querySelector('button') : field.face);
+        });
+        li.appendChild(document.createTextNode(' '));
+        li.appendChild(x);
+      };
+      var count = function () {
+        var all = [];
+        each(list.children, function (li) { all.push(li.getAttribute('data-sku')); });
+        ids.value = all.join(',');
+        go.disabled = all.length === 0;
+        go.textContent = all.length === 0 ? go.getAttribute('data-none') : (all.length === 1 ? go.getAttribute('data-one') : fill(go.getAttribute('data-many') || '', [all.length]));
+        list.hidden = all.length === 0;
+      };
+      ticks = {
+        show: function () {
+          each(rows.children, function (li) { li.setAttribute('aria-selected', held(li.getAttribute('data-sku')) ? 'true' : 'false'); });
+        },
+        turn: function (li) {
+          var id = li.getAttribute('data-sku') || '';
+          var have = held(id);
+          if (have) {
+            list.removeChild(have);
+          } else if (list.children.length >= max) {
+            says.textContent = ids.getAttribute('data-too-many') || '';
+            return;
+          } else {
+            var row = make('li');
+            row.setAttribute('data-sku', id);
+            row.appendChild(make('span', 'fp-t-name', li.getAttribute('data-value') || ''));
+            list.appendChild(row);
+            off(row);
+          }
+          count();
+          ticks.show();
+          find.select(); // the next words, or the next scan, take the place of these
+        }
+      };
+      each(list.children, off);
+      count();
+    });
+    // Back on the page with the browser's Back: the fields show what their boxes hold.
+    window.addEventListener('pageshow', function () { each(fields, redraw); });
+  })();
+  // ==== end bond-easy ================================================================================================================
 
   // Print (the PurchaseOrder and Reports boards; docs/decisions.md DG6): the button is hidden without the script; with it, the browser's print.
   // A save without leaving the page draws the head again (a draft's paper, docs/decisions.md LP3): its button is shown and wired again.

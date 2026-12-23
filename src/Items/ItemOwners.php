@@ -214,7 +214,7 @@ final class ItemOwners
             // CW-1279 fix round 2 (#12, docs/decisions.md BW50): the bonded warehouse holds our own stock only; an item admitted to it is never a
             // shop's own (read under the item's row, the lock BondService::admit takes: one of the two waits for the other)
             if (\CW\Bond\BondGuard::admittedNow($db, [$id]) !== []) {
-                throw new CwException('bond_item', "{$sku['code']} is admitted to the bonded warehouse (our own stock): end its admission on Bond > Admitted items first", 409,
+                throw new CwException('bond_item', "{$sku['code']} is allowed in the bonded warehouse (our own stock): end that on Bond set-up > Allowed items first", 409,
                     ['field' => 'code']);
             }
             $open = $db->one('SELECT id, channel_id FROM item_owner WHERE sku_id = ? AND to_at IS NULL', [$id]);
