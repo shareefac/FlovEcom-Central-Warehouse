@@ -151,6 +151,15 @@ final class SupplierPricesTest extends ArrivalsTestCase
             return [$seen, $r['pack_price'] ?? null, $r['source'] ?? null, $r['ref'] ?? null];
         };
         $both = [['grn_line gl', 'sinv_line sl']];
+        // Taken back right after they are read: the invoice's price, as it was at that moment.
+        $sku = self::makeSku('Between reads taken back');
+        $this->supply($buyer, $sid, $sku, 1, '1.0000', '-25 days');
+        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 3);
+        $bill = $this->billed($desk, $g, '2.3000');
+        $got = $during($sku, function () use ($desk, $bill): void { $this->invoices->reverse($desk, $bill->id, 'entered_in_error', null); });
+        self::assertSame(['2.3000', 'invoice', $bill->number], array_slice($got, 1), 'taken back meanwhile: never the older price on file');
+        self::assertSame($both, $got[0]);
+        self::assertSame(['2.1000', 'delivery'], array_slice($this->price($sid, $sku), 0, 2), 'the next read');
         // Made final right after they are read: the delivery, as it was at that moment.
         $sku = self::makeSku('Between reads made final');
         $this->supply($buyer, $sid, $sku, 1, '1.0000', '-25 days');
@@ -161,15 +170,6 @@ final class SupplierPricesTest extends ArrivalsTestCase
         self::assertSame(['2.1000', 'delivery', $g->number], array_slice($got, 1), 'made final meanwhile: never the older price on file');
         self::assertSame($both, $got[0], 'one statement for both');
         self::assertSame(['2.3000', 'invoice'], array_slice($this->price($sid, $sku), 0, 2), 'the next read');
-        // Taken back right after they are read: the invoice's price, as it was at that moment.
-        $sku = self::makeSku('Between reads taken back');
-        $this->supply($buyer, $sid, $sku, 1, '1.0000', '-25 days');
-        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 3);
-        $bill = $this->billed($desk, $g, '2.3000');
-        $got = $during($sku, function () use ($desk, $bill): void { $this->invoices->reverse($desk, $bill->id, 'entered_in_error', null); });
-        self::assertSame(['2.3000', 'invoice', $bill->number], array_slice($got, 1), 'taken back meanwhile: never the older price on file');
-        self::assertSame($both, $got[0]);
-        self::assertSame(['2.1000', 'delivery'], array_slice($this->price($sid, $sku), 0, 2), 'the next read');
     }
 
     /** An invoice of goods on their way, then the delivery made from it: the delivery is billed by it (goods_receipt_invoice). */
