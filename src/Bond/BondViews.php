@@ -138,6 +138,19 @@ final class BondViews
     }
 
     /**
+     * Where one item stands in the bond (CW-1306 BE20: the item page's cell): the codes of the places that hold it now, in the walking order,
+     * and whether the bond may hold it (an open admission).
+     *
+     * @return array{places: list<string>, allowed: bool}
+     */
+    public function whereIs(int $bondId, int $skuId): array
+    {
+        return ['places' => array_map('strval', $this->db->column('SELECT p.code FROM bond_stock s JOIN bond_place p ON p.id = s.place_id '
+            . 'WHERE p.warehouse_id = ? AND s.sku_id = ? AND s.qty > 0 ORDER BY p.sort_key, p.id LIMIT 200', [$bondId, $skuId])),
+            'allowed' => $this->db->value('SELECT 1 FROM bond_item WHERE active_sku_id = ?', [$skuId]) !== null];
+    }
+
+    /**
      * Each item the bond holds or ever held while admitted: units now in its places, the places, and its ml (today's card: what is there now).
      *
      * @return list<array{sku_id: int, code: string, name: string, barcode: ?string, units: int, places: int, ml: ?string, ml_total: ?string, admitted: bool}>
