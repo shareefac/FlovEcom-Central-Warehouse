@@ -596,16 +596,19 @@ final class PurchaseOrdersController
             return ['status' => 'supplier_added', 'document' => $r['document']];
         }
         $from = (int) $ctx->db->value('SELECT supplier_id FROM purchase_order WHERE document_id = ?', [$id]);
-        $doc = $svc->saveDraft($caller, $id, $version, $header, $lines);
+        $changed = UiRequest::id((string) ($header['supplier_id'] ?? '')) !== null && (int) $header['supplier_id'] !== $from;
+        // A draft's new line chosen while the box held another supplier, and the box put back since: this supplier's pack of it, as on a new order (SP9).
+        $back = $sent === null && !$changed && trim($ctx->req->field(DocGrid::FIELD) ?? '') !== '';
+        $doc = $svc->saveDraft($caller, $id, $version, $header, $back ? $svc->moveLines(0, $from, $lines) : $lines);
         // Another supplier (docs/decisions.md KG30): a save says so, and once how many lines the new one has no price for (SP9).
-        $saved = UiRequest::id((string) ($header['supplier_id'] ?? '')) !== null && (int) $header['supplier_id'] !== $from
+        $saved = $changed
             ? ['status' => 'supplier_changed', 'document' => $doc, 'unpriced' => $svc->withoutSupplierPrice($id)]
             : ['status' => 'saved', 'document' => $doc];
         if ($ask['action'] === 'approve' && $saved['status'] === 'supplier_changed') {
             return ['status' => 'supplier_not_confirmed'] + $saved; // the new supplier's packs and prices are looked at first, then confirmed (SP9)
         }
-        if ($ask['action'] === 'approve' && ($n = $svc->pricesNotGiven($id, $sent ?? $lines)) > 0) {
-            return ['status' => 'prices_not_confirmed', 'filled' => $n] + $saved; // so are prices this save filled in: the page did not show them (SP9)
+        if ($ask['action'] === 'approve' && ($n = $svc->linesNotGiven($id, $sent ?? $lines)) > 0) {
+            return ['status' => 'prices_not_confirmed', 'filled' => $n] + $saved; // so are prices and packs this save put in: the page did not show them (SP9)
         }
         switch ($ask['action']) {
             case 'approve':

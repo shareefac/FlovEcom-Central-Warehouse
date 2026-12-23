@@ -1240,18 +1240,24 @@ final class PurchaseOrders
     }
 
     /**
-     * How many lines of a draft just saved hold a price that is not the one given for them ($given: the lines as they came, in the save's order): one filled in
-     * for an empty price, worked out again for other items per pack (SP8) or taken from another supplier (KG30). Nobody saw it yet, so a Confirm that came
-     * with them waits (SP9). A line without a price is not counted: Confirm asks about it (SP10).
+     * How many lines of a draft just saved are not the ones given for them ($given: the lines as they came, in the save's order): another price, one filled in
+     * for an empty price, worked out again for other items per pack (SP8) or taken from another supplier (KG30); or other items per pack or packs, a line that
+     * came with another supplier's pack (its items per pack are what the page showed). Nobody saw them yet, so a Confirm that came with them waits (SP9). That a
+     * line has no price is not counted: Confirm asks about it (SP10).
      *
      * @param list<array<string, mixed>> $given
      */
-    public function pricesNotGiven(int $id, array $given): int
+    public function linesNotGiven(int $id, array $given): int
     {
         $n = 0;
-        foreach ($this->db->all("SELECT line_no, pack_price FROM po_line WHERE document_id = ? AND kind = 'item' AND pack_price > 0", [$id]) as $l) {
-            $price = trim((string) ($given[(int) $l['line_no'] - 1]['pack_price'] ?? ''));
-            $n += $price === '' || PoMath::e4(SupplierItems::packPrice($price)) !== PoMath::e4((string) $l['pack_price']) ? 1 : 0;
+        foreach ($this->db->all("SELECT line_no, supplier_item_id, units_per_pack, packs, pack_price FROM po_line WHERE document_id = ? AND kind = 'item'", [$id]) as $l) {
+            $g = $given[(int) $l['line_no'] - 1] ?? [];
+            $si = $g['supplier_item_id'] ?? null;
+            $upp = $g['units_per_pack'] ?? ($si === null ? 1 : ($si === (int) $l['supplier_item_id'] ? $l['units_per_pack']
+                : $this->db->value('SELECT units_per_pack FROM supplier_item WHERE id = ?', [$si])));
+            $price = trim((string) ($g['pack_price'] ?? ''));
+            $n += (int) $upp !== (int) $l['units_per_pack'] || (int) ($g['packs'] ?? 0) !== (int) $l['packs']
+                || (PoMath::e4((string) $l['pack_price']) > 0 && ($price === '' || PoMath::e4(SupplierItems::packPrice($price)) !== PoMath::e4((string) $l['pack_price']))) ? 1 : 0;
         }
         return $n;
     }
