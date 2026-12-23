@@ -17221,7 +17221,8 @@ words are never sent: the server would go through with the old item, or without 
 its name again. A new line's items per pack emptied or no whole number (1 to 100,000) is marked as the other boxes are and never sent as another
 pack: the whole form sends its packs as no figure ("2 × ?") and a line saved by itself sends 0, so the server refuses that line and keeps it. Such an
 items per pack, on a new line or a saved one, stops Confirm on the page too, and so does a supplier changed on an order with lines and not saved
-since ("The prices now come from B. Press Save, check them, then confirm.", at the supplier's box): SP9.
+since ("The prices now come from B. Press Save, check them, then confirm.", at the supplier's box; gone when the supplier is changed again): SP9. And
+one thing only the server knows: a Confirm whose save put in a price the page did not show is saved and not confirmed (SP9).
 
 **KG26. ERPNext's layout** (the owner: "keep style erpnext, layout all details"; `runs/kg_erpnext_ref/`). The order's and the invoice's
 editor: the actions in the head (`doc_head_bar`: "Leave without saving", the "..." menu of the page's other steps, Save, Confirm / Save and
@@ -18746,7 +18747,7 @@ page says who changed which line ("Fazil changed line 3 a moment ago. Look, then
 else confirming or cancelling: the next poll or save locks every box and says who and the number, and which box of mine was not saved.
 Words in an item box that are no chosen item, and items per pack that are no whole number, stop it first (KG25). A Confirm that waits for the
 page's saves goes no further once one of them is refused, asks something, or a product chosen is not put on: "The order was not confirmed. Look at it,
-then press Confirm again." stands in place of its words.
+then press Confirm again." stands in place of its words. It never waits for a change of a line that is no longer on the page.
 
 **LS10. The fragment `po_live`.** Root `data-live-fragment="po:<id>"` with `data-v`, `data-e` (the newest change), `data-status`, `data-at`
 (UK time), and what the page's own save did (`data-op`, `data-op-status`, `data-op-uid`, `data-op-key`); parts header (values, supplier,
@@ -18773,11 +18774,16 @@ Another product on a line (CW-1301). (a) One change of product per line, waiting
 the line before it, and the line's own add, are sent and answered first. (b) What is typed after the choice is the new product's: it stays in its boxes
 and goes once the change is saved, on the version that save gave. (c) The change refused, or a save before it refused or in conflict: the choice and what
 was typed after it are dropped, the line is drawn as it is stored and says so and why. (d) The add put its packs on a line already there: that line is
-never replaced by the choice ("It was added to line 3. Add X as a new line."). (e) "Use mine" while the draft has the product and pack my edit was made
+never replaced by the choice ("It was added to line 3. Add X as a new line."); a price typed on the new line before its add was answered goes on to that line, as a save of its own
+(one CW put there, or one copied, does not); packs and price typed for the product go there too, unless that line's product is being changed here, waiting, out
+or in question: then they are not put on it, and the page says so ("Not saved: 5, 9.99. It was typed for Mint."). (e) "Use mine" while the draft has the product and pack my edit was made
 on: each box I did not type in takes the draft's value, one I typed in goes with my save; another product or pack there: my whole line goes as my page
 shows it, my other waiting saves of it with it. So no price or packs is ever saved on a product it was not typed for or offered with: a price typed on a
 new line not added yet goes when its product is changed (said on the line), and items per pack typed on a line that is put back or sent whole go after it, so
-the server works the price out (SP8).
+the server works the price out (SP8). A price typed beside items per pack that are no whole number waits and goes with the right one, in one save.
+A line taken out (its removal waiting, out, or 0 packs) sends nothing more; what waited for it goes with it, and Undo puts the line back as it is
+stored, saying so when something typed was not saved. The words of a refusal stay on their line until the person changes that line again or takes it
+out, also while the whole order is saved for another supplier.
 
 **LS13. Tests.** Red first on main's code (`runs/livesave_red_all.log`: 26 tests): `LiveLinesTest` (every row of section 5's table, in place vs
 whole save over 60 random steps, the pack conversion of one line, a retried add, a final order, a stale Confirm, the jobs on every op and admin
@@ -26293,12 +26299,14 @@ typed over on the copy. Items per pack
 of a line of an item alone: the price is the supplier's for the new pack while the line still has the one CW filled in, else it stays. A saved
 line: decided by the server against the supplier's prices, in the save of that box (`filledIn`) and in the whole form (`repacked`, by the lines'
 own ids); a new line: in the page, from the exact price of ONE unit that comes with the choice (`data-unit`, a fraction: "100000/3" for a case of 3 at
-£10.00; never from the rounded price of one, which made that case £9.9999), so rounded once (SP2), as the server does. A new line drawn
+£10.00; never from the rounded price of one, which made that case £9.9999), so rounded once (SP2), as the server does. A Confirm of the whole form whose save works a saved line's price out again so
+is saved and not confirmed (SP9). A new line drawn
 again after a refusal (Confirm's question, a wrong figure) still says what CW put in its box (`DocGrid::rows()`, `data-kg-offer` / `-offer-put`): the
 page does not send it, so the server works it out as SP9 does (a price the supplier's records give or gave for that pack is CW's, also when none is in
 force now; any other the person's).
 A new line that says nothing of the kind has a typed price: Ctrl+D copies the line above with the pack on the screen, and says the price is CW's
-only while the line above's box still holds CW's own; a line above without a whole number of items per pack is not copied.
+only while the line above's box still holds CW's own; a line above without a whole number of items per pack is not copied. A new line refused for its packs
+takes the packs of the copy too, then goes again.
 A supplier invoice's lines are as they were.
 
 **SP9. Another supplier on a draft (KG30).** A price is TYPED when it is none of those the old supplier's records give for that pack
@@ -26315,10 +26323,16 @@ holds, so app.js empties the price of every new line of an item alone that still
 the new supplier's, or none; a £0 typed there stands (that page sends an empty box as none). An order is never confirmed at packs or prices of a new
 supplier that nobody saw: on a new order, or a draft, whose supplier box is not the one its lines' prices are from (`prices_from`), the page's Confirm
 sends nothing and asks for a Save first (KG25; chosen before any line, or changed back: nothing asked); a Confirm that brings another supplier to a saved
-draft all the same is saved and not confirmed (`supplier_not_confirmed`: "Saved, but not confirmed").
+draft all the same is saved and not confirmed (`supplier_not_confirmed`: "Saved, but not confirmed"). Changed back to the supplier the prices are from,
+the page puts each price it had emptied back in its box (for the items per pack there now), unless something was typed or another product chosen there.
+The same for every price: a Confirm whose save FILLED IN a price above £0 for an empty box, or stored another than the one sent (items per pack
+changed: SP8; a product moved to another supplier), is saved and not confirmed (`prices_not_confirmed`: "Saved, but not confirmed: CW filled in the prices of 2
+lines. Check them, then press Confirm."; `PurchaseOrders::pricesNotGiven()` counts them by comparing what is stored with what was sent, after the save, in the
+one place where the whole form is saved and then approved). The next Confirm goes: every price is on the page by then. An order whose prices are on the
+page is one press, as before. While each box is saved by itself nothing changes: its Confirm sends no lines, every price is stored and shown already.
 
 **SP10. Confirm asks about products without a price.** `PurchaseOrders::approve()`, in its transaction, on the stored lines, after the version check:
-item lines at £0.0000 -> 422 `lines_without_price`, with the lines and a stamp; nothing is changed (I87: a refused confirm saves nothing, a new
+item lines at £0.0000 (none of which CW could fill in: such a Confirm stops before, SP9) -> 422 `lines_without_price`, with the lines and a stamp; nothing is changed (I87: a refused confirm saves nothing, a new
 order is not made). The page comes back with everything typed, except that each line asked about has an EMPTY price box, the products named, the cursor
 in the first empty price, and one tick, never ticked by itself, "These products are free (£0.00)", which sends the stamp in `free`. With the tick an empty price box of a new line is £0, never filled in from the
 supplier's prices (`ticked()`): a product said free goes in free, and one that is not among those ticked is asked about. app.js keeps the page at its
