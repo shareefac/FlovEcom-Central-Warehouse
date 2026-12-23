@@ -42,7 +42,7 @@ final class BondKeeperTest extends OwnerViewTestCase
         'GET /ui/bond/counts' => 'READ', 'GET /ui/bond/counts/{id}' => 'READ', 'GET /ui/bond/release' => 'READ', 'GET /ui/bond/places' => 'READ',
         'GET /ui/bond/places/labels.pdf' => 'READ', 'GET /ui/bond/items' => 'READ',
         // CW-1306 (BE1): what the record forms' dropdowns are answered (never the items to allow: bond.setup)
-        'GET /ui/bond/choices/products' => 'READ', 'GET /ui/bond/choices/places' => 'READ',
+        'GET /ui/bond/choices/products' => 'READ', 'GET /ui/bond/choices/places' => 'READ', 'GET /ui/bond/choices/scan' => 'READ',
         'POST /ui/bond/put-ins' => 'ACT', 'POST /ui/bond/take-outs' => 'ACT', 'POST /ui/bond/moves' => 'ACT', 'POST /ui/bond/counts' => 'ACT',
         'POST /ui/bond/counts/{id}/post' => 'ACT', 'POST /ui/bond/counts/{id}/abandon' => 'ACT',
     ];
