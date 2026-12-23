@@ -3669,6 +3669,32 @@
     }
   });
 
+  // What Confirm asks about (po_free_ask, docs/decisions.md SP10): the page opens at its top, the question and its tick in sight. The browser
+  // alone would scroll to the first price box to type in (autofocus), on a long order far under the question. The cursor goes in that box only
+  // when it is in sight too (not under the bar at the bottom: the page's scroll-padding), else on the question; nothing scrolls for it.
+  (function () {
+    var ask = document.getElementById('po-free');
+    var box = ask ? document.querySelector('input[data-kg-cell="price"][autofocus]') : null;
+    var on = document.activeElement;
+    if (!ask || (on && on !== box && on !== document.body && on !== document.documentElement)) {
+      return; // no question on the page, or the person is in a box already
+    }
+    var pad = window.getComputedStyle(document.documentElement);
+    var top = parseFloat(pad.scrollPaddingTop) || 0;
+    var bottom = window.innerHeight - (parseFloat(pad.scrollPaddingBottom) || 0);
+    var seen = function (el) { var r = el.getBoundingClientRect(); return r.top >= top && r.bottom <= bottom; };
+    window.scrollTo(0, 0);
+    if (!seen(ask)) {
+      ask.scrollIntoView({ block: 'nearest' });
+    }
+    if (box && seen(box)) {
+      box.focus({ preventScroll: true });
+      return;
+    }
+    ask.setAttribute('tabindex', '-1');
+    ask.focus({ preventScroll: true });
+  })();
+
   // The supplier invoice's "From" (docs/decisions.md PV): every open delivery and order, each naming its supplier (data-supplier), so the
   // plain select works without the script; here only the chosen supplier's are offered (the others hidden and switched off), and a choice
   // of another supplier's goes when the supplier changes. The server refuses another supplier's document anyway.
