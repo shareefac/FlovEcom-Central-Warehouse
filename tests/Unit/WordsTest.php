@@ -287,13 +287,14 @@ final class WordsTest extends TestCase
         self::assertSame('Fazil confirmed this order. It is PO-000123 now.', Words::say('LIVE', 'confirmed', 'Fazil', 'PO-000123'));
         $places = ['one' => 1, 'two' => 2, 'many' => 1, 'looking' => 1, 'away' => 1, 'looks' => 1, 'more' => 1, 'joined' => 1, 'left' => 1, 'saved' => 2,
             'saved_you' => 1, 'confirmed' => 2, 'sent_ok' => 1, 'cancelled' => 1, 'all_saved' => 1, 'changed_by' => 1, 'removed_by' => 1, 'typing_line' => 2,
-            'typing_head' => 1, 'last_box' => 2];
+            'typing_head' => 1, 'last_box' => 2, 'not_changed' => 1, 'add_instead' => 2, 'typed_for' => 2];
         foreach (Words::LIVE as $code => $text) {
             self::assertSame($places[$code] ?? 0, substr_count($text, '%s'), $code);
             self::assertSame(0, preg_match('/%[^s]/', $text), "{$code}: only %s");
         }
         foreach (['joined', 'left', 'paused', 'signed_out', 'saved', 'saved_you', 'confirmed', 'sent_ok', 'cancelled', 'shown', 'offline', 'box_saved', 'changed_by',
-            'removed_by', 'confirm_first', 'confirm_saving', 'typing_line', 'typing_head', 'last_box', 'save_back'] as $sentence) {
+            'removed_by', 'confirm_first', 'confirm_saving', 'typing_line', 'typing_head', 'last_box', 'save_back',
+            'confirm_stopped', 'not_changed', 'as_saved', 'add_instead', 'typed_for', 'back_as_saved'] as $sentence) {
             self::assertMatchesRegularExpression('/[.]$/', Words::LIVE[$sentence], "{$sentence}: a whole sentence");
         }
     }

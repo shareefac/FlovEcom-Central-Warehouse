@@ -18758,8 +18758,8 @@ rows of a document that is no longer a draft once they are older; a draft's rows
 
 **LS12. The page's script** (app.js block "live", its part `saving()`; the grid hands each change over through `kb.live`, and lends its parts
 through `kb.liveGrid`). liveQueue: one save on its way, in order; two waiting saves of figures of the same line become one (the version of the first: the
-line's version at my first key in it; what I said last wins, also after "Use mine"); my own new version carried to the line's next save; another
-product on a line by one rule (CW-1301, below); no answer: again after each of
+line's version at my first key in it; what I said last wins, also after "Use mine"); my own new version carried to the line's next save; of a
+save refused for one figure the others go again without it; another product on a line by one rule (CW-1301, below); no answer: again after each of
 `data-live-retry-ms` (1, 3, 10 s, then 10 s), the bar saying "Not saved yet: no connection. Trying again."; a redirect or 401: signed out.
 liveApply: an answer older than the page is not drawn; each line by its id: the same version kept, another version replaces it unless I have
 typing not saved, a save on its way or a choice there (my boxes stay; the line says who changed it); a line gone is taken out, or marked when

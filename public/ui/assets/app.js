@@ -10580,7 +10580,7 @@
           }
         });
         if (target.getAttribute('data-live-on') !== c.on) {
-          // Someone put another product or pack on it meanwhile: my figures are not for that one.
+          // A colleague put another product or pack on it meanwhile: my figures are not for that one.
           words(target, text(say('typed-for'), [Object.keys(c.boxes).map(function (k) { return c.boxes[k].value; }).join(', '), c.name]));
           halt();
           return false;
@@ -11002,11 +11002,21 @@
         if (buttons.length === 0) {
           // A refusal without a choice: its words on the box, which keeps what was typed, marked not saved (sent again when it is left).
           var target = it.el || (it.tr ? (cellFor(it.tr, box.getAttribute('data-field') || '') || cells(it.tr)[0]) : null);
+          var named = { pack_price: 'price', units_per_pack: 'upp' }[box.getAttribute('data-field')] || box.getAttribute('data-field') || '';
+          var rest = {};
+          if (it.op === 'set' && !it.product && it.f[named] !== undefined) {
+            each(Object.keys(it.f), function (k) {
+              if (k !== named) {
+                rest[k] = it.f[k]; // the other figures of that save are not at fault: they go again without it
+                delete it.f[k];
+              }
+            });
+          }
           markBad(it);
           if (it.tr) {
             it.tr.removeAttribute('data-live-hold');
           }
-          if (target && !newer(it, { pack_price: 'price', units_per_pack: 'upp' }[box.getAttribute('data-field')] || box.getAttribute('data-field'))) {
+          if (target && !newer(it, named)) {
             var msg = make('span', ['kg-msg', 'live-refused'], box.textContent.replace(/\s+/g, ' ').trim());
             target.setAttribute('aria-invalid', 'true');
             target.setAttribute('data-live-bad', '1');
@@ -11014,6 +11024,9 @@
               target.parentNode.removeChild(target.nextSibling);
             }
             target.parentNode.insertBefore(msg, target.nextSibling);
+          }
+          if (Object.keys(rest).length > 0) {
+            enqueue({ op: 'set', tr: it.tr, f: rest, rev: it.rev, on: it.on }, true);
           }
           status('not-saved');
           return;
@@ -11379,6 +11392,7 @@
 
       // What the grid hands over.
       var choice = null; // the product being chosen on a line: what the line was before it (choosing, then product)
+      var unsaid = ''; // ... and the words about a price that goes with the product before
       kb.live = {
         on: function (f) { return on && f === form; },
         locked: function () { return locked; },
@@ -11398,13 +11412,15 @@
         // add refused, or "Use mine" after all, shows it again).
         choosing: function (tr) {
           words(tr, '');
-          if (changeOf(tr)) {
-            return; // what the boxes hold was typed for a product not saved yet: it stays with the line
-          }
+          // A price typed for a product that is not saved (waiting, or its line not added yet) goes with that product: said (product()).
           var price = cellFor(tr, 'price');
-          choice = { tr: tr, face: g.face(tr), sent: {}, before: {}, on: tr.getAttribute('data-live-on'),
-            price: price && price.value !== tr.getAttribute('data-kg-offer-put') && !tr.hasAttribute('data-kg-copied') ? price.value.trim() : '' };
           var fresh = tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid');
+          var mine = price && (changeOf(tr) ? typed(price) : fresh && !sentAdd(tr) && price.value !== tr.getAttribute('data-kg-offer-put') && !tr.hasAttribute('data-kg-copied'));
+          unsaid = mine && price.value.trim() !== '' ? text(say('typed-for'), [price.value.trim(), tr.getAttribute('data-name') || '']) : '';
+          if (changeOf(tr)) {
+            return; // what else the boxes hold stays with the line
+          }
+          choice = { tr: tr, face: g.face(tr), sent: {}, before: {}, on: tr.getAttribute('data-live-on') };
           each(cells(tr), function (el) {
             var cell = el.getAttribute('data-kg-cell');
             choice.sent[cell] = was(el);
@@ -11421,13 +11437,13 @@
           });
         },
         product: function (tr) {
+          if (unsaid !== '') {
+            words(tr, unsaid);
+            unsaid = '';
+          }
           var add = queue.concat(flying ? [flying] : []).filter(function (x) { return x.op === 'add' && x.tr === tr; })[0];
           if (tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid') && (!add || !add.read)) {
-            var mine = choice && choice.tr === tr ? choice : null;
             choice = null;
-            if (mine && mine.price !== '') {
-              words(tr, text(say('typed-for'), [mine.price, mine.face.it.name])); // typed on it for the product before (SP8)
-            }
             if (add) {
               add.f = {}; // not sent yet: it goes with the product it holds now
             } else {

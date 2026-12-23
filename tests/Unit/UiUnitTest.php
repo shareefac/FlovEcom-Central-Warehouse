@@ -1913,8 +1913,8 @@ final class UiUnitTest extends TestCase
 
     /**
      * What the server could not see the page stops or says (docs/decisions.md KG25, LS12; CW-1301): words in an item box that are no item stop Confirm
-     * both ways and make final before its question; items per pack that is no whole number never goes as another pack; and of two waiting saves of a
-     * line a product takes all its own fields with it. (What each does is run on the real script in run_fix.js, outside the repo.)
+     * both ways and make final before its question; items per pack that is no whole number never goes as another pack; and a line's change of product
+     * goes alone, never made one with another save. (What each does is run on the real script in run_fix.js, outside the repo.)
      */
     public function testTheGridNeverSendsWhatThePersonDoesNotSee(): void
     {
@@ -1925,7 +1925,7 @@ final class UiUnitTest extends TestCase
         self::assertSame(1, substr_count($js, 'if (kb.grid && kb.grid.chosen && !kb.grid.chosen()) {'), 'make final: before its question');
         self::assertStringContainsString("it.f.u = upp.value.trim() || '0';", $js, 'an emptied pack is refused, never a pack of 1');
         self::assertStringContainsString("f.u = vals.upp !== undefined ? vals.upp || '0' : ", $js);
-        self::assertStringContainsString('q.f = front ? merged(it.f, q.f) : merged(q.f, it.f);', $js, 'what was said last wins, a product whole');
+        self::assertStringContainsString("if ((it.op === 'set' && !it.product) || it.op === 'header') {", $js, 'waiting saves made one: figures only, never a change of product');
     }
 
     public function testThePapersBoxesAreScopedToThePaperAndTheEngineIsStillOne(): void
@@ -2024,7 +2024,7 @@ final class UiUnitTest extends TestCase
         // A new line of an item not set up with the supplier: its items per pack shown at once and sent as its `u` (LP11); an empty box of the
         // lines shows a faint edge at rest, its placeholder said.
         self::assertStringContainsString("var uppLine = tr.querySelector('[data-kg-upp-line]');", $grid);
-        self::assertStringContainsString("var newUpp = tr.hasAttribute('data-kg-new') ? cellIn(tr, 'upp') : null;", $grid);
+        self::assertStringContainsString("if (!packed(tr)) {", $grid, 'items per pack checked, on a new line and a saved one');
         self::assertStringContainsString('form.kg-paper table.kg-grid td.num input.kg-flat:placeholder-shown, form.kg-paper table.kg-grid label.kg-upp input.kg-flat:placeholder-shown { border-color: var(--hairline); }', $plain);
         // The open "I have sent it…" form is a card under the head, never beside the title (LP11).
         self::assertStringContainsString('.po-send { margin: 0 0 20px; }', $plain);
