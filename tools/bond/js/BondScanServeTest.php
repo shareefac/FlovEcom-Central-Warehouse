@@ -129,6 +129,9 @@ final class BondScanServeTest extends KernelUiTestCase
                 $this->svc()->addBay($sys, 'A', 3, 0, 'the first bay');
                 $this->svc()->splitLevel($sys, self::place('A1'), 3, 'three flavours');
                 return true;
+            case 'bay':
+                $this->svc()->addBay($sys, $a['bay'], $a['levels'], $a['lines'], 'more places');
+                return true;
             case 'item':
                 $sku = $this->item('strict', $a['here'], $a['name']);
                 if (isset($a['barcode'])) {

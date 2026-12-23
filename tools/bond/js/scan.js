@@ -17,6 +17,8 @@ const posts = (p) => p.sent.filter((s) => s.m === 'POST').length;
 const go = (p) => p.$('form[data-bond-form] p.actions button.primary');
 const picked = (p) => { const e = p.doc.activeElement; return e.value.slice(e.selectionStart, e.selectionEnd); };
 const isScan = (r) => /choices\/scan/.test(r.path);
+const isList = (r) => /choices\/(products|places)/.test(r.path);
+const rest = (p) => p.$$('tr.bond-rest').length; // the empty lines a phone does not show (app.css)
 const click = (p, el) => { el.dispatchEvent(new p.w.MouseEvent('mousedown', { bubbles: true, cancelable: true })); el.focus && /^(BUTTON|INPUT|A)$/.test(el.tagName) && el.focus(); el.click(); };
 // a scan and its answer: the cursor back in Units, or a sentence, or a list
 const scan = async (p, code, end) => { const n = looks(p).length; p.keys(code, end); await p.until(() => looks(p).length > n, 6000, 'asked ' + code); await wait(80); };
@@ -142,7 +144,8 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
       const p = await fresh(); if (by) { click(p, face(p, name)); await p.until(() => list(p).length > 0); } else { face(p, name).focus(); } p.keys('A1-2', end); await p.settle(); same(what + ': the label goes to the bar', [line(p, 1), at(p), isOpen(p)], two); same('no script error', p.errors, []);
     }
     for (const phone of [false, true]) {
-      const p = await fresh(start(), phone); p.keys('12'); same('from Bond stock, 12, Enter: the next line (BE2)', at(p), 'field item_2'); p.keys('A1-2'); await p.settle(); same('and the next label is read' + (phone ? ', on a phone' : ''), [line(p, 1), line(p, 2), at(p), isOpen(p)], [[BLUE, 'A1-1', '12'], [MANGO, 'A1-2', ''], 'qty_2', false]);
+      const p = await fresh(start(), phone); p.keys('12'); same('from Bond stock, 12, Enter: Take out has the cursor (BE23)', p.doc.activeElement === go(p), true); p.keys('A1-2'); await p.settle(); same('a label read there goes to the bar, Take out is not pressed' + (phone ? ', on a phone' : ''), [line(p, 1), line(p, 2), at(p), isOpen(p), posts(p)], [[BLUE, 'A1-1', '12'], [MANGO, 'A1-2', ''], 'qty_2', false, 0]);
+      p.keys('3'); same('the units of a scanned line: back to the scan box', at(p), 'scan'); p.keys('Q9'); await p.settle(); go(p).focus(); p.keys('Q9'); await p.settle(); same('a wrong label on the button: said, nothing sent', [said(p), posts(p)], ['No place or product has the code Q9.', 0]);
     }
     const p = await fresh(); await scan(p, '5056168811113'); await p.until(() => isOpen(p) && list(p).length === 2, 6000, 'its places'); p.keys('A1-2'); await p.settle();
     same('its places asked, a wrong label: said, selected', [isOpen(p), p.$('.bp-says').textContent, picked(p), line(p, 1)], [true, 'This product is not on that place.', 'A1-2', [ICE, '', '']]);
@@ -189,6 +192,69 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
     const r = await fresh(); await scan(r, 'A1-1'); r.keys(''); const u = qty(r, 1); const by = r.doc.getElementById(u.getAttribute('aria-describedby') || '-'); same('Enter with no units: the box says so itself', [u.getAttribute('aria-invalid'), by && by.textContent], ['true', 'Type how many you took on line 1 first: a whole number above 0.']);
     r.keys('3', ''); same('until something is typed', [u.getAttribute('aria-invalid'), u.hasAttribute('aria-describedby')], ['false', false]);
     same('no script error', [p.errors, q.errors, r.errors], [[], [], []]);
+  });
+
+  // ---- the scan bar and the lists of the Bond pages as one (CW-1306 BE21-BE23 with SC1-SC12; decisions SC13) ------------------------------------------------------
+  // These answers wait, the keys go on, then the answers come: `scans` as a scanner sends them, one right after the other
+  const behind = async (p, which, scans, end) => { p.hold = which; for (const [i, one] of scans.entries()) { p.keys(one, end); if (i === 0) { await p.until(() => p.held.length > 0, 4000, 'held'); } } p.hold = null; p.letGo(); await p.settle(); await wait(300); await p.settle(); };
+  const onLine = (p, name) => face(p, name).focus();
+  await section('labels behind an answer', async () => {
+    const all = [];
+    for (const end of ['Enter', 'Tab']) {
+      const by = end === 'Tab' ? ' (a scanner that sends Tab)' : ''; let p = await fresh(); all.push(p); onLine(p, 'item_1');
+      await behind(p, isList, ['5056168833443', 'A1-2', 'A2'], end); same('a product by hand, two labels behind its answer: a line each, none lost' + by, [line(p, 1), line(p, 2), line(p, 3), at(p), isOpen(p)], [[BLUE, 'A1-1', ''], [MANGO, 'A1-2', ''], [ICE, 'A2', ''], 'qty_3', false]);
+      p = await fresh(); all.push(p); onLine(p, 'item_1'); await behind(p, isList, ['5056168811113', 'A3', '4', 'A1-2'], end);
+      same('product, its place, its units, the next label' + by, [line(p, 1), line(p, 2), at(p), looks(p)], [[ICE, 'A3', '4'], [MANGO, 'A1-2', ''], 'qty_2', ['A1-2']]);
+      p = await fresh(); all.push(p); await scan(p, '5056168811113'); await p.until(() => isOpen(p) && list(p).length === 2, 6000, 'its places'); await behind(p, isList, ['A2', 'A1-1', 'A1-2'], end);
+      same('into the places a scan opened: its place, then a line each' + by, [line(p, 1), line(p, 2), line(p, 3), at(p)], [[ICE, 'A2', ''], [BLUE, 'A1-1', ''], [MANGO, 'A1-2', ''], 'qty_3']);
+      p = await fresh(); all.push(p); await scan(p, 'A3'); await p.until(() => isOpen(p) && list(p).length === 2, 6000, 'the choice'); await behind(p, isList, ['5056168811113', 'A1-2'], end);
+      same('into the products a scan opened' + by, [line(p, 1), line(p, 2), at(p)], [[ICE, 'A3', ''], [MANGO, 'A1-2', ''], 'qty_2']);
+    }
+    let p = await fresh(); all.push(p); onLine(p, 'item_1'); await behind(p, isList, ['0000000000000', 'A1-2']);
+    same('a barcode nobody knows, a label behind it: both looked up, the first is said', [line(p, 1), said(p), at(p), isOpen(p)], [[MANGO, 'A1-2', ''], 'No place or product has the code 0000000000000.', 'qty_1', false]);
+    p = await fresh(); all.push(p); onLine(p, 'item_1'); await behind(p, isList, ['20mg', 'A1-2']);
+    same('words that name several, a label behind them: the words stay, marked, the label has its line', [val(p, 'item_1'), /Not chosen yet/.test(face(p, 'item_1').textContent), line(p, 2), at(p), isOpen(p)], ['20mg', true, [MANGO, 'A1-2', ''], 'qty_2', false]);
+    p = await fresh(); all.push(p); await scan(p, '5056168811113'); await p.until(() => isOpen(p) && list(p).length === 2, 6000, 'its places'); await behind(p, isList, ['A1-2', 'A2']);
+    same('a wrong label, the right one behind it: the right one takes its place', [line(p, 1), at(p), isOpen(p)], [[ICE, 'A2', ''], 'qty_1', false]);
+    p = await fresh(); all.push(p); onLine(p, 'item_1'); p.hold = isList; p.keys('5056168811113'); await p.until(() => p.held.length > 0); p.keys('A1-2'); p.keys('A1', ''); p.hold = null; p.letGo(); await p.until(() => /^A1/.test(box(p).value) || at(p) === 'scan', 4000, 'in the box'); p.keys('-1'); await p.settle();
+    same('the answer comes in the middle of the third label: read whole', [line(p, 1), line(p, 2), line(p, 3), at(p)], [[ICE, '', ''], [MANGO, 'A1-2', ''], [BLUE, 'A1-1', ''], 'qty_3']);
+    p = await fresh(); all.push(p); onLine(p, 'item_1'); p.drop = isList; await behind(p, isList, ['5056168833443', 'A1-2']); p.drop = null;
+    same('the list does not load, a label behind it: both looked up by the bar', [line(p, 1), line(p, 2), at(p)], [[BLUE, 'A1-1', ''], [MANGO, 'A1-2', ''], 'qty_2']);
+    p = await fresh(); all.push(p); onLine(p, 'item_1'); p.keys('5056168811113'); await p.until(() => isOpen(p) && list(p).length === 2 && val(p, 'item_1') !== '', 6000, 'the places open by themselves'); await behind(p, isList, ['A1-2', 'A1-1']);
+    same('the places of a line just opened by themselves (BE23), two labels of other places: a line each', [line(p, 1), line(p, 2), line(p, 3), at(p), isOpen(p)], [[ICE, '', ''], [MANGO, 'A1-2', ''], [BLUE, 'A1-1', ''], 'qty_3', false]);
+    p = await fresh(); all.push(p); onLine(p, 'item_1'); p.hold = isList; p.keys('5056168833443'); await p.until(() => p.held.length > 0); p.keys(''); p.keys('5', ''); p.hold = null; p.letGo(); await p.settle();
+    same('two Enters and units behind the answer: the units are on the line', [line(p, 1), at(p)], [[BLUE, 'A1-1', '5'], 'qty_1']);
+    same('no script error', all.map((x) => x.errors).filter((x) => x.length > 0), []);
+  });
+
+  await section('a list opened by hand while a label is looked up', async () => {
+    for (const [name, n] of [['item_2', 1], ['item_1', 2]]) {
+      const p = await fresh(); p.hold = isScan; p.keys('A1-1'); await p.until(() => p.held.length === 1); click(p, face(p, name)); await p.until(() => list(p).length > 0); p.keys('A1', ''); p.hold = null; p.letGo(); await p.until(() => val(p, 'item_' + n) !== '', 6000, 'its line'); await wait(80);
+      same('the answer in the middle of the next label, read in the list of ' + name + ': the cursor stays, the label is not cut', [isOpen(p), at(p), p.$('.bp-find input').value, val(p, name), line(p, n)], [true, 'search', 'A1', '', [BLUE, 'A1-1', '']]);
+      p.keys('-2'); await p.settle(); same('then it is read whole, no red words left', [p.$$('.is-loose').length, [line(p, 1)[1], line(p, 2)[1]].sort(), isOpen(p)], [0, ['A1-1', 'A1-2'], false]);
+      same('no script error', p.errors, []);
+    }
+    const p = await fresh(); p.hold = isScan; p.keys('A3'); await p.until(() => p.held.length === 1); click(p, face(p, 'item_2')); await p.until(() => list(p).length > 0); p.keys('man', ''); p.hold = null; p.letGo(); await p.settle(); await wait(300);
+    same('a place with several products: the list someone is in is not taken from them', [isOpen(p), p.$('.bp-find input').value, p.$('.bp-find input').placeholder === 'Products on A3'], [true, 'man', false]);
+    click(p, p.$$('.bp-list > li').find((li) => li.textContent.indexOf(MANGO) >= 0)); await p.settle(); await wait(100);
+    same('when it is shut the products of A3 are asked', [line(p, 2), isOpen(p), p.$('.bp-find input').placeholder], [[MANGO, 'A1-2', ''], true, 'Products on A3']);
+    click(p, p.$$('.bp-list > li')[0]); await p.settle(); same('and go on their line', line(p, 1), [COLA, 'A3', '']);
+    const q = await fresh(); await scan(q, 'A3'); await q.until(() => isOpen(q) && list(q).length === 2, 6000, 'the choice'); q.keys('ban', ''); q.$('input[name="note"]').focus(); await q.settle();
+    same('the products of a place left for the note: nothing filled, the words are not put in the scan box', [isOpen(q), box(q).value, line(q, 1)], [false, '', ['', '', '']]);
+    same('no script error', [p.errors, q.errors], [[], []]);
+  });
+
+  await section('Take out with words and a label', async () => {
+    const n = await api('docs'); const over = async () => { const p = await fresh(start()); p.keys('5', ''); p.hold = isScan; box(p).focus(); p.keys('A1-2'); await p.until(() => p.held.length === 1); click(p, face(p, 'item_1')); await p.until(() => list(p).length > 0); p.keys('ban', ''); return p; };
+    let p = await over(); click(p, go(p)); await wait(60);
+    same('words typed over a product and a label on its way, Take out: the list is back with the words, that alone is said, nothing is sent', [isOpen(p), p.$('.bp-find input').value, / was scanned just before/.test(said(p)), posts(p)], [true, 'ban', false, 0]);
+    p.hold = null; p.letGo(); await p.settle(); same('the label has its line, the list stays', [line(p, 2), isOpen(p), at(p)], [[MANGO, 'A1-2', ''], true, 'search']);
+    p.key(p.$('.bp-find input'), 'Escape'); qty(p, 2).focus(); p.keys('2', ''); await p.press(go(p)); await p.settle(); same('given up with Escape, Take out: what is seen is saved', [(await api('docs')) - n, await api('lines', { kind: 'take_out' })], [1, [BLUE + ' A1-1>- 5', MANGO + ' A1-2>- 2']]);
+    const m = await api('docs'); p = await fresh(start()); p.keys('5', ''); p.hold = isScan; box(p).focus(); p.keys('A1-2'); await p.until(() => p.held.length === 1); click(p, face(p, 'item_2')); await p.until(() => list(p).length > 0); p.keys('ban', ''); click(p, go(p)); await wait(60);
+    same('words nobody chose on an empty line and a label on its way: the bar\'s sentence, the words marked, no list', [isOpen(p), val(p, 'item_2'), p.$$('.is-loose').length, said(p), posts(p)], [false, 'ban', 1, 'A1-2 was scanned just before Take out, so nothing is saved yet. Check the lines, then press Take out again.', 0]);
+    p.hold = null; p.letGo(); await p.settle(); same('the label has a line of its own', line(p, 3), [MANGO, 'A1-2', '']); p.keys('1', ''); await p.press(go(p)); await p.settle();
+    same('Take out again: the server names line 2, nothing is booked', [p.status, p.$$('p.error').length, /^Line 2:/.test(p.$('p.error').textContent.trim()), said(p), (await api('docs')) - m], [422, 1, true, '', 0]);
+    same('no script error', p.errors, []);
   });
 
   await section('says why', async () => {
@@ -264,8 +330,8 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
     const none = new Page(); none.before = (w) => { delete w.fetch; }; await none.open('/ui/bond/take-outs/new'); same('without what it needs the bar is not drawn', [none.$('.sc-bar').hidden, none.errors], [true, []]);
     const m = await fresh('', true); await scan(m, 'A1-1');
     same('a phone\'s keypad sends Enter on every line, the new one too', [m.$$('input[name^="qty_"]').map((x) => x.getAttribute('enterkeyhint')), m.$$('input[name^="qty_"]').map((x) => x.maxLength)], [['next', 'next', 'next'], [120, 120, 120]]);
-    same('a phone: Take out sticks, the empty line and no more', [m.$('p.actions').className, m.$$('tr.sc-rest').length, m.$$('tr[data-bond-line]').length, at(m)], ['actions sticky', 1, 3, 'qty_1']);
-    m.keys('12', ''); m.keys('', 'Enter'); await scan(m, 'A1-2'); m.keys('3'); same('two lines, the third waiting', [line(m, 1), line(m, 2), m.$$('tr.sc-rest').length, at(m)], [[BLUE, 'A1-1', '12'], [MANGO, 'A1-2', '3'], 0, 'scan']);
+    same('a phone: Take out sticks, the empty line and no more', [m.$('p.actions').className, rest(m), m.$$('tr[data-bond-line]').length, at(m)], ['actions sticky', 1, 3, 'qty_1']);
+    m.keys('12', ''); m.keys('', 'Enter'); await scan(m, 'A1-2'); m.keys('3'); same('two lines, the third waiting', [line(m, 1), line(m, 2), rest(m), at(m)], [[BLUE, 'A1-1', '12'], [MANGO, 'A1-2', '3'], 0, 'scan']);
     same('no script error', [p.errors, r.errors, m.errors], [[], [], []]);
   });
 
@@ -274,6 +340,18 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
     const f = p.$('form[data-bond-form]'); for (let i = 1; i <= max; i++) { p.$('input[name="qty_' + i + '"]').value = '1'; f.dispatchEvent(new p.w.Event('input', { bubbles: true })); }
     await scan(p, 'A1-1'); same('no line left: said, nothing filled', [said(p), at(p), p.$$('tr[data-bond-line]').length], ['This form is full, so A1-1 was not added. Save it with Take out, then scan it again on a new one.', 'scan', max]);
     same('no script error', p.errors, []);
+  });
+
+  await section('a phone, many labels', async () => { // the last section: it fills bay B
+    const grape = await api('item', { name: 'Grape 5mg', here: 500 }); await api('bay', { bay: 'B', levels: 1, lines: 12 }); const codes = []; for (let i = 1; i <= 12; i++) { codes.push('B1-' + i); await api('putin', { sku: grape, place: 'B1-' + i, qty: 10, reason: 'the run' }); }
+    for (const many of [2, 5, 12]) {
+      const p = await fresh('', true); const few = codes.slice(0, many); const shown = () => p.$$('tr[data-bond-line]').length - rest(p);
+      p.hold = isScan; for (const code of few) { p.keys(code); } p.hold = null; p.letGo(); await p.until(() => looks(p).length === many, 20000, 'all looked up'); await p.settle();
+      same(many + ' labels at once: a line each in their order, one empty line shown, the cursor on the last', [few.map((c, i) => val(p, 'place_' + (i + 1))), shown(), at(p)], [few, many + 1, 'qty_' + many]);
+      for (let i = 0; i < many; i++) { p.keys(String(i % 9 + 1)); } same('Enter goes through the lines still without units, then to the box', [few.map((c, i) => val(p, 'qty_' + (i + 1))).every((x) => /^[1-9]$/.test(x)), at(p), shown()], [true, 'scan', many + 1]);
+      const n = await api('docs'); await p.press(go(p)); await p.settle(); same('saved as one record of ' + many + ' lines', [(await api('docs')) - n, (await api('lines', { kind: 'take_out' })).length, p.errors], [1, many, []]);
+    }
+    const p = await fresh('', true); for (const code of codes.slice(0, 3)) { await scan(p, code); p.keys('1'); } same('one after the other, each with its units', [[1, 2, 3].map((i) => val(p, 'place_' + i) + ' ' + val(p, 'qty_' + i)), at(p), p.$$('tr[data-bond-line]').length - rest(p), p.errors], [['B1-1 1', 'B1-2 1', 'B1-3 1'], 'scan', 4, []]);
   });
   done();
 })();
