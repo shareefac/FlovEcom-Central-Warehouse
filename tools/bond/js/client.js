@@ -89,8 +89,8 @@ class Page {
   letGo() { const h = this.held; this.held = []; h.forEach((f) => f()); }
   $(s) { return this.doc.querySelector(s); }
   $$(s) { return [...this.doc.querySelectorAll(s)]; }
-  key(el, key, o) {
-    const e = new this.w.KeyboardEvent('keydown', Object.assign({ key, bubbles: true, cancelable: true }, o || {})); el.dispatchEvent(e);
+  key(el, key, clock) { // clock: when the key itself was pressed, as a browser tells it, however busy the page is
+    const e = new this.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); Object.defineProperty(e, 'timeStamp', { value: clock || Date.now() }); el.dispatchEvent(e);
     if (key === 'Enter' && !e.defaultPrevented && el.form && el.tagName === 'INPUT') { const b = [...el.form.elements].find((x) => x.type === 'submit' && !x.disabled); if (b) { b.click(); } }
     return e;
   }
@@ -101,13 +101,14 @@ class Page {
     el._typed = true; el.value = next; el.setSelectionRange(from + text.length, from + text.length);
     el.dispatchEvent(new this.w.InputEvent('input', { bubbles: true, data: text, inputType: how }));
   }
-  // A keyboard, or a scanner: each key to what has the cursor (or to the page). end: the last key, '' for none
+  // A scanner: 8 thousandths of a second from key to key, each to what has the cursor (or to the page). end: the last key, '' for none. (A person: one call a key.)
   keys(text, end) {
+    let clock = Date.now();
     for (const c of text) {
-      const el = this.doc.activeElement || this.doc.body; const e = this.key(el, c);
+      const el = this.doc.activeElement || this.doc.body; const e = this.key(el, c, clock += 8);
       if (!e.defaultPrevented && el === this.doc.activeElement && el.tagName === 'INPUT') { this.put(el, c, 'insertText'); }
     }
-    if (end !== '') { this.key(this.doc.activeElement || this.doc.body, end || 'Enter'); }
+    if (end !== '') { this.key(this.doc.activeElement || this.doc.body, end || 'Enter', clock + 8); }
   }
   async until(f, ms, what) { const end = Date.now() + (ms || 6000); while (Date.now() < end) { let v; try { v = f(); } catch (e) { v = false; } if (v) { return v; } await wait(25); } throw new Error('waited in vain: ' + (what || String(f)) + ' | ' + JSON.stringify(this.errors.slice(0, 2))); }
   async settle() { let n = -1; for (let i = 0; i < 100 && (this.sent.length !== n || this.busy > 0); i++) { n = this.sent.length; await wait(80); if (this.nav) { await this.nav; } } } // nothing on its way any more

@@ -11935,8 +11935,8 @@ final class Words
     ];
 
     /**
-     * CW-1308 (docs/decisions.md SC1-SC10): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
-     * then the line's number) and the server's one sentence for a scan that fills nothing (unknown .. none_held; %s: the place, the scan or the product).
+     * CW-1308 (docs/decisions.md SC1-SC12): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
+     * then the line's number) and the server's one sentence for a scan that fills nothing (unknown .. none_held; %s: the place, or what was scanned).
      */
     public const BOND_SCAN = [
         'label' => 'Scan the place label',
@@ -11945,9 +11945,12 @@ final class Words
         'found' => '%s, line %s. Type how many you took.',
         'again' => '%s is on line %s already. Type all you took from it there.',
         'units' => 'Type how many you took on line %s first: a whole number above 0.',
+        'retype' => 'Type the units of line %s again.',
+        'typed' => '%s was typed in the scan box. Type how many you took in Units of line %s.',
         'several' => 'Products on %s',
         'full' => 'This form is full, so %s was not added. Save it with Take out, then scan it again on a new one.',
         'failed' => 'No answer for %s. Check the connection, then scan it again.',
+        'refused' => 'CW could not look up %s. Scan it again, or choose the product on its line by hand.',
         'out' => 'You were signed out, so %s was not looked up. What you typed is still on this page, but it is not saved.',
         'wait' => '%s was scanned just before Take out, so nothing is saved yet. Check the lines, then press Take out again.',
         'nothing' => 'Scan a label first.',

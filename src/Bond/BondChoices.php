@@ -178,7 +178,7 @@ final class BondChoices
         $on = array_values(array_filter($rows, static fn (array $r): bool => $r['id'] === $first['id'] && $r['nearest'] === $first['nearest'] && $r['place'] !== null));
         $name = self::flat((string) $first['name']);
         if ($on === []) {
-            return $no('none_held', $name);
+            return $no('none_held', $text); // never its name: it may never have been in the bond, and a bond keeper sees the bond's items only (SC5)
         }
         if (count($on) === 1 && $first['open_count_doc_id'] !== null) {
             return $no('counting', (string) $first['place']);
