@@ -26289,3 +26289,13 @@ then the page asks again. What was said free is in the audit (`po.free_confirmed
 saved box by box (app.js builds its own form: LS9). The ERPNext open orders pass the stamp of their own lines: a 0 in that file is ERPNext's.
 Nothing else posts an order (each caller of `Documents::post` handles its own type; the API only reads orders; no command posts one). A charge at £0
 is not asked about. An order already waiting for a reviewer's approval is not asked again: the release checks that none waits with a £0 line.
+
+## Reorder's list, how it looks (CW-1305, branch `cw1305-reorder-look`, 23 Dec 2026; RL1)
+
+The owner, 23 Dec 2026, on the live page: "also check live page alignment and all on the reorder page fix anything looks wrong".
+
+**RL1. One row, six columns.** Product, Sells a day, Have + ordered, Buy?, Suggest, Cost. The State column went: the group's heading says it. "Why
+this amount?" went from the last column to under the product, so opening it no longer makes a tall, narrow row, and the tick stands beside the
+amount it belongs to. A line without a price shows "–" in Cost ("No price yet" stays its chip). The table fits its card at every width: closer
+columns from 641 to 850 px of room, cards below it with the figures two by two (five in a row from 500 px). The filters' panel opens to the left
+beside the search, so it never leaves the page; on a phone "Buy for" stands over its choice. Form field names, words and the draft are unchanged.

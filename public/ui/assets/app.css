@@ -1419,7 +1419,7 @@ span.warnings { color: var(--needs-ink); font-weight: 600; }
 section.totals dl { max-width: 26rem; }
 
 /* What to buy and the sales data */
-table.reorder input.packs { width: 6rem; }
+table.reorder input.packs { width: 6rem; text-align: right; font-variant-numeric: tabular-nums; }
 table.reorder tr.urgent > th:first-of-type, table.reorder tr.urgent > td:first-child { border-left-color: var(--block-icon); }
 details.why { border: 0; padding: 0; margin: 4px 0 0; background: none; font-weight: 400; }
 details.why > summary { min-height: 44px; font-weight: 600; }
@@ -1446,6 +1446,33 @@ details.why.maths { margin-top: 6px; }
 table.stack tr.urgent { --t-icon: var(--block-icon); }
 table.list.reorder .o-line { max-width: none; }
 table.list.reorder .chip { margin: 4px 4px 0 0; }
+/* Reorder's list (CW-1305): the group's heading says the state, so no column repeats it; "Why this amount?" opens under the product, across the widest
+   column; the figures keep one line and the product takes the rest, so the table fits its card from 641 px up and opening a "why" moves nothing.
+   As cards (a phone): the figures two by two under the product, the tick beside the amount. */
+table.list.reorder th.c-item { width: 100%; }
+table.list.reorder thead th, table.list.reorder td.num { white-space: nowrap; }
+table.list.reorder td.c-cost { min-width: 9rem; white-space: normal; }
+table.list.reorder details.why > summary { width: max-content; min-height: 32px; margin: 0; color: var(--accent-hover); font: 600 13px/20px var(--font); }
+table.list.reorder details.why p { margin: 0 0 6px; font: 400 13px/20px var(--font); }
+section[aria-labelledby="line-h"] > .chip { margin: 0 4px 6px 0; }
+form.record.rl-item > fieldset { align-items: end; } /* the boxes in one line, whatever the length of the words above them */
+@media (pointer: coarse) { table.list.reorder details.why > summary { min-height: 44px; } }
+@container (min-width: 640.02px) and (max-width: 850px) { /* a small laptop window or a tablet: the same columns, closer together */
+  table.list.reorder th, table.list.reorder td { padding-left: 8px; padding-right: 8px; }
+  table.board.reorder th.c-item { min-width: 8rem; }
+  table.list.reorder thead th { white-space: normal; }
+  table.list.reorder td.c-cost { min-width: 6rem; }
+  table.reorder input.packs { width: 4.5rem; }
+}
+@container (max-width: 640px) {
+  table.stack.reorder tr { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; }
+  table.stack.reorder .c-head { grid-column: 1 / -1; padding: 0; }
+  table.stack.reorder td[data-label] { display: block; grid-column: auto; min-width: 0; padding: 0; }
+  table.stack.reorder td[data-label]::before { display: block; }
+  table.stack.reorder td label.choice { display: inline-flex; min-width: 44px; }
+  table.stack.reorder details.why > summary { min-height: 44px; }
+}
+@container (min-width: 500px) and (max-width: 640px) { table.stack.reorder tr { grid-template-columns: repeat(5, minmax(0, 1fr)); } table.reorder input.packs { width: 100%; max-width: 6rem; } }
 @container (max-width: 640px) {
   table.po-lines input.short, table.po-lines input[type="text"], table.po-lines select { width: 100%; }
   section.totals .actions .btn.lg, .order-actions .btn.lg { width: 100%; }
@@ -3682,6 +3709,16 @@ a.nc-open { flex: none; display: inline-flex; align-items: center; min-height: 3
 .toolbar .tb-state input.tb-days { width: 9rem; min-height: 40px; height: 40px; padding-top: 8px; padding-bottom: 8px; font-size: 14px; }
 @media (max-width: 699.98px), (pointer: coarse) { .toolbar .tb-state input.tb-days { min-height: 44px; height: 44px; } }
 @media (max-width: 639.98px) { .toolbar .tb-state.tb-buyfor select, .toolbar .tb-state input.tb-days { flex: 1 1 8rem; min-width: 0; } }
+/* CW-1305: on a phone "Buy for" stands over its choice, so its words are not cut; beside the search the filters' panel opens to the left, never past
+   the page's edge */
+@media (max-width: 639.98px) {
+  .toolbar .tb-state.tb-buyfor { min-width: 0; max-width: 100%; }
+  .toolbar .tb-state.tb-buyfor > label:not(.visually-hidden), .toolbar .tb-state.tb-buyfor > select { flex: 1 1 100%; }
+}
+@media (min-width: 640px) {
+  .tb-buyfor ~ details.show-menu { margin-left: auto; }
+  .tb-buyfor ~ details.show-menu > .show-panel { left: auto; right: 0; }
+}
 /* ==== A family's "Add items" picker (the owner, 5 Nov 2026; docs/decisions.md FP8): the search, the items it found as a list in its own
    scrolling box (each row its tick and two lines, the whole row the tap target, 44 px at least), the tools (Tick all shown, Untick all, the
    count), the ticked items each with Untick, and the one button; the pasted list a fold under it. Shared pieces only (.btn, .tag, label,
