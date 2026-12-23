@@ -103,7 +103,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         return (string) self::$db->value('SELECT status FROM document WHERE id = ?', [$id]);
     }
 
-    private static function version(int $id): string
+    private static function docVersion(int $id): string
     {
         return (string) self::$db->value('SELECT version FROM document WHERE id = ?', [$id]);
     }
@@ -141,7 +141,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
     /** The live Confirm, as app.js sends it. */
     private function confirm(KernelBrowser $web, int $id, ?string $free = null): UiResponse
     {
-        return $web->post("/ui/purchasing/orders/{$id}/approve", ['csrf' => $this->token($web), 'version' => self::version($id), 'live' => '1'] + ($free === null ? [] : ['free' => $free]));
+        return $web->post("/ui/purchasing/orders/{$id}/approve", ['csrf' => $this->token($web), 'version' => self::docVersion($id), 'live' => '1'] + ($free === null ? [] : ['free' => $free]));
     }
 
     /** What Confirm asks: the products named, one tick, never ticked, of the order's form. @param list<string> $named @return string the tick's value */
