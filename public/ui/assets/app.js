@@ -10721,6 +10721,17 @@
               if (srow.getAttribute('data-rev') !== base) {
                 behind = true;
                 markRow(mine, 'changed-by', srow.getAttribute('data-by-name') || say('someone'));
+              } else if (!changeOf(mine) && keyOf(product(srow)) === mine.getAttribute('data-live-on')) {
+                // My own save is in and only another box holds typing: the boxes I typed nothing in show what is stored (another pack has another price).
+                each(cells(mine), function (el) {
+                  var cell = el.getAttribute('data-kg-cell');
+                  var name = { qty: 'packs', price: 'price', upp: 'upp' }[cell];
+                  var box = name && !typed(el) ? srow.querySelector('input[data-kg-cell="' + cell + '"]') : null;
+                  if (box && !queue.some(function (q) { return q.tr === mine && q.f[name] !== undefined; })) {
+                    el.value = box.value;
+                    el.setAttribute('data-live-was', box.value);
+                  }
+                });
               }
               want.push(mine);
               return;
@@ -11387,7 +11398,7 @@
         var vIn = form.querySelector('input[type="hidden"][name="version"]');
         liveV = Math.max(liveV, vIn ? num(vIn.value) : 0);
         status(lastAt !== '' ? 'all-saved' : '', lastAt);
-        halt(); // the supplier's whole save is in: the packs and prices are the new supplier's, to be seen before Confirm is pressed again (KG30)
+        halt(); // the whole save of another supplier is in: its packs and prices are to be seen before Confirm is pressed again (KG30)
       });
 
       // What the grid hands over.
