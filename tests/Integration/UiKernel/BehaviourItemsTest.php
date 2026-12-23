@@ -47,13 +47,12 @@ final class BehaviourItemsTest extends KernelUiTestCase
     public function testOnlyASafeLocalPageIsReturnedTo(): void
     {
         foreach (['/ui/search?q=elux', '/ui/purchasing/orders', '/ui/review/listing/12?queue=Key&fq=1', '/ui/review?queue=Key&page=2',
-            '/ui/purchasing/suppliers/3/edit', '/ui/search?q=blue%20razz', '/ui/search?q=report.pdf', '/ui/search?q=x.csv&page=2', '/ui/profit/expenses/read/7'] as $ok) {
+            '/ui/purchasing/suppliers/3/edit', '/ui/search?q=blue%20razz'] as $ok) {
             self::assertSame($ok, AuthController::safeBack($ok), $ok);
         }
         foreach ([null, '', '/ui', '/ui/', '/ui/?notice=x', '//evil.example/ui/', 'https://evil.example/ui/search', '/ui//evil.example', '/ui/../etc/passwd',
             '/ui/./search', "/ui/search\r\nSet-Cookie: x=1", '/ui/search\\..\\x', '/ui/login', '/ui/login?back=/ui/search', '/ui/logout', '/ui/password',
             '/ui/purchasing/orders.csv', '/ui/purchasing/orders/1/pdf', '/ui/documents/4/pdf?x=1', '/ui/reference/company/sample.pdf', '/ui/purchasing/orders/1/lines.xlsx', '/ui/files/3', '/ui/assets/app.css',
-            '/ui/profit/expenses/12/file', '/ui/profit/expenses/12/file?x=1', '/ui/purchasing/orders.csv?state=sent',
             '/ui/search?q=<script>', 'javascript:alert(1)', '/elsewhere', '/ui/search?q=' . str_repeat('a', 600)] as $bad) {
             self::assertNull(AuthController::safeBack($bad), var_export($bad, true));
         }
@@ -94,139 +93,6 @@ final class BehaviourItemsTest extends KernelUiTestCase
         // A forced password change still comes first.
         self::$db->exec('UPDATE staff_user SET password_must_change = 1 WHERE id = ?', [$user['id']]);
         self::assertSame('/ui/password', $this->submitSignIn($web, $page, $user)->location());
-    }
-
-    /** What a browser sends with a link opened from another site, an e-mail page or a chat: a page of its own, from elsewhere. */
-    private const OUTSIDE = ['Sec-Fetch-Site' => 'cross-site', 'Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Dest' => 'document', 'Sec-Fetch-User' => '?1'];
-
-    /**
-     * Sends a request as the browser does when another site opened it: without our cookies (SameSite=Strict keeps them back), which stay in the
-     * jar.
-     *
-     * @param array<string, string> $query
-     * @param array<string, string> $headers
-     */
-    private static function fromOutside(KernelBrowser $web, string $path, array $query = [], array $headers = self::OUTSIDE, string $method = 'GET'): UiResponse
-    {
-        $jar = $web->cookies;
-        $web->cookies = [];
-        $r = $web->send($method, $path, $query, [], $headers);
-        $web->cookies += $jar;
-        return $r;
-    }
-
-    /** Where the opening page (OL1) leads on to, null when $r is not that page. */
-    private static function leadsOnTo(UiResponse $r): ?string
-    {
-        if ($r->status !== 200) {
-            return null;
-        }
-        $xp = new \DOMXPath($r->dom());
-        $to = (string) $xp->evaluate('string(//meta[@http-equiv="refresh"]/@content)');
-        if (!str_starts_with($to, '0;url=')) {
-            return null;
-        }
-        self::assertSame(substr($to, 6), (string) $xp->evaluate('string(//a/@href)'), 'the link for a browser that does not lead on by itself');
-        return substr($to, 6);
-    }
-
-    /** Leads on as the browser does: our own page asks now, so the cookies come along. */
-    private static function leadOn(KernelBrowser $web, UiResponse $r): UiResponse
-    {
-        $to = self::leadsOnTo($r) ?? self::fail('not the opening page: ' . $r->describe());
-        parse_str((string) parse_url($to, PHP_URL_QUERY), $q);
-        /** @var array<string, string> $q */
-        return $web->send('GET', (string) parse_url($to, PHP_URL_PATH), $q, [], ['Sec-Fetch-Site' => 'same-origin'] + self::OUTSIDE);
-    }
-
-    /**
-     * OL1 (CW-1307; the owner, 23 Dec 2026: "why is it asking me to login when i click on the link you gave me. and on another tab i am actually
-     * signed in"): a link opened from a chat or an e-mail opens its page for a person who is signed in; everybody else signs in, as before.
-     */
-    public function testALinkFromOutsideOpensItsPageForAPersonWhoIsSignedIn(): void
-    {
-        $user = $this->uiUser('buyer');
-        $web = $this->signIn($user);
-        $before = $web->cookies;
-        $r = self::fromOutside($web, '/ui/purchasing/orders', ['state' => 'sent', 'notice' => 'created', 'pick' => 'x']);
-        self::assertSame('/ui/login?back=' . rawurlencode('/ui/purchasing/orders?state=sent'), self::leadsOnTo($r), 'the page asked for, no old notice, no shop switch');
-        self::assertSame([], $r->headerValues('set-cookie'), 'it sets and clears no cookie');
-        self::assertStringContainsString("frame-ancestors 'none'", (string) $r->header('content-security-policy'));
-        self::assertSame('DENY', $r->header('x-frame-options'));
-        self::assertStringContainsString('no-store', (string) $r->header('cache-control'));
-        self::assertStringNotContainsString('<script', $r->body);
-        self::assertStringNotContainsString((string) $user['email'], $r->body, 'it knows nobody');
-        $on = self::leadOn($web, $r);
-        self::assertSame(303, $on->status, $on->describe());
-        self::assertSame('/ui/purchasing/orders?state=sent', $on->location());
-        self::assertSame(200, $web->follow($on)->status);
-        self::assertSame($before, $web->cookies, 'still the same sign-in');
-
-        // Home; and an address no one is returned to (a file) leads Home, never to the file by itself.
-        self::assertSame('/ui/', self::leadOn($web, self::fromOutside($web, '/ui/'))->location());
-        self::assertSame('/ui/', self::leadOn($web, self::fromOutside($web, '/ui/files/3'))->location());
-        // Words in the address stay words.
-        $r = self::fromOutside($web, '/ui/search', ['q' => 'a"><script>alert(1)</script> & b']);
-        self::assertStringNotContainsString('<script', $r->body);
-        parse_str((string) parse_url((string) self::leadOn($web, $r)->location(), PHP_URL_QUERY), $q);
-        self::assertSame(['q' => 'a"><script>alert(1)</script> & b'], $q);
-
-        // Nobody signed in: the sign-in form with the page to go back to, one step later; it never leads on again.
-        $new = $this->browser('198.51.100.32');
-        $page = self::leadOn($new, self::fromOutside($new, '/ui/purchasing/orders'));
-        self::assertSame(200, $page->status);
-        self::assertNull(self::leadsOnTo($page));
-        self::assertSame('/ui/purchasing/orders', $page->form('/ui/login')['back'] ?? null);
-        self::assertNull(self::leadsOnTo(self::fromOutside($new, '/ui/login', ['back' => '/ui/search'])), 'the sign-in page itself is never the opening page: no circle');
-    }
-
-    /** OL1: everything that is not a page opened from elsewhere without a cookie answers as before. */
-    public function testOnlyAPageOpenedFromElsewhereLeadsOn(): void
-    {
-        $web = $this->signIn($this->uiUser('buyer'));
-        $login = '/ui/login?back=' . rawurlencode('/ui/purchasing/orders');
-        foreach ([
-            'no Sec-Fetch headers (an old browser, a program)' => [],
-            'typed in the address bar' => ['Sec-Fetch-Site' => 'none'] + self::OUTSIDE,
-            'from this site' => ['Sec-Fetch-Site' => 'same-origin'] + self::OUTSIDE,
-            'inside a frame of another site' => ['Sec-Fetch-Dest' => 'iframe'] + self::OUTSIDE,
-            'a picture on another site' => ['Sec-Fetch-Mode' => 'no-cors', 'Sec-Fetch-Dest' => 'image'] + self::OUTSIDE,
-            'a script of another site' => ['Sec-Fetch-Mode' => 'cors', 'Sec-Fetch-Dest' => 'empty'] + self::OUTSIDE,
-        ] as $what => $headers) {
-            $r = self::fromOutside($web, '/ui/purchasing/orders', [], $headers);
-            self::assertSame([303, $login], [$r->status, $r->location()], $what);
-        }
-        self::assertSame(303, self::fromOutside($web, '/ui/purchasing/orders', [], self::OUTSIDE, 'HEAD')->status);
-        // The two pages that show Claude's reading use it up when they open (DocumentReader::take): never opened by another site; the sign-in
-        // form as before, and the way back after an ordinary sign-in stays.
-        foreach (['/ui/profit/delivery/read/1', '/ui/profit/expenses/read/1'] as $once) {
-            $r = self::fromOutside($web, $once);
-            self::assertSame([303, '/ui/login?back=' . rawurlencode($once)], [$r->status, $r->location()], $once);
-        }
-        // A form sent from another site: nothing is saved and nothing leads on.
-        $r = self::fromOutside($web, '/ui/purchasing/orders', [], self::OUTSIDE, 'POST');
-        self::assertNull(self::leadsOnTo($r), $r->describe());
-        self::assertNotSame(200, $r->status);
-        // A sign-in that ended still says why.
-        self::$db->exec('UPDATE staff_session SET last_seen_at = NOW(6) - INTERVAL 2 DAY');
-        $r = $web->send('GET', '/ui/purchasing/orders', [], [], self::OUTSIDE);
-        self::assertSame([303, '/ui/login?why=signed_out&back=' . rawurlencode('/ui/purchasing/orders')], [$r->status, $r->location()]);
-    }
-
-    /** OL1: a link from outside after the sign-in ended: the form says why, as it does inside CW; for somebody never signed in it says nothing. */
-    public function testALinkFromOutsideAfterTheSignInEndedSaysWhy(): void
-    {
-        $web = $this->signIn($this->uiUser('buyer'));
-        self::$db->exec('UPDATE staff_session SET last_seen_at = NOW(6) - INTERVAL 2 DAY');
-        $page = self::leadOn($web, self::fromOutside($web, '/ui/purchasing/orders'));
-        self::assertSame(200, $page->status, $page->describe());
-        self::assertStringContainsString(Words::UI['signed_out'], $page->text());
-        self::assertSame('/ui/purchasing/orders', $page->form('/ui/login')['back'] ?? null);
-        self::assertStringNotContainsString(Words::UI['signed_out'], $web->get('/ui/login')->text(), 'said once: the dead cookie is gone');
-        $new = $this->browser('198.51.100.33');
-        self::assertStringNotContainsString(Words::UI['signed_out'], self::leadOn($new, self::fromOutside($new, '/ui/purchasing/orders'))->text());
-        $new->cookies[\CW\Ui\Kernel::SESSION_COOKIE] = str_repeat('A', 43);
-        self::assertStringNotContainsString(Words::UI['signed_out'], $new->get('/ui/login')->text(), 'a cookie nobody issued is the same as none');
     }
 
     public function testAFormSentWhileSignedOutIsNotSavedAndTheSignInPageSaysSo(): void

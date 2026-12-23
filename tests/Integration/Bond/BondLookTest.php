@@ -17,7 +17,7 @@ use CW\Ui\Words;
  * CW-1279 look + duty round (the lead's Chrome check on the practice site, 18 Dec 2026; docs/decisions.md BW64-): the Bond pages on the house's
  * own parts, as served through the real /ui kernel.
  *
- *   LOOK-1 (the owner)  every fold of the bond is the house fold, one frame: its summary fills its box (Change, Correct, Abandon, Add to row)
+ *   LOOK-1 (the owner)  every fold of the bond is the house fold, one frame: its summary fills its box (Change, Put line N right, Abandon, Add to row)
  *   LOOK-2              a record form is the house's lines form: as wide as the page, the lines a doc-lines table, units right under a right heading
  *   LOOK-3              "Not known" is one cell style: the ml's and the duty's alike
  *   LOOK-4              one way in: Bond counts' form opens only for a refused form; a refused new record draws no "+ New" on the form itself
@@ -182,9 +182,7 @@ final class BondLookTest extends KernelUiTestCase
             . Words::BOND['change'] . '")]'), 'one Change a place, the fold\'s own header');
         self::assertSame([Words::say('BOND', 'grow_bay', 'A')], self::texts($places, '//section[contains(@class, "bond-bay")]/details[contains(@class, "fold")]/summary'));
         self::assertCount(2, self::texts($items, '//table[contains(@class, "bond-items")]//details[contains(@class, "fold")]/summary'));
-        // CW-1306 (BE15): a small "Correct" at the end of the line's own row, no longer a bar of its own under it
-        self::assertSame([Words::BOND['correct'] . ' ' . Words::say('BOND', 'line_of', 1, (string) self::$db->value('SELECT name FROM sku WHERE id = ?', [$unknown]))],
-            self::texts($record, '//table[contains(@class, "bond-lines-table")]//td[contains(@class, "bond-do")]/details[contains(@class, "fold")]/summary'));
+        self::assertSame([Words::say('BOND', 'correct_line', 1)], self::texts($record, '//tr[contains(@class, "bond-correct-row")]//details[contains(@class, "fold")]/summary'));
 
         // LOOK-2: the record forms are the house's lines form: as wide as the page, a doc-lines table, units right under a right heading
         foreach (['put-ins', 'take-outs', 'moves'] as $path) {
@@ -206,11 +204,7 @@ final class BondLookTest extends KernelUiTestCase
                 "{$path}: the note in the form's fields grid under the lines");
             self::assertSame([], self::headNew($form), "{$path}: the new form draws no create button");
         }
-        // CW-1306 (BE11): the reason is asked only when the server needs one: a second put-in of an item on a level brings the box, beside the note
-        self::assertSame(0, self::xp($web->get('/ui/bond/put-ins/new'))->query('//input[@name="reason"]')->length);
-        $again = $web->post('/ui/bond/put-ins', ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '3', 'item_1' => sprintf('CW-%06d', $known), 'place_1' => 'A1', 'qty_1' => '1']);
-        self::assertSame('reason_required', $again->errorCode(), $again->describe());
-        self::assertSame(1, self::xp($again)->query('//form[@action="/ui/bond/put-ins"]/fieldset[contains(@class, "doc-grid")]//input[@name="reason"]')->length);
+        self::assertSame(1, self::xp($web->get('/ui/bond/put-ins/new'))->query('//form[@action="/ui/bond/put-ins"]/fieldset[contains(@class, "doc-grid")]//input[@name="reason"]')->length);
 
         // LOOK-3: "Not known" is one cell style: the ml's and the duty's alike, the page's own size (not the small line under a figure)
         foreach (['record' => $record, 'hmrc' => $web->get('/ui/bond/take-outs')] as $what => $page) {

@@ -35,16 +35,10 @@
   <div class="doc-step">
     <p class="doc-step-label"><?= $word('ITEM', 'on_shelf') ?></p>
     <p class="doc-step-big"><?= $n($strip['shelf']) ?></p>
-  </div>
-<?php foreach ($strip['bond'] as $bw): // CW-1306 BE20: the other warehouse, a cell of its own ?>
-  <div class="doc-step item-bond">
-    <p class="doc-step-label"><?= $e($bw['name']) ?></p>
-    <p class="doc-step-big"><?= $n($bw['on_hand']) ?></p>
-<?php if ($bw['places'] !== []): $where = implode(', ', $bw['places']); ?>
-    <p class="step-sub"><?php if ($bw['href'] !== null): ?><a href="<?= $e($bw['href']) ?>"><?= $e($where) ?></a><?php else: ?><?= $e($where) ?><?php endif; ?><?php if ($bw['more'] > 0): ?> <?= $say('BOND', 'more_items', $bw['more']) ?><?php endif; ?></p>
-<?php endif; ?>
-  </div>
+<?php foreach ($strip['bond'] as $bw): ?>
+    <p class="step-sub item-bond"><?= $e($bw['name']) ?>: <?= $n($bw['on_hand']) ?></p>
 <?php endforeach; ?>
+  </div>
   <div class="doc-step">
     <p class="doc-step-label"><?= $word('ITEM', 'held_orders') ?></p>
     <p class="doc-step-big"><?php if ($strip['allocated'] + $strip['held'] > 0): ?><a href="<?= $u('/ui/stock/reservations', ['q' => $sku['code']]) ?>" title="<?= $word('ITEM', 'reserved_link') ?>"><?= $n($strip['allocated'] + $strip['held']) ?></a><?php else: ?><?= $n(0) ?><?php endif; ?></p>
@@ -524,7 +518,7 @@
 <?php foreach ([...$supplierRows, ...$supplierRowsOff] as $r): ?>
   <div class="side-row">
     <p class="side-line"><span><a href="<?= $u('/ui/purchasing/supplier-items/' . $r['id']) ?>"><?= $e($r['name']) ?></a><?php if ($r['preferred']): ?> <span class="tag info"><?= $word('ITEM_PAGE', 'main') ?></span><?php endif; ?><?php if ($r['status'] !== 'active'): ?> <?= $stateChip('SUPPLIER_STATUS', $r['status']) ?><?php endif; ?><?php if (!$r['active']): ?> <span class="tag off"><?= $word('ITEM_PAGE', 'not_used') ?></span><?php endif; ?></span></p>
-    <p class="side-sub"><?= $e($r['pack']) ?><?php if ($r['price'] !== null): ?> · <?= $say('ITEM_PAGE', 'last_price', (string) $r['price'], (string) $r['price_words']) ?><?php if ($r['price_was'] !== null): ?> <span class="tag needs"><?= $e($r['price_was']) ?></span><?php endif; ?><?php endif; ?><?php if ($r['code'] !== null): ?> · <?= $e($r['code']) ?><?php endif; ?></p>
+    <p class="side-sub"><?= $e($r['pack']) ?><?php if ($r['price'] !== null): ?> · <?= $say('ITEM_PAGE', 'last_price', (string) $r['price']) ?><?php endif; ?><?php if ($r['code'] !== null): ?> · <?= $e($r['code']) ?><?php endif; ?></p>
   </div>
 <?php endforeach; ?>
 </section>

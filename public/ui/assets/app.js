@@ -314,15 +314,14 @@
   // data-kg-editor: what it gives back is the part of the page around the form, to put in place; a refusal's 409 / 422 is its answer too):
   // the order's, the supplier invoice's, a delivery's (docs/decisions.md GW7: its one form, /ui/receiving/<id>/lines) and a quick adjustment's
   // (docs/decisions.md AJ4: a new one's /ui/stock/adjustments/new, a draft's /ui/stock/adjustments/<id>/grid). A delivery's scan box reads its
-  // own choices (GW3: data-gi-fragment, /ui/receiving/<id>/products?…). The Bond forms' dropdowns read theirs (BE1: data-bond-fragment,
-  // /ui/bond/choices/…).
+  // own choices (GW3: data-gi-fragment, /ui/receiving/<id>/products?…).
   // Each box of a draft order saved by itself (docs/decisions.md LS10, LS12): the third kind sent, a line or a head box to the order's own
   // /live/line and /live/header (the session's token in the body), and the draft's own fragment read from its /live/doc (a GET the page
   // sends by itself, passive); each answers the fragment po_live (data-live-fragment), a refusal (400, 409, 422) as well; a redirect or a
   // 401 (the session ended) is never followed: the caller is told (`out`).
   var SENT = { '[data-ni-fragment]': /^\/ui\/purchasing\/(orders|invoices)\/new-item$/, '[data-kg-editor]': /^\/ui\/(purchasing\/(orders|invoices)(\/[1-9][0-9]{0,17}\/lines)?|receiving\/[1-9][0-9]{0,17}\/lines|stock\/adjustments\/(new|[1-9][0-9]{0,17}\/grid))$/,
     '[data-live-fragment]': /^\/ui\/purchasing\/orders\/[1-9][0-9]{0,17}\/live\/(line|header)$/ };
-  var FRAGMENTS = { '[data-qp-fragment]': '/ui/review/products/', '[data-lc-fragment]': '/ui/review/listing/', '[data-sm-fragment]': '/ui/match/options?', '[data-po-fragment]': '/ui/purchasing/orders/products?', '[data-lq-fragment]': '/ui/queues/suspense/items?', '[data-aj-fragment]': '/ui/stock/adjustments/products?', '[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/', '[data-bond-fragment]': '/ui/bond/choices/' };
+  var FRAGMENTS = { '[data-qp-fragment]': '/ui/review/products/', '[data-lc-fragment]': '/ui/review/listing/', '[data-sm-fragment]': '/ui/match/options?', '[data-po-fragment]': '/ui/purchasing/orders/products?', '[data-lq-fragment]': '/ui/queues/suspense/items?', '[data-aj-fragment]': '/ui/stock/adjustments/products?', '[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/' };
   var LIVE_DOC = /^\/ui\/purchasing\/orders\/[1-9][0-9]{0,17}\/live\/doc\?since=[0-9]{1,18}&tab=[0-9a-f]{16}$/;
   // The supplier invoice's item box (docs/decisions.md PV) is the order page's: the same fragment, from the invoice's own route.
   // The product box of a count sheet is the adjustment screen's (docs/decisions.md CP2): the same fragment, from the sheet's own route
@@ -1125,8 +1124,6 @@
       rows[kb.row].click();
       return true;
     } },
-    // A label scanned with the cursor in no field: New take-out's scan box takes it (scan-take-out; docs/decisions.md SC4)
-    { id: 'scan', test: function (ev, t) { return !!kb.scan && /^[a-z0-9#]$/i.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey && kb.scan.free(t); }, run: function (ev) { kb.scan.take(ev.key); } },
   ];
   document.addEventListener('keydown', function (ev) {
     if (ev.defaultPrevented || ev.isComposing) {
@@ -1596,36 +1593,6 @@
       }
       return parseInt(m[1] || '0', 10) * 10000 + parseInt(((m[2] || '') + '0000').slice(0, 4), 10);
     };
-    // The supplier's price of an order's line (CW-1301; docs/decisions.md SP7, SP8). No price: an empty box, or £0 (DocGrid::noPrice).
-    var orders = (form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0; // an invoice's prices are its paper's: as they were
-    var noPrice = function (v) { return /^0*\.?0*$/.test(String(v).replace(/[,£\s]/g, '')); };
-    var priceText = function (n) { return Math.floor(n / 10000) + '.' + ('000' + (n % 10000)).slice(-4).replace(/0{1,2}$/, ''); }; // PoMath::price
-    // What CW put in a new line's price box: that price goes with its product and follows the items per pack only while the box still holds it (a
-    // price the person typed stays). data-kg-offer-put: the box's text; data-kg-offer: the price of ONE unit exactly, a fraction of 1/10000 of a
-    // pound ("100000/3"), as the server sends it with the choice (data-unit; none sent: the price over its own pack). A line drawn again after a
-    // refusal says both (DocGrid::rows). A new line that says neither (copied from a line whose price is not CW's: Ctrl+D) has a typed price:
-    // data-kg-copied, until a price is typed on the copy itself: the price came with the line above's product and goes with it (swap).
-    var offer = function (tr, price, upp, unit) {
-      var n = e4(price);
-      tr.setAttribute('data-kg-offer', unit || (n ? n + '/' + (whole(upp || '1') || 1) : ''));
-      tr.setAttribute('data-kg-offer-put', price);
-      tr.kgHeld = null; // (supplierChanged)
-    };
-    var offered = function (tr, price) { return tr.hasAttribute('data-kg-offer') && price.value === tr.getAttribute('data-kg-offer-put'); };
-    var repack = function (tr) { // a new line's items per pack typed: the price CW put in, for the new pack (as SupplierPrices::packE4: rounded once, half up)
-      var price = cellIn(tr, 'price');
-      var uppBox = cellIn(tr, 'upp');
-      var one = /^([1-9][0-9]{0,15})\/([1-9][0-9]{0,5})$/.exec(tr.getAttribute('data-kg-offer') || '');
-      var to = uppBox ? whole(uppBox.value) : null;
-      if (!orders || !tr.hasAttribute('data-kg-new') || !price || !one || !to || !offered(tr, price)) {
-        return;
-      }
-      var num = parseInt(one[1], 10);
-      var den = parseInt(one[2], 10);
-      var n = Math.floor((2 * num * to + den) / (2 * den));
-      price.value = n > 0 && n <= 99999999999 ? priceText(n) : ''; // nothing, or more than an order's line can hold: no price
-      tr.setAttribute('data-kg-offer-put', price.value);
-    };
     var e2 = function (v, signed) {
       var m = /^(-?)([0-9]{1,10})(?:\.([0-9]{1,2}))?$/.exec(String(v).replace(/[,£\s ]/g, ''));
       if (!m || (m[1] === '-' && !signed)) {
@@ -1702,14 +1669,6 @@
         var shown = tr.querySelector('[data-kg-amount]');
         if (shown && tr.querySelector('input[data-kg-cell]')) {
           shown.textContent = a === null ? '' : money(a);
-        }
-        // A line without a price: its box marked, "Type the price" under it (SP7), until one is typed.
-        var need = tr.querySelector('[data-kg-need]');
-        var priceBox = need ? cellIn(tr, 'price') : null;
-        if (priceBox) {
-          var none = noPrice(priceBox.value);
-          need.hidden = !none;
-          need.parentNode.classList.toggle('kg-noprice', none);
         }
         count += 1;
         var qty = cellIn(tr, 'qty');
@@ -1998,7 +1957,6 @@
       dirty();
       renumber();
       totals();
-      twice(); // the line left behind no longer says that its item is on the removed one
       tick();
       goTo(next ? (cellIn(next, cell) || boxesOf(next)[0] || box.input) : box.input);
     };
@@ -2008,18 +1966,10 @@
       }
       var u = undo;
       undo = null;
-      if (u.from && pricesFrom() && pricesFrom().value === '') {
-        pricesFrom().value = u.from;
-      }
       // Saved by itself: a removal already sent comes back from the server (my own line, a new id); one not sent yet is put back here.
       each(liveSave() ? kb.live.undo(u.items.map(function (x) { return x.tr; })).map(function (tr) {
         return u.items.filter(function (x) { return x.tr === tr; })[0];
-      }) : u.items, function (x) {
-        putBack(x);
-        if (liveSave()) {
-          kb.live.changed(x.tr); // typed there and held while it was out: saved now
-        }
-      });
+      }) : u.items, putBack);
       hideUndo();
       renumber();
       totals();
@@ -2055,50 +2005,17 @@
       tickDelete.addEventListener('click', function () { removeLines(ticked(), 'qty'); });
     }
     // A line as the page knows it, to copy (Ctrl+D) or to compare (the same item twice): its item (data-si / data-sku / data-u and its
-    // words, data-name...) and its figures. now: its items per pack as its box says them (null: the box holds no whole number). price and
-    // unit only while a new line's price box still holds what CW put there (a copy's is CW's too then; any other is a typed one: SP8).
+    // words, data-name...) and its figures.
     var itemOf = function (tr) {
       if (!tr || tr.getAttribute('data-name') === null || tr.hasAttribute('data-kg-charge')) {
         return null;
       }
       var qty = cellIn(tr, 'qty');
       var price = cellIn(tr, 'price');
-      var ours = !!price && tr.hasAttribute('data-kg-new') && offered(tr, price);
-      return { now: packNow(tr), price: ours ? price.value : undefined, unit: ours ? tr.getAttribute('data-kg-offer') : undefined,
-        si: tr.getAttribute('data-si') || '', sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || '',
+      return { si: tr.getAttribute('data-si') || '', sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || '',
         upp: tr.getAttribute('data-kg-upp') || '1', name: tr.getAttribute('data-name') || '', code: tr.getAttribute('data-code') || '',
         pack: tr.getAttribute('data-pack') || '', their: tr.getAttribute('data-their') || '', q: qty ? qty.value : '1', p: price ? price.value : '',
         stock: tr.getAttribute('data-stock') || '', coming: tr.getAttribute('data-coming') || '' };
-    };
-    // A line's items per pack: as typed in its box, where it has one (none typed, or no whole number the server takes: null), else its item's.
-    var MAX_UPP = 100000; // PoMath::MAX_UNITS_PER_PACK
-    var packNow = function (tr) {
-      var upp = cellIn(tr, 'upp');
-      var n = whole(upp ? upp.value : tr.getAttribute('data-kg-upp') || '1');
-      return n !== null && n >= 1 && n <= MAX_UPP ? n : null;
-    };
-    // A saved line of an order with its items per pack typed and its price not, since both were stored: the price in its box is for the pack it had, the
-    // server works it out with the save (SP8).
-    var oldPackPrice = function (tr) {
-      var upp = cellIn(tr, 'upp');
-      var price = cellIn(tr, 'price');
-      if (!orders || tr.hasAttribute('data-kg-new') || !upp || !price) {
-        return false;
-      }
-      return liveSave() ? kb.live.oldPackPrice(tr, price) : upp.value.trim() !== upp.defaultValue && price.value.trim() === price.defaultValue;
-    };
-    // The choice is the product and the pack the line has already. (A saved invoice line names its item alone, the choice maybe the supplier's
-    // pack of it: told by its CW code then.)
-    var hasIt = function (tr, li) {
-      var a = function (name) { return li.getAttribute(name) || ''; };
-      var it = itemOf(tr);
-      if (!it || whole(a('data-upp') || '1') !== it.now) {
-        return false;
-      }
-      if (it.si === '' && a('data-si') !== '') {
-        return !orders && !isNew(tr) && it.code !== '' && a('data-code') === it.code;
-      }
-      return it.si !== '' ? a('data-si') === it.si : a('data-sku') === it.sku;
     };
     var sameItem = function (a, b) { return !!a && !!b && (a.si !== '' ? a.si === b.si : (b.si === '' && a.sku === b.sku && (a.u || '1') === (b.u || '1'))); };
     // A line's item, put in its row: its attributes (what the server is sent) and its words (what the person sees: the item box, the CW code,
@@ -2165,9 +2082,7 @@
     };
     // A line's item box (every box of every line is edited in place, KG22): the item's name in the site's one dropdown, its own list asked
     // of the products route as the empty line's is; a choice is the line's item (a saved line: replaced by a new line in its place, sent
-    // with its remove field); "+ Add new item" opens that form for this line. Made when the box is first used. Enter with nothing marked
-    // chooses the one item the words name, asked at once when the answer is not there yet (a scanner's Enter comes before the 300 ms), as in
-    // the empty line's box; several: the list, the cursor stays; none: said under the box; the line's own name unchanged: on to its next box.
+    // with its remove field); "+ Add new item" opens that form for this line. Made when the box is first used.
     var made = 0;
     var itemBox = function (tr, input) {
       var list = document.createElement('ul');
@@ -2178,9 +2093,6 @@
       list.hidden = true;
       var timer = 0;
       var turn = 0;
-      var asked = null; // the question on its way
-      var answered = null; // the question the choices on show answer (its supplier in it: another supplier's are never offered)
-      var waiting = false; // Enter came before the answer
       var options = function () { return list.querySelectorAll('li[role="option"]:not([aria-disabled="true"])'); };
       var c = null;
       var draw = function (from) {
@@ -2193,7 +2105,7 @@
           li.id = list.id + '-' + n++;
           li.setAttribute('role', 'option');
           li.setAttribute('aria-selected', 'false');
-          each(['data-label', 'data-si', 'data-sku', 'data-name', 'data-code', 'data-pack', 'data-upp', 'data-their', 'data-price', 'data-unit', 'data-stock', 'data-coming'], function (name) {
+          each(['data-label', 'data-si', 'data-sku', 'data-name', 'data-code', 'data-pack', 'data-upp', 'data-their', 'data-price', 'data-stock', 'data-coming'], function (name) {
             li.setAttribute(name, o.getAttribute(name) || '');
           });
           var part = function (cls) { var p = o.querySelector('.' + cls); return p ? p.textContent.trim() : ''; };
@@ -2202,42 +2114,6 @@
         });
         lastLine(box.input, list, n);
         c.mark(-1);
-      };
-      var enter = function () { // the answer is there: the one item found is the line's; several or none: the list, the cursor stays
-        var found = list.querySelectorAll('li[role="option"][data-label]');
-        if (found.length === 1) {
-          c.choose(found[0]);
-          return;
-        }
-        c.unshut();
-        c.open();
-        if (found.length === 0) {
-          check(tr);
-        }
-      };
-      var load = function (v) {
-        var k = box.keyFor(v);
-        if (k === asked) {
-          return;
-        }
-        asked = k;
-        var mine = ++turn;
-        var end = function (node) {
-          if (mine !== turn) {
-            return;
-          }
-          var enterNow = waiting && document.activeElement === input; // gone to another box meanwhile: only the list is drawn
-          asked = null;
-          waiting = false;
-          answered = node && k === box.keyFor(v) ? k : null;
-          draw(answered !== null ? node.querySelectorAll('ul[data-po-choices] > li[data-label]') : []);
-          if (enterNow) {
-            enter();
-          } else if (node) {
-            c.open();
-          }
-        };
-        fragment(box.base + k, '[data-po-fragment]').then(end, function () { end(null); });
       };
       c = combo(input, list, {
         options: options,
@@ -2249,26 +2125,9 @@
           swap(tr, li);
         },
         enter: function (ev) {
-          ev.preventDefault(); // Enter in a line's item box never sends the form
-          var v = input.value.trim();
-          if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || v.length < 2 || named(tr)) {
-            goTo(step(input, 1)); // nothing to choose: on to the line's next box
-            return;
-          }
-          if (answered === box.keyFor(v)) {
-            enter();
-            return;
-          }
-          waiting = true;
-          window.clearTimeout(timer);
-          load(v);
+          ev.preventDefault(); // Enter in a line's item box never sends the form; with no choice marked it goes on to the line's next box
+          goTo(step(input, 1));
         },
-      });
-      input.addEventListener('focus', function () {
-        if (answered !== null && answered !== box.keyFor(input.value.trim())) {
-          answered = null;
-          draw([]); // the supplier changed since (or the box was filled again): what it showed was for another question
-        }
       });
       // The keys' layer knows this box as it knows the empty line's (the Codex review of 04421ad, finding 11): Tab takes its marked choice,
       // Alt+C is "+ Add new item" with what was typed, for who may add one.
@@ -2284,45 +2143,39 @@
       input.addEventListener('input', function () {
         window.clearTimeout(timer);
         turn++;
-        asked = null;
-        answered = null;
-        waiting = false;
         c.unshut();
         draw([]);
         var v = input.value.trim();
         if (v.length < 2) {
           return;
         }
-        timer = window.setTimeout(function () { load(v); }, 300);
+        timer = window.setTimeout(function () {
+          var mine = ++turn;
+          fragment(box.base + box.keyFor(v), '[data-po-fragment]')
+            .then(function (node) {
+              if (mine === turn) {
+                draw(node.querySelectorAll('ul[data-po-choices] > li[data-label]'));
+                c.open();
+              }
+            })
+            .catch(function () {
+              if (mine === turn) {
+                draw([]);
+              }
+            });
+        }, 300);
       });
     };
-    // A line's item box holds the line's own item: its name (spaces told alike). Emptied, it has its name again: a line always has an item.
-    var words = function (s) { return String(s).replace(/\s+/g, ' ').trim(); };
-    var named = function (tr) {
-      var item = cellIn(tr, 'item');
-      var name = tr.getAttribute('data-name') || '';
-      if (item && item.value.trim() === '') {
-        item.value = name;
+    // A line's item changed in place: a new line's is replaced; a saved line is sent as a new line with its number (it takes its place).
+    var swap = function (tr, li) {
+      if (sending) {
+        return; // a save is on its way (hold)
       }
-      return !item || words(item.value) === words(name);
-    };
-    // The row of a saved line whose item changed: sent as a new line with its number (it takes its place).
-    var swapped = function (tr) {
-      tr.setAttribute('data-kg-swap', '1');
-      var no = tr.getAttribute('data-kg-line') || '';
-      if (!tr.querySelector('input[data-kg-flag]') && removeName !== '' && /^[1-9][0-9]*$/.test(no)) {
-        var flag = document.createElement('input');
-        flag.type = 'hidden';
-        flag.name = removeName.replace('%d', no);
-        flag.value = '1';
-        flag.setAttribute('data-kg-flag', '1');
-        tr.appendChild(flag);
-      }
-    };
-    // Another item in the row: a new line's is replaced, a saved line's changed in its place.
-    var become = function (tr, it) {
-      fill(tr, it);
+      var a = function (name) { return li.getAttribute(name) || ''; };
+      fill(tr, { si: a('data-si'), sku: a('data-sku'), u: a('data-upp'), upp: a('data-upp') || '1', name: a('data-name') || a('data-label'), code: a('data-code'),
+        pack: a('data-pack'), their: a('data-their'), stock: a('data-stock'), coming: a('data-coming') }); // its stock too (KG34, KG35)
       if (!tr.hasAttribute('data-kg-new')) {
+        tr.setAttribute('data-kg-swap', '1');
         // The old item's "items per pack" box no longer says anything about this line (its pack is the new item's): out of sight and out of
         // the grid's boxes (the keys never stop on it), as the saved line it belonged to goes on the save (the Codex review of look-paper,
         // rounds 2 and 3).
@@ -2331,67 +2184,19 @@
           (oldUpp.closest('label') || oldUpp).hidden = true;
           oldUpp.removeAttribute('data-kg-cell');
         }
-        swapped(tr);
-      }
-    };
-    // A line as the row shows it now (its item, its boxes, whose its price is), and the row made to show it again (the block "live": a product
-    // chosen on it and not saved).
-    var MARKS = ['data-kg-offer', 'data-kg-offer-put', 'data-kg-copied'];
-    var faceOf = function (tr) {
-      var upp = cellIn(tr, 'upp');
-      return { it: itemOf(tr), upp: upp ? upp.value : null, marks: MARKS.map(function (k) { return tr.getAttribute(k); }) };
-    };
-    var showFace = function (tr, face) {
-      become(tr, face.it);
-      each([['upp', face.upp], ['qty', face.it.q], ['price', face.it.p]], function (kv) {
-        var box = cellIn(tr, kv[0]);
-        if (box && kv[1] !== null) {
-          box.value = kv[1];
+        var no = tr.getAttribute('data-kg-line') || '';
+        if (!tr.querySelector('input[data-kg-flag]') && removeName !== '' && /^[1-9][0-9]*$/.test(no)) {
+          var flag = document.createElement('input');
+          flag.type = 'hidden';
+          flag.name = removeName.replace('%d', no);
+          flag.value = '1';
+          flag.setAttribute('data-kg-flag', '1');
+          tr.appendChild(flag);
         }
-      });
-      each(MARKS, function (k, i) {
-        if (face.marks[i] === null) {
-          tr.removeAttribute(k);
-        } else {
-          tr.setAttribute(k, face.marks[i]);
-        }
-      });
-      check(tr);
-      totals();
-      twice();
-    };
-    // A line's item changed in place: a new line's is replaced; a saved line is sent as a new line with its number (it takes its place).
-    var swap = function (tr, li) {
-      if (sending) {
-        return; // a save is on its way (hold)
       }
-      if (hasIt(tr, li)) { // its own product and pack chosen again: nothing changes (the price stays, nothing is sent), its name back in the box
-        cellIn(tr, 'item').value = tr.getAttribute('data-name');
-        check(tr);
-        twice();
-        goTo(cellIn(tr, 'qty') || cellIn(tr, 'price'));
-        return;
-      }
-      if (liveSave()) {
-        kb.live.choosing(tr); // what is typed on it for the product it has goes first
-      }
-      var a = function (name) { return li.getAttribute(name) || ''; };
-      become(tr, { si: a('data-si'), sku: a('data-sku'), u: a('data-upp'), upp: a('data-upp') || '1', name: a('data-name') || a('data-label'), code: a('data-code'),
-        pack: a('data-pack'), their: a('data-their'), stock: a('data-stock'), coming: a('data-coming') }); // its stock too (KG34, KG35)
-      // The new product's price. An order's line never keeps the old one's (SP8): the box is emptied when the new product has none, unless it is
-      // a line not saved yet whose price the person typed on it (one that came with a copy goes; so does any while each box is saved by itself:
-      // LS12).
       var price = cellIn(tr, 'price');
-      var given = a('data-price');
-      if (price && given !== '') {
-        price.value = given;
-      } else if (price && orders && (!tr.hasAttribute('data-kg-new') || tr.hasAttribute('data-kg-replace') || offered(tr, price) || tr.hasAttribute('data-kg-copied')
-        || liveSave())) {
-        price.value = '';
-      }
-      tr.removeAttribute('data-kg-copied');
-      if (orders && tr.hasAttribute('data-kg-new')) {
-        offer(tr, given, a('data-upp'), a('data-unit'));
+      if (price && a('data-price') !== '') {
+        price.value = a('data-price');
       }
       flash(tr);
       dirty();
@@ -2469,12 +2274,6 @@
     each(body.querySelectorAll('tr[data-kg-row]'), wire);
     table.addEventListener('input', function (ev) {
       if (ev.target && ev.target.hasAttribute && ev.target.hasAttribute('data-kg-cell')) {
-        if (ev.target.getAttribute('data-kg-cell') === 'upp') {
-          repack(ev.target.closest('tr'));
-        }
-        if (ev.target.getAttribute('data-kg-cell') === 'price') {
-          ev.target.closest('tr').removeAttribute('data-kg-copied');
-        }
         totals();
       }
     });
@@ -2511,76 +2310,8 @@
       paperTidy(form.querySelector('input[name="net_total"]'));
       paperTidy(form.querySelector('input[name="vat_total"]'));
     });
-    // Another supplier on a new order: a price CW put in is the supplier's before, and the server cannot know that (nothing is saved yet). The
-    // new lines of a product alone are emptied of it, those Undo can put back too, and the server fills in the new supplier's on the save
-    // (docs/decisions.md SP9). Back to the supplier it came from, a price emptied so comes back (kgHeld), unless something was typed there or
-    // another product chosen. A typed price stays; a supplier's own pack (data-si) is the server's to move (KG30); a draft's lines too.
-    var supplierWas = supplier() ? supplier().value : '';
-    // The supplier whose prices the lines hold (an order's hidden prices_from: a draft's supplier as it is saved; on a new order '' until the
-    // supplier is changed under its lines, then the one before; '0': none was chosen). Another one chosen since: nobody has seen its prices yet, so
-    // Confirm waits for a Save (SP9).
-    var pricesFrom = function () { return form.querySelector('input[type="hidden"][name="prices_from"]'); };
-    var products = function (trs) { return trs.some(function (tr) { return !tr.hasAttribute('data-kg-charge'); }); };
-    var moved = function () {
-      var from = pricesFrom();
-      var s = supplier();
-      return !!from && from.value !== '' && !!s && s.value !== '' && s.value !== from.value && products(lines());
-    };
-    var supplierBox = function () { return document.getElementById('po-supplier-box') || supplier(); };
-    var askSave = function (yes) { // said at the supplier's box; no longer so: only these words go
-      var el = supplierBox();
-      if (el && (yes || el.hasAttribute('data-kg-moved'))) {
-        var o = supplier() ? supplier().options[supplier().selectedIndex] : null;
-        say(el, yes ? word('v-moved').replace('%s', o ? o.getAttribute('data-name') || o.text : '') : '', false);
-        el.removeAttribute('data-kg-moved');
-        if (yes) {
-          el.setAttribute('data-kg-moved', '1');
-        }
-      }
-    };
-    var supplierChanged = function (was) {
-      if (!orders || editor.split(':')[1] !== 'new') {
-        return;
-      }
-      var before = was;
-      var from = pricesFrom();
-      if (from) {
-        was = from.value || was || '0';
-        from.value = products(lines()) ? was : '';
-        if (undo && from.value === '') {
-          undo.from = was; // the lines taken out before it: Undo puts them back with whose prices they hold
-        }
-      }
-      each(Array.prototype.slice.call(body.querySelectorAll('tr[data-kg-new]')).concat(undo ? undo.items.map(function (u) { return u.tr; }) : []), function (tr) {
-        var price = cellIn(tr, 'price');
-        if (price && (tr.getAttribute('data-si') || '') === '' && offered(tr, price)) {
-          var held = price.value === '' ? tr.kgHeld : { of: before, one: tr.getAttribute('data-kg-offer'), put: price.value };
-          price.value = '';
-          offer(tr, '', '', '');
-          tr.kgHeld = held;
-          if (held && held.of === supplier().value && held.one !== '') { // back to the supplier it came from: its price again, for the pack there now
-            tr.setAttribute('data-kg-offer', held.one);
-            tr.setAttribute('data-kg-offer-put', held.put);
-            price.value = held.put;
-            repack(tr);
-          }
-        }
-      });
-    };
     document.addEventListener('change', function (ev) {
       if (ev.target === supplier()) {
-        if (ev.target.value !== supplierWas) {
-          var before = supplierWas;
-          supplierWas = ev.target.value;
-          supplierChanged(before);
-          askSave(false);
-          if (look && supplierBox() && look.querySelector('a[href="#' + supplierBox().id + '"]')) {
-            clear([]); // the list at the top said it too (its other boxes say it themselves)
-          }
-        }
-        if (untick) {
-          untick();
-        }
         totals();
       }
     });
@@ -2623,15 +2354,6 @@
       var msg = document.getElementById((el.id || '') + '-msg');
       return msg && msg.className.indexOf('warn') < 0 ? msg.textContent : '';
     };
-    // A line's items per pack box, a new line's or a saved one's: a whole number from 1 to 100,000, else said on it. True: right, or no such box.
-    var packed = function (tr) {
-      var upp = cellIn(tr, 'upp');
-      var bad = !!upp && packNow(tr) === null;
-      if (upp) {
-        say(upp, bad ? word('v-qty').replace('%s', MAX_UPP.toLocaleString('en-GB')) : '', false);
-      }
-      return !bad;
-    };
     var check = function (tr) {
       var out = [];
       var keep = function (el, text, warn) {
@@ -2643,7 +2365,8 @@
           out.push(el);
         }
       };
-      keep(cellIn(tr, 'item'), named(tr) ? '' : word('v-item'), false);
+      var item = cellIn(tr, 'item');
+      keep(item, item && item.value.trim() !== (tr.getAttribute('data-name') || '') ? word('v-item') : '', false);
       var qty = cellIn(tr, 'qty');
       if (qty) {
         var n = whole(qty.value);
@@ -2653,9 +2376,6 @@
       if (price) {
         var charge = tr.hasAttribute('data-kg-charge');
         keep(price, price.value.trim() !== '' && (charge ? e2(price.value, false) === null : e4(price.value) === null) ? word(charge ? 'v-money' : 'v-price') : '', false);
-      }
-      if (!packed(tr)) {
-        out.push(cellIn(tr, 'upp'));
       }
       var amount = cellIn(tr, 'amount');
       keep(amount, amount && e2(amount.value, true) === null ? word('v-money') : '', false);
@@ -2679,9 +2399,6 @@
       });
     };
     table.addEventListener('focusout', function (ev) {
-      if (ev.target === box.input && box.input.value.trim() === '') {
-        say(box.input, '', true); // cleared: what was said about the words in it goes
-      }
       var tr = ev.target && ev.target.closest ? ev.target.closest('tr[data-kg-row]') : null;
       if (tr && ev.target.hasAttribute('data-kg-cell')) {
         check(tr);
@@ -2725,8 +2442,13 @@
       return out;
     };
     var look = form.querySelector('[data-kg-look]');
-    // What stops a send: the list at the top of the form ("2 things need a look", each a link to its box), the cursor on the first. True: nothing.
-    var clear = function (bad) {
+    // The page's checks before a save: the list at the top of the form ("2 things need a look", each a link to its box), the cursor on the first.
+    var validate = function () {
+      var bad = head();
+      each(lines(), function (tr) { bad = bad.concat(check(tr)); });
+      twice();
+      // Words left in the empty line's box are not saved (a Save is not an Add): said, as a warning only (the server takes the Save).
+      say(box.input, box.input.value.trim() !== '' ? word('v-item') : '', true);
       if (look) {
         while (look.firstChild) {
           look.removeChild(look.firstChild);
@@ -2759,55 +2481,6 @@
       }
       return bad.length === 0;
     };
-    // Whose the price in a new line's box is (SP8): the choice's, or the line above's while that one is CW's (Ctrl+D); none said: typed, on the
-    // line above (it.p).
-    var copied = function (tr, it) {
-      tr.removeAttribute('data-kg-offer');
-      tr.removeAttribute('data-kg-offer-put');
-      tr.removeAttribute('data-kg-copied');
-      if (it.price !== undefined) {
-        offer(tr, it.price, it.upp, it.unit);
-      } else if (it.p !== undefined) {
-        tr.setAttribute('data-kg-copied', '1');
-      }
-    };
-    // The page's checks before a save.
-    var validate = function () {
-      var bad = head();
-      each(lines(), function (tr) { bad = bad.concat(check(tr)); });
-      twice();
-      // Words left in the empty line's box are not saved (a Save is not an Add): said, as a warning only (the server takes the Save).
-      say(box.input, box.input.value.trim() !== '' ? word('v-item') : '', true);
-      return clear(bad);
-    };
-    // Before Confirm and make final only these (docs/decisions.md KG25): words in an item box that are no chosen item, a line's or the empty
-    // line's (they are never sent, so the server could not refuse them: it would go through with the old item, or without the new one); an items
-    // per pack box that is no whole number; and an order whose supplier was changed since its lines were priced (SP9).
-    var chosen = function () {
-      var bad = [];
-      askSave(!liveSave() && moved()); // each box saved by itself: the change of supplier is saved at once, and stops a Confirm itself (LS9)
-      if (!liveSave() && moved()) {
-        bad.push(supplierBox());
-      }
-      each(lines(), function (tr) {
-        var item = cellIn(tr, 'item');
-        if (item) {
-          say(item, named(tr) ? '' : word('v-item'), false);
-        }
-        if (!named(tr)) {
-          bad.push(item);
-        }
-        if (!packed(tr)) {
-          bad.push(cellIn(tr, 'upp'));
-        }
-      });
-      twice();
-      say(box.input, box.input.value.trim() !== '' ? word('v-item') : '', false);
-      if (box.input.value.trim() !== '') {
-        bad.push(box.input);
-      }
-      return clear(bad);
-    };
     // The next box after (or before) one, in the page's order: every line's boxes, then the empty line's Item box.
     var step = function (from, by) {
       var all = [];
@@ -2837,9 +2510,6 @@
       if (price) {
         price.value = pv;
       }
-      if (orders) {
-        copied(tr, it);
-      }
       flash(tr);
       dirty();
       renumber();
@@ -2856,7 +2526,7 @@
     var fromLi = function (li) {
       var a = function (name) { return li.getAttribute(name) || ''; };
       return { si: a('data-si'), sku: a('data-sku'), u: a('data-upp'), upp: a('data-upp') || '1', name: a('data-name') || a('data-label'), code: a('data-code'),
-        pack: a('data-pack'), their: a('data-their'), price: a('data-price'), unit: a('data-unit'), stock: a('data-stock'), coming: a('data-coming') };
+        pack: a('data-pack'), their: a('data-their'), price: a('data-price'), stock: a('data-stock'), coming: a('data-coming') };
     };
     // "+ Add new item" (KG21): the form's fields, sent by the one fetch to the page's new-item route (the item and its pack, never the
     // document; its own FormOnce key), and the item made added as a line (or, opened from a line's item box, put in that line); a refusal
@@ -2994,7 +2664,6 @@
     // "Add several" (ERPNext's "Add multiple"): one search of the supplier's items (the products route), a tick each; "Add N lines" adds
     // the items ticked as lines (1 pack, the supplier's price), the ticks kept while the words change.
     var several = section.querySelector('[data-kg-several]');
-    var untick = null; // another supplier: its ticks and what it found were the supplier's before, with its prices
     if (several) {
       var sq = several.querySelector('input[data-kg-several-q]');
       var sout = several.querySelector('ul[data-kg-several-list]');
@@ -3075,14 +2744,6 @@
           several.hidden = true;
           goTo(first ? cellIn(first, 'qty') : box.input);
         });
-        untick = function () {
-          window.clearTimeout(stimer);
-          sturn++;
-          picked = [];
-          count();
-          sq.value = '';
-          drawSeveral([]);
-        };
         each(section.querySelectorAll('button[data-kg-several-open]'), function (b) {
           b.addEventListener('click', function () {
             several.hidden = !several.hidden;
@@ -3114,10 +2775,9 @@
         var si = tr.getAttribute('data-si') || '';
         var o = si !== '' ? { si: parseInt(si, 10) } : { sku: parseInt(tr.getAttribute('data-sku') || '0', 10) };
         var u = tr.getAttribute('data-u') || '';
-        var newUpp = cellIn(tr, 'upp'); // (a saved line whose item changed has none in use, but one that was new a moment ago: the block "live")
-        var noPack = si === '' && !!newUpp && packNow(tr) === null;
-        if (si === '' && newUpp) {
-          u = noPack ? '' : String(packNow(tr)); // the items per pack typed on a new line (LP11)
+        var newUpp = tr.hasAttribute('data-kg-new') ? cellIn(tr, 'upp') : null;
+        if (si === '' && newUpp && whole(newUpp.value) !== null) {
+          u = String(whole(newUpp.value)); // the items per pack typed on a new line (LP11)
         }
         if (si === '' && /^[1-9][0-9]*$/.test(u) && u !== '1') {
           o.u = parseInt(u, 10);
@@ -3133,12 +2793,6 @@
         var price = cellIn(tr, 'price');
         o.q = qty ? qty.value.trim() : '';
         o.p = price ? price.value.trim() : '';
-        if (noPack && whole(o.q) !== 0) {
-          // Items per pack emptied or no whole number: never sent as another pack. Its packs go as no figure ("3 × ?"), so the server refuses this
-          // line and draws it again (a malformed `u` would refuse the whole form and lose the line); a price CW worked out for a pack goes too.
-          o.q = (o.q + ' × ?').slice(-16);
-          o.p = price && offered(tr, price) ? '' : o.p;
-        }
         out.push(o);
       });
       field.value = out.length > 0 ? JSON.stringify(out) : '';
@@ -3370,8 +3024,7 @@
       serialise();
       var by = ev.submitter;
       var isSave = !!by && by.getAttribute('name') === 'action' && by.getAttribute('value') === 'save';
-      var isFinal = !!by && ((by.getAttribute('name') === 'action' && /^(approve|post|post_now)$/.test(by.getAttribute('value') || '')) || by.hasAttribute('data-kg-confirm-now'));
-      if ((isSave && !validate()) || (isFinal && !chosen())) {
+      if (isSave && !validate()) {
         ev.preventDefault(); // the page's checks first: nothing is sent
         return;
       }
@@ -3391,7 +3044,7 @@
     // patch, the numbers, the totals, the ticks, the checks, a whole save (the supplier changed: its lines move, KG30), and the empty line.
     if ((form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0 && form.classList.contains('kg-paper')) {
       kb.liveGrid = { form: form, table: table, body: body, empty: empty, wire: wire, offBoxes: offBoxes, renumber: renumber, totals: totals, tick: tick,
-        check: check, chosen: chosen, swapped: swapped, face: faceOf, show: showFace, hideUndo: function () { undo = null; hideUndo(); }, save: function (then) { if (canSend()) { ajaxSave(null, then); return true; } return false; } };
+        check: check, hideUndo: function () { undo = null; hideUndo(); }, save: function (then) { if (canSend()) { ajaxSave(null, then); return true; } return false; } };
     }
     // What the site's keys do in the lines (kb, KEYS): docGrid is their one place.
     kb.grid = {
@@ -3415,7 +3068,6 @@
         }
       },
       toEmpty: function () { goTo(box.input); }, // a new line: the empty line's Item box
-      chosen: chosen, // the invoice's make final asks this before its question
       removeAt: function (from) { // the line the cursor is on (not the empty line, nor a line shown as saved)
         var tr = from.closest('tr');
         if (!removable(tr)) {
@@ -3439,16 +3091,6 @@
         if (!src) {
           return;
         }
-        if (src.now === null) { // the line above's items per pack is no figure: nothing is copied (its price is for no pack), that box first
-          check(all[at - 1]);
-          goTo(cellIn(all[at - 1], 'upp'));
-          return;
-        }
-        src.upp = String(src.now); // its pack as it stands there, not the one it was picked with
-        src.u = src.si !== '' ? '' : src.upp;
-        if (oldPackPrice(all[at - 1])) {
-          src.p = ''; // never the old pack's price beside the new pack: none, so CW fills it in for the copy
-        }
         if (tr === empty) {
           box.clear();
           addLine(src, src.q, src.p);
@@ -3457,12 +3099,8 @@
         if (tr.hasAttribute('data-kg-new') || cellIn(tr, 'item')) {
           var li = document.createElement('li');
           each(['si', 'sku', 'name', 'code', 'pack', 'their'], function (k) { li.setAttribute('data-' + k, src[k]); });
-          li.setAttribute('data-upp', src.upp);
-          li.setAttribute('data-price', src.p);
-          if (cellIn(tr, 'qty') && liveSave() && tr.hasAttribute('data-kg-new') && kb.live.removable(tr)) {
-            cellIn(tr, 'qty').value = src.q; // not on its way: the swap adds it (again), with these packs
-          }
-          if (!hasIt(tr, li)) {
+          li.setAttribute('data-upp', src.u || src.upp);
+          if (!sameItem(itemOf(tr), src)) {
             swap(tr, li);
           }
         }
@@ -3473,9 +3111,6 @@
         }
         if (price) {
           price.value = src.p;
-        }
-        if (orders && tr.hasAttribute('data-kg-new')) {
-          copied(tr, src);
         }
         dirty();
         totals();
@@ -3513,7 +3148,6 @@
       // A choice of the empty line's box (its fragment's data-* copied to the list's line): a new line, filled in place, under the others.
       // A scan with Enter ($scan): the same new item scanned again is one pack more on its line; the cursor stays in the box, for the next.
       take: function (li, scan) {
-        say(box.input, '', true); // chosen: what was said about the words in the box goes
         var it = fromLi(li);
         var same = null;
         if (scan) {
@@ -3607,7 +3241,7 @@
         li.id = list.id + '-' + n++;
         li.setAttribute('role', 'option');
         li.setAttribute('aria-selected', 'false');
-        each(['data-label', 'data-si', 'data-sku', 'data-name', 'data-code', 'data-pack', 'data-upp', 'data-their', 'data-price', 'data-unit', 'data-stock', 'data-coming'], function (name) {
+        each(['data-label', 'data-si', 'data-sku', 'data-name', 'data-code', 'data-pack', 'data-upp', 'data-their', 'data-price', 'data-stock', 'data-coming'], function (name) {
           li.setAttribute(name, o.getAttribute(name) || '');
         });
         var part = function (cls) { var p = o.querySelector('.' + cls); return p ? p.textContent.trim() : ''; };
@@ -3809,32 +3443,6 @@
     }
   });
 
-  // What Confirm asks about (po_free_ask, docs/decisions.md SP10): the page opens at its top, the question and its tick in sight. The browser
-  // alone would scroll to the first price box to type in (autofocus), on a long order far under the question. The cursor goes in that box only
-  // when it is in sight too (not under the bar at the bottom: the page's scroll-padding), else on the question; nothing scrolls for it.
-  (function () {
-    var ask = document.getElementById('po-free');
-    var box = ask ? document.querySelector('input[data-kg-cell="price"][autofocus]') : null;
-    var on = document.activeElement;
-    if (!ask || (on && on !== box && on !== document.body && on !== document.documentElement)) {
-      return; // no question on the page, or the person is in a box already
-    }
-    var pad = window.getComputedStyle(document.documentElement);
-    var top = parseFloat(pad.scrollPaddingTop) || 0;
-    var bottom = window.innerHeight - (parseFloat(pad.scrollPaddingBottom) || 0);
-    var seen = function (el) { var r = el.getBoundingClientRect(); return r.top >= top && r.bottom <= bottom; };
-    window.scrollTo(0, 0);
-    if (!seen(ask)) {
-      ask.scrollIntoView({ block: 'nearest' });
-    }
-    if (box && seen(box)) {
-      box.focus({ preventScroll: true });
-      return;
-    }
-    ask.setAttribute('tabindex', '-1');
-    ask.focus({ preventScroll: true });
-  })();
-
   // The supplier invoice's "From" (docs/decisions.md PV): every open delivery and order, each naming its supplier (data-supplier), so the
   // plain select works without the script; here only the chosen supplier's are offered (the others hidden and switched off), and a choice
   // of another supplier's goes when the supplier changes. The server refuses another supplier's document anyway.
@@ -4006,10 +3614,6 @@
         }
         var by = ev.submitter || null;
         if (by && by.hasAttribute('data-kg-final') && empty()) {
-          if (kb.grid && kb.grid.chosen && !kb.grid.chosen()) {
-            stop(ev); // words in an item box that are no item: said first, nothing is asked yet
-            return;
-          }
           stop(ev);
           ask.hidden = false;
           (cancel || ask).focus();
@@ -5998,1775 +5602,6 @@
     }
   })();
   // ==== end search-match-ux ==========================================================================================================
-
-  var bondLines = null; // the lines of a Bond form as bond-easy wired them (used by scan-take-out, after it)
-  // ==== bond-easy (CW-1306; docs/decisions.md BE1-BE12): the Bond forms' dropdowns with a search bar, their lines, the items allowed ====
-  // The owner, 23 Dec 2026: "show the drop down list as normal drop down with search bar so easy to search the product with product name
-  // and all". A box marked data-bond-pick (product | from | into | tick) is hidden and keeps its name and what it posts; in its place
-  // stands a field that looks like a closed dropdown (.bp-field: the words, or the choice in full, and an arrow). A click, Enter, Space, Down,
-  // Up or any letter opens ONE panel at the page's top level: a search bar at its top with the cursor in it, the choices under it, already
-  // there before anything is typed (the fragment of the box's data-url, a path of /ui/bond/choices/), then one line of words. Not combo():
-  // there the box typed in is the box of the form and stays in sight; here it is the list's own, the form's box holds only a choice. The one
-  // list open at a time is still comboOpen (it follows its field, a press elsewhere shuts it), so no two lists are ever open.
-  // Keys in the search bar: Down and Up move, Enter chooses the one marked, else the one named exactly (a scanned barcode or place label), else the
-  // only one (never for a whole place code or a barcode: BE29), else marks the first; Enter waits for an answer on its way, so a scanner's Enter is never
-  // lost. Escape shuts the list and nothing else.
-  // Words typed and not chosen are given up with Escape or Close only (BE21): left any other way they stay in the box, marked, and the server refuses the
-  // line or knows the barcode; over a choice made before, the Save pressed at that moment is held and the list comes back with them.
-  // Every word comes from the page (div[data-bond-words], the fragment's lines); nothing here posts anything: the server judges every line as before.
-  (function () {
-    var said = document.querySelector('[data-bond-words]');
-    if (!said || !window.fetch || !window.DOMParser) {
-      return;
-    }
-    var word = function (name) { return said.getAttribute('data-' + name) || ''; };
-    var fill = function (text, args) {
-      var i = 0;
-      return text.replace(/%s/g, function () { return String(args[i++]); });
-    };
-    var commas = function (n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
-    // Units as typed ("3,600", "3 600") as the number the server takes, or 0. Only thousands are taken out: "3,6" stays as typed and is refused (BE21).
-    var plain = function (text) {
-      var t = text.trim();
-      return /^[0-9]{1,3}([,\s])[0-9]{3}(?:\1[0-9]{3})*$/.test(t) ? t.replace(/[,\s]/g, '') : t;
-    };
-    var amount = function (text) { return /^[1-9][0-9]{0,6}$/.test(plain(text)) ? parseInt(plain(text), 10) : 0; };
-    var make = function (tag, cls, text) {
-      var el = document.createElement(tag);
-      if (cls) {
-        el.className = cls;
-      }
-      if (text !== undefined) {
-        el.textContent = text;
-      }
-      return el;
-    };
-    var empty = function (el) {
-      while (el.firstChild) {
-        el.removeChild(el.firstChild);
-      }
-    };
-    var fire = function (el) {
-      each(['input', 'change'], function (name) { el.dispatchEvent(new window.Event(name, { bubbles: true })); });
-    };
-    var SLOW = 5000; // no answer after this: the request is over (the scan bar's too)
-    // What a box's text names, as the server writes it: "CW-000123 Name", "A1-3 Name". A CW number as the server reads it (BondViews::cwNumber).
-    var parts = function (field) {
-      var m = (field.kind === 'product' ? /^(CW-(?!000000)(?:[0-9]{6}|[1-9][0-9]{6,8}))(?:\s+([\s\S]*))?$/i : /^(\S+)(?:\s+([\s\S]*))?$/).exec(field.box.value.trim());
-      return m ? { code: m[1].toUpperCase(), name: (m[2] || '').trim() } : { code: '', name: field.box.value.trim() };
-    };
-    var skuOf = function (field) {
-      var m = field ? /^CW-0*([1-9][0-9]*)$/.exec(parts(field).code) : null;
-      return m ? m[1] : null;
-    };
-
-    var fields = [];
-    var fieldOf = function (box) {
-      for (var i = 0; i < fields.length; i++) {
-        if (fields[i].box === box) {
-          return fields[i];
-        }
-      }
-      return null;
-    };
-    // Whether the box holds words nobody chose: left in the list, or sent back by the server (it writes a product with its CW number).
-    var loose = function (field) {
-      return field.kind !== 'tick' && field.box.value.trim() !== '' && (field.loose || (field.kind === 'product' && parts(field).code === ''));
-    };
-    var inRow = function (row, kind) {
-      return row ? fieldOf(row.querySelector('input[data-bond-pick="' + kind + '"]')) : null;
-    };
-
-    // ---- the panel: one for the page -------------------------------------------------------------------------------------------------
-    var panel = make('div', 'bp-panel');
-    var top = make('div', 'bp-find');
-    var bar = make('span', 'bp-bar');
-    var icon = make('span', 'ico ico-search');
-    var find = make('input');
-    var shutter = make('button', 'btn', word('close'));
-    var rows = make('ul', 'bp-list');
-    var says = make('p', 'bp-says');
-    icon.setAttribute('aria-hidden', 'true');
-    find.type = 'text';
-    find.maxLength = 100;
-    find.setAttribute('autocomplete', 'off');
-    find.setAttribute('autocapitalize', 'off');
-    find.setAttribute('spellcheck', 'false');
-    find.setAttribute('enterkeyhint', 'search');
-    find.setAttribute('role', 'combobox');
-    find.setAttribute('aria-autocomplete', 'list');
-    find.setAttribute('aria-controls', 'bond-pick-list');
-    find.setAttribute('aria-expanded', 'false');
-    shutter.type = 'button';
-    rows.id = 'bond-pick-list';
-    rows.setAttribute('role', 'listbox');
-    says.setAttribute('role', 'status');
-    bar.appendChild(icon);
-    bar.appendChild(find);
-    top.appendChild(bar);
-    top.appendChild(shutter);
-    panel.appendChild(top);
-    panel.appendChild(rows);
-    panel.appendChild(says);
-    panel.hidden = true;
-    document.body.appendChild(panel);
-
-    var opened = null; // the field whose list is open, or null
-    var turn = 0; // an answer asked for before the last one is dropped
-    var timer = 0;
-    var waiting = false; // the answer to the words in the bar is on its way
-    var enterNext = false; // Enter was pressed meanwhile: it acts when the answer is there
-    var later = []; // the keys pressed after that Enter (the next label): fed on when it has acted
-    var chosen = false; // whether that Enter chose something
-    var left = null; // words typed over a choice, their list shut by this very press: a Save it makes is held
-    var again = null; // the sentence of the scans to be read again, on a form without a scan bar (BE29)
-    var active = null; // the choice the keys are on
-    var ticks = null; // the ticked items of "Allow items" (below), or null
-
-    var can = function (li) { return li.getAttribute('aria-disabled') !== 'true'; };
-    var choices = function () { return Array.prototype.filter.call(rows.children, can); };
-    var mark = function (li) {
-      active = li || null;
-      each(rows.children, function (o) {
-        o.classList.toggle('is-active', o === active);
-        if (!ticks || !opened || opened.kind !== 'tick') {
-          o.setAttribute('aria-selected', o === active ? 'true' : 'false');
-        }
-      });
-      if (!active) {
-        find.removeAttribute('aria-activedescendant');
-        return;
-      }
-      find.setAttribute('aria-activedescendant', active.id);
-      if (active.offsetTop < rows.scrollTop) {
-        rows.scrollTop = active.offsetTop;
-      } else if (active.offsetTop + active.offsetHeight > rows.scrollTop + rows.clientHeight) {
-        rows.scrollTop = active.offsetTop + active.offsetHeight - rows.clientHeight;
-      }
-    };
-    // Where the panel stands. Wide: under its field (above it when there is more room there, then at a fixed height so that the search bar never
-    // jumps while the list changes), at least as wide as the field. A phone: a sheet at the top of what the keyboard leaves free (visualViewport).
-    var place = function () {
-      if (!opened) {
-        return;
-      }
-      var root = document.documentElement;
-      var css = window.getComputedStyle(root);
-      var zoom = parseFloat(css.getPropertyValue('--zoom')) || 1; // measured on the screen, set in the page (drawn at --zoom), as the lists' place()
-      var rem = (parseFloat(css.fontSize) || 16) * zoom;
-      var vw = root.clientWidth || window.innerWidth;
-      var view = window.visualViewport;
-      var from = view ? view.offsetTop : 0;
-      var to = view ? view.offsetTop + view.height : window.innerHeight;
-      var set = function (left, y, width, max, height) {
-        panel.style.left = left / zoom + 'px';
-        panel.style.top = y / zoom + 'px';
-        panel.style.width = width / zoom + 'px';
-        panel.style.maxHeight = max / zoom + 'px';
-        panel.style.height = height ? height / zoom + 'px' : '';
-      };
-      if (!isWide()) {
-        set(8, from + 8, vw - 16, Math.max(160, to - from - 16));
-        return;
-      }
-      var r = opened.face.getBoundingClientRect();
-      if ((r.bottom < 0 || r.top > window.innerHeight) && window.matchMedia('(pointer: fine)').matches) {
-        leave(); // scrolled out of sight (never on a touch screen: there its own keyboard moves the page)
-        return;
-      }
-      var least = opened.kind === 'from' || opened.kind === 'into' ? 26 : 36;
-      // never over the menu: from the form's own left edge on, and no wider than the room there
-      var form = opened.face.closest('form');
-      var edge = Math.max(16, Math.min(r.left, form ? form.getBoundingClientRect().left : r.left));
-      var wideAs = Math.min(Math.max(least * rem, r.width), vw - 16 - edge);
-      var start = Math.max(edge, Math.min(r.left, vw - 16 - wideAs));
-      var below = to - r.bottom - 12;
-      var above = r.top - from - 12;
-      if (below < 15 * rem && above > below) {
-        var high = Math.max(160, Math.min(26 * rem, above));
-        set(start, Math.max(from + 8, r.top - 4 - high), wideAs, high, high);
-      } else {
-        set(start, Math.min(r.bottom + 4, Math.max(from + 8, to - 172)), wideAs, Math.max(160, Math.min(30 * rem, below)));
-      }
-    };
-    // Keys read behind an Enter as the scans they are; `tail`: the last one, its Enter not here yet.
-    var scansOf = function (keys) {
-      var all = keys.map(function (key) { return key === 'Enter' ? '\n' : key; }).join('').split('\n');
-      var tail = all.pop();
-      return { all: all.map(function (s) { return s.trim(); }).filter(function (s) { return s !== ''; }), tail: tail };
-    };
-    // Scans no list and no box is there for, on a form without a scan bar: named beside `el` (the units still to be typed) until the next choice (BE29).
-    var readAgain = function (scans, el) {
-      if (again) {
-        again.parentNode.removeChild(again);
-        again = null;
-      }
-      if (scans.length > 0) {
-        again = make('span', 'bond-over');
-        again.setAttribute('data-bond-behind', '');
-        again.setAttribute('role', 'status');
-        el.parentNode.appendChild(again);
-        again.textContent = fill(word('behind'), [scans.join(', ')]);
-      }
-    };
-    // Shut; `back`: the cursor goes back to the field it belongs to.
-    var close = function (back) {
-      if (!opened) {
-        return;
-      }
-      var was = opened;
-      opened = null;
-      turn++;
-      window.clearTimeout(timer);
-      var kept = back ? [] : later; // left by a press while an Enter in it waited: the scans behind that Enter (Escape and Close give up all of it)
-      waiting = enterNext = false;
-      later = [];
-      panel.hidden = true;
-      find.setAttribute('aria-expanded', 'false');
-      was.face.setAttribute('aria-expanded', 'false');
-      if (comboOpen === was.mine) {
-        comboOpen = null;
-      }
-      mark(null);
-      empty(rows);
-      says.textContent = '';
-      if (back) {
-        was.face.focus();
-      }
-      if (kept.length > 0 && bondLines && bondLines.kept) {
-        bondLines.kept(kept); // New take-out: none is dropped unsaid (scan-take-out, below)
-      } else if (kept.length > 0) {
-        var on = was.box.closest('tr');
-        readAgain(scansOf(kept.concat('Enter')).all, (on && on.querySelector('input[name^="qty_"], input[data-bond-next]')) || was.face);
-      }
-      if (was.pick) { // opened by a scan (scan-take-out, below) and shut without a choice
-        var pick = was.pick;
-        was.pick = null;
-        pick(null);
-      }
-      if (bondLines && bondLines.shut) {
-        bondLines.shut(); // a choice of the scan bar may be waiting for it
-      }
-    };
-    // The list left for something else on the page, not given up: words nobody chose stay (BE21).
-    var leave = function (pressed) {
-      var field = opened;
-      var text = find.value.trim();
-      close(false);
-      if (!field || field.kind === 'tick' || !field.wrap) { // (no wrap: the products of a scanned place, no box of the form)
-        return;
-      }
-      if (field.box.value.trim() === '' || loose(field)) {
-        if (text !== field.box.value.trim()) {
-          put(field, text, null, true);
-        }
-      } else if (text !== '' && pressed) {
-        left = { field: field, text: text, now: true };
-      }
-    };
-    // A place another line of this form uses already: said, and after the empty ones (BE25).
-    var usedPlaces = function () {
-      var form = opened.kind === 'into' ? opened.box.closest('form[data-bond-form]') : null;
-      var at = {};
-      each(form ? form.querySelectorAll('tr[data-bond-line]') : [], function (row, i) {
-        var f = inRow(row, 'into');
-        var code = f && f !== opened && !loose(f) ? parts(f).code : '';
-        if (code !== '' && !at[code]) {
-          at[code] = i + 1;
-        }
-      });
-      var lastEmpty = null;
-      var moved = [];
-      each(rows.children, function (li) {
-        var no = at[li.getAttribute('data-code') || ''];
-        var has = li.querySelector('.bp-code');
-        if (no && has) {
-          has.textContent = has.textContent.trim() + ', ' + fill(word('on-line'), [no]);
-        }
-        if (li.hasAttribute('data-empty')) {
-          lastEmpty = li;
-          if (no && find.value.trim() === '') {
-            moved.push(li);
-          }
-        }
-      });
-      var after = lastEmpty ? lastEmpty.nextSibling : null;
-      each(moved, function (li) { rows.insertBefore(li, after); });
-    };
-    // The line under the list: the answer's words, and its one link (who may allow an item: that page, in a tab of its own).
-    var say = function (line) {
-      var a = line ? line.querySelector('a[href^="/ui/"]') : null;
-      says.textContent = line ? (a ? line.textContent.replace(a.textContent, '') : line.textContent).trim() : '';
-      if (a) {
-        var link = make('a', '', a.textContent.trim());
-        link.href = a.getAttribute('href');
-        link.target = '_blank';
-        link.rel = 'noopener';
-        says.appendChild(document.createTextNode(' '));
-        says.appendChild(link);
-      }
-    };
-    var draw = function (node) {
-      var list = node.querySelector('ul[data-bond-choices]');
-      var line = node.querySelector('[data-bond-says]');
-      var now = opened.kind === 'tick' ? '' : parts(opened).code;
-      var row = opened.box.closest('tr');
-      var out = opened.kind === 'into' ? inRow(row, 'from') : null; // a move's To never offers the place it comes from
-      var skip = out ? parts(out).code : '';
-      var current = null;
-      var hidden = false;
-      empty(rows);
-      each(list ? Array.prototype.slice.call(list.children) : [], function (li, i) {
-        var code = li.getAttribute('data-code') || '';
-        if (skip !== '' && code === skip) {
-          hidden = true;
-          return;
-        }
-        li.id = 'bond-pick-' + i;
-        li.setAttribute('role', 'option');
-        li.setAttribute('aria-selected', 'false');
-        if (li.hasAttribute('data-off')) {
-          li.setAttribute('aria-disabled', 'true');
-        }
-        if (now !== '' && code === now && can(li)) {
-          li.classList.add('is-now');
-          current = li;
-        }
-        rows.appendChild(li);
-      });
-      usedPlaces();
-      if (hidden && !rows.firstChild) {
-        says.textContent = word('same');
-      } else {
-        say(line);
-      }
-      if (opened.lost) { // a question of the scan bar asked again (scan-take-out, below)
-        says.appendChild(document.createTextNode(' ' + opened.lost));
-      }
-      if (ticks && opened.kind === 'tick') {
-        ticks.show();
-      }
-      mark(find.value.trim() === '' ? current : null);
-      if (!active) {
-        rows.scrollTop = 0;
-      }
-    };
-    // Enter found nothing to choose: a form with a scan bar takes it from here (scan-take-out, below); on any other form the text is selected, so that the next
-    // scan takes its place and is not typed on behind it (BE28)
-    var missed = function (off) {
-      if (bondLines && bondLines.missed) {
-        bondLines.missed(opened, find, off);
-      } else {
-        find.select();
-      }
-    };
-    // A whole place code ("A1-1", "a1") or a barcode names its own row or none: Enter never takes another row for it, not the only one there is, and says
-    // so (BE29); where a product is asked a place's label names none ("A2" is in "Papaya 20mg", its space taken out). The arrows and a click choose any
-    // row. '' for any other text, the sentence for these.
-    var notHere = function () {
-      var text = find.value.trim();
-      var places = opened.kind === 'from' || opened.kind === 'into';
-      var code = (places ? text.replace(/\s+/g, '') : text).toUpperCase(); // (words with a space, "a 2", are a product's)
-      var label = /^[A-Z]{1,2}[1-9](-[1-9][0-9]?)?$/.test(code);
-      if (!places && label) {
-        return fill(word('label'), [code]);
-      }
-      if (!rows.firstChild) {
-        return ''; // the answer's own words say it
-      }
-      if (!places) {
-        return /^[0-9]{8,}$/.test(text) ? word('no-barcode') : '';
-      }
-      if (!label) {
-        return '';
-      }
-      var out = opened.kind === 'into' ? inRow(opened.box.closest('tr'), 'from') : null; // (left out of a move's To)
-      return word(opened.kind === 'from' ? 'no-from' : (out && parts(out).code === code ? 'same' : 'no-place'));
-    };
-    var enter = function () {
-      var all = choices();
-      var exact = Array.prototype.filter.call(rows.children, function (li) { return li.hasAttribute('data-exact'); });
-      var none = exact.length === 0 ? notHere() : '';
-      if (active) {
-        choose(active);
-      } else if (exact.length === 1) {
-        if (can(exact[0])) {
-          choose(exact[0]);
-        } else {
-          var why = exact[0].querySelector('.bp-why');
-          says.textContent = (exact[0].getAttribute('data-code') || '') + ': ' + (why ? why.textContent.trim() : '');
-          missed(true);
-        }
-      } else if (none !== '') {
-        says.textContent = none;
-        missed(false);
-      } else if (all.length === 1 && find.value.trim() !== '') {
-        choose(all[0]);
-      } else if (all.length > 0) {
-        mark(all[0]);
-      } else {
-        missed(false);
-      }
-    };
-    // Enter in the search bar: at once, or when the answer on its way is there
-    var press = function () {
-      if (!waiting) {
-        enter();
-        return;
-      }
-      enterNext = true;
-      if (timer) {
-        load(); // a scanner's Enter comes right after its last key: ask now, choose when the answer is there
-      }
-    };
-    var load = function () {
-      window.clearTimeout(timer);
-      timer = 0;
-      var mine = ++turn;
-      var url = opened.url;
-      var pressed = enterNext;
-      var sku = opened.kind === 'from' || opened.kind === 'into' ? skuOf(inRow(opened.box.closest('tr'), 'product')) : null;
-      if (opened.kind === 'into' && sku !== null) {
-        url += '&item=' + sku; // a place too full for it is not offered
-      } else if (opened.kind === 'from') {
-        if (sku === null) {
-          waiting = enterNext = false;
-          later = [];
-          empty(rows);
-          says.textContent = word('item-first');
-          if (pressed) {
-            missed(false);
-          }
-          return;
-        }
-        url += '&item=' + sku;
-      }
-      waiting = true;
-      rows.setAttribute('aria-busy', 'true');
-      window.setTimeout(function () {
-        if (mine === turn && waiting && !rows.firstChild) {
-          says.textContent = word('loading');
-        }
-      }, 150);
-      // Refused, no connection, or no answer in time (a late one is dropped): said, and the scans behind its Enter go on. Typing again, or opening the list
-      // again, asks again (BE29).
-      var failed = function () {
-        window.clearTimeout(slow);
-        if (mine !== turn || !opened) {
-          return;
-        }
-        turn++;
-        pressed = enterNext;
-        var keys = later;
-        var asked = opened;
-        waiting = enterNext = chosen = false;
-        later = [];
-        rows.removeAttribute('aria-busy');
-        mark(null);
-        empty(rows);
-        says.textContent = (word('failed') + ' ' + (opened.lost || '')).trim();
-        place();
-        if (pressed) {
-          missed(true);
-          feed(keys, asked, true);
-        }
-      };
-      var slow = window.setTimeout(failed, SLOW);
-      fragment(url + (url.indexOf('?') < 0 ? '?' : '&') + 'q=' + encodeURIComponent(find.value.trim()), '[data-bond-fragment]')
-        .then(function (node) {
-          window.clearTimeout(slow);
-          if (mine !== turn || !opened) {
-            return;
-          }
-          waiting = false;
-          rows.removeAttribute('aria-busy');
-          draw(node);
-          place();
-          if (enterNext) {
-            enterNext = false;
-            var keys = later;
-            var asked = opened;
-            later = [];
-            chosen = false;
-            enter();
-            feed(keys, asked);
-          }
-        })
-        .catch(failed);
-    };
-    var open = function (field, typed) {
-      if (comboOpen) {
-        comboOpen.close(); // another list, of this block or of combo()
-      }
-      left = null;
-      opened = field;
-      comboOpen = field.mine;
-      var product = field.kind === 'product' || field.kind === 'tick';
-      find.value = typed || '';
-      find.placeholder = word(product ? 'find-product' : 'find-place');
-      find.setAttribute('aria-label', word(product ? 'find-product' : 'find-place'));
-      rows.setAttribute('aria-label', field.label);
-      rows.classList.toggle('with-ticks', field.kind === 'tick');
-      if (field.kind === 'tick') {
-        rows.setAttribute('aria-multiselectable', 'true');
-      } else {
-        rows.removeAttribute('aria-multiselectable');
-      }
-      shutter.textContent = word(field.kind === 'tick' ? 'done' : 'close');
-      panel.hidden = false;
-      field.face.setAttribute('aria-expanded', 'true');
-      find.setAttribute('aria-expanded', 'true');
-      place();
-      find.focus();
-      load();
-    };
-    // The keys that came after an Enter whose answer was still on its way (a scanner reads the next label within half a second), now that it has acted:
-    // nothing was chosen: letters go on with the words, a whole scan is not part of them and is named, to be read again (BE29); else each one where the
-    // cursor would have been: the next list, the units (figures only), the next line. The label of the only place, filled in by itself meanwhile, is that
-    // place; another label is looked up there and said. What has neither a list nor a box there (the next line's scans before this one's units) is named.
-    // `lost`: the list did not load.
-    var feed = function (keys, asked, lost) {
-      if (keys.length === 0) {
-        return;
-      }
-      if (bondLines && bondLines.feed) { // New take-out: no label is dropped there (scan-take-out, below)
-        bondLines.feed(keys, chosen, asked, lost);
-        return;
-      }
-      var end = keys.indexOf('Enter');
-      var text = (end < 0 ? keys : keys.slice(0, end)).join('');
-      var rest = end < 0 ? [] : keys.slice(end + 1);
-      if (!chosen) {
-        var scans = scansOf(keys);
-        text = scans.tail; // no Enter yet: the start of the next scan, or of the next word
-        if (!opened) {
-          return;
-        }
-        if (scans.all.length > 0) {
-          says.textContent = (says.textContent + ' ' + fill(word('behind'), [scans.all.join(', ')])).trim();
-        }
-        if (text !== '') {
-          find.value = ((find.selectionStart < find.selectionEnd ? '' : find.value) + text).slice(0, find.maxLength); // (nothing found: selected, these take its place)
-          find.dispatchEvent(new window.Event('input', { bubbles: true }));
-        }
-        return;
-      }
-      if (text.trim() === '') {
-        feed(rest, null); // a scanner that ends with two Enters
-        return;
-      }
-      var at = document.activeElement;
-      var row = at ? at.closest('tr') : null;
-      var units = !opened && at && at.matches('input[name^="qty_"], input[data-bond-next]');
-      var out = asked && asked.kind === 'product' ? inRow(asked.box.closest('tr'), 'from') : null; // filled in with the product
-      if (out && out.box.value.trim() !== '' && text.trim().toUpperCase() === parts(out).code) {
-        feed(rest, null);
-        return;
-      }
-      if (units && /^[0-9]{1,7}$/.test(text)) {
-        at.value = text;
-        fire(at);
-        if (end >= 0) {
-          at.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-          feed(rest, null);
-        }
-        return;
-      }
-      var to = opened || (units ? (out && out.box.value.trim() !== '' && row === out.box.closest('tr') ? out : null) : (at ? faceOf(at) : null));
-      if (!to) {
-        var over = scansOf(keys);
-        readAgain(over.all, at);
-        if (units && over.tail !== '') { // still being read: the rest of it comes here, and a barcode's last figures alone would be units
-          at.value = over.tail;
-          fire(at);
-        }
-        return;
-      }
-      if (opened === to) {
-        find.value = text;
-        load();
-      } else {
-        open(to, text);
-      }
-      if (end >= 0 && waiting) {
-        enterNext = true;
-        later = rest;
-      }
-    };
-    var faceOf = function (el) {
-      for (var i = 0; i < fields.length; i++) {
-        if (fields[i].face === el) {
-          return fields[i];
-        }
-      }
-      return null;
-    };
-    panel.addEventListener('keydown', function (ev) {
-      if (!opened || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey) {
-        return;
-      }
-      if (ev.key === 'Enter' && ev.repeat && ev.target === find) {
-        ev.preventDefault(); // held down: one Enter is one choice, not the first of the next list too
-        ev.stopPropagation();
-      } else if (enterNext && waiting && ev.target === find) {
-        if (ev.key === 'Enter' || ev.key.length === 1) {
-          later.push(ev.key);
-        } else if (ev.key === 'Tab' && !ev.shiftKey && later.length > 0 && bondLines && bondLines.feed) {
-          later.push('Enter'); // a scanner that ends with Tab (SC11)
-        } else if (ev.key !== 'Backspace' || later.length === 0) {
-          return;
-        } else {
-          later.pop();
-        }
-        ev.preventDefault();
-        ev.stopPropagation();
-      } else if (ev.target !== find && (ev.key === 'Escape' || (ev.key === 'Tab' && !ev.shiftKey))) {
-        // on the link under the list
-        if (ev.key === 'Escape') {
-          ev.preventDefault();
-          ev.stopPropagation();
-        }
-        close(true);
-      }
-    }, true);
-    // Back from that link's tab with the item allowed: the same words are looked up again.
-    window.addEventListener('focus', function () {
-      if (opened && says.querySelector('a')) {
-        load();
-      }
-    });
-    find.addEventListener('input', function () {
-      if (!opened) {
-        return;
-      }
-      window.clearTimeout(timer);
-      turn++; // the words changed: no answer asked for before them is drawn
-      waiting = true;
-      enterNext = false;
-      later = [];
-      mark(null);
-      timer = window.setTimeout(load, 200);
-    });
-    find.addEventListener('keydown', function (ev) {
-      if (!opened || ev.isComposing) {
-        return;
-      }
-      var all = choices();
-      var at = all.indexOf(active);
-      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-        ev.preventDefault();
-        if (all.length > 0) {
-          mark(ev.key === 'ArrowDown' ? all[Math.min(at + 1, all.length - 1)] : all[at < 0 ? all.length - 1 : Math.max(at - 1, 0)]);
-        }
-      } else if (ev.key === 'Enter') {
-        ev.preventDefault();
-        press();
-      } else if (ev.key === 'Escape') {
-        ev.preventDefault();
-        ev.stopPropagation(); // this list only, not the drawer it may stand in
-        close(true);
-      } else if (ev.key === 'Tab' && (ev.shiftKey || !says.querySelector('a'))) {
-        var on = opened.face;
-        leave();
-        on.focus(); // back on the field: the browser's own Tab goes on from there
-      }
-    });
-    // A press in the panel keeps the cursor in the search bar; a click or a tap chooses.
-    panel.addEventListener('mousedown', function (ev) {
-      if (ev.target !== find) {
-        ev.preventDefault();
-      }
-    });
-    // The press that shut a list over a choice (just heard by the page's own listener) may be on Save; any later press, or a key in the form, is not that one.
-    document.addEventListener('mousedown', function () {
-      if (left && left.now) {
-        left.now = false;
-      } else {
-        left = null;
-      }
-    }, true);
-    var keyed = function () { left = null; }; // heard by the form itself: the site has one layer of keys (KG13)
-    var heldBack = function (ev, form) {
-      if (left === null || !form.contains(left.field.box)) {
-        return false;
-      }
-      var back = left;
-      ev.preventDefault();
-      open(back.field, back.text);
-      return true;
-    };
-    rows.addEventListener('click', function (ev) {
-      var li = ev.target && ev.target.closest ? ev.target.closest('li[role="option"]') : null;
-      if (li && can(li)) {
-        choose(li, true);
-      }
-    });
-    shutter.setAttribute('tabindex', '-1');
-    shutter.addEventListener('click', function () { close(true); });
-    document.addEventListener('focusin', function (ev) {
-      if (opened && !panel.contains(ev.target) && ev.target !== opened.face) {
-        leave();
-      }
-    });
-    if (window.visualViewport) {
-      each(['resize', 'scroll'], function (name) { window.visualViewport.addEventListener(name, place); });
-    }
-
-    // ---- a field: the closed dropdown in the box's place -------------------------------------------------------------------------------
-    var redraw = function (field) {
-      var p = parts(field);
-      var full = field.kind !== 'tick' && field.box.value.trim() !== '';
-      empty(field.face);
-      var words = full && loose(field);
-      if (!full) {
-        field.face.appendChild(make('span', 'bp-ask', field.ask));
-      } else if (words) {
-        field.face.appendChild(make('span', 'bp-name', field.box.value.trim()));
-        field.face.appendChild(make('span', 'bp-code', word('not-chosen')));
-      } else if (field.kind === 'product') {
-        field.face.appendChild(make('span', 'bp-name', p.name || p.code));
-        if (p.name !== '' && p.code !== '') {
-          field.face.appendChild(make('span', 'bp-code', p.code));
-        }
-      } else {
-        var line = make('span', 'bp-name', p.code || p.name);
-        if (p.code !== '' && p.name !== '') {
-          line.appendChild(document.createTextNode(' '));
-          line.appendChild(make('span', 'bp-own', p.name));
-        }
-        field.face.appendChild(line);
-      }
-      field.face.setAttribute('aria-label', field.label + ': ' + (full ? (p.code !== '' && field.kind === 'product' ? p.name + ' ' + p.code : field.box.value.trim()) : field.ask)
-        + (words ? '. ' + word('not-chosen') : ''));
-      field.wrap.classList.toggle('is-loose', words);
-      field.wrap.classList.toggle('has-clear', full);
-      field.clear.hidden = !full;
-    };
-    // A new choice (or none): what the box posts, its figure, the field; the page's guard of unsaved changes and the lines hear of it.
-    // `words`: typed, not chosen.
-    var put = function (field, value, units, words) {
-      field.box.value = value;
-      field.loose = words === true;
-      if (units === null) {
-        field.box.removeAttribute('data-units');
-      } else {
-        field.box.setAttribute('data-units', units);
-      }
-      redraw(field);
-      fire(field.box);
-    };
-    var wipe = function (field) {
-      var row = field.box.closest('tr');
-      if (field.kind === 'product' && row) {
-        // A line without its product is an empty line: nothing of it is left to be sent
-        each(['from', 'into'], function (kind) {
-          var other = inRow(row, kind);
-          if (other) {
-            put(other, '', null);
-          }
-        });
-        each(row.querySelectorAll('input[name]'), function (el) { // its units; on a count sheet its count and its reason
-          if (el.type === 'text' && !fieldOf(el)) {
-            el.value = '';
-          }
-        });
-      }
-      put(field, '', null);
-      field.face.focus();
-    };
-    var takeOver = function (box) {
-      var kind = box.getAttribute('data-bond-pick');
-      var url = box.getAttribute('data-url') || '';
-      if (url.indexOf('/ui/bond/choices/') !== 0 || fieldOf(box)) {
-        return;
-      }
-      var name = box.id !== '' ? document.querySelector('label[for="' + box.id + '"]') : null;
-      var field = { box: box, kind: kind, url: url, wrap: make('div', 'bp-field'), face: make('button', 'bp-box'), clear: make('button', 'bp-clear', '\u00d7'),
-        label: box.getAttribute('aria-label') || (name ? name.textContent.trim() : ''), ask: word(kind === 'product' ? 'product' : (kind === 'tick' ? 'products' : (box.closest('form[data-bond-form="move"]') ? 'choose' : 'place'))) }; // a move's two columns are narrow
-      field.mine = { input: field.face, list: panel, close: function () { leave(true); }, place: place };
-      field.face.type = field.clear.type = 'button';
-      field.face.setAttribute('aria-haspopup', 'listbox');
-      field.face.setAttribute('aria-expanded', 'false');
-      field.face.setAttribute('aria-keyshortcuts', 'Delete');
-      field.clear.setAttribute('tabindex', '-1'); // Delete on the field does the same: no stop more for Tab on every line
-      field.clear.setAttribute('aria-label', fill(word('clear'), [field.label]));
-      field.wrap.appendChild(field.face);
-      field.wrap.appendChild(field.clear);
-      box.parentNode.insertBefore(field.wrap, box.nextSibling);
-      if (box.id !== '') {
-        field.face.id = box.id; // its label leads to the field now
-        box.removeAttribute('id');
-      }
-      box.hidden = true;
-      box.removeAttribute('list');
-      box.required = false;
-      fields.push(field);
-      redraw(field);
-      field.face.addEventListener('click', function () {
-        if (opened === field) {
-          close(true);
-        } else {
-          open(field, loose(field) ? field.box.value.trim() : '');
-        }
-      });
-      field.face.addEventListener('keydown', function (ev) {
-        if (ev.ctrlKey || ev.metaKey || ev.isComposing) {
-          return;
-        }
-        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-          ev.preventDefault();
-          open(field, loose(field) ? field.box.value.trim() : '');
-        } else if ((ev.key === 'Delete' || ev.key === 'Backspace') && !field.clear.hidden) {
-          ev.preventDefault();
-          wipe(field);
-        } else if (!ev.altKey && ev.key.length === 1 && ev.key !== ' ' && ev.key !== '/') {
-          ev.preventDefault(); // a letter, or a scanner's first figure: the list opens with it, the rest goes on in the search bar
-          ev.stopPropagation();
-          open(field, ev.key);
-        }
-      });
-      field.clear.addEventListener('click', function () { wipe(field); });
-      if (box.hasAttribute('autofocus')) {
-        box.removeAttribute('autofocus');
-        field.face.focus();
-      }
-      return field;
-    };
-
-    // ---- the lines of a put-in, take-out or move -----------------------------------------------------------------------------------------
-    var step = function (el) {
-      if (el) {
-        el.focus();
-        if (el.select) {
-          el.select();
-        }
-      }
-    };
-    // The next thing a line needs: its product, its place(s), then its units. `on`: its list opens too (BE23: after a choice in the same line; after the
-    // units the next line's product only gets the cursor, its list would lie over the button that saves).
-    var goOn = function (row, on) {
-      var next = null;
-      each(['product', 'from', 'into'], function (kind) {
-        var f = inRow(row, kind);
-        if (f && next === null && (f.box.value.trim() === '' || loose(f))) {
-          next = f;
-        }
-      });
-      if (next && on) {
-        open(next, loose(next) ? next.box.value.trim() : '');
-        return;
-      }
-      step(next ? next.face : row.querySelector('input[name^="qty_"], input[data-bond-next]'));
-    };
-    var choose = function (li, pressed) {
-      var field = opened;
-      chosen = true;
-      readAgain([]); // what was to be scanned again is being scanned, or was seen
-      if (field.kind === 'tick') {
-        ticks.turn(li, pressed);
-        return;
-      }
-      if (field.pick) { // opened by a scan: it says which line the choice goes on
-        var pick = field.pick;
-        field.pick = null;
-        close(false);
-        pick(li);
-        return;
-      }
-      var row = field.box.closest('tr');
-      var value = li.getAttribute('data-value') || '';
-      var other = field.box.value !== value;
-      close(false);
-      put(field, value, li.getAttribute('data-units'));
-      if (field.kind === 'product') {
-        var out = inRow(row, 'from');
-        if (out && other) {
-          // The place belongs to the product: the only one that holds it by itself, else it is asked
-          var one = li.getAttribute('data-one');
-          put(out, one || '', one ? li.getAttribute('data-units') : null);
-        }
-      }
-      var into = inRow(row, 'into');
-      if (into && inRow(row, 'from') && into.box.value.trim() !== '' && parts(into).code === parts(inRow(row, 'from')).code) {
-        put(into, '', null); // a move to the place it comes from: asked again
-      }
-      goOn(row, true);
-    };
-    each(document.querySelectorAll('form[data-bond-form]'), function (form) {
-      var body = form.querySelector('table.bond-form-lines > tbody');
-      var count = form.querySelector('input[data-bond-rows]');
-      var total = form.querySelector('[data-bond-total]');
-      var more = form.querySelector('[data-bond-more]');
-      var max = parseInt(form.getAttribute('data-max') || '', 10) || 1;
-      var putIn = form.getAttribute('data-bond-form') === 'put_in';
-      if (!body || !count || !body.lastElementChild) {
-        return;
-      }
-      if (more) {
-        more.parentNode.removeChild(more); // the empty line comes by itself (and Enter in the note presses Save, not this)
-      }
-      // An empty line as the server draws one, before anything is put on it: every line added is a copy of it.
-      var blank = body.lastElementChild.cloneNode(true);
-      blank.classList.remove('bond-bad');
-      each(blank.querySelectorAll('input'), function (el) {
-        each(['value', 'data-units', 'autofocus'], function (a) { el.removeAttribute(a); });
-        el.value = ''; // typed before the script came: a copy keeps it
-      });
-      each(blank.querySelectorAll('[data-bond-of], [data-bond-over]'), empty);
-      var lines = function () { return body.querySelectorAll('tr[data-bond-line]'); };
-      var used = function (row) {
-        return Array.prototype.some.call(row.querySelectorAll('input[name]'), function (el) { return el.value.trim() !== ''; });
-      };
-      var add = function () {
-        var no = lines().length + 1;
-        if (no > max) {
-          return null;
-        }
-        var row = blank.cloneNode(true);
-        each(row.querySelectorAll('input[name]'), function (el) {
-          el.setAttribute('name', el.getAttribute('name').replace(/_[0-9]+$/, '_' + no));
-          el.setAttribute('aria-label', (el.getAttribute('aria-label') || '').replace(/[0-9]+(?=[^0-9]*$)/, String(no)));
-        });
-        row.querySelector('td.c-no').textContent = String(no);
-        body.appendChild(row);
-        each(row.querySelectorAll('input[data-bond-pick]'), takeOver);
-        count.value = String(no);
-        return row;
-      };
-      // After every change: "of 3,600 there" beside the units, "Only 3,600 there." when the lines of one product and place ask for more (all of them
-      // together), the total, and an empty line under the last one used. What is here says so only: the server's refusal is the guard.
-      var refresh = function () {
-        var asked = {};
-        var n = 0;
-        var units = 0;
-        each(lines(), function (row) {
-          var item = inRow(row, 'product');
-          var out = inRow(row, 'from');
-          var qty = row.querySelector('input[name^="qty_"]');
-          var of = row.querySelector('[data-bond-of]');
-          var over = row.querySelector('[data-bond-over]');
-          var sku = skuOf(item);
-          var holder = putIn ? item : out;
-          var has = sku !== null && holder && holder.box.value.trim() !== '' && holder.box.hasAttribute('data-units') ? parseInt(holder.box.getAttribute('data-units'), 10) : null;
-          var asks = amount(qty.value);
-          var key = sku + '|' + (putIn || !out ? '' : parts(out).code);
-          asked[key] = (asked[key] || 0) + asks;
-          var tooMany = has !== null && asks > 0 && asked[key] > has;
-          var text = has === null ? '' : fill(word(putIn ? 'of-here' : 'of-there'), [commas(has)]);
-          var warn = tooMany ? fill(word(putIn ? 'over-here' : 'over-there'), [commas(has)]) : '';
-          if (of.textContent !== text) {
-            of.textContent = text;
-          }
-          if (over.textContent !== warn) {
-            over.textContent = warn;
-          }
-          qty.setAttribute('aria-invalid', tooMany ? 'true' : 'false');
-          if (sku !== null && asks > 0) {
-            n++;
-            units += asks;
-          }
-        });
-        if (total) {
-          total.hidden = n === 0;
-          total.textContent = n === 1 && units === 1 ? word('total-unit') : n === 1 ? fill(word('total-one'), [commas(units)]) : fill(word('total'), [commas(n), commas(units)]);
-        }
-        if (used(body.lastElementChild)) {
-          add();
-        }
-        // On cards one empty line is enough (app.css hides the others: .bond-rest)
-        var free = false;
-        each(lines(), function (row) {
-          var filled = used(row);
-          row.classList.toggle('bond-rest', free && !filled);
-          free = free || !filled;
-        });
-      };
-      each(form.querySelectorAll('input[data-bond-pick]'), takeOver);
-      form.addEventListener('input', refresh);
-      form.addEventListener('change', function (ev) {
-        if (ev.target && /^qty_/.test(ev.target.name || '')) {
-          ev.target.value = plain(ev.target.value); // "3,600" is 3600
-          refresh();
-        }
-      });
-      body.addEventListener('keydown', function (ev) {
-        if (ev.key !== 'Enter' || ev.isComposing || !/^qty_/.test(ev.target.name || '')) {
-          return;
-        }
-        ev.preventDefault(); // Enter goes to the next line, it never sends the form
-        var row = ev.target.closest('tr[data-bond-line]');
-        if (form.hasAttribute('data-bond-one') && Array.prototype.filter.call(lines(), used).length === 1 && used(row)) {
-          step(save); // started from a page with its product: one line is all (BE23); the next Enter presses it
-          return;
-        }
-        var next = row.nextElementSibling || add();
-        if (next && window.getComputedStyle(next).display === 'none') {
-          next = Array.prototype.filter.call(lines(), function (l) { return !used(l); })[0];
-        }
-        if (next) {
-          goOn(next);
-        }
-      });
-      var save = form.querySelector('.actions button[type="submit"]');
-      if (save) {
-        save.addEventListener('keydown', function (ev) {
-          if (ev.key === 'Enter' && ev.repeat) {
-            ev.preventDefault(); // the Enter that brought the cursor here, still held down
-          }
-        });
-      }
-      form.addEventListener('keydown', keyed, true);
-      form.addEventListener('submit', function (ev) {
-        if (heldBack(ev, form)) {
-          return;
-        }
-        each(form.querySelectorAll('input[name^="qty_"]'), function (el) { el.value = plain(el.value); });
-      });
-      refresh();
-      bondLines = { form: form, panel: panel, lines: lines, used: used, add: add, inRow: inRow, put: put, parts: parts, skuOf: skuOf, open: open, close: close, place: place,
-        slow: SLOW, scansOf: scansOf, amount: amount, plain: plain, fire: fire, fill: fill, press: press, leave: leave, opened: function () { return opened; },
-        held: function (ev) { return heldBack(ev, form); } }; // for the scan bar (scan-take-out, below): it fills these same lines
-    });
-
-    // ---- a count sheet: the items found there (no figure: a blind count); Enter goes to the next line, never sends the sheet --------------
-    each(document.querySelectorAll('form.bond-count-sheet'), function (form) {
-      each(form.querySelectorAll('input[data-bond-pick]'), takeOver);
-      form.addEventListener('keydown', keyed, true);
-      form.addEventListener('submit', function (ev) { heldBack(ev, form); });
-      form.addEventListener('keydown', function (ev) {
-        if (ev.key !== 'Enter' || ev.isComposing || !ev.target.hasAttribute || !ev.target.hasAttribute('data-bond-next')) {
-          return;
-        }
-        ev.preventDefault();
-        var next = ev.target.closest('tr').nextElementSibling;
-        if (next) {
-          goOn(next);
-        } else {
-          step(form.querySelector('button[type="submit"]'));
-        }
-      });
-    });
-
-    // ---- "Allow items in the bond": ticks, several at once, all of them or none ------------------------------------------------------------
-    each(document.querySelectorAll('form.bond-admit'), function (form) {
-      var box = form.querySelector('input[data-bond-pick="tick"]');
-      var ids = form.querySelector('input[data-bond-items]');
-      var list = form.querySelector('ul[data-bond-ticked]');
-      var go = form.querySelector('button[data-bond-go]');
-      var field = box && ids && list && go ? takeOver(box) : null;
-      if (!field) {
-        return;
-      }
-      box.value = ''; // what is ticked is what is sent
-      redraw(field);
-      var max = parseInt(ids.getAttribute('data-max') || '', 10) || 1;
-      var held = function (id) { return list.querySelector('li[data-sku="' + id + '"]'); };
-      var off = function (li) {
-        var x = make('button', 'btn sm ghost', list.getAttribute('data-untick') || '');
-        x.type = 'button';
-        x.setAttribute('aria-label', fill(list.getAttribute('data-untick-label') || '', [li.textContent.trim()]));
-        x.addEventListener('click', function () {
-          var near = li.nextElementSibling || li.previousElementSibling;
-          list.removeChild(li);
-          count();
-          step(near ? near.querySelector('button') : field.face);
-        });
-        li.appendChild(document.createTextNode(' '));
-        li.appendChild(x);
-      };
-      var count = function () {
-        var all = [];
-        each(list.children, function (li) { all.push(li.getAttribute('data-sku')); });
-        ids.value = all.join(',');
-        go.disabled = all.length === 0;
-        go.textContent = all.length === 0 ? go.getAttribute('data-none') : (all.length === 1 ? go.getAttribute('data-one') : fill(go.getAttribute('data-many') || '', [all.length]));
-        list.hidden = all.length === 0;
-      };
-      ticks = {
-        show: function () {
-          each(rows.children, function (li) { li.setAttribute('aria-selected', held(li.getAttribute('data-sku')) ? 'true' : 'false'); });
-        },
-        turn: function (li, pressed) {
-          var id = li.getAttribute('data-sku') || '';
-          var have = held(id);
-          if (have && !pressed) {
-            says.textContent = word('ticked-already'); // Enter, or its label scanned twice, only ever ticks; a click unticks
-            find.select();
-            return;
-          }
-          if (have) {
-            list.removeChild(have);
-          } else if (list.children.length >= max) {
-            says.textContent = ids.getAttribute('data-too-many') || '';
-            return;
-          } else {
-            var row = make('li');
-            row.setAttribute('data-sku', id);
-            row.appendChild(make('span', 'fp-t-name', li.getAttribute('data-value') || ''));
-            list.appendChild(row);
-            off(row);
-          }
-          count();
-          ticks.show();
-          find.select(); // the next words, or the next scan, take the place of these
-        }
-      };
-      each(list.children, off);
-      count();
-    });
-    // Back on the page with the browser's Back: the fields show what their boxes hold.
-    window.addEventListener('pageshow', function () { each(fields, redraw); });
-  })();
-  // ==== end bond-easy ================================================================================================================
-
-  // ==== scan-take-out (CW-1308; docs/decisions.md SC1-SC15): New take-out by scanning the labels of the places =======================
-  // The owner, 23 Dec 2026: "when i scan the code ... it load the product then staff just have to enter in the qunity taken". A scanner is a keyboard: it types
-  // what the label says ("A1-1") and sends Enter (or Tab). The box over the lines takes it, asks the server what is there (the fragment of
-  // /ui/bond/choices/scan: read only), and the product and the place go into the next empty line of bond-easy's form, the cursor into its units; Enter there
-  // leads back to the box. One scan at a time, the others wait their turn (`waits`); what cannot be filled is said in one sentence and nothing is filled.
-  // A scan that lands in Units, in a list, in the note or nowhere is taken from there (SC4, SC11). The words are the bar's (data-*) and the server's; nothing
-  // here sends anything. No test of the PHP side runs this: tools/bond/js/scan.js does, key by key (docs/dev.md).
-  (function () {
-    var bar = document.querySelector('[data-bond-scan]');
-    var on = bondLines;
-    if (!bar || !on || !window.fetch || !window.DOMParser) {
-      return;
-    }
-    var form = on.form;
-    var box = bar.querySelector('input');
-    var hint = bar.querySelector('.sc-hint');
-    var said = bar.querySelector('.sc-said');
-    var word = function (name, args) { return on.fill(bar.getAttribute('data-' + name) || '', args || []); };
-    // A scan: {text}; read in Units also el (that box), keep (the units left in it), sure (they stood there before the scan) and asks (some were lost)
-    var waits = []; // what was scanned while `now` is looked up or a choice is open, in order
-    var now = null; // the scan whose turn it is
-    var last = null; // the line of the last scan that found one: the cursor goes to its units
-    var notes = []; // the sentences of these scans: they stay until the next one
-    var choosing = false; // the products of a place are asked: a label read meanwhile waits too
-    var asks = null; // a choice that waits until the list someone opened by hand is shut and nobody types or presses (SC14, SC15)
-    var given = null; // the scan of a place whose products were asked, given up by this very press: a Take out it makes is held
-    var SLOW = on.slow;
-    var LABEL = /^[a-z]{1,2}[1-9](-[1-9][0-9]?)?$/i; // a place's label
-    var CODE = /^([a-z]{1,2}[1-9](-[1-9][0-9]?)?|[0-9]{8,}|(cw-|#)[0-9]+)$/i; // what a scanner reads: a label, a barcode, a CW number
-
-    // ---- what the bar says: a refusal (red), a note, "Looking up", or (heard, not seen: the marked line shows it) what was found ------------
-    var tell = function (state, text) {
-      said.setAttribute('data-state', state);
-      if (said.textContent !== text) {
-        said.textContent = text;
-      }
-      hint.hidden = text !== '' && state !== 'found';
-    };
-    var tellNotes = function () {
-      tell(notes.some(function (n) { return n.bad; }) ? 'bad' : 'note', notes.map(function (n) { return n.text; }).join(' '));
-    };
-    var note = function (text, bad, once) { // once: takes the place of the note of that name
-      notes = notes.filter(function (n) { return n.text !== text && (!once || n.once !== once); });
-      notes.push({ text: text, bad: bad, once: once });
-      tellNotes();
-    };
-    var texts = function (scans) { return scans.map(function (one) { return one.text; }).join(', '); };
-
-    // ---- the lines -------------------------------------------------------------------------------------------------------------------------
-    var unitsOf = function (row) { return row.querySelector('input[name^="qty_"]'); };
-    var numberOf = function (row) { return Array.prototype.indexOf.call(on.lines(), row) + 1; };
-    var bare = function (row) { return row.hasAttribute('data-scanned') && on.amount(unitsOf(row).value) === 0; }; // a scanned line still without its units
-    var first = function (test) { return Array.prototype.filter.call(on.lines(), test)[0] || null; };
-    var toBox = function () {
-      box.setAttribute('inputmode', 'none'); // a handheld reads the next label: its keyboard would only cover the lines (a tap on the box brings it)
-      box.focus({ preventScroll: true }); // the bar is always in sight (app.css)
-    };
-    // The cursor into a line's units, the line marked and in sight from its product's name down, right under the bar on a phone.
-    var toUnits = function (row) {
-      each(on.lines(), function (r) { r.classList.toggle('sc-now', r === row); });
-      unitsOf(row).focus({ preventScroll: true });
-      unitsOf(row).select();
-      form.style.setProperty('--sc-h', bar.offsetHeight + 'px');
-      row.scrollIntoView({ block: isWide() ? 'nearest' : 'start' });
-    };
-    // The product (and its place) of an answer or a choice onto a line: the one that has both already, else `row`, else the next empty one.
-    var fillLine = function (li, place, units, row) {
-      var code = place.split(' ')[0];
-      var same = code === '' ? null : first(function (r) {
-        return r !== row && on.skuOf(on.inRow(r, 'product')) === li.getAttribute('data-sku') && on.parts(on.inRow(r, 'from')).code === code;
-      });
-      if (same) {
-        note(word('again', [code, numberOf(same)]), false);
-      } else {
-        var by = on.opened() ? on.opened().box.closest('tr') : null; // someone is choosing the product of this line: another one
-        row = row || first(function (r) { return !on.used(r) && r !== by; }) || on.add();
-        if (!row) {
-          note(word('full', [now.text]), true);
-          return null;
-        }
-        on.put(on.inRow(row, 'product'), li.getAttribute('data-value') || '', li.getAttribute('data-units'));
-        on.put(on.inRow(row, 'from'), place, place === '' ? null : units);
-      }
-      last = same || row;
-      last.setAttribute('data-scanned', '1');
-      bar.classList.add('is-used');
-      return last;
-    };
-
-    // ---- one scan after the other ------------------------------------------------------------------------------------------------------------
-    var ask = function (scan) {
-      if (!now) { // nothing on its way: what was said of the scans before is over
-        notes = [];
-        last = null;
-      }
-      waits.push(scan);
-      next();
-    };
-    // A scan read in Units that named nothing to take: what stood before it may be no units at all ("2k", "1e3"), so they are asked again, and the bar says so
-    // (SC4: a wrong quantity is never guessed). The cursor goes back to units still to be typed.
-    var unread = function (scan) {
-      if (!scan.el) {
-        return;
-      }
-      var row = scan.el.closest('tr[data-bond-line]');
-      if (!scan.sure && scan.el.value === scan.keep && scan.edits === editsOf(scan.el)) { // (else: typed anew meanwhile, the same number too: SC15)
-        scan.el.value = '';
-        on.fire(scan.el);
-        note(word('retype', [numberOf(row)]), true, 'units ' + numberOf(row));
-      }
-      if (scan.el.value.trim() === '' && on.used(row)) {
-        row.setAttribute('data-scanned', '1');
-        last = row;
-      }
-    };
-    var done = function () { // this one's turn is over
-      now = null;
-      if (last && !last.hasAttribute('data-scanned')) {
-        last = null; // emptied by hand meanwhile
-      }
-      if (!on.opened() && on.panel.contains(document.activeElement)) {
-        toBox(); // the cursor is still in the list just shut: what is read next goes into the box, not into nothing (SC14)
-      }
-      if (waits.length > 0) {
-        next();
-        return;
-      }
-      if (last && notes.length === 0) {
-        tell('found', word('found', [on.parts(on.inRow(last, 'product')).name, numberOf(last)]));
-      } else {
-        tellNotes();
-      }
-      // The cursor moves only from the box (or the list just shut), Take out, or nowhere; never while the next label is being read into the box, or into a list
-      var at = document.activeElement;
-      if (last && box.value.trim() === '' && !on.opened() && (!at || at === document.body || at === box || (form.contains(at) && at.type === 'submit'))) {
-        toUnits(last);
-      }
-    };
-    var next = function () {
-      if (now || waits.length === 0) {
-        return;
-      }
-      now = waits.shift();
-      // One to five figures are no code: units typed before the cursor was in Units. They are not put on a line by themselves: said, the cursor goes there
-      var open = /^[0-9]{1,5}$/.test(on.plain(now.text)) ? (last && bare(last) ? last : first(bare)) : null;
-      if (open) {
-        last = open;
-        note(word('typed', [now.text, numberOf(open)]), true, 'units ' + numberOf(open));
-        done();
-        return;
-      }
-      if (notes.length === 0 && said.textContent !== '' && said.getAttribute('data-state') !== 'found') {
-        tell('wait', word('looking', [now.text])); // what the scan before it was told goes at once: the same sentence again is seen as a new one
-      }
-      var over = false;
-      var end = function (then) {
-        if (!over) {
-          over = true;
-          window.clearTimeout(slow);
-          window.clearTimeout(looking);
-          then();
-        }
-      };
-      // No answer, or a late one: nothing is filled, and the scans waiting behind it are named too: none is dropped in silence.
-      var lost = function (why) {
-        end(function () {
-          var all = [now].concat(waits);
-          waits = [];
-          note(word(why, [texts(all)]), true);
-          each(all, unread);
-          done();
-        });
-      };
-      var slow = window.setTimeout(function () { lost('failed'); }, SLOW);
-      var looking = window.setTimeout(function () {
-        if (notes.length === 0) {
-          tell('wait', word('looking', [now.text]));
-        }
-      }, 150);
-      fragment((bar.getAttribute('data-url') || '') + '?q=' + encodeURIComponent(now.text), '[data-bond-fragment]').then(function (node) {
-        end(function () { answer(node); });
-      }, function (err) {
-        var status = err ? err.status : 0; // the sign-in page in the answer's place (200): the session ended; another answer: refused; none: the connection
-        lost(status === 200 || status === 401 ? 'out' : (status > 0 ? 'refused' : 'failed'));
-      });
-    };
-    // One product and one place: onto a line. Several products on the place: the products' list (BE1), only that place's. A product on several
-    // places: onto a line, its place's own list open. Nothing: the server's sentence.
-    var answer = function (node) {
-      var found = node.querySelectorAll('ul[data-bond-choices] > li');
-      var li = found[0];
-      var from = li && now.asks ? now.el.closest('tr[data-bond-line]') : null;
-      if (from && on.used(from) && now.edits === editsOf(now.el)) { // a barcode right after figures: its product is found, the units before it are asked again
-        from.setAttribute('data-scanned', '1');
-        note(word('retype', [numberOf(from)]), false, 'units ' + numberOf(from));
-      }
-      if (!li) {
-        note(node.querySelector('[data-bond-says]').textContent.trim(), true);
-        unread(now);
-        done();
-      } else if (found.length > 1) {
-        var code = (li.getAttribute('data-one') || '').split(' ')[0];
-        var list = { box: box, face: box, kind: 'product', url: (bar.getAttribute('data-products') || '') + '&place=' + encodeURIComponent(code), label: word('several', [code]) };
-        list.mine = { input: box, list: on.panel, close: function () { given = { text: now.text, now: true }; on.close(false); }, place: on.place };
-        choose(list, word('which', [code]), function (one) {
-          box.removeAttribute('aria-expanded');
-          if (one) {
-            fillLine(one, one.getAttribute('data-one') || '', one.getAttribute('data-units'), null);
-          } else {
-            note(word('given', [code]), false); // shut without a choice, whatever way: the place is on no line
-          }
-        });
-      } else if (li.hasAttribute('data-one')) {
-        fillLine(li, li.getAttribute('data-one'), li.getAttribute('data-units'), null);
-        done();
-      } else {
-        var row = fillLine(li, '', null, null);
-        if (!row) {
-          done();
-          return;
-        }
-        last = null; // its place is asked first
-        var has = function (r) { return on.skuOf(on.inRow(r, 'product')) === li.getAttribute('data-sku'); };
-        // The question is this line's while it has this product and no place: changed by hand meanwhile, nothing is asked and nothing written on it (SC15)
-        var stands = function () { return has(row) && on.inRow(row, 'from').box.value.trim() === ''; };
-        var name = (li.getAttribute('data-value') || '').replace(/^\S+\s+/, '');
-        choose(on.inRow(row, 'from'), word('where', [name]), function (one) {
-          if (!stands()) {
-            if (!first(has)) {
-              note(word('gone', [name]), false);
-            }
-          } else if (one && fillLine(li, one.getAttribute('data-value') || '', one.getAttribute('data-units'), row) !== row) {
-            unitsOf(row).value = ''; // on another line already: this one is empty again, whole
-            each(['from', 'product'], function (kind) { on.put(on.inRow(row, kind), '', null); });
-          }
-        }, stands);
-      }
-    };
-    // Whether a person is busy: the cursor in Units, in the note or in another box of the page, or a mouse button down (the click that ends
-    // it is for what was there when it began). No list opens over that (SC15)
-    var pressed = false;
-    var busy = function () {
-      var el = document.activeElement;
-      return pressed || (kbTyping(el) && el !== box && !on.panel.contains(el));
-    };
-    // The list of a question of the bar, and what to do with its answer (null: shut without one). `stands`: whether its line is still as it was asked for.
-    // The bar says the question (`words`) while it is open or waits, never "Looking up" still.
-    var choose = function (field, words, then, stands) {
-      var waiting = on.opened() || busy();
-      if (notes.length === 0 && (!stands || stands())) {
-        tell(waiting ? 'note' : 'wait', words);
-      }
-      if (waiting) { // the list someone is in is not taken from them (SC13), nor the keys they type, nor their click (SC15)
-        asks = function () { choose(field, words, then, stands); };
-        asks.over = function () { return !!stands && !stands(); }; // answered by hand, or its line changed: no longer said
-        return;
-      }
-      if (stands && !stands()) {
-        then(null);
-        done();
-        return;
-      }
-      var read = box.value; // the next label, half read into the box: it goes on in the list's search bar
-      box.value = '';
-      choosing = field.kind === 'product';
-      field.pick = function (li) {
-        choosing = false;
-        field.lost = '';
-        if (li) { // answered: what its list did not load for is over (on.feed)
-          notes = notes.filter(function (n) { return !/^list /.test(n.once || ''); });
-        }
-        then(li);
-        done();
-      };
-      on.open(field, read);
-      if (choosing) {
-        on.panel.querySelector('input').placeholder = field.label; // "Products on A3"
-      }
-    };
-    on.shut = function () {
-      window.setTimeout(function () { // (the next list of the line may open right after it: BE23; then its units are typed first: SC14)
-        var ask = asks;
-        if (ask && !on.opened() && !busy()) {
-          asks = null;
-          ask();
-        } else if (ask && !on.opened() && ask.over()) {
-          tellNotes();
-        }
-      }, 0);
-    };
-    document.addEventListener('focusout', function () {
-      if (asks) {
-        on.shut();
-      }
-    });
-    document.addEventListener('mousedown', function (ev) { pressed = ev.button === 0; }, true);
-    each(['mouseup', 'click', 'dragend', 'mousemove'], function (name) { // (a drag, a menu or the scrollbar may end a press untold: the next move tells)
-      document.addEventListener(name, function (ev) {
-        if (pressed && (name !== 'mousemove' || ev.buttons === 0)) {
-          pressed = false;
-          on.shut();
-        }
-      }, true);
-    });
-
-    // ---- the box ------------------------------------------------------------------------------------------------------------------------------
-    box.addEventListener('keydown', function (ev) {
-      var text = box.value.trim();
-      if (ev.isComposing || (ev.key !== 'Enter' && (ev.key !== 'Tab' || ev.shiftKey || text === ''))) {
-        return;
-      }
-      ev.preventDefault();
-      box.value = '';
-      if (text !== '') {
-        ask({ text: text });
-      }
-    });
-
-    // ---- a scan read in a list's search bar (SC11): a place's label is no product's name, and a scanner that sends Tab means Enter --------------------
-    on.panel.addEventListener('keydown', function (ev) {
-      var find = ev.target;
-      var field = on.opened();
-      var text = (find.value || '').trim();
-      if (!field || ev.defaultPrevented || ev.isComposing || text === '' || (ev.key !== 'Enter' && (ev.key !== 'Tab' || ev.shiftKey))) {
-        return;
-      }
-      var label = field.kind === 'product' && LABEL.test(text) && !on.panel.querySelector('li.is-active'); // (the arrows chose one: that one)
-      if (!label && (ev.key === 'Enter' || (!field.pick && !CODE.test(text)))) {
-        return; // the list's own way (BE2)
-      }
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (!label) {
-        on.press();
-      } else if (choosing) { // the products of a place are asked: the label waits, the list stays
-        ask({ text: text });
-        find.value = '';
-        on.fire(find); // the place's products again
-      } else {
-        on.close(false);
-        toBox();
-        ask({ text: text });
-      }
-    }, true);
-    // Enter found nothing in the list. The places of a line, opened by hand or left by an arrow: the next label goes to the bar. Else (a list a scan
-    // opened, one that did not load, a place that cannot be chosen) the text is selected: the next scan takes its place.
-    on.missed = function (field, find, off) {
-      var text = find.value.trim();
-      if (off || field.pick || field.kind !== 'from' || !CODE.test(text)) {
-        find.select();
-        return;
-      }
-      on.close(false);
-      toBox();
-      ask({ text: text });
-    };
-    // The keys that came after an Enter in a list whose answer was still on its way (BE21), now that it has acted: they are typed where the cursor is, one after
-    // the other, as they would have been (SC13): the next list, the units, the box. A code that a list opened by hand did not have goes to the bar first, which
-    // says so; words nobody chose stay in their box, marked. `lost`: the list did not load. When it was a question's, the code read for it is named and the
-    // question asked again; the scans behind that code are the bar's, they would only take its place there (SC15).
-    on.feed = function (keys, chosen, asked, lost) {
-      var field = on.opened();
-      if (lost && field && field.pick) {
-        var find = on.panel.querySelector('input');
-        var code = find.value.trim();
-        var cut = keys.lastIndexOf('Enter') + 1;
-        var scans = on.scansOf(keys.slice(0, cut)).all;
-        if (code !== '' && scans[0] !== code) { // (the same one read again: it is asked again)
-          field.lost = word('failed', [code]); // under the list too: on a phone it lies over the bar
-          note(field.lost, true, 'list ' + code);
-          each(scans, function (text) { ask({ text: text }); });
-          find.value = '';
-          on.fire(find);
-          keys = keys.slice(cut);
-        }
-      }
-      var end = keys.indexOf('Enter');
-      if (keys.length > 0 && !chosen && field && !field.pick) {
-        var text = on.panel.querySelector('input').value.trim();
-        if (CODE.test(text)) {
-          on.close(false);
-          toBox();
-          ask({ text: text });
-        } else if (end >= 0) {
-          on.leave();
-          toBox();
-        }
-      }
-      var out = chosen && asked && asked.kind === 'product' ? on.inRow(asked.box.closest('tr'), 'from') : null; // its only place, filled in with it: its label is that place
-      if (out && end > 0 && out.box.value.trim() !== '' && keys.slice(0, end).join('').trim().toUpperCase() === on.parts(out).code) {
-        keys = keys.slice(end + 1);
-      }
-      feeding = true;
-      keys.forEach(function (key, i) {
-        var el = document.activeElement || document.body;
-        if (key === 'Enter' && (i === 0 || keys[i - 1] === 'Enter')) {
-          return; // a scanner that ends with two Enters
-        }
-        if (el.dispatchEvent(new window.KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true })) && key !== 'Enter' && el.setRangeText) {
-          el.dispatchEvent(new window.InputEvent('beforeinput', { data: key, inputType: 'insertText', bubbles: true, cancelable: true }));
-          el.setRangeText(key, el.selectionStart, el.selectionEnd, 'end');
-          el.dispatchEvent(new window.InputEvent('input', { data: key, inputType: 'insertText', bubbles: true }));
-        }
-      });
-      feeding = false;
-    };
-    // A list left by a press while an Enter in it waited for its answer: the scans read behind that Enter are looked up; what has no Enter yet stands in the
-    // box, where Take out finds it (SC14).
-    on.kept = function (keys) {
-      var scans = on.scansOf(keys);
-      box.value += scans.tail;
-      each(scans.all, function (text) { ask({ text: text }); });
-    };
-    box.addEventListener('pointerdown', function () { box.setAttribute('inputmode', 'text'); }); // touched: someone types the code by hand
-
-    // ---- Units ---------------------------------------------------------------------------------------------------------------------------------
-    // Eight figures or more are never units: the product's barcode at their end (a GTIN by its check digit), else all of them.
-    var barcodeIn = function (figures) {
-      return [figures.length, 13, 12, 14, 8].filter(function (n) {
-        var sum = 0;
-        for (var i = 0; i < n; i++) {
-          sum += parseInt(figures.charAt(figures.length - 1 - i), 10) * (i % 2 === 0 ? 1 : 3);
-        }
-        return [8, 12, 13, 14].indexOf(n) >= 0 && n <= figures.length && sum % 10 === 0;
-      }).map(function (n) { return figures.slice(-n); })[0] || figures;
-    };
-    var LETTER = /[a-z#]/i;
-    var isUnits = function (el) { return /^qty_/.test(el.name || ''); };
-    var remark = form.querySelector('input[name="note"]');
-    // How often a units box was typed in: a scan keeps the count it left (`edits`), so that units typed anew before its answer are known, the same number too
-    var edits = {};
-    var editsOf = function (el) { return edits[el.name] || 0; };
-    form.addEventListener('input', function (ev) {
-      if (isUnits(ev.target)) {
-        edits[ev.target.name] = editsOf(ev.target) + 1;
-      }
-    }, true);
-    // A scanner's keys come within a few thousandths of a second of each other, a person's do not (by the keys' own clock); a keyboard app gives the whole
-    // code in one go. `run` is the box (Units or the note) as it stood when the last run of such keys began. `hand`: not a scanner's keys only (pasted, a key
-    // held down, or typed again by on.feed).
-    var run = { el: null, at: 0, value: '', from: 0, tail: '', edits: 0, hand: false };
-    var feeding = false;
-    var heard = function (el, at, hand) {
-      if (el !== run.el || at - run.at > 80) {
-        run = { el: el, at: at, value: el.value, from: el.selectionStart, tail: el.value.slice(el.selectionEnd), edits: editsOf(el), hand: false };
-      }
-      run.at = at;
-      run.hand = run.hand || hand || feeding;
-    };
-    form.addEventListener('keydown', function (ev) {
-      if (ev.key.length === 1 && (isUnits(ev.target) || ev.target === remark)) { // (Shift, Enter, an arrow: no letter)
-        heard(ev.target, ev.timeStamp, ev.repeat);
-      }
-    }, true);
-    form.addEventListener('beforeinput', function (ev) {
-      if (!isUnits(ev.target) && ev.target !== remark) {
-        return;
-      }
-      if ((ev.data || '').length > 1) { // all of it in one go
-        run.el = null;
-        heard(ev.target, ev.timeStamp, false);
-      }
-      run.hand = run.hand || ev.inputType !== 'insertText';
-    }, true);
-    var was = { el: null, value: '', edits: 0 }; // what a units box held when a key took the place of all of it
-    var cut = null; // a units box as it stood when the first letter came into it, and where: a scan may land in the middle of "300"
-    form.addEventListener('beforeinput', function (ev) {
-      var el = ev.target;
-      if (!isUnits(el)) {
-        return;
-      }
-      var from = el.selectionStart;
-      var tail = el.value.slice(el.selectionEnd);
-      if (from === 0 && tail === '') {
-        was = { el: el, value: el.value, edits: editsOf(el) };
-      }
-      if (LETTER.test(ev.data || '') && !LETTER.test(el.value)) {
-        cut = { el: el, value: el.value, from: from, tail: tail, edits: editsOf(el), whole: on.plain(el.value.slice(0, from) + tail) === '' };
-      }
-    });
-    // What was scanned into a units box ("300A1-2", "A1-2"), or null when it holds units only. The box is left with the whole number that stood there before the
-    // scan (`keep`), wherever the cursor was. Where that cannot be told it is left empty and asked again: never part of a number. Where units end and a
-    // barcode begins cannot be told either ("30" "0123" or "300" "123").
-    var takeScan = function (el) {
-      var figures = el.value.replace(/[^0-9]/g, ''); // ("1,200" and a barcode behind it: no thousands any more)
-      var scan = null;
-      var before = null; // how often the box was typed in before the scan, when it holds again what stood in it
-      if (LETTER.test(el.value)) {
-        var c = cut && cut.el === el && el.value.length >= cut.from + cut.tail.length && el.value.slice(0, cut.from) === cut.value.slice(0, cut.from)
-          && el.value.slice(el.value.length - cut.tail.length) === cut.tail ? cut : null;
-        // (figures in front of the label in what came: units and label in one go, a paste)
-        var m = /^\s*([0-9][0-9, ]*)?([\s\S]*)$/.exec(c ? el.value.slice(c.from, el.value.length - c.tail.length) : el.value);
-        var stood = m[1] || (c ? c.value : '');
-        var keep = c && (!m[1] || c.whole) && /^[0-9]{1,7}$/.test(on.plain(stood)) ? on.plain(stood) : '';
-        var lost = keep === '' && /[0-9]/.test(stood);
-        scan = { text: m[2].trim(), el: el, keep: keep, sure: !!c && c.whole && !m[1] && !lost, asks: lost };
-        before = c && !m[1] && !lost ? c.edits : null;
-      } else if (/^[0-9]{8,}$/.test(figures)) {
-        var code = barcodeIn(figures);
-        if (run.el === el && !run.hand && run.from === 0 && run.tail === '' && /^[0-9]{1,7}$/.test(on.plain(run.value))) {
-          // one scan took the place of a whole number: all of it is the code and that number is known, as with letters (SC15)
-          scan = { text: figures, el: el, keep: on.plain(run.value), sure: true, asks: false };
-          before = run.edits;
-        } else {
-          var old = code === figures && was.el === el && /^[0-9]{1,7}$/.test(on.plain(was.value)) ? on.plain(was.value) : '';
-          scan = { text: code, el: el, keep: old, sure: false, asks: code !== figures };
-          before = code === figures && was.el === el && (old !== '' || was.value.trim() === '') ? was.edits : null;
-        }
-      }
-      if (scan) {
-        cut = null;
-        run.el = null;
-        el.value = scan.keep;
-        on.fire(el);
-        if (before !== null) {
-          edits[el.name] = before;
-        }
-        scan.edits = editsOf(el);
-      }
-      return scan;
-    };
-    // (before bond-easy's own Enter: BE2's way stays for a line filled by hand)
-    form.addEventListener('keydown', function (ev) {
-      given = null;
-      if (ev.isComposing || !isUnits(ev.target) || (ev.key !== 'Enter' && (ev.key !== 'Tab' || ev.shiftKey))) {
-        return;
-      }
-      var row = ev.target.closest('tr[data-bond-line]');
-      var scan = takeScan(ev.target);
-      if (!scan && (ev.key === 'Tab' || !row.hasAttribute('data-scanned'))) {
-        return;
-      }
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (scan) {
-        toBox();
-        ask(scan);
-      } else if (on.amount(ev.target.value) === 0) {
-        tell('bad', word('units', [numberOf(row)])); // a scanner may send a second Enter: the line is not left without its units
-        ev.target.setAttribute('aria-invalid', 'true'); // (until something is typed: bond-easy judges it again)
-        ev.target.setAttribute('aria-describedby', said.id);
-      } else {
-        notes = notes.filter(function (n) { return n.once !== 'units ' + numberOf(row); }); // they are there now
-        tellNotes();
-        var open = first(bare); // two labels read one after the other
-        if (open) {
-          toUnits(open);
-        } else {
-          toBox();
-        }
-      }
-    }, true);
-    form.addEventListener('change', function (ev) { // left with the mouse, a label still in it (before bond-easy tidies the figures)
-      var scan = isUnits(ev.target) ? takeScan(ev.target) : null;
-      if (scan) {
-        ask(scan);
-      }
-    }, true);
-
-    // ---- the note (SC12, SC15): Enter there never sends the form, and a place's label or a product's barcode read there goes to the bar. The note stays as it
-    // stood when that run of keys began (`run`, above); a barcode that was pasted or typed by hand is part of the note -----------------------------------
-    remark.addEventListener('keydown', function (ev) {
-      if (ev.isComposing || (ev.key !== 'Enter' && (ev.key !== 'Tab' || ev.shiftKey))) {
-        return;
-      }
-      var all = remark.value.trim();
-      var text = run.el === remark ? remark.value.slice(run.from, remark.value.length - run.tail.length).trim() : '';
-      var read = LABEL.test(text) || (!run.hand && /^[0-9]{8,}$/.test(text));
-      var rest = read ? run.value : '';
-      text = read ? text : (LABEL.test(all) ? all : ''); // (a slow scanner, nothing else in the note)
-      if (text === '' && ev.key === 'Tab') {
-        return;
-      }
-      ev.preventDefault();
-      toBox();
-      if (text !== '') {
-        run.el = null;
-        remark.value = rest;
-        on.fire(remark);
-        ask({ text: text });
-      }
-    });
-    // After every change: a line emptied is no scanned line any more.
-    var tidy = function () {
-      each(on.lines(), function (row) {
-        if (!on.used(row)) {
-          row.removeAttribute('data-scanned');
-          row.classList.remove('sc-now');
-        }
-        unitsOf(row).maxLength = 120; // a label read here is read whole; units over 7 figures are refused as before
-        unitsOf(row).removeAttribute('aria-describedby'); // (bond-easy judged them all again)
-        unitsOf(row).setAttribute('enterkeyhint', 'next'); // a phone's keypad sends Enter then, instead of going to the next box by itself
-      });
-    };
-    form.addEventListener('input', tidy);
-    // Take out pressed while a label is still being read or looked up, or by the press that shut the products of a scanned place: it would be left out, so
-    // nothing is sent yet and the bar says why. (A later press, or a key in the form, is not that press: the bar has said it by then.)
-    document.addEventListener('mousedown', function () { // (after the page's own, which shut the list)
-      if (given && given.now) {
-        given.now = false;
-      } else {
-        given = null;
-      }
-    }, true);
-    form.addEventListener('submit', function (ev) {
-      var text = box.value.trim();
-      var words = on.held(ev); // words typed over a choice: nothing is sent and their list is back (BE21): that is what is said, not this too
-      var out = given ? [given] : [];
-      given = null;
-      box.value = '';
-      if (text !== '') {
-        ask({ text: text });
-      }
-      if (now) {
-        out = out.concat(now, waits);
-      }
-      if (out.length > 0 && !words) {
-        note(word('wait', [texts(out)]), false, 'wait');
-      }
-      if (out.length > 0 || text !== '') {
-        ev.preventDefault();
-      }
-    }, true);
-
-    // ---- a scan with the cursor in no field, or on a button (the scanner's Enter must not press it): the keys' layer brings it here (KEYS, `scan`) ----
-    kb.scan = {
-      free: function (t) { return !t.closest || !t.closest('input, select, textarea, [contenteditable], .bp-box, [role="dialog"], .chat-widget'); },
-      take: function (key) {
-        toBox();
-        box.value += key;
-      },
-    };
-
-    form.classList.add('has-scan');
-    if (!isWide()) {
-      each(form.querySelectorAll('p.actions'), function (p) { p.classList.add('sticky'); }); // Take out stays under the thumb
-    }
-    bar.hidden = false;
-    tidy();
-    var wrong = form.querySelector('input[name^="qty_"][autofocus]');
-    if (bar.hasAttribute('data-start')) {
-      toBox();
-    } else if (wrong && wrong.value !== '') { // a refused form: the figures typed next, or a scan, take the place of the wrong units
-      wrong.focus();
-      wrong.select();
-    }
-  })();
-  // ==== end scan-take-out ============================================================================================================
 
   // Print (the PurchaseOrder and Reports boards; docs/decisions.md DG6): the button is hidden without the script; with it, the browser's print.
   // A save without leaving the page draws the head again (a draft's paper, docs/decisions.md LP3): its button is shown and wired again.
@@ -11620,10 +9455,8 @@
     // change (kb.live): a box left (Tab, Enter, the arrows, a click elsewhere), a line removed (x, Alt/Option+R, ticked Delete), a product
     // picked (a new line), a product changed in place, Undo (my own removed lines, put back by the server with a new id), a box filled by a
     // key. Here:
-    //  - liveQueue: my saves, ONE on its way, in order; two waiting saves of figures of the same line become one (the version of the first: the
-    //    version the line had at my first key in it; what was said last wins); a line's change of product is a save of its own, alone: after what
-    //    was typed before it, and what is typed after it waits for its answer (changeOf()); my own new
-    //    version is carried to the next save of that line; no answer: tried again after each
+    //  - liveQueue: my saves, ONE on its way, in order; two waiting saves of the same line become one (the version of the first: the version
+    //    the line had at my first key in it); my own new version is carried to the next save of that line; no answer: tried again after each
     //    of data-live-retry-ms (then the last again), the bar saying so (data-live-offline); every request is the same
     //    when sent twice (the server: a stored value is no change, an add and an undo carry their key, a line gone is removed once);
     //  - liveApply: the draft's own fragment (po_live: the answer of each save, or fetched when the poll says the draft moved) patched in: an
@@ -11667,13 +9500,6 @@
       var removedLast = [];
       var localGone = []; // new lines taken out before their add went (Undo puts them back and adds them)
       var confirming = false;
-      // A Confirm that waited for my saves goes no further: its words make way for "The order was not confirmed." (LS9)
-      var halt = function () {
-        if (confirming) {
-          confirming = false;
-          setNote('stopped', function (el) { el.appendChild(make('span', [], say('confirm-stopped'))); });
-        }
-      };
       var askedTyping = false;
       var cmdS = false;
       var seq = 0;
@@ -11682,7 +9508,6 @@
       var flyingSince = 0;
       var docCtl = null;
       var docSince = 0;
-      var draftLines = null; // the draft's lines as the newest fragment has them
       var key = function () {
         var out = '';
         var bytes = window.crypto && window.crypto.getRandomValues ? window.crypto.getRandomValues(new window.Uint8Array(8)) : null;
@@ -11695,18 +9520,9 @@
       var rowOf = function (uid) { return g.body.querySelector('tr[data-kg-row][data-uid="' + uid + '"]'); };
       var cells = function (tr) { return Array.prototype.slice.call(tr.querySelectorAll('input[data-kg-cell]')); };
       var was = function (el) { return el.getAttribute('data-live-was'); };
-      var product = function (tr) {
-        var si = tr.getAttribute('data-si') || '';
-        return si !== '' ? { si: si } : { sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || tr.getAttribute('data-kg-upp') || '1' };
-      };
-      // The product and pack a save names, to compare (data-live-on: what the draft held on the line as this page last knew it).
-      var keyOf = function (f) { return f.si !== undefined ? 'si ' + f.si : 'sku ' + f.sku + ' x ' + String(f.u).replace(/^0+(?=[0-9])/, ''); };
       // A box holds typing not saved yet: its value is not the one last saved or drawn, or its save was refused (data-live-bad).
       var typed = function (el) { return was(el) !== null && (el.value !== was(el) || el.hasAttribute('data-live-bad')); };
-      var keep = function (tr) {
-        each(cells(tr), function (el) { el.setAttribute('data-live-was', el.value); });
-        tr.setAttribute('data-live-on', keyOf(product(tr)));
-      };
+      var keep = function (tr) { each(cells(tr), function (el) { el.setAttribute('data-live-was', el.value); }); };
       var hasChoice = function (tr) { return !!tr && !!tr.nextSibling && tr.nextSibling.hasAttribute && tr.nextSibling.hasAttribute('data-live-choice-row'); };
       var pendingFor = function (tr) {
         return queue.concat(flying ? [flying] : []).some(function (it) { return it.tr === tr; });
@@ -11727,11 +9543,9 @@
       var adding = function (tr) { return queue.concat(flying ? [flying] : []).some(function (x) { return x.op === 'add' && x.tr === tr; }); };
       // An add of this new line that went at least once (on its way, or waiting to be sent again after no answer): maybe on the draft already.
       var sentAdd = function (tr) { return queue.concat(flying ? [flying] : []).some(function (x) { return x.op === 'add' && x.tr === tr && (x === flying || !!x.read); }); };
-      // Its box holds a newer figure that waits to be saved: the refusal of the older one is not about it.
-      var newer = function (it, k) { return it.op === 'set' && queue.slice(queue.indexOf(it) + 1).some(function (q) { return q.tr === it.tr && q.op === 'set' && q.f[k] !== undefined; }); };
       // A save refused without a choice (a figure that is not one): every box it carried stays marked not saved, sent again when left.
       var markBad = function (it) {
-        var boxes = it.el ? [it.el] : (it.op === 'add' && it.tr ? cells(it.tr) : Object.keys(it.f || {}).filter(function (k) { return !newer(it, k); }).map(function (k) { return cellFor(it.tr, k); }));
+        var boxes = it.el ? [it.el] : (it.op === 'add' && it.tr ? cells(it.tr) : Object.keys(it.f || {}).map(function (k) { return cellFor(it.tr, k); }));
         each(boxes, function (el) {
           if (el && el.getAttribute('data-kg-cell') !== 'item') {
             el.setAttribute('data-live-bad', '1');
@@ -11757,7 +9571,7 @@
       // Switched back to the Save button (off): never taken away here any more (the boxes' marks may not say what is stored: the form's own
       // guard again, sent or not; the Codex verify of 7491a84).
       var dirty = function () {
-        var any = queue.length > 0 || flying !== null || rows().some(function (tr) { return cells(tr).some(typed) || hasChoice(tr) || tr.hasAttribute('data-live-take'); })
+        var any = queue.length > 0 || flying !== null || rows().some(function (tr) { return cells(tr).some(typed) || hasChoice(tr); })
           || heads().some(function (h) { return h.value !== (h.getAttribute('data-live-base') || ''); });
         if (any) {
           form.setAttribute('data-dirty', '1');
@@ -11766,12 +9580,9 @@
         }
         return any;
       };
-      var wentWith = []; // the lines as the whole save of another supplier took them, for the rows its answer draws (sinceThen)
       var idle = function () {
         if (wholeAfter && queue.length === 0 && !flying) {
           wholeAfter = false;
-          wentWith = rows();
-          each(wentWith, keep);
           g.save(null);
           return;
         }
@@ -11781,191 +9592,6 @@
           status(cmdS ? 'box-saved' : (lastAt !== '' ? 'all-saved' : ''), lastAt);
           cmdS = false;
         }
-      };
-
-      // Another product on a line of the draft (or on its way there): one rule (docs/decisions.md LS12). The change is a save marked `product`
-      // (product(), below) and goes ALONE: what was typed on the line before it is sent and answered first, the line's own add too (choosing());
-      // what is typed after it belongs to the new product: it stays in its boxes (left() holds it) and goes once the change is saved, on the
-      // version that save gave (answered()). The change refused, or a save before it refused or in conflict: refusedChange().
-      var waiting = function () { return queue.concat.apply(queue, queue.map(function (q) { return q.sets || []; })); }; // (a removal keeps its line's: removed)
-      var changeOf = function (tr) { return queue.concat(flying ? [flying] : []).filter(function (x) { return x.product && x.tr === tr; })[0] || null; };
-      var waitingChange = function (tr) { return queue.filter(function (x) { return x.product && x.tr === tr && !x.went; })[0] || null; };
-      // A line on its way out: fading or out of sight, its removal waiting or out. Nothing of it is sent any more (its removal keeps it: removed).
-      var leaving = function (tr) {
-        return tr.hidden || tr.hasAttribute('data-kg-gone') || queue.concat(flying ? [flying] : []).some(function (x) { return x.op === 'remove' && x.tr === tr && !x.parked; });
-      };
-      // Words on a line about what was not saved of it: until it is changed here again, whoever draws the line meanwhile (apply); said too.
-      var words = function (tr, sentence) {
-        if (sentence !== '') {
-          tr.setAttribute('data-live-words', sentence);
-          told(sentence);
-          halt(); // looked at before anything is confirmed
-        } else {
-          tr.removeAttribute('data-live-words');
-        }
-        drawWords(tr);
-      };
-      var drawWords = function (tr) {
-        var now = tr.getAttribute('data-live-words') || '';
-        var el = tr.querySelector('[data-live-said]');
-        var cell = tr.querySelector('th.c-item') || tr.querySelector('th') || tr.firstChild;
-        if (el && now === '') {
-          el.parentNode.removeChild(el);
-        } else if (now !== '' && cell) {
-          el = el || cell.appendChild(make('span', ['kg-msg', 'live-refused']));
-          el.setAttribute('data-live-said', '');
-          el.textContent = now;
-        }
-      };
-      // The line as the draft holds it, by the newest fragment drawn; and drawn in place of mine (its saves waiting name the new row).
-      var stored = function (tr) { return draftLines && uidOf(tr) ? draftLines.querySelector('tr[data-kg-row][data-uid="' + uidOf(tr) + '"]') : null; };
-      var asStored = function (tr, node) {
-        if (node) {
-          apply(node);
-        }
-        tr.hidden = false;
-        tr.removeAttribute('data-kg-gone');
-        tr.removeAttribute('data-live-hold');
-        var srow = stored(tr);
-        var row = rowOf(uidOf(tr));
-        if (row && row !== tr) { // drawn by that answer already
-          each(waiting(), function (q) { q.tr = q.tr === tr ? row : q.tr; });
-          return row;
-        }
-        if (!srow || !tr.parentNode) {
-          tr.removeAttribute('data-live-at'); // no longer on the draft, or never drawn: the read asked for says
-          tr.setAttribute('data-live-take', '1');
-          tr.setAttribute('data-rev', '0');
-          fetchDoc();
-          return tr;
-        }
-        row = document.importNode(srow, true);
-        keep(row);
-        var cursor = tr.contains(document.activeElement) ? document.activeElement.getAttribute('data-kg-cell') : null;
-        tr.setAttribute('data-live-drop', '1'); // (left(): nothing of it is sent any more)
-        tr.parentNode.replaceChild(row, tr);
-        g.wire(row);
-        var box = cursor ? row.querySelector('input[data-kg-cell="' + cursor + '"]') || cells(row)[0] : null;
-        if (box) {
-          box.focus();
-        }
-        g.renumber();
-        g.totals();
-        each(waiting(), function (q) { q.tr = q.tr === tr ? row : q.tr; });
-        drawMarks();
-        dirty();
-        return row;
-      };
-      // $it (the change itself, or a save of its line before it) was refused: the product chosen and what was typed after it are dropped, the line
-      // is drawn as the draft holds it, and says so and why. A line never added goes back to the product its add named (it is not on the draft).
-      var refusedChange = function (it, why, node) {
-        var waits = queue.filter(function (q) { return q.product && q.tr === it.tr; });
-        var chg = waits[waits.length - 1] || it; // the product the line shows
-        var earlier = it.tr.getAttribute('data-live-words') || ''; // said since that product was chosen: still so
-        queue = queue.filter(function (q) { return waits.indexOf(q) < 0; });
-        halt();
-        var row = it.tr;
-        if (it.op === 'add') {
-          g.show(row, chg.face);
-          each(cells(row), function (el) {
-            var sent = chg.sent[el.getAttribute('data-kg-cell')];
-            el.setAttribute('data-live-was', sent === undefined || sent === null ? el.value : sent);
-          });
-          if (node) {
-            apply(node);
-          }
-        } else {
-          row = asStored(row, node);
-        }
-        words(row, (earlier !== '' ? earlier + ' ' : '') + text(say('not-changed'), [chg.name]) + (why !== '' ? ' ' + why : '') + (it.op === 'add' ? '' : ' ' + say('as-saved')));
-        return { row: row, chg: chg };
-      };
-      // The whole line as the page shows it.
-      var whole = function (tr) {
-        var f = product(tr);
-        each([['upp', 'u'], ['qty', 'packs'], ['price', 'price']], function (kv) {
-          var box = tr.querySelector('input[data-kg-cell="' + kv[0] + '"]');
-          if (box && (kv[1] !== 'u' || f.u !== undefined)) {
-            f[kv[1]] = box.value.trim() || (kv[1] === 'price' ? '' : '0'); // (emptied: refused, never a pack of 1)
-          }
-        });
-        return f;
-      };
-      // Items per pack typed on the line of $it, no price of mine: the price shown is still the one of the pack before. My whole line then goes as
-      // that pack, and the one typed after it on its own: the server works its price out (SP8). That pack, else ''. $it: my newest change of
-      // product, else my save asked about; $more: my saves taken with it.
-      var packBefore = function (it, more) {
-        var held = /^sku ([0-9]+) x ([0-9]+)$/.exec(it.product ? keyOf(it.f) : it.on || '');
-        var upp = cellFor(it.tr, 'upp');
-        var now = upp ? upp.value.trim().replace(/^0+/, '') : '';
-        if (!held || held[1] !== it.tr.getAttribute('data-sku') || !/^[1-9][0-9]*$/.test(now) || now === held[2] || typed(cellFor(it.tr, 'price'))
-          || (!it.product && [it].concat(more).some(function (q) { return q.f.price !== undefined; }))) {
-          return '';
-        }
-        return held[2];
-      };
-      // "Use mine" on a line: my save goes on the version now ($rev). The draft holds the product and pack it was made on: each box I did not type in
-      // takes the draft's value, one I typed in goes with it. Another product or pack: my whole line goes as my page shows it (never my price or
-      // packs alone onto theirs), and what else of mine waited on the line with it.
-      var useMine = function (it, rev) {
-        var tr = it.tr;
-        var s = stored(tr);
-        var chg = queue.filter(function (q) { return q.product && q.tr === tr; })[0] || null; // chosen while the question was open
-        var others = queue.filter(function (q) { return q.tr === tr && q.op === 'set' && !q.product; });
-        var boxes = cells(tr).filter(function (el) { return el.getAttribute('data-kg-cell') !== 'item'; });
-        var nameOf = function (el) { return { qty: 'packs', price: 'price', upp: 'upp' }[el.getAttribute('data-kg-cell')]; };
-        var same = s ? keyOf(product(s)) === it.on : !it.cut; // (gone meanwhile: the server says so)
-        queue = queue.filter(function (q) { return others.indexOf(q) < 0 && (same || q !== chg); });
-        tr.setAttribute('data-live-at', String(rev));
-        if (same && chg && it.product) {
-          chg.rev = rev; // the product chosen since takes the place of the one asked about
-          send();
-          return;
-        }
-        if (same) {
-          each(others, function (q) { each(Object.keys(q.f), function (k) { it.f[k] = q.f[k]; }); });
-          each(boxes, function (el) {
-            var name = nameOf(el);
-            var chosen = it.product || chg !== null; // another product is shown: its pack and price stay as they are, what is typed for it goes after it
-            var theirs = s ? s.querySelector('input[data-kg-cell="' + el.getAttribute('data-kg-cell') + '"]') : null;
-            if (chosen && (name !== 'packs' || typed(el))) {
-              return;
-            }
-            if (typed(el)) {
-              it.f[name] = el.value.trim();
-            } else if (it.f[name] !== undefined) {
-              el.value = it.f[name];
-            } else if (theirs) {
-              el.value = theirs.value;
-            }
-            unmarkBad(el);
-            el.setAttribute('data-live-was', el.value);
-          });
-        } else {
-          if (it.cut && !chg) { // the row shows theirs (the product I had chosen on mine was dropped): mine again
-            var lost = boxes.filter(typed).map(function (el) { return el.value; });
-            each(others, function (q) { lost = q.on === it.on ? lost : lost.concat(Object.keys(q.f).map(function (k) { return q.f[k]; })); });
-            var theirName = tr.getAttribute('data-name') || '';
-            g.show(tr, it.cut);
-            words(tr, lost.length > 0 ? text(say('typed-for'), [lost.join(', '), theirName]) : '');
-          }
-          var pack = packBefore(chg || it, others);
-          it.f = whole(tr);
-          it.product = true;
-          it.name = tr.getAttribute('data-name') || '';
-          each(cells(tr), function (el) {
-            unmarkBad(el);
-            el.setAttribute('data-live-was', el.value);
-          });
-          if (pack !== '') {
-            it.f.u = pack;
-            cellFor(tr, 'upp').setAttribute('data-live-was', pack); // (typed: it goes once this is saved)
-          }
-        }
-        it.rev = rev;
-        it.cut = null;
-        g.totals();
-        enqueue(it, true);
       };
 
       // liveQueue: enqueue (merging an unsent save of the same line or box), then send the first that may go.
@@ -11978,29 +9604,18 @@
           }
         }
       };
-      // $front: an older save sent again on the version now ("Use mine"): it goes under what was said since, never over it. Else $it is the newest
-      // and goes onto the last one waiting (one that got no answer waits in front of a newer one). A product change is never made one with another.
       var enqueue = function (it, front) {
         if (locked || !on) {
           return;
         }
-        if ((it.op === 'set' && !it.product) || it.op === 'header') {
-          var same = queue.filter(function (q) { return q.op === it.op && q.tr === it.tr && q.field === it.field && !q.parked && !q.product; });
-          if (same.length > 0) {
-            var q = front ? same[0] : same[same.length - 1];
-            each(Object.keys(it.f), function (k) {
-              if (!front || q.f[k] === undefined) {
-                q.f[k] = it.f[k];
-              }
-            });
-            if (front) {
-              each(same, function (w) {
-                w.rev = it.rev;
-                w.base = it.base;
-              });
+        if (it.op === 'set' || it.op === 'header') {
+          for (var i = 0; i < queue.length; i++) {
+            var q = queue[i];
+            if (q.op === it.op && q.tr === it.tr && q.field === it.field && !q.parked) {
+              each(Object.keys(it.f), function (k) { q.f[k] = it.f[k]; });
+              send();
+              return;
             }
-            send();
-            return;
           }
         }
         if (front) {
@@ -12018,17 +9633,15 @@
           return;
         }
         var it = null;
-        var dropped = false;
         for (var i = 0; i < queue.length && !it; i++) {
           var q = queue[i];
-          if (q.op === 'set' && !q.tr.parentNode && !rowOf(uidOf(q.tr)) && !adding(q.tr)) {
-            queue.splice(i, 1); // its line is no longer on the page (taken out, or left removed): nothing to send or to ask, nothing waits for it
-            i--;
-            dropped = true;
-            continue;
-          }
           if (q.parked || queue.some(function (p) { return p.parked && sameTarget(p, q); }) || (q.tr && hasChoice(q.tr))) {
             continue; // a choice open on its line or box: that line's saves wait for it, the others go
+          }
+          if (q.op === 'set' && q.tr && !q.tr.parentNode && !q.tr.hasAttribute('data-live-drop') && !q.tr.hasAttribute('data-kg-new')) {
+            queue.splice(i, 1); // its line left the page (taken out, or left removed): nothing to send
+            i--;
+            continue;
           }
           if ((q.op === 'set' || q.op === 'remove') && !uidOf(q.tr)) {
             if (!adding(q.tr)) {
@@ -12042,13 +9655,9 @@
         }
         if (!it) {
           idle();
-          if (dropped && confirming && queue.length === 0) {
-            confirmNow(); // what it waited for went with its line
-          }
           return;
         }
         flying = it;
-        it.went = true; // from now on it may be on the draft, whatever becomes of its answer
         var body = new window.URLSearchParams();
         body.append('csrf', token());
         body.append('tab', tab);
@@ -12078,11 +9687,8 @@
             var upp = it.tr.querySelector('input[data-kg-cell="upp"]');
             it.f.packs = qty ? qty.value.trim() : (it.f.packs || '1');
             it.f.price = price ? price.value.trim() : (it.f.price || '');
-            if (it.own === undefined) { // a price the person typed on it (answered: the line it is added to keeps its own)
-              it.own = it.f.price !== '' && price.value !== it.tr.getAttribute('data-kg-offer-put') && !it.tr.hasAttribute('data-kg-copied');
-            }
             if (upp && !(it.tr.getAttribute('data-si') || '')) {
-              it.f.u = upp.value.trim() || '0'; // emptied: refused by the server (none sent would be a pack of 1 at another pack's price)
+              it.f.u = upp.value.trim();
             }
             each(['si', 'sku'], function (k) {
               var v = it.tr.getAttribute('data-' + k) || '';
@@ -12094,11 +9700,6 @@
               it.f.u = it.tr.getAttribute('data-u');
             }
             keep(it.tr); // every box's value as sent (items per pack too): typing after it is told apart
-            if (it.pack) { // "Put it back": the pack its price is for, the one typed after it (packBefore)
-              it.f.u = it.pack;
-              upp.setAttribute('data-live-was', it.pack);
-            }
-            it.tr.setAttribute('data-live-on', keyOf(it.f));
           }
           each(Object.keys(it.f || {}), function (k) { body.append(k, String(it.f[k])); });
           if (it.after) {
@@ -12135,12 +9736,7 @@
             }
             if (e && e.status >= 400 && e.status < 500) {
               // An answer that is no fragment (a request CW cannot take): never tried again; its boxes stay not saved.
-              halt();
-              if (it.product || (it.op === 'set' && changeOf(it.tr))) {
-                refusedChange(it, '');
-              } else {
-                markBad(it);
-              }
+              markBad(it);
               status('not-saved');
               dirty();
               send();
@@ -12189,14 +9785,6 @@
         signedOut();
       };
 
-      // The product and pack the draft holds on the line since my save $it: the row its answer drew, when that is the version my save gave it (an item
-      // whose pack the supplier sells is that pack there), else $what it said. My saves of the line that wait were made on it too.
-      var heldNow = function (it, node, uid, rev, what) {
-        var srow = node.querySelector('[data-live-part="lines"] tr[data-uid="' + uid + '"]');
-        var held = srow && rev > 0 && num(srow.getAttribute('data-rev')) === rev ? keyOf(product(srow)) : what;
-        each(waiting(), function (q) { q.on = q.tr === it.tr && q.on === it.on ? held : q.on; });
-        it.tr.setAttribute('data-live-on', held);
-      };
       // An answer of my own save: what it did, a refusal on its line or box, then the draft as it is now.
       var answered = function (it, node) {
         if (!node || node.getAttribute('data-live-fragment') !== 'po:' + id) {
@@ -12217,133 +9805,38 @@
           off();
           return;
         }
-        // A product chosen after this save, or this save's own: refused, it is dropped (refusedChange). My own change in conflict asks, as any save;
-        // a line gone asks too ("Put it back with my change": the line as my page shows it).
-        var chg = it.tr ? queue.filter(function (q) { return q.product && q.tr === it.tr; })[0] || null : null;
-        var going = it.tr ? queue.filter(function (q) { return q.op === 'remove' && q.tr === it.tr && !q.parked; })[0] || null : null;
-        if (clash && going && code !== 'line_gone' && (it.product || going.sets.some(function (q) { return q.product; }))) {
-          going.sets = []; // taken out meanwhile: nothing to ask; put back, it is as the draft holds it
-          going.unsaved = true;
-          going.cut = true;
-          apply(node);
-          return;
-        }
-        if (clash && it.tr && code !== 'line_gone' && (chg || (it.product && code !== 'line_conflict'))) {
-          var why = Array.prototype.map.call(clash.querySelectorAll('p'), function (p) { return p.textContent.replace(/\s+/g, ' ').trim(); })
-            .filter(function (w) { return w !== ''; });
-          var choices = clash.querySelectorAll('button[data-live-choice]').length > 0;
-          var asks = choices && !it.product;
-          var back = refusedChange(it, (choices ? why.slice(0, 1) : why).join(' '), node);
-          if (asks || it.op === 'add') {
-            it.tr = back.row;
-            it.cut = it.op === 'set' ? back.chg.face : null; // my line as it was before that choice, if I use mine
-            refused(it, clash);
-          }
-          return;
-        }
-        var theirs = clash && it.op === 'set' && !it.product && !going && code !== 'line_gone' && code !== 'line_conflict'
-          ? node.querySelector('[data-live-part="lines"] tr[data-uid="' + uidOf(it.tr) + '"]') : null;
-        if (theirs && keyOf(product(theirs)) !== it.on) {
-          // Figures for a product no longer on the line, refused by the one a colleague put there (its pack has no other items per pack): not asked,
-          // the line is drawn as it is stored and says what was not saved.
-          var figures = [];
-          var mine = queue.filter(function (q) { return q.tr === it.tr && q.op === 'set'; });
-          each([it].concat(mine), function (q) { each(Object.keys(q.f), function (k) { figures.push(q.f[k]); }); });
-          each(cells(it.tr), function (el) {
-            if (el.getAttribute('data-kg-cell') !== 'item' && el.value !== was(el)) {
-              figures.push(el.value);
-            }
-          });
-          queue = queue.filter(function (q) { return mine.indexOf(q) < 0; });
-          var before = it.tr.getAttribute('data-name') || '';
-          halt();
-          words(asStored(it.tr, node), text(say('typed-for'), [figures.join(', '), before]));
-          return;
-        }
         if (clash && it.tr) {
           it.tr.setAttribute('data-live-hold', '1'); // my values stay on the line while I choose
         }
         var carry = null;
-        var instead = null; // a product chosen on a new line that was added to one already there
         if (done !== 'refused' && done !== '') {
           var uid = num(node.getAttribute('data-op-uid'));
           if ((it.op === 'add' || it.op === 'restore') && it.tr && uid) {
-            var twins = rows().filter(function (r) { return r !== it.tr && uidOf(r) === uid; });
             it.tr.setAttribute('data-uid', String(uid)); // the line it became (later saves of this line name it, on the version the add gave it)
             it.tr.setAttribute('data-rev', String(num(node.getAttribute('data-op-rev')) || 0));
-            if (it.op === 'add') {
-              it.on = it.tr.getAttribute('data-live-on');
-              heldNow(it, node, uid, num(node.getAttribute('data-op-rev')), it.on);
-            }
             // Drawn by the server's row now (added to a line already there: that line). What was typed in it since it went is carried over to
             // the server's row and saved on the version the add gave that line (also when it was sent again: data-op-was says what the first
             // time did, data-op-rev the version it gave). On a line it was added to, the packs typed since go as the difference from the packs
             // sent (5 there, 1 added, 3 typed since: 7), never as that line's packs; the other boxes as typed (the Codex verify of be061fd, 1).
             var opWas = node.getAttribute('data-op-was') || done;
-            var opRev = num(node.getAttribute('data-op-rev')) || 1;
-            // Added to a line already there. A price typed before the add went: that line kept its own, so mine goes there as a save of its own too.
-            // And while another product I chose there waits (or is asked about), that line keeps the packs it had: the ones added are this product's.
-            var also = {};
-            if (opWas === 'incremented') {
-              var other = twins[0] ? changeOf(twins[0]) : null;
-              if (other) {
-                also.qty = { value: it.f.packs, sent: it.f.packs };
-                other.f.packs = other.f.packs === undefined ? was(cellFor(twins[0], 'packs')) : other.f.packs;
-              }
-              if (it.own) {
-                also.price = { value: it.f.price, sent: it.f.price };
-              }
-            }
-            var given = function (since) { // what goes to that line: typed since the add went ($since), else what the add itself brought (also)
-              var out = {};
-              each(['upp', 'qty', 'price'], function (k) { if (since[k] || also[k]) { out[k] = since[k] || also[k]; } });
-              return out;
-            };
-            if (chg && opWas === 'added' && !twins.some(busyRow)) {
-              // Another product was chosen on it meanwhile: my row stays, it is that line now (as a saved line whose item changed), and shows the
-              // product chosen; what was typed before the choice goes first, then the choice.
-              each(twins, function (r) { r.parentNode.removeChild(r); });
-              var srow = node.querySelector('[data-live-part="lines"] tr[data-uid="' + uid + '"]');
-              it.tr.removeAttribute('data-kg-new');
-              it.tr.setAttribute('data-kg-line', srow ? srow.getAttribute('data-kg-line') || '' : '');
-              it.tr.setAttribute('data-live-at', String(opRev));
-              g.swapped(it.tr);
-              chg.rev = opRev;
-              if (Object.keys(chg.before).length > 0) {
-                var f = {};
-                each(Object.keys(chg.before), function (k) { f[{ qty: 'packs', price: 'price', upp: 'upp' }[k]] = chg.before[k].value.trim(); });
-                queue.splice(queue.indexOf(chg), 0, { op: 'set', tr: it.tr, f: f, rev: opRev, on: chg.on });
-              }
-            } else if (chg) {
-              // Added to a line already there: that line is never replaced by the choice.
-              queue = queue.filter(function (q) { return !(q.product && q.tr === it.tr); });
-              instead = chg.name;
-              var before_ = given(chg.before);
-              carry = Object.keys(before_).length > 0 ? { uid: uid, rev: num(node.getAttribute('data-op-rev')), grew: opWas === 'incremented', boxes: before_,
-                on: chg.on, name: chg.face.it.name } : null;
-              it.tr.setAttribute('data-live-drop', '1');
-            } else if (opWas === 'added' || opWas === 'incremented') {
+            if (opWas === 'added' || opWas === 'incremented') {
               var boxes = {};
               each(cells(it.tr), function (el) {
-                if (typed(el)) {
+                if (typed(el) && el.getAttribute('data-kg-cell') !== 'item') {
                   boxes[el.getAttribute('data-kg-cell')] = { value: el.value, sent: was(el) };
                 }
               });
-              boxes = given(boxes);
               if (Object.keys(boxes).length > 0) {
-                carry = { uid: uid, rev: num(node.getAttribute('data-op-rev')), grew: opWas === 'incremented', boxes: boxes, on: it.tr.getAttribute('data-live-on'),
-                  name: it.tr.getAttribute('data-name') || '' };
+                carry = { uid: uid, rev: num(node.getAttribute('data-op-rev')), grew: opWas === 'incremented', boxes: boxes };
               }
             }
-            if (!chg) {
-              it.tr.setAttribute('data-live-drop', '1');
-            }
+            it.tr.setAttribute('data-live-drop', '1');
           }
           var mineRev = num(node.getAttribute('data-op-rev'));
           if (it.op === 'set' && it.tr && done === 'saved' && mineRev > 0) {
             // The version this save itself wrote: my waiting saves of the line based on the version I sent move onto it (never onto a version
             // someone else wrote, nor after an unchanged answer: their change is then a choice, never overwritten).
-            each(waiting(), function (q) {
+            each(queue, function (q) {
               if (q.tr === it.tr && (q.op === 'set' || q.op === 'remove') && (q.rev || 0) === it.sentRev) {
                 q.rev = mineRev;
               }
@@ -12352,17 +9845,13 @@
               it.tr.setAttribute('data-live-at', String(mineRev));
             }
           }
-          if (it.op === 'set' && it.tr && (it.product || it.f.upp !== undefined)) {
-            // The product and pack the draft holds on the line now, for my saves of it that wait.
-            heldNow(it, node, uidOf(it.tr), mineRev, it.product ? keyOf(it.f) : String(it.on).replace(/ x [^ ]*$/, ' x ' + it.f.upp));
-          }
           if (it.op === 'header' && it.el) {
             // The value this save stored (or found stored), never the fragment's (read later: maybe someone else's since).
             var now = node.hasAttribute('data-op-value') ? node.getAttribute('data-op-value') : it.f.value;
             it.el.setAttribute('data-live-base', now);
             each(queue, function (q) {
               if (q.op === 'header' && q.el === it.el && q.base === it.base) {
-                q.base = now; // my own value is the base of my newer save of that box
+                q.base = now; // my own value is the base of my next save of that box
               }
             });
           }
@@ -12370,11 +9859,9 @@
             it.el.value = '';
           }
           if (it.op === 'remove') {
-            it.tr.setAttribute('data-live-drop', '1'); // off the draft: off the page too, whatever its boxes hold
-            queue = queue.filter(function (q) { return q.tr !== it.tr; });
-            removedLast.push({ uid: it.uid || uidOf(it.tr), after: it.after || 0, unsaved: it.unsaved });
+            removedLast.push({ uid: it.uid || uidOf(it.tr), after: it.after || 0 });
             if (it.undo) {
-              enqueue({ op: 'restore', uid: it.uid || uidOf(it.tr), after: it.after || 0, f: {}, key: key(), unsaved: it.unsaved }); // Undo pressed while it went
+              enqueue({ op: 'restore', uid: it.uid || uidOf(it.tr), after: it.after || 0, f: {}, key: key() }); // Undo pressed while it went
             }
           }
           lastAt = node.getAttribute('data-at') || lastAt;
@@ -12382,25 +9869,8 @@
         // The carried typing is put in before the page takes the draft's version: a line someone changed since my add keeps the whole form on
         // the version it had until that save is answered (the Codex verify of be061fd, 2).
         apply(node, carry === null ? null : function () { return carried(carry); });
-        var there = done !== 'refused' ? rowOf(num(node.getAttribute('data-op-uid'))) : null;
-        if (instead !== null) {
-          halt(); // the line is not what I chose: looked at before anything is confirmed
-          if (there) {
-            words(there, (carry && carry.said ? carry.said + ' ' : '') + text(say('add-instead'), [there.getAttribute('data-kg-line') || '', instead]));
-          }
-        }
-        if (it.op === 'restore' && it.unsaved && there) {
-          words(there, say('back-as-saved'));
-        }
-        if (it.product && !clash && it.tr.parentNode && !changeOf(it.tr)) {
-          each(cells(it.tr), function (el) { // typed for the product since: on the version its save gave (the box the cursor is in: when it is left)
-            if (typed(el) && el.getAttribute('data-kg-cell') !== 'item' && el !== document.activeElement) {
-              left(it.tr, el);
-            }
-          });
-        }
         if (clash) {
-          halt(); // a refusal stops a Confirm that waited for my saves: the person looks first
+          confirming = false; // a refusal stops a Confirm that waited for my saves: the person looks first
           refused(it, clash);
         }
         if (confirming && queue.length === 0 && !flying) {
@@ -12425,19 +9895,11 @@
             r.parentNode.removeChild(r); // an answer older than the page: my new line, already drawn as the server's row
           }
         });
-        if (target.getAttribute('data-live-on') !== c.on || changeOf(target)) {
-          // Another product or pack on it meanwhile, a colleague's or one I chose there (waiting, out or asked about): my figures are not for that one.
-          c.said = text(say('typed-for'), [Object.keys(c.boxes).map(function (k) { return c.boxes[k].value; }).join(', '), c.name]);
-          words(target, c.said);
-          halt();
-          return false;
-        }
         // Based on the version the add gave the line, unless I was typing on that line already (that typing keeps the version it saw).
         if (!cells(target).some(typed)) {
           target.setAttribute('data-live-at', String(c.rev > 0 ? c.rev : 1));
         }
         var whole = function (s) { return /^[0-9]+$/.test((s || '').trim()) ? parseInt(s.trim(), 10) : null; };
-        var full = [];
         each(Object.keys(c.boxes), function (cellName) {
           var box = target.querySelector('input[data-kg-cell="' + cellName + '"]');
           if (!box) {
@@ -12455,10 +9917,9 @@
           if (bad) {
             box.setAttribute('data-live-bad', '1');
           } else if (box !== document.activeElement) {
-            full.push(box); // the box the cursor is in: saved when it is left
+            left(target, box); // the box the cursor is in: saved when it is left
           }
         });
-        each(full, function (box) { left(target, box); }); // (every box filled first: a price goes with the items per pack typed with it)
         var behindNow = (target.getAttribute('data-rev') || '') !== (target.getAttribute('data-live-at') || '');
         if (behindNow && c.rev > 0) {
           markRow(target, 'changed-by', target.getAttribute('data-by-name') || say('someone'));
@@ -12518,7 +9979,6 @@
         var focusCell = active && active.getAttribute ? active.getAttribute('data-kg-cell') : null;
         var refocus = null;
         if (lines) {
-          draftLines = lines;
           var theirs = Array.prototype.slice.call(lines.querySelectorAll('tr[data-kg-row][data-uid]'));
           var want = [];
           var seen = {};
@@ -12570,29 +10030,12 @@
               if (srow.getAttribute('data-rev') !== base) {
                 behind = true;
                 markRow(mine, 'changed-by', srow.getAttribute('data-by-name') || say('someone'));
-              } else if (!changeOf(mine) && !mine.hasAttribute('data-live-hold') && keyOf(product(srow)) === mine.getAttribute('data-live-on')) {
-                // My own save is in and only another box holds typing: the boxes I typed nothing in show what is stored (another pack has another price).
-                // (Not in the answer that refuses a figure of mine: its box is marked after this.)
-                each(cells(mine), function (el) {
-                  var cell = el.getAttribute('data-kg-cell');
-                  var name = { qty: 'packs', price: 'price', upp: 'upp' }[cell];
-                  var box = name && !typed(el) ? srow.querySelector('input[data-kg-cell="' + cell + '"]') : null;
-                  if (box && !queue.some(function (q) { return q.tr === mine && q.f[name] !== undefined; })) {
-                    el.value = box.value;
-                    el.setAttribute('data-live-was', box.value);
-                  }
-                });
               }
               want.push(mine);
               return;
             }
             var next = document.importNode(srow, true);
             keep(next);
-            if (mine.getAttribute('data-live-words')) {
-              next.setAttribute('data-live-words', mine.getAttribute('data-live-words'));
-              drawWords(next);
-            }
-            mine.setAttribute('data-live-drop', '1');
             if (mine === focusRow) {
               refocus = uid;
             } else if ((srow.getAttribute('data-by') || '') !== String(meId())) {
@@ -12704,10 +10147,6 @@
             if (shownBox && opt) {
               shownBox.value = opt.getAttribute('data-name') || opt.textContent;
             }
-            var from = form.querySelector('input[type="hidden"][name="prices_from"]');
-            if (from) {
-              from.value = sid; // the lines came with it: the prices the page shows are that supplier's
-            }
           }
           var party = head.querySelector('[data-live-party]');
           var mineParty = form.querySelector('[data-kg-swap-part="party"]');
@@ -12782,14 +10221,15 @@
         var choose = function (choice) {
           close();
           if (choice === 'mine') {
-            it.parked = false;
             if (it.op === 'header') {
               it.base = box.getAttribute('data-theirs') || '';
               it.el.setAttribute('data-live-base', it.base);
-              enqueue(it, true);
             } else {
-              useMine(it, num(box.getAttribute('data-rev')));
+              it.rev = num(box.getAttribute('data-rev'));
+              it.tr.setAttribute('data-live-at', String(it.rev));
             }
+            it.parked = false;
+            enqueue(it, true);
           } else if (choice === 'theirs' || choice === 'keep') {
             if (it.op === 'header') {
               it.el.value = box.getAttribute('data-theirs') || '';
@@ -12797,17 +10237,16 @@
             } else if (it.tr) {
               // Their line as it is now: my waiting saves of it go, the server's line is drawn in its place at once.
               queue = queue.filter(function (q) { return q.tr !== it.tr; });
-              var back = asStored(it.tr);
-              if (it.unsaved) {
-                words(back, say('back-as-saved')); // its removal taken back: what waited on it went with that
-              }
+              it.tr.hidden = false;
+              it.tr.removeAttribute('data-kg-gone');
+              it.tr.removeAttribute('data-live-at');
+              it.tr.setAttribute('data-live-take', '1');
+              it.tr.setAttribute('data-rev', '0');
               fetchDoc();
             }
           } else if (choice === 'remove') {
             it.rev = num(box.getAttribute('data-rev'));
             it.parked = false;
-            it.tr.hidden = true; // on its way out again
-            it.unsaved = it.unsaved || cells(it.tr).some(typed) || queue.some(function (q) { return q.op === 'set' && q.tr === it.tr; });
             enqueue(it, true);
           } else if (choice === 'more') {
             it.more = true;
@@ -12822,20 +10261,13 @@
               f.si = tr.getAttribute('data-si');
             } else {
               f.sku = tr.getAttribute('data-sku') || '';
-              f.u = vals.upp !== undefined ? vals.upp || '0' : tr.getAttribute('data-kg-upp') || '1';
+              f.u = vals.upp || tr.getAttribute('data-kg-upp') || '1';
             }
             f.packs = vals.qty || '1';
             f.price = vals.price || '';
-            var sets = queue.concat([it]).filter(function (q) { return q.tr === tr && q.op === 'set'; });
-            var pack = packBefore(changeOf(tr) || it, sets);
-            var own = typed(cellFor(tr, 'price')) || sets.some(function (q) { return !q.product && q.f.price !== undefined; }); // (else the price it had)
             tr.removeAttribute('data-uid');
             tr.setAttribute('data-kg-new', '');
-            queue = queue.filter(function (q) { return q.tr !== tr; }); // the add says all the line holds: nothing more waits for the line gone
-            enqueue({ op: 'add', tr: tr, f: f, key: key(), pack: pack, own: own }, true);
-          } else if (choice === 'leave' && it.op === 'add' && changeOf(it.tr)) {
-            queue = queue.filter(function (q) { return q.tr !== it.tr; }); // left as it is: my new line is another product since, added as that
-            enqueue({ op: 'add', tr: it.tr, f: {}, key: key() });
+            enqueue({ op: 'add', tr: tr, f: f, key: key() }, true);
           } else if (choice === 'leave') {
             queue = queue.filter(function (q) { return !it.tr || q.tr !== it.tr; }); // its other waiting saves go with it
             if (it.tr && it.tr.parentNode) {
@@ -12867,26 +10299,11 @@
         if (buttons.length === 0) {
           // A refusal without a choice: its words on the box, which keeps what was typed, marked not saved (sent again when it is left).
           var target = it.el || (it.tr ? (cellFor(it.tr, box.getAttribute('data-field') || '') || cells(it.tr)[0]) : null);
-          var named = { pack_price: 'price', units_per_pack: 'upp' }[box.getAttribute('data-field')] || box.getAttribute('data-field') || '';
-          var rest = {};
-          if (it.op === 'set' && !it.product && it.f[named] !== undefined && !leaving(it.tr)) {
-            each(Object.keys(it.f), function (k) {
-              if (k !== named && !(named === 'upp' && k === 'price')) { // (the price is for the pack refused: it goes with the one that mends it)
-                rest[k] = it.f[k]; // the other figures of that save are not at fault: they go again without it
-                delete it.f[k];
-              }
-            });
-          }
+          markBad(it);
           if (it.tr) {
             it.tr.removeAttribute('data-live-hold');
           }
-          var sentAs = named === 'packs' ? it.f.packs : named === 'upp' ? it.f.u : undefined;
-          if (it.op === 'add' && it.tr && target && sentAs !== undefined && target !== document.activeElement && ['', String(sentAs)].indexOf(target.value.trim()) < 0) {
-            left(it.tr, target); // a new line refused for packs or items per pack put right meanwhile: added again with what it holds now
-            return;
-          }
-          markBad(it);
-          if (target && !newer(it, named)) {
+          if (target) {
             var msg = make('span', ['kg-msg', 'live-refused'], box.textContent.replace(/\s+/g, ' ').trim());
             target.setAttribute('aria-invalid', 'true');
             target.setAttribute('data-live-bad', '1');
@@ -12895,14 +10312,7 @@
             }
             target.parentNode.insertBefore(msg, target.nextSibling);
           }
-          if (Object.keys(rest).length > 0) {
-            enqueue({ op: 'set', tr: it.tr, f: rest, rev: it.rev, on: it.on }, true);
-          }
           status('not-saved');
-          return;
-        }
-        if (it.tr && !it.tr.parentNode) {
-          status('not-saved'); // a question that can be drawn nowhere is not asked, and nothing waits for it
           return;
         }
         it.parked = true;
@@ -12979,7 +10389,6 @@
             }
             if (!flying) {
               apply(node);
-              send(); // (nothing waits: the bar says what is saved)
             }
             if (docAgain) {
               docAgain = false;
@@ -13010,13 +10419,6 @@
         }
       };
       var confirmNow = function () {
-        if (g.chosen && !g.chosen()) {
-          if (!confirming) {
-            setNote('', null);
-          }
-          halt(); // words in an item box that are no chosen item, items per pack that are none: said there and at the top, nothing is confirmed (KG25)
-          return;
-        }
         confirming = false;
         flushAll(); // every box with typing not saved yet goes first, also what was typed while Confirm waited
         if (choiceOpen()) {
@@ -13046,12 +10448,7 @@
         f.method = 'post';
         f.setAttribute('action', confirmUrl);
         f.hidden = true;
-        var values = [['csrf', token()], ['version', String(pageV())], ['live', '1']];
-        var free = document.querySelector('input[data-po-free]');
-        if (free && free.checked) {
-          values.push(['free', free.value]); // "These products are free": what the page's question was ticked for (docs/decisions.md SP10)
-        }
-        each(values, function (kv) {
+        each([['csrf', token()], ['version', String(pageV())], ['live', '1']], function (kv) {
           var i = document.createElement('input');
           i.type = 'hidden';
           i.name = kv[0];
@@ -13074,7 +10471,7 @@
           return '';
         }
         locked = true;
-        var lost = it ? (it.el || (it.product ? cells(it.tr)[0] : (it.op === 'set' ? cellFor(it.tr, Object.keys(it.f || {})[0] || 'packs') : null))) : null;
+        var lost = it ? (it.el || (it.op === 'set' ? cellFor(it.tr, Object.keys(it.f || {})[0] || 'packs') : null)) : null;
         each(rows(), function (tr) {
           each(cells(tr), function (el) {
             if (!lost && (typed(el) || pendingFor(tr))) {
@@ -13151,9 +10548,8 @@
         }
       };
       var left = function (tr, el) {
-        if (!on || locked || kb.busy || tr.hasAttribute('data-live-drop') || leaving(tr)) {
-          return; // (a line drawn anew, or taken off: a browser says its box is left as it goes, and what was typed there is dealt with already;
-          // the supplier's whole save out: sinceThen)
+        if (!on || locked) {
+          return;
         }
         if (tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid')) {
           if (!adding(tr)) {
@@ -13171,24 +10567,11 @@
           kb.grid.removeAt(el);
           return;
         }
-        if (changeOf(tr)) {
-          return; // typed for a product not saved yet: held in its box until it is
-        }
-        var upp = cellFor(tr, 'upp');
-        var pack = !upp || (g.check(tr) || []).indexOf(upp) < 0;
-        if (name === 'price' && !pack) {
-          return; // its items per pack is no whole number: a price for no pack is held, and goes with the pack once that is right
-        }
         var f = {};
-        each(name === 'upp' && pack ? ['upp', 'price'] : [name], function (k) {
-          var box = cellFor(tr, k);
-          if (box && typed(box)) {
-            f[k] = box.value.trim();
-            box.setAttribute('data-live-was', box.value);
-            unmarkBad(box);
-          }
-        });
-        enqueue({ op: 'set', tr: tr, f: f, rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')), on: tr.getAttribute('data-live-on') });
+        f[name] = el.value.trim();
+        el.setAttribute('data-live-was', el.value);
+        unmarkBad(el);
+        enqueue({ op: 'set', tr: tr, f: f, rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')) });
       };
       var headLeft = function (el) {
         if (!on || locked || el.disabled) {
@@ -13217,9 +10600,6 @@
         var tr = t && t.closest ? t.closest('tr[data-kg-row]') : null;
         if (tr && t.hasAttribute('data-kg-cell') && !tr.hasAttribute('data-live-at')) {
           tr.setAttribute('data-live-at', tr.getAttribute('data-rev') || ''); // the version this typing is based on
-        }
-        if (tr && tr.getAttribute('data-live-words')) {
-          words(tr, '');
         }
         dirty();
       });
@@ -13261,13 +10641,10 @@
         if (!on || locked) {
           return;
         }
-        var before = wentWith;
-        wentWith = [];
         if (!form.hasAttribute('data-live-save')) {
           // The whole save was refused and drawn again with what was typed (its boxes are not the stored values): the Save button again
           // (the Codex re-check of c84b4bb), the leave guard kept (the Codex verify of be061fd, 5).
           off(true);
-          each(before, sinceThen);
           return;
         }
         each(rows(), keep);
@@ -13275,29 +10652,12 @@
         var vIn = form.querySelector('input[type="hidden"][name="version"]');
         liveV = Math.max(liveV, vIn ? num(vIn.value) : 0);
         status(lastAt !== '' ? 'all-saved' : '', lastAt);
-        halt(); // the whole save of another supplier is in: its packs and prices are to be seen before Confirm is pressed again (KG30)
-        each(before, sinceThen);
+        if (confirming) {
+          confirmNow(); // the supplier's whole save is in: Confirm goes on
+        }
       });
-      // A line as the supplier's whole save took it (tr), and the row its answer drew: what was put in it while that save was out is not saved, and is said;
-      // else what was said of it before is said there still.
-      var sinceThen = function (tr) {
-        var row = uidOf(tr) ? rowOf(uidOf(tr)) : null;
-        var since = cells(tr).filter(function (el) { return el.value !== was(el) && el.value.trim() !== ''; });
-        var item = since.filter(function (el) { return el.getAttribute('data-kg-cell') === 'item'; }).map(function (el) { return el.value.trim(); });
-        var figures = since.filter(function (el) { return el.getAttribute('data-kg-cell') !== 'item'; }).map(function (el) { return el.value.trim(); });
-        var said = item.map(function (name) { return text(say('not-changed'), [name]); })
-          .concat(figures.length > 0 ? [text(say('typed-for'), [figures.join(', '), item[0] || tr.getAttribute('data-name') || ''])] : []).join(' ');
-        if (row && (said !== '' || tr.getAttribute('data-live-words'))) {
-          words(row, said || tr.getAttribute('data-live-words'));
-        }
-        if (row && said !== '') {
-          status('not-saved');
-        }
-      };
 
       // What the grid hands over.
-      var choice = null; // the product being chosen on a line: what the line was before it (choosing, then product)
-      var unsaid = ''; // ... and the words about a price that goes with the product before
       kb.live = {
         on: function (f) { return on && f === form; },
         locked: function () { return locked; },
@@ -13310,80 +10670,32 @@
                 left(tr, el);
               }
             });
-          } else {
-            left(tr, cells(tr)[0]); // a new line refused before: added again with what it holds now
           }
         },
         added: function (tr) { enqueue({ op: 'add', tr: tr, f: {}, key: key() }); },
-        // Another product is about to be put in the line's boxes: what is typed there for the one it has goes first; the line's look is kept (its
-        // add refused, or "Use mine" after all, shows it again).
-        choosing: function (tr) {
-          words(tr, '');
-          // A price typed for a product that is not saved (waiting, or its line not added yet) goes with that product: said (product()).
-          var price = cellFor(tr, 'price');
-          var fresh = tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid');
-          var mine = price && (changeOf(tr) ? typed(price) : fresh && !sentAdd(tr) && price.value !== tr.getAttribute('data-kg-offer-put') && !tr.hasAttribute('data-kg-copied'));
-          unsaid = mine && price.value.trim() !== '' ? text(say('typed-for'), [price.value.trim(), tr.getAttribute('data-name') || '']) : '';
-          if (changeOf(tr)) {
-            return; // what else the boxes hold stays with the line
-          }
-          choice = { tr: tr, face: g.face(tr), sent: {}, before: {}, on: tr.getAttribute('data-live-on') };
-          each(cells(tr), function (el) {
-            var cell = el.getAttribute('data-kg-cell');
-            choice.sent[cell] = was(el);
-            if (cell === 'item' || !typed(el)) {
-              return;
-            }
-            if (!fresh) {
-              if (!/^0+$/.test(el.value.trim())) { // (0 packs in a box a copy is put over: no removal)
-                left(tr, el);
-              }
-            } else if (sentAdd(tr)) {
-              choice.before[cell] = { value: el.value, sent: was(el) }; // since its add went: after that is answered
-            }
-          });
-        },
         product: function (tr) {
-          if (unsaid !== '') {
-            words(tr, unsaid);
-            unsaid = '';
-          }
-          var add = queue.concat(flying ? [flying] : []).filter(function (x) { return x.op === 'add' && x.tr === tr; })[0];
-          if (tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid') && (!add || !add.read)) {
-            choice = null;
-            if (add) {
-              add.f = {}; // not sent yet: it goes with the product it holds now
-            } else {
-              left(tr, cells(tr)[0]); // refused before: added again with what it holds now
+          if (!tr.getAttribute('data-uid') || tr.hasAttribute('data-kg-new')) {
+            each(queue, function (q) {
+              if (q.op === 'add' && q.tr === tr) {
+                q.f = {}; // not sent yet: it goes with the product it holds now
+              }
+            });
+            if (!queue.some(function (q) { return q.op === 'add' && q.tr === tr; })) {
+              enqueue({ op: 'set', tr: tr, f: product(tr), rev: 0 });
             }
             return;
           }
-          var was_ = choice && choice.tr === tr ? choice : { before: {}, sent: {}, face: null, on: tr.getAttribute('data-live-on') };
-          var it = waitingChange(tr);
-          if (!it) {
-            it = { op: 'set', product: true, tr: tr, rev: add ? 0 : num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')),
-              on: was_.on, before: was_.before, sent: was_.sent, face: was_.face };
+          var price = tr.querySelector('input[data-kg-cell="price"]');
+          var f = product(tr);
+          if (price && price.value.trim() !== '') {
+            f.price = price.value.trim();
+            price.setAttribute('data-live-was', price.value);
           }
-          choice = null;
-          it.f = priced(tr);
-          it.name = tr.getAttribute('data-name') || '';
-          if (!add && !tr.getAttribute('data-live-at')) {
-            tr.setAttribute('data-live-at', tr.getAttribute('data-rev') || '');
-          }
-          if (queue.indexOf(it) < 0) {
-            enqueue(it);
-          }
+          enqueue({ op: 'set', tr: tr, f: f, rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')) });
         },
         // A line may be taken out unless it is a new line whose add went (on its way, or waiting to be sent again): it may be on the draft
         // already (its answer lost), so it waits for that answer (the Codex verify of be061fd, 3).
         removable: function (tr) { return !sentAdd(tr); },
-        // Its items per pack wait to be saved, or are on their way, and no price since: the one in its box is for the pack before.
-        oldPackPrice: function (tr, price) {
-          var sets = (flying ? [flying] : []).concat(queue).filter(function (q) { return q.tr === tr && q.op === 'set'; });
-          var last = -1;
-          each(sets, function (q, n) { last = q.f.upp !== undefined ? n : last; });
-          return last >= 0 && !typed(price) && !sets.slice(last).some(function (q) { return q.f.price !== undefined; });
-        },
         removed: function (trs) {
           removedLast = [];
           each(trs, function (tr) {
@@ -13400,14 +10712,8 @@
             while (prev && (!prev.getAttribute || !prev.getAttribute('data-uid') || prev.hidden)) {
               prev = prev.previousSibling;
             }
-            // Its waiting saves go with it: Undo before the removal is sent takes them up again; after it, the line comes back as it was stored,
-            // and says so when more was on it (unsaved).
-            var sets = queue.filter(function (q) { return q.tr === tr && q.op === 'set'; });
-            queue = queue.filter(function (q) { return sets.indexOf(q) < 0; });
-            var none = cellFor(tr, 'packs'); // holding 0: that took it out, it is no figure lost
-            none = none && /^0+$/.test(none.value.trim()) ? none : null;
-            enqueue({ op: 'remove', tr: tr, f: {}, uid: uidOf(tr), rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')), after: prev ? uidOf(prev) : 0,
-              sets: sets, unsaved: sets.length > 0 || cells(tr).some(function (el) { return el !== none && typed(el); }) });
+            queue = queue.filter(function (q) { return !(q.tr === tr && q.op === 'set'); });
+            enqueue({ op: 'remove', tr: tr, f: {}, uid: uidOf(tr), rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')), after: prev ? uidOf(prev) : 0 });
           });
         },
         undo: function (trs) {
@@ -13421,54 +10727,28 @@
               enqueue(gone.add); // a new line taken out before its add went: back, and added (never sent: its own key still)
               return;
             }
-            var sentOne = queue.concat(flying ? [flying] : []).filter(function (q) { return q.op === 'remove' && q.tr === tr && q.went && !q.parked; })[0];
-            if (sentOne) {
-              sentOne.undo = true; // put back once its removal is done (sent, maybe done already: its answer lost)
+            if (flying && flying.op === 'remove' && flying.tr === tr) {
+              flying.undo = true; // put back once its removal is done
               return;
             }
-            var unsent = queue.filter(function (q) { return q.op === 'remove' && q.tr === tr && !q.parked; });
-            if (unsent.length > 0) {
-              queue = queue.filter(function (q) { return unsent.indexOf(q) < 0; }).concat(unsent[0].sets);
-              if (unsent[0].cut) { // a save of it was refused meanwhile (answered): drawn as the draft holds it
-                words(asStored(tr), say('back-as-saved'));
-                return;
-              }
-              var packs = cellFor(tr, 'packs');
-              if (packs && /^0+$/.test(packs.value.trim())) {
-                packs.value = was(packs); // the 0 that took it out: back with the packs it had, else it would go again
-              }
+            var waiting = queue.filter(function (q) { return q.op === 'remove' && q.tr === tr && !q.parked; });
+            if (waiting.length > 0) {
+              queue = queue.filter(function (q) { return waiting.indexOf(q) < 0; });
               here.push(tr);
               return;
             }
             var done = removedLast.filter(function (r) { return r.uid === uidOf(tr); })[0];
             if (done) {
-              enqueue({ op: 'restore', uid: done.uid, after: done.after, f: {}, key: key(), unsaved: done.unsaved });
+              enqueue({ op: 'restore', uid: done.uid, after: done.after, f: {}, key: key() });
             }
           });
           dirty();
-          send();
           return here;
         },
       };
-      // A line's new product with the price its box holds now, an empty one too: the old product's price never stays (docs/decisions.md SP8). What
-      // the boxes hold is said with it: typing in them from now on is told apart.
-      var priced = function (tr) {
-        var f = product(tr);
-        var upp = tr.querySelector('input[data-kg-cell="upp"]');
-        if (upp && f.u !== undefined) {
-          upp.setAttribute('data-live-was', f.u); // (a supplier's pack has no such box)
-        }
-        var item = tr.querySelector('input[data-kg-cell="item"]');
-        if (item) {
-          item.setAttribute('data-live-was', item.value);
-        }
-        var price = tr.querySelector('input[data-kg-cell="price"]');
-        if (price) {
-          f.price = price.value.trim();
-          price.setAttribute('data-live-was', price.value);
-          unmarkBad(price);
-        }
-        return f;
+      var product = function (tr) {
+        var si = tr.getAttribute('data-si') || '';
+        return si !== '' ? { si: si } : { sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || tr.getAttribute('data-kg-upp') || '1' };
       };
       each(rows(), keep);
       each(['expected_date', 'external_ref', 'note'], function (f) {
@@ -13483,8 +10763,8 @@
         watch: function () { watchdog(); },
         moved: function (v) {
           watchdog();
-          if ((v > liveV || rows().some(function (tr) { return tr.hasAttribute('data-live-take'); })) && !locked && on) {
-            fetchDoc(); // (a line of mine to be drawn as stored whose re-read got no answer: read again)
+          if (v > liveV && !locked && on) {
+            fetchDoc();
           }
         },
         v: function () { return liveV; },

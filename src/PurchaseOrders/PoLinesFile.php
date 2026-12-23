@@ -21,7 +21,7 @@ use CW\Output\XlsxWriter;
  * purchase_unit (must be the supplier item's when there is one), units_per_pack (must be the supplier item's: "pack
  * differs: supplier item says 24"; without one, default 1), packs (REQUIRED: a whole number 1..1,000,000; "24.0" from a
  * spreadsheet is 24), units (when given, must be packs × units_per_pack: catches boxes typed as units), pack_price (≥ 0, at
- * most 4 decimals, "£" and thousands commas ignored; default the supplier's price in force, CW-1301), vat_code (must exist and be in use; default
+ * most 4 decimals, "£" and thousands commas ignored; default the last price), vat_code (must exist and be in use; default
  * the supplier's), line_total (ignored), note (the line's description, at most 255 characters).
  *
  * A charge (delivery, ...) is a row with purchase_unit "charge", no item code, the amount in pack_price (whole pence,
@@ -116,9 +116,8 @@ final class PoLinesFile
     /**
      * Checks every row and builds the lines (saveDraft's shape), or the errors. $resolve(type, value) answers an identifier
      * (cw_code, supplier_code, barcode) with {sku_id, sku_code, supplier_item: ?{id, units_per_pack, purchase_unit,
-     * supplier_code}} or an error message; $resolve(type, value, first) answers a row's further identifier within
-     * the one that names its line (only the item matters, and a barcode's `pack_of`). $vatCodes: code => in use. A row without a price
-     * gives none: the order's save fills in the supplier's price in force (CW-1301, SP3).
+     * supplier_code, last_pack_price}} or an error message; $resolve(type, value, first) answers a row's further identifier within
+     * the one that names its line (only the item matters, and a barcode's `pack_of`). $vatCodes: code => in use.
      *
      * @param list<string> $header
      * @param iterable<int, array<string, string>> $rows
@@ -298,7 +297,7 @@ final class PoLinesFile
         }
         return ['kind' => 'item', 'sku_id' => $item['sku_id'], 'supplier_item_id' => $si['id'] ?? null,
             'supplier_code' => $si === null ? ($ids['supplier_code'] ?? null) : null, 'purchase_unit' => $si === null ? ($unit === '' ? null : $unit) : null,
-            'units_per_pack' => $upp, 'packs' => $packs, 'pack_price' => $price, 'vat_code' => $vat,
+            'units_per_pack' => $upp, 'packs' => $packs, 'pack_price' => $price ?? ($si['last_pack_price'] ?? null), 'vat_code' => $vat,
             'description' => $note === '' ? null : $note, 'row' => $n];
     }
 

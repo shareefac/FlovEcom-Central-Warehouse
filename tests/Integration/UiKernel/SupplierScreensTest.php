@@ -355,7 +355,7 @@ final class SupplierScreensTest extends KernelUiTestCase
         $page = $buyer->follow($r);
         self::assertSame(200, $page->status, $page->describe());
         self::assertStringContainsString(Words::SUPPLIER_ITEMS['main_yes'], $page->text());
-        self::assertStringContainsString('£9.50 a pack (£0.95 an item), typed ', $page->text());
+        self::assertStringContainsString('£9.50 a pack (£0.95 an item), typed in on ', $page->text());
         self::assertStringContainsString(Words::say('SUPPLIER_ITEMS', 'supplier_not_active', Words::SUPPLIER_STATUS['draft']), $page->text());
         $off = $buyer->post("/ui/purchasing/supplier-items/{$itemId}", $page->form("/ui/purchasing/supplier-items/{$itemId}"));
         self::assertSame("/ui/purchasing/supplier-items/{$itemId}?notice=not_preferred", $off->location(), $off->describe());

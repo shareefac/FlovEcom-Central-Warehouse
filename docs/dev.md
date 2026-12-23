@@ -1420,7 +1420,6 @@ ONE layer of keys (one table, one listener) and a panel of them on every page.
 | Ctrl+P | a saved order | its PDF (elsewhere the browser prints) |
 | ? when not typing; Ctrl+/ | every page | the panel "Keyboard shortcuts" |
 | Up / Down, then Enter | the orders' and invoices' lists | mark a row, open it |
-| a letter, a figure or # when not typing | New take-out | the scan box takes it: a label scanned with the cursor in no field (SC4) |
 
 Never taken: Ctrl+N / T / W / Tab, Ctrl+Shift+N / T / Delete, Alt+D / E / F, the F keys, Delete or Backspace alone.
 
@@ -1439,10 +1438,7 @@ The purchase order's draft draws the same contract on its paper (`docs/decisions
 `po_bar` with `editor`): their code and the pack in the item's line (`[data-kg-their]`, `[data-kg-pack]` inside `.kg-sub`), the pack
 figures under the packs box (`[data-kg-units][data-words]`, `data-kg-pack-of` on a line without a supplier item), the totals a `dl`
 (`[data-kg-vat-rows]` on it, a VAT code a `div[data-kg-vat-row]` drawn before `[data-kg-vat-end]`; `[data-kg-total="vat"]`). The old
-one-page form stays while `po.draft_look = form`. A line without a price (`docs/decisions.md` SP7-SP10): `[data-kg-need]` ("Type the price") in the price
-cell, `td.kg-noprice`; `data-kg-offer` / `-offer-put` on a new line (what CW put in: the exact price of one unit, "100000/3", the choice's `data-unit`; the box's text), `data-kg-copied` on one copied from the line above whose price is not typed over; the form's hidden
-`prices_from` (whose prices its lines hold: the page's Confirm asks for a Save when the supplier box is another); Confirm's question is
-`po_free_ask` (`input[data-po-free]`, field `free`, the stamp of `PurchaseOrders::freeStamp()`: one hash a line, `-` between). JS: `run_kg.js` with `page({ kind: 'po', paper: true })` (lookpaper's copy of the harness,
+one-page form stays while `po.draft_look = form`. JS: `run_kg.js` with `page({ kind: 'po', paper: true })` (lookpaper's copy of the harness,
 `/root/cw_work/lookpaper_20261118/js_harness/`).
 Who is here on a draft order (`docs/decisions.md` LV18-LV25, setting `live.mode`): the element the script starts on carries `data-live`
 (the poll's address), `data-live-tab`, `data-live-v`, the rhythm `data-live-*-ms` and every word `data-live-<code>` (partial `live_attrs`,
@@ -1645,17 +1641,6 @@ The poll of an open draft order and the rule that it keeps no session alive. Not
 | `bin/p2g_pull.php`, `deploy/*/cw-*.cron` | the job and its two cron lines (per account) |
 | `src/Ui/Controller/Parcel2GoController.php`, `views/profit_parcel_{labels,keys}.php` | Profit > Delivery bills > Parcel2Go and its write-only key page |
 | `tests/Unit/P2g{Api,Csv,Invoice}Test.php`, `tests/Integration/Profit/Parcel2GoTest.php`, `tests/Integration/UiKernel/Parcel2GoScreensTest.php`, `Migration0085Test` | the tests (Parcel2Go never called: `tests/Support/{P2gFixtures,FakeP2gHttp,FakePdfText}.php`) |
-
-
-## New take-out's scan bar, driven key by key (CW-1308; docs/decisions.md SC1-SC15)
-
-No PHP test runs `app.js`. **Required after every change of its blocks `bond-easy` or `scan-take-out`, and before they go live:** the run below, all of it, with
-`0 failed`. It types what a scanner types into the page the real kernel drew and reads the cursor, the lines, the units and what was saved.
-
-| Where | What |
-|---|---|
-| `tools/bond/js/BondScanServeTest.php` | the server: the real kernel on a TEST schema, HTTP on 127.0.0.1:18738 (in no suite, run by its path): `CW_SECONDS=420 php vendor/bin/phpunit tools/bond/js/BondScanServeTest.php`. Red when the kernel logged a program error |
-| `tools/bond/js/scan.js`, `client.js` | the run: `CW_JSDOM=<jsdom's folder> node tools/bond/js/scan.js [sections]` (node 18, jsdom 22; `CW_PORT`, `CW_APP` for another port or app.js), on the same machine or through a tunnel to that port; a fresh server for each full run. Then `curl http://127.0.0.1:18738/__stop` |
 
 
 ## The staff chat (CW-1271, 0105; `docs/decisions.md` CH1-CH75)

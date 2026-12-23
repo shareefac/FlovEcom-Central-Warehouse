@@ -31,8 +31,8 @@ final class PoLinesFileTest extends TestCase
 
     private static function resolver(): \Closure
     {
-        $siA = ['id' => 11, 'units_per_pack' => 24, 'purchase_unit' => 'box', 'supplier_code' => 'A-24'];
-        $siB = ['id' => 13, 'units_per_pack' => 6, 'purchase_unit' => 'case', 'supplier_code' => 'B-6'];
+        $siA = ['id' => 11, 'units_per_pack' => 24, 'purchase_unit' => 'box', 'supplier_code' => 'A-24', 'last_pack_price' => '30.0000'];
+        $siB = ['id' => 13, 'units_per_pack' => 6, 'purchase_unit' => 'case', 'supplier_code' => 'B-6', 'last_pack_price' => null];
         $known = [
             'cw_code:CW-000001' => ['sku_id' => 1, 'sku_code' => 'CW-000001', 'supplier_item' => $siA],
             'supplier_code:A-24' => ['sku_id' => 1, 'sku_code' => 'CW-000001', 'supplier_item' => $siA],
@@ -66,11 +66,11 @@ final class PoLinesFileTest extends TestCase
         self::assertSame([], $r['errors']);
         self::assertSame([
             ['kind' => 'item', 'sku_id' => 1, 'supplier_item_id' => 11, 'supplier_code' => null, 'purchase_unit' => null, 'units_per_pack' => 24, 'packs' => 2,
-                'pack_price' => null, 'vat_code' => null, 'description' => null, 'row' => 1], // no price in the row: the save fills in the price in force (CW-1301)
+                'pack_price' => '30.0000', 'vat_code' => null, 'description' => null, 'row' => 1],
             ['kind' => 'item', 'sku_id' => 1, 'supplier_item_id' => 11, 'supplier_code' => null, 'purchase_unit' => null, 'units_per_pack' => 24, 'packs' => 24,
                 'pack_price' => '1234.5000', 'vat_code' => 'R', 'description' => 'urgent', 'row' => 2],
             ['kind' => 'item', 'sku_id' => 1, 'supplier_item_id' => 11, 'supplier_code' => null, 'purchase_unit' => null, 'units_per_pack' => 24, 'packs' => 3,
-                'pack_price' => null, 'vat_code' => null, 'description' => null, 'row' => 3],
+                'pack_price' => '30.0000', 'vat_code' => null, 'description' => null, 'row' => 3],
             ['kind' => 'item', 'sku_id' => 2, 'supplier_item_id' => null, 'supplier_code' => null, 'purchase_unit' => 'tray', 'units_per_pack' => 12, 'packs' => 5,
                 'pack_price' => '0.0000', 'vat_code' => null, 'description' => null, 'row' => 4],
             ['kind' => 'charge', 'pack_price' => '7.5000', 'vat_code' => 'S', 'description' => 'Delivery', 'row' => 5],

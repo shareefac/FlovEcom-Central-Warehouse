@@ -16,17 +16,15 @@ use CW\Settings;
 /**
  * "Create draft PO" from the reorder list (spec §7.4; docs/decisions.md I67): the picked items, grouped by their PREFERRED
  * supplier, become one draft PO per supplier (source 'reorder'), each line the preferred supplier item with the packs the
- * buyer kept or typed and the list's suggestion in `suggested_units`; the price is the supplier's price in force (CW-1301, SP3) and the
+ * buyer kept or typed and the list's suggestion in `suggested_units`; the price is the supplier item's last price and the
  * VAT code the supplier's (PurchaseOrders::saveDraft defaults). Items without a preferred supplier, with an inactive
  * supplier, merged or blocked by their item card (IM3, I103) are skipped and listed. Everything runs in ONE transaction (the caller's FormOnce transaction: the
  * same form sent twice replays the same drafts). A draft whose net is below the supplier's minimum order is warned about.
  *
  * Pack G (docs/decisions.md PG8; the owner's rule "skip anything doubtful, finish the rest, show the skipped ones with the reason"):
  * also skipped and listed: an item never suggested (discontinued on its item card, marked "do not reorder"; amends I105: a buyer who
- * means it adds it to an order in the order editor), a shop's own product (it buys that itself: CW-1301, SP4), a main supplier not approved yet
- * (draft, waiting for its OK), and, while reorder.draft_skip_no_price is on, a product with no price. Since 0109 that setting is off (the owner,
- * 23 Dec 2026): the product goes on the draft at 0, its price is typed on the order, and each draft says how many of its lines wait for one
- * (`no_price`). A line already on a draft is not skipped: the list does not
+ * means it adds it to an order in the order editor), a main supplier not approved yet (draft, waiting for its OK), and, while
+ * reorder.draft_skip_no_price is on, a supplier item without a price. A line already on a draft is not skipped: the list does not
  * tick it, so a tick is the buyer's own (I79). After the drafts the lines of the picked items are worked out again (ReorderRefresh),
  * so the list shows them on their drafts at once.
  *
@@ -36,8 +34,6 @@ use CW\Settings;
 final class DraftPos
 {
     public const MAX_PICKS = 2000;
-    /** How many products on an order have no price yet (SP4): asked by the order's id. */
-    public const NO_PRICE = "SELECT COUNT(*) FROM po_line WHERE document_id = ? AND kind = 'item' AND pack_price = 0";
 
     public function __construct(private readonly Db $db, private readonly PurchaseOrders $pos, private readonly ReorderList $list,
         private readonly ?ReorderRefresh $refresh = null, private readonly ?Settings $settings = null)
@@ -53,8 +49,7 @@ final class DraftPos
      * @param list<array{sku_id: int, packs: int, supplier_item_id?: ?int, units_per_pack?: int}> $picks
      * @param string $stock the list's stock source (cw | site): the suggestion stored with each line is the one the buyer saw
      * @param int|null $buyFor the days the list was bought for (BF6), or null: each supplier's order cycle
-     * @return array{drafts: list<array{document_id: int, supplier_id: int, supplier: string, lines: int, units: int, net: string, below_minimum: bool,
-     *   no_price: int}>,
+     * @return array{drafts: list<array{document_id: int, supplier_id: int, supplier: string, lines: int, units: int, net: string, below_minimum: bool}>,
      *   skipped: list<array{sku_id: int, code: string, reason: string, why?: string}>, warnings: list<string>}
      */
     public function create(Caller $caller, array $picks, string $stock = 'cw', ?string $formKey = null, ?int $buyFor = null): array
@@ -94,15 +89,6 @@ final class DraftPos
         }
         $skipNoPrice = ReorderSettings::engine($this->settings ?? new Settings($this->db))['skip_no_price'];
         return $this->db->transaction(function (Db $db) use ($caller, $want, $shown, $stock, $formKey, $skipNoPrice, $buyFor): array {
-            // The products' rows held to the end, in id order, BEFORE it is read whose they are (SP4): a product being given to a shop (ItemOwners::add
-            // holds its row FOR UPDATE) is waited for and then left out with its reason; one given after waits for these drafts. Read committed: the
-            // list below reads after the locks. The order of locks: the form's key, the products, then the suppliers, the orders and the list's lines
-            // (nothing that holds one of those asks for a product's row FOR UPDATE).
-            $ids = array_keys($want);
-            sort($ids);
-            foreach (array_chunk($ids, 500) as $chunk) {
-                $db->all('SELECT id FROM sku WHERE id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ') ORDER BY id FOR SHARE', $chunk);
-            }
             $f = ['buy_for' => $buyFor] + ReorderList::filters(['show' => 'all', 'stock' => $stock]);
             $lines = [];
             foreach ($this->list->lines($f, array_keys($want)) as $l) {
@@ -124,7 +110,6 @@ final class DraftPos
                 $reason = match (true) {
                     $l === null => 'not on the reorder list',
                     in_array('merged', $l['flags'], true) => (string) $l['never'] . ': order that item instead',
-                    in_array('own_item', $l['flags'], true) => (string) $l['never'], // a shop's own now, whatever the list showed (SP4)
                     // A confirmed item card that breaks a TRPR or the single-use rule blocks ordering (IM3, I103).
                     in_array('card_blocked', $l['flags'], true) => 'blocked by its item card: ' . ItemRules::labels($l['card_blocked'])
                         . ': it cannot be ordered (correct the item card and confirm it again if it is wrong)',
@@ -160,7 +145,7 @@ final class DraftPos
                 }
                 $drafts[] = ['document_id' => $d->id, 'supplier_id' => $supplierId, 'supplier' => (string) $s['code'], 'lines' => count($items),
                     'units' => (int) $db->value('SELECT COALESCE(SUM(qty), 0) FROM document_line WHERE document_id = ?', [$d->id]), 'net' => (string) $s['net_total'],
-                    'below_minimum' => $below, 'no_price' => (int) $db->value(self::NO_PRICE, [$d->id])];
+                    'below_minimum' => $below];
             }
             Audit::write($db, $caller, 'reorder.draft_pos', 'document', $drafts === [] ? null : (string) $drafts[0]['document_id'], null,
                 ['drafts' => array_column($drafts, 'document_id'), 'items' => count($want), 'skipped' => array_column($skipped, 'sku_id'), 'stock' => $stock]

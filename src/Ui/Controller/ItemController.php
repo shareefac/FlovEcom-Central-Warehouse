@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace CW\Ui\Controller;
 
-use CW\Bond\BondViews;
 use CW\Catalogue\BarcodeReviews;
 use CW\Catalogue\CardProposals;
 use CW\Catalogue\ItemCards;
@@ -17,14 +16,12 @@ use CW\Documents\Documents;
 use CW\Mapping\SiteState;
 use CW\Reorder\DemandMath;
 use CW\StockOps\StockOps;
-use CW\Suppliers\SupplierPrices;
 use CW\Ui\ByProductContext;
 use CW\Ui\Context;
 use CW\Ui\Duplicates;
 use CW\Ui\FormOnce;
 use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
-use CW\Ui\PriceFrom;
 use CW\Ui\UiRequest;
 use CW\Ui\Words;
 
@@ -49,9 +46,6 @@ final class ItemController
      * notice or an old `?tab=` link opens (openPart()). `barcodes` is the Barcodes card's add form (open after a refused one).
      */
     public const PARTS = ['barcodes', 'warehouses', 'selling', 'groups', 'history'];
-
-    /** How many of its places the bond's cell names (CW-1306 BE20); the rest are "and N more". */
-    private const BOND_PLACES = 4;
 
     /** The part a redirect's notice opens: where the change was made. Any other notice opens none. */
     public const NOTICE_PARTS = ['selling_mode_set' => 'selling', 'selling_mode_unchanged' => 'selling', 'selling_mode_website' => 'selling', 'family_set' => 'groups', 'family_out' => 'groups',
@@ -128,7 +122,7 @@ final class ItemController
         $stock = [];
         $totals = ['on_hand' => 0, 'incoming' => 0, 'allocated' => 0, 'held' => 0, 'available' => 0];
         // CW-1279 (BWS11): one row per warehouse as before; the total is the shops' figure (the warehouses sold from, and the bond while the shops
-        // show it: `shown`, never tagged "not for sale"); the shelf is only where it is sold from (the packer picks there).
+        // show it: `shown`, never tagged "not for sale"); the shelf is only where it is sold from (the packer picks there), the bond's units beside it.
         $shop = \CW\Availability::shopWarehouses($ctx->db);
         $shelf = 0;
         $elsewhere = [];
@@ -145,17 +139,8 @@ final class ItemController
             }
             if ($b['is_sellable']) {
                 $shelf += (int) $b['on_hand'];
-            }
-        }
-        // CW-1306 BE20: the bond has a cell of its own in the stock strip: its units and its places. For an item it holds or may hold (0 then).
-        $bondViews = new BondViews($ctx->db);
-        $bondWh = $bondViews->bond();
-        if ($bondWh !== null) {
-            $there = (int) (array_column($stock, 'on_hand', 'code')[$bondWh['code']] ?? 0);
-            $where = $bondViews->whereIs($bondWh['id'], $id, self::BOND_PLACES);
-            if ($there !== 0 || $where['places'] !== [] || $where['allowed']) {
-                $elsewhere[] = ['name' => $bondWh['name'], 'on_hand' => $there, 'places' => $where['places'], 'more' => $where['count'] - count($where['places']),
-                    'href' => $ctx->me()->can('bond.view') ? Html::url('/ui/bond', ['q' => (string) $sku['code']]) : null];
+            } elseif (($b['kind'] ?? 'normal') === 'bond' && (int) $b['on_hand'] !== 0) {
+                $elsewhere[] = ['name' => self::s($b['name'] ?? $b['code']), 'on_hand' => (int) $b['on_hand']];
             }
         }
         $ledgerRows = $q->ledgerOf($id);
@@ -240,21 +225,18 @@ final class ItemController
         // Who supplies the item (IM4, I-2): shown to the people who may see suppliers.
         $suppliers = null;
         if ($ctx->me()->can('suppliers.view')) {
-            $supplies = $ctx->db->all(
-                'SELECT i.id, i.supplier_id, i.sku_id, s.code AS supplier_code, s.name AS supplier_name, s.status, i.supplier_code AS supplier_code_item, i.purchase_unit, '
-                . 'i.units_per_pack, i.is_preferred, i.is_active FROM supplier_item i JOIN supplier s ON s.id = i.supplier_id '
-                . 'WHERE i.sku_id = ? ORDER BY i.is_active DESC, i.is_preferred DESC, s.name, i.units_per_pack',
-                [$id],
-            );
-            $now = (new SupplierPrices($ctx->db))->of($supplies); // each supplier's price in force and where it comes from (CW-1301, SP5)
-            $invoices = $ctx->me()->can('invoices.view');
-            $suppliers = array_map(static fn (array $r, int $i): array => [
+            $suppliers = array_map(static fn (array $r): array => [
                 'id' => (int) $r['id'], 'supplier_id' => (int) $r['supplier_id'], 'supplier' => (string) $r['supplier_code'], 'name' => (string) $r['supplier_name'],
                 'status' => (string) $r['status'], 'code' => self::s($r['supplier_code_item']),
                 'pack' => PurchaseOrdersController::pack((string) $r['purchase_unit'], (int) $r['units_per_pack']),
                 'preferred' => (int) $r['is_preferred'] === 1 && (int) $r['is_active'] === 1, 'active' => (int) $r['is_active'] === 1,
-                'price' => $now[$i] === null ? null : Html::money($now[$i]['pack_price']), 'price_words' => PriceFrom::words($now[$i], $invoices), 'price_was' => PriceFrom::was($now[$i]),
-            ], $supplies, array_keys($supplies));
+                'price' => $r['last_pack_price'] === null ? null : Html::money($r['last_pack_price']), 'price_on' => self::s($r['last_price_on']),
+            ], $ctx->db->all(
+                'SELECT i.id, i.supplier_id, s.code AS supplier_code, s.name AS supplier_name, s.status, i.supplier_code AS supplier_code_item, i.purchase_unit, '
+                . 'i.units_per_pack, i.is_preferred, i.is_active, i.last_pack_price, i.last_price_on FROM supplier_item i JOIN supplier s ON s.id = i.supplier_id '
+                . 'WHERE i.sku_id = ? ORDER BY i.is_active DESC, i.is_preferred DESC, s.name, i.units_per_pack',
+                [$id],
+            ));
         }
         // The duplicate groups of its listings (now or before a merge, M44): the group page holds the decision and its undo.
         $dupGroups = [];
@@ -475,7 +457,7 @@ final class ItemController
      * @param array<string, mixed> $sku Queries::sku()
      * @param array<string, mixed> $cardVars cardVars()
      * @param array<string, mixed> $totals the shops' sums (CW-1279: the sellable warehouses and the bond while shown), with `shelf` (on hand
-     *        where it is sold from) and `bond` (the bond's cell: name, on_hand, places, more, href; none for an item it has nothing to do with)
+     *        where it is sold from) and `bond` (the bond's units: name, on_hand)
      * @param list<array<string, mixed>> $ledger the recent movements as the page draws them
      * @return array<string, mixed>
      */

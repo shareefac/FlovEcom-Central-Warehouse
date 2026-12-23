@@ -162,8 +162,7 @@ final class ErpOpenPoImport
                     'external_ref' => $ref], 'erp_seed');
                 $d = $this->pos->saveDraft($staff, $d->id, $d->version, [], $plan['lines']);
                 $net = (string) $this->db->value('SELECT net_total FROM purchase_order WHERE document_id = ?', [$d->id]);
-                // A price of 0 in the file is ERPNext's own: these products are free (SP10).
-                $d = $this->pos->approve($staff, $d->id, $d->version, PurchaseOrders::freeStamp($plan['supplier_id'], $this->pos->linesWithoutPrice($d->id)));
+                $d = $this->pos->approve($staff, $d->id, $d->version);
                 if ($d->status === 'awaiting_approval') {
                     $reason = "draft #{$d->id} waits for a reviewer's approval (net £{$net} is above the limit), " . count($plan['lines']) . ' lines';
                 } else {

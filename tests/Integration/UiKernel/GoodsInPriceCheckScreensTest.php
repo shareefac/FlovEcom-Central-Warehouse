@@ -100,8 +100,7 @@ final class GoodsInPriceCheckScreensTest extends KernelUiTestCase
         $pos = new PurchaseOrders(self::$db, new Documents(self::$db, DocumentHandlers::all(self::$db)));
         $po = $pos->createDraft(Caller::staff($buyer['id']), (int) $s['id'], []);
         $po = $pos->saveDraft(Caller::staff($buyer['id']), $po->id, $po->version, [], [['sku_id' => $sku, 'packs' => 25, 'units_per_pack' => $orderUpp, 'pack_price' => $orderPrice]]);
-        // An order line at £0 is confirmed as free (CW-1301, SP10).
-        $po = $pos->approve(Caller::staff($buyer['id']), $po->id, $po->version, PurchaseOrders::freeStamp((int) $s['id'], $pos->linesWithoutPrice($po->id)));
+        $po = $pos->approve(Caller::staff($buyer['id']), $po->id, $po->version);
         self::assertNull(self::$db->value('SELECT supplier_item_id FROM po_line WHERE document_id = ? AND line_no = 1', [$po->id]), 'not set up with the supplier');
         $desk = $this->uiUser('purchasing_desk');
         $grn = $this->receipts()->createDraft(Caller::staff($desk['id']), (int) $s['id'], ['invoice_number' => strtoupper(substr($name, 0, 3)) . '-' . $sku], $po->id, true);

@@ -142,16 +142,6 @@ final class ErpOpenPoImportTest extends PurchaseOrderTestCase
         self::assertStringStartsWith('already in CW as awaiting approval #', $rep2['PUR-ORD-0002']['reason']);
         self::assertStringStartsWith('PO-000002 approved and marked sent', $rep2['PUR-ORD-0006']['reason']);
 
-        // A product ERPNext has at £0 is free: the import says so itself, for its own lines (CW-1301, SP10), also when CW knows a price for it.
-        $rows3 = [$head, ['PUR-ORD-0007', (string) $acme['code'], '2026-09-26', '', '1', 'cw_code', sprintf('CW-%06d', $a), '', '', '10', '2', '', '0', ''],
-            ['PUR-ORD-0007', (string) $acme['code'], '2026-09-26', '', '2', 'cw_code', sprintf('CW-%06d', $c), '', '', '1', '3', '', '1.50', '']];
-        $free = self::cli('--file=' . $this->csv('open_pos_3.csv', $rows3), '--staff=' . $email, '--report=' . $this->dir . '/r3.csv');
-        self::assertSame(0, $free['code'], $free['err'] . $free['out']);
-        self::assertStringStartsWith('PO-000003 approved and marked sent (imported), net £4.50, 2 lines', self::report($this->dir . '/r3.csv')['PUR-ORD-0007']['reason']);
-        $f = (int) self::$db->value("SELECT id FROM document WHERE external_ref = 'ERPNext PUR-ORD-0007'");
-        self::assertSame(['0.0000', '1.5000'], array_column($this->pos->lines($f), 'pack_price'));
-        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM audit_log WHERE action = 'po.free_confirmed' AND entity_id = ?", [(string) $f]));
-
         // Usage: --staff must be able to post POs.
         $reviewerEmail = (string) self::$db->value('SELECT email FROM staff_user WHERE id = ?', [$this->staffUser('reviewer')->staffUserId]);
         self::assertSame(2, self::cli('--file=' . $file, '--staff=' . $reviewerEmail)['code']);

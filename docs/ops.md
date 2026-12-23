@@ -1423,8 +1423,7 @@ then waits for the supplier's own approval).
   a pack. Several matches give a "Choose" list on the same page. A line without a supplier item takes the units per pack
   typed, and "save as this supplier's item" remembers the pack and code. A charge (delivery, ...) is added below the lines.
   The page shows stock now, on order elsewhere, the last price and last PO price, and warnings (supplier not active yet,
-  due diligence overdue, below the supplier's minimum order, a £0 price, a merged item). A product without a price has an empty,
-  marked price box; Confirm asks for it, or for the tick that these products are free. The table is editable while the
+  due diligence overdue, below the supplier's minimum order, a £0 price, a merged item). The table is editable while the
   form stays under PHP's `max_input_vars` (1,000): about 240 lines with supplier items, fewer without (I73); a larger order
   shows its lines read-only and is edited with the lines file (the header, a scan and a charge still work). Any form that
   arrives with 1,000 fields is refused, nothing saved (400 `form_truncated`).

@@ -29,7 +29,7 @@ foreach ($history['channels'] as $c) {
 <?php else: ?>
   <ul class="plain">
 <?php foreach ($created['drafts'] as $d): ?>
-    <li><a href="<?= $u('/ui/purchasing/orders/' . $d['id']) ?>"><?= $e($d['line']) ?></a><?php if ($d['no_price_text'] !== null): ?> <span class="tag needs"><?= $e($d['no_price_text']) ?></span><?php endif; ?><?php if ($d['below_minimum']): ?> <span class="tag needs"><?= $say('REORDER', 'below_minimum', \CW\Ui\Html::money($d['min_order_value'])) ?></span><?php endif; ?></li>
+    <li><a href="<?= $u('/ui/purchasing/orders/' . $d['id']) ?>"><?= $e($d['line']) ?></a><?php if ($d['below_minimum']): ?> <span class="tag needs"><?= $say('REORDER', 'below_minimum', \CW\Ui\Html::money($d['min_order_value'])) ?></span><?php endif; ?></li>
 <?php endforeach; ?>
   </ul>
 <?php endif; ?>
@@ -140,17 +140,19 @@ foreach ($history['channels'] as $c) {
 <div class="grp-block doc-group <?= $e($g['tone']) ?>">
   <h3 class="grp-title"><button class="grp-toggle" type="button" aria-expanded="true" aria-controls="g-<?= $e($g['key']) ?>"><?= $e($g['name']) ?></button> <span class="grp-count"><?php if (count($g['rows']) === 1): ?><?= $word('REORDER', 'group_one') ?><?php else: ?><?= $say('REORDER', 'group_many', count($g['rows'])) ?><?php endif; ?></span></h3>
   <div class="table-wrap doc-board" id="g-<?= $e($g['key']) ?>">
-  <table class="stack list board doc-list reorder reorder-list">
+  <table class="stack list board doc-list reorder">
     <thead>
       <tr>
         <th scope="col" class="c-item"><?= $word('REORDER', 'product') ?></th>
-        <th scope="col" class="num"><?= $word('REORDER', 'sells_a_day') ?></th>
-        <th scope="col" class="num"><?php if ($filters['stock'] === 'site'): ?><?= $word('REORDER', 'have_site') ?><?php else: ?><?= $word('REORDER', 'have') ?><?php endif; ?></th>
+        <th scope="col" class="c-status"><?= $word('REORDER', 'state') ?></th>
 <?php if ($canDraft): ?>
         <th scope="col"><?= $word('REORDER', 'buy') ?></th>
 <?php endif; ?>
+        <th scope="col" class="num"><?= $word('REORDER', 'sells_a_day') ?></th>
+        <th scope="col" class="num"><?php if ($filters['stock'] === 'site'): ?><?= $word('REORDER', 'have_site') ?><?php else: ?><?= $word('REORDER', 'have') ?><?php endif; ?></th>
         <th scope="col" class="num"><?= $word('REORDER', 'suggest') ?></th>
-        <th scope="col" class="num c-cost"><?= $word('REORDER', 'value_label') ?></th>
+        <th scope="col" class="num"><?= $word('REORDER', 'value_label') ?></th>
+        <th scope="col"><?= $word('REORDER', 'why') ?></th>
       </tr>
     </thead>
     <tbody>
@@ -165,6 +167,20 @@ foreach ($history['channels'] as $c) {
 <?php if ($r['draft'] !== null): ?>
           <span class="o-line"><?= $say('REORDER', 'on_draft', $r['in_drafts']) ?> – <a href="<?= $u('/ui/purchasing/orders/' . $r['draft']) ?>"><?= $word('REORDER', 'open_draft') ?></a>. <?= $e($r['draft_note']) ?></span>
 <?php endif; ?>
+        </th>
+        <td class="c-status doc-st <?= $e($g['tone']) ?>"><span class="chip"><?= $e($g['name']) ?></span></td>
+<?php if ($canDraft): ?>
+        <td data-label="<?= $word('REORDER', 'buy') ?>"><label class="choice"><input type="checkbox" name="pick_<?= $e($r['sku_id']) ?>" value="1"<?php if ($r['packs'] > 0 && (int) $r['in_drafts'] === 0): ?> checked<?php endif; ?>> <span class="visually-hidden"><?= $say('REORDER', 'buy_label', $r['name']) ?></span></label></td>
+<?php endif; ?>
+        <td class="num" data-label="<?= $word('REORDER', 'sells_a_day') ?>"><?= $e($r['per_day']) ?></td>
+        <td class="num" data-label="<?php if ($filters['stock'] === 'site'): ?><?= $word('REORDER', 'have_site') ?><?php else: ?><?= $word('REORDER', 'have') ?><?php endif; ?>"><?= $say('REORDER', 'have_line', $r['available'], $r['on_order']) ?> <span class="o-sub"><?= $say('REORDER', 'days_left', $r['days_left']) ?></span><?php if ((int) ($r['safety_stock'] ?? 0) > 0): ?> <span class="o-sub"><?= $say('REORDER_ENGINE', 'safety_stock', (int) $r['safety_stock']) ?></span><?php endif; ?></td>
+        <td class="num" data-label="<?= $word('REORDER', 'suggest') ?>"><?php if ($canDraft): ?><input class="packs" type="number" name="packs_<?= $e($r['sku_id']) ?>" value="<?= $e($r['packs']) ?>" min="0" max="1000000" step="1" aria-label="<?= $say('REORDER', 'packs_label', $r['name']) ?>"><input type="hidden" name="si_<?= $e($r['sku_id']) ?>" value="<?= $e($r['supplier_item_id'] ?? '') ?>"><input type="hidden" name="upp_<?= $e($r['sku_id']) ?>" value="<?= $e($r['upp']) ?>"><?php else: ?><?= $n($r['packs']) ?><?php endif; ?>
+<?php if ($r['upp'] > 1): ?>
+          <span class="o-sub"><?= $say('REORDER', 'pack_of', $r['upp']) ?></span>
+<?php endif; ?>
+        </td>
+        <td class="num" data-label="<?= $word('REORDER', 'value_label') ?>"><?= $e($r['value']) ?><?php if ($r['price'] !== ''): ?> <span class="o-sub"><?= $say('REORDER', 'per_pack', $r['price']) ?></span><?php endif; ?></td>
+        <td class="c-wide" data-label="">
           <details class="why">
             <summary><?= $word('REORDER', 'why') ?></summary>
             <p><?php foreach ($r['why'] as $sentence): ?><?= $e($sentence) ?> <?php endforeach; ?></p>
@@ -173,18 +189,7 @@ foreach ($history['channels'] as $c) {
               <p><?= $e($r['explain']) ?></p>
             </details>
           </details>
-        </th>
-        <td class="num" data-label="<?= $word('REORDER', 'sells_a_day') ?>"><?= $e($r['per_day']) ?></td>
-        <td class="num" data-label="<?php if ($filters['stock'] === 'site'): ?><?= $word('REORDER', 'have_site') ?><?php else: ?><?= $word('REORDER', 'have') ?><?php endif; ?>"><?= $say('REORDER', 'have_line', $r['available'], $r['on_order']) ?> <span class="o-sub"><?= $say('REORDER', 'days_left', $r['days_left']) ?></span><?php if ((int) ($r['safety_stock'] ?? 0) > 0): ?> <span class="o-sub"><?= $say('REORDER_ENGINE', 'safety_stock', (int) $r['safety_stock']) ?></span><?php endif; ?></td>
-<?php if ($canDraft): ?>
-        <td data-label="<?= $word('REORDER', 'buy') ?>"><label class="choice"><input type="checkbox" name="pick_<?= $e($r['sku_id']) ?>" value="1"<?php if ($r['packs'] > 0 && (int) $r['in_drafts'] === 0): ?> checked<?php endif; ?>> <span class="visually-hidden"><?= $say('REORDER', 'buy_label', $r['name']) ?></span></label></td>
-<?php endif; ?>
-        <td class="num" data-label="<?= $word('REORDER', 'suggest') ?>"><?php if ($canDraft): ?><input class="packs" type="number" name="packs_<?= $e($r['sku_id']) ?>" value="<?= $e($r['packs']) ?>" min="0" max="1000000" step="1" aria-label="<?= $say('REORDER', 'packs_label', $r['name']) ?>"><input type="hidden" name="si_<?= $e($r['sku_id']) ?>" value="<?= $e($r['supplier_item_id'] ?? '') ?>"><input type="hidden" name="upp_<?= $e($r['sku_id']) ?>" value="<?= $e($r['upp']) ?>"><?php else: ?><?= $n($r['packs']) ?><?php endif; ?>
-<?php if ($r['upp'] > 1): ?>
-          <span class="o-sub"><?= $say('REORDER', 'pack_of', $r['upp']) ?></span>
-<?php endif; ?>
         </td>
-        <td class="num c-cost" data-label="<?= $word('REORDER', 'value_label') ?>"><?= $e($r['value'] === '' ? '–' : $r['value']) ?><?php if ($r['price'] !== ''): ?> <span class="o-sub"><?= $say('REORDER', 'per_pack', $r['price']) ?></span><?php endif; ?><?php if ($r['price_words'] !== null): ?> <span class="o-sub"><?= $e($r['price_words']) ?></span><?php endif; ?><?php if ($r['price_was'] !== null): ?> <span class="tag needs"><?= $e($r['price_was']) ?></span><?php endif; ?></td>
       </tr>
 <?php endforeach; ?>
     </tbody>

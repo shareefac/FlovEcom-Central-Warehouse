@@ -14,7 +14,7 @@ namespace CW\Reorder;
  *   N   = max(0, T - P)                                                                      (need)
  *   k0  = N / upp;  k = ⌈k0⌉, or ⌊k0 + ½⌋ when pack_rounding = 'nearest';  N = 0 or k = 0 -> k = 0, otherwise
  *         k = max(k, moq) and k = ⌈k / mult⌉ · mult                                          (packs)
- *   suggested units = k·upp; value = k·the main supplier's pack price in force (SP1), at most VALUE_MAX_E4;  urgent ⇔ P < ROP;  cover_now = P / d (∞ when d = 0).
+ *   suggested units = k·upp; value = k·last_pack_price, at most VALUE_MAX_E4;  urgent ⇔ P < ROP;  cover_now = P / d (∞ when d = 0).
  *   SS  = max(⌈d·S⌉, min_stock ?? 0), then min(SS, max_stock) when set                      (safety stock; pack G, PG5)
  *   below_safety ⇔ A < SS (stock available now, orders not counted: ERPNext's "Items Below Safety Stock"), never for an item never
  *   suggested.

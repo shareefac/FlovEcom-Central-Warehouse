@@ -18,7 +18,7 @@ final class PurchaseOrderReceiptApiTest extends PurchaseOrderTestCase
         $a = self::makeSku('Receipt A');
         $b = self::makeSku('Receipt B');
         $siA = $this->supplierItem($buyer, (int) $s['id'], $a, 10, '10.0000', ['supplier_code' => 'RA']);
-        $d = $this->draftPo($buyer, (int) $s['id'], [['supplier_item_id' => (int) $siA['id'], 'packs' => 3], ['sku_id' => $b, 'packs' => 5, 'pack_price' => '1.00'],
+        $d = $this->draftPo($buyer, (int) $s['id'], [['supplier_item_id' => (int) $siA['id'], 'packs' => 3], ['sku_id' => $b, 'packs' => 5],
             ['kind' => 'charge', 'description' => 'Carriage', 'pack_price' => '4.00']]);
         $p = $this->pos->approve($buyer, $d->id, $d->version);
         $id = $p->id;
@@ -81,7 +81,7 @@ final class PurchaseOrderReceiptApiTest extends PurchaseOrderTestCase
         $c = self::makeSku('Never ordered');
         $siA = $this->supplierItem($buyer, (int) $s['id'], $a, 6, '6.0000');
         // posted (approved) 2 x 6 of A + 3 of B; sent 1 x 6 of A; cancelled 5 x 6 of A; a draft 4 x 6 of A; awaiting 1 of B.
-        $p1 = $this->draftPo($buyer, (int) $s['id'], [['supplier_item_id' => (int) $siA['id'], 'packs' => 2], ['sku_id' => $b, 'packs' => 3, 'pack_price' => '1.00']]);
+        $p1 = $this->draftPo($buyer, (int) $s['id'], [['supplier_item_id' => (int) $siA['id'], 'packs' => 2], ['sku_id' => $b, 'packs' => 3]]);
         $p1 = $this->pos->approve($buyer, $p1->id, $p1->version);
         $p2 = $this->draftPo($buyer, (int) $s['id'], [['supplier_item_id' => (int) $siA['id'], 'packs' => 1]]);
         $p2 = $this->pos->approve($buyer, $p2->id, $p2->version);

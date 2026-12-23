@@ -294,7 +294,7 @@ final class PoOnePageScreensTest extends KernelUiTestCase
         $ed = $web->follow($r);
         self::assertStringContainsString(Words::say('PO_ONE', 'not_approved', 'Fresh Vapes'), $ed->text());
         self::assertContains('/ui/purchasing/suppliers/' . $sid, $ed->hrefs());
-        $ok = $web->post("/ui/purchasing/orders/{$id}/lines", ['action' => 'approve', 'line_1_price' => '1.00'] + $ed->form('/lines')); // its price typed (CW-1301, SP10)
+        $ok = $web->post("/ui/purchasing/orders/{$id}/lines", ['action' => 'approve'] + $ed->form('/lines'));
         self::assertSame(422, $ok->status, $ok->describe());
         self::assertStringContainsString(Words::BUY_ERROR['supplier_not_active'], $ok->text());
         self::assertSame('draft', self::$db->value('SELECT status FROM document WHERE id = ?', [$id]));
@@ -840,7 +840,7 @@ final class PoOnePageScreensTest extends KernelUiTestCase
         $buyerUser = $this->uiUser('buyer');
         $s = $this->supplier($buyerUser['id'], 'Print Supplies');
         $d = $this->pos()->createDraft(Caller::staff($buyerUser['id']), (int) $s['id'], []);
-        $d = $this->pos()->saveDraft(Caller::staff($buyerUser['id']), $d->id, $d->version, [], [['sku_id' => self::makeSku('Print pod'), 'packs' => 2, 'pack_price' => '1.00']]);
+        $d = $this->pos()->saveDraft(Caller::staff($buyerUser['id']), $d->id, $d->version, [], [['sku_id' => self::makeSku('Print pod'), 'packs' => 2]]);
         $this->pos()->approve(Caller::staff($buyerUser['id']), $d->id, $d->version);
         $page = $this->signIn($buyerUser)->get("/ui/purchasing/orders/{$d->id}");
         self::assertSame(200, $page->status, $page->describe());

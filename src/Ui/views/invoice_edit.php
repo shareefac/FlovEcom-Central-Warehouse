@@ -79,7 +79,7 @@ $headSide = $partial('doc_head_bar', ['form' => 'pi-form', 'default' => \CW\Ui\W
 <?php else: ?>
     <div class="po-box-field">
       <label for="po-supplier"><?= $word('INVOICES', 'supplier') ?></label>
-      <select name="supplier_id" id="po-supplier" data-po-supplier data-placeholder="<?= $word('PI_ONE', 'supplier_hint') ?>" data-label="<?= $word('PI_ONE', 'suppliers') ?>" data-change-ask="<?= $word('DOC_GRID', 'change_ask_invoice') ?>" data-change-yes="<?= $word('DOC_GRID', 'change_yes') ?>" data-change-keep="<?= $word('DOC_GRID', 'change_keep') ?>"<?php if ($canAddSupplier): ?> data-add="<?= $word('PO_ADD', 'new_supplier') ?>" data-panel="pi-add-supplier"<?php elseif ($isNew): ?> data-ask="<?= $e($askSupplier) ?>"<?php endif; ?>>
+      <select name="supplier_id" id="po-supplier" data-po-supplier data-placeholder="<?= $word('PI_ONE', 'supplier_hint') ?>" data-label="<?= $word('PI_ONE', 'suppliers') ?>" data-change-ask="<?= $word('DOC_GRID', 'change_ask') ?>" data-change-yes="<?= $word('DOC_GRID', 'change_yes') ?>" data-change-keep="<?= $word('DOC_GRID', 'change_keep') ?>"<?php if ($canAddSupplier): ?> data-add="<?= $word('PO_ADD', 'new_supplier') ?>" data-panel="pi-add-supplier"<?php elseif ($isNew): ?> data-ask="<?= $e($askSupplier) ?>"<?php endif; ?>>
         <option value=""><?= $word('ORDERS', 'choose_supplier') ?></option>
 <?php foreach ($supplierChoices as $s): ?>
         <option value="<?= $e($s['id']) ?>" data-name="<?= $e($s['name']) ?>" data-meta="<?= $e($s['meta']) ?>" data-terms="<?= $e($s['terms']) ?>" data-vat="<?= $e($s['vat'] ?? '') ?>"<?php if ($s['id'] === $supplierId): ?> selected<?php endif; ?>><?= $e($s['label']) ?></option>

@@ -41,8 +41,6 @@ final class BondKeeperTest extends OwnerViewTestCase
         'GET /ui/bond/moves' => 'READ', 'GET /ui/bond/moves/new' => 'READ', 'GET /ui/bond/moves/{id}' => 'READ', 'GET /ui/bond/corrections/{id}' => 'READ',
         'GET /ui/bond/counts' => 'READ', 'GET /ui/bond/counts/{id}' => 'READ', 'GET /ui/bond/release' => 'READ', 'GET /ui/bond/places' => 'READ',
         'GET /ui/bond/places/labels.pdf' => 'READ', 'GET /ui/bond/items' => 'READ',
-        // CW-1306 (BE1): what the record forms' dropdowns are answered (never the items to allow: bond.setup)
-        'GET /ui/bond/choices/products' => 'READ', 'GET /ui/bond/choices/places' => 'READ', 'GET /ui/bond/choices/scan' => 'READ',
         'POST /ui/bond/put-ins' => 'ACT', 'POST /ui/bond/take-outs' => 'ACT', 'POST /ui/bond/moves' => 'ACT', 'POST /ui/bond/counts' => 'ACT',
         'POST /ui/bond/counts/{id}/post' => 'ACT', 'POST /ui/bond/counts/{id}/abandon' => 'ACT',
     ];
@@ -257,85 +255,6 @@ final class BondKeeperTest extends OwnerViewTestCase
             self::assertSame($before, self::checksums(), "{$variant}: nothing changed (no bond yet: every form refused)");
             self::assertSame(0, (int) self::sessionRow($web)['revoked'], "{$variant}: still signed in");
         }
-    }
-
-    /**
-     * CW-1306 (BE4): the bond keeper sees no stock figure of the warehouse here on a put-in's product list, nor beside its units, whatever the stored rows
-     * say; the stock controller does. What the BOND holds the keeper sees, as on its stock page.
-     */
-    public function testTheKeepersPutInListSaysNoFigureOfTheWarehouseHere(): void
-    {
-        $sys = Caller::system('bond_test');
-        $svc = new \CW\Bond\BondService(self::$db, $this->stock, fn (): \DateTimeImmutable => $this->now);
-        $svc->createWarehouse($sys, 'BOND', 'Bonded warehouse', 'the HMRC trial');
-        $svc->addBay($sys, 'A', 2, 0, 'the first bay');
-        $sku = $this->item('strict', 7383, 'Elux Banana Ice 20mg');
-        $svc->admit($sys, $sku);
-        $place = (int) self::$db->value("SELECT id FROM bond_place WHERE code = 'A1'");
-        $svc->putIn($sys, bin2hex(random_bytes(16)), [['sku_id' => $sku, 'place_id' => $place, 'qty' => 60]]); // 7,323 left here
-        $code = sprintf('CW-%06d', $sku);
-        $keeper = $this->keeperUser();
-        foreach (['code' => false, 'overbroad' => true] as $variant => $wide) {
-            if ($wide) {
-                self::overbroadRows();
-                self::storedRow('catalogue.view', implode(',', Permissions::defaults()['catalogue.view']) . ',bond_keeper');
-            }
-            $web = $this->signIn($keeper, new KernelBrowser($this->kernel()));
-            $t = $this->token2($web);
-            $list = $web->get('/ui/bond/choices/products', ['kind' => 'put_in']);
-            self::assertSame(200, $list->status, $list->describe());
-            self::assertStringContainsString('Elux Banana Ice 20mg', $list->text(), 'the item is offered');
-            $form = $web->get('/ui/bond/put-ins/new', ['sku' => (string) $sku]);
-            $refused = $web->post('/ui/bond/put-ins', ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '3', 'item_1' => $code, 'place_1' => 'Z9', 'qty_1' => '1']);
-            self::assertSame(422, $refused->status, $refused->describe());
-            foreach (['the list' => $list, 'the form' => $form, 'the refused form' => $refused] as $what => $page) {
-                self::assertSame(0, preg_match('/7,?323/', $page->body), "{$variant}: {$what} says nothing of the stock here, not even to the script");
-            }
-            self::assertStringContainsString(Words::say('BOND', 'n_in_bond', '60'), $web->get('/ui/bond/choices/products', ['kind' => 'take_out'])->text(), 'what the bond holds, it sees');
-        }
-        $controller = $this->signIn($this->uiUser('stock_controller'));
-        self::assertStringContainsString(Words::say('BOND', 'n_here', '7,323'), $controller->get('/ui/bond/choices/products', ['kind' => 'put_in'])->text());
-        self::assertStringContainsString(Words::say('BOND', 'of_here', '7,323'), $controller->get('/ui/bond/put-ins/new', ['sku' => (string) $sku])->text());
-    }
-
-    /**
-     * CW-1306, the fix round (BE24; tester 1, 4): changing the number in ?sku= told the keeper the name of any CW item. A form names only an item the bond may
-     * hold or holds: on all three forms, from the release list, and when a refused form comes back.
-     */
-    public function testAFormNamesOnlyWhatTheBondMayHoldOrHolds(): void
-    {
-        $sys = Caller::system('bond_test');
-        $svc = new \CW\Bond\BondService(self::$db, $this->stock, fn (): \DateTimeImmutable => $this->now);
-        $svc->createWarehouse($sys, 'BOND', 'Bonded warehouse', 'the HMRC trial');
-        $svc->addBay($sys, 'A', 2, 0, 'the first bay');
-        $place = (int) self::$db->value("SELECT id FROM bond_place WHERE code = 'A1'");
-        $ours = $this->item('strict', 100, 'Elux Banana Ice 20mg');
-        $svc->admit($sys, $ours);
-        $svc->putIn($sys, bin2hex(random_bytes(16)), [['sku_id' => $ours, 'place_id' => $place, 'qty' => 60]]);
-        $secret = $this->item('strict', 7383, 'Secret New Line 5mg');
-        $web = $this->signIn($this->keeperUser(), new KernelBrowser($this->kernel()));
-        $t = $this->token2($web);
-        foreach (['put-ins' => [], 'take-outs' => [], 'moves' => [], 'take-outs?release' => ['release' => '1']] as $path => $more) {
-            $form = $web->get('/ui/bond/' . strtok($path, '?') . '/new', ['sku' => (string) $secret] + $more);
-            self::assertSame(200, $form->status, $form->describe());
-            self::assertStringNotContainsString('Secret New Line', $form->body, $path);
-            self::assertSame('', $form->form('/ui/bond/' . strtok($path, '?'))['item_1'] ?? null, "{$path}: as if no item was named");
-            self::assertStringContainsString('Elux Banana Ice 20mg', $web->get('/ui/bond/' . strtok($path, '?') . '/new', ['sku' => (string) $ours] + $more)->body);
-        }
-        $code = sprintf('CW-%06d', $secret);
-        foreach (['put-ins' => ['place_1' => 'A1'], 'take-outs' => ['place_1' => 'A1'], 'moves' => ['from_1' => 'A1', 'to_1' => 'A2']] as $path => $places) {
-            $refused = $web->post('/ui/bond/' . $path, ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '3', 'item_1' => $code, 'qty_1' => '1'] + $places);
-            self::assertGreaterThanOrEqual(400, $refused->status, $refused->describe());
-            self::assertLessThan(500, $refused->status, $refused->describe());
-            self::assertStringNotContainsString('Secret New Line', $refused->body, "{$path}, refused");
-            self::assertSame($code, $refused->form('/ui/bond/' . $path)['item_1'] ?? null, 'what was typed comes back');
-        }
-        // who sees the items sees this one as before
-        self::assertStringContainsString('Secret New Line 5mg', $this->signIn($this->uiUser('stock_controller'), new KernelBrowser($this->kernel()))->get('/ui/bond/put-ins/new', ['sku' => (string) $secret])->body);
-        // still in the bond though no longer allowed: what the bond holds, the keeper sees (another item allowed: else there is no form at all)
-        $svc->admit($sys, $this->item('strict', 5, 'Cola Ice 20mg'));
-        self::$db->exec("UPDATE bond_item SET withdrawn_at = NOW(6), withdrawn_actor = 'system:test', withdraw_reason = 'the test' WHERE sku_id = ?", [$ours]);
-        self::assertStringContainsString('Elux Banana Ice 20mg', $web->get('/ui/bond/take-outs/new', ['sku' => (string) $ours])->body);
     }
 
     public function testBothJobsHeldByDifferentPeopleAtOnce(): void

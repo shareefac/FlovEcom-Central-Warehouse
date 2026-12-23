@@ -44,9 +44,6 @@ $paper = ['edit' => true, 'isNew' => $isNew, 'doc' => $doc, 'party' => $party, '
 <?php if ($error !== null): ?>
 <p class="error" role="alert"><?= $e($error) ?></p>
 <?php endif; ?>
-<?php if (($freeAsk ?? null) !== null): ?>
-<?= $partial('po_free_ask', ['ask' => $freeAsk]) ?>
-<?php endif; ?>
 <?php if ($importErrors !== []): ?>
 <section class="error" aria-labelledby="import-errors-h">
   <h2 id="import-errors-h"><?= $word('ORDER', 'import_failed') ?></h2>
@@ -89,9 +86,6 @@ $paper = ['edit' => true, 'isNew' => $isNew, 'doc' => $doc, 'party' => $party, '
   <input type="hidden" name="lines_editable" value="<?php if ($editable): ?>1<?php else: ?>0<?php endif; ?>">
 <?php endif; ?>
   <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
-<?php if (!$supplierFixed): ?>
-  <input type="hidden" name="prices_from" value="<?= $e($pricesFrom) ?>">
-<?php endif; ?>
   <input type="hidden" name="<?= $e(\CW\Ui\DocGrid::FIELD) ?>" value="<?= $e($grid['newJson']) ?>" data-kg-field>
   <button type="submit" name="action" value="add" class="po-default" tabindex="-1" aria-hidden="true"><?= $word('ORDER', 'add_button') ?></button>
   <div class="kg-look" data-kg-look role="alert" hidden></div>
@@ -109,7 +103,7 @@ $paper = ['edit' => true, 'isNew' => $isNew, 'doc' => $doc, 'party' => $party, '
     </div>
 <?= $partial('po_paper_lines', ['edit' => true, 'isNew' => $isNew, 'doc' => $doc, 'lines' => $lines, 'stock' => $stock ?? [], 'state' => $state, 'editable' => $editable, 'grid' => $grid,
     'gridVat' => $gridVat, 'typed' => $typed, 'q' => $q, 'packs' => $packs, 'pick' => $pick, 'productsUrl' => $productsUrl, 'canAddItem' => $canAddItem, 'askItem' => $askItem,
-    'liveSave' => $liveSave, 'freeAsk' => $freeAsk ?? null]) ?>
+    'liveSave' => $liveSave]) ?>
 <?php if ($canAddItem): ?>
     <details class="card po-add" id="po-add-item" data-po-panel data-ni-url="<?= $e(\CW\Ui\Controller\PoAddNew::NEW_ITEM['po']) ?>"<?php if ($supplierFixed): ?> data-supplier="<?= $e($supplierId) ?>"<?php endif; ?><?php if ($itemOpen): ?> open<?php endif; ?>>
       <summary><?= $word('PO_ADD', 'new_item') ?></summary>

@@ -298,15 +298,12 @@ final class DocKeyGridScreensTest extends KernelUiTestCase
             [$r->form('/ui/purchasing/orders')['external_ref'], $r->form('/ui/purchasing/orders')[DocGrid::FIELD]], 'what was typed is in the form again');
         self::assertSame(1, self::nodes($r, '//p[@class="error"][@role="alert"]'), 'said at the top too');
         // Another supplier's pack (picked before the supplier box changed): moved to this supplier (KG30, which replaced the refusal of KG11):
-        // its item, as this supplier has no pack of it switched on, its units kept; the other supplier's own price is not this one's (CW-1301, SP9: a
-        // new order as a saved draft), a price the person typed is kept.
-        foreach (['15.00' => '0.0000', '14.40' => '14.4000'] as $box => $price) {
-            $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $s['id'], 'action' => 'save', DocGrid::FIELD => self::grid([
-                ['si' => (int) $siOther['id'], 'q' => '3', 'p' => (string) $box]])] + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
-            $moved = self::idOf($r->location(), '/ui/purchasing/orders');
-            self::assertSame([[$cherry, 3, 12, $price]], self::poItems($moved), self::why($r));
-            self::assertSame([[0, 3, $price]], self::poLines($moved));
-        }
+        // its item, as this supplier has no pack of it switched on, its units and price kept.
+        $r = $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $s['id'], 'action' => 'save', DocGrid::FIELD => self::grid([
+            ['si' => (int) $siOther['id'], 'q' => '3', 'p' => '15.00']])] + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
+        $moved = self::idOf($r->location(), '/ui/purchasing/orders');
+        self::assertSame([[$cherry, 3, 12, '15.0000']], self::poItems($moved), self::why($r));
+        self::assertSame([[0, 3, '15.0000']], self::poLines($moved));
 
         // A switched-off pack, on a draft: refused, nothing saved, the edits and the new line kept.
         $d = $this->pos()->createDraft(Caller::staff($bid), (int) $s['id'], []);
@@ -973,7 +970,7 @@ final class DocKeyGridScreensTest extends KernelUiTestCase
         $buyer = $this->uiUser('buyer');
         $s = $this->supplier('Grid Keys Ltd');
         $d = $this->pos()->createDraft(Caller::staff($buyer['id']), (int) $s['id'], []);
-        $d = $this->pos()->saveDraft(Caller::staff($buyer['id']), $d->id, $d->version, [], [['sku_id' => self::makeSku('Keys pod'), 'packs' => 1, 'pack_price' => '1.00']]);
+        $d = $this->pos()->saveDraft(Caller::staff($buyer['id']), $d->id, $d->version, [], [['sku_id' => self::makeSku('Keys pod'), 'packs' => 1]]);
         $this->pos()->approve(Caller::staff($buyer['id']), $d->id, (new Documents(self::$db, DocumentHandlers::all(self::$db)))->get($d->id)->version);
         $web = $this->signIn($buyer);
         $list = $web->get('/ui/purchasing/orders');
@@ -1031,8 +1028,8 @@ final class DocKeyGridScreensTest extends KernelUiTestCase
             DocGrid::FIELD => self::grid([['si' => (int) $siAx['id'], 'q' => '1', 'p' => '1.00']])] + $f); // £: read as the save reads it (Codex finding 8)
         self::assertSame("/ui/purchasing/orders/{$d->id}?notice=supplier_changed&unpriced=1#scan", $r->location(), self::why($r));
         self::assertSame((int) $b['id'], (int) self::$db->value('SELECT supplier_id FROM purchase_order WHERE document_id = ?', [$d->id]));
-        self::assertSame([[(int) $siBx['id'], 2, '1.5000'], [(int) $siBy['id'], 2, '10.8000'], [0, 1, '0.0000'], [(int) $siBx['id'], 1, '1.5000']], self::poLines($d->id),
-            'x at B\'s price; y in B\'s 6-pack, 12 units kept, the typed 1.80 a unit kept; z (B sells none) kept, without A\'s price (CW-1301, SP9); the new line moved too');
+        self::assertSame([[(int) $siBx['id'], 2, '1.5000'], [(int) $siBy['id'], 2, '10.8000'], [0, 1, '3.0000'], [(int) $siBx['id'], 1, '1.5000']], self::poLines($d->id),
+            'x at B\'s price; y in B\'s 6-pack, 12 units kept, the typed 1.80 a unit kept; z (B sells none) kept; the new line moved too');
         self::assertSame([$x, $y, $z, $x], array_column(self::poItems($d->id), 0), 'never a line dropped');
         self::assertNull(self::$db->value('SELECT supplier_code FROM po_line WHERE document_id = ? AND line_no = 3', [$d->id]), 'the old supplier\'s code gone');
         $ed = $web->follow($r);

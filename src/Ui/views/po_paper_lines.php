@@ -15,13 +15,6 @@
 $showReceived = !$edit && $doc !== null && $doc->postedAt !== null;
 $marks = $marks ?? false;
 $liveSave = $liveSave ?? false; // each box saved by itself (LS10): each saved line's version and who changed it
-$ask = ($freeAsk ?? null) !== null; // Confirm asked about the products without a price (docs/decisions.md SP10): the cursor starts in the first one's price
-$first = $ask;
-$focused = static function (string $price) use (&$first): bool {
-    $now = $first && \CW\Ui\DocGrid::noPrice($price);
-    $first = $first && !$now;
-    return $now;
-};
 ?>
 <?php if (!$edit): ?>
 <?php if ($lines === []): ?>
@@ -69,23 +62,23 @@ $focused = static function (string $price) use (&$first): bool {
 <?php foreach ($lines as $i => $l): ?>
 <?php $no = $i + 1; $gone = $editable && isset($grid['removed'][$no]); $bad = $grid['bad'] === 'line:' . $no; if (!$gone) { $rowNo++; } ?>
 <?= $partial('po_paper_line', ['edit' => true, 'l' => $l, 'no' => $no, 'rowNo' => $rowNo, 'gone' => $gone, 'bad' => $bad ? $grid['badText'] : null, 'editable' => $editable,
-    'typed' => $typed, 'stock' => $stock, 'liveSave' => $liveSave, 'focus' => !$gone && $l['kind'] !== 'charge' && $focused((string) ($typed['line_' . $no . '_price'] ?? $l['price']))]) ?>
+    'typed' => $typed, 'stock' => $stock, 'liveSave' => $liveSave]) ?>
 <?php if ($gone && isset($grid['swapped'][$no])): ?>
 <?php $rowNo++; $sw = $grid['swapped'][$no]; ?>
 <?= $partial('po_paper_line', ['edit' => true, 'r' => $sw, 'no' => $rowNo, 'bad' => $grid['bad'] === $sw['key'] ? $grid['badText'] : null, 'replace' => $no,
-    'takesUid' => $l['uid'] ?? null, 'focus' => $focused((string) $sw['p'])]) ?>
+    'takesUid' => $l['uid'] ?? null]) ?>
 <?php endif; ?>
 <?php endforeach; ?>
 <?php foreach ($grid['newRows'] as $r): ?>
 <?php $rowNo++; ?>
-<?= $partial('po_paper_line', ['edit' => true, 'r' => $r, 'no' => $rowNo, 'bad' => $grid['bad'] === $r['key'] ? $grid['badText'] : null, 'focus' => $focused((string) $r['p'])]) ?>
+<?= $partial('po_paper_line', ['edit' => true, 'r' => $r, 'no' => $rowNo, 'bad' => $grid['bad'] === $r['key'] ? $grid['badText'] : null]) ?>
 <?php endforeach; ?>
         <tr class="grp-add po-add-row" data-kg-empty>
           <td class="c-no" data-label="<?= $word('DOC_GRID', 'no') ?>" data-kg-no><?= $e($rowNo + 1) ?></td>
           <td class="c-item" colspan="2" data-label="">
             <div class="po-box-field">
               <label for="po-q" class="visually-hidden"><?= $word('PO_ONE', 'product_box') ?></label>
-              <input id="po-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="100" autocomplete="off" class="kg-flat" placeholder="<?= $word('PO_ONE', 'add_product') ?>"<?php if (!$isNew && !$ask): ?> autofocus<?php endif; ?> aria-keyshortcuts="Control+Enter Meta+Enter Insert" data-po-pick data-options="<?= $e($productsUrl) ?>" data-loading="<?= $word('PO_ONE', 'loading') ?>" data-failed="<?= $word('PO_ONE', 'failed') ?>"<?php if ($canAddItem): ?> data-add="<?= $word('PO_ADD', 'new_item') ?>" data-panel="po-add-item"<?php else: ?> data-ask="<?= $e($askItem) ?>"<?php endif; ?>>
+              <input id="po-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="100" autocomplete="off" class="kg-flat" placeholder="<?= $word('PO_ONE', 'add_product') ?>"<?php if (!$isNew): ?> autofocus<?php endif; ?> aria-keyshortcuts="Control+Enter Meta+Enter Insert" data-po-pick data-options="<?= $e($productsUrl) ?>" data-loading="<?= $word('PO_ONE', 'loading') ?>" data-failed="<?= $word('PO_ONE', 'failed') ?>"<?php if ($canAddItem): ?> data-add="<?= $word('PO_ADD', 'new_item') ?>" data-panel="po-add-item"<?php else: ?> data-ask="<?= $e($askItem) ?>"<?php endif; ?>>
               <input type="hidden" name="pick_si" value="<?= $e($pick['si']) ?>">
               <input type="hidden" name="pick_sku" value="<?= $e($pick['sku']) ?>">
               <ul class="sm-list" id="po-q-list" role="listbox" aria-label="<?= $word('PO_ONE', 'products') ?>" data-po-list hidden><?php if ($pick['choice'] !== null): ?><li role="option" aria-selected="false" data-label="<?= $e($pick['choice']['label']) ?>" data-si="<?= $e($pick['choice']['si']) ?>" data-sku="<?= $e($pick['choice']['sku']) ?>"><span class="sm-opt-name"><?= $e($pick['choice']['name']) ?></span> <span class="sm-opt-meta"><?= $e($pick['choice']['meta']) ?></span></li><?php endif; ?></ul>

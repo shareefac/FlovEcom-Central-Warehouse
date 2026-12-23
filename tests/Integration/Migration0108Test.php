@@ -21,7 +21,7 @@ use CW\Tests\Support\MigrationFixture;
  * once; stopped after each statement in turn then run again from the start, the same end state. Through the migrator it STOPS, nothing changed
  * and 0108 not recorded, while a place of the old naming exists (live has none: there is no bond warehouse yet) or while a sort_key that is not
  * 0108's whole table change is there. Round 2 (the Codex final review, H1): a bond.rows_max with a change of its own never stops it: the setting
- * is left with its history (the new code ignores it); only one with its lone baseline goes.
+ * is left with its history (the new code ignores it); only one with its lone baseline goes. This is the newest migration.
  */
 final class Migration0108Test extends IntegrationTestCase
 {
@@ -117,9 +117,8 @@ final class Migration0108Test extends IntegrationTestCase
         self::assertStringNotContainsString('cw_0108_stops_bond_rows_max', $code, 'H1: a changed bond.rows_max never stops 0108 (it is left as it is)');
         $files = array_map('basename', glob(dirname(__DIR__, 2) . '/migrations/*.sql') ?: []);
         sort($files, SORT_STRING);
-        $at = array_search(self::FILE, $files, true);
-        self::assertIsInt($at);
-        self::assertSame('0107_bonded_warehouse.sql', $files[$at - 1], 'on top of the bond\'s 0107 (main 5d78d9d2)');
+        self::assertSame(self::FILE, end($files), 'the newest migration');
+        self::assertSame('0107_bonded_warehouse.sql', $files[count($files) - 2], 'on top of the bond\'s 0107 (main 5d78d9d2)');
         self::assertSame(['name', 'is_active', 'open_count_doc_id'], Grants::UPDATE_COLUMNS['bond_place'], 'no grant change: sort_key is never written');
 
         /** @var Db $db */

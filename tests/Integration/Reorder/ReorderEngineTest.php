@@ -170,7 +170,6 @@ final class ReorderEngineTest extends ReorderTestCase
         foreach ([$f, $g] as $sku) {
             self::$db->exec("INSERT INTO item_reorder (sku_id, min_stock, updated_actor) VALUES (?, 10, 'system:test')", [$sku]);
         }
-        $this->setting('reorder.draft_skip_no_price', 'true'); // as it was before 0109 (CW-1301): the old way is one setting away
         $this->refreshLines();
         $picks = [['sku_id' => $s['a'], 'packs' => 5], ['sku_id' => $s['b'], 'packs' => 3], ['sku_id' => $s['d'], 'packs' => 14], ['sku_id' => $s['e'], 'packs' => 1],
             ['sku_id' => $f, 'packs' => 1], ['sku_id' => $g, 'packs' => 1]];

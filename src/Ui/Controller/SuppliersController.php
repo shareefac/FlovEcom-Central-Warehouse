@@ -9,7 +9,6 @@ use CW\CwException;
 use CW\Db;
 use CW\OpResult;
 use CW\Output\CsvWriter;
-use CW\Suppliers\SupplierPrices;
 use CW\Suppliers\Suppliers;
 use CW\Ui\Context;
 use CW\Ui\FormOnce;
@@ -401,9 +400,8 @@ final class SuppliersController
             $f = $fid === null ? null : $db->one('SELECT id, original_name, mime, size_bytes, sha256, created_at FROM stored_file WHERE id = ?', [(int) $fid]);
             $files[$k] = $f === null ? null : $f + ['size' => Html::size((int) $f['size_bytes'])];
         }
-        $items = $db->one('SELECT COUNT(*) AS n, COALESCE(SUM(is_active), 0) AS active, COALESCE(SUM(is_preferred = 1 AND is_active = 1), 0) AS preferred '
-            . 'FROM supplier_item WHERE supplier_id = ?', [$id]) ?? [];
-        $items['no_price'] = (new SupplierPrices($db))->withoutPrice($id); // no price at all: typed, delivered, invoiced or ordered (CW-1301, SP5)
+        $items = $db->one('SELECT COUNT(*) AS n, COALESCE(SUM(is_active), 0) AS active, COALESCE(SUM(is_preferred = 1 AND is_active = 1), 0) AS preferred, '
+            . 'COALESCE(SUM(last_pack_price IS NULL AND is_active = 1), 0) AS no_price FROM supplier_item WHERE supplier_id = ?', [$id]) ?? [];
         $canManage = $me->can('suppliers.manage');
         $missing = Suppliers::missing($s, Suppliers::needs($db));
         $canPost = \CW\Documents\Documents::mayPost($me->roles, 'PO');
@@ -454,7 +452,7 @@ final class SuppliersController
                 'href' => $k === $tab ? null : Html::url('/ui/purchasing/suppliers/' . $id, $k === 'details' ? [] : ['tab' => $k]) . '#record-tabs'];
         }
         // The Items and packs tab: its first ITEM_TAB_ROWS records only (a supplier may have thousands; the products page has them all).
-        $itemRows = $tab === 'items' ? SupplierItemsController::rowsOf($db, $id, true, self::ITEM_TAB_ROWS, $me->can('invoices.view')) : [];
+        $itemRows = $tab === 'items' ? SupplierItemsController::rowsOf($db, $id, true, self::ITEM_TAB_ROWS) : [];
         $invoiceRows = null;
         if ($tab === 'invoices') {
             $listed = array_slice($ctx->supplierInvoices()->list('invoice', ['supplier' => $id, 'show' => 'all']), 0, self::TAB_ROWS);

@@ -2848,8 +2848,7 @@ a line has receipts (close it instead) and 409 `po_completed` when received or c
 - **Prices at approval:** each item line with a supplier item adds a price-history row `source 'po'` (`source_ref` = the
   number, `document_id`, `effective_on` = the order date) and sets `supplier_item.last_po_*` (only when the order date is on
   or after the current `last_po_on`), never the last price (I44, S4): the next PO is pre-filled from the last invoice or
-  manual price, not from the previous PO (since CW-1301 from the supplier's price in force, and from the previous PO when nothing else is
-  known: SP1, SP3).
+  manual price, not from the previous PO.
 - **No stock:** the handler books nothing; `Movements::reverseDocument` on its cancellation finds no ledger rows.
 - Grants (§4.4): `purchase_order` NO_DELETE, `po_posting` APPEND_ONLY, `po_line` FULL.
 
@@ -2898,7 +2897,7 @@ rounding to 8 decimals first turns 0.0499 / 99,999 = 0.000000499 into 0.000001 (
   part-received order (409 `po_not_receivable`), taken back also from received; audit `po.receipt`. The optional Caller
   (default `system:po_receipt`) is an addition for the audit row.
 - Warnings, never refusals: the supplier not active yet, an overseas route not approved, due diligence overdue, the net
-  below the supplier's minimum order, a £0 price (since CW-1301 Confirm asks about it: SP10), a merged item, a supplier item switched off.
+  below the supplier's minimum order, a £0 price, a merged item, a supplier item switched off.
 
 **I53. The screens (spec §8.1, §8.3).** Purchase orders is a live menu item (`purchasing.view`). The list (filters state,
 supplier, number / supplier's reference, rejected at review; cancellation documents only with `show=all`; CSV) carries the
@@ -3017,7 +3016,7 @@ characters. One transaction (the row FOR UPDATE), audit `document_type.change {t
   key, 0 when nothing) and `PurchaseOrders::inDrafts(list<int> $skuIds): array<int, int>` — central units on PO drafts and on
   POs waiting for approval (shown, not counted); both chunk the ids by 1,000 and read `document_line` by `ix_document_line_sku`.
   "Create draft PO" builds drafts with `createDraft(Caller, supplierId, [], 'reorder')` then `saveDraft(..., [], lines)` where a
-  line is `['supplier_item_id' => id, 'packs' => k, 'suggested_units' => units]` (price = the last price, since CW-1301 the price in force: SP3; VAT = the supplier's),
+  line is `['supplier_item_id' => id, 'packs' => k, 'suggested_units' => units]` (price = the last price, VAT = the supplier's),
   inside its FormOnce transaction (both join it). `PurchaseOrders::resolve()` is public if the reorder screens need the scan rules.
 - *Open for I-3:* `openLines` / `applyReceipt` / `reverseReceipt` as specified (I52); the over-delivery tolerance
   (`po.over_delivery_tolerance_pct`) is enforced there; a closed PO's receipts cannot be taken back (409) — decide if a GRN
@@ -3109,7 +3108,7 @@ central units (u × units) — left for the full engine (I-6). Merged items are 
 
 **I64. The reorder line and the list (`ReorderMath`, `ReorderList`, spec §7.4) as built.** L / R / S / φ precedence, target
 (min then max), ROP, P = A + O (drafts shown, never counted), need, packs (up, or nearest = ⌊2N + upp⌋ / 2upp; MOQ, then the
-multiple), value = packs × last pack price (since CW-1301 the price in force: SP3), urgent ⇔ P < ROP, cover now in tenths of days (∞ when d = 0), the order urgent →
+multiple), value = packs × last pack price, urgent ⇔ P < ROP, cover now in tenths of days (∞ when d = 0), the order urgent →
 cover now → value → item. Choices:
 - **The list's items** are the demand rows plus the items with a minimum stock (a minimum set since the last build shows at
   once). A preferred supplier item comes from the generated `preferred_sku_id`; a supplier not active is a flag
@@ -3140,7 +3139,7 @@ audits `reorder.recalculate {items, listings, ms, channels}`.
 
 **I67. "Create draft PO" (`DraftPos`, spec §7.4).** The ticked items are grouped by their preferred supplier (by supplier id,
 lines by item code), one `PurchaseOrders::createDraft(…, 'reorder')` + `saveDraft` per supplier with `{supplier_item_id,
-packs, suggested_units}` (price = last price, since CW-1301 the price in force: SP3; VAT = the supplier's), all in the caller's transaction (FormOnce on the screen).
+packs, suggested_units}` (price = last price, VAT = the supplier's), all in the caller's transaction (FormOnce on the screen).
 Skipped and listed: no preferred supplier, an inactive preferred supplier, a merged item, an item not on the list. Packs 0 are
 left out; nothing left is 422 `nothing_picked`; an item twice or negative packs is 400 `bad_pick`. **The signature gained the
 stock source** (`create(Caller, picks, 'cw'|'site', ?formKey)`): `suggested_units` is the suggestion the buyer saw (with the
@@ -5155,8 +5154,7 @@ receipts would reopen the order; I59's open question, decided "refuse" for now: 
 to 6 decimals, `PoMath`) goes on every ledger row of the line with cost source `document` (C0, I1: compulsory on a receipt's lines).
 It is provisional: the supplier invoice's match (IM7) and landed costs (IM8) settle it. A receipt writes no supplier price history
 yet: whether the receipt's price becomes the supplier item's "last price" (IM4: "the last price comes from the latest invoice") is
-IM7's, once an invoice is matched (open item; ANSWERED by SP1-SP3, CW-1301: nothing is written; what is suggested when buying is read from
-the deliveries and invoices themselves, and a receipt's own default stays as above).
+IM7's, once an invoice is matched (open item).
 
 **I147. Deviations, measurements, open items.**
 - *Not as the brief says, or beyond it:* quarantined unstamped units go to UNSTAMPED (I132); the invoice copy may be a photo (I130);
@@ -9462,13 +9460,12 @@ tolerances a stored match was worked out with now include the switch; a match st
 **Not done (out of scope or left for the owner):** supplier payments, the ledger, bank, VAT returns and the accountant's files (scope);
 the supplier item's "last price from the latest invoice" (IM4; I146's open item): an invoice records no `supplier_item_price` row, because a
 price row cannot be taken back when the invoice is cancelled (append-only) and S4 would then keep a cancelled price: a decision for the
-owner (ANSWERED, 23 Dec 2026, CW-1301, SP1: still no row; the price in force is read from the invoices that stand, so a cancelled one takes its
-price with it); a price-variance report as a file (the match is on each invoice and the "To match" list); an invoice line allocated over several
+owner; a price-variance report as a file (the match is on each invoice and the "To match" list); an invoice line allocated over several
 delivery lines (PC2); freight across invoices (IM8 W2); a foreign-currency invoice (GBP only, I1).
 
 **Open for the owner:** PC3 ("or" in the price tolerance, which applies only with `invoices.check_price` on since PC19; the exact
 quantity); PC6 (no reviewer check after posting by default for invoices
-and returns); PC7 (who); the "last price" question above (answered: SP1); whether a return's units are valued at the claimed price or the average (PC8 (4)).
+and returns); PC7 (who); the "last price" question above; whether a return's units are valued at the claimed price or the average (PC8 (4)).
 ## Going live, the CW side: the stores' queues, the relay intake, alerts, clean-up (pack F, slot `packf`, 14 Oct 2026)
 
 Numbered PF1-PF14 (prefix PF: packs B-E, QC and arrival 2b are built at the same time). Source: the go-live plan part 6 ("The relay",
@@ -10052,7 +10049,7 @@ one audit row `reorder.low_stock`, the feed rows last, then the stored lines. Th
 **PG8. "Create draft orders" skips the doubtful lines (E4; amends I105).** The owner's rule. Skipped and listed besides I67's: a product
 never suggested that was ticked anyway (discontinued on its item card, marked "do not reorder": I105 let a buyer order it from the list;
 now the buyer adds it in the order editor, which warns), a main supplier not approved yet (draft or waiting for its OK), and, while
-`reorder.draft_skip_no_price` is on (the default until 0109; OFF since: SP4), a supplier item without a price (a £0 line). A line already on a draft is still drafted
+`reorder.draft_skip_no_price` is on (the default), a supplier item without a price (a £0 line). A line already on a draft is still drafted
 when ticked: the list never ticks it (I79), so a tick is the buyer's own. The same form twice makes the drafts once (FormOnce, as before).
 The drafted items' stored lines are worked out again in the same transaction, so the list shows them on their drafts at once.
 
@@ -10084,7 +10081,7 @@ safety-stock list, the drafts and the low-stock click. Brand is `sku.brand`: a f
 | `reorder.fold_refold_days` | 3 | 1-31 |
 | `reorder.fold_days_per_run` | 31 | 1-400 |
 | `reorder.low_stock_bulk_max` | 200 | 1-200 (a page) |
-| `reorder.draft_skip_no_price` | on (0109: off, SP4) | PG8 |
+| `reorder.draft_skip_no_price` | on | PG8 |
 
 The figure's maximum (100,000) is the site writer's existing threshold limit (`SiteModes::THRESHOLD_MAX`, I156), not a new number.
 
@@ -10136,7 +10133,7 @@ supplier's spare days with 409/422, the low-stock click idempotent with its skip
 (PG11); the store list for CW's own record starts empty (PG2: a go-live step); the brand's spare days before the supplier's (PG6); the
 safety stock floored by the smallest stock and "below" read on the stock now (PG5); no job overwrites low-stock figures by itself, and a
 product's figure is single items written as floor(figure ÷ units per sale) on a multipack (PG7); a ticked discontinued or "do not
-reorder" product is skipped from "create draft orders" (PG8, amends I105); a £0 line is skipped while `reorder.draft_skip_no_price` is on (off since 0109: SP4).
+reorder" product is skipped from "create draft orders" (PG8, amends I105); a £0 line is skipped while `reorder.draft_skip_no_price` is on.
 
 **PG16. Left out, and why.** (1) CW's own record has no prices yet (D41/F1-lite) and no daily site snapshot: promotions and sold-out
 days are not left out on its days (PG2). (2) Stock moved out by hand-overs and trade issues (pack H, IM11) is not demand here: whether
@@ -11384,23 +11381,6 @@ unless the answer sets a new one: `Kernel::dispatch`). Nothing about session fix
 changed: every sign-in makes a new random token and revokes the one the browser brought. A raised absolute limit reaches a cookie at the
 person's next sign-in (the browser keeps the Max-Age it was given); cookies issued before this change have no Max-Age and still end
 with the browser.
-
-**OL1. A link from outside (CW-1307; the owner, 23 Dec 2026: "why is it asking me to login when i click on the link you gave me. and on another
-tab i am actually signed in").** SameSite=Strict keeps the session cookie back when another site, a web mail or a chat opens a page of CW, so the
-person was asked to sign in again. The cookie stays Strict. Instead a GET without a session cookie that the browser marks as a page opened from
-elsewhere (`Sec-Fetch-Site: cross-site`, `-Mode: navigate`, `-Dest: document`) is answered by the opening page (`Kernel::opening`, 200, no cookie,
-no script): it leads on at once to `/ui/login?back=<the page>`. CW itself asks for that address, so the cookies come along: signed in, the person
-goes on to the page; else the sign-in form, as before. Only a safe page is carried (`safeBack`: no file, no download, no shop switch), the sign-in
-address never answers with the opening page (no circle), and everything else (no Sec-Fetch headers, a frame, a picture, a script, HEAD, a form, a
-sign-in that ended) is as it was. What it allows, and no more: another site can make a signed-in person's browser OPEN a page of CW (as SameSite=Lax
-does); it cannot read it, frame it or send a form (Origin check, token, Strict cookie). Hence two rules for every GET route: opening it changes nothing
-that matters, and it never tells from Sec-Fetch-Site or the Referer that it was opened from outside (after the opening page both say "this site").
-The independent check of 23 Dec 2026 (every one of the 261 GET routes read and opened, every table compared) found two that take something once:
-Claude's reading of a delivery bill or an expense (`/ui/profit/delivery/read/{id}`, `/ui/profit/expenses/read/{id}`: DocumentReader::take gives the
-answer once). They are never opened by a link from outside (`Kernel::USED_UP_BY_OPENING`; the sign-in form, as before); a new page like that belongs
-in that list. An expense's paper (`/file`) is a file like the others: not returned to; the endings of files are looked for in the path only, so
-`/ui/search?q=report.pdf` is a page. After a sign-in that ended, the form says why for a link from outside too (`Context::sessionEnded`). Accepted:
-a link to a file opens Home; an `#anchor` is lost; Firefox still asks for the sign-in when an app's link goes through a redirector (it says `none`).
 
 **SL4. Words.** `Words::UI['signed_out']` names no number ("you were away for too long, your sign-in reached its time limit, or your
 password changed"), true for any setting. The two settings have a name and a help text under Staff (`SETTING_TOPIC['session']`); the
@@ -17069,7 +17049,7 @@ Item box is the product box (the site's one dropdown, `combo()`: the supplier's 
 
 **KG2. A line filled in place.** With the script, a choice in the empty line's list (or a scan with Enter that the products route answers
 with exactly one item; asked at once, so a scanner's Enter does not wait for the 300 ms) is a new line: the item's name and CW number, its
-pack, 1 pack, the supplier's last price for that pack (since CW-1301 the price in force: SP3; `resolve()`'s choices now carry `last_pack_price`; the fragment's `data-name`,
+pack, 1 pack, the supplier's last price for that pack (`resolve()`'s choices now carry `last_pack_price`; the fragment's `data-name`,
 `data-code`, `data-pack`, `data-upp`, `data-their`, `data-price`), its amount; the empty line stays last and the cursor is in the new line's
 Packs (Qty) box. Words naming several items open the list; none: said under the box; the route failing brings Add back (Enter is Add, as
 without the script). The amounts and the totals (the order: products and items, net, delivery, VAT by code, total; the invoice: sub total,
@@ -17208,10 +17188,7 @@ the editor's form as before.
 name is a box (one more use of `combo()`, with its own list); its page is the CW code's link. Choosing another item for a saved line sends
 that line as removed and a new line with `line: N`, which the server puts in N's place (`DocGrid::order`): a line's item is part of what the
 line is (its supplier's pack, its VAT, its links to deliveries and orders), so changing it is honestly "line N removed, a new line N".
-The order's items per pack stays editable on a line without the supplier's pack. Only an editable draft's lines. Enter in the box with nothing
-marked in its list chooses the one item its words find (asked at once: a scanner's Enter comes before the list), as in the empty line; several, the
-list stays open and the cursor in the box; none, the box says so; the line's own name unchanged, the cursor goes on (CW-1301). The item and pack the
-line has already, chosen again, change nothing: its price stays, nothing is sent, its name is back in the box.
+The order's items per pack stays editable on a line without the supplier's pack. Only an editable draft's lines.
 
 **KG23. Many lines quickly.** "+ Add row" goes to the empty line; "Add several" is a search with ticks ("Add 3 lines": each a line, 1 pack,
 the supplier's price); scanning keeps adding (the cursor stays in the box; the same item scanned again is one pack more on its line, as Add
@@ -17232,14 +17209,7 @@ service's limits, the price money (4 decimals at most), the supplier, the invoic
 date: red edge and words under the box (`aria-invalid`, `aria-describedby`), and on Save nothing is sent and the top says "2 lines need a
 look" with links. These are the server's own rules, so they block only what the server would refuse. A rule the server does not have
 (the same item on two lines) only warns (amber, both lines). Confirm and make final are never stopped by the browser: the server checks
-them and says so on the rows (`DocGrid::rowOf`). One exception (CW-1301): words in an item box that are no chosen item, a line's or the empty
-row's, stop both (the whole form and the live Confirm, before make final's question), said as on Save with the cursor in that box, because those
-words are never sent: the server would go through with the old item, or without the new one, and could not say so. A line's item box emptied has
-its name again. A new line's items per pack emptied or no whole number (1 to 100,000) is marked as the other boxes are and never sent as another
-pack: the whole form sends its packs as no figure ("2 × ?") and a line saved by itself sends 0, so the server refuses that line and keeps it. Such an
-items per pack, on a new line or a saved one, stops Confirm on the page too, and so does a supplier changed on an order with lines and not saved
-since ("The prices now come from B. Press Save, check them, then confirm.", at the supplier's box; gone when the supplier is changed again): SP9. And
-one thing only the server knows: a Confirm whose save put in a price the page did not show is saved and not confirmed (SP9).
+them and says so on the rows (`DocGrid::rowOf`).
 
 **KG26. ERPNext's layout** (the owner: "keep style erpnext, layout all details"; `runs/kg_erpnext_ref/`). The order's and the invoice's
 editor: the actions in the head (`doc_head_bar`: "Leave without saving", the "..." menu of the page's other steps, Save, Confirm / Save and
@@ -17280,13 +17250,12 @@ a radius over 8 px. `UiUnitTest::testEveryCornerIsSmallAndNoneIsOval` pins it.
 **KG30. The supplier changed on a draft** (the owner: "also in draft and new easily supplier change option"; the one service rule changed).
 The supplier box is the same on a new document and on its creator's draft (it was a fixed link once a line was there, PX3). Choosing
 another supplier with lines on the page asks in the page, never a browser dialog: "Change supplier to X? Lines stay; prices come from X
-where it has them." [Change] [Keep Y]; an order's question adds "Type a price for the others." (CW-1301, SP9); the products search then uses X. The change is part of the same Save (by the script or not; on an
-order never of a Confirm: SP9): the same transaction, version, FormOnce and permission; the server moves the lines (`PurchaseOrders::saveDraft`'s `repoint`,
+where it has them." [Change] [Keep Y]; the products search then uses X. The change is part of the same Save (by the script or not): the
+same transaction, version, FormOnce and permission; the server moves the lines (`PurchaseOrders::saveDraft`'s `repoint`,
 `SupplierInvoices::changeSupplier`): each goods line takes X's pack of the same CW item (the same items per pack first, then X's preferred,
 then the smallest; the packs keep the units, rounded up to a whole pack), with X's code and unit and X's last price, unless the person typed
-a price (one other than the old supplier's last price for that pack; on an order since CW-1301 one that is none of the prices the old supplier's
-records give, and what is not typed becomes X's price or none: SP9): that price stays, per unit. An item X does not sell stays as a line
-of the item (the order: items per pack editable; since CW-1301 only a typed price kept, SP9; the old supplier's code gone), and the page says once "3 lines have no
+a price (one other than the old supplier's last price for that pack): that price stays, per unit. An item X does not sell stays as a line
+of the item (the order: items per pack editable; its price kept; the old supplier's code gone), and the page says once "3 lines have no
 price from X yet" (`unpriced` in the address after the save). Never a line dropped. The invoice also: its lines lose their links to the
 old supplier's orders and deliveries (the old supplier's "From"; the box narrows to X's as before, and after a Save by the script it is
 the server's list for X; a draft's page lists its own supplier's only, so the list works without the script), its number is checked against X's
@@ -18762,9 +18731,6 @@ its part `conflict`, status 400, 409 or 422); live.mode not on: 409 `live_off`; 
 ("Fazil is typing on line 4. [Confirm anyway] [Not now]"), then posts `/approve` with the version the page shows; changed since, the order's
 page says who changed which line ("Fazil changed line 3 a moment ago. Look, then confirm again.", `LiveSaveWords::confirmChanged`). Someone
 else confirming or cancelling: the next poll or save locks every box and says who and the number, and which box of mine was not saved.
-Words in an item box that are no chosen item, and items per pack that are no whole number, stop it first (KG25). A Confirm that waits for the
-page's saves goes no further once one of them is refused, asks something, or a product chosen is not put on: "The order was not confirmed. Look at it,
-then press Confirm again." stands in place of its words. It never waits for a change of a line that is no longer on the page.
 
 **LS10. The fragment `po_live`.** Root `data-live-fragment="po:<id>"` with `data-v`, `data-e` (the newest change), `data-status`, `data-at`
 (UK time), and what the page's own save did (`data-op`, `data-op-status`, `data-op-uid`, `data-op-key`); parts header (values, supplier,
@@ -18775,9 +18741,8 @@ foot (the totals), notes, history, events (the changes since the page's newest, 
 rows of a document that is no longer a draft once they are older; a draft's rows stay however old (its History, its Undo).
 
 **LS12. The page's script** (app.js block "live", its part `saving()`; the grid hands each change over through `kb.live`, and lends its parts
-through `kb.liveGrid`). liveQueue: one save on its way, in order; two waiting saves of figures of the same line become one (the version of the first: the
-line's version at my first key in it; what I said last wins, also after "Use mine"); my own new version carried to the line's next save; of a
-save refused for one figure the others go again without it; another product on a line by one rule (CW-1301, below); no answer: again after each of
+through `kb.liveGrid`). liveQueue: one save on its way, in order; two waiting saves of the same line become one (the version of the first: the
+line's version at my first key in it); my own new version carried to the line's next save; no answer: again after each of
 `data-live-retry-ms` (1, 3, 10 s, then 10 s), the bar saying "Not saved yet: no connection. Trying again."; a redirect or 401: signed out.
 liveApply: an answer older than the page is not drawn; each line by its id: the same version kept, another version replaces it unless I have
 typing not saved, a save on its way or a choice there (my boxes stay; the line says who changed it); a line gone is taken out, or marked when
@@ -18787,23 +18752,6 @@ liveConflict: the server's words and buttons under the line or box, the cursor i
 its place; Cmd/Ctrl+S (and Enter in a box) saves the box the cursor is in. The supplier changed: a whole save after my saves (its lines move,
 KG30). Every word from the page (`Words::LIVE`, the fragment's own); names as text; no inline style; the poll's chain and the save's retry are
 the block's two timers.
-Another product on a line (CW-1301). (a) One change of product per line, waiting or out, and it goes ALONE with its pack and price: what was typed on
-the line before it, and the line's own add, are sent and answered first. (b) What is typed after the choice is the new product's: it stays in its boxes
-and goes once the change is saved, on the version that save gave. (c) The change refused, or a save before it refused or in conflict: the choice and what
-was typed after it are dropped, the line is drawn as it is stored and says so and why. (d) The add put its packs on a line already there: that line is
-never replaced by the choice ("It was added to line 3. Add X as a new line."); a price typed on the new line before its add was answered goes on to that line, as a save of its own
-(one CW put there, or one copied, does not); packs and price typed for the product go there too, unless that line's product is being changed here, waiting, out
-or in question: then they are not put on it, and the page says so ("Not saved: 5, 9.99. It was typed for Mint."). (e) "Use mine" while the draft has the product and pack my edit was made
-on: each box I did not type in takes the draft's value, one I typed in goes with my save; another product or pack there: my whole line goes as my page
-shows it, my other waiting saves of it with it. So no price or packs is ever saved on a product it was not typed for or offered with: a price typed on a
-new line not added yet goes when its product is changed (said on the line), and items per pack typed on a line that is put back or sent whole go after it, so
-the server works the price out (SP8). A price typed beside items per pack that are no whole number waits and goes with the right one, in one save.
-A line taken out (its removal waiting, out, or 0 packs) sends nothing more; what waited for it goes with it, and Undo puts the line back as it is
-stored, saying so when something typed was not saved (after 0 packs with the packs it had, as after x). The words of a refusal stay on their line until the person changes that line again or takes it
-out, also while the whole order is saved for another supplier; a refusal after them is said behind them, and a Confirm that waits stops whenever such words are drawn. What is
-put in a line while that whole save is out (a figure, a product) is not saved and is said on the line its answer draws ("Not saved: 9.99. It was typed for
-Mint."), the bar saying "Not saved". A new line refused for its packs, put right before the answer came, is added again by
-itself unless the cursor is still in that box.
 
 **LS13. Tests.** Red first on main's code (`runs/livesave_red_all.log`: 26 tests): `LiveLinesTest` (every row of section 5's table, in place vs
 whole save over 60 random steps, the pack conversion of one line, a retried add, a final order, a stale Confirm, the jobs on every op and admin
@@ -25884,12 +25832,10 @@ and duty snapshot, who, when (UK) and the ledger rows.
 **BW29. Labels.** PdfWriter gets a sheet of labels (no title page): 1, 2, 4, 6 or 8 a page, each a box with the code in bold as large as fits
 and the name under it (only when it differs). For ticked places or a whole bay (CW-1283: `bay` = its letters; was a row), in the walking order
 (BW69); bond.view (the keeper relabels).
-CW-1288 (the owner, 22 Dec 2026: "you A1-1 should have abarcode ... in future when stock is taken out staff can just scan it"): each label also
-carries its code to scan. CW-1308 (the owner, 23 Dec 2026: "why cant wee switch ours to barcode. isnt that better ... just change it now better
-than later"): a line barcode (Code 128, `Output\Code128`), no longer a QR code, at the foot of the label under the code and the name, 1 mm for the
-narrowest bar (less when the label is too narrow), 15 to 30 mm high: every scanner reads one, the plainest too. It says the place's code and
-nothing else (no address, no secret), so a scanner that types what it reads fills the place box of the record forms as they are, and a label
-stays right whatever address CW has. A QR label printed before says the same text. A long name shrinks, then takes a second line.
+CW-1288 (the owner, 22 Dec 2026: "you A1-1 should have abarcode ... in future when stock is taken out staff can just scan it"; "Labels only", the
+scan page later): each label also carries its code as a QR code, at the left of a wide label (2 or 8 a page), under the code on the others. It
+says the place's code and nothing else (no address, no secret), so a scanner that types what it reads fills the place box of the record forms
+as they are, and a label stays right whatever address CW has. A long name shrinks, then takes a second line. QR and not a line barcode: phones and handhelds read it, from an angle too.
 
 **BW30. Counts are blind until they differ.** The open sheet lists the items the place holds (and lines for an admitted item found there) without
 what the place should hold; a line that differs comes back (nothing booked) with what was there and a box for its reason; then it posts. Every
@@ -25979,15 +25925,8 @@ for every shop at once: Availability::shopWarehouses() / shopWarehouseSql() (eve
 top): Stock by product's "available" (sorting, in / out counts) and its "in stock" tile, Home's units tile, Reports > Low stock, the Goods in
 stock hint's "free to sell". "Where it is" stays visible: Stock by product keeps one column per warehouse (the bond its own); the item page keeps
 one row per warehouse, its total is the shops' figure (a shown bond row loses the "not for sale" tag), "On the shelf" is only where it is sold
-from (the packer picks there), the bond in a cell of its own beside it (BE20); Low stock and the Goods in hint add "<the bond's name>: N" beside the figure
+from (the packer picks there) with "<the bond's name>: N" under it; Low stock and the Goods in hint add "<the bond's name>: N" beside the figure
 (shown or not). The bond's own name is data, so no new words are needed. Off: every screen is as before but the bond's line.
-
-**BE20. The item page: a cell for the other warehouse (CW-1306; the owner, 23 Dec 2026: "i think you should add one more cell here to show what
-on the other warehouse").** The stock strip's second cell, right after "On the shelf": the bond's own name (data, no new words), its units, and the
-codes of the places that hold them in the walking order, four at most, then "and N more"; the places are a link to Bond > Stock for who may open it
-(bond.view), plain text for everyone else. It is there only for an item the bond holds or may hold (an open admission: 0 then); every other item keeps
-its four cells. The line "<the bond's name>: N" under "On the shelf" is gone: the figure stands once. "Free to sell" is unchanged: here + the bond
-while the shops show it, less what is held for orders.
 
 ## The bonded warehouse, phase 1: fix round 1 after the final review (CW-1279, branch `cw1279-bond`, 18 Dec 2026; BW34-BW42; review/fable_final.md)
 
@@ -26196,276 +26135,6 @@ offer it: StockOps::formChoices (stock in, stock out, adjustments and the quick 
 filter), supplier returns, hand-overs and take-backs, repacks and Items to count (kind <> 'bond'). The Bond pages are its only way in. The count
 sheets' list filter (history, every warehouse ever) is left as it is: no count sheet can be at the bond.
 
-## The bonded warehouse: New take-out by scanning the place's label (CW-1308, branch `cw1308-scan-takeout`, 23 Dec 2026; SC1-SC15; no migration)
-
-The owner, 23 Dec 2026: "i need the barcode scanner so when i scan the code i think you created qr code. it load the product then staff just have to
-enter in the qunity taken". The label's barcode holds the place's code only (BW29); a scanner is a keyboard that types it and sends Enter. Built on the
-dropdowns and lines of CW-1306 (BE1-BE29, the next section): what a take-out posts, its guards and its rights did not change.
-
-**SC1. One bar over the lines.** New take-out (the release list's too) has one big box "Scan the place label" (partial bond_scan). It stands outside the
-form and its box has no name: nothing of it is sent and it never marks the form as changed. It is drawn hidden and shown by the script (app.js, block
-scan-take-out): without the script the page is as it was. The cursor starts in it on a new, empty form; started from Bond stock, or refused, it stays
-where the server put it (BE10). It is always in sight (sticky). A put-in, a move and a count have no bar.
-
-**SC2. A scan fills a line.** Enter or Tab in the box asks the server what is there; the next empty line gets the product and the place, "of 3,600
-there" stands beside its units, the cursor is in the units, empty. The form's own fields are filled (bond-easy's put()), so the total, "Only 3,600
-there." and the empty line under it work by themselves.
-
-**SC3. Enter in the units** of a line that came from a scan goes to the next scanned line still without its units, else back to the scan box; without a
-whole number above 0 it stays and says so (a scanner that sends two Enters does not leave the line; the units box is marked wrong and points to the
-sentence, for a screen reader). A line filled by hand keeps BE2's way: the next line's product, where a label is read too (SC11). A place and product on a
-line already: the cursor goes to that line's units, selected, and the bar says so: never a second line of the same. One to five figures typed in the scan
-box while a scanned line waits for its units are no code: they are not looked up and not put on the line by themselves; the bar says where they go and the
-cursor is there.
-
-**SC4. A scan is taken wherever the cursor is; a wrong quantity is never guessed.** In the units ("300A1-2", "A1-2"): from the first letter on it is a scan.
-The box is remembered as it stood when that letter came, and where the cursor was: the WHOLE number that stood there stays (a label read in the middle or
-at the front of "300" too), only what came after is looked up, no letter is left. When the scan names nothing to take, or gets no answer, the figures
-before it may be no units at all ("2k", "1e3"): the units are emptied, the bar says "Type the units of line 1 again." and the cursor is there. Only units that
-the scan replaced as a whole (selected, then scanned over; a barcode too: SC15) stay as they stood. Eight figures or more are never units: the barcode at their end is found by its
-length and check digit (none: all of them are looked up). Figures typed right before a barcode are NOT kept, because where they end cannot be told ("30" +
-"0123.." or "300" + "123.."): asked again, and said. A refused form comes back with its wrong units selected: what is typed next takes their place.
-In no field, or on a button: the first key brings the cursor to the scan box, so the scanner's Enter never presses the button (one more key of the
-site's one key layer, KG13: `scan`). A closed dropdown keeps BE1 (its list opens with what is typed); a label read there goes to the bar (SC11).
-
-**SC5. What a scan names (Bond\BondChoices::scan; GET /ui/bond/choices/scan, bond.record, read only, one statement).** A place first, read by the
-form's own rule (BondViews::placeNamed, taken out of placeFromText without a change to it), spaces inside the code forgiven; then a product's barcode
-or CW number, named exactly. Words name nothing: that is the dropdown's work. Nothing to take gives one plain sentence and fills nothing: no such
-code, empty, a level split into lines (its lines have the labels), switched off, being counted (the service refuses it too), none held (said with what
-was scanned, never the product's name: it may never have been in the bond, and a bond keeper sees the bond's items only). The answer is the lists' own fragment (bond_choices), so the script reads one form of answer; no figure of the main warehouse, no cost.
-
-**SC6. When there is a choice.** A place with several products opens the products' list of BE1 with only that place's products and their units there
-(choices/products with `place`, for a take-out or a move only). A product scanned that is on ONE place fills both; on several, the product is on its line and
-its places' list is open: the place's label scanned there answers it. What is not in such a list (a wrong label, a wrong barcode, a place being counted) is
-said under its search bar and selected: the next scan takes its place.
-
-**SC7. Quick scans wait their turn.** One lookup at a time; the others wait in order, also while a choice is open. No answer after 5 seconds, or none at
-all: nothing is filled, a late answer is dropped, and the sentence names that scan and the ones that waited behind it (they are to be scanned again:
-kept, they could come in minutes later, unseen). A session that ended says so; what was typed stays on the page; an answer that refuses (no right any more,
-an error of CW) says that CW could not look it up, not that the connection is bad. "Take out" pressed while a label is
-still in the box or on its way sends nothing: it is looked up first and the bar says why, once however often it is pressed; then the cursor goes to the units
-to be typed. While the next label is being read into the box the cursor is
-not taken from it (a choice that opens just then takes the half-read label into its search bar, and the label waits as the others do).
-
-**SC8. The handheld (360 x 640) is the main device.** The bar is at the top edge, the line just scanned right under it with its product in full, place and
-units side by side so that the line stands over the phone's keypad, "Take out" at the bottom edge (the house's save bar); the app's top bar scrolls away
-and the tab bar makes room, as on a decision page. Empty lines after the next one are not shown. The box asks for no on-screen keyboard (inputmode none)
-until it is touched: then the code can be typed. The units have enterkeyhint="next": the keypad's own key then sends Enter instead of
-going to the next box by itself.
-
-**SC9. No camera, no library.** The kernel's Permissions-Policy (camera=()) stays. The scanner must send Enter or Tab after the code, as it does for the
-bench and the receiving pages.
-
-**SC10. What the bar says** is one sentence in a live region: a refusal red, a note amber, "Looking up" after 150 ms, or at once when it takes the place of
-an older sentence (the same unknown code twice is seen twice); what was found is only heard (the marked line shows it). It stays until the next scan; what
-asks for a line's units goes when they are there. The words are Words::BOND_SCAN.
-
-**SC11. A label read in a list.** The dropdowns of New take-out hold the cursor after ordinary steps (a line filled by hand, one started from Bond stock, a
-refused form put right). A place's label with Enter in a product list is never a product's name: the list shuts and the bar takes the label (words that look
-like a label, "V2", are read as one there: the arrows or a tap choose a product then). In a line's place list the label chooses its place as before; one that
-the list does not have goes to the bar and gets a line of its own, unless a scan opened the list (SC6). A scanner that sends Tab: its Tab after a code counts as
-Enter in these lists. Only New take-out has a bar to take it: on a put-in, a move and a count sheet what
-named nothing is selected in its list, and the next scan takes its place (BE28).
-
-**SC12. The note.** Enter in the note of New take-out does not send the form (a scanner's Enter would save it without the box just scanned): the cursor goes to
-the scan box. A place's label read there leaves the note and is looked up. It is told from words typed by hand by the time between its keys (less than 80
-thousandths of a second, by the keys' own clock), so "box of A1-2" typed by a person stays a note. (A product's barcode: SC15.)
-
-**SC13. The bar and the lists as one (CW-1306 and CW-1308 joined).** On New take-out no label is lost behind an answer of a list: the keys kept while an Enter
-waits for its answer (BE21) are typed again, in order, where the cursor is when the answer has acted: the line's next list, its units, the box. When the answer
-chose nothing, a code goes to the bar, which says it is unknown; words typed by hand stay in their box, marked (BE21), and the label behind them gets a line of its
-own. A list someone opened by hand stays theirs: an answer of the bar fills another line and leaves the cursor in the list, and a question of the bar (which of the
-products of A3) waits until that list is shut and the units of its line are typed (SC14). Take out pressed with words typed over a choice and a label still on its way: the list with the words is back and
-that is all that is said; the label gets its line. A form started from a stock row (BE23) has the cursor on Take out after its units: a label read there goes to
-the bar and never presses it. The empty lines a phone does not draw have one rule, BE23's. The two key-by-key sets run on this: `tools/bond/js/scan.js` holds these cases.
-
-**SC14. No scanned place leaves the page without a word (the joined release's fix round, 23 Dec 2026).** The products of a place with several were asked, and a press on
-Take out shut that list and saved the form without the place. Now: a press on Take out that shuts them sends nothing and names the place; shut in any way without a choice, the bar
-says "No product was chosen on A3, so it is not on a line." The next press on Take out is not held: it was said, and what is on the form is seen. The labels
-read behind an Enter that still waits for its answer were dropped when a press elsewhere (the note, the units, Take out) shut the list: the bar looks them up; one without its Enter
-yet stands in the scan box. Escape and Close still give up all of it (BE21). After a choice, and when the form is full, the cursor is in the scan box at once, also while
-the next label of the row is looked up: a label read right then was typed into the hidden list and lost. While a question is open or waits, the bar says it ("More than one
-product is on A3: choose the one you took."), marked while it waits, not "Looking up A3..." still (tried by hand, 24 Dec 2026). A question of the bar that waited for a list opened by hand
-waits for the units of that line too: it opened over them and took the figures as a search.
-
-**SC15. What was scanned is what is saved (the outside review, 23 Dec 2026; with BE29).** A scan never becomes another place, another product or another number, and never
-vanishes without a word; in doubt nothing is filled and it is said.
-- A question of the bar (the products of A3, the places of a product) opens over nobody's keys: it waits while the cursor is in Units, in the note (empty too: the first word would go into its search) or in another
-  box of the page (its search), and comes when they are left. "125" typed at that moment was 1 unit, and "25" a search. Nor under a mouse button that is down: the click that
-  ends the press shut the question again, or gave it up; it comes after the click.
-- The list of a question that does not load: the code read for it is named, the question is asked again, and the scans behind that code wait for the bar (the next label
-  took its place and was told that it is the wrong one). The same code read twice is asked again.
-- The question which place a scanned product came from is its line's only while that line has that product and no place. Changed or emptied by hand meanwhile: nothing is
-  asked, nothing is written on it, and a product that is on no line then is named. A choice that is on another line already leaves its own line empty, units too.
-- The units a scan was read into are asked again only when nobody typed in that box since, the same number typed again too.
-- A barcode scanned over a whole selected number: the number is known and stays, as with a label. One read behind "1,200" or "1 200" is found as behind 1200, and the units are asked again.
-- The note: a product's barcode read there goes to the bar as a label does, but only a scanner's quick keys or a keyboard app's one go; pasted, typed by hand or a key held
-  down it is part of the note.
-
-## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE29; no migration)
-
-The owner after his first real use (23 Dec 2026): "the dropdown needs serious work. show the drop down list as normal drop down with search bar so
-easy to search the product with product name and all. also do a walkthrough and make sure alignment and see how can we make things easier to use and
-all"; on the Put-ins list: "you need to fix thee alignment". The daily job: "just taking a box from there. and recording it". Screens only: what a
-put-in, take-out, move, count or correction posts, its guards, locks and rights, the shops' figures and the tables are as they were.
-
-**BE1. A dropdown with a search bar.** The product and the place boxes of the record forms, the "item found there" of a count sheet and "Allow items
-in the bond" are marked data-bond-pick; app.js (block bond-easy) hides the text box, which keeps its name and what it posts, and puts a field in its
-place that looks like a closed dropdown. A click, Enter, Space, Down, Up or a letter opens ONE panel at the page's top level: a search bar with the cursor in it,
-the choices under it (there before anything is typed), then a line of words. It is a second engine beside combo() (PX6), on purpose: with combo() the
-box typed in IS the box of the form and its words are what is sent; here the search is the list's own and the form holds only a choice. What is
-shared: comboOpen (one list open at a time on the page, a press elsewhere shuts it, it follows its field), fragment() (one marker, one path:
-data-bond-fragment, /ui/bond/choices/). Without the script the boxes, their datalists and "More lines" work as before.
-
-**BE2. The keys.** Down and Up move; Enter takes the marked choice, else the one NAMED EXACTLY (a barcode, a CW number written whole, a place's whole
-code: data-exact), else the only one (never for a whole place code or a barcode: BE29), else it marks the first and waits for a second Enter (a wrong product is never taken by one hasty Enter). Enter
-waits for an answer on its way, so a scanner's Enter is not lost, and an answer to older words is never drawn. Escape shuts the list and nothing
-else (not the drawer it stands in); Tab shuts it and goes on from the field; Delete on the field empties it (a product: its whole line; on a count sheet
-its count and reason with it). After a product the place's list opens, after the place the cursor is in the units (BE23).
-
-**BE3. What a list offers (Bond\BondChoices).** Read only, GET, one statement each, 50 rows at most and a line that says when there are more. A put-in:
-the allowed items, those with stock here first, "383 here" at the right. A take-out and a move: only what the bond holds, "3,600 in the bond". A
-count: the allowed items without a figure (BW30: a blind count). The search is the house's (SearchText): words of the name in any order, a CW number,
-a barcode as the scanner sends it (with the zeros in front). Nothing found says so and why.
-
-**BE4. The stock here is not the bond keeper's.** The "here" figures, in the list and beside the units, need catalogue.view: the keeper's job has only
-bond.view and bond.record whatever the stored rows say (BW21), so the figure is left out, also from what the script reads. (A put-in refused for more than
-there is here names the figure to the keeper too, as it did before: short_here.)
-
-**BE5. A typed barcode with zeros in front.** BondViews::skuFromText looked a barcode up as typed only; it is kept without its leading zeros
-(Gtin::key), so both are looked up. The other reading of the box did not change.
-
-**BE6. The places.** Onto (a put-in, a move's To): the ones that can take stock now (on, not being counted, a level only without lines on it), the
-empty ones first, then in the walking order, each with what is on it ("Empty"; "Blue Razz Gummy 5mg, 3,600"; "... and 2 more"). A move's To leaves out
-the place it comes from. From (a take-out, a move): only the places that hold the chosen product, each with its units of it. A place that cannot be
-used is not in the list, but named by its whole code (a label scanned) it is shown greyed with the reason.
-
-**BE7. One place is filled in.** When only one place holds the chosen product and it is not being counted, it is filled in and the cursor goes to the
-units; the server does the same for a form started from a page (BE10, the release list).
-
-**BE8. The lines.** 3 to start with (FORM_LINES, was 8); an empty one is added whenever the last one is used, up to 64 (FORM_LINES_MAX, unchanged: more is refused
-whole). "More lines" is for a page without the script (8 more). Enter in Units goes to the next line and never sends the form. A refusal marks its line by the FORM's number
-(the service counts the filled lines only: onRow) and puts the cursor where the answer is needed.
-
-**BE9. The figures beside Units.** "of 3,600 there" (a take-out, a move) or "of 383 here" (a put-in), and "Only 3,600 there." at once when the lines
-of one product and place ask for more, all of them together. It says so and stops nothing: the service's refusal under its locks is the guard.
-Under the table the total: "2 lines, 7,200 units". On a count sheet Enter goes to the next line too, and never posts the sheet.
-
-**BE10. Taking a box.** "+ New take-out" stands first in the head of Take-outs (its head had only the file buttons: a page that gives its own head
-side draws the create button itself). Every row of Bond stock has "Take out" (bond.record): a new take-out with that product and that place (By item: its place
-when only one holds it) and the cursor in Units; a place being counted says so instead. After saving, "Another take-out" (put-in, move) is beside
-the record.
-
-**BE11. The reason only when it is asked.** The box comes with the server's refusal (a second put-in of an item on a level) or when one was typed; the note
-stands alone otherwise. The rule itself (BW8) did not change.
-
-**BE12. Several items allowed at once.** The dropdown over every CW item, with ticks; the allowed ones and a shop's own goods greyed with the word. One
-field `items` ("12,34": ids, a comma between them; anything else, or more than 1,000 characters, is a 400, never cut), at most 50 different items (BondService::ADMIT_MAX;
-more is a 422 that says so, an id sent twice is one item), through admitAll(): each item through admit()
-as it is, its own bond_item row and audit row, all in one transaction: all of them or none, the refusal names the item, the ticks come back.
-
-**BE13. One filter line.** Put-ins, Moves and Journal draw the same line (bond_find): the search, From, To and Show at one height with their feet on
-one line. The labels' choice on Places uses the same rule.
-
-**BE14. The lists' columns.** The number and its date have their room (a date never breaks over two lines on a wide screen); the item names in full, one under the other: the first two,
-then "and 2 more" (was three, joined by commas). By item names the places with their units, "A1-2 (4,500), A2 (1,000)", the first six, then how many
-more (one statement as before).
-
-**BE15. "Correct" at the end of the line.** The bar "Put line N right" under every line of a record is a small button at the end of the row; it opens the
-same form (as the house's drawer; a fold in the page on a phone, without the script and after a refusal). "Change" on Places and Allowed items is the same.
-
-**BE16. Places.** The tick box stands beside its place; a column says what is on each place (the two items with the most units and how many more, one
-read for the page); a level that is split shows the sum of its lines, not its own 0, and says "See its lines below". "Labels of this bay" is a button of
-the labels' form: the chosen number of labels a page, and only that bay whatever is ticked.
-
-**BE17. One way to a new count.** With the script the closed bar "Count a place" is not drawn: "+ New bond count" in the head opens the form.
-
-**BE18. The release list is work.** Only items with something to do are rows (a paid order waits; a basket not paid yet or a count below zero, said in plain words
-under "Also short here"); the items nobody waits for are one sentence under the list. Units in the Places column have their comma. (Fix round: what is
-only in a basket not paid yet is no row, there is nothing to do for it: it is counted in that sentence, and still said beside a row that has a reason.)
-
-**BE19. "Allow" for staff, "admit" in the service.** The page is "Allowed items", its button "Allow"; the notices and refusals say "allowed in the bond".
-Routes, rights (bond.setup), audit actions (bond.admit, bond.withdraw), error codes and columns keep their names.
-
-The fix round after two testers (23 Dec 2026), BE21-BE26:
-
-**BE21. What was typed is neither lost nor changed.** Words typed in a list and not chosen were dropped when the list shut by itself, and the line saved
-without them or not at all, with no word. Now only Escape and Close give them up. Left any other way (a press elsewhere, Tab, Save) they stay in the box
-when it was empty, with a red edge and "Not chosen yet: pick it from the list"; the server then refuses that line by its number, or knows the barcode, as
-it does without the script. When the box had a choice already it keeps it; when the press that shut the list was on the button that saves, nothing is
-sent and the list comes back with the words. Units: only real thousands are taken out ("3,600", "3 600"): "3,6", "1 5" stay as typed and are refused
-(they were read as 36 and 15). A copied empty line is empty also when something was typed before the script came. Enter and a scan only ever tick in
-"Allow items", a click unticks: a label scanned twice stays ticked and says so. The keys that come after an Enter whose answer is still on its way (the
-next label of a scanner) are kept and fed on in order: the next list, the units (figures only), the next line; the label of the only place, filled in by
-itself meanwhile, is that place; when nothing was chosen, letters go on with the words; a whole scan is no part of them and is named, to be read again (BE29; New take-out: its bar takes
-the scan, SC13, SC14). An Enter
-held down chooses once.
-
-**BE22. A correction asks what the number should have been.** "Units to put back" was the difference: who recorded 3,600 for 360 typed 360, and 3,240
-stayed. The form says what is recorded and asks "What should it have been?" (`right`, a whole number, 0 for none); the controller gives
-BondService::correct the difference, so the record, its guards and its duty are what they were. The same number, or a higher one, is refused in words
-(correct_same; correct_more: what is missing is a new record). The number it stands at is read before the transaction and judged inside FormOnce (the
-same form sent twice gets its first answer); if another correction came between, what is left is not what was asked for, and it is all rolled back
-(correct_changed). `qty` without `right` (a page opened before the change) is read as before. Who records but may not correct is told who can.
-
-**BE23. The next thing opens.** After a choice, the next empty list of the same line opens by itself. After the units, Enter puts the cursor on the next
-line's product and does not open it: its list would lie over the button that saves (Enter, a letter or a scan opens it). A form started from a page with
-its product (Take out on a stock row, the release list) is one line: Enter in its units goes to the button, and does not press it. On cards only one empty
-line is drawn (the class bond-rest; a wide table and a page without the script keep three). A fresh count sheet starts in its first Counted box; a place
-that should hold nothing, on the first item found.
-
-**BE24. Names and links by right.** ?sku= and a refused form named any CW item, also to the bond keeper, who sees the bond only: without catalogue.view a
-form and a refusal name only what the bond may hold or holds (BondViews::known). Nothing found of the allowed items: who may allow one (bond.setup) gets
-the page as a link in a tab of its own, so the half filled form stays, and back in it the words are looked up again.
-
-**BE25. The places offered.** A put-in's place and a move's To know the line's product: a place that holds PLACE_ITEMS_MAX (100) other items is not
-offered for it (its label scanned says "Full"), still one statement. A place another line of the form uses is marked "on line 2" and comes after the
-other empty ones. When From becomes the place To already has, To is asked again. An item or a place pasted as CW writes it ("CW-000123 Name", "A2 Top
-shelf") is named exactly. A refusal for more than there is marks the line where the sum of the lines goes over, as the screen does (was the first one).
-
-**BE26. The lists search as the dropdowns do.** Bond stock (by place and by item), Put-ins, Take-outs, Moves, Bond counts, Journal, Allowed items and the
-files find an item by words in any order, a barcode (zeros in front or not) or a CW number however it is written (BondChoices::matches), beside what
-they found before (the words as one piece, a record's number, a place). A place's code ("A1", "A1-", "E2") is searched as it is written only (BE28; "CW1" is a CW number). Take-outs has the same filter line (BE13): "+ New take-out" is its one main button.
-
-**BE27. A place counted from its row, and the words of the warehouse's own counts (joined release, 23 Dec 2026).** Places: "Count this place" on a place that
-can be counted (on, holds stock, no line of it switched on, not being counted), for bond.record: the new count opens with it chosen (`?place=`; one that is not
-offered: nothing chosen). It says no figure (BW30). Not on Bond stock: a row there is one product, so a place would say it once per product, beside Take out.
-"Being counted" leads to the sheet on Bond stock too. On the Bond pages the phone's Count is the bond's, for bond.record; everywhere else the warehouse's.
-Words only (actions, rights, addresses, codes and the database keep their names); a word the warehouse's own counts have already is taken from them:
-| Was | Is |
-|---|---|
-| Post the count; Posted | Make the count final; Made final (a count's state: Final, was Done) |
-| Abandon this count, Abandon; Abandoned | Stop this sheet; Stopped ("Cancel" is there the cancelling of a final sheet) |
-| Close its opening; Opening; Closed, Open | First stock-in is finished; First stock-in; Finished, Not finished |
-| Journal | History |
-
-**BE28. The fix round after the joined release's two checkers (23 Dec 2026).**
-A place typed in a search is that place: the names are searched with their spaces taken out too, so "A1" listed "Banana 10mg" on B1 and "E2" found "Pineapple Ice 20mg".
-A list in which an Enter found nothing has its text selected on every form (it was so on New take-out only): the next scan was typed on behind the unknown one, and every scan after it.
-A refusal names the place ("(A3)") and puts the cursor in the box that is wrong, a move's From or To; a full place marks the line it goes over at and names its item.
-A form whose record is made never makes another one: sent again with other lines (the browser's Back, a line more) it was refused once with a new key in it, and the
-next press booked the first lines a second time. It keeps its key, is refused each time, and gives the way to its record and to a new form.
-More than BondService::MAX_QTY units on one line, or counted, is said as that (form_many; it was "A line is not complete"). The Units and Counted boxes take 20 characters: a barcode
-read into them was cut to 7 figures by the box, and those could pass for a number of units.
-A count sheet that came back has the cursor on the reason, the count or the item that is asked for, and the number it says is the sheet's own line, also with an empty one before it.
-
-**BE29. What was scanned is what is saved: the lists and the server (the outside review, 23 Dec 2026; the scan bar's half: SC15).**
-- A whole place code ("A1-1", "a1") or a barcode (eight figures or more) with Enter takes its own row or none, in every Bond list: with C1-10 the only place left, the label C1-1 took
-  it. The list stays, the text selected, and says it: not on that place, no such place, the place it comes from, no product with that barcode. The arrows and a click choose any row.
-  Where a product is asked, a place's label ("A2") names none and is said to be one: the names are searched with their spaces taken out, so the label A2 took "Papaya 20mg". New take-out's
-  bar takes it (SC11).
-- A bare number is a CW number only with exactly the six figures of a CW label (as a scan, or "named exactly"); eight or more are a barcode and never one, not even as a row ("00001236" named
-  CW-001236); fewer are a row of a search, not exact. "CW-1236" and "#1236" are as before. For the Bond only: the house's SearchText did not change.
-- What a line's text names is read by one rule, for what is booked and for what a form that comes back shows (BondViews::cwNumber, and the script's parts()): "CW-" and the number as CW writes
-  it, then nothing or a space. "CW-12-34" came back as CW-000012 and the next Save booked that. Text that names no item comes back exactly as it was typed.
-- A list with no answer after 5 seconds is over, as one that failed: said, a late answer dropped, and the scans behind its Enter are looked up by the bar or, on the forms without one,
-  named. Typing again or opening the list again asks again.
-- On the forms without a bar, the scans read behind a line that still waits for its units (slow answers) are named under those units until the next choice; so are those behind an Enter whose
-  list was left by a press. The one half read at that moment goes on in the units, whole, and is refused there: its last figures alone would have been units.
-- More than the paid orders are short (the release list): the line that goes over it is marked, the cursor in its units (it was line 1's product).
-- The item page counts every place of an item (it stopped at 200 and said too few "more"). By item says "Being counted" when every place that holds the item is being counted: "Take out" led
-  to a form with no place to choose.
-
 ## The bonded warehouse: the places named by bay, level and line (CW-1283, branch `cw1283-bond-names`, 21 Dec 2026; BW68-BW72; migration 0108)
 
 The owner's naming for the real building (CW chat 20 Dec 2026; "Yes change it" on 21 Dec 2026), quoted in BW3: bays A .. Z, AA .. ZZ from the
@@ -26526,133 +26195,3 @@ bond.line_add, the setting's name and help); "line" is the owner's word for a st
 - The nightly checks (L3): every limited BI query is ordered (places by sort_key then id, records by id), so the first 50 found are the same
   ones every night, in the walking order.
 - Kept as phase 1 decided (BW52, the lead): a level whose lines are ALL switched off takes stock and is counted again (Codex M6).
-
-## The supplier's price in force (CW-1301, branch `cw1301-supplier-prices`, 23 Dec 2026; SP1-SP10; migration 0109)
-
-The owner, CW chat 23 Dec 2026 11:55 UK: "Yes, build it", to: CW knows a supplier's price from every delivery and invoice by itself; the prices
-CW already has from deliveries are filled in; a product with no price still goes on the draft order and its price is typed there. The plan and
-its review: the design's last section (R1-R6) stands; its first idea, writing the delivery's price onto the supplier item, was dropped.
-
-**SP1. The rule.** `Suppliers\SupplierPrices`, READ ONLY. The price in force of a supplier and a product is the newest of
-- the price on file (supplier_item.last_pack_price: typed, or from ERPNext) on its day; not 0, and not a price of ERPNext's of at most £0.01 a
-  unit (its way of writing "free"); a typed one counts whatever it is above 0;
-- a goods line of a posted supplier invoice made in CW, on the paper's date; not a copy of an ERPNext invoice (its price is on file already),
-  not a shop's own bill (item_owner), never a charge line (freight, duty) and never a credit note;
-- a line of a posted delivery with goods kept (accepted, to check or quarantined), on the UK day they came, while no posted invoice bills it
-  (a line of the invoice names it, or the delivery was made from an invoice that has the product); not of a product that was a shop's own at
-  that moment. Once billed, the invoice's price on the invoice's date stands for it.
-A reversed or cancelled document, a price of 0 and a day after today never count. Nothing is stored: a document taken back takes its price with
-it, so the append-only price history (S4) keeps its meaning. The deliveries and the invoices are read in one statement, as they are at one moment, so an
-invoice made final or taken back meanwhile never hides both. On one day: typed, then invoice, then delivery, then ERPNext's; then the later
-delivery, the higher document, the later line.
-
-**SP2. The pack, corrections, jumps, and the last order.** Every price keeps its own pack; for the pack asked for it is price x that pack / its
-own pack, rounded ONCE, half up, to 4 decimals (PoMath, whole numbers only). The pack's own price on file comes before that of another pack of
-the same product, however new: a case has its own price, and a piece's typed price must not overwrite it (deliveries and invoices, being what
-was really paid, count in every pack). A correction in force of a receipt's line (receipt_cost_fix, the newest row, an undo ends it) gives the
-delivery's price, and with `fix_invoice` its invoice line's too. When the price is more than twice or less than half of the one before it, `was`
-carries that one and its day. The price of the last confirmed order (last_po_pack_price) only when nothing else is known and its day is not after today, with no day shown.
-
-**SP3. Who uses it: buying suggestions, and what a person reads.** The Reorder list (price, cost, "No price yet", the order of the list, its
-file; the lines stored ahead (ReorderRefresh) and those worked out at the view are the same code) and the first price of a line ADDED to a
-purchase order without one: from Reorder, "Choose", the scan box, the grid's empty line, a lines file; also when the product is not set up with
-the supplier (`PurchaseOrders::normaliseLines`; what the product box offers is `withPrices()`). A typed price stands, a typed 0 too. NOT: the
-defaults of a delivery, a supplier invoice or a return, stock adjustments' cost hints, the cost engine, any nightly check, anything ERPNext's
-jobs read: they keep the price on file, so a wrong price never becomes a stock cost by itself. NOT a form's field or a file that can be loaded
-back (the supplier's items file keeps the stored columns).
-
-**SP4. A product with no price goes on the draft.** 0109 switches `reorder.draft_skip_no_price` off: "Create draft orders" puts it on the order
-at 0.0000 and says how many wait for a price ("3 products have no price yet: type it on the order"; with one order made and nothing left out,
-the order itself says it once). Switched on, it is left out and listed as before (PG8). A shop's own product (item_owner open) is never put on
-CW's order: left out with "<shop>'s own product: the shop buys it itself", even when the page was drawn before it became the shop's: the products'
-rows are held (FOR SHARE, in id order) before it is read whose they are, so one being given to a shop at that moment is the shop's or ours, never both.
-
-**SP5. The words.** `Ui\PriceFrom`, beside the price: "typed 14 Dec 2026", "from a price list, 3 Oct 2026", "from a supplier invoice, 1 Oct 2026"
-(ERPNext's), "from invoice SINV-000263, 20 Dec 2026", "from delivery GRN-000031, 21 Dec 2026", "last order price"; a jump adds "was £0.45 on
-23 Sep 2026". On Reorder, the product's page (Suppliers), a supplier's products, one of them, and the supplier's page, whose "No price yet"
-counts the products with no price of any kind. A line stored before the release has no words until the next refresh. The NUMBER of a supplier's
-invoice is only for who may open it (invoices.view): goods in and the stock controller read the same price "from a supplier invoice, 20 Dec 2026"; Reorder too asks the reader's own right, as the Access page has it at that moment.
-
-**SP6. 0109, speed, the way back.** One setting switched, agreed, with its version 2 and one audit row, in one transaction; a value or history a
-person touched is left; run again it changes nothing. The version and the audit row are written only when that run's own update changed the
-setting, and the starting state is known by its JSON types too (the text "true", the number 1). No table, no grant. Three reads per 500 products, each by the products' ids, however many
-lines. Measured on the test box (tests/perf/supplier_prices_bench.php; 12,000 lines on the list, 8,000 delivery lines of which 3,000 billed): the
-prices add 1.6 s to a refresh of the whole list (72 statements in 24 chunks) and 1.6 s to the "stock on the website" view of the whole list (2.9 s in all;
-the limit set was 3 s added); one order line 7 ms. The release before, put back with 0109 beside it, shows the price on file again; its rule
-to leave out unpriced products comes back with `php bin/settings.php --set=reorder.draft_skip_no_price --value=true`.
-
-**SP7. An order's line without a price: empty stays empty.** On a draft (the paper look, the old form, a new line, the answer of a box saved by
-itself) its price box is EMPTY, not £0.00, in the amber of "needs you", with "Type the price" under it and no amount; app.js marks it while it is
-typed (`noPrice`, the same rule as `DocGrid::noPrice`). A price is filled in only when a line is ADDED or its product is CHANGED. A saved line whose
-box comes back empty is 0.0000, by the whole form (`editedLines`) and by a box saved by itself (`setLine`), also when the supplier has a price by
-then: before, the save put it in without a word. A priced line whose box is emptied has no price either. The service's own contract stays (a line
-given without `pack_price` is one to fill in: Reorder, the file, the scan box). In "someone changed it too" £0 reads "no price"; an emptied box or
-"£12.50" typed there was an error page (PoMath read what was typed as a stored figure).
-
-**SP8. Another product, other items per pack.** Another product on a saved line of an order ALWAYS replaces its price: the new product's, or none
-(before, the page kept the old product's price when the new one had none: a real wrong price). The box is emptied and the live save sends it so
-(`priced()`). The product and pack the line has already, chosen again, are not another product (`setLine`): its price stays unless one is sent with
-them, and an empty one sent is no price (£0): the box on the screen is empty. A line not saved yet keeps a price the person typed when the product has
-none (not while each box is saved by itself: LS12); one CW filled in goes with its product, and so does one that came with a copy (Ctrl+D) and was not
-typed over on the copy. Items per pack
-of a line of an item alone: the price is the supplier's for the new pack while the line still has the one CW filled in, else it stays. A saved
-line: decided by the server against the supplier's prices, in the save of that box (`filledIn`) and in the whole form (`repacked`, by the lines'
-own ids); a new line: in the page, from the exact price of ONE unit that comes with the choice (`data-unit`, a fraction: "100000/3" for a case of 3 at
-£10.00; never from the rounded price of one, which made that case £9.9999), so rounded once (SP2), as the server does. A Confirm of the whole form whose save works a saved line's price out again so
-is saved and not confirmed (SP9). A new line drawn
-again after a refusal (Confirm's question, a wrong figure) still says what CW put in its box (`DocGrid::rows()`, `data-kg-offer` / `-offer-put`): the
-page does not send it, so the server works it out as SP9 does (a price the supplier's records give or gave for that pack is CW's, also when none is in
-force now; any other the person's).
-A new line that says nothing of the kind has a typed price: Ctrl+D copies the line above with the pack on the screen, and says the price is CW's
-only while the line above's box still holds CW's own; a line above without a whole number of items per pack is not copied, and one whose items per pack
-were typed and are not stored yet, no price typed with them, is copied without its price (that one is for the pack before: `oldPackPrice()`; CW fills it in).
-A new line refused for its packs takes the packs of the copy too, then goes again.
-A supplier invoice's lines are as they were.
-
-**SP9. Another supplier on a draft (KG30).** A price is TYPED when it is none of those the old supplier's records give for that pack
-(`SupplierPrices::offered`: on file, the newest invoices and deliveries, the last order) nor of those they gave before (`everOffered`: every earlier
-price on file, a delivery billed since, a correction's price before and after, a document taken back), so one CW filled in last week is still
-known as CW's today. A typed price goes along, per unit; any other becomes the new supplier's price in force, or none; an old supplier's price never becomes the
-new one's by itself. Where the old supplier has no price at all, any price above £0 is a typed one. A line at £0 has NO price (SP7), so it is never a
-typed one: it takes the new supplier's, also when the old supplier got a price since (a delivery in between), and also when it was once meant as
-"free" (free is said to one supplier's order, on Confirm: SP10). Nor is a price equal to the one on file of the line's own pack: ERPNext's penny a
-unit, on a draft of before the release, does not go along. "N lines have no price from X yet" counts the products X
-has no price for (before: those not set up with X). A new order's page, its supplier box changed before the first save (from no supplier): the same
-rule, so a product the new supplier has not set up keeps only a price that was typed; the server cannot know whose price a line of an item alone
-holds, so app.js empties the price of every new line of an item alone that still holds what CW put there (a typed one stays), and the save fills in
-the new supplier's, or none; a £0 typed there stands (that page sends an empty box as none). An order is never confirmed at packs or prices of a new
-supplier that nobody saw: on a new order, or a draft, whose supplier box is not the one its lines' prices are from (`prices_from`), the page's Confirm
-sends nothing and asks for a Save first (KG25; chosen before any line, or changed back: nothing asked); a Confirm that brings another supplier to a saved
-draft all the same is saved and not confirmed (`supplier_not_confirmed`: "Saved, but not confirmed"). Changed back to the supplier the prices are from,
-the page puts each price it had emptied back in its box (for the items per pack there now), unless something was typed or another product chosen there.
-The same for every price: a Confirm whose save FILLED IN a price above £0 for an empty box, or stored another than the one sent (items per pack
-changed: SP8; a product moved to another supplier), or stored other packs or items per pack than the ones sent, also at the same price or at £0 (a line
-chosen under another supplier, the box put back: 12 x 1 on the page, 6 x 2 stored), is saved and not confirmed (`prices_not_confirmed`: "Saved, but not confirmed: CW filled in or changed 2
-lines. Check them, then press Confirm."; `PurchaseOrders::linesNotGiven()` counts them by comparing what is stored with what was sent, after the save, in the
-one place where the whole form is saved and then approved). The next Confirm goes: every line is on the page as stored by then. An order whose lines are stored as
-the page showed them is one press, as before. A saved draft whose supplier box was changed and put back moves a line chosen in between to its own supplier's
-product, as a new order does (before: "not set up with this supplier", and the draft could not be saved). While each box is saved by itself nothing changes: its Confirm sends no lines, every price is stored and shown already.
-
-**SP10. Confirm asks about products without a price.** `PurchaseOrders::approve()`, in its transaction, on the stored lines, after the version check:
-item lines at £0.0000 (none of which CW could fill in: such a Confirm stops before, SP9) -> 422 `lines_without_price`, with the lines and a stamp; nothing is changed (I87: a refused confirm saves nothing, a new
-order is not made). The page comes back with everything typed, except that each line asked about has an EMPTY price box, the products named, the cursor
-in the first empty price, and one tick, never ticked by itself, "These products are free (£0.00)", which sends the stamp in `free`. With the tick an empty price box of a new line is £0, never filled in from the
-supplier's prices (`ticked()`): a product said free goes in free, and one that is not among those ticked is asked about. app.js keeps the page at its
-top with the question in sight: the cursor stays in that price box only when it is in sight too, else it goes to the question (`#po-free`). The stamp says each line by its CONTENT (one short
-hash of the supplier, the product, items per pack and packs; 13 characters a line), so it holds for a new order that has no lines stored yet; Confirm
-passes when every line still at £0 is among those ticked, each used once: a price typed after the tick needs no second question, another free line,
-other packs or another supplier do. What was said free is in the audit (`po.free_confirmed`). Both confirms carry it: the whole form, and the one of an order
-saved box by box (app.js builds its own form: LS9). The ERPNext open orders pass the stamp of their own lines: a 0 in that file is ERPNext's.
-Nothing else posts an order (each caller of `Documents::post` handles its own type; the API only reads orders; no command posts one). A charge at £0
-is not asked about. An order already waiting for a reviewer's approval is not asked again: the release checks that none waits with a £0 line. While an order waits, the page says of a line at £0 that the buyer said it
-is free (`po.free_confirmed` since it was last a draft), else that it has no price and that the requester's "Cancel my request" makes it a draft again.
-
-## Reorder's list, how it looks (CW-1305, branch `cw1305-reorder-look`, 23 Dec 2026; RL1)
-
-The owner, 23 Dec 2026, on the live page: "also check live page alignment and all on the reorder page fix anything looks wrong".
-
-**RL1. One row, six columns.** Product, Sells a day, Have + ordered, Buy?, Suggest, Cost. The State column went: the group's heading says it. "Why
-this amount?" went from the last column to under the product, so opening it no longer makes a tall, narrow row, and the tick stands beside the
-amount it belongs to. A line without a price shows "–" in Cost ("No price yet" stays its chip). The table fits its card at every width: closer
-columns from 641 to 850 px of room, cards below it with the figures two by two (five in a row from 500 px). The filters' panel opens to the left
-beside the search, so it never leaves the page; on a phone "Buy for" stands over its choice. Form field names, words and the draft are unchanged. These rules are of the table's own class (`reorder-list`): Low stock, a `reorder` table too, looks as before.

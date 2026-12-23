@@ -135,7 +135,7 @@ final class Sections
         // looks at every page but the shops' switch (bond.setup); the create buttons are bond.record's. No prices, costs or customers on any.
         'bond' => ['tabs' => [
             'bond_stock' => ['pages' => [
-                ['key' => 'bond_by_place', 'perm' => 'bond.view', 'path' => '/ui/bond', 'match' => ['/ui/bond', '/ui/bond/stock.csv', '/ui/bond/choices*']],
+                ['key' => 'bond_by_place', 'perm' => 'bond.view', 'path' => '/ui/bond', 'match' => ['/ui/bond', '/ui/bond/stock.csv']],
                 ['key' => 'bond_by_item', 'perm' => 'bond.view', 'path' => '/ui/bond/by-item', 'match' => ['/ui/bond/by-item*']],
                 ['key' => 'bond_journal', 'perm' => 'bond.view', 'path' => '/ui/bond/journal', 'match' => ['/ui/bond/journal*', '/ui/bond/corrections/{id}*',
                     '/ui/bond/lines/{id}*']],
@@ -586,9 +586,6 @@ final class Sections
         $bar = isset($tabsOf['home']) ? self::PHONE : (isset($tabsOf['profit']['profit_dashboard']) ? self::PHONE_NO_HOME
             : (isset($tabsOf['bond']) ? self::PHONE_BOND : null)); // CW-1279 (BW26): the bond keeper's bar
         if ($bar !== null) {
-            if (isset($bar['count']) && $inSection('bond') && Permissions::can($roles, 'bond.record')) {
-                $bar['count'] = self::PHONE_BOND['bond_count']; // CW-1306/1308 (BE27): on a Bond page Count is the bond's
-            }
             $sections = array_column($nav, null, 'key');
             foreach ($bar as $key => [$s, $t]) {
                 $to = $t === null ? ($sections[$s] ?? null) : ($tabsOf[$s][$t] ?? null);

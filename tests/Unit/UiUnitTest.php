@@ -1678,8 +1678,8 @@ final class UiUnitTest extends TestCase
         self::assertSame(1, preg_match_all('/\bsendBeacon\s*\(/', $live));
         self::assertStringContainsString("var FRAGMENTS = { '[data-qp-fragment]': '/ui/review/products/', '[data-lc-fragment]': '/ui/review/listing/', "
             . "'[data-sm-fragment]': '/ui/match/options?', '[data-po-fragment]': '/ui/purchasing/orders/products?', '[data-lq-fragment]': '/ui/queues/suspense/items?', '[data-aj-fragment]': '/ui/stock/adjustments/products?', "
-            . "'[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/', '[data-bond-fragment]': '/ui/bond/choices/' };", $js,
-            'each marker with the path of its own route, nothing else (the last: the Bond forms\' dropdowns, CW-1306, docs/decisions.md BE1)');
+            . "'[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/' };", $js,
+            'each marker with the path of its own route, nothing else');
         self::assertStringContainsString("if ((!sent && (!path || url.indexOf(path) !== 0 || body !== undefined)) || !window.fetch || !window.DOMParser) {", $js, 'a path of that route, or no request');
         // Two kinds are SENT (docs/decisions.md KG21, KG24): the lines' grid's "+ Add new item" and the editor's Save, each only to its own
         // routes (a whole-address pattern), with the form's body (its CSRF token and FormOnce key); everything else is the GET of a fragment.
@@ -1796,38 +1796,6 @@ final class UiUnitTest extends TestCase
     }
 
     /**
-     * An order's line without a price (CW-1301, docs/decisions.md SP7, SP8, SP10; driven in node outside the repo): the grid marks it by the same
-     * rule as the server (DocGrid::noPrice), another product never keeps the old one's price, on an order only (a supplier invoice's lines as
-     * before), the live save sends the box as it is, empty too, and the live Confirm sends the tick of "These products are free".
-     */
-    public function testAnOrdersLineWithoutAPriceInTheScript(): void
-    {
-        $js = (string) file_get_contents(Assets::dir() . '/app.js');
-        $css = (string) file_get_contents(Assets::dir() . '/app.css');
-        $from = (int) strpos($js, 'var docGrid = function (table, box) {');
-        $grid = substr($js, $from, (int) strpos($js, '// (the lines\' grid ends here)') - $from);
-        foreach (["var orders = (form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0;", "return /^0*\\.?0*$/.test(", "querySelector('[data-kg-need]')",
-            "classList.toggle('kg-noprice', none)", "price && orders && (!tr.hasAttribute('data-kg-new')",
-            // What CW put in a new line's price box: the exact price of one unit and the box's text, as DocGrid::rows() draws them again (SP8).
-            "tr.setAttribute('data-kg-offer', ", "tr.setAttribute('data-kg-offer-put', price)", "Math.floor((2 * num * to + den) / (2 * den))",
-            "offer(tr, given, a('data-upp'), a('data-unit'))", "offer(tr, it.price, it.upp, it.unit)"] as $pin) {
-            self::assertStringContainsString($pin, $grid, $pin);
-        }
-        // Both lists that copy a choice of the products route copy its unit price.
-        self::assertSame(2, substr_count($js, "'data-price', 'data-unit', 'data-stock', 'data-coming'"));
-        foreach (['po_products', 'po_new_item'] as $view) {
-            $html = (string) file_get_contents(dirname(__DIR__, 2) . "/src/Ui/views/{$view}.php");
-            self::assertSame(substr_count($html, ' data-price="'), substr_count($html, ' data-unit="'), $view);
-        }
-        $live = substr($js, (int) strpos($js, '  // live drafts'), (int) strpos($js, '  // (live ends here)') - (int) strpos($js, '  // live drafts'));
-        self::assertStringContainsString("document.querySelector('input[data-po-free]')", $live);
-        self::assertStringContainsString("values.push(['free', free.value])", $live, 'only when it is ticked');
-        self::assertStringContainsString('f.price = price.value.trim();', $live);
-        self::assertStringNotContainsString("if (price && price.value.trim() !== '') {\n            f.price", $live, 'an empty box is sent too');
-        self::assertStringContainsString('table.kg-grid td.kg-noprice input[data-kg-cell="price"]', $css);
-    }
-
-    /**
      * One look for a purchase order (docs/decisions.md LP1-LP8): the paper's boxes (input.kg-flat) are plain text until the mouse is on one or
      * the cursor is in it, and every rule of that look is scoped to .kg-paper, so the supplier invoice (the same grid engine, its own
      * form.kg-doc) is drawn as before; the focus ring always shows; a touch screen (no hover) shows the boxes; no movement when reduced motion is
@@ -1909,23 +1877,6 @@ final class UiUnitTest extends TestCase
         self::assertSame(1, preg_match('/@media \(max-width: 640px\) \{[^@]*\.live-many \.live-chip:nth-of-type\(n\+4\) \{ display: none; \}/s', $plain));
         self::assertSame(1, preg_match('/@media \(max-width: 640px\) \{[^@]*\.live-more \{ display: inline-flex; \}/s', $plain));
         self::assertStringNotContainsString('who-c', (string) preg_replace('/\.who-c[1-8]\b/', '', $plain), 'only as classes');
-    }
-
-    /**
-     * What the server could not see the page stops or says (docs/decisions.md KG25, LS12; CW-1301): words in an item box that are no item stop Confirm
-     * both ways and make final before its question; items per pack that is no whole number never goes as another pack; and a line's change of product
-     * goes alone, never made one with another save. (What each does is run on the real script in run_fix.js, outside the repo.)
-     */
-    public function testTheGridNeverSendsWhatThePersonDoesNotSee(): void
-    {
-        $js = (string) file_get_contents(Assets::dir() . '/app.js');
-        self::assertStringContainsString('var MAX_UPP = ' . \CW\PurchaseOrders\PoMath::MAX_UNITS_PER_PACK . ';', $js, 'the server\'s own limit');
-        self::assertSame(1, substr_count($js, 'if ((isSave && !validate()) || (isFinal && !chosen())) {'), 'the whole form: Save its checks, Confirm and make final only this one');
-        self::assertSame(1, substr_count($js, 'if (g.chosen && !g.chosen()) {'), 'saved box by box: Confirm');
-        self::assertSame(1, substr_count($js, 'if (kb.grid && kb.grid.chosen && !kb.grid.chosen()) {'), 'make final: before its question');
-        self::assertStringContainsString("it.f.u = upp.value.trim() || '0';", $js, 'an emptied pack is refused, never a pack of 1');
-        self::assertStringContainsString("f.u = vals.upp !== undefined ? vals.upp || '0' : ", $js);
-        self::assertStringContainsString("if ((it.op === 'set' && !it.product) || it.op === 'header') {", $js, 'waiting saves made one: figures only, never a change of product');
     }
 
     public function testThePapersBoxesAreScopedToThePaperAndTheEngineIsStillOne(): void
@@ -2024,7 +1975,7 @@ final class UiUnitTest extends TestCase
         // A new line of an item not set up with the supplier: its items per pack shown at once and sent as its `u` (LP11); an empty box of the
         // lines shows a faint edge at rest, its placeholder said.
         self::assertStringContainsString("var uppLine = tr.querySelector('[data-kg-upp-line]');", $grid);
-        self::assertStringContainsString("if (!packed(tr)) {", $grid, 'items per pack checked, on a new line and a saved one');
+        self::assertStringContainsString("var newUpp = tr.hasAttribute('data-kg-new') ? cellIn(tr, 'upp') : null;", $grid);
         self::assertStringContainsString('form.kg-paper table.kg-grid td.num input.kg-flat:placeholder-shown, form.kg-paper table.kg-grid label.kg-upp input.kg-flat:placeholder-shown { border-color: var(--hairline); }', $plain);
         // The open "I have sent it…" form is a card under the head, never beside the title (LP11).
         self::assertStringContainsString('.po-send { margin: 0 0 20px; }', $plain);
@@ -2088,23 +2039,5 @@ final class UiUnitTest extends TestCase
         $action = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Ui/views/po_action.php');
         self::assertStringContainsString("/ui/purchasing/orders/' . \$doc->id . '/items.pdf'", $action);
         self::assertSame(1, substr_count($action, 'data-key-print'), 'Ctrl+P stays the order PDF\'s');
-    }
-
-    /**
-     * The words a block of the script reads off its page (bond_words.php, bond_scan.php) are attributes of one element that shows nothing itself: none
-     * of their names may be one the script looks for on any page ("[data-ticked]" is the count sheet's "N ticked": it wrote a 0 over the Allow items list).
-     */
-    public function testNoWordOfTheBondPagesIsAnAttributeTheScriptLooksForAnywhere(): void
-    {
-        $root = dirname(__DIR__, 2);
-        $js = (string) file_get_contents($root . '/public/ui/assets/app.js');
-        preg_match_all("/querySelector(?:All)?\\('\\[(data-[a-z-]+)\\]/", $js, $m);
-        $looked = array_diff(array_unique($m[1]), ['data-bond-words', 'data-bond-scan']); // the two elements themselves
-        self::assertContains('data-ticked', $looked, 'the count sheet\'s own');
-        foreach (['bond_words.php', 'bond_scan.php'] as $view) {
-            preg_match_all('/\s(data-[a-z-]+)(?==|\s|>|<)/', (string) file_get_contents($root . '/src/Ui/views/' . $view), $m);
-            self::assertGreaterThan(5, count($m[1]), $view);
-            self::assertSame([], array_values(array_intersect($m[1], $looked)), $view);
-        }
     }
 }

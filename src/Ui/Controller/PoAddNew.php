@@ -141,7 +141,7 @@ final class PoAddNew
                 });
             $made = (int) $r->body['sku_id'];
             $si = isset($r->body['supplier_item_id']) ? (int) $r->body['supplier_item_id'] : null;
-            return $fragment(['choice' => self::choicesOf($ctx, (int) $sid, [[$made, $si]], $page === 'po' ? $pos : null)[0]]);
+            return $fragment(['choice' => self::choicesOf($ctx, (int) $sid, [[$made, $si]])[0]]);
         } catch (CwException $e) {
             $asked = [];
             if ($e->errorCode === 'same_item_exists' && is_array($e->detail['items'] ?? null)) {
@@ -151,7 +151,7 @@ final class PoAddNew
             } elseif ($e->errorCode === 'barcode_on_other_item' && isset($e->detail['sku_id'])) {
                 $asked[] = [(int) $e->detail['sku_id'], null];
             }
-            $others = self::choicesOf($ctx, (int) $sid, $asked, $page === 'po' ? $pos : null); // one stock query for all of them (KG35)
+            $others = self::choicesOf($ctx, (int) $sid, $asked); // one stock query for all of them (KG35)
             return $fragment(['error' => $e->errorCode === 'same_item_exists' ? Words::PO_ADD['same_title'] . ' ' . Words::PO_ADD['same_text'] : self::plainItem($e),
                 'others' => $others, 'anyway' => $e->errorCode === 'same_item_exists' ? Words::PO_ADD['same_anyway'] : '', 'nextKey' => self::keyAgain($ctx, $e)]);
         }
@@ -159,16 +159,14 @@ final class PoAddNew
 
     /**
      * Items as the product box's choices for this supplier (PurchaseOrdersController::productChoice), with their current stock read in ONE
-     * query for all of them (withStock, docs/decisions.md KG34, KG35). $asked: [item, its supplier item or null] each. $order (an order's page): with
-     * the supplier's price in force (CW-1301, SP3); a supplier invoice's keeps the price on file.
+     * query for all of them (withStock, docs/decisions.md KG34, KG35). $asked: [item, its supplier item or null] each.
      *
      * @param list<array{0: int, 1: ?int}> $asked
      * @return list<array<string, string>>
      */
-    private static function choicesOf(Context $ctx, int $supplierId, array $asked, ?PurchaseOrders $order = null): array
+    private static function choicesOf(Context $ctx, int $supplierId, array $asked): array
     {
         $rows = array_map(static fn (array $a): array => self::choiceRow($ctx, $supplierId, $a[0], $a[1]), $asked);
-        $rows = $order === null ? $rows : $order->withPrices($supplierId, $rows);
         return PurchaseOrdersController::withStock($ctx->db, $rows, array_map(PurchaseOrdersController::productChoice(...), $rows));
     }
 
