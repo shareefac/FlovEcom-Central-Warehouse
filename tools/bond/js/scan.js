@@ -403,6 +403,16 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
     same('no script error', all.map((x) => x.errors).filter((x) => x.length > 0), []);
   });
 
+  await section('a scan behind a list that named nothing', async () => { // no bar on these forms: it is named, never dropped without a word
+    const all = []; const behind = async (path, first) => { const p = await new Page().open('/ui/bond/' + path + '/new'); all.push(p); face(p, 'item_1').focus(); p.hold = isList; p.keys(first); await p.until(() => p.held.length > 0, 4000, 'held'); p.keys('A1-2'); return p; };
+    let p = await behind('put-ins', '5056168833443'); p.drop = isList; p.hold = null; p.letGo(); await p.until(() => /did not load/.test(text(p)), 4000, 'failed');
+    same('the list did not load', [text(p), picked(p), val(p, 'item_1')], ['The list did not load. Check the connection and type again, or reload the page. Then scan this again: A1-2.', '5056168833443', '']);
+    p.drop = null; p.keys('5056168833443'); await p.settle(); same('scanned again: chosen, that sentence gone', [val(p, 'item_1').slice(10), /A1-2/.test(text(p))], [BLUE, false]);
+    p = await behind('moves', '9999999999994'); p.keys('A1-3'); p.hold = null; p.letGo(); await p.settle(); same('a barcode nobody has', [/Then scan this again: A1-2, A1-3\.$/.test(text(p)), picked(p), val(p, 'item_1')], [true, '9999999999994', '']);
+    p = await behind('put-ins', '9999999999994'); p.keys('5056168', ''); p.hold = null; p.letGo(); await p.settle(); p.keys('811113'); await p.settle(); same('the end of it in the middle of the next barcode: that one is read whole, no six figures of it', val(p, 'item_1').slice(10), ICE);
+    same('no script error', all.map((x) => x.errors).filter((x) => x.length > 0), []);
+  });
+
   await section('a barcode in the note', async () => {
     const all = []; const remark = (p) => p.$('input[name="note"]'); const inNote = async (words) => { const p = await fresh(start()); all.push(p); p.keys('3', ''); remark(p).focus(); if (words) { p.keys(words, ''); await wait(200); } return p; };
     let p = await inNote(''); p.keys('012345678905'); await p.settle(); same('a barcode read in the note: on its line, the note empty', [val(p, 'note'), line(p, 1), line(p, 2), at(p)], ['', [BLUE, 'A1-1', '3'], [MANGO, 'A1-2', ''], 'qty_2']);
@@ -411,6 +421,7 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
     p = await inNote(''); p.keys('9999999999994'); await p.settle(); same('one nobody has: said', [val(p, 'note'), said(p)], ['', 'No place or product has the code 9999999999994.']);
     p = await inNote('order '); p.key(remark(p), 'v'); p.put(remark(p), '012345678905', 'insertFromPaste'); p.keys(''); await p.settle(); same('pasted: a note', [val(p, 'note'), looks(p), at(p)], ['order 012345678905', [], 'scan']);
     p = await inNote('order '); for (const c of '012345678905') { p.keys(c, ''); await wait(100); } p.keys(''); await p.settle(); same('typed by hand: a note', [val(p, 'note'), looks(p), at(p)], ['order 012345678905', [], 'scan']);
+    p = await inNote(''); let at0 = Date.now(); for (let i = 0; i < 9; i++) { const e = new p.w.KeyboardEvent('keydown', { key: '1', repeat: i > 0, bubbles: true, cancelable: true }); Object.defineProperty(e, 'timeStamp', { value: at0 += 30 }); remark(p).dispatchEvent(e); p.put(remark(p), '1', 'insertText'); } p.keys(''); await p.settle(); same('a key held down: a note', [val(p, 'note'), looks(p)], ['111111111', []]);
     p = await inNote(''); p.keys('1234567'); await p.settle(); same('seven figures are no barcode', [val(p, 'note'), looks(p)], ['1234567', []]);
     same('no script error', all.map((x) => x.errors).filter((x) => x.length > 0), []);
   });

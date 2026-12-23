@@ -11909,6 +11909,8 @@ final class Words
         'pick_none_place' => 'No place can take stock now.',
         'pick_no_from' => 'This product is not on that place.',
         'pick_none_from' => 'The bond holds none of this product now.',
+        'pick_no_barcode' => 'No product in this list has that barcode.',
+        'pick_behind' => 'Then scan this again: %s.',
         'pick_no_item' => 'Nothing found. No item has that name, CW number or barcode.',
         'pick_off_allowed' => 'Allowed already',
         'pick_off_own' => 'A shop\'s own item',
@@ -11948,7 +11950,7 @@ final class Words
     ];
 
     /**
-     * CW-1308 (docs/decisions.md SC1-SC14): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
+     * CW-1308 (docs/decisions.md SC1-SC15): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
      * then the line's number) and the server's one sentence for a scan that fills nothing (unknown .. none_held; %s: the place, or what was scanned).
      */
     public const BOND_SCAN = [
@@ -11962,6 +11964,7 @@ final class Words
         'typed' => '%s was typed in the scan box. Type how many you took in Units of line %s.',
         'several' => 'Products on %s',
         'given' => 'No product was chosen on %s, so it is not on a line. Scan it again if you took some.',
+        'gone' => '%s is on no line now. Scan it again if you took some.',
         'full' => 'This form is full, so %s was not added. Save it with Take out, then scan it again on a new one.',
         'failed' => 'No answer for %s. Check the connection, then scan it again.',
         'refused' => 'CW could not look up %s. Scan it again, or choose the product on its line by hand.',

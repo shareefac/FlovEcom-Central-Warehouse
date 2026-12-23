@@ -304,7 +304,7 @@ final class BondController
             }
         } elseif ($bond !== null) {
             $typed['lines'] = self::named($ctx, $typed['lines']);
-            $figures = (new BondChoices($ctx->db))->figures($bond['id'], array_filter(array_map(self::skuOf(...), array_column($typed['lines'], 'item'))), $showHere);
+            $figures = (new BondChoices($ctx->db))->figures($bond['id'], array_filter(array_map(BondViews::cwNumber(...), array_column($typed['lines'], 'item'))), $showHere);
         }
         $typed['lines'] = self::withFigures($kind, $typed['lines'], $figures);
         $places = $bond === null ? [] : array_values(array_filter($v->places($bond['id']), static fn (array $p): bool => $p['is_active']));
@@ -342,12 +342,6 @@ final class BondController
         return $code === null || $holds[$code]['counting'] ? '' : BondChoices::placeText($code, $holds[$code]['name']);
     }
 
-    /** The item a line names as the forms write it ("CW-000123 Name"), or null. */
-    private static function skuOf(string $text): ?int
-    {
-        return preg_match('/^CW-0*([1-9]\d{0,8})\b/i', $text, $m) === 1 ? (int) $m[1] : null;
-    }
-
     /**
      * The typed lines with each item named in full where its CW number was typed or chosen: what is posted is cut at the box's 160 characters, a longer name
      * would come back short.
@@ -357,9 +351,9 @@ final class BondController
      */
     private static function named(Context $ctx, array $lines): array
     {
-        $names = self::namesFor($ctx, array_filter(array_map(self::skuOf(...), array_column($lines, 'item'))));
+        $names = self::namesFor($ctx, array_filter(array_map(BondViews::cwNumber(...), array_column($lines, 'item'))));
         foreach ($lines as $i => $l) {
-            $sku = self::skuOf($l['item']);
+            $sku = BondViews::cwNumber($l['item']);
             if ($sku !== null && isset($names[$sku])) {
                 $lines[$i]['item'] = $names[$sku];
             }
@@ -378,7 +372,7 @@ final class BondController
     private static function withFigures(string $kind, array $lines, array $figures): array
     {
         foreach ($lines as $i => $l) {
-            $sku = self::skuOf((string) $l['item']);
+            $sku = BondViews::cwNumber((string) $l['item']);
             $held = $sku === null ? [] : ($figures['places'][$sku] ?? []);
             if ($kind === 'put_in') {
                 $lines[$i]['units'] = $lines[$i]['holds'] = $sku === null ? null : ($figures['here'][$sku] ?? null);
@@ -408,7 +402,7 @@ final class BondController
             return ($empty[0] ?? 'qty') . '_1';
         }
         return match ($error?->errorCode) {
-            'form_qty', 'form_many', 'short_here', 'short_place', 'bad_qty' => 'qty_', 'same_place' => 'to_',
+            'form_qty', 'form_many', 'short_here', 'short_place', 'over_shortage', 'bad_qty' => 'qty_', 'same_place' => 'to_',
             // (`box`: which of a move's two places it is, BE28)
             'form_place', 'place_off', 'place_counting', 'level_has_spots', 'place_full' => ($error->detail['box'] ?? ($kind === 'move' ? 'from' : 'place')) . '_',
             default => 'item_',
@@ -584,7 +578,7 @@ final class BondController
                 }
             }
         } elseif (isset($d['sku_id'])) {
-            $there = $d['holds'] ?? $d['on_hand'] ?? 0;
+            $there = $d['holds'] ?? $d['on_hand'] ?? $d['short'] ?? 0; // (`short`: over_shortage, what the paid orders are short here: BE29)
             foreach ($lines as $n => $l) {
                 if ($l['sku_id'] === $d['sku_id'] && (!isset($d['place_id']) || in_array($d['place_id'], [$l['place_id'] ?? null, $l['from_place_id'] ?? null], true))) {
                     $d['row'] = $at[$n] ?? null;

@@ -163,7 +163,7 @@ final class BondChoices
             $find[] = 'SELECT b.sku_id AS id, 1 + (b.barcode = ?) AS nearest FROM sku_barcode b WHERE b.is_usable = 1 AND b.barcode IN (' . implode(',', array_fill(0, count($s->codes), '?')) . ')';
             array_push($args, $text, ...$s->codes);
         }
-        if ($s->cwId() !== null && ($s->explicitCw() || strlen($s->text) >= 6)) {
+        if (self::isCwNumber($s)) {
             $find[] = 'SELECT c.id, 0 AS nearest FROM sku c WHERE c.id = ?';
             $args[] = $s->cwId();
         }
@@ -243,6 +243,15 @@ final class BondChoices
     }
 
     /**
+     * Whether the text names an item by its CW number: "CW-000123", "CW-123", "#123", or exactly the six figures of a CW label. Any other bare number is not
+     * that: a shorter one may be a strength or a puff count, eight figures or more are a barcode ("00001236" is not CW-001236: BE29).
+     */
+    private static function isCwNumber(SearchText $s): bool
+    {
+        return $s->cwId() !== null && ($s->explicitCw() || strlen($s->text) === 6);
+    }
+
+    /**
      * What was typed as a condition on the item k (' AND (...)', '' for nothing typed) and "it was named exactly" (1 or 0) for the order.
      *
      * @return array{0: string, 1: list<int|string>, 2: string, 3: list<int|string>}
@@ -265,12 +274,11 @@ final class BondChoices
             array_push($args, ...$s->codes);
             array_push($exactArgs, ...$s->codes);
         }
-        $cw = $s->cwId();
+        $cw = $s->explicitCw() || strlen($s->text) < 8 ? $s->cwId() : null; // (eight figures or more are a barcode, never a CW number, not even a row: BE29)
         if ($cw !== null) {
             $or[] = 'k.id = ?';
             $args[] = $cw;
-            // "CW-000123", "#123", or the six digits of a label: named exactly; a short bare number may be a strength or a puff count
-            if ($s->explicitCw() || strlen($s->text) >= 6) {
+            if (self::isCwNumber($s)) { // named exactly
                 $exact[] = 'k.id = ?';
                 $exactArgs[] = $cw;
             }

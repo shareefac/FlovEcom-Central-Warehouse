@@ -150,10 +150,9 @@ final class ItemController
         $bondWh = $bondViews->bond();
         if ($bondWh !== null) {
             $there = (int) (array_column($stock, 'on_hand', 'code')[$bondWh['code']] ?? 0);
-            $where = $bondViews->whereIs($bondWh['id'], $id);
+            $where = $bondViews->whereIs($bondWh['id'], $id, self::BOND_PLACES);
             if ($there !== 0 || $where['places'] !== [] || $where['allowed']) {
-                $elsewhere[] = ['name' => $bondWh['name'], 'on_hand' => $there, 'places' => array_slice($where['places'], 0, self::BOND_PLACES),
-                    'more' => max(0, count($where['places']) - self::BOND_PLACES),
+                $elsewhere[] = ['name' => $bondWh['name'], 'on_hand' => $there, 'places' => $where['places'], 'more' => $where['count'] - count($where['places']),
                     'href' => $ctx->me()->can('bond.view') ? Html::url('/ui/bond', ['q' => (string) $sku['code']]) : null];
             }
         }

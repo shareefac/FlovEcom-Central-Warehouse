@@ -140,23 +140,25 @@ final class BondViews
     }
 
     /**
-     * Where one item stands in the bond (CW-1306 BE20: the item page's cell): the codes of the places that hold it now, in the walking order,
-     * and whether the bond may hold it (an open admission).
+     * Where one item stands in the bond (CW-1306 BE20: the item page's cell): the codes of the first $show places that hold it now, in the walking order,
+     * how many hold it in all (BE29), and whether the bond may hold it (an open admission).
      *
-     * @return array{places: list<string>, allowed: bool}
+     * @return array{places: list<string>, count: int, allowed: bool}
      */
-    public function whereIs(int $bondId, int $skuId): array
+    public function whereIs(int $bondId, int $skuId, int $show): array
     {
-        return ['places' => array_map('strval', $this->db->column('SELECT p.code FROM bond_stock s JOIN bond_place p ON p.id = s.place_id '
-            . 'WHERE p.warehouse_id = ? AND s.sku_id = ? AND s.qty > 0 ORDER BY p.sort_key, p.id LIMIT 200', [$bondId, $skuId])),
+        $rows = $this->db->all('SELECT p.code, COUNT(*) OVER () AS n FROM bond_stock s JOIN bond_place p ON p.id = s.place_id '
+            . 'WHERE p.warehouse_id = ? AND s.sku_id = ? AND s.qty > 0 ORDER BY p.sort_key, p.id LIMIT ' . max(1, $show), [$bondId, $skuId]);
+        return ['places' => array_map('strval', array_column($rows, 'code')), 'count' => (int) ($rows[0]['n'] ?? 0),
             'allowed' => $this->db->value('SELECT 1 FROM bond_item WHERE active_sku_id = ?', [$skuId]) !== null];
     }
 
     /**
      * Each item the bond holds or ever held while admitted: units now in its places, the places (`places` how many, `at` the first PLACES_SHOWN of them in
-     * the walking order: CW-1306, BE26), and its ml (today's card: what is there now).
+     * the walking order: CW-1306, BE26), and its ml (today's card: what is there now). `counting`: the count sheet of its first place when every place that
+     * holds it is being counted (nothing can leave it now: BE29), else null.
      *
-     * @return list<array{sku_id: int, code: string, name: string, barcode: ?string, units: int, places: int, at: list<array{code: string, units: int}>, ml: ?string, ml_total: ?string, admitted: bool}>
+     * @return list<array{sku_id: int, code: string, name: string, barcode: ?string, units: int, places: int, at: list<array{code: string, units: int}>, counting: ?int, ml: ?string, ml_total: ?string, admitted: bool}>
      */
     public function stockByItem(int $bondId, string $q = ''): array
     {
@@ -165,6 +167,7 @@ final class BondViews
             . '(SELECT MIN(b.barcode) FROM sku_barcode b WHERE b.sku_id = k.id AND b.is_usable = 1) AS barcode, '
             . 'COALESCE(SUM(s.qty), 0) AS units, COUNT(DISTINCT IF(s.qty > 0, s.place_id, NULL)) AS places, '
             . "GROUP_CONCAT(IF(s.qty > 0, CONCAT(p.code, ' ', s.qty), NULL) ORDER BY p.sort_key, p.id SEPARATOR ',') AS at_places, "
+            . 'IF(SUM(s.qty > 0 AND p.open_count_doc_id IS NULL) = 0, SUBSTRING_INDEX(GROUP_CONCAT(IF(s.qty > 0, p.open_count_doc_id, NULL) ORDER BY p.sort_key, p.id), \',\', 1), NULL) AS counting, '
             . '(SELECT COUNT(*) FROM bond_item i WHERE i.active_sku_id = k.id) AS admitted '
             . 'FROM sku k LEFT JOIN item_card c ON c.sku_id = k.id '
             . 'LEFT JOIN (bond_stock s JOIN bond_place p ON p.id = s.place_id AND p.warehouse_id = ?) ON s.sku_id = k.id '
@@ -173,7 +176,7 @@ final class BondViews
             . self::PAGE_ROWS, [$bondId, $bondId, ...$args]);
         return array_map(static fn (array $r): array => ['sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'],
             'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'], 'units' => (int) $r['units'], 'places' => (int) $r['places'],
-            'at' => self::firstPlaces((string) ($r['at_places'] ?? '')), 'ml' => self::ml($r['liquid_ml']),
+            'at' => self::firstPlaces((string) ($r['at_places'] ?? '')), 'counting' => $r['counting'] === null ? null : (int) $r['counting'], 'ml' => self::ml($r['liquid_ml']),
             'ml_total' => self::mlTotal((int) $r['units'], $r['liquid_ml']), 'admitted' => (int) $r['admitted'] > 0], $rows);
     }
 
@@ -265,7 +268,17 @@ final class BondViews
     }
 
     /**
-     * An item named on a form: its CW number (CW-000123, as the form's list writes it, with or without its name after it) or a usable barcode.
+     * The item a form's text names by its CW number as CW writes it ("CW-000123", then nothing or a space and any words), or null. The one rule for what is
+     * booked (skuFromText) and for what a form that comes back shows (BondController; app.js, bond-easy's parts(), reads the same): "CW-12",
+     * "CW-12-34" and "CW-000012-34" are no item (BE29).
+     */
+    public static function cwNumber(string $text): ?int
+    {
+        return preg_match('/^CW-(?!000000)(\d{6}|[1-9]\d{6,8})(?=\s|$)/iDu', trim($text), $m) === 1 ? (int) $m[1] : null;
+    }
+
+    /**
+     * An item named on a form: its CW number (cwNumber(): CW-000123, as the form's list writes it, with or without its name after it) or a usable barcode.
      * null when nothing matches.
      */
     public function skuFromText(string $text): ?int
@@ -274,8 +287,9 @@ final class BondViews
         if ($text === '') {
             return null;
         }
-        if (preg_match('/^(CW-\d{6,})\b/i', $text, $m) === 1) {
-            $id = $this->db->value('SELECT id FROM sku WHERE code = ?', [strtoupper($m[1])]);
+        $no = self::cwNumber($text);
+        if ($no !== null) {
+            $id = $this->db->value('SELECT id FROM sku WHERE code = ?', [sprintf('CW-%06d', $no)]);
             return $id === null ? null : (int) $id;
         }
         if (preg_match('/^\d{6,20}$/D', $text) === 1) {
