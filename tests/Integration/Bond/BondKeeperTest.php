@@ -330,7 +330,8 @@ final class BondKeeperTest extends OwnerViewTestCase
             self::assertStringNotContainsString('Secret New Line', $refused->body, "{$path}, refused");
             self::assertSame($code, $refused->form('/ui/bond/' . $path)['item_1'] ?? null, 'what was typed comes back');
         }
-        // still in the bond though no longer allowed anywhere else: what the bond holds, the keeper sees
+        // still in the bond though no longer allowed: what the bond holds, the keeper sees (another item allowed: else there is no form at all)
+        $svc->admit($sys, $this->item('strict', 5, 'Cola Ice 20mg'));
         self::$db->exec("UPDATE bond_item SET withdrawn_at = NOW(6), withdrawn_actor = 'system:test', withdraw_reason = 'the test' WHERE sku_id = ?", [$ours]);
         self::assertStringContainsString('Elux Banana Ice 20mg', $web->get('/ui/bond/take-outs/new', ['sku' => (string) $ours])->body);
     }

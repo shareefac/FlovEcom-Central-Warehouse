@@ -931,7 +931,7 @@ final class BondController
         $bay = PlaceCode::bayNumber($bay) === null ? '' : $bay;
         $all = $v->places($bond['id']);
         $chosen = [];
-        $want = array_flip($v->placeIds($bond['id'], $ids));
+        $want = $bay !== '' ? [] : array_flip($v->placeIds($bond['id'], $ids)); // a bay is that bay only: its button sends the ticks of the page too (BE16)
         foreach ($all as $p) {
             if (isset($want[$p['id']]) || ($bay !== '' && (PlaceCode::parse($p['code'])['bay'] ?? null) === $bay)) {
                 $chosen[] = ['code' => $p['code'], 'name' => $p['name']];

@@ -295,7 +295,7 @@ final class BondEasyFixTest extends KernelUiTestCase
             $bad = $web->post($post, ['csrf' => $t, 'form_key' => $new(), 'right' => $typed, 'reason' => 'try ' . $want[1]]);
             self::assertSame($want, [$bad->status, $bad->errorCode()], "\"{$typed}\" " . $bad->describe());
             self::assertSame(self::flat(Words::BOND_ERROR[$want[1]]), self::texts($bad, '//main//p[@role="alert"]')[0] ?? null);
-            self::assertSame([$typed, 'try ' . $want[1]], [$bad->form($post)['right'] ?? null, $bad->form($post)['reason'] ?? null], 'kept');
+            self::assertSame([$typed, 'try ' . $want[1]], [$bad->form($post)['right'] ?? null, $bad->form($post, true)['reason'] ?? null], 'kept');
         }
         self::assertSame(360, self::held($ice, 'A2'));
         // 0: it never went in. A page opened before the change sends the units to put back (`qty`), read as before
