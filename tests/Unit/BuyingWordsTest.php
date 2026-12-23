@@ -124,7 +124,7 @@ final class BuyingWordsTest extends TestCase
         self::assertSame(Words::say('PO_WARN', 'dd_due', 'Northern Vape Supplies', '1 Oct 2026'), $w('Due diligence of NORTHERNVAPE is overdue: the next review was due on 2026-10-01.'));
         self::assertSame('The total before VAT, £60.00, is below the smallest order Northern Vape Supplies takes (£100.00).',
             $w("The net total £60.00 is below NORTHERNVAPE's minimum order of £100.00."));
-        self::assertSame('Line 3 (Elux Legend Mint) has no price. Type the price per pack, or the PDF shows £0.00.', $w('Line 3 (CW-000004) has a price of £0.'));
+        self::assertSame('Line 3 (Elux Legend Mint) has no price. Type the price per pack, or say that it is free when you confirm.', $w('Line 3 (CW-000004) has a price of £0.'));
         self::assertSame(Words::say('PO_WARN', 'merged', 2, 'Elux Legend Mint', 'CW-000009'),
             $w('Line 2: item CW-000004 was merged into CW-000009: replace the line (the order cannot be saved or approved with it).'));
         self::assertSame(Words::say('PO_WARN', 'switched_off', 2, 'Elux Legend Mint'),
