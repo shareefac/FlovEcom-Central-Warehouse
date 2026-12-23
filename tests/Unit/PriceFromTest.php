@@ -30,7 +30,7 @@ final class PriceFromTest extends TestCase
             'from delivery GRN-000031, 21 Dec 2026', 'last order price', 'last order price', null], array_map(static fn (?array $p): ?string => PriceFrom::words($p, false), self::each()));
     }
 
-    /** Reorder shows the number to everyone it lets in (ReorderController::screenLine): each of them may open the invoices. */
+    /** As the jobs are set up, whoever sees Reorder may open the invoices; the page asks each reader's own right (SupplierPriceScreensTest: it can be changed). */
     public function testWhoeverSeesReorderMayOpenTheInvoices(): void
     {
         self::assertSame([], array_values(array_diff(Permissions::MAP['reorder.view'], Permissions::MAP['invoices.view'])));

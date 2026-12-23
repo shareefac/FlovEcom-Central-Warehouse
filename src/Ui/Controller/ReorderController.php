@@ -369,7 +369,8 @@ final class ReorderController
             $brands = $list->brands();
         }
         $drafts = self::draftsOf($ctx, array_values(array_filter(array_map(static fn (array $l): ?int => (int) $l['in_drafts'] > 0 ? (int) $l['sku_id'] : null, $lines))));
-        $rows = array_map(static fn (array $l): array => self::screenLine($l, $drafts[(int) $l['sku_id']] ?? null), $lines);
+        $invoices = $ctx->me()->can('invoices.view');
+        $rows = array_map(static fn (array $l): array => self::screenLine($l, $drafts[(int) $l['sku_id']] ?? null, $invoices), $lines);
         // The report (docs/decisions.md W9.11): the lines grouped will run out, to buy, enough for now; the figures strip.
         $valueE4 = 0;
         $urgent = 0;
@@ -484,9 +485,10 @@ final class ReorderController
      * the draft order it is on already.
      *
      * @param array<string, mixed> $l a ReorderList::explain() line
+     * @param bool $invoices the reader may open the supplier's invoices (invoices.view, as it is now): only then an invoice's number (SP5)
      * @return array<string, mixed>
      */
-    public static function screenLine(array $l, ?int $draft): array
+    public static function screenLine(array $l, ?int $draft, bool $invoices): array
     {
         $flags = [];
         foreach ((array) $l['flags'] as $fl) {
@@ -507,8 +509,8 @@ final class ReorderController
             'per_day' => ReorderList::perDay((int) $l['d_e6']),
             'value' => Html::money(ReorderList::amount($l['value_e4'])),
             'price' => Html::money($l['pack_price']),
-            // CW-1301 (SP5): a line stored before it has none until the next refresh. Everyone with reorder.view has invoices.view.
-            'price_words' => PriceFrom::words($l['price_from'] ?? null, true),
+            // CW-1301 (SP5): a line stored before it has none until the next refresh.
+            'price_words' => PriceFrom::words($l['price_from'] ?? null, $invoices),
             'price_was' => PriceFrom::was($l['price_from'] ?? null),
             'days_left' => ReorderWhy::daysLeft($l['cover_now_e1']),
             'why' => ReorderWhy::sentences($l),
@@ -616,7 +618,7 @@ final class ReorderController
         return $ctx->page('reorder_item', [
             'sku' => $sku,
             'title' => $title,
-            'line' => $line === null ? null : self::screenLine($line, null),
+            'line' => $line === null ? null : self::screenLine($line, null, $ctx->me()->can('invoices.view')),
             'demand' => $demand,
             'monthly' => $demand === null ? ($live['monthly'] ?? []) : Html::json($demand['monthly']),
             'live' => $live,
