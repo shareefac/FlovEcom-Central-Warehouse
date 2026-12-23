@@ -1,6 +1,6 @@
 <?php
 // Bond > Take-outs, the HMRC page (CW-1279; PLAN s9; the owner, 18 Dec 2026: every take-out "as we owe tham money"; docs/decisions.md BW28):
-// the standard report layout: the period (UK days) and a search, Run report; the file (CSV) at the right. Its head: the period's units, ml,
+// the standard report layout: the period (UK days) and a search over it; the file (CSV) at the right. Its head: the period's units, ml,
 // the duty owed (only lines on or after bond.duty_from) and the trial's duty apart ("trial - no duty owed"). Then every take-out line (a
 // correction of one is a line of its own: units back into the bond, its duty given back): date, number, who, item, units, ml, place, duty.
 // The duty is the line's own, kept when it was posted (rounded once on the line). No prices, no costs.
@@ -10,6 +10,7 @@
 $line = $from !== null || $to !== null ? \CW\Ui\Words::say('RD_REPORTS', 'period_line', $from !== null ? \CW\Ui\Html::day($from) : '…', \CW\Ui\Html::day($to ?? date('Y-m-d')))
     : \CW\Ui\Words::BOND['all_time'];
 $more = [\CW\Ui\Words::say('BOND', 'duty_from_line', \CW\Ui\Html::day($dutyFrom))];
+// CW-1306 (BE13, BE26): its search and period are the Bond lists' own line (partial bond_find), so "+ New take-out" is the page's one main button.
 // CW-1306 (D1, docs/decisions.md BE10): the head is the page's own (its side given), so "+ New take-out" is drawn here, FIRST: the daily job.
 $bar = $bond !== null ? $partial('bond_new', ['href' => $canRecord ? '/ui/bond/take-outs/new' : null, 'label' => \CW\Ui\Words::NEW['bond_take_outs'], 'plus' => true])
     . $partial('report_bar', ['href' => $csv, 'xlsx' => null, 'pdf' => null]) : null;
@@ -18,12 +19,7 @@ $bar = $bond !== null ? $partial('bond_new', ['href' => $canRecord ? '/ui/bond/t
 <?php if ($bond === null): ?>
 <?= $partial('bond_none') ?>
 <?php else: ?>
-<form class="card rp-options" method="get" aria-label="<?= $word('RD_REPORTS', 'options') ?>">
-  <div class="rp-opt rp-find"><label for="rp-q"><?= $word('RD_REPORTS', 'find') ?></label><input id="rp-q" type="search" name="q" value="<?= $e($q) ?>" maxlength="100" placeholder="<?= $word('BOND', 'search_records') ?>"></div>
-  <div class="rp-opt"><label for="rp-from"><?= $word('BOND', 'from') ?></label><input id="rp-from" type="date" name="from" value="<?= $e($from ?? '') ?>"></div>
-  <div class="rp-opt"><label for="rp-to"><?= $word('BOND', 'to') ?></label><input id="rp-to" type="date" name="to" value="<?= $e($to ?? '') ?>"></div>
-  <button type="submit" class="btn primary"><?= $word('RD_REPORTS', 'run') ?></button>
-</form>
+<?= $partial('bond_find', ['q' => $q, 'from' => $from, 'to' => $to, 'hint' => \CW\Ui\Words::BOND['search_records']]) ?>
 <article class="card rp-paper bond-hmrc" aria-label="<?= $word('RD_REPORTS', 'paper') ?>">
 <?= $partial('report_paper_head', ['company' => $company, 'name' => \CW\Ui\Words::BOND['hmrc_title'], 'line' => $line, 'more' => $more]) ?>
   <section class="doc-progress rp-figs rp-keep" aria-label="<?= $word('BOND', 'figures') ?>">

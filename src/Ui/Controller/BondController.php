@@ -261,19 +261,21 @@ final class BondController
         $rows = max(1, min(self::FORM_LINES_MAX, $rows));
         $release = $kind === 'take_out' && ($typed['release'] ?? $ctx->req->param('release')) === '1';
         $figures = ['here' => [], 'places' => []];
+        $one = false; // started from a page with its product: one line, then its button (BE23)
         if ($typed === null) {
             $typed = ['lines' => [], 'note' => '', 'reason' => '', 'release' => $release ? '1' : ''];
             // From the release list, or "Take out" of the stock pages: the item, its place when it is known, its units when they are.
             $sku = (int) ($ctx->req->param('sku') ?? 0);
-            $name = $sku > 0 && $bond !== null ? (self::names($ctx->db, [$sku])[$sku] ?? null) : null;
+            $name = $sku > 0 && $bond !== null ? (self::namesFor($ctx, [$sku])[$sku] ?? null) : null;
             if ($name !== null) {
+                $one = true;
                 $figures = (new BondChoices($ctx->db))->figures($bond['id'], [$sku], $showHere);
                 $qty = (int) ($ctx->req->param('qty') ?? 0);
                 $from = $kind === 'put_in' ? '' : self::startPlace($figures['places'][$sku] ?? [], (string) ($ctx->req->param('place') ?? ''));
                 $typed['lines'][1] = ['item' => $name, 'qty' => $qty > 0 ? (string) $qty : '', 'place' => $kind === 'move' ? '' : $from, 'from' => $kind === 'move' ? $from : '', 'to' => ''];
             }
         } elseif ($bond !== null) {
-            $typed['lines'] = self::named($ctx->db, $typed['lines']);
+            $typed['lines'] = self::named($ctx, $typed['lines']);
             $figures = (new BondChoices($ctx->db))->figures($bond['id'], array_filter(array_map(self::skuOf(...), array_column($typed['lines'], 'item'))), $showHere);
         }
         $typed['lines'] = self::withFigures($kind, $typed['lines'], $figures);
@@ -282,7 +284,7 @@ final class BondController
         $key = (string) ($typed['form_key'] ?? '');
         $bad = $error?->detail['row'] ?? $error?->detail['line'] ?? null;
         $bad = is_int($bad) ? $bad : null;
-        return $ctx->page('bond_record_form', ['bond' => $bond, 'kind' => $kind, 'typed' => $typed, 'rows' => $rows,
+        return $ctx->page('bond_record_form', ['bond' => $bond, 'kind' => $kind, 'typed' => $typed, 'rows' => $rows, 'one' => $one,
             'formKey' => preg_match('/^[0-9a-f]{32}$/D', $key) === 1 ? $key : FormOnce::newKey(), 'badLine' => $bad, 'focus' => self::focusOf($kind, $typed['lines'], $error, $bad),
             'items' => $v->admittedChoices(), 'places' => $places, 'action' => $path, 'listPath' => $path, 'release' => $release, 'settings' => $v->settings(), 'canCorrect' => $ctx->me()->can('bond.correct'),
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode], $error?->httpStatus ?? 200,
@@ -323,9 +325,9 @@ final class BondController
      * @param array<int, array<string, string>> $lines
      * @return array<int, array<string, string>>
      */
-    private static function named(Db $db, array $lines): array
+    private static function named(Context $ctx, array $lines): array
     {
-        $names = self::names($db, array_filter(array_map(self::skuOf(...), array_column($lines, 'item'))));
+        $names = self::namesFor($ctx, array_filter(array_map(self::skuOf(...), array_column($lines, 'item'))));
         foreach ($lines as $i => $l) {
             $sku = self::skuOf($l['item']);
             if ($sku !== null && isset($names[$sku])) {
@@ -400,10 +402,13 @@ final class BondController
             'units' => $r['units'], 'one' => $r['one'], 'exact' => $r['exact'], 'off' => null,
             'right' => $r['units'] === null ? null : Words::say('BOND', $here ? 'n_here' : 'n_in_bond', number_format($r['units']))], $list['rows']);
         $held = $kind === 'take_out' || $kind === 'move';
-        return self::choices($ctx, $rows, $list['more'], $q === '' ? ($held ? 'pick_none_held' : 'pick_none_allowed') : ($held ? 'pick_no_held' : 'pick_no_allowed'));
+        // BE24: who may allow an item goes on to that page from here, in a tab of its own: the half filled form stays
+        $allow = !$held && $q !== '' && $ctx->me()->can('bond.setup');
+        return self::choices($ctx, $rows, $list['more'], $q === '' ? ($held ? 'pick_none_held' : 'pick_none_allowed') : ($held ? 'pick_no_held' : ($allow ? 'pick_not_allowed' : 'pick_no_allowed')),
+            link: $allow ? ['/ui/bond/items#new', Words::BOND['pick_allow_link']] : null);
     }
 
-    /** GET /ui/bond/choices/places?side=into, or side=from&item=<id>, &q=: the places a line offers, each with what is there (BondChoices). */
+    /** GET /ui/bond/choices/places?side=into|from, &item=<id> (from: what holds it; into: a place full of other items is not offered for it), &q=. */
     public function choicesPlaces(Context $ctx): HtmlResponse
     {
         $side = (string) ($ctx->req->param('side') ?? '');
@@ -413,19 +418,20 @@ final class BondController
         }
         $q = self::q($ctx);
         $c = new BondChoices($ctx->db);
+        $item = preg_match('/^[1-9]\d{0,8}$/D', (string) ($ctx->req->param('item') ?? '')) === 1 ? (int) $ctx->req->param('item') : 0;
         if ($side === 'from') {
-            $item = preg_match('/^[1-9]\d{0,8}$/D', (string) ($ctx->req->param('item') ?? '')) === 1 ? (int) $ctx->req->param('item') : 0;
             $list = $item === 0 ? ['rows' => [], 'more' => false] : $c->placesFrom($bond['id'], $item, $q);
             $none = $item === 0 ? 'pick_item_first' : ($q === '' ? 'pick_none_from' : 'pick_no_from');
         } else {
-            $list = $c->placesInto($bond['id'], $q);
+            $list = $c->placesInto($bond['id'], $q, $item === 0 ? null : $item);
             $none = $q === '' ? 'pick_none_place' : 'pick_no_place';
         }
         $rows = array_map(static function (array $r) use ($side): array {
             $has = $side === 'from' ? null : ($r['items'] === 0 ? Words::BOND['place_empty'] : Words::say('BOND', 'place_has', (string) $r['first'], number_format($r['first_units']))
                 . ($r['items'] > 1 ? ' ' . Words::say('BOND', 'more_items', $r['items'] - 1) : ''));
             return ['value' => BondChoices::placeText($r['code'], $r['name']), 'sku' => null, 'code' => $r['code'], 'name' => $r['name'] === $r['code'] ? '' : $r['name'], 'units' => $r['units'] ?? null,
-                'one' => null, 'exact' => $r['exact'], 'off' => $r['off'] === null ? null : Words::BOND['pick_off_' . $r['off']], 'has' => $has,
+                'one' => null, 'exact' => $r['exact'], 'off' => $r['off'] === null ? null : Words::say('BOND', 'pick_off_' . $r['off'], ...($r['off'] === 'full' ? [BondService::PLACE_ITEMS_MAX] : [])),
+                'has' => $has, 'empty' => $side === 'into' && $r['items'] === 0 && $r['off'] === null,
                 'right' => $side === 'from' ? Words::say('BOND', 'n_there', number_format($r['units'])) : null];
         }, $list['rows']);
         return self::choices($ctx, $rows, $list['more'], $none, 'place');
@@ -441,10 +447,10 @@ final class BondController
         return self::choices($ctx, $rows, $list['more'], 'pick_no_item');
     }
 
-    /** @param list<array<string, mixed>> $rows @param string $none the word (Words::BOND) that says why there is nothing */
-    private static function choices(Context $ctx, array $rows, bool $more, string $none, string $what = 'product'): HtmlResponse
+    /** @param list<array<string, mixed>> $rows @param string $none the word (Words::BOND) that says why there is nothing @param array{0: string, 1: string}|null $link after it: its address, its words */
+    private static function choices(Context $ctx, array $rows, bool $more, string $none, string $what = 'product', ?array $link = null): HtmlResponse
     {
-        return $ctx->fragment('bond_choices', ['rows' => $rows, 'what' => $what,
+        return $ctx->fragment('bond_choices', ['rows' => $rows, 'what' => $what, 'link' => $rows === [] ? $link : null,
             'says' => $rows === [] ? Words::BOND[$none] : ($more ? Words::say('BOND', 'pick_first', BondChoices::SHOWN) : '')]);
     }
 
@@ -499,7 +505,7 @@ final class BondController
     /**
      * A refusal of the service said about the form's own line (CW-1306, BE8): the service counts the lines it was given, the form may have an empty one
      * between them. `line` (in the words) becomes the form's number; `row`: the line to mark and to put the cursor in, also for a refusal that names the
-     * item only (more than there is).
+     * item only (more than there is: the line where the units asked, counted line by line, go over it, as the screen shows them).
      *
      * @param array<int, array<string, string>> $typed the form's lines by their number
      * @param list<array<string, int>> $lines what the service was given ([] when the form itself was refused: its numbers are the form's already)
@@ -514,10 +520,14 @@ final class BondController
         if (isset($d['line']) && is_int($d['line']) && isset($at[$d['line'] - 1])) {
             $d['row'] = $d['line'] = $at[$d['line'] - 1];
         } elseif (isset($d['sku_id'])) {
+            $there = $d['holds'] ?? $d['on_hand'] ?? 0;
             foreach ($lines as $n => $l) {
                 if ($l['sku_id'] === $d['sku_id'] && (!isset($d['place_id']) || in_array($d['place_id'], [$l['place_id'] ?? null, $l['from_place_id'] ?? null], true))) {
                     $d['row'] = $at[$n] ?? null;
-                    break;
+                    $there -= $l['qty'];
+                    if ($there < 0) {
+                        break;
+                    }
                 }
             }
         }
@@ -566,7 +576,11 @@ final class BondController
         return $out;
     }
 
-    /** POST /ui/bond/lines/{id}/correct (bond.correct): a recording mistake put right, through FormOnce; then the correction's page. */
+    /**
+     * POST /ui/bond/lines/{id}/correct (bond.correct): a recording mistake put right, through FormOnce; then the correction's page. The form asks what the
+     * number should have been (`right`, 0 = none; CW-1306, BE22); the service is given the difference, as before. `qty`, the units to put back, is still
+     * read from a page opened before the change.
+     */
     public function correct(Context $ctx): HtmlResponse
     {
         $lineId = $ctx->id();
@@ -576,13 +590,28 @@ final class BondController
         }
         $typed = ['line' => $lineId, 'qty' => trim((string) ($ctx->req->field('qty') ?? '')), 'reason' => (string) ($ctx->req->field('reason') ?? ''),
             'note' => (string) ($ctx->req->field('note') ?? '')];
+        $right = $ctx->req->field('right');
+        if ($right !== null) {
+            $typed = ['right' => trim($right)] + $typed;
+        }
         $key = (string) $ctx->req->field(FormOnce::FIELD);
         try {
-            if (preg_match('/^[1-9]\d{0,6}$/D', $typed['qty']) !== 1) {
-                throw new CwException('form_qty', 'units', 422);
+            if ($right === null ? preg_match('/^[1-9]\d{0,6}$/D', $typed['qty']) !== 1 : preg_match('/^(?:0|[1-9]\d{0,6})$/D', $typed['right']) !== 1) {
+                throw new CwException($right === null ? 'form_qty' : 'form_right', 'units', 422);
             }
-            $r = FormOnce::run($ctx, 'ui.bond.correct', $typed, static function (Db $db) use ($ctx, $lineId, $typed, $key): OpResult {
-                $done = (new BondService($db))->correct($ctx->caller(), $key, $lineId, (int) $typed['qty'], $typed['reason'], $typed['note'] === '' ? null : $typed['note']);
+            $should = $right === null ? null : (int) $typed['right'];
+            $now = $should === null ? 0 : (new BondViews($ctx->db))->standing($lineId);
+            $r = FormOnce::run($ctx, 'ui.bond.correct', $typed, static function (Db $db) use ($ctx, $lineId, $typed, $key, $should, $now): OpResult {
+                // in here, so that the same form sent twice gets its first answer (FormOnce), not "it says that already"
+                if ($should !== null && $should >= $now) {
+                    throw new CwException($should === $now ? 'correct_same' : 'correct_more', "line {$lineId} stands at {$now} units, asked for {$should}", 409);
+                }
+                $done = (new BondService($db))->correct($ctx->caller(), $key, $lineId, $should === null ? (int) $typed['qty'] : $now - $should, $typed['reason'],
+                    $typed['note'] === '' ? null : $typed['note']);
+                if ($should !== null && $done['left'] !== $should) {
+                    // someone put it right between the reading and the lock: thrown inside the transaction, nothing of this one stays
+                    throw new CwException('correct_changed', "line {$lineId} would stand at {$done['left']} units, asked for {$should}", 409);
+                }
                 return OpResult::of(303, ['doc_id' => $done['doc_id'], 'redirect' => Html::url(self::PATH . '/corrections/' . $done['doc_id'], ['notice' => 'corrected'])]);
             });
         } catch (CwException $e) {
@@ -1059,7 +1088,7 @@ final class BondController
     {
         $d = $e->detail;
         $line = isset($d['line']) && is_int($d['line']) ? Words::say('BOND', 'line_n', $d['line']) . ' ' : '';
-        $item = isset($d['sku_id']) && is_int($d['sku_id']) ? (self::names($ctx->db, [$d['sku_id']])[$d['sku_id']] ?? '') : '';
+        $item = isset($d['sku_id']) && is_int($d['sku_id']) ? (self::namesFor($ctx, [$d['sku_id']])[$d['sku_id']] ?? '') : '';
         $text = Words::BOND_ERROR[$e->errorCode] ?? null;
         if ($text === null) {
             return $line . Words::error($e->errorCode, $e->getMessage());
@@ -1084,6 +1113,23 @@ final class BondController
             $out[(int) $r['id']] = trim((string) ($r['code'] ?? '') . ' ' . (string) $r['name']);
         }
         return $out;
+    }
+
+    /**
+     * names() for what a person's own address or typing named (CW-1306, BE24): who may see the items sees any; who sees only the bond, the items the bond
+     * may hold or holds (BondViews::known), so that trying numbers names nothing else.
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    private static function namesFor(Context $ctx, array $ids): array
+    {
+        if (!self::showsHere($ctx)) {
+            $v = new BondViews($ctx->db);
+            $bond = $v->bond();
+            $ids = $bond === null ? [] : $v->known($bond['id'], $ids);
+        }
+        return self::names($ctx->db, $ids);
     }
 
     /** The entry (Sections) of a record kind. */

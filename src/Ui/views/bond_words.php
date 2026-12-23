@@ -6,4 +6,6 @@
   data-find-product="<?= $word('BOND', 'pick_find_product') ?>" data-find-place="<?= $word('BOND', 'pick_find_place') ?>" data-loading="<?= $word('BOND', 'pick_loading') ?>"
   data-failed="<?= $word('BOND', 'pick_failed') ?>" data-clear="<?= $word('BOND', 'pick_clear') ?>" data-close="<?= $word('BOND', 'pick_close') ?>" data-done="<?= $word('BOND', 'pick_done') ?>"
   data-same="<?= $word('BOND', 'pick_same') ?>" data-item-first="<?= $word('BOND', 'pick_item_first') ?>" data-of-here="<?= $word('BOND', 'of_here') ?>" data-of-there="<?= $word('BOND', 'of_there') ?>"
-  data-over-here="<?= $word('BOND', 'over_here') ?>" data-over-there="<?= $word('BOND', 'over_there') ?>" data-total="<?= $word('BOND', 'total_n') ?>" data-total-one="<?= $word('BOND', 'total_one') ?>"></div>
+  data-over-here="<?= $word('BOND', 'over_here') ?>" data-over-there="<?= $word('BOND', 'over_there') ?>" data-total="<?= $word('BOND', 'total_n') ?>" data-total-one="<?= $word('BOND', 'total_one') ?>"
+  data-total-unit="<?= $word('BOND', 'total_unit') ?>" data-choose="<?= $word('BOND', 'choose') ?>" data-not-chosen="<?= $word('BOND', 'pick_not_chosen') ?>" data-on-line="<?= $word('BOND', 'pick_on_line') ?>"
+  data-ticked="<?= $word('BOND', 'pick_ticked') ?>"></div>

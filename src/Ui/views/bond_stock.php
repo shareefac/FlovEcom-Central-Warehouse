@@ -31,7 +31,7 @@ $bar = $bond !== null && $rows !== [] ? $partial('report_bar', ['href' => $csv, 
 <?php endif; ?>
       <th scope="col"><?= $word('BOND', 'col_item') ?></th>
 <?php if (!$byPlace): ?>
-      <th scope="col" class="num"><?= $word('BOND', 'col_places') ?></th>
+      <th scope="col"><?= $word('BOND', 'col_places') ?></th>
 <?php endif; ?>
       <th scope="col" class="num"><?= $word('BOND', 'col_units') ?></th>
       <th scope="col" class="num"><?= $word('BOND', 'col_ml') ?></th>
@@ -49,7 +49,7 @@ $bar = $bond !== null && $rows !== [] ? $partial('report_bar', ['href' => $csv, 
       <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($r['qty']) ?></td>
 <?php else: ?>
       <th scope="row"><?= $e($r['name']) ?><span class="o-sub"><?= $e($r['code']) ?><?php if ($r['barcode'] !== null): ?> &middot; <?= $e($r['barcode']) ?><?php endif; ?><?php if (!$r['admitted']): ?> &middot; <?= $word('BOND', 'not_admitted_now') ?><?php endif; ?></span></th>
-      <td class="num" data-label="<?= $word('BOND', 'col_places') ?>"><?= $n($r['places']) ?></td>
+      <td class="bond-at-places" data-label="<?= $word('BOND', 'col_places') ?>"><?= $e(implode(', ', array_map(static fn (array $p): string => $p['code'] . ' (' . \CW\Ui\Html::int($p['units']) . ')', $r['at']))) ?><?php if ($r['places'] > count($r['at'])): ?> <span class="muted"><?= $say('BOND', 'more_items', $r['places'] - count($r['at'])) ?></span><?php endif; ?></td>
       <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($r['units']) ?></td>
 <?php endif; ?>
       <td class="num" data-label="<?= $word('BOND', 'col_ml') ?>"><?php if ($r['ml_total'] === null): ?><span class="muted"><?= $word('BOND', 'ml_unknown') ?></span><?php else: ?><?= $e($r['ml_total']) ?><?php endif; ?></td>

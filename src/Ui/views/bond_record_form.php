@@ -7,6 +7,7 @@
 // Beside Units: how many there are to take ("of 3,600 there"; "of 383 here" for who may see the stock here). 3 lines; the script adds an empty one
 // when the last one is used, "More lines" is for a page without it. The reason only when the server asked for one (a second put-in of an item on a
 // level: the stock controller's), the note alone otherwise.
+// Fix round (BE23): data-bond-one: the form was started from a page with its product: Enter in its units goes on to the button, not to a second line.
 // The look round (LOOK-2, LOOK-4; docs/decisions.md BW65, BW66): the house's lines form (.doc-lines-box > form.stock-lines: as wide as the page,
 // the lines the house's document lines); the head draws no "+ New ..." (this IS the new form, also when it comes back refused).
 $move = $kind === 'move';
@@ -34,7 +35,7 @@ $into = \CW\Ui\Html::url('/ui/bond/choices/places', ['side' => 'into']);
 <?php else: ?>
 <section class="doc-lines-box" aria-label="<?= $word('BOND', 'lines') ?>">
 <?= $partial('bond_words') ?>
-<form class="record stock-lines bond-form" method="post" action="<?= $u($action) ?>" data-bond-form="<?= $e($kind) ?>" data-max="<?= $e(\CW\Ui\Controller\BondController::FORM_LINES_MAX) ?>" data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>">
+<form class="record stock-lines bond-form" method="post" action="<?= $u($action) ?>" data-bond-form="<?= $e($kind) ?>" data-max="<?= $e(\CW\Ui\Controller\BondController::FORM_LINES_MAX) ?>"<?php if ($one): ?> data-bond-one<?php endif; ?> data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>">
   <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
   <input type="hidden" name="form_key" value="<?= $e($formKey) ?>">
   <input type="hidden" name="rows" value="<?= $e($rows) ?>" data-bond-rows>
