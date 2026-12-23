@@ -47,12 +47,13 @@ final class BehaviourItemsTest extends KernelUiTestCase
     public function testOnlyASafeLocalPageIsReturnedTo(): void
     {
         foreach (['/ui/search?q=elux', '/ui/purchasing/orders', '/ui/review/listing/12?queue=Key&fq=1', '/ui/review?queue=Key&page=2',
-            '/ui/purchasing/suppliers/3/edit', '/ui/search?q=blue%20razz'] as $ok) {
+            '/ui/purchasing/suppliers/3/edit', '/ui/search?q=blue%20razz', '/ui/search?q=report.pdf', '/ui/search?q=x.csv&page=2', '/ui/profit/expenses/read/7'] as $ok) {
             self::assertSame($ok, AuthController::safeBack($ok), $ok);
         }
         foreach ([null, '', '/ui', '/ui/', '/ui/?notice=x', '//evil.example/ui/', 'https://evil.example/ui/search', '/ui//evil.example', '/ui/../etc/passwd',
             '/ui/./search', "/ui/search\r\nSet-Cookie: x=1", '/ui/search\\..\\x', '/ui/login', '/ui/login?back=/ui/search', '/ui/logout', '/ui/password',
             '/ui/purchasing/orders.csv', '/ui/purchasing/orders/1/pdf', '/ui/documents/4/pdf?x=1', '/ui/reference/company/sample.pdf', '/ui/purchasing/orders/1/lines.xlsx', '/ui/files/3', '/ui/assets/app.css',
+            '/ui/profit/expenses/12/file', '/ui/profit/expenses/12/file?x=1', '/ui/purchasing/orders.csv?state=sent',
             '/ui/search?q=<script>', 'javascript:alert(1)', '/elsewhere', '/ui/search?q=' . str_repeat('a', 600)] as $bad) {
             self::assertNull(AuthController::safeBack($bad), var_export($bad, true));
         }
@@ -196,6 +197,12 @@ final class BehaviourItemsTest extends KernelUiTestCase
             self::assertSame([303, $login], [$r->status, $r->location()], $what);
         }
         self::assertSame(303, self::fromOutside($web, '/ui/purchasing/orders', [], self::OUTSIDE, 'HEAD')->status);
+        // The two pages that show Claude's reading use it up when they open (DocumentReader::take): never opened by another site; the sign-in
+        // form as before, and the way back after an ordinary sign-in stays.
+        foreach (['/ui/profit/delivery/read/1', '/ui/profit/expenses/read/1'] as $once) {
+            $r = self::fromOutside($web, $once);
+            self::assertSame([303, '/ui/login?back=' . rawurlencode($once)], [$r->status, $r->location()], $once);
+        }
         // A form sent from another site: nothing is saved and nothing leads on.
         $r = self::fromOutside($web, '/ui/purchasing/orders', [], self::OUTSIDE, 'POST');
         self::assertNull(self::leadsOnTo($r), $r->describe());
@@ -204,6 +211,22 @@ final class BehaviourItemsTest extends KernelUiTestCase
         self::$db->exec('UPDATE staff_session SET last_seen_at = NOW(6) - INTERVAL 2 DAY');
         $r = $web->send('GET', '/ui/purchasing/orders', [], [], self::OUTSIDE);
         self::assertSame([303, '/ui/login?why=signed_out&back=' . rawurlencode('/ui/purchasing/orders')], [$r->status, $r->location()]);
+    }
+
+    /** OL1: a link from outside after the sign-in ended: the form says why, as it does inside CW; for somebody never signed in it says nothing. */
+    public function testALinkFromOutsideAfterTheSignInEndedSaysWhy(): void
+    {
+        $web = $this->signIn($this->uiUser('buyer'));
+        self::$db->exec('UPDATE staff_session SET last_seen_at = NOW(6) - INTERVAL 2 DAY');
+        $page = self::leadOn($web, self::fromOutside($web, '/ui/purchasing/orders'));
+        self::assertSame(200, $page->status, $page->describe());
+        self::assertStringContainsString(Words::UI['signed_out'], $page->text());
+        self::assertSame('/ui/purchasing/orders', $page->form('/ui/login')['back'] ?? null);
+        self::assertStringNotContainsString(Words::UI['signed_out'], $web->get('/ui/login')->text(), 'said once: the dead cookie is gone');
+        $new = $this->browser('198.51.100.33');
+        self::assertStringNotContainsString(Words::UI['signed_out'], self::leadOn($new, self::fromOutside($new, '/ui/purchasing/orders'))->text());
+        $new->cookies[\CW\Ui\Kernel::SESSION_COOKIE] = str_repeat('A', 43);
+        self::assertStringNotContainsString(Words::UI['signed_out'], $new->get('/ui/login')->text(), 'a cookie nobody issued is the same as none');
     }
 
     public function testAFormSentWhileSignedOutIsNotSavedAndTheSignInPageSaysSo(): void
