@@ -1420,6 +1420,7 @@ ONE layer of keys (one table, one listener) and a panel of them on every page.
 | Ctrl+P | a saved order | its PDF (elsewhere the browser prints) |
 | ? when not typing; Ctrl+/ | every page | the panel "Keyboard shortcuts" |
 | Up / Down, then Enter | the orders' and invoices' lists | mark a row, open it |
+| a letter, a figure or # when not typing | New take-out | the scan box takes it: a label scanned with the cursor in no field (SC4) |
 
 Never taken: Ctrl+N / T / W / Tab, Ctrl+Shift+N / T / Delete, Alt+D / E / F, the F keys, Delete or Backspace alone.
 
