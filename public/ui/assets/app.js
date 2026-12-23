@@ -6920,7 +6920,7 @@
         }, stands);
       }
     };
-    // Someone is typing: the cursor in Units, or in the note with words in it. No list opens over that (SC15)
+    // Whether a person is typing: the cursor in Units, or in the note with words in it. No list opens over that (SC15)
     var typing = function () {
       var el = document.activeElement || box;
       return isUnits(el) || (el === remark && remark.value.trim() !== '');

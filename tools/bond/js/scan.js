@@ -321,12 +321,12 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
   const KIWI = 'Kiwi Passion 10mg'; const PLUM = 'Plum 10mg'; const REFILL = 'Refill 12345678 10mg'; let kiwi; let plum;
   const NOT_THERE = 'This product is not on that place.'; const text = (p) => p.$('.bp-says').textContent.trim(); const find = (p) => p.$('.bp-find input');
   await section('data of the outside review', async () => { // C1-1 .. C2-10: Kiwi on C1-10 and C2-10, Plum on C1-1 and C2-2, Refill (its name has eight figures) on C2-3
-    await api('bay', { bay: 'C', levels: 2, lines: 10 }); kiwi = await api('item', { name: KIWI, here: 90, barcode: '4006381333931' }); plum = await api('item', { name: PLUM, here: 90 }); const refill = await api('item', { name: REFILL, here: 90 });
+    await api('bay', { bay: 'C', levels: 2, lines: 10 }); kiwi = await api('item', { name: KIWI, here: 90, barcode: '5012345678900' }); plum = await api('item', { name: PLUM, here: 90 }); const refill = await api('item', { name: REFILL, here: 90 });
     for (const [sku, place] of [[kiwi, 'C1-10'], [kiwi, 'C2-10'], [plum, 'C1-1'], [plum, 'C2-2'], [refill, 'C2-3']]) { await api('putin', { sku, place, qty: 30 }); }
     check('data made', kiwi > 0 && plum > 0 && refill > 0);
   });
   await section('a whole code takes only its own row', async () => {
-    const all = []; const places = async () => { const p = await fresh(); all.push(p); await scan(p, '4006381333931'); await p.until(() => isOpen(p) && list(p).length === 2, 6000, 'its places'); return p; };
+    const all = []; const places = async () => { const p = await fresh(); all.push(p); await scan(p, '5012345678900'); await p.until(() => isOpen(p) && list(p).length === 2, 6000, 'its places'); return p; };
     for (const code of ['C1-1', 'c1-1', 'C1 - 1', 'C1', 'c 1', 'C2-1']) {
       const p = await places(); p.keys(code); await p.settle(); same(code + ', Kiwi is on C1-10 and C2-10: not taken, said, selected', [line(p, 1), isOpen(p), text(p), picked(p)], [[KIWI, '', ''], true, NOT_THERE, code]);
       p.keys(''); await wait(50); p.keys(''); await wait(50); same('... nor by the Enters after it', [line(p, 1), isOpen(p)], [[KIWI, '', ''], true]);
@@ -334,9 +334,9 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
     let p = await places(); p.keys('C1-1'); await p.settle(); click(p, p.$('.bp-list > li')); same('a click still chooses the row there is', [line(p, 1), at(p)], [[KIWI, 'C1-10', ''], 'qty_1']);
     p = await places(); p.keys('C1-1'); await p.settle(); p.key(find(p), 'ArrowDown'); p.keys(''); same('the arrows too', line(p, 1), [KIWI, 'C1-10', '']);
     p = await places(); p.keys('C1-10'); await p.settle(); same('its own label', [line(p, 1), at(p)], [[KIWI, 'C1-10', ''], 'qty_1']);
-    p = await fresh(); all.push(p); face(p, 'item_1').focus(); p.keys('4006381333931'); await p.until(() => isOpen(p) && list(p).length === 2 && val(p, 'item_1') !== '', 6000, 'its places'); p.keys('C1-1'); await p.settle();
+    p = await fresh(); all.push(p); face(p, 'item_1').focus(); p.keys('5012345678900'); await p.until(() => isOpen(p) && list(p).length === 2 && val(p, 'item_1') !== '', 6000, 'its places'); p.keys('C1-1'); await p.settle();
     same('places opened by hand (SC11): the label goes to the bar, a line of its own', [line(p, 1), line(p, 2), at(p)], [[KIWI, '', ''], [PLUM, 'C1-1', ''], 'qty_2']);
-    p = await new Page().open('/ui/bond/moves/new'); all.push(p); face(p, 'item_1').focus(); p.keys('4006381333931'); await p.until(() => isOpen(p) && list(p).length === 2 && val(p, 'item_1') !== '', 6000, 'its places'); p.keys('C1-1'); await p.settle();
+    p = await new Page().open('/ui/bond/moves/new'); all.push(p); face(p, 'item_1').focus(); p.keys('5012345678900'); await p.until(() => isOpen(p) && list(p).length === 2 && val(p, 'item_1') !== '', 6000, 'its places'); p.keys('C1-1'); await p.settle();
     same('a move\'s From', [val(p, 'from_1'), isOpen(p), text(p), picked(p)], ['', true, NOT_THERE, 'C1-1']);
     p = await new Page().open('/ui/bond/moves/new'); all.push(p); face(p, 'item_1').focus(); p.keys('#' + plum); await p.until(() => isOpen(p) && list(p).length === 2 && val(p, 'item_1') !== '', 6000, 'its places'); p.keys('C1-1'); await p.until(() => val(p, 'from_1') === 'C1-1' && isOpen(p), 6000, 'its To');
     p.keys('C1-1'); await p.settle(); same('a move\'s To, the label of its From: C1-10, the only one left, is not taken', [val(p, 'to_1'), isOpen(p), text(p), picked(p)], ['', true, 'That is the place it comes from: choose another one.', 'C1-1']);
