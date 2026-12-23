@@ -1644,7 +1644,7 @@ The poll of an open draft order and the rule that it keeps no session alive. Not
 | `tests/Unit/P2g{Api,Csv,Invoice}Test.php`, `tests/Integration/Profit/Parcel2GoTest.php`, `tests/Integration/UiKernel/Parcel2GoScreensTest.php`, `Migration0085Test` | the tests (Parcel2Go never called: `tests/Support/{P2gFixtures,FakeP2gHttp,FakePdfText}.php`) |
 
 
-## New take-out's scan bar, driven key by key (CW-1308; docs/decisions.md SC1-SC13)
+## New take-out's scan bar, driven key by key (CW-1308; docs/decisions.md SC1-SC14)
 
 No PHP test runs `app.js`. **Required after every change of its blocks `bond-easy` or `scan-take-out`, and before they go live:** the run below, all of it, with
 `0 failed`. It types what a scanner types into the page the real kernel drew and reads the cursor, the lines, the units and what was saved.

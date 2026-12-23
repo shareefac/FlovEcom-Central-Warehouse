@@ -1280,13 +1280,15 @@ final class BondService
     private function checkInto(Db $db, array $p, int $line): void
     {
         if (!$p['is_active']) {
-            throw new CwException('place_off', "line {$line}: {$p['code']} is switched off", 409, ['line' => $line]);
+            throw new CwException('place_off', "line {$line}: {$p['code']} is switched off", 409, ['line' => $line, 'place_id' => (int) $p['id'], 'place' => (string) $p['code']]);
         }
         if ($p['open_count_doc_id'] !== null) {
-            throw new CwException('place_counting', "line {$line}: {$p['code']} is being counted: wait until its count is posted or abandoned", 409, ['line' => $line]);
+            throw new CwException('place_counting', "line {$line}: {$p['code']} is being counted: wait until its count is posted or abandoned", 409,
+                ['line' => $line, 'place_id' => (int) $p['id'], 'place' => (string) $p['code']]);
         }
         if ($p['parent_id'] === null && $db->value('SELECT 1 FROM bond_place WHERE parent_id = ? AND is_active = 1 LIMIT 1', [$p['id']]) !== null) {
-            throw new CwException('level_has_spots', "line {$line}: {$p['code']} is split into lines: put the stock on a line", 409, ['line' => $line]);
+            throw new CwException('level_has_spots', "line {$line}: {$p['code']} is split into lines: put the stock on a line", 409,
+                ['line' => $line, 'place_id' => (int) $p['id'], 'place' => (string) $p['code']]);
         }
     }
 
@@ -1294,7 +1296,8 @@ final class BondService
     private function checkFrom(array $p, int $line): void
     {
         if ($p['open_count_doc_id'] !== null) {
-            throw new CwException('place_counting', "line {$line}: {$p['code']} is being counted: wait until its count is posted or abandoned", 409, ['line' => $line]);
+            throw new CwException('place_counting', "line {$line}: {$p['code']} is being counted: wait until its count is posted or abandoned", 409,
+                ['line' => $line, 'place_id' => (int) $p['id'], 'place' => (string) $p['code']]);
         }
     }
 
@@ -1362,10 +1365,12 @@ final class BondService
         }
         foreach ($into as $placeId => $skus) {
             $held = array_map('intval', $db->column('SELECT sku_id FROM bond_stock WHERE place_id = ? AND qty > 0', [$placeId]));
-            $after = count(array_unique([...$held, ...array_keys($skus)]));
+            $new = array_values(array_diff(array_keys($skus), $held));
+            $after = count($held) + count($new);
             if ($after > self::PLACE_ITEMS_MAX && $after > count($held)) {
                 throw new CwException('place_full', ($places[$placeId]['code'] ?? "place {$placeId}") . " would hold {$after} different items: a place holds at most "
-                    . self::PLACE_ITEMS_MAX . ' (use another place)', 409, ['place_id' => $placeId, 'max' => self::PLACE_ITEMS_MAX]);
+                    . self::PLACE_ITEMS_MAX . ' (use another place)', 409, ['place_id' => $placeId, 'place' => $places[$placeId]['code'] ?? null,
+                    'sku_id' => $new[max(0, self::PLACE_ITEMS_MAX - count($held))], 'max' => self::PLACE_ITEMS_MAX]); // (the item it goes over at)
             }
         }
     }

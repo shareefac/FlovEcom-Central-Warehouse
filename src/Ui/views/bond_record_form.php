@@ -8,6 +8,8 @@
 // when the last one is used, "More lines" is for a page without it. The reason only when the server asked for one (a second put-in of an item on a
 // level: the stock controller's), the note alone otherwise.
 // Fix round (BE23): data-bond-one: the form was started from a page with its product: Enter in its units goes on to the button, not to a second line.
+// The joined release's fix round (BE28): a form whose record is there already ($made) gives the way to it and to a new form, and never makes another one; the
+// Units box takes a whole barcode (refused in words: cut to 7 figures it looked like a number of units).
 // The look round (LOOK-2, LOOK-4; docs/decisions.md BW65, BW66): the house's lines form (.doc-lines-box > form.stock-lines: as wide as the page,
 // the lines the house's document lines); the head draws no "+ New ..." (this IS the new form, also when it comes back refused).
 $move = $kind === 'move';
@@ -24,6 +26,9 @@ $into = \CW\Ui\Html::url('/ui/bond/choices/places', ['side' => 'into']);
 <?php else: ?>
 <?php if ($error !== null): ?>
 <p class="error" role="alert" data-code="<?= $e($errorCode) ?>"><?= $e($error) ?></p>
+<?php endif; ?>
+<?php if ($made !== null): ?>
+<p class="actions bond-saved"><a class="btn" href="<?= $u($listPath . '/' . $made['id']) ?>"><?= $e($made['number']) ?></a><a class="btn" href="<?= $u($listPath . '/new') ?>"><?= $word('BOND', 'another_' . $kind) ?></a></p>
 <?php endif; ?>
 <?php if ($putIn): ?>
 <p class="note"><?= $say('BOND', 'put_in_until', \CW\Ui\Html::day($settings['until'])) ?></p>
@@ -84,7 +89,7 @@ $into = \CW\Ui\Html::url('/ui/bond/choices/places', ['side' => 'into']);
 <?php else: ?>
         <td class="c-field" data-label="<?= $word('BOND', 'col_place') ?>"><input type="text" name="place_<?= $e($i) ?>" list="bond-places" value="<?= $e($l['place']) ?>" maxlength="160" autocomplete="off" aria-label="<?= $say('BOND', 'place_line', $i) ?>" data-bond-pick="<?= $e($putIn ? 'into' : 'from') ?>" data-url="<?= $e($putIn ? $into : $from) ?>"<?php if (!$putIn && $l['holds'] !== null): ?> data-units="<?= $e($l['holds']) ?>"<?php endif; ?><?php if ($focus === 'place_' . $i): ?> autofocus<?php endif; ?>></td>
 <?php endif; ?>
-        <td class="num c-field c-units" data-label="<?= $word('BOND', 'col_units') ?>"><input type="text" name="qty_<?= $e($i) ?>" value="<?= $e($l['qty']) ?>" class="short" inputmode="numeric" maxlength="7" autocomplete="off" aria-label="<?= $say('BOND', 'units_line', $i) ?>"<?php if ($focus === 'qty_' . $i): ?> autofocus<?php endif; ?>><span class="bond-of" data-bond-of><?php if ($l['holds'] !== null): ?><?= $say('BOND', $putIn ? 'of_here' : 'of_there', $l['holds']) ?><?php endif; ?></span><span class="bond-over" data-bond-over role="status"></span></td>
+        <td class="num c-field c-units" data-label="<?= $word('BOND', 'col_units') ?>"><input type="text" name="qty_<?= $e($i) ?>" value="<?= $e($l['qty']) ?>" class="short" inputmode="numeric" maxlength="20" autocomplete="off" aria-label="<?= $say('BOND', 'units_line', $i) ?>"<?php if ($focus === 'qty_' . $i): ?> autofocus<?php endif; ?>><span class="bond-of" data-bond-of><?php if ($l['holds'] !== null): ?><?= $say('BOND', $putIn ? 'of_here' : 'of_there', $l['holds']) ?><?php endif; ?></span><span class="bond-over" data-bond-over role="status"></span></td>
       </tr>
 <?php endfor; ?>
     </tbody>

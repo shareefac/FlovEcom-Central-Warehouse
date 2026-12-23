@@ -11948,7 +11948,7 @@ final class Words
     ];
 
     /**
-     * CW-1308 (docs/decisions.md SC1-SC13): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
+     * CW-1308 (docs/decisions.md SC1-SC14): the scan bar of New take-out. The bar's own words, what the script says (looking .. several; %s: what was scanned,
      * then the line's number) and the server's one sentence for a scan that fills nothing (unknown .. none_held; %s: the place, or what was scanned).
      */
     public const BOND_SCAN = [
@@ -11961,6 +11961,7 @@ final class Words
         'retype' => 'Type the units of line %s again.',
         'typed' => '%s was typed in the scan box. Type how many you took in Units of line %s.',
         'several' => 'Products on %s',
+        'given' => 'No product was chosen on %s, so it is not on a line. Scan it again if you took some.',
         'full' => 'This form is full, so %s was not added. Save it with Take out, then scan it again on a new one.',
         'failed' => 'No answer for %s. Check the connection, then scan it again.',
         'refused' => 'CW could not look up %s. Scan it again, or choose the product on its line by hand.',
@@ -12025,6 +12026,7 @@ final class Words
         'correct_more' => 'That is more than was recorded: only a number below it is put right here. Record what is missing as a new put-in, take-out or move.',
         'correct_changed' => 'Someone put this line right at the same moment. Nothing was changed: look at the units it says now.',
         'form_counted' => 'What was counted is a whole number, 0 or more.',
+        'form_many' => 'One line has 1,000,000 units at most. A barcode is scanned in the product\'s box, not here.', // BondService::MAX_QTY
         'form_empty' => 'Fill in at least one line.',
         'form_used' => 'This form was saved already: open the record, or start a new form.',
         'bad_lines' => 'A line is not complete.',

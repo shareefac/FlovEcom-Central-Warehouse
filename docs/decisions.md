@@ -26161,11 +26161,11 @@ offer it: StockOps::formChoices (stock in, stock out, adjustments and the quick 
 filter), supplier returns, hand-overs and take-backs, repacks and Items to count (kind <> 'bond'). The Bond pages are its only way in. The count
 sheets' list filter (history, every warehouse ever) is left as it is: no count sheet can be at the bond.
 
-## The bonded warehouse: New take-out by scanning the place's label (CW-1308, branch `cw1308-scan-takeout`, 23 Dec 2026; SC1-SC13; no migration)
+## The bonded warehouse: New take-out by scanning the place's label (CW-1308, branch `cw1308-scan-takeout`, 23 Dec 2026; SC1-SC14; no migration)
 
 The owner, 23 Dec 2026: "i need the barcode scanner so when i scan the code i think you created qr code. it load the product then staff just have to
 enter in the qunity taken". The label's barcode holds the place's code only (BW29); a scanner is a keyboard that types it and sends Enter. Built on the
-dropdowns and lines of CW-1306 (BE1-BE27, the next section): what a take-out posts, its guards and its rights did not change.
+dropdowns and lines of CW-1306 (BE1-BE28, the next section): what a take-out posts, its guards and its rights did not change.
 
 **SC1. One bar over the lines.** New take-out (the release list's too) has one big box "Scan the place label" (partial bond_scan). It stands outside the
 form and its box has no name: nothing of it is sent and it never marks the form as changed. It is drawn hidden and shown by the script (app.js, block
@@ -26229,7 +26229,8 @@ asks for a line's units goes when they are there. The words are Words::BOND_SCAN
 refused form put right). A place's label with Enter in a product list is never a product's name: the list shuts and the bar takes the label (words that look
 like a label, "V2", are read as one there: the arrows or a tap choose a product then). In a line's place list the label chooses its place as before; one that
 the list does not have goes to the bar and gets a line of its own, unless a scan opened the list (SC6). A scanner that sends Tab: its Tab after a code counts as
-Enter in these lists. Only New take-out: put-ins, moves and counts keep BE2 as it is.
+Enter in these lists. Only New take-out has a bar to take it: on a put-in, a move and a count sheet what
+named nothing is selected in its list, and the next scan takes its place (BE28).
 
 **SC12. The note.** Enter in the note of New take-out does not send the form (a scanner's Enter would save it without the box just scanned): the cursor goes to
 the scan box. A place's label read there leaves the note and is looked up. It is told from words typed by hand by the time between its keys (less than 80
@@ -26239,11 +26240,19 @@ thousandths of a second, by the keys' own clock), so "box of A1-2" typed by a pe
 waits for its answer (BE21) are typed again, in order, where the cursor is when the answer has acted: the line's next list, its units, the box. When the answer
 chose nothing, a code goes to the bar, which says it is unknown; words typed by hand stay in their box, marked (BE21), and the label behind them gets a line of its
 own. A list someone opened by hand stays theirs: an answer of the bar fills another line and leaves the cursor in the list, and a question of the bar (which of the
-products of A3) waits until that list is shut. Take out pressed with words typed over a choice and a label still on its way: the list with the words is back and
+products of A3) waits until that list is shut and the units of its line are typed (SC14). Take out pressed with words typed over a choice and a label still on its way: the list with the words is back and
 that is all that is said; the label gets its line. A form started from a stock row (BE23) has the cursor on Take out after its units: a label read there goes to
 the bar and never presses it. The empty lines a phone does not draw have one rule, BE23's. The two key-by-key sets run on this: `tools/bond/js/scan.js` holds these cases.
 
-## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE27; no migration)
+**SC14. No scanned place leaves the page without a word (the joined release's fix round, 23 Dec 2026).** The products of a place with several were asked, and a press on
+Take out shut that list and saved the form without the place. Now: a press on Take out that shuts them sends nothing and names the place; shut in any way without a choice, the bar
+says "No product was chosen on A3, so it is not on a line." The next press on Take out is not held: it was said, and what is on the form is seen. The labels
+read behind an Enter that still waits for its answer were dropped when a press elsewhere (the note, the units, Take out) shut the list: the bar looks them up; one without its Enter
+yet stands in the scan box. Escape and Close still give up all of it (BE21). After a choice, and when the form is full, the cursor is in the scan box at once, also while
+the next label of the row is looked up: a label read right then was typed into the hidden list and lost. A question of the bar that waited for a list opened by hand
+waits for the units of that line too: it opened over them and took the figures as a search.
+
+## The bonded warehouse: the pages easier for the daily job (CW-1306, branch `cw1306-bond-easy`, 23 Dec 2026; BE1-BE28; no migration)
 
 The owner after his first real use (23 Dec 2026): "the dropdown needs serious work. show the drop down list as normal drop down with search bar so
 easy to search the product with product name and all. also do a walkthrough and make sure alignment and see how can we make things easier to use and
@@ -26337,7 +26346,8 @@ sent and the list comes back with the words. Units: only real thousands are take
 (they were read as 36 and 15). A copied empty line is empty also when something was typed before the script came. Enter and a scan only ever tick in
 "Allow items", a click unticks: a label scanned twice stays ticked and says so. The keys that come after an Enter whose answer is still on its way (the
 next label of a scanner) are kept and fed on in order: the next list, the units (figures only), the next line; the label of the only place, filled in by
-itself meanwhile, is that place; when nothing was chosen, letters go on with the words and a whole scan is dropped, it is no part of them. An Enter
+itself meanwhile, is that place; when nothing was chosen, letters go on with the words and a whole scan is dropped, it is no part of them (New take-out: its bar takes
+the scan, SC13, SC14; the other forms: BE28). An Enter
 held down chooses once.
 
 **BE22. A correction asks what the number should have been.** "Units to put back" was the difference: who recorded 3,600 for 360 typed 360, and 3,240
@@ -26364,7 +26374,7 @@ shelf") is named exactly. A refusal for more than there is marks the line where 
 
 **BE26. The lists search as the dropdowns do.** Bond stock (by place and by item), Put-ins, Take-outs, Moves, Bond counts, Journal, Allowed items and the
 files find an item by words in any order, a barcode (zeros in front or not) or a CW number however it is written (BondChoices::matches), beside what
-they found before (the words as one piece, a record's number, a place). Take-outs has the same filter line (BE13): "+ New take-out" is its one main button.
+they found before (the words as one piece, a record's number, a place). A place's code ("A1", "A1-", "E2") is searched as it is written only (BE28). Take-outs has the same filter line (BE13): "+ New take-out" is its one main button.
 
 **BE27. A place counted from its row, and the words of the warehouse's own counts (joined release, 23 Dec 2026).** Places: "Count this place" on a place that
 can be counted (on, holds stock, no line of it switched on, not being counted), for bond.record: the new count opens with it chosen (`?place=`; one that is not
@@ -26377,6 +26387,16 @@ Words only (actions, rights, addresses, codes and the database keep their names)
 | Abandon this count, Abandon; Abandoned | Stop this sheet; Stopped ("Cancel" is there the cancelling of a final sheet) |
 | Close its opening; Opening; Closed, Open | First stock-in is finished; First stock-in; Finished, Not finished |
 | Journal | History |
+
+**BE28. The fix round after the joined release's two checkers (23 Dec 2026).**
+A place typed in a search is that place: the names are searched with their spaces taken out too, so "A1" listed "Banana 10mg" on B1 and "E2" found "Pineapple Ice 20mg".
+A list in which an Enter found nothing has its text selected on every form (it was so on New take-out only): the next scan was typed on behind the unknown one, and every scan after it.
+A refusal names the place ("(A3)") and puts the cursor in the box that is wrong, a move's From or To; a full place marks the line it goes over at and names its item.
+A form whose record is made never makes another one: sent again with other lines (the browser's Back, a line more) it was refused once with a new key in it, and the
+next press booked the first lines a second time. It keeps its key, is refused each time, and gives the way to its record and to a new form.
+More than BondService::MAX_QTY units on one line, or counted, is said as that (form_many; it was "A line is not complete"). The Units and Counted boxes take 20 characters: a barcode
+read into them was cut to 7 figures by the box, and those could pass for a number of units.
+A count sheet that came back has the cursor on the reason, the count or the item that is asked for, and the number it says is the sheet's own line, also with an empty one before it.
 
 ## The bonded warehouse: the places named by bay, level and line (CW-1283, branch `cw1283-bond-names`, 21 Dec 2026; BW68-BW72; migration 0108)
 

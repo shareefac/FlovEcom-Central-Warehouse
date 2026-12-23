@@ -49,7 +49,7 @@ $side = $another === null ? null : $partial('bond_new', ['href' => $another, 'la
 </section>
 
 <?php if ($open): ?>
-<?= $partial('bond_count_sheet', ['rec' => $rec, 'heldNow' => $heldNow, 'names' => $names, 'admitted' => $admitted, 'typed' => $typed, 'canRecord' => $canRecord, 'csrf' => $csrf, 'reveal' => $reveal ?? false]) ?>
+<?= $partial('bond_count_sheet', ['rec' => $rec, 'heldNow' => $heldNow, 'names' => $names, 'admitted' => $admitted, 'typed' => $typed, 'canRecord' => $canRecord, 'csrf' => $csrf, 'reveal' => $reveal ?? false, 'focus' => $focus ?? '']) ?>
 <?php elseif ($rec['lines'] !== []): ?>
 <section class="card bond-lines" aria-label="<?= $word('BOND', 'lines') ?>">
   <div class="table-wrap">

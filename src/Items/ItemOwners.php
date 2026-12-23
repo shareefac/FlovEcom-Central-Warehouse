@@ -454,7 +454,7 @@ final class ItemOwners
             $out = ['added' => 0, 'already' => 0, 'bill' => null, 'bills' => []];
             // CW-1279 fix round 2 (#12, BW50): none of them admitted to the bond (under their rows, as add())
             foreach (\CW\Bond\BondGuard::admittedNow($db, $sorted) as $bonded) {
-                throw new CwException('bond_item', ($codes[$bonded] ?? "item {$bonded}") . ' is admitted to the bonded warehouse (our own stock): nothing written', 409);
+                throw new CwException('bond_item', ($codes[$bonded] ?? "item {$bonded}") . ' is allowed in the bonded warehouse (our own stock): nothing written', 409);
             }
             foreach ($sorted as $sku) {
                 if (!isset($codes[$sku])) {
