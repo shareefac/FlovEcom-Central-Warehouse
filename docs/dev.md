@@ -1439,7 +1439,8 @@ The purchase order's draft draws the same contract on its paper (`docs/decisions
 figures under the packs box (`[data-kg-units][data-words]`, `data-kg-pack-of` on a line without a supplier item), the totals a `dl`
 (`[data-kg-vat-rows]` on it, a VAT code a `div[data-kg-vat-row]` drawn before `[data-kg-vat-end]`; `[data-kg-total="vat"]`). The old
 one-page form stays while `po.draft_look = form`. A line without a price (`docs/decisions.md` SP7-SP10): `[data-kg-need]` ("Type the price") in the price
-cell, `td.kg-noprice`; `data-kg-offer` / `-offer-put` on a new line (what CW put in: the exact price of one unit, "100000/3", the choice's `data-unit`; the box's text); Confirm's question is
+cell, `td.kg-noprice`; `data-kg-offer` / `-offer-put` on a new line (what CW put in: the exact price of one unit, "100000/3", the choice's `data-unit`; the box's text), `data-kg-copied` on one copied from the line above whose price is not typed over; the form's hidden
+`prices_from` (whose prices its lines hold: the page's Confirm asks for a Save when the supplier box is another); Confirm's question is
 `po_free_ask` (`input[data-po-free]`, field `free`, the stamp of `PurchaseOrders::freeStamp()`: one hash a line, `-` between). JS: `run_kg.js` with `page({ kind: 'po', paper: true })` (lookpaper's copy of the harness,
 `/root/cw_work/lookpaper_20261118/js_harness/`).
 Who is here on a draft order (`docs/decisions.md` LV18-LV25, setting `live.mode`): the element the script starts on carries `data-live`

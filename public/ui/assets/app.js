@@ -2359,14 +2359,14 @@
       become(tr, { si: a('data-si'), sku: a('data-sku'), u: a('data-upp'), upp: a('data-upp') || '1', name: a('data-name') || a('data-label'), code: a('data-code'),
         pack: a('data-pack'), their: a('data-their'), stock: a('data-stock'), coming: a('data-coming') }); // its stock too (KG34, KG35)
       // The new product's price. An order's line never keeps the old one's (SP8): the box is emptied when the new product has none, unless it is
-      // a line not saved yet whose price the person typed on it (one that came with a copy goes; a new line saved by itself is not that any more
-      // once its add went).
+      // a line not saved yet whose price the person typed on it (one that came with a copy goes; so does any while each box is saved by itself:
+      // LS12).
       var price = cellIn(tr, 'price');
       var given = a('data-price');
       if (price && given !== '') {
         price.value = given;
       } else if (price && orders && (!tr.hasAttribute('data-kg-new') || tr.hasAttribute('data-kg-replace') || offered(tr, price) || tr.hasAttribute('data-kg-copied')
-        || (liveSave() && !kb.live.removable(tr)))) {
+        || liveSave())) {
         price.value = '';
       }
       tr.removeAttribute('data-kg-copied');
@@ -9812,8 +9812,9 @@
     // change (kb.live): a box left (Tab, Enter, the arrows, a click elsewhere), a line removed (x, Alt/Option+R, ticked Delete), a product
     // picked (a new line), a product changed in place, Undo (my own removed lines, put back by the server with a new id), a box filled by a
     // key. Here:
-    //  - liveQueue: my saves, ONE on its way, in order; two waiting saves of the same line become one (the version of the first: the version
-    //    the line had at my first key in it; what was said last wins, and a product takes its pack and price with it: merged()); my own new
+    //  - liveQueue: my saves, ONE on its way, in order; two waiting saves of figures of the same line become one (the version of the first: the
+    //    version the line had at my first key in it; what was said last wins); a line's change of product is a save of its own, alone: after what
+    //    was typed before it, and what is typed after it waits for its answer (changeOf()); my own new
     //    version is carried to the next save of that line; no answer: tried again after each
     //    of data-live-retry-ms (then the last again), the bar saying so (data-live-offline); every request is the same
     //    when sent twice (the server: a stored value is no change, an add and an undo carry their key, a line gone is removed once);
@@ -9919,7 +9920,7 @@
       // An add of this new line that went at least once (on its way, or waiting to be sent again after no answer): maybe on the draft already.
       var sentAdd = function (tr) { return queue.concat(flying ? [flying] : []).some(function (x) { return x.op === 'add' && x.tr === tr && (x === flying || !!x.read); }); };
       // Its box holds a newer figure that waits to be saved: the refusal of the older one is not about it.
-      var newer = function (it, k) { return it.op === 'set' && queue.some(function (q) { return q.tr === it.tr && q.op === 'set' && q.f[k] !== undefined; }); };
+      var newer = function (it, k) { return it.op === 'set' && queue.slice(queue.indexOf(it) + 1).some(function (q) { return q.tr === it.tr && q.op === 'set' && q.f[k] !== undefined; }); };
       // A save refused without a choice (a figure that is not one): every box it carried stays marked not saved, sent again when left.
       var markBad = function (it) {
         var boxes = it.el ? [it.el] : (it.op === 'add' && it.tr ? cells(it.tr) : Object.keys(it.f || {}).filter(function (k) { return !newer(it, k); }).map(function (k) { return cellFor(it.tr, k); }));
@@ -10067,6 +10068,19 @@
         });
         return f;
       };
+      // Items per pack typed on the line of $it, no price of mine: the price shown is still the one of the pack before. My whole line then goes as
+      // that pack, and the one typed after it on its own: the server works its price out (SP8). That pack, else ''. $it: my newest change of
+      // product, else my save asked about; $more: my saves taken with it.
+      var packBefore = function (it, more) {
+        var held = /^sku ([0-9]+) x ([0-9]+)$/.exec(it.product ? keyOf(it.f) : it.on || '');
+        var upp = cellFor(it.tr, 'upp');
+        var now = upp ? upp.value.trim().replace(/^0+/, '') : '';
+        if (!held || held[1] !== it.tr.getAttribute('data-sku') || !/^[1-9][0-9]*$/.test(now) || now === held[2] || typed(cellFor(it.tr, 'price'))
+          || (!it.product && [it].concat(more).some(function (q) { return q.f.price !== undefined; }))) {
+          return '';
+        }
+        return held[2];
+      };
       // "Use mine" on a line: my save goes on the version now ($rev). The draft holds the product and pack it was made on: each box I did not type in
       // takes the draft's value, one I typed in goes with it. Another product or pack: my whole line goes as my page shows it (never my price or
       // packs alone onto theirs), and what else of mine waited on the line with it.
@@ -10077,7 +10091,7 @@
         var others = queue.filter(function (q) { return q.tr === tr && q.op === 'set' && !q.product; });
         var boxes = cells(tr).filter(function (el) { return el.getAttribute('data-kg-cell') !== 'item'; });
         var nameOf = function (el) { return { qty: 'packs', price: 'price', upp: 'upp' }[el.getAttribute('data-kg-cell')]; };
-        var same = !s || keyOf(product(s)) === it.on;
+        var same = s ? keyOf(product(s)) === it.on : !it.cut; // (gone meanwhile: the server says so)
         queue = queue.filter(function (q) { return others.indexOf(q) < 0 && (same || q !== chg); });
         tr.setAttribute('data-live-at', String(rev));
         if (same && chg && it.product) {
@@ -10112,6 +10126,7 @@
             g.show(tr, it.cut);
             words(tr, lost.length > 0 ? text(say('typed-for'), [lost.join(', '), theirName]) : '');
           }
+          var pack = packBefore(chg || it, others);
           it.f = whole(tr);
           it.product = true;
           it.name = tr.getAttribute('data-name') || '';
@@ -10119,6 +10134,10 @@
             unmarkBad(el);
             el.setAttribute('data-live-was', el.value);
           });
+          if (pack !== '') {
+            it.f.u = pack;
+            cellFor(tr, 'upp').setAttribute('data-live-was', pack); // (typed: it goes once this is saved)
+          }
         }
         it.rev = rev;
         it.cut = null;
@@ -10244,6 +10263,10 @@
               it.f.u = it.tr.getAttribute('data-u');
             }
             keep(it.tr); // every box's value as sent (items per pack too): typing after it is told apart
+            if (it.pack) { // "Put it back": the pack its price is for, the one typed after it (packBefore)
+              it.f.u = it.pack;
+              upp.setAttribute('data-live-was', it.pack);
+            }
             it.tr.setAttribute('data-live-on', keyOf(it.f));
           }
           each(Object.keys(it.f || {}), function (k) { body.append(k, String(it.f[k])); });
@@ -10385,6 +10408,25 @@
             it.cut = it.op === 'set' ? back.chg.face : null; // my line as it was before that choice, if I use mine
             refused(it, clash);
           }
+          return;
+        }
+        var theirs = clash && it.op === 'set' && !it.product && !going && code !== 'line_gone' && code !== 'line_conflict'
+          ? node.querySelector('[data-live-part="lines"] tr[data-uid="' + uidOf(it.tr) + '"]') : null;
+        if (theirs && keyOf(product(theirs)) !== it.on) {
+          // Figures for a product no longer on the line, refused by the one a colleague put there (its pack has no other items per pack): not asked,
+          // the line is drawn as it is stored and says what was not saved.
+          var figures = [];
+          var mine = queue.filter(function (q) { return q.tr === it.tr && q.op === 'set'; });
+          each([it].concat(mine), function (q) { each(Object.keys(q.f), function (k) { figures.push(q.f[k]); }); });
+          each(cells(it.tr), function (el) {
+            if (el.getAttribute('data-kg-cell') !== 'item' && el.value !== was(el)) {
+              figures.push(el.value);
+            }
+          });
+          queue = queue.filter(function (q) { return mine.indexOf(q) < 0; });
+          var before = it.tr.getAttribute('data-name') || '';
+          halt();
+          words(asStored(it.tr, node), text(say('typed-for'), [figures.join(', '), before]));
           return;
         }
         if (clash && it.tr) {
@@ -10914,10 +10956,11 @@
             }
             f.packs = vals.qty || '1';
             f.price = vals.price || '';
+            var pack = packBefore(changeOf(tr) || it, queue.filter(function (q) { return q.tr === tr && q.op === 'set'; }));
             tr.removeAttribute('data-uid');
             tr.setAttribute('data-kg-new', '');
             queue = queue.filter(function (q) { return q.tr !== tr; }); // the add says all the line holds: nothing more waits for the line gone
-            enqueue({ op: 'add', tr: tr, f: f, key: key() }, true);
+            enqueue({ op: 'add', tr: tr, f: f, key: key(), pack: pack }, true);
           } else if (choice === 'leave' && it.op === 'add' && changeOf(it.tr)) {
             queue = queue.filter(function (q) { return q.tr !== it.tr; }); // left as it is: my new line is another product since, added as that
             enqueue({ op: 'add', tr: it.tr, f: {}, key: key() });
@@ -11351,7 +11394,9 @@
           if (changeOf(tr)) {
             return; // what the boxes hold was typed for a product not saved yet: it stays with the line
           }
-          choice = { tr: tr, face: g.face(tr), sent: {}, before: {}, on: tr.getAttribute('data-live-on') };
+          var price = cellFor(tr, 'price');
+          choice = { tr: tr, face: g.face(tr), sent: {}, before: {}, on: tr.getAttribute('data-live-on'),
+            price: price && price.value !== tr.getAttribute('data-kg-offer-put') && !tr.hasAttribute('data-kg-copied') ? price.value.trim() : '' };
           var fresh = tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid');
           each(cells(tr), function (el) {
             var cell = el.getAttribute('data-kg-cell');
@@ -11371,6 +11416,11 @@
         product: function (tr) {
           var add = queue.concat(flying ? [flying] : []).filter(function (x) { return x.op === 'add' && x.tr === tr; })[0];
           if (tr.hasAttribute('data-kg-new') && !tr.getAttribute('data-uid') && (!add || !add.read)) {
+            var mine = choice && choice.tr === tr ? choice : null;
+            choice = null;
+            if (mine && mine.price !== '') {
+              words(tr, text(say('typed-for'), [mine.price, mine.face.it.name])); // typed on it for the product before (SP8)
+            }
             if (add) {
               add.f = {}; // not sent yet: it goes with the product it holds now
             } else {
