@@ -10721,8 +10721,9 @@
               if (srow.getAttribute('data-rev') !== base) {
                 behind = true;
                 markRow(mine, 'changed-by', srow.getAttribute('data-by-name') || say('someone'));
-              } else if (!changeOf(mine) && keyOf(product(srow)) === mine.getAttribute('data-live-on')) {
+              } else if (!changeOf(mine) && !mine.hasAttribute('data-live-hold') && keyOf(product(srow)) === mine.getAttribute('data-live-on')) {
                 // My own save is in and only another box holds typing: the boxes I typed nothing in show what is stored (another pack has another price).
+                // (Not in the answer that refuses a figure of mine: its box is marked after this.)
                 each(cells(mine), function (el) {
                   var cell = el.getAttribute('data-kg-cell');
                   var name = { qty: 'packs', price: 'price', upp: 'upp' }[cell];
