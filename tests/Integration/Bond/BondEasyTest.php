@@ -36,17 +36,12 @@ final class BondEasyTest extends KernelUiTestCase
         return Caller::system('bond_test');
     }
 
-    private static function key(string $kind = ''): string
-    {
-        return bin2hex(random_bytes(16));
-    }
-
     private static function place(string $code): int
     {
         return (int) (self::$db->value('SELECT id FROM bond_place WHERE code = ?', [$code]) ?? self::fail("no place {$code}"));
     }
 
-    private static function code(int|string $sku): string
+    private static function cwNo(int|string $sku): string
     {
         return sprintf('CW-%06d', (int) $sku);
     }
@@ -136,19 +131,19 @@ final class BondEasyTest extends KernelUiTestCase
         // Nothing typed: every allowed item, the ones with stock here first, each with its units here and the text its box posts
         $all = $get(['kind' => 'put_in']);
         self::assertSame('', self::says($all));
-        self::assertSame([[self::code($elux), Words::say('BOND', 'n_here', '403'), self::code($elux) . ' Elux Legend Banana Ice 20mg Nic Salt'],
-            [self::code($blue), Words::say('BOND', 'n_here', '1,383'), self::code($blue) . ' Gummy <b>Bear</b> Blue Razz & Co 5mg'],
-            [self::code($none), Words::say('BOND', 'n_here', '0'), self::code($none) . ' Aaa Elux Cola 10mg']], self::rows($all));
+        self::assertSame([[self::cwNo($elux), Words::say('BOND', 'n_here', '403'), self::cwNo($elux) . ' Elux Legend Banana Ice 20mg Nic Salt'],
+            [self::cwNo($blue), Words::say('BOND', 'n_here', '1,383'), self::cwNo($blue) . ' Gummy <b>Bear</b> Blue Razz & Co 5mg'],
+            [self::cwNo($none), Words::say('BOND', 'n_here', '0'), self::cwNo($none) . ' Aaa Elux Cola 10mg']], self::rows($all));
         self::assertStringNotContainsString('<b>', $all->body, 'a name is text');
         self::assertSame(['Elux Legend Banana Ice 20mg Nic Salt', 'Gummy <b>Bear</b> Blue Razz & Co 5mg', 'Aaa Elux Cola 10mg'], self::texts($all, '//li/span[@class="bp-name"]'),
             'the full name, never cut');
         self::assertStringNotContainsString('£', $all->text());
 
         // Words of the name in any order; a CW number; a barcode as the scanner sends it (with its zeros in front): that one, named exactly
-        self::assertSame([self::code($elux)], array_column(self::rows($get(['kind' => 'put_in', 'q' => 'ice banana legend'])), 0));
-        foreach (['CW-' . $elux, (string) self::code($elux), '5056168833443', '05056168833443'] as $q) {
+        self::assertSame([self::cwNo($elux)], array_column(self::rows($get(['kind' => 'put_in', 'q' => 'ice banana legend'])), 0));
+        foreach (['CW-' . $elux, (string) self::cwNo($elux), '5056168833443', '05056168833443'] as $q) {
             $r = $get(['kind' => 'put_in', 'q' => $q]);
-            self::assertSame(self::code($elux), self::rows($r)[0][0] ?? null, $q);
+            self::assertSame(self::cwNo($elux), self::rows($r)[0][0] ?? null, $q);
             self::assertSame('1', $this->one($r, '//li[@data-exact]')->getAttribute('data-exact'), "{$q}: named exactly");
             self::assertSame((string) $elux, $this->one($r, '//li[@data-exact]')->getAttribute('data-sku'));
         }
@@ -185,8 +180,8 @@ final class BondEasyTest extends KernelUiTestCase
         $this->putIn($ice, 'A3', 20);
         foreach (['take_out', 'move'] as $kind) {
             $r = $get($kind);
-            self::assertSame([[self::code($ice), Words::say('BOND', 'n_in_bond', '120'), self::code($ice) . ' Banana Ice 20mg'],
-                [self::code($blue), Words::say('BOND', 'n_in_bond', '3,600'), self::code($blue) . ' Blue Razz Gummy Bear 5mg']], self::rows($r), $kind);
+            self::assertSame([[self::cwNo($ice), Words::say('BOND', 'n_in_bond', '120'), self::cwNo($ice) . ' Banana Ice 20mg'],
+                [self::cwNo($blue), Words::say('BOND', 'n_in_bond', '3,600'), self::cwNo($blue) . ' Blue Razz Gummy Bear 5mg']], self::rows($r), $kind);
             self::assertSame(['', 'A1-2'], array_map(static fn (\DOMNode $li): string => $li instanceof \DOMElement ? $li->getAttribute('data-one') : '?',
                 iterator_to_array(self::xp($r)->query('//li') ?: [])), 'the only place that holds it, for the script to fill in');
             self::assertSame(Words::BOND['pick_no_held'], self::says($get($kind, 'cola')), 'allowed, but the bond holds none');
@@ -213,7 +208,7 @@ final class BondEasyTest extends KernelUiTestCase
         $asked = static fn (): int => (int) self::$db->one("SHOW SESSION STATUS LIKE 'Com_select'")['Value'];
         $sku = (int) self::$db->value('SELECT MIN(active_sku_id) FROM bond_item');
         foreach (['put_in' => fn () => $c->products($this->bondId, 'put_in', 'elux 20mg', true), 'take_out' => fn () => $c->products($this->bondId, 'take_out', 'elux'),
-            'move' => fn () => $c->products($this->bondId, 'move'), 'count' => fn () => $c->products($this->bondId, 'count', self::code($sku)), 'allow' => fn () => $c->toAllow('elux flavour'),
+            'move' => fn () => $c->products($this->bondId, 'move'), 'count' => fn () => $c->products($this->bondId, 'count', self::cwNo($sku)), 'allow' => fn () => $c->toAllow('elux flavour'),
             'into' => fn () => $c->placesInto($this->bondId), 'into a1' => fn () => $c->placesInto($this->bondId, 'a1-1'), 'from' => fn () => $c->placesFrom($this->bondId, $sku)] as $what => $list) {
             $before = $asked();
             $list();
@@ -311,20 +306,20 @@ final class BondEasyTest extends KernelUiTestCase
         }
 
         // A refused put-in comes back with every line, the long name whole, the refused line marked, its figure and the cursor in its units
-        $text = self::code($ice) . ' ' . $long;
-        $sent = ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '4', 'note' => 'from the van', 'item_1' => self::code($blue), 'place_1' => 'a2', 'qty_1' => '10',
+        $text = self::cwNo($ice) . ' ' . $long;
+        $sent = ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '4', 'note' => 'from the van', 'item_1' => self::cwNo($blue), 'place_1' => 'a2', 'qty_1' => '10',
             'item_2' => mb_substr($text, 0, 160), 'place_2' => 'A3', 'qty_2' => '404'];
         $r = $web->post('/ui/bond/put-ins', $sent);
         self::assertSame(409, $r->status, $r->describe());
         $f = $r->form('/ui/bond/put-ins');
-        self::assertSame(['4', 'from the van', self::code($blue), 'a2', '10', $text, 'A3', '404'],
+        self::assertSame(['4', 'from the van', self::cwNo($blue), 'a2', '10', $text, 'A3', '404'],
             [$f['rows'] ?? null, $f['note'] ?? null, $f['item_1'] ?? null, $f['place_1'] ?? null, $f['qty_1'] ?? null, $f['item_2'] ?? null, $f['place_2'] ?? null, $f['qty_2'] ?? null]);
         self::assertSame([Words::say('BOND', 'of_here', '1,400'), Words::say('BOND', 'of_here', '403'), '', ''], self::texts($r, '//span[@data-bond-of]'), 'of 1,400 here, of 403 here');
         self::assertSame('item_2', (string) self::xp($r)->evaluate('string(//tr[contains(@class, "bond-bad")]//input/@name)'), 'the refused line is marked');
         self::assertSame('qty_2', (string) self::xp($r)->evaluate('string(//input[@autofocus]/@name)'));
 
         // A second put-in of an item on a level: the server asks for the reason, the box comes with the refusal, the cursor in it
-        $again = ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '3', 'item_1' => self::code($blue), 'place_1' => 'A1-2', 'qty_1' => '5'];
+        $again = ['csrf' => $t, 'form_key' => bin2hex(random_bytes(16)), 'rows' => '3', 'item_1' => self::cwNo($blue), 'place_1' => 'A1-2', 'qty_1' => '5'];
         $asks = $web->post('/ui/bond/put-ins', $again);
         self::assertSame('reason_required', $asks->errorCode(), $asks->describe());
         self::assertTrue($this->one($asks, '//input[@name="reason"]')->hasAttribute('autofocus'));
@@ -368,11 +363,11 @@ final class BondEasyTest extends KernelUiTestCase
             return [$f['item_1'] ?? null, $f['place_1'] ?? null, $f['qty_1'] ?? null, self::texts($r, '//span[@data-bond-of]')[0] ?? null,
                 (string) self::xp($r)->evaluate('string(//input[@autofocus]/@name)')];
         };
-        self::assertSame([self::code($ice) . ' Banana Ice 20mg', 'A3', '', Words::say('BOND', 'of_there', '20'), 'qty_1'], $line($box(['sku' => (string) $ice, 'place' => 'A3'])),
+        self::assertSame([self::cwNo($ice) . ' Banana Ice 20mg', 'A3', '', Words::say('BOND', 'of_there', '20'), 'qty_1'], $line($box(['sku' => (string) $ice, 'place' => 'A3'])),
             'the product and the place filled in, "of 20 there", the cursor in Units');
-        self::assertSame([self::code($blue) . ' Blue Razz Gummy Bear 5mg', 'A1-2', '', Words::say('BOND', 'of_there', '3,600'), 'qty_1'], $line($box(['sku' => (string) $blue])), 'one place only: filled in');
-        self::assertSame([self::code($ice) . ' Banana Ice 20mg', '', '', '', 'place_1'], $line($box(['sku' => (string) $ice])), 'two places: asked');
-        self::assertSame([self::code($ice) . ' Banana Ice 20mg', '', '', '', 'place_1'], $line($box(['sku' => (string) $ice, 'place' => 'A1-2'])), 'a place that holds none of it is never filled in');
+        self::assertSame([self::cwNo($blue) . ' Blue Razz Gummy Bear 5mg', 'A1-2', '', Words::say('BOND', 'of_there', '3,600'), 'qty_1'], $line($box(['sku' => (string) $blue])), 'one place only: filled in');
+        self::assertSame([self::cwNo($ice) . ' Banana Ice 20mg', '', '', '', 'place_1'], $line($box(['sku' => (string) $ice])), 'two places: asked');
+        self::assertSame([self::cwNo($ice) . ' Banana Ice 20mg', '', '', '', 'place_1'], $line($box(['sku' => (string) $ice, 'place' => 'A1-2'])), 'a place that holds none of it is never filled in');
         self::assertSame(['', '', '', '', 'item_1'], $line($box(['sku' => '999999', 'place' => '<b>'])));
 
         // Saved: its record, with "Another take-out" beside it; the same for the other two kinds
@@ -413,7 +408,7 @@ final class BondEasyTest extends KernelUiTestCase
         foreach (self::rows($list) as [$code, $right]) {
             $off[$code] = $right;
         }
-        self::assertEquals([self::code($a) => '', self::code($b) => '', self::code($c) => '', self::code($old) => Words::BOND['pick_off_allowed'], self::code($own) => Words::BOND['pick_off_own']], $off);
+        self::assertEquals([self::cwNo($a) => '', self::cwNo($b) => '', self::cwNo($c) => '', self::cwNo($old) => Words::BOND['pick_off_allowed'], self::cwNo($own) => Words::BOND['pick_off_own']], $off);
         self::assertSame(2, self::xp($list)->query('//li[@data-off]')->length);
         self::assertSame(Words::BOND['pick_no_item'], self::says($web->get('/ui/bond/choices/admit', ['q' => 'no such thing'])));
 
@@ -424,7 +419,7 @@ final class BondEasyTest extends KernelUiTestCase
         $r = $web->post('/ui/bond/items', ['csrf' => $t, 'do' => 'admit', 'items' => "{$a},{$old},{$c}", 'item' => '', 'note' => 'the first lines']);
         self::assertSame(409, $r->status, $r->describe());
         self::assertSame('already_admitted', $r->errorCode());
-        self::assertStringContainsString(self::code($old), self::texts($r, '//main//p[@role="alert"]')[0] ?? '', 'names the item');
+        self::assertStringContainsString(self::cwNo($old), self::texts($r, '//main//p[@role="alert"]')[0] ?? '', 'names the item');
         self::assertSame([$n, $m], [$rows(), $audit()], 'none of them');
         self::assertSame(["{$a},{$old},{$c}", 'the first lines'], [$r->form('/ui/bond/items')['items'] ?? null, $r->form('/ui/bond/items')['note'] ?? null]);
         self::assertCount(3, self::texts($r, '//ul[@data-bond-ticked]/li[@data-sku]'));
@@ -512,7 +507,7 @@ final class BondEasyTest extends KernelUiTestCase
     {
         $this->makeBond();
         $web = $this->signIn($this->uiUser('stock_controller'));
-        $row = static fn (int $id, string $name, array $more): array => $more + ['sku_id' => $id, 'code' => self::code($id), 'name' => $name, 'here' => ['on_hand' => 0, 'allocated' => 0, 'held' => 0, 'incoming' => 0],
+        $row = static fn (int $id, string $name, array $more): array => $more + ['sku_id' => $id, 'code' => self::cwNo($id), 'name' => $name, 'here' => ['on_hand' => 0, 'allocated' => 0, 'held' => 0, 'incoming' => 0],
             'bond_on_hand' => 4500, 'paid_short' => 0, 'packs_waiting' => 0, 'holds_short' => 0, 'deficit' => 0, 'suggest' => 0, 'oldest_waiting_at' => null, 'orders' => [],
             'places' => [['place_id' => 1, 'code' => 'A1-1', 'name' => 'A1-1', 'qty' => 4500], ['place_id' => 2, 'code' => 'A2', 'name' => 'A2', 'qty' => 7]]];
         $all = [$row(1, 'Waited for', ['paid_short' => 5, 'packs_waiting' => 5, 'suggest' => 5, 'oldest_waiting_at' => '2026-12-18T09:00:00+00:00']), $row(2, 'In a basket', ['holds_short' => 2]),
