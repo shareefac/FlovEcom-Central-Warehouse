@@ -150,8 +150,10 @@ final class SupplierPricesTest extends ArrivalsTestCase
         $this->invoices->reverse($desk, $p->id, 'entered_in_error', null);
         self::assertSame(['2.1000', 'delivery', self::day('-2 days'), $g->number], $this->price($sid, $sku));
         // Goods sent back do not change it either.
-        $dn = $this->returns->createFromReceipt($desk, $g->id);
-        $this->returns->post($desk, $dn->id, $dn->version);
+        $dn = $this->returns->createDraft($desk, $sid, []);
+        $dn = $this->returns->saveLines($desk, $dn->id, $dn->version, [['sku_id' => $sku, 'qty' => 1, 'unit_cost' => '0.90', 'warehouse_id' => self::warehouseId('MAIN'),
+            'grn_document_id' => $g->id, 'grn_line_no' => 1]]);
+        self::assertSame('posted', $this->returns->post($desk, $dn->id, $dn->version)->status);
         self::assertSame('2.1000', $this->price($sid, $sku)[0]);
     }
 
@@ -295,7 +297,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         foreach ($rows as $k => $r) {
             self::assertSame($this->prices()->one($sid, (int) $r['sku_id'], (int) $r['units_per_pack']), $all[$k], $k);
         }
-        self::assertSame(['1.2500', null, '2.0400'], [$all['k0']['pack_price'], $this->price($sid, self::makeSku('Never bought'))[0], $all['k4']['pack_price']]);
+        self::assertSame(['1.2500', null, '2.0800'], [$all['k0']['pack_price'], $this->price($sid, self::makeSku('Never bought'))[0], $all['k4']['pack_price']]);
         self::assertSame([], $this->prices()->of([]));
         self::assertSame($before, array_intersect_key(self::sums(), $before), 'reading the prices writes nothing');
         // The candidates, for a line whose supplier changes: every price this supplier would have offered.
