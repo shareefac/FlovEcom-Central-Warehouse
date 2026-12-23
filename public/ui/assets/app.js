@@ -6081,7 +6081,10 @@
       if (!opened || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey) {
         return;
       }
-      if (enterNext && waiting && ev.target === find) {
+      if (ev.key === 'Enter' && ev.repeat && ev.target === find) {
+        ev.preventDefault(); // held down: one Enter is one choice, not the first of the next list too
+        ev.stopPropagation();
+      } else if (enterNext && waiting && ev.target === find) {
         if (ev.key === 'Enter' || ev.key.length === 1) {
           later.push(ev.key);
         } else if (ev.key !== 'Backspace' || later.length === 0) {

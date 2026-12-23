@@ -4550,7 +4550,8 @@ table.bond-form-lines td.num input.short { width: 7rem; max-width: 100%; margin:
 .bond-total { margin: 0; color: var(--ink); font: 600 14px/20px var(--font); font-variant-numeric: tabular-nums; }
 .bond-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
 .bond-form > fieldset.bond-words-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 14px; align-items: start; }
-.bond-form > fieldset.bond-words-two > label { align-content: start; max-width: none; } /* the note ends where the table ends */
+.bond-form > fieldset.bond-words-two > label { align-content: start; max-width: none; }
+.bond-form > fieldset.bond-words-two > label:only-of-type { grid-column: 1 / -1; } /* the note alone: as wide as the lines above it */
 
 /* The lists: the search, From, To and Show stand on one foot line at one height; the number and its date have their room; names in full, one under
    the other; what a row offers (Take out, Correct, Change) a small button at its end. */

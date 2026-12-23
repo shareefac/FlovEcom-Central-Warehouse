@@ -8,6 +8,7 @@ use CW\Bond\BondChoices;
 use CW\Bond\BondService;
 use CW\Caller;
 use CW\Tests\Support\KernelUiTestCase;
+use CW\Tests\Support\StatementHook;
 use CW\Tests\Support\UiResponse;
 use CW\Ui\Controller\BondController;
 use CW\Ui\Words;
@@ -309,6 +310,37 @@ final class BondEasyFixTest extends KernelUiTestCase
         $one = $this->putIn($this->allowed('Cola Ice 20mg', 5), 'A3', 1);
         self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '1'), $web->get("/ui/bond/put-ins/{$one}")->text());
         self::assertStringNotContainsString('1 units', $web->get("/ui/bond/put-ins/{$one}")->text());
+    }
+
+    /** Another correction of the same line between the reading of its number and the lock (BE22): what would be left is not what was asked for, nothing is changed. */
+    public function testACorrectionWithAnotherOneInBetweenChangesNothing(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $t = $this->token($web);
+        $ice = $this->allowed('Banana Ice 20mg', 5000);
+        $doc = $this->putIn($ice, 'A2', 3600);
+        $line = (int) self::$db->value('SELECT id FROM bond_line WHERE doc_id = ?', [$doc]);
+        $post = "/ui/bond/lines/{$line}/correct";
+        $f = $web->get("/ui/bond/put-ins/{$doc}")->form($post);
+        $times = 0;
+        self::$db->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [StatementHook::class, [function (string $sql) use (&$times, $line): void {
+            if (str_starts_with($sql, 'SELECT CAST(l.qty AS SIGNED) - ') && $times++ === 0) {
+                $this->svc->correct(self::sys(), bin2hex(random_bytes(16)), $line, 100, 'someone else, just now');
+            }
+        }]]);
+        try {
+            $r = $web->post($post, ['csrf' => $t, 'right' => '360', 'reason' => 'a 0 too many'] + $f);
+        } finally {
+            self::$db->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [\PDOStatement::class, []]);
+        }
+        self::assertSame(1, $times);
+        self::assertSame([409, 'correct_changed'], [$r->status, $r->errorCode()], $r->describe());
+        self::assertSame([3500, 1], [self::held($ice, 'A2'), (int) self::$db->value("SELECT COUNT(*) FROM bond_doc WHERE kind = 'correction'")], 'only the other one');
+        self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '3,500'), $r->text(), 'what it stands at now');
+        $again = $web->post($post, ['csrf' => $t, 'form_key' => $r->form($post)['form_key'] ?? '', 'right' => '360', 'reason' => 'a 0 too many']);
+        self::assertSame(303, $again->status, $again->describe());
+        self::assertSame(360, self::held($ice, 'A2'));
     }
 
     /** Tester 2, L12: who records but may not correct is told who can. */
