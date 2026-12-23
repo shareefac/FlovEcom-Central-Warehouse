@@ -98,7 +98,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         return array_map('strval', self::$db->column('SELECT pack_price FROM po_line WHERE document_id = ? ORDER BY line_no', [$id]));
     }
 
-    private static function status(int $id): string
+    private static function docStatus(int $id): string
     {
         return (string) self::$db->value('SELECT status FROM document WHERE id = ?', [$id]);
     }
@@ -209,13 +209,13 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         self::assertSame(200, $this->box($web, $id, 2, ['packs' => '7'])->status);
         $again = self::asked($this->confirm($web, $id, $stamp), $named);
         self::assertNotSame($stamp, $again);
-        self::assertSame('draft', self::status($id));
+        self::assertSame('draft', self::docStatus($id));
         // One price typed: only the other is asked about, and its tick confirms the order.
         self::assertSame(200, $this->box($web, $id, 2, ['price' => '1.05'])->status);
         $one = self::asked($this->confirm($web, $id, $again), [$named[0]]);
         $ok = $this->confirm($web, $id, $one);
         self::assertSame(303, $ok->status, self::why($ok));
-        self::assertSame(['posted', ['0.0000', '1.0500']], [self::status($id), self::prices($id)]);
+        self::assertSame(['posted', ['0.0000', '1.0500']], [self::docStatus($id), self::prices($id)]);
         self::assertStringContainsString('£0.00', $web->get("/ui/purchasing/orders/{$id}")->text(), 'the confirmed order says £0.00');
 
         // An order whose products all have a price: no question, as before.
@@ -271,7 +271,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
             $r = $web->post("/ui/purchasing/orders/{$id}/lines", ['line_1_packs' => '6', 'line_2_price' => '2.70', 'note' => 'Ring first', 'action' => 'approve'] + $f);
             $stamp = self::asked($r, [self::named(1, 'No price whole a')]);
             self::assertSame([5, ['0.0000', '2.5000'], 'draft'], [(int) self::$db->value('SELECT packs FROM po_line WHERE document_id = ? AND line_no = 1', [$id]), self::prices($id),
-                self::status($id)], 'nothing saved, as every refusal');
+                self::docStatus($id)], 'nothing saved, as every refusal');
             $f = $r->form('/lines');
             self::assertSame(['6', '', '2.70', 'Ring first'], [$f['line_1_packs'], $f['line_1_price'], $f['line_2_price'], $f['note']]);
             self::assertArrayNotHasKey('free', $f, 'not ticked');
@@ -283,7 +283,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
             self::assertNotSame('', $f[DocGrid::FIELD], 'the new line is still there');
             $ok = $web->post("/ui/purchasing/orders/{$id}/lines", ['free' => $both, 'action' => 'approve'] + $f);
             self::assertSame(303, $ok->status, self::why($ok));
-            self::assertSame(['posted', ['0.0000', '2.7000', '0.0000']], [self::status($id), self::prices($id)], $look);
+            self::assertSame(['posted', ['0.0000', '2.7000', '0.0000']], [self::docStatus($id), self::prices($id)], $look);
         }
     }
 
@@ -317,7 +317,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
             $ok = $web->post('/ui/purchasing/orders', ['action' => 'approve', 'free' => $stamp] + $r->form('/ui/purchasing/orders'));
             self::assertSame(303, $ok->status, self::why($ok));
             self::assertSame(1, preg_match('#/orders/(\d+)#', (string) $ok->location(), $m));
-            self::assertSame(['posted', ['2.5000', '0.0000']], [self::status((int) $m[1]), self::prices((int) $m[1])]);
+            self::assertSame(['posted', ['2.5000', '0.0000']], [self::docStatus((int) $m[1]), self::prices((int) $m[1])]);
             self::assertSame($before + 1, (int) self::$db->value('SELECT COUNT(*) FROM document'), 'one order');
         }
     }
