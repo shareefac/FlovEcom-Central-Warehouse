@@ -9918,9 +9918,11 @@
       var adding = function (tr) { return queue.concat(flying ? [flying] : []).some(function (x) { return x.op === 'add' && x.tr === tr; }); };
       // An add of this new line that went at least once (on its way, or waiting to be sent again after no answer): maybe on the draft already.
       var sentAdd = function (tr) { return queue.concat(flying ? [flying] : []).some(function (x) { return x.op === 'add' && x.tr === tr && (x === flying || !!x.read); }); };
+      // Its box holds a newer figure that waits to be saved: the refusal of the older one is not about it.
+      var newer = function (it, k) { return it.op === 'set' && queue.some(function (q) { return q.tr === it.tr && q.op === 'set' && q.f[k] !== undefined; }); };
       // A save refused without a choice (a figure that is not one): every box it carried stays marked not saved, sent again when left.
       var markBad = function (it) {
-        var boxes = it.el ? [it.el] : (it.op === 'add' && it.tr ? cells(it.tr) : Object.keys(it.f || {}).map(function (k) { return cellFor(it.tr, k); }));
+        var boxes = it.el ? [it.el] : (it.op === 'add' && it.tr ? cells(it.tr) : Object.keys(it.f || {}).filter(function (k) { return !newer(it, k); }).map(function (k) { return cellFor(it.tr, k); }));
         each(boxes, function (el) {
           if (el && el.getAttribute('data-kg-cell') !== 'item') {
             el.setAttribute('data-live-bad', '1');
@@ -10001,18 +10003,34 @@
       // The line as the draft holds it, by the newest fragment drawn; and drawn in place of mine (its saves waiting name the new row).
       var stored = function (tr) { return draftLines && uidOf(tr) ? draftLines.querySelector('tr[data-kg-row][data-uid="' + uidOf(tr) + '"]') : null; };
       var asStored = function (tr, node) {
-        var uid = uidOf(tr);
-        tr.setAttribute('data-live-take', '1');
-        tr.setAttribute('data-rev', '0');
-        tr.removeAttribute('data-live-hold');
         if (node) {
           apply(node);
         }
-        if (rowOf(uid) === tr) {
-          fetchDoc(); // no fragment to draw it from: asked for
+        tr.hidden = false;
+        tr.removeAttribute('data-kg-gone');
+        tr.removeAttribute('data-live-hold');
+        var srow = stored(tr);
+        var row = rowOf(uidOf(tr));
+        if (row && row !== tr) { // drawn by that answer already
+          each(waiting(), function (q) { q.tr = q.tr === tr ? row : q.tr; });
+          return row;
         }
-        var row = rowOf(uid) || tr;
+        if (!srow || !tr.parentNode) {
+          tr.removeAttribute('data-live-at'); // no longer on the draft, or never drawn: the read asked for says
+          tr.setAttribute('data-live-take', '1');
+          tr.setAttribute('data-rev', '0');
+          fetchDoc();
+          return tr;
+        }
+        row = document.importNode(srow, true);
+        keep(row);
+        tr.parentNode.replaceChild(row, tr);
+        g.wire(row);
+        g.renumber();
+        g.totals();
         each(waiting(), function (q) { q.tr = q.tr === tr ? row : q.tr; });
+        drawMarks();
+        dirty();
         return row;
       };
       // $it (the change itself, or a save of its line before it) was refused: the product chosen and what was typed after it are dropped, the line
@@ -10317,6 +10335,14 @@
         signedOut();
       };
 
+      // The product and pack the draft holds on the line since my save $it: the row its answer drew, when that is the version my save gave it (an item
+      // whose pack the supplier sells is that pack there), else $what it said. My saves of the line that wait were made on it too.
+      var heldNow = function (it, node, uid, rev, what) {
+        var srow = node.querySelector('[data-live-part="lines"] tr[data-uid="' + uid + '"]');
+        var held = srow && rev > 0 && num(srow.getAttribute('data-rev')) === rev ? keyOf(product(srow)) : what;
+        each(waiting(), function (q) { q.on = q.tr === it.tr && q.on === it.on ? held : q.on; });
+        it.tr.setAttribute('data-live-on', held);
+      };
       // An answer of my own save: what it did, a refusal on its line or box, then the draft as it is now.
       var answered = function (it, node) {
         if (!node || node.getAttribute('data-live-fragment') !== 'po:' + id) {
@@ -10344,16 +10370,16 @@
         if (clash && going && code !== 'line_gone' && (it.product || going.sets.some(function (q) { return q.product; }))) {
           going.sets = []; // taken out meanwhile: nothing to ask; put back, it is as the draft holds it
           going.unsaved = true;
-          it.tr.setAttribute('data-live-take', '1');
-          it.tr.setAttribute('data-rev', '0');
+          going.cut = true;
           apply(node);
           return;
         }
         if (clash && it.tr && code !== 'line_gone' && (chg || (it.product && code !== 'line_conflict'))) {
           var why = Array.prototype.map.call(clash.querySelectorAll('p'), function (p) { return p.textContent.replace(/\s+/g, ' ').trim(); })
             .filter(function (w) { return w !== ''; });
-          var asks = clash.querySelectorAll('button[data-live-choice]').length > 0 && !it.product;
-          var back = refusedChange(it, (asks ? why.slice(0, 1) : why).join(' '), node);
+          var choices = clash.querySelectorAll('button[data-live-choice]').length > 0;
+          var asks = choices && !it.product;
+          var back = refusedChange(it, (choices ? why.slice(0, 1) : why).join(' '), node);
           if (asks || it.op === 'add') {
             it.tr = back.row;
             it.cut = it.op === 'set' ? back.chg.face : null; // my line as it was before that choice, if I use mine
@@ -10372,6 +10398,10 @@
             var twins = rows().filter(function (r) { return r !== it.tr && uidOf(r) === uid; });
             it.tr.setAttribute('data-uid', String(uid)); // the line it became (later saves of this line name it, on the version the add gave it)
             it.tr.setAttribute('data-rev', String(num(node.getAttribute('data-op-rev')) || 0));
+            if (it.op === 'add') {
+              it.on = it.tr.getAttribute('data-live-on');
+              heldNow(it, node, uid, num(node.getAttribute('data-op-rev')), it.on);
+            }
             // Drawn by the server's row now (added to a line already there: that line). What was typed in it since it went is carried over to
             // the server's row and saved on the version the add gave that line (also when it was sent again: data-op-was says what the first
             // time did, data-op-rev the version it gave). On a line it was added to, the packs typed since go as the difference from the packs
@@ -10386,7 +10416,6 @@
               it.tr.removeAttribute('data-kg-new');
               it.tr.setAttribute('data-kg-line', srow ? srow.getAttribute('data-kg-line') || '' : '');
               it.tr.setAttribute('data-live-at', String(opRev));
-              it.tr.setAttribute('data-live-on', chg.on);
               g.swapped(it.tr);
               chg.rev = opRev;
               if (Object.keys(chg.before).length > 0) {
@@ -10432,9 +10461,7 @@
           }
           if (it.op === 'set' && it.tr && (it.product || it.f.upp !== undefined)) {
             // The product and pack the draft holds on the line now, for my saves of it that wait.
-            var held = it.product ? keyOf(it.f) : String(it.on).replace(/ x [^ ]*$/, ' x ' + it.f.upp);
-            each(waiting(), function (q) { q.on = q.tr === it.tr && q.on === it.on ? held : q.on; });
-            it.tr.setAttribute('data-live-on', held);
+            heldNow(it, node, uidOf(it.tr), mineRev, it.product ? keyOf(it.f) : String(it.on).replace(/ x [^ ]*$/, ' x ' + it.f.upp));
           }
           if (it.op === 'header' && it.el) {
             // The value this save stored (or found stored), never the fragment's (read later: maybe someone else's since).
@@ -10450,6 +10477,7 @@
             it.el.value = '';
           }
           if (it.op === 'remove') {
+            it.tr.setAttribute('data-live-drop', '1'); // off the draft: off the page too, whatever its boxes hold
             removedLast.push({ uid: it.uid || uidOf(it.tr), after: it.after || 0, unsaved: it.unsaved });
             if (it.undo) {
               enqueue({ op: 'restore', uid: it.uid || uidOf(it.tr), after: it.after || 0, f: {}, key: key(), unsaved: it.unsaved }); // Undo pressed while it went
@@ -10859,13 +10887,9 @@
             } else if (it.tr) {
               // Their line as it is now: my waiting saves of it go, the server's line is drawn in its place at once.
               queue = queue.filter(function (q) { return q.tr !== it.tr; });
-              it.tr.hidden = false;
-              it.tr.removeAttribute('data-kg-gone');
-              it.tr.removeAttribute('data-live-at');
-              it.tr.setAttribute('data-live-take', '1');
-              it.tr.setAttribute('data-rev', '0');
+              var back = asStored(it.tr);
               if (it.unsaved) {
-                words(it.tr, say('back-as-saved')); // its removal taken back: what waited on it went with that
+                words(back, say('back-as-saved')); // its removal taken back: what waited on it went with that
               }
               fetchDoc();
             }
@@ -10932,7 +10956,7 @@
           if (it.tr) {
             it.tr.removeAttribute('data-live-hold');
           }
-          if (target) {
+          if (target && !newer(it, { pack_price: 'price', units_per_pack: 'upp' }[box.getAttribute('data-field')] || box.getAttribute('data-field'))) {
             var msg = make('span', ['kg-msg', 'live-refused'], box.textContent.replace(/\s+/g, ' ').trim());
             target.setAttribute('aria-invalid', 'true');
             target.setAttribute('data-live-bad', '1');
@@ -11018,6 +11042,7 @@
             }
             if (!flying) {
               apply(node);
+              send(); // (nothing waits: the bar says what is saved)
             }
             if (docAgain) {
               docAgain = false;
@@ -11415,9 +11440,9 @@
             var unsent = queue.filter(function (q) { return q.op === 'remove' && q.tr === tr && !q.parked; });
             if (unsent.length > 0) {
               queue = queue.filter(function (q) { return unsent.indexOf(q) < 0; }).concat(unsent[0].sets);
-              if (tr.hasAttribute('data-live-take')) { // a save of it was refused meanwhile (answered): drawn as the draft holds it
-                words(tr, say('back-as-saved'));
-                fetchDoc();
+              if (unsent[0].cut) { // a save of it was refused meanwhile (answered): drawn as the draft holds it
+                words(asStored(tr), say('back-as-saved'));
+                return;
               }
               here.push(tr);
               return;
@@ -11465,8 +11490,8 @@
         watch: function () { watchdog(); },
         moved: function (v) {
           watchdog();
-          if (v > liveV && !locked && on) {
-            fetchDoc();
+          if ((v > liveV || rows().some(function (tr) { return tr.hasAttribute('data-live-take'); })) && !locked && on) {
+            fetchDoc(); // (a line of mine to be drawn as stored whose re-read got no answer: read again)
           }
         },
         v: function () { return liveV; },
