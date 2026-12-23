@@ -1593,6 +1593,30 @@
       }
       return parseInt(m[1] || '0', 10) * 10000 + parseInt(((m[2] || '') + '0000').slice(0, 4), 10);
     };
+    // The supplier's price of an order's line (CW-1301; docs/decisions.md SP7, SP8). No price: an empty box, or £0 (DocGrid::noPrice).
+    var orders = (form.getAttribute('data-kg-editor') || '').indexOf('po:') === 0; // an invoice's prices are its paper's: as they were
+    var noPrice = function (v) { return /^0*\.?0*$/.test(String(v).replace(/[,£\s]/g, '')); };
+    var priceText = function (n) { return Math.floor(n / 10000) + '.' + ('000' + (n % 10000)).slice(-4).replace(/0{1,2}$/, ''); }; // PoMath::price
+    // What CW put in a new line's price box, and for which pack: that price goes with its product and follows the items per pack only while the
+    // box still holds it (a price the person typed stays). A line drawn again after a refusal does not say what was put in it.
+    var offer = function (tr, price, upp) {
+      tr.setAttribute('data-kg-offer', price);
+      tr.setAttribute('data-kg-offer-upp', upp || '1');
+      tr.setAttribute('data-kg-offer-put', price);
+    };
+    var offered = function (tr, price) { return !tr.hasAttribute('data-kg-offer') || price.value === tr.getAttribute('data-kg-offer-put'); };
+    var repack = function (tr) { // a new line's items per pack typed: the price put in for its pack, for the new one (rounded once, half up)
+      var price = cellIn(tr, 'price');
+      var uppBox = cellIn(tr, 'upp');
+      var base = e4(tr.getAttribute('data-kg-offer') || '');
+      var from = whole(tr.getAttribute('data-kg-offer-upp') || '');
+      var to = uppBox ? whole(uppBox.value) : null;
+      if (!orders || !tr.hasAttribute('data-kg-new') || !price || !base || !from || !to || !offered(tr, price)) {
+        return;
+      }
+      price.value = priceText(Math.floor((2 * base * to + from) / (2 * from)));
+      tr.setAttribute('data-kg-offer-put', price.value);
+    };
     var e2 = function (v, signed) {
       var m = /^(-?)([0-9]{1,10})(?:\.([0-9]{1,2}))?$/.exec(String(v).replace(/[,£\s ]/g, ''));
       if (!m || (m[1] === '-' && !signed)) {
@@ -1669,6 +1693,14 @@
         var shown = tr.querySelector('[data-kg-amount]');
         if (shown && tr.querySelector('input[data-kg-cell]')) {
           shown.textContent = a === null ? '' : money(a);
+        }
+        // A line without a price: its box marked, "Type the price" under it (SP7), until one is typed.
+        var need = tr.querySelector('[data-kg-need]');
+        var priceBox = need ? cellIn(tr, 'price') : null;
+        if (priceBox) {
+          var none = noPrice(priceBox.value);
+          need.hidden = !none;
+          need.parentNode.classList.toggle('kg-noprice', none);
         }
         count += 1;
         var qty = cellIn(tr, 'qty');
@@ -2194,9 +2226,17 @@
           tr.appendChild(flag);
         }
       }
+      // The new product's price. An order's line never keeps the old one's (SP8): the box is emptied when the new product has none, unless it is
+      // a line not saved yet whose price the person typed.
       var price = cellIn(tr, 'price');
-      if (price && a('data-price') !== '') {
-        price.value = a('data-price');
+      var given = a('data-price');
+      if (price && given !== '') {
+        price.value = given;
+      } else if (price && orders && (!tr.hasAttribute('data-kg-new') || tr.hasAttribute('data-kg-replace') || offered(tr, price))) {
+        price.value = '';
+      }
+      if (orders && tr.hasAttribute('data-kg-new')) {
+        offer(tr, given, a('data-upp'));
       }
       flash(tr);
       dirty();
@@ -2274,6 +2314,9 @@
     each(body.querySelectorAll('tr[data-kg-row]'), wire);
     table.addEventListener('input', function (ev) {
       if (ev.target && ev.target.hasAttribute && ev.target.hasAttribute('data-kg-cell')) {
+        if (ev.target.getAttribute('data-kg-cell') === 'upp') {
+          repack(ev.target.closest('tr'));
+        }
         totals();
       }
     });
@@ -2509,6 +2552,9 @@
       }
       if (price) {
         price.value = pv;
+      }
+      if (orders && it.price !== undefined) {
+        offer(tr, it.price, it.upp); // a line copied from another (Ctrl+D) says no price of its own
       }
       flash(tr);
       dirty();
@@ -3100,8 +3146,10 @@
           var li = document.createElement('li');
           each(['si', 'sku', 'name', 'code', 'pack', 'their'], function (k) { li.setAttribute('data-' + k, src[k]); });
           li.setAttribute('data-upp', src.u || src.upp);
+          li.setAttribute('data-price', src.p);
           if (!sameItem(itemOf(tr), src)) {
             swap(tr, li);
+            tr.removeAttribute('data-kg-offer'); // the line above's figure, maybe typed: not a price of this product's
           }
         }
         var qty = cellIn(tr, 'qty');
@@ -10448,7 +10496,12 @@
         f.method = 'post';
         f.setAttribute('action', confirmUrl);
         f.hidden = true;
-        each([['csrf', token()], ['version', String(pageV())], ['live', '1']], function (kv) {
+        var values = [['csrf', token()], ['version', String(pageV())], ['live', '1']];
+        var free = document.querySelector('input[data-po-free]');
+        if (free && free.checked) {
+          values.push(['free', free.value]); // "These products are free": what the page's question was ticked for (docs/decisions.md SP10)
+        }
+        each(values, function (kv) {
           var i = document.createElement('input');
           i.type = 'hidden';
           i.name = kv[0];
@@ -10681,17 +10734,11 @@
               }
             });
             if (!queue.some(function (q) { return q.op === 'add' && q.tr === tr; })) {
-              enqueue({ op: 'set', tr: tr, f: product(tr), rev: 0 });
+              enqueue({ op: 'set', tr: tr, f: priced(tr), rev: 0 });
             }
             return;
           }
-          var price = tr.querySelector('input[data-kg-cell="price"]');
-          var f = product(tr);
-          if (price && price.value.trim() !== '') {
-            f.price = price.value.trim();
-            price.setAttribute('data-live-was', price.value);
-          }
-          enqueue({ op: 'set', tr: tr, f: f, rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')) });
+          enqueue({ op: 'set', tr: tr, f: priced(tr), rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')) });
         },
         // A line may be taken out unless it is a new line whose add went (on its way, or waiting to be sent again): it may be on the draft
         // already (its answer lost), so it waits for that answer (the Codex verify of be061fd, 3).
@@ -10749,6 +10796,17 @@
       var product = function (tr) {
         var si = tr.getAttribute('data-si') || '';
         return si !== '' ? { si: si } : { sku: tr.getAttribute('data-sku') || '', u: tr.getAttribute('data-u') || tr.getAttribute('data-kg-upp') || '1' };
+      };
+      // A line's new product with the price its box holds now, an empty one too: the old product's price never stays (docs/decisions.md SP8).
+      var priced = function (tr) {
+        var f = product(tr);
+        var price = tr.querySelector('input[data-kg-cell="price"]');
+        if (price) {
+          f.price = price.value.trim();
+          price.setAttribute('data-live-was', price.value);
+          unmarkBad(price);
+        }
+        return f;
       };
       each(rows(), keep);
       each(['expected_date', 'external_ref', 'note'], function (f) {
