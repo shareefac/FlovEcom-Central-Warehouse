@@ -438,7 +438,7 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         self::assertSame(['posted', ['0.0000', '0.0000']], [self::docStatus($id), self::prices($id)]);
     }
 
-    /** The notice of a Confirm that saved and did not confirm: how many lines' prices CW filled in. */
+    /** The notice of a Confirm that saved and did not confirm: how many lines CW filled in or changed. */
     private static function filled(int $lines): string
     {
         return $lines === 1 ? Words::PO_NOTICE['prices_not_confirmed_one'] : Words::say('PO_NOTICE', 'prices_not_confirmed', (string) $lines);
@@ -530,6 +530,77 @@ final class PoNoPriceScreensTest extends KernelUiTestCase
         self::assertSame(['2.50', '8.00'], self::attrs($r, '//*[@data-live-part="lines"]//tr[@data-uid]//input[@data-kg-cell="price"]', 'value'));
         $ok = $this->confirm($web, $id);
         self::assertSame([303, 'posted', ['2.5000', '8.0000']], [$ok->status, self::docStatus($id), self::prices($id)], self::why($ok));
+    }
+
+    /**
+     * SP9: nor at items per pack or packs its page did not show. A product chosen while the supplier box held another supplier, which sells it in another pack at
+     * the same price, and the box put back since: a new order and a saved draft take this supplier's pack of it (never refused as "not set up"), saved, not
+     * confirmed, said; the page shows it and the next Confirm goes. The same pack at the same price is one press: nothing the page showed is different.
+     */
+    public function testConfirmNeverOrdersPacksTheFormDidNotShow(): void
+    {
+        $me = $this->uiUser('buyer');
+        $bid = $me['id'];
+        $sid = $this->supplier($bid, 'Pack Shown');
+        $other = $this->supplier($bid, 'Pack Shown Other');
+        $items = new SupplierItems(self::$db);
+        $half = self::makeSku('Pack shown half');
+        $items->create(Caller::staff($bid), $sid, $half, ['units_per_pack' => '6'], ['pack_price' => '12.0000']);
+        $of12 = (int) $items->create(Caller::staff($bid), $other, $half, ['units_per_pack' => '12'], ['pack_price' => '12.0000'])['id'];
+        $same = self::makeSku('Pack shown same');
+        $items->create(Caller::staff($bid), $sid, $same, ['units_per_pack' => '1'], ['pack_price' => '6.0000']);
+        $same2 = (int) $items->create(Caller::staff($bid), $other, $same, ['units_per_pack' => '1'], ['pack_price' => '6.0000'])['id'];
+        $dear = self::makeSku('Pack shown dear');
+        $items->create(Caller::staff($bid), $sid, $dear, ['units_per_pack' => '1'], ['pack_price' => '5.0000']);
+        $dear2 = (int) $items->create(Caller::staff($bid), $other, $dear, ['units_per_pack' => '1'], ['pack_price' => '6.5000'])['id'];
+        $only = $this->pack($bid, $other, 'Pack shown only', '7.0000'); // this supplier does not sell it
+        $loose = self::makeSku('Pack shown loose');
+        $own = $this->pack($bid, $sid, 'Pack shown own', '2.5000');
+        $web = $this->signIn($me);
+        $new = static fn (array $rows): array => [DocGrid::FIELD => json_encode($rows, JSON_THROW_ON_ERROR)];
+        $idOf = static fn (UiResponse $r): int => preg_match('#/orders/(\d+)#', (string) $r->location(), $m) === 1 ? (int) $m[1] : 0;
+        $lines = static fn (int $id): array => array_map(static fn (array $l): string => "{$l['units_per_pack']}x{$l['packs']}@{$l['pack_price']}",
+            self::$db->all("SELECT units_per_pack, packs, pack_price FROM po_line WHERE document_id = ? AND kind = 'item' ORDER BY line_no", [$id]));
+        self::setTo('live.mode', 'presence');
+        foreach (['paper', 'form'] as $look) {
+            self::setTo('po.draft_look', $look);
+            $order = fn (array $rows): UiResponse => $web->post('/ui/purchasing/orders', ['supplier_id' => (string) $sid, 'action' => 'approve', 'charge_amount' => '5.00'] + $new($rows)
+                + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
+            // A new order: 12 x 1 at £12.00 on the page, 6 x 2 at £12.00 in the order.
+            $r = $order([['si' => $own, 'q' => '2', 'p' => '2.50'], ['si' => $of12, 'q' => '1', 'p' => '12.00']]);
+            $id = $idOf($r);
+            self::assertSame([303, 'draft', ['1x2@2.5000', '6x2@12.0000']], [$r->status, self::docStatus($id), $lines($id)], "{$look}: " . self::why($r));
+            $page = $web->follow($r);
+            self::assertStringContainsString(self::filled(1), $page->text(), $look);
+            $ok = $web->post("/ui/purchasing/orders/{$id}/lines", ['action' => 'approve'] + $page->form('/lines'));
+            self::assertSame([303, 'posted', ['1x2@2.5000', '6x2@12.0000']], [$ok->status, self::docStatus($id), $lines($id)], "{$look}: the next Confirm goes");
+            // The same pack at the same price; items per pack typed by hand; a line of 0 packs before them: one press.
+            $ok = $order([['si' => $own, 'q' => '0', 'p' => '2.50'], ['si' => $same2, 'q' => '3', 'p' => '6.00'], ['sku' => $loose, 'u' => 8, 'q' => '1', 'p' => '7.10'], ['sku' => $loose, 'q' => '2', 'p' => '1']]);
+            self::assertSame([303, 'posted', ['1x3@6.0000', '8x1@7.1000', '1x2@1.0000']], [$ok->status, self::docStatus($idOf($ok)), $lines($idOf($ok))], "{$look}: " . self::why($ok));
+            // A saved draft, the box put back before the send: a line added, a line whose product was changed in place, one this supplier does not sell.
+            foreach ([
+                [[['si' => $of12, 'q' => '1', 'p' => '12.00']], ['1x1@2.5000', '1x3@2.5000', '6x2@12.0000'], 1],
+                [[['si' => $dear2, 'q' => '1', 'p' => '6.50', 'line' => 1]], ['1x1@5.0000', '1x3@2.5000'], 1],
+                [[['si' => $dear2, 'q' => '1', 'p' => '6.50', 'line' => 1], ['si' => $of12, 'q' => '1', 'p' => '12.00']], ['1x1@5.0000', '1x3@2.5000', '6x2@12.0000'], 2],
+                [[['si' => $same2, 'q' => '4', 'p' => '6.00', 'line' => 1]], ['1x4@6.0000', '1x3@2.5000'], 0],
+                [[['si' => $only, 'q' => '4', 'p' => '7.70']], ['1x1@2.5000', '1x3@2.5000', '1x4@7.7000'], 0],
+            ] as $n => [$rows, $want, $said]) {
+                $id = $this->draft($bid, $sid, [['supplier_item_id' => $own, 'packs' => 1], ['supplier_item_id' => $own, 'packs' => 3]]);
+                $f = $web->get("/ui/purchasing/orders/{$id}")->form('/lines');
+                $gone = isset($rows[0]['line']) ? ['line_1_remove' => '1'] : [];
+                if ($gone !== []) {
+                    unset($f['line_1_packs'], $f['line_1_price']);
+                }
+                $r = $web->post("/ui/purchasing/orders/{$id}/lines", ['action' => 'approve'] + $gone + $new($rows) + $f);
+                self::assertSame([303, $said === 0 ? 'posted' : 'draft', $want], [$r->status, self::docStatus($id), $lines($id)], "{$look} {$n}: " . self::why($r));
+                if ($said > 0) {
+                    $page = $web->follow($r);
+                    self::assertStringContainsString(self::filled($said), $page->text(), "{$look} {$n}");
+                    $ok = $web->post("/ui/purchasing/orders/{$id}/lines", ['action' => 'approve'] + $page->form('/lines'));
+                    self::assertSame([303, 'posted', $want], [$ok->status, self::docStatus($id), $lines($id)], "{$look} {$n}: the next Confirm goes");
+                }
+            }
+        }
     }
 
     /** The same on a new order never saved: lines picked before its supplier box changed. */
