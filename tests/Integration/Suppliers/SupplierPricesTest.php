@@ -52,7 +52,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
     }
 
     /** @return array<string, mixed> */
-    private static function line(int $sku, string $price, int $packs = 2, int $upp = 1): array
+    private static function row(int $sku, string $price, int $packs = 2, int $upp = 1): array
     {
         return ['sku_id' => $sku, 'packs' => $packs, 'units_per_pack' => $upp, 'pack_price' => $price];
     }
@@ -90,24 +90,24 @@ final class SupplierPricesTest extends ArrivalsTestCase
         $sku = self::makeSku('Newest price item');
         $si = $this->supply($buyer, $sid, $sku, 1, '2.0000', '-20 days');
         self::assertSame(['2.0000', 'typed', self::day('-20 days'), null], $this->price($sid, $sku));
-        $g = $this->came($desk, $sid, [self::line($sku, '2.1000')], 5);
+        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 5);
         self::assertSame(['2.1000', 'delivery', self::day('-5 days'), $g->number], $this->price($sid, $sku));
         self::assertSame($g->id, $this->prices()->one($sid, $sku, 1)['document_id'] ?? null);
         // Typed on the same day: the typed one. A later delivery: the delivery's again.
         $this->items->recordPrice($buyer, (int) $si['id'], '1.9000', self::day('-5 days'), null);
         self::assertSame(['1.9000', 'typed'], array_slice($this->price($sid, $sku), 0, 2));
-        $this->came($desk, $sid, [self::line($sku, '2.2000')], 4);
+        $this->came($desk, $sid, [self::row($sku, '2.2000')], 4);
         self::assertSame(['2.2000', 'delivery'], array_slice($this->price($sid, $sku), 0, 2));
         // Two deliveries of one day: the later one.
-        $this->came($desk, $sid, [self::line($sku, '2.4000')], 3, [], '15:00');
-        $this->came($desk, $sid, [self::line($sku, '2.3000')], 3, [], '09:00');
+        $this->came($desk, $sid, [self::row($sku, '2.4000')], 3, [], '15:00');
+        $this->came($desk, $sid, [self::row($sku, '2.3000')], 3, [], '09:00');
         self::assertSame('2.4000', $this->price($sid, $sku)[0]);
         // Another supplier's delivery is not this supplier's price.
         $other = $this->activeSupplier($buyer, ['name' => 'Somebody Else Ltd']);
-        $this->came($desk, (int) $other['id'], [self::line($sku, '9.9900')], 1);
+        $this->came($desk, (int) $other['id'], [self::row($sku, '9.9900')], 1);
         self::assertSame(['2.4000', '9.9900'], [$this->price($sid, $sku)[0], $this->price((int) $other['id'], $sku)[0]], 'one each, also for a supplier without a supplier item');
         // The delivery cancelled (reversed): as before it.
-        $last = $this->came($desk, $sid, [self::line($sku, '3.0000')], 1);
+        $last = $this->came($desk, $sid, [self::row($sku, '3.0000')], 1);
         self::assertSame('3.0000', $this->price($sid, $sku)[0]);
         $this->docs->reverse($desk, $last->id, 'entered_in_error', null);
         self::assertSame('2.4000', $this->price($sid, $sku)[0]);
@@ -119,15 +119,15 @@ final class SupplierPricesTest extends ArrivalsTestCase
         $sid = (int) $s['id'];
         $sku = self::makeSku('Billed item');
         $this->supply($buyer, $sid, $sku, 1, '2.0000', '-25 days');
-        $g = $this->came($desk, $sid, [self::line($sku, '2.1000')], 2);
+        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 2);
         $p = $this->billed($desk, $g, '2.3000', '-6 days');
         self::assertSame(['2.3000', 'invoice', self::day('-6 days'), $p->number], $this->price($sid, $sku), 'the paper\'s price on the paper\'s day, not the delivery\'s');
         // An older paper that comes in later does not beat a newer one.
-        $older = $this->billed($desk, $this->came($desk, $sid, [self::line($sku, '1.5000')]), '1.5000', '-12 days');
+        $older = $this->billed($desk, $this->came($desk, $sid, [self::row($sku, '1.5000')]), '1.5000', '-12 days');
         self::assertSame('posted', $older->status);
         self::assertSame(['2.3000', $p->number], [$this->price($sid, $sku)[0], $this->price($sid, $sku)[3]]);
         // A carriage charge on an invoice is in no price.
-        $g3 = $this->came($desk, $sid, [self::line($sku, '2.5000', 10)], 1);
+        $g3 = $this->came($desk, $sid, [self::row($sku, '2.5000', 10)], 1);
         $d = $this->invoices->createFromReceipt($desk, $g3->id)['document'];
         $d = $this->invoices->addCharge($desk, $d->id, $d->version, 'freight', '50.00', 'Carriage');
         $d = $this->postWithTotals($desk, $d, null, '0.00', ['invoice_date' => self::day('-1 day')]);
@@ -144,7 +144,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Cancelled Ltd');
         $sid = (int) $s['id'];
         $sku = self::makeSku('Cancelled invoice item');
-        $g = $this->came($desk, $sid, [self::line($sku, '2.1000')], 2);
+        $g = $this->came($desk, $sid, [self::row($sku, '2.1000')], 2);
         $p = $this->billed($desk, $g, '4.4000');
         self::assertSame('4.4000', $this->price($sid, $sku)[0]);
         $this->invoices->reverse($desk, $p->id, 'entered_in_error', null);
@@ -170,7 +170,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         $g = $this->arrivals->receive($desk, $p->id);
         $lines = $this->grns->lines($g->id);
         $lines[0]['pack_price'] = '5.5500';
-        $this->grns->saveDraft($desk, $g->id, $this->docs->get($g->id)->version, [], [$lines[0], self::line($extra, '7.7000', 1)]);
+        $this->grns->saveDraft($desk, $g->id, $this->docs->get($g->id)->version, [], [$lines[0], self::row($extra, '7.7000', 1)]);
         $this->ready($desk, $g->id);
         $g = $this->post($desk, $g->id);
         self::assertSame(['4.0000', 'invoice', self::day('-1 day'), $p->number], $this->price($sid, $x['sku']), 'the invoice\'s price and day, not the delivery\'s of today');
@@ -184,8 +184,8 @@ final class SupplierPricesTest extends ArrivalsTestCase
         $shop = (int) $this->site('vapebig')->channelId;
         $sku = self::makeSku('Once the shop\'s own');
         $this->supply($buyer, $sid, $sku, 1, '2.0000', '-25 days');
-        $this->came($desk, $sid, [self::line($sku, '6.0000')], 5);
-        $billed = $this->billed($desk, $this->came($desk, $sid, [self::line($sku, '6.5000')], 4), '6.5000', '-4 days');
+        $this->came($desk, $sid, [self::row($sku, '6.0000')], 5);
+        $billed = $this->billed($desk, $this->came($desk, $sid, [self::row($sku, '6.5000')], 4), '6.5000', '-4 days');
         self::assertSame('6.5000', $this->price($sid, $sku)[0]);
         // The product was the shop's own when both came (the period is that of the delivery, not of today); its bill is the shop's.
         self::$db->exec("INSERT INTO item_owner (sku_id, channel_id, from_at, to_at, add_reason, added_actor, added_at, remove_reason, removed_actor) VALUES (?, ?, ?, ?, 'the shop own', "
@@ -193,7 +193,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         self::$db->exec('UPDATE supplier_invoice SET item_owner = ? WHERE document_id = ?', [$shop, $billed->id]);
         try {
             self::assertSame(['2.0000', 'typed'], array_slice($this->price($sid, $sku), 0, 2));
-            $this->came($desk, $sid, [self::line($sku, '2.2000')], 1);
+            $this->came($desk, $sid, [self::row($sku, '2.2000')], 1);
             self::assertSame(['2.2000', 'delivery'], array_slice($this->price($sid, $sku), 0, 2), 'ours again: a delivery after the period counts');
         } finally {
             self::$db->exec('UPDATE supplier_invoice SET item_owner = NULL WHERE document_id = ?', [$billed->id]);
@@ -207,7 +207,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         $sid = (int) $s['id'];
         $sku = self::makeSku('Corrected item');
         $this->supply($buyer, $sid, $sku, 5, '14.0000', '-25 days');
-        $g = $this->came($desk, $sid, [self::line($sku, '2.9000', 10, 5)], 3); // the price of a piece typed for a pack of 5
+        $g = $this->came($desk, $sid, [self::row($sku, '2.9000', 10, 5)], 3); // the price of a piece typed for a pack of 5
         self::assertSame(['2.9000', 'delivery'], array_slice($this->price($sid, $sku, 5), 0, 2));
         $f = $this->fix($g->id, 1, $sku, 'fix', '0.580000', '2.900000');
         self::assertSame(['14.5000', 'delivery', self::day('-3 days'), $g->number], $this->price($sid, $sku, 5));
@@ -219,7 +219,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         self::assertGreaterThan($f, $u);
         // A free delivery put right gives the right price; a correction to nothing gives none.
         $free = self::makeSku('Came at nothing');
-        $g2 = $this->came($desk, $sid, [self::line($free, '0.0000', 10)], 2);
+        $g2 = $this->came($desk, $sid, [self::row($free, '0.0000', 10)], 2);
         self::assertNull($this->price($sid, $free)[0], 'a 0.00 delivery is no price');
         $this->fix($g2->id, 1, $free, 'fix', '0.000000', '3.450000');
         self::assertSame('3.4500', $this->price($sid, $free)[0]);
@@ -232,7 +232,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Corrected Bills Ltd');
         $sid = (int) $s['id'];
         $sku = self::makeSku('Corrected bill item');
-        $g = $this->came($desk, $sid, [self::line($sku, '2.9000', 10, 5)], 3);
+        $g = $this->came($desk, $sid, [self::row($sku, '2.9000', 10, 5)], 3);
         $p = $this->billed($desk, $g, '2.9000', '-4 days');
         self::assertSame(['2.9000', 'invoice'], array_slice($this->price($sid, $sku, 5), 0, 2));
         $f = $this->fix($g->id, 1, $sku, 'fix_invoice', '0.580000', '2.900000', null, $p->id);
@@ -252,7 +252,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
         ['desk' => $desk, 'buyer' => $buyer, 'supplier' => $s] = $this->people('Packs Ltd');
         $sid = (int) $s['id'];
         $sku = self::makeSku('Loose item');
-        $this->came($desk, $sid, [self::line($sku, '2.0000')], 2);
+        $this->came($desk, $sid, [self::row($sku, '2.0000')], 2);
         self::assertSame(['2.0000', '24.0000'], [$this->price($sid, $sku, 1)[0], $this->price($sid, $sku, 12)[0]], 'no supplier item: 12 x the piece price for a case of 12');
         // Only ordered so far: the last order's price, until something is known.
         $only = self::makeSku('Only ordered');
@@ -261,11 +261,11 @@ final class SupplierPricesTest extends ArrivalsTestCase
         $d = $this->draftPo($buyer, $sid, [['supplier_item_id' => (int) $si['id'], 'packs' => 1, 'pack_price' => '9.0000']]);
         $this->pos->approve($buyer, $d->id, $d->version);
         self::assertSame(['9.0000', 'order'], array_slice($this->price($sid, $only, 6), 0, 2));
-        $this->came($desk, $sid, [self::line($only, '8.4000', 1, 6)], 1);
+        $this->came($desk, $sid, [self::row($only, '8.4000', 1, 6)], 1);
         self::assertSame(['8.4000', 'delivery'], array_slice($this->price($sid, $only, 6), 0, 2));
         // Everything sent away at the door set no price.
         $refused = self::makeSku('Refused at the door');
-        $this->came($desk, $sid, [self::line($refused, '5.0000', 4)], 0, [1 => ['wrong_item_units' => '4']]);
+        $this->came($desk, $sid, [self::row($refused, '5.0000', 4)], 0, [1 => ['wrong_item_units' => '4']]);
         self::assertSame(0, (int) self::$db->value('SELECT accepted_units FROM grn_line gl JOIN document_line dl USING (document_id, line_no) WHERE dl.sku_id = ?', [$refused]));
     }
 
@@ -279,7 +279,7 @@ final class SupplierPricesTest extends ArrivalsTestCase
             $sku = self::makeSku("Many {$i}");
             $rows["k{$i}"] = $this->supply($buyer, $sid, $sku, 1 + $i % 3, $i % 4 === 0 ? null : '3.0000', '-10 days');
             if ($i % 2 === 0) {
-                $lines[] = self::line($sku, '1.' . str_pad((string) $i, 2, '0', STR_PAD_LEFT) . '00');
+                $lines[] = self::row($sku, '1.' . str_pad((string) $i, 2, '0', STR_PAD_LEFT) . '00');
             }
         }
         $g = $this->came($desk, $sid, $lines, 2);
