@@ -6158,7 +6158,7 @@
         ev.preventDefault();
       }
     });
-    // The press that shut a list over a choice (just heard by the page's own listener) may be on Save; any later press or key is not that one.
+    // The press that shut a list over a choice (just heard by the page's own listener) may be on Save; any later press, or a key in the form, is not that one.
     document.addEventListener('mousedown', function () {
       if (left && left.now) {
         left.now = false;
@@ -6166,7 +6166,7 @@
         left = null;
       }
     }, true);
-    document.addEventListener('keydown', function () { left = null; }, true);
+    var keyed = function () { left = null; }; // heard by the form itself: the site has one layer of keys (KG13)
     var heldBack = function (ev, form) {
       if (left === null || !form.contains(left.field.box)) {
         return false;
@@ -6488,6 +6488,7 @@
           }
         });
       }
+      form.addEventListener('keydown', keyed, true);
       form.addEventListener('submit', function (ev) {
         if (heldBack(ev, form)) {
           return;
@@ -6500,6 +6501,7 @@
     // ---- a count sheet: the items found there (no figure: a blind count); Enter goes to the next line, never sends the sheet --------------
     each(document.querySelectorAll('form.bond-count-sheet'), function (form) {
       each(form.querySelectorAll('input[data-bond-pick]'), takeOver);
+      form.addEventListener('keydown', keyed, true);
       form.addEventListener('submit', function (ev) { heldBack(ev, form); });
       form.addEventListener('keydown', function (ev) {
         if (ev.key !== 'Enter' || ev.isComposing || !ev.target.hasAttribute || !ev.target.hasAttribute('data-bond-next')) {
