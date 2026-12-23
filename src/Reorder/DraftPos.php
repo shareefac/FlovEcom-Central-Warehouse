@@ -94,6 +94,15 @@ final class DraftPos
         }
         $skipNoPrice = ReorderSettings::engine($this->settings ?? new Settings($this->db))['skip_no_price'];
         return $this->db->transaction(function (Db $db) use ($caller, $want, $shown, $stock, $formKey, $skipNoPrice, $buyFor): array {
+            // The products' rows held to the end, in id order, BEFORE it is read whose they are (SP4): a product being given to a shop (ItemOwners::add
+            // holds its row FOR UPDATE) is waited for and then left out with its reason; one given after waits for these drafts. Read committed: the
+            // list below reads after the locks. The order of locks: the form's key, the products, then the suppliers, the orders and the list's lines
+            // (nothing that holds one of those asks for a product's row FOR UPDATE).
+            $ids = array_keys($want);
+            sort($ids);
+            foreach (array_chunk($ids, 500) as $chunk) {
+                $db->all('SELECT id FROM sku WHERE id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ') ORDER BY id FOR SHARE', $chunk);
+            }
             $f = ['buy_for' => $buyFor] + ReorderList::filters(['show' => 'all', 'stock' => $stock]);
             $lines = [];
             foreach ($this->list->lines($f, array_keys($want)) as $l) {
