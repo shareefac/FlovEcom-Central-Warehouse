@@ -95,7 +95,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         return $out;
     }
 
-    private static function count(UiResponse $r, string $query): int
+    private static function many(UiResponse $r, string $query): int
     {
         $n = self::xp($r)->query($query);
         return $n === false ? 0 : $n->length;
@@ -158,7 +158,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         $number = (string) self::$db->value("SELECT number FROM bond_doc WHERE kind = 'put_in' ORDER BY id LIMIT 1");
         self::assertCount(1, self::texts($web->get('/ui/bond/put-ins', ['q' => $number]), '//main//table/tbody/tr'));
         foreach ($pages as $path) {
-            self::assertSame(0, self::count($web->get($path, ['q' => 'elux cola']), '//main//table/tbody/tr'), $path);
+            self::assertSame(0, self::many($web->get($path, ['q' => 'elux cola']), '//main//table/tbody/tr'), $path);
         }
     }
 
@@ -171,7 +171,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         $other = $this->item('strict', 1, 'Banana Split 20mg');
         $this->svc->renamePlace(self::sys(), self::place('A2'), 'Top shelf', 'its name');
         $this->putIn($ice, 'A2', 100);
-        $exact = static fn (UiResponse $r): array => [self::texts($r, '//li[@data-exact]/@data-code'), self::count($r, '//li')];
+        $exact = static fn (UiResponse $r): array => [self::texts($r, '//li[@data-exact]/@data-code'), self::many($r, '//li')];
         foreach (['put_in', 'take_out', 'move', 'count'] as $kind) {
             self::assertSame([[self::cwNo($ice)], 1], $exact($web->get('/ui/bond/choices/products', ['kind' => $kind, 'q' => self::cwNo($ice) . '  Banana Ice 20mg'])), $kind);
         }
@@ -202,7 +202,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertSame([], self::offered($named));
         self::assertSame([Words::say('BOND', 'pick_off_full', BondService::PLACE_ITEMS_MAX)], self::texts($named, '//li[@data-exact][@data-off]//span[contains(@class, "bp-why")]'), 'its label scanned says why');
         // the script puts a place another line uses after the empty ones: the answer says which are empty
-        self::assertSame(4, self::count($into([]), '//li[@data-empty]'));
+        self::assertSame(4, self::many($into([]), '//li[@data-empty]'));
         $c = new BondChoices(self::$db);
         $asked = static fn (): int => (int) self::$db->one("SHOW SESSION STATUS LIKE 'Com_select'")['Value'];
         $before = $asked();
@@ -243,9 +243,9 @@ final class BondEasyFixTest extends KernelUiTestCase
         $ice = $this->allowed('Banana Ice 20mg', 403);
         $this->putIn($ice, 'A2', 100);
         $one = '//form[@data-bond-form][@data-bond-one]';
-        self::assertSame(1, self::count($web->get('/ui/bond/take-outs/new', ['sku' => (string) $ice, 'place' => 'A2']), $one), 'started from a stock row: one line, then Save');
-        self::assertSame(0, self::count($web->get('/ui/bond/take-outs/new'), $one), 'a new form: line after line');
-        self::assertSame(0, self::count($web->get('/ui/bond/take-outs/new', ['sku' => '999999']), $one));
+        self::assertSame(1, self::many($web->get('/ui/bond/take-outs/new', ['sku' => (string) $ice, 'place' => 'A2']), $one), 'started from a stock row: one line, then Save');
+        self::assertSame(0, self::many($web->get('/ui/bond/take-outs/new'), $one), 'a new form: line after line');
+        self::assertSame(0, self::many($web->get('/ui/bond/take-outs/new', ['sku' => '999999']), $one));
         $words = $web->get('/ui/bond/moves/new');
         foreach (['data-choose' => 'choose', 'data-total-unit' => 'total_unit', 'data-on-line' => 'pick_on_line', 'data-not-chosen' => 'pick_not_chosen', 'data-ticked' => 'pick_ticked'] as $attr => $word) {
             self::assertSame(Words::BOND[$word], self::attr($words, '//div[@data-bond-words]', $attr), $attr);
@@ -274,8 +274,8 @@ final class BondEasyFixTest extends KernelUiTestCase
         $line = (int) self::$db->value('SELECT id FROM bond_line WHERE doc_id = ?', [$doc]);
         $post = "/ui/bond/lines/{$line}/correct";
         $page = $web->get("/ui/bond/put-ins/{$doc}");
-        self::assertSame(1, self::count($page, '//form[@action="' . $post . '"]//label[contains(., "' . Words::BOND['correct_right'] . '")]//input[@name="right"]'));
-        self::assertSame(0, self::count($page, '//form[@action="' . $post . '"]//input[@name="qty"]'));
+        self::assertSame(1, self::many($page, '//form[@action="' . $post . '"]//label[contains(., "' . Words::BOND['correct_right'] . '")]//input[@name="right"]'));
+        self::assertSame(0, self::many($page, '//form[@action="' . $post . '"]//input[@name="qty"]'));
         self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '3,600'), $page->text());
         $f = $page->form($post);
         $r = $web->post($post, ['csrf' => $t, 'right' => '360', 'reason' => 'a 0 too many'] + $f);
@@ -304,7 +304,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertSame(300, self::held($ice, 'A2'));
         $none = $web->post($post, ['csrf' => $t, 'form_key' => $new(), 'right' => '0', 'reason' => 'it never went in']);
         self::assertSame(303, $none->status, $none->describe());
-        self::assertSame([0, 0], [self::held($ice, 'A2'), self::count($web->get("/ui/bond/put-ins/{$doc}"), '//form[@action="' . $post . '"]')], 'nothing left to correct');
+        self::assertSame([0, 0], [self::held($ice, 'A2'), self::many($web->get("/ui/bond/put-ins/{$doc}"), '//form[@action="' . $post . '"]')], 'nothing left to correct');
         // one unit is "1 unit"
         $one = $this->putIn($this->allowed('Cola Ice 20mg', 5), 'A3', 1);
         self::assertStringContainsString(Words::say('BOND', 'correct_recorded', '1'), $web->get("/ui/bond/put-ins/{$one}")->text());
@@ -339,7 +339,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertSame(['q', 'from', 'to'], self::texts($page, $form . '//input/@name'));
         self::assertSame(['x', '2026-12-01', '2026-12-23'], self::texts($page, $form . '//input/@value'));
         self::assertSame([Words::BOND['show']], self::texts($page, $form . '//button'));
-        self::assertSame(0, self::count($page, '//main//form[contains(@class, "rp-options")]'));
+        self::assertSame(0, self::many($page, '//main//form[contains(@class, "rp-options")]'));
         self::assertSame([Words::NEW['bond_take_outs']], self::texts($page, '//main//*[contains(concat(" ", @class, " "), " primary ")]'), 'one main button');
         $items = $web->get('/ui/bond/items');
         self::assertSame([Words::BOND['search_items_short']], self::texts($items, '//input[@id="tb-q"]/@placeholder'));
@@ -384,7 +384,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertSame([Words::BOND['see_lines']], self::texts($places, '//tr[@id="place-' . self::place('A1') . '"]/td[@data-label="' . Words::BOND['col_has'] . '"]'));
         $bay = '//section[@id="bay-A"]//h2//button[@type="submit"][@form="labels-form"][@name="bay"][@value="A"]';
         self::assertSame([Words::BOND['labels_bay']], self::texts($places, $bay));
-        self::assertSame(0, self::count($places, '//a[contains(@href, "labels.pdf")]'), 'not a link of its own with 4 a page');
+        self::assertSame(0, self::many($places, '//a[contains(@href, "labels.pdf")]'), 'not a link of its own with 4 a page');
         // what the button sends: the chosen number a page, the bay, and whatever is ticked: the bay it is, only the bay
         $pdf = $web->send('GET', '/ui/bond/places/labels.pdf', ['per' => '1', 'bay' => 'A', 'place' => [(string) self::place('B1'), (string) self::place('A2')]], []);
         self::assertSame(200, $pdf->status, $pdf->describe());
