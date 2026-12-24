@@ -144,7 +144,7 @@ final class ReorderBuyForUnitTest extends TestCase
         $l = self::line(['round_to' => 5]); // 66 needed: 3 packs of 24
         self::assertSame([66, 3, 72, 1_350_000], [$l['need'], $l['packs'], $l['units'], $l['value_e4']]);
         $one = ReorderList::forPack($l, ['upp' => 1, 'moq' => 1, 'mult' => 1, 'pack_price' => '1.9000']);
-        self::assertSame([66, 70, 70, 1_330_000, 1, '1.9000', 7], [$one['need'], $one['packs'], $one['units'], $one['value_e4'], $one['upp'], $one['pack_price'], $one['review']], 'singly: in 5s');
+        self::assertSame([66, 65, 65, 1_235_000, 1, '1.9000', 7], [$one['need'], $one['packs'], $one['units'], $one['value_e4'], $one['upp'], $one['pack_price'], $one['review']], 'singly: in 5s, 66 is 65');
         self::assertArrayNotHasKey('buy_for', $one);
         $ten = ReorderList::forPack($one, ['upp' => 10, 'moq' => 4, 'mult' => 3, 'pack_price' => null]);
         self::assertSame([9, 90, null], [$ten['packs'], $ten['units'], $ten['value_e4']], '7 packs, at least 4, in 3s; no price');

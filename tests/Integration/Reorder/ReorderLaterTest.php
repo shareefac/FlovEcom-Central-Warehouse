@@ -86,14 +86,13 @@ final class ReorderLaterTest extends ArrivalsTestCase
         $s = $this->listScenario();
         $s1 = (int) $s['s1']['id'];
         $desk = $this->staffUser('purchasing_desk');
-        $this->came($desk, $s1, [self::row($s['b'], '0.8000', 1, 10)], 5); // before it was hidden: it is hidden all the same
+        $first = $this->came($desk, $s1, [self::row($s['b'], '0.8000', 1, 10)], 5); // before it was hidden: it is hidden all the same
         $seen = self::seen('+31 seconds'); // read well after that delivery was booked
         $this->later(self::seen('+32 seconds'))->hide($s['buyer'], $s['b'], $s1, 7, $seen);
         self::assertSame([$s['b'] => true], $this->hides());
-        // A delivery booked after: back at once. (The row says it was seen in the past now, the delivery is booked now.)
-        self::$db->exec("UPDATE document SET posted_at = DATE_SUB(posted_at, INTERVAL 2 HOUR) WHERE doc_type = 'GRN'");
-        self::$db->exec('UPDATE reorder_later SET seen_at = ? WHERE sku_id = ?', [self::seen('-1 hour'), $s['b']]);
-        self::assertSame([$s['b'] => true], $this->hides(), 'the delivery of two hours ago was known');
+        // A delivery booked after: back at once. (The list was read 30 seconds after the first one was booked: that one was known, a later one was not.)
+        self::$db->exec('UPDATE reorder_later SET seen_at = DATE_ADD((SELECT posted_at FROM document WHERE id = ?), INTERVAL 30 SECOND) WHERE sku_id = ?', [$first->id, $s['b']]);
+        self::assertSame([$s['b'] => true], $this->hides(), 'the first delivery was known');
         $g = $this->came($desk, $s1, [self::row($s['b'], '0.8000', 1, 10)], 1); // it came yesterday, booked now
         self::assertSame([], $this->hides());
         $this->docs->reverse($desk, $g->id, 'entered_in_error', null);
@@ -119,16 +118,17 @@ final class ReorderLaterTest extends ArrivalsTestCase
         [$s1, $s2] = [(int) $s['s1']['id'], (int) $s['s2']['id']];
         $desk = $this->staffUser('purchasing_desk');
         $this->came($desk, $s2, [self::row($s['b'], '0.7000')], 5);
-        self::$db->exec("UPDATE document SET posted_at = DATE_SUB(posted_at, INTERVAL 5 DAY) WHERE doc_type = 'GRN'");
-        $this->later()->hide($s['buyer'], $s['b'], $s1, 7, self::seen('-1 minute'));
+        $this->later(self::seen('+41 seconds'))->hide($s['buyer'], $s['b'], $s1, 7, self::seen('+40 seconds')); // read well after that delivery was booked
         $h = $this->later()->now()[$s['b']];
         self::assertSame([false, ['supplier_id' => $s2, 'supplier' => 'Mary Distribution', 'on' => self::day('-5 days')]], [$h['hides'], $h['instead']]);
         // We do not order there (yet, or any more): then it is hidden. Longer than 90 days ago: hidden too.
         self::$db->exec("UPDATE supplier SET status = 'pending_approval' WHERE id = ?", [$s2]);
         self::assertSame([true, null], [$this->later()->now()[$s['b']]['hides'], $this->later()->now()[$s['b']]['instead']]);
         self::$db->exec("UPDATE supplier SET status = 'active' WHERE id = ?", [$s2]);
-        self::$db->exec('UPDATE goods_receipt SET received_at = DATE_SUB(received_at, INTERVAL 86 DAY)');
-        self::assertSame([$s['b'] => true], $this->hides());
+        self::assertSame([$s['b'] => false], $this->hides());
+        $far = self::seen('+86 days'); // hidden again 91 days after it came
+        $this->later($far)->hide($s['buyer'], $s['b'], $s1, 7, $far);
+        self::assertSame([$s['b'] => true], $this->hides($far));
         // Its main supplier is another one now: that one may well have it.
         $of2 = $this->supply($s['buyer'], $s2, $s['b'], 5, '3.0000', '-1 day');
         self::$db->exec('UPDATE supplier_item SET is_preferred = 0 WHERE sku_id = ?', [$s['b']]);

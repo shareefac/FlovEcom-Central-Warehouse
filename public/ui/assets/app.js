@@ -5999,7 +5999,7 @@
   // What is ticked in products, single items and money, in the bar at the bottom, kept right at every tick and amount; "Tick all" and
   // "Untick all" of a group ("Tick all" leaves the rows a person ticks by hand, data-hand: on a draft, on the way, hidden, bought
   // elsewhere, and never a shut box or an amount of 0); Enter in an amount goes to the next one, never sends the page (without the
-  // script the form's first button is a shut one, so Enter does nothing). "Supplier has none" and "Show it again now" (data-keep) leave
+  // script the form's first button is a shut one, so Enter does nothing). "Supplier has none" and its way back (data-keep) leave
   // the page and come back to the same list: the ticks and amounts of the other rows are put back once, each only for the supplier item
   // and pack it was typed for, and a row that was not there before stays unticked. The words are the page's (Words::REORDER_ROW).
   each(document.querySelectorAll('form[data-rl]'), function (form) {

@@ -307,8 +307,8 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         $s = $this->listScenario();
         [$s1, $s2] = [(int) $s['s1']['id'], (int) $s['s2']['id']];
         $this->came($s2, [[$s['b'], '9.5000', 10]], 4);
-        self::$db->exec("UPDATE document SET posted_at = DATE_SUB(posted_at, INTERVAL 1 DAY) WHERE doc_type = 'GRN'");
         $this->refreshLines();
+        self::$db->exec('UPDATE reorder_line SET read_at = DATE_ADD(read_at, INTERVAL 45 SECOND)'); // the list was read well after that delivery was booked
         $web = $this->signIn($this->uiUser('buyer'));
         $page = $web->get('/ui/purchasing/reorder');
         $stays = $web->follow($this->press($web, $page, ['later' => self::button($page, $s['b'], 3)]));
@@ -320,10 +320,9 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::assertStringNotContainsString(Words::REORDER_ROW['away_one'], $stays->text(), 'nothing is out of sight');
 
         // Delivered after the page was drawn: refused in words, the line as it is now, every tick and amount as they were.
+        self::$db->exec('UPDATE reorder_line SET read_at = DATE_SUB(read_at, INTERVAL 3 MINUTE)'); // the page was drawn a while ago
         $page = $web->get('/ui/purchasing/reorder');
         $was = self::button($page, $s['a'], 14);
-        self::$db->exec('UPDATE reorder_line SET read_at = DATE_SUB(read_at, INTERVAL 2 MINUTE)'); // the page was drawn a while ago
-        $was = substr($was, 0, -26) . Clock::db(Clock::now()->modify('-2 minutes'));
         $this->came($s1, [[$s['a'], '45.0000', 24]], 0);
         $form = ['packs_' . $s['c'] => '33', 'packs_' . $s['a'] => '7'];
         $sent = array_diff_key($page->form('/ui/purchasing/reorder/draft'), ['pick_' . $s['d'] => 1, 'pick_' . $s['a'] => 1]);
