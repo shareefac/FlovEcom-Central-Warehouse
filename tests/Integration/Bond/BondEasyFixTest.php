@@ -462,7 +462,9 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertSame(['27-63'], self::attributes($page, $form . '//select[@name="per"]//option[@selected]', 'value'), 'the stickers, unless something else is chosen');
         self::assertSame(['27-63', '27-70'], self::attributes($page, $form . '//option[@data-stickers]', 'value'), 'what shows "Start at sticker"');
         self::assertSame(['1'], self::attributes($page, $form . '//input[@name="first"]', 'value'));
+        self::assertSame(0, self::many($page, $form . '//input[@name="first"][@maxlength]'), 'a pasted " 27" is never cut to " 2", a sticker already used');
         self::assertSame(1, self::many($page, $form . '//p[@id="labels-hint"]'));
+        self::assertSame([Words::BOND['labels_ticked']], self::texts($page, $form . '//button'));
 
         $a1 = (string) self::place('A1');
         $a3 = (string) self::place('A3');
@@ -499,6 +501,18 @@ final class BondEasyFixTest extends KernelUiTestCase
             self::assertSame([$bad], self::attributes($asked, $form . '//input[@name="first"]', 'value'));
             self::assertSame([$a1, $a3], self::attributes($asked, '//input[@name="place[]"][@checked]', 'value'));
         }
+        // a bay asked for with a wrong number: that bay stays asked for, first in the form (what Enter sends), the ticks kept beside it
+        $bay = $get(['per' => '27-63', 'first' => '28', 'bay' => 'a', 'place' => [$a3]]);
+        self::assertSame(422, $bay->status);
+        self::assertSame([Words::say('BOND', 'labels_of_bay', 'A'), Words::BOND['labels_ticked']], self::texts($bay, $form . '//button'));
+        self::assertSame(['A'], self::attributes($bay, $form . '//button[@type="submit"][@name="bay"]', 'value'));
+        self::assertSame([$a3], self::attributes($bay, '//input[@name="place[]"][@checked]', 'value'));
+        // a place's number is digits only: anything else is no place, neither printed nor ticked again
+        $odd = $get(['per' => '27-63', 'first' => '28', 'place' => [$a1, $a3 . 'x', ' ' . $a3, '0']]);
+        self::assertSame([$a1], self::attributes($odd, '//input[@name="place[]"][@checked]', 'value'));
+        self::assertSame(422, $get(['per' => '27-63', 'place' => [$a3 . 'x']])->status);
+        // spaces round a good number are no mistake
+        self::assertSame([$x5, $y5], $at($get(['per' => '27-63', 'first' => ' 5 ', 'place' => [$a1, $a3]])->body, 'A1'));
         // plain paper: as before, the sticker's number not looked at
         $paper = $get(['per' => '1', 'first' => 'x', 'place' => [$a1, $a3]]);
         self::assertSame(200, $paper->status, $paper->describe());

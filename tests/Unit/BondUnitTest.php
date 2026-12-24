@@ -207,7 +207,8 @@ final class BondUnitTest extends TestCase
     {
         self::assertSame(array_keys(self::STICKER_SHEETS), array_keys(PdfWriter::STICKERS));
         $labels = [['code' => 'A1', 'name' => 'A1'], ['code' => 'A1-1', 'name' => 'A1-1'], ['code' => 'A1-2', 'name' => 'Elux Mr Blue'], ['code' => 'AA1-10', 'name' => ''],
-            ['code' => 'WW9-99', 'name' => str_repeat('A very long place name ', 6)], ['code' => 'ZZ9-99', 'name' => 'STRAWBERRYWATERMELONLEMONADEANDBANANAICECREAM']];
+            ['code' => 'WW9-99', 'name' => str_repeat('A very long place name ', 6)], ['code' => 'ZZ9-99', 'name' => 'STRAWBERRYWATERMELONLEMONADEANDBANANAICECREAM'],
+            ['code' => 'C1', 'name' => 'Shelf {nb}']]; // {nb}: what FPDF turns into the number of pages
         for ($i = 1; $i <= 50; $i++) {
             $labels[] = ['code' => 'B1-' . $i, 'name' => $i % 2 === 0 ? 'Hayati Pro Max Plus 6K' : 'B1-' . $i];
         }
