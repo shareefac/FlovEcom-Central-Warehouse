@@ -4048,9 +4048,9 @@ form.kg-doc :is(.po-box-field, .doc-field) > label { flex: 0 0 auto; }
 form.kg-doc fieldset:is(.doc-grid, .kg-posting) label { flex: 0 0 auto; }
 @container (min-width: 641px) {
   table.kg-grid th.c-item { white-space: nowrap; }
-  table.kg-grid th.c-item > input.kg-item { display: inline-block; width: calc(100% - 6.5rem); min-width: 8rem; vertical-align: middle; }
+  table.kg-grid th.c-item > input.kg-item { display: inline-block; width: calc(100% - 8rem); min-width: 8rem; vertical-align: middle; }
   table.kg-grid th.c-item > .kg-code { display: inline-block; max-width: 6rem; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
-  table.kg-grid th.c-item > .o-sub { white-space: normal; }
+  table.kg-grid th.c-item > .o-sub { white-space: normal; overflow-wrap: normal; } /* "each" was cut into "ea" and "ch" */
 }
 /* Each line's item's current stock (KG34): a narrow read-only figure after the item, what is coming small under it; on a phone a card's row
    under the item's name. */

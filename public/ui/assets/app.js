@@ -1998,6 +1998,7 @@
       dirty();
       renumber();
       totals();
+      twice(); // the line left behind no longer says that its item is on the removed one
       tick();
       goTo(next ? (cellIn(next, cell) || boxesOf(next)[0] || box.input) : box.input);
     };
