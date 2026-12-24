@@ -104,8 +104,8 @@ final class ReorderController
                     $l['lead'], $l['review'], $l['safety'], $l['cover_days'], $l['target'], $l['rop'], $l['stock_source'], $l['available'], $l['on_order'], $l['in_drafts'],
                     $l['need'], $l['packs'], $l['upp'], $l['purchase_unit'], $l['units'], $l['pack_price'], ReorderList::amount($l['value_e4']),
                     $l['cover_now_e1'] === null ? '' : ReorderList::cover($l['cover_now_e1']), $l['urgent'] ? 'yes' : 'no', implode(' ', $l['flags']), $l['explain'],
-                    $l['last_bought']['on'] ?? '', $l['last_bought']['supplier'] ?? '', ($l['last_bought']['own'] ?? false) ? $l['last_bought']['price'] : '',
-                    $l['last_bought']['upp'] ?? '', $l['out']['since'] ?? '']);
+                    $l['last_bought']['on'] ?? '', $l['last_bought']['supplier'] ?? '', ($l['last_bought']['own'] ?? false) ? $l['last_bought']['price'] : null,
+                    $l['last_bought']['upp'] ?? null, $l['out']['since'] ?? '']);
             }
         }
         return FilesController::download($csv->output(), 'text/csv; charset=utf-8', 'reorder.csv');

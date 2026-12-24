@@ -242,11 +242,11 @@ foreach ($history['channels'] as $c) {
 <?php if ($pages > 1): ?>
 <nav class="pager" aria-label="<?= $say('REORDER', 'page', $page, $pages) ?>">
 <?php if ($page > 1): ?>
-  <a href="<?= $u('/ui/purchasing/reorder', $query + ['page' => $page - 1]) ?>" rel="prev"><?= $word('REORDER', 'previous') ?></a>
+  <a href="<?= $u('/ui/purchasing/reorder', ['page' => $page - 1] + $query) ?>" rel="prev"><?= $word('REORDER', 'previous') ?></a>
 <?php endif; ?>
   <span><?= $say('REORDER', 'page', $page, $pages) ?></span>
 <?php if ($page < $pages): ?>
-  <a href="<?= $u('/ui/purchasing/reorder', $query + ['page' => $page + 1]) ?>" rel="next"><?= $word('REORDER', 'next') ?></a>
+  <a href="<?= $u('/ui/purchasing/reorder', ['page' => $page + 1] + $query) ?>" rel="next"><?= $word('REORDER', 'next') ?></a>
 <?php endif; ?>
 </nav>
 <?php endif; ?>

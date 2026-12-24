@@ -79,8 +79,9 @@ final class ReorderScreensTest extends KernelUiTestCase
         self::assertSame(1, $xp->query('//form[@action="/ui/purchasing/reorder/draft"]/div[@class="doc-bar"]/button[contains(@class, "primary")]')->length);
         $form = $page->form('/ui/purchasing/reorder/draft');
         self::assertSame('3', $form['row_count']);
-        self::assertSame(['pick_' . $s['a'], 'pick_' . $s['b'], 'pick_' . $s['d']], array_values(array_filter(array_keys($form), static fn (string $k): bool => str_starts_with($k, 'pick_'))),
-            'the lines with packs are ticked (list order)');
+        self::assertSame(['pick_' . $s['a'], 'pick_' . $s['b']], array_values(array_filter(array_keys($form), static fn (string $k): bool => str_starts_with($k, 'pick_'))),
+            'the lines with packs that can be ordered are ticked (list order); D has no main supplier: its box is shut (CW-1303, RF6)');
+        $form['pick_' . $s['d']] = '1'; // as a page drawn before D lost its supplier sends it
         self::assertSame('5', $form['packs_' . $s['a']]);
         // Elux: A and B at S1, D has no supplier -> one draft and D skipped: back to the list with the new draft and the skipped item.
         $form['packs_' . $s['a']] = '6';

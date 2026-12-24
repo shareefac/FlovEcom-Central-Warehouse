@@ -152,6 +152,8 @@ final class ReorderBuyForScreensTest extends KernelUiTestCase
         $page = $web->get('/ui/purchasing/reorder', ['buy_for' => '14']);
         $form = $page->form('/ui/purchasing/reorder/draft');
         self::assertSame('14', $form['buy_for']);
+        self::assertArrayNotHasKey('pick_' . $s['d'], $form, 'no main supplier: its box is shut (CW-1303, RF6)');
+        $form['pick_' . $s['d']] = '1'; // as a page drawn before D lost its supplier sends it
 
         // N changed in the form: refused, nothing ordered, the usual list drawn with the refusal.
         $bad = $web->post('/ui/purchasing/reorder/draft', ['buy_for' => '999'] + $form);

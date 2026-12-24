@@ -65,7 +65,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
             (new ItemCards(self::$db))->save($this->staffUser('stock_controller'), $sku, $v, ['product_type' => 'coil', 'duty_liable' => 'no']);
             $rows[] = ['sku_id' => $sku, 'packs' => 2, 'units_per_pack' => $upp, 'pack_price' => $price];
         }
-        $d = $grns->createDraft($desk, $supplier, ['invoice_number' => 'RF-' . bin2hex(random_bytes(3)), 'received_at' => self::ukDay("-{$daysAgo} days") . ' 09:15', 'paper_sheet' => '1',
+        $d = $grns->createDraft($desk, $supplier, ['invoice_number' => 'RF-' . bin2hex(random_bytes(3)), 'received_at' => $daysAgo === 0 ? self::ukNow() : self::ukDay("-{$daysAgo} days") . ' 09:15', 'paper_sheet' => '1',
             'backdate_reason' => 'Keyed later from the sheet']);
         $d = $grns->saveDraft($desk, $d->id, $d->version, [], $rows);
         $this->store();
@@ -99,6 +99,11 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
     private static function ukDay(string $modify): string
     {
         return (new \DateTimeImmutable('now', new \DateTimeZone('Europe/London')))->modify($modify)->format('Y-m-d');
+    }
+
+    private static function ukNow(): string
+    {
+        return (new \DateTimeImmutable('-1 second', new \DateTimeZone('Europe/London')))->format('Y-m-d H:i');
     }
 
     /** A day as a row says it: "19 Dec", with its year when that is not this one. */
@@ -162,6 +167,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
     {
         $s = $this->listScenario(); // C: Mary's, packs of 6 at £12; B: Elux's, packs of 10
         [$s1, $s2] = [(int) $s['s1']['id'], (int) $s['s2']['id']];
+        self::$db->exec('UPDATE supplier_item_price SET effective_on = ? WHERE supplier_item_id = ?', [self::ukDay('-20 days'), $s['si']['a']['id']]); // typed long before
         $this->came($s2, [[$s['b'], '9.5000', 10], [$s['a'], '1.9000', 1]], 3);
         $this->came($s1, [[$s['a'], '46.0000', 24]], 2);
         // B's price of Mary since then is another one, typed: who and when, and apart what it costs there now.
@@ -216,17 +222,16 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         $page = $web->get('/ui/purchasing/reorder');
         self::assertStringContainsString(Words::REORDER_ROW['way_covers'], self::squeeze(self::row($page, $s['c'])), '126 is more than the 120 suggested');
         self::assertSame([$before, $amount], [self::skus($page), $page->form('/ui/purchasing/reorder/draft')['packs_' . $s['c']]], 'the order and the amount do not change');
+        // Less than suggested: buy more. Who may not open invoices reads no number.
+        self::$db->exec('UPDATE invoice_arrival SET units = 60 WHERE sinv_document_id = ?', [$i['id']]);
+        self::assertStringContainsString(Words::REORDER_ROW['way_tick'], self::squeeze(self::row($web->get('/ui/purchasing/reorder'), $s['c'])));
+        self::assertStringContainsString('60 (invoice ' . $i['number'], $web->get('/ui/purchasing/reorder/items/' . $s['c'])->text());
+        self::$db->exec('UPDATE invoice_arrival SET units = 126 WHERE sinv_document_id = ?', [$i['id']]);
         // Ticked by hand it is ordered.
         $form = $page->form('/ui/purchasing/reorder/draft');
         $form = ['pick_' . $s['c'] => '1'] + array_filter($form, static fn (string $k): bool => !str_starts_with($k, 'pick_'), ARRAY_FILTER_USE_KEY);
         $r = $web->post('/ui/purchasing/reorder/draft', $form);
         self::assertStringStartsWith('/ui/purchasing/orders/', (string) $r->location(), $r->describe());
-        // Less than suggested: buy more. Who may not open invoices reads no number.
-        self::$db->exec('UPDATE invoice_arrival SET units = 60 WHERE sinv_document_id = ?', [$i['id']]);
-        $page = $web->get('/ui/purchasing/reorder');
-        self::assertStringContainsString(Words::REORDER_ROW['way_tick'], self::squeeze(self::row($page, $s['c'])));
-        self::assertStringContainsString('60 (invoice ' . $i['number'], $web->get('/ui/purchasing/reorder/items/' . $s['c'])->text());
-        self::$db->exec('UPDATE invoice_arrival SET units = 126 WHERE sinv_document_id = ?', [$i['id']]);
     }
 
     public function testOutForSomeDays(): void
@@ -241,8 +246,11 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         $page = $web->get('/ui/purchasing/reorder');
         foreach ([$s['a'] => 'Sold out today', $s['b'] => 'Out for 1 day', $s['c'] => 'Out for 12 days', $s['d'] => 'Out for 37 days or more'] as $sku => $words) {
             $chips = [];
-            foreach ((new \DOMXPath($page->dom()))->query('th/span[contains(@class, "chip")]', self::row($page, $sku)) ?: [] as $n) {
-                $chips[] = $n instanceof \DOMElement ? $n->getAttribute('class') . ':' . self::squeeze($n) : '';
+            foreach (self::row($page, $sku)?->getElementsByTagName('span') ?? [] as $n) {
+                if (!str_contains($n->getAttribute('class'), 'chip')) {
+                    continue;
+                }
+                $chips[] = $n->getAttribute('class') . ':' . self::squeeze($n);
             }
             self::assertSame('chip blocked:' . $words, $chips[0] ?? null);
         }
@@ -263,6 +271,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::assertSame(303, $r->status, $r->describe());
         self::assertSame('/ui/purchasing/reorder?notice=later&item=' . $s['a'] . '&q=elux&buy_for=14', $r->location(), 'the same filters');
         $after = $web->follow($r);
+        self::assertSame(200, $after->status, $after->describe());
         self::assertStringContainsString('Hidden until ' . self::short('+7 days') . ': Elux Legend Blue Razz (' . sprintf('CW-%06d', $s['a']) . '). It comes back by itself, or at once when a delivery is booked.',
             $after->text());
         self::assertSame([$s['b'], $s['d']], self::skus($after));

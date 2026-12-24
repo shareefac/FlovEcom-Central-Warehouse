@@ -1473,7 +1473,7 @@ table.list.reorder-list th .inline-alert { display: block; margin: 4px 0 0; font
 .rl-order { margin: 0 0 4px; }
 .rl-note { margin: 8px 0; }
 .rl-picked:not([hidden]) { color: var(--ink); font: 600 14px/20px var(--font); font-variant-numeric: tabular-nums; }
-@media (max-width: 699.98px) { .doc-bar > .rl-picked { flex: 1 1 100%; order: -1; text-align: center; } form.reorder .doc-bar-note:has(+ .rl-picked:not([hidden])) { display: none; } }
+@media (max-width: 699.98px) { .doc-bar > .rl-picked { flex: 1 1 100%; order: -1; text-align: center; } form[data-rl] .doc-bar-note:has(+ .rl-picked:not([hidden])) { display: none; } }
 @media (pointer: coarse) { table.list.reorder-list details.rl-later > summary { min-height: 44px; } }
 @container (min-width: 640.02px) and (max-width: 850px) { /* a small laptop window or a tablet: the same columns, closer together */
   table.list.reorder-list th, table.list.reorder-list td { padding-left: 8px; padding-right: 8px; }

@@ -39,7 +39,7 @@
 <?php if ($canManage): ?>
           <form class="inline" method="post" action="/ui/purchasing/reorder/refresh" data-leaves="1">
             <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-<?php foreach ($query + ['page' => $page] as $k => $v): ?>
+<?php foreach (['page' => $page] + $query as $k => $v): ?>
             <input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v ?? '') ?>">
 <?php endforeach; ?>
             <input type="hidden" name="items" value="<?= $e(implode(',', array_column($rows, 'sku_id'))) ?>">
@@ -47,7 +47,7 @@
           </form>
           <form class="inline" method="post" action="/ui/purchasing/reorder/recalculate" data-leaves="1">
             <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-<?php foreach ($query + ['page' => $page] as $k => $v): ?>
+<?php foreach (['page' => $page] + $query as $k => $v): ?>
             <input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v ?? '') ?>">
 <?php endforeach; ?>
             <button class="btn" type="submit" title="<?= $word('REORDER', 'recalculate_hint') ?>"><?= $word('REORDER', 'recalculate') ?></button>
