@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Central Warehouse icons (design v5; the sections' and the phone bar's of the redesign, RD1, from Sidebar.dc.html and Phone.dc.html): one 24 x 24 outline icon per column, each named by a <view> (icons.svg#name). app.css draws
      them as a mask in the text colour (.ico .ico-<name>), so a page holds no svg element. No style, no script, nothing external. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1032 24">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1008 24">
   <view id="dashboard" viewBox="0 0 24 24"/>
   <g transform="translate(0 0)" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></g>
   <view id="products" viewBox="24 0 24 24"/>
@@ -87,6 +87,4 @@
   <g transform="translate(960 0)" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6v3H9zM6 6h12v15H6zM9 12h6M9 16h4"/></g>
   <view id="dots" viewBox="984 0 24 24"/>
   <g transform="translate(984 0)" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"/></g>
-  <view id="edit" viewBox="1008 0 24 24"/>
-  <g transform="translate(1008 0)" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4.5L16.2 4.3a1.8 1.8 0 0 1 2.6 0l.9.9a1.8 1.8 0 0 1 0 2.6L8.5 19z"/><path d="m14 6.5 3.5 3.5"/></g>
 </svg>

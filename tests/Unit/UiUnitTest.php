@@ -730,19 +730,6 @@ final class UiUnitTest extends TestCase
         self::assertGreaterThan(LoginLimiter::ACCOUNT_MAX, LoginLimiter::IP_MAX, 'an office shares one address');
     }
 
-    /** CW-1315: a store product's name is not said twice. */
-    public function testAStoreProductsNameIsSaidOnce(): void
-    {
-        foreach ([
-            ['Banana Ice by Elux 10ml', 'Banana Ice by Elux 10ml | 5mg', 'Banana Ice by Elux 10ml | 5mg'],
-            ["Banana  Ice\tby Elux", 'BANANA ICE BY ELUX - 5mg ', 'BANANA ICE BY ELUX - 5mg'],
-            ['XROS 3 Kit', 'Black', 'XROS 3 Kit Black'],
-            ['XROS 3 Kit', null, 'XROS 3 Kit'], ['XROS 3 Kit', ' ', 'XROS 3 Kit'], [null, 'Black', 'Black'], ['', '', ''], [null, null, ''],
-        ] as [$product, $variant, $said]) {
-            self::assertSame($said, Html::productName($product, $variant));
-        }
-    }
-
     public function testAssetsAreServedOnlyByNameAndRevalidated(): void
     {
         self::assertFileExists(Assets::dir() . '/app.css');
@@ -1761,7 +1748,7 @@ final class UiUnitTest extends TestCase
         };
         self::assertStringContainsString('display: flex; flex-direction: row; flex-wrap: wrap; align-items: center;', $rule('form.bi-find'));
         self::assertStringContainsString('flex: 1 1 280px;', $rule('form.bi-find > input[type="search"]'));
-        self::assertStringContainsString('flex: 0 1 auto; max-width: 100%;', $rule('form.bi-find > .bi-filters'), 'its own width, never wider than the row (CW-1313)');
+        self::assertStringContainsString('flex: none;', $rule('form.bi-find > .bi-filters'));
         self::assertSame(0, preg_match('/form\.bi-find \{[^}]*flex-direction: column/', $css), 'not stacked');
     }
 

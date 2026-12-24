@@ -25,7 +25,7 @@ const PRODUCTION_HOST = 'private-db-mysql-lon1-37047-do-user-39758664-0.m.db.ond
 const PRODUCTION_PUBLIC_HOST = 'db-mysql-lon1-37047-do-user-39758664-0.m.db.ondigitalocean.com';
 // Tables the running jobs (and sign-ins) write every few minutes: rows changed there after the backup are expected.
 const BUSY = ['alert_state', 'audit_log', 'integrity_run', 'login_attempt', 'staff_session', 'report_refresh', 'reorder_job', 'idempotency',
-    'feed_clock', 'channel_health', 'orders_only_item'];
+    'feed_clock', 'channel_health'];
 
 $selfTest = ($argv[1] ?? '') === '--self-test';
 $copyHost = $argv[$selfTest ? 2 : 1] ?? '';

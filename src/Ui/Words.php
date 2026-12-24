@@ -2689,12 +2689,8 @@ final class Words
         'no_history' => 'No stock changes yet.',
         'listings' => 'Store listings',
         'matching' => 'Matching',
-        'listing_variant' => 'Variant %s',
+        'listing_line' => '%s · variant %s · %s',
         'listing_change' => 'Change',
-        'listing_change_named' => 'Change the match of %s',
-        // CW-1313 (docs/decisions.md OI3): a shop that is linked by CW's own numbers, with nothing to match
-        'by_number' => 'Linked by its CW number',
-        'not_sold_tip' => 'It is on sale there once the shop puts a product with this CW number on its site',
         'match' => 'Match…',
         'barcodes' => 'Barcodes',
         'add' => '+ Add',
@@ -2722,8 +2718,7 @@ final class Words
         'new' => 'New name',
         'hint' => 'CW\'s own name only, at most %s characters. The websites keep their product names, and the stock, CW number, barcodes and matches stay '
             . 'as they are.',
-        'save' => 'Save',
-        'cancel' => 'Cancel',
+        'save' => 'Save the name',
         'h_renamed' => 'name changed from "%s" to "%s"',
     ];
 
@@ -3264,7 +3259,6 @@ final class Words
         'unknown_group' => 'We cannot find this group of possible duplicates. The link may be old.',
         'unknown_sample' => 'We cannot find this spot check. The link may be old.',
         'unknown_store' => 'We cannot find this store. The link may be old: open By item and choose again.',
-        'linked_by_number' => 'Nothing is matched by hand on this store: its products carry the CW number, and that is the link.',
         'unknown_variants_store' => 'We cannot find a store with variants by that name. The link may be old: open New variants and choose a store.',
         'item_joined' => 'This warehouse item was joined into another one, so nothing is matched to it any more. Open the item it was joined into.',
         'unknown_document' => 'We cannot find this record. The link may be old or wrong.',
@@ -6981,10 +6975,6 @@ final class Words
         'waiting' => 'waiting for a second OK',
         'suggested' => 'suggested',
         'not_linked' => 'not linked',
-        // CW-1313 (docs/decisions.md OI3): a shop linked by CW's own numbers (Elux Salt, Hayati Vapes)
-        'stopped' => 'sale stopped',
-        'gone' => 'not on the site now',
-        'not_sold' => 'not sold here',
     ];
 
     /** A stock movement in the item page's solid cell (docs/decisions.md IV4): short words by kind; MOVEMENT says it in full. */
@@ -16603,7 +16593,7 @@ final class Words
             'supplier_return' => 'needs', 'transfer_out' => 'needs', 'write_off' => 'blocked', 'reserve' => 'waiting', 'release' => 'waiting',
             'expire' => 'waiting', 'cancel' => 'waiting', 'merge_out' => 'off', 'split_out' => 'off'],
         'ITEM_SELLS' => ['on_sale' => 'done', 'matched' => 'done', 'not_on_sale' => 'needs', 'on_hold' => 'blocked', 'waiting' => 'review', 'suggested' => 'needs',
-            'not_linked' => 'waiting', 'stopped' => 'blocked', 'gone' => 'waiting', 'not_sold' => 'waiting'],
+            'not_linked' => 'waiting'],
         'DUTY_STAMP' => ['stamped' => 'done', 'unstamped' => 'blocked', 'declaration' => 'needs', 'not_checked' => 'review', 'not_needed' => 'off'],
     ];
 

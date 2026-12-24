@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace CW\Ui\Controller;
 
-use CW\ChannelKind;
 use CW\Clock;
 use CW\CwException;
 use CW\Db;
@@ -101,7 +100,7 @@ final class SimpleMatchController
                 'channel' => (string) $store['code'], 'typed' => ''];
         }
         $keep = array_filter(['q' => $text === '' ? null : $text, 'page' => $page > 1 ? $page : null], static fn (mixed $v): bool => $v !== null);
-        $rows = self::rows($q->productRows($ids), $stores, $q->productCells($ids), ['shops' => $q->askedShops(), 'items' => $q->askedOf($ids)], $status, $decide, $at, $said, $chosen);
+        $rows = self::rows($q->productRows($ids), $stores, $q->productCells($ids), $status, $decide, $at, $said, $chosen);
         $base = ['q' => $text === '' ? null : $text];
         return $ctx->page('simple_match', [
             'stores' => $stores,
@@ -138,9 +137,6 @@ final class SimpleMatchController
         $store = ReviewController::store($stores, $ctx->req->param('channel'));
         if ($store === null) {
             return $ctx->error(404, 'unknown_store', 'no such store', $back);
-        }
-        if ($store['kind'] === ChannelKind::ORDERS_ONLY) {
-            return $ctx->error(404, 'linked_by_number', 'nothing is matched by hand on this store', $back);
         }
         $id = UiRequest::id($ctx->req->param('sku'));
         $sku = $id === null ? null : ($q->skus([$id])[$id] ?? null);
@@ -193,9 +189,6 @@ final class SimpleMatchController
         $store = ReviewController::store($stores, $req->field('channel'));
         if ($store === null) {
             return $ctx->error(404, 'unknown_store', 'no such store', $list);
-        }
-        if ($store['kind'] === ChannelKind::ORDERS_ONLY) {
-            return $ctx->error(404, 'linked_by_number', 'nothing is matched by hand on this store', $list);
         }
         $skuId = UiRequest::id($req->field('sku_id'));
         $sku = $skuId === null ? null : ($q->skus([$skuId])[$skuId] ?? null);
@@ -425,14 +418,12 @@ final class SimpleMatchController
      * @param list<array<string, mixed>> $products Queries::productRows
      * @param list<array{id: int, code: string, name: string}> $stores
      * @param array{matched: list<array<string, mixed>>, suggested: list<array<string, mixed>>, waiting: list<array<string, mixed>>} $cells Queries::productCells
-     * @param array{shops: array<int, string>, items: array<int, array<int, bool>>} $byNumber what a store linked by CW's own numbers sells (Queries::askedShops,
-     *        askedOf; CW-1313, OI4): its cell says so in words (`own`), and holds no box
      * @param \Closure(array<string, mixed>): string $status siteStatus()'s
      * @param array{code: string, text: string, link: ?string, sku: int, channel: ?string, typed: string}|null $said
      * @param array{label: string, listing_id: int, map_version: int, proposal_id: ?int, option: string, name: string, meta: string, sku: int, channel: string}|null $chosen
      * @return list<array<string, mixed>>
      */
-    private static function rows(array $products, array $stores, array $cells, array $byNumber, \Closure $status, bool $decide, ?int $at, ?array $said, ?array $chosen = null): array
+    private static function rows(array $products, array $stores, array $cells, \Closure $status, bool $decide, ?int $at, ?array $said, ?array $chosen = null): array
     {
         $by = [];
         foreach (['matched', 'waiting'] as $state) {
@@ -446,7 +437,7 @@ final class SimpleMatchController
                     $notes[] = Words::BY_PRODUCT['on_hold'];
                 }
                 $option = (string) ($r['external_variant_id'] ?? '');
-                $by[(int) $r['sku_id']][(int) $r['channel_id']][] = ['listing_id' => (int) $r['listing_id'], 'name' => Html::productName($r['product_title'] ?? null, $r['variant_title'] ?? null) ?: Words::LISTING['no_title'],
+                $by[(int) $r['sku_id']][(int) $r['channel_id']][] = ['listing_id' => (int) $r['listing_id'], 'name' => self::name($r),
                     'id' => $option === '' ? null : Words::say('SIMPLE_MATCH', 'id', $option), 'site' => $status($r), 'link' => '/ui/review/listing/' . (int) $r['listing_id'],
                     'waiting' => $state === 'waiting', 'notes' => $notes];
             }
@@ -461,21 +452,12 @@ final class SimpleMatchController
             $out = [];
             foreach ($stores as $si => $s) {
                 $items = $by[$id][(int) $s['id']] ?? [];
-                if ($s['kind'] === ChannelKind::ORDERS_ONLY) {
-                    $told = isset($byNumber['shops'][(int) $s['id']]) && ($p['merged_into_sku_id'] ?? null) === null; // (a joined item: the kept one has the note, OI3)
-                    $asked = $byNumber['items'][$id][(int) $s['id']] ?? null;
-                    $sold = $told ? $asked === true : $items !== [];
-                    $out[] = ['store' => (string) $s['name'], 'channel' => (string) $s['code'], 'items' => [], 'said' => null, 'add' => null,
-                        'own' => $sold ? Words::ITEM_PAGE['by_number'] : ucfirst(Words::ITEM_SELLS[$told && ($asked === false || $items !== []) ? 'gone' : 'not_sold'])];
-                    continue;
-                }
                 $here = $said !== null && $said['sku'] === $id && $said['channel'] === (string) $s['code'] ? $said : null;
                 $pick = $chosen !== null && $chosen['sku'] === $id && $chosen['channel'] === (string) $s['code'] ? $chosen : null;
                 $out[] = [
                     'store' => (string) $s['name'],
                     'channel' => (string) $s['code'],
                     'items' => $items,
-                    'own' => null,
                     'said' => $here === null ? null : ['text' => $here['text'], 'link' => $here['link']],
                     'add' => !$decide || $stop !== null ? null : [
                         'plus' => $items !== [],

@@ -8,14 +8,12 @@ use CW\Api\Context;
 use CW\Api\Response;
 use CW\Availability;
 use CW\CwException;
-use CW\OrdersOnlyItems;
 
 /**
  * POST /v1/items/stock {codes: [1..200 CW item codes]} (CW-1224, docs/decisions.md HS1-HS11): per CW item code, the stock figure the three
  * websites are told for a units_per_item 1 listing of that item, for an orders_only shop (Hayati Vapes) whose own link writes its site's stock
  * (Availability::itemStock says what each entry means). The store's key; an orders_only store ONLY (Api\Kernel refuses a website first, and
- * this controller again: a website has the feed); every mode (a read: no stock moves). No lock, no idempotency row, and one thing written
- * after the answer is known: that the shop asked for these items, at most once an hour each (OrdersOnlyItems::note, CW-1313 OI2). The
+ * this controller again: a website has the feed); every mode (a read: no stock moves). No lock, no write of any kind, no idempotency row: the
  * Idempotency-Key a POST carries elsewhere is not needed here (Kernel::READ_POSTS), one sent is ignored.
  * Strict (as the other routes parse): the body must be exactly {codes: [...]} (no other key; `codes` a JSON list, never an object), with 1 to
  * MAX codes, each a string of 1-32 printable ASCII characters without a space (the commit's id rule, shorter), none twice (as sent, byte for
@@ -54,9 +52,6 @@ final class ItemStockController
             $seen[$v] = true;
             $codes[] = $v;
         }
-        $answer = (new Availability($c->db))->itemStock($c->channel->id, $codes);
-        // CW-1313 (OI2): which items the shop's link asks for, for the staff pages; after the answer is worked out, and never a reason to fail it.
-        OrdersOnlyItems::note($c->db, $c->channel->id, array_column($answer['items'], 'item'));
-        return Response::ok($answer);
+        return Response::ok((new Availability($c->db))->itemStock($c->channel->id, $codes));
     }
 }

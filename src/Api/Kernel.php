@@ -74,7 +74,7 @@ final class Kernel
     ];
     /**
      * The swap release (docs/decisions.md SW22): POST routes that only READ (no lock, no write, no idempotency row): no Idempotency-Key needed.
-     * CW-1224 (HS1): the orders_only item stock read too (its one write is a note after its answer, OI2: sent again it does no more).
+     * CW-1224 (HS1): the orders_only item stock read too.
      */
     public const READ_POSTS = ['POST /v1/stock/peek', self::ITEM_STOCK_ROUTE];
     /** HY6: the read route of an orders_only channel's units (its connector's repair and the go-live kit); a website is refused it. */

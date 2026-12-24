@@ -279,21 +279,6 @@
       + 'leave: save them first, or press the same link again to go on without them.';
     leaveNote.classList.remove('is-gone');
   });
-  // A change taken back in the page (Cancel on a name, docs/decisions.md IR7): "press again to go on" was for what it stopped, so whatever was stopped
-  // asks again, and the note about it goes unless another form still holds something typed.
-  var forgetLeave = function () {
-    each(document.querySelectorAll('a[data-go]'), function (a) { a.removeAttribute('data-go'); });
-    each(document.querySelectorAll('form[data-go]'), function (f) {
-      f.removeAttribute('data-go');
-      var said = f.querySelector('[data-said]');
-      if (said) {
-        said.parentNode.removeChild(said);
-      }
-    });
-    if (leaveNote && !document.querySelector('form[data-unsaved][data-dirty]')) {
-      leaveNote.classList.add('is-gone');
-    }
-  };
 
   // A form that changes something is sent once: the button is disabled on the first submit. Its buttons are those inside it and those
   // outside that name it (form="…": the count sheet's "Before you make it final", docs/decisions.md OV6).
@@ -6624,44 +6609,6 @@
       m.open = false;
       var s = m.querySelector('summary');
       if (s) { s.focus(); }
-    });
-  });
-
-  // A name changed in its own place (the item page; docs/decisions.md IR7): the pencil puts the cursor at the end of the name; Esc or Cancel puts the
-  // name back as it is and closes the box, with nothing left unsaved. Without this script the pencil still opens it, and Cancel opens the page again.
-  each(document.querySelectorAll('details[data-name-edit]'), function (d) {
-    var form = d.querySelector('form');
-    var box = form ? form.querySelector('input[name="name"]') : null;
-    var now = form ? form.querySelector('input[name="name_was"]') : null;
-    var pencil = d.querySelector('summary');
-    if (!box || !now || !pencil) {
-      return;
-    }
-    var pressed = false;
-    pencil.addEventListener('click', function () { pressed = !d.open; });
-    d.addEventListener('toggle', function () {
-      if (d.open && pressed) {
-        box.focus();
-        box.setSelectionRange(box.value.length, box.value.length);
-      }
-      pressed = false;
-    });
-    var shut = function (ev) {
-      ev.preventDefault();
-      box.value = now.value;
-      d.open = false;
-      pencil.focus();
-      form.removeAttribute('data-dirty'); // after the focus has left the box: leaving it can say "changed" once more
-      forgetLeave();
-    };
-    var cancel = form.querySelector('[data-name-cancel]');
-    if (cancel) {
-      cancel.addEventListener('click', shut);
-    }
-    form.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && !ev.isComposing) {
-        shut(ev);
-      }
     });
   });
 

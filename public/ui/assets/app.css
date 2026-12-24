@@ -186,51 +186,50 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 24px 0; }
   -webkit-mask-position: center; mask-position: center; -webkit-mask-size: 100% 100%; mask-size: 100% 100%;
   -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
 }
-.ico-dashboard { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#dashboard"); mask-image: url("icons.svg?v=75366a6f8c748812#dashboard"); }
-.ico-products { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#products"); mask-image: url("icons.svg?v=75366a6f8c748812#products"); }
-.ico-stock { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#stock"); mask-image: url("icons.svg?v=75366a6f8c748812#stock"); }
-.ico-purchasing { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#purchasing"); mask-image: url("icons.svg?v=75366a6f8c748812#purchasing"); }
-.ico-reports { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#reports"); mask-image: url("icons.svg?v=75366a6f8c748812#reports"); }
-.ico-approvals { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#approvals"); mask-image: url("icons.svg?v=75366a6f8c748812#approvals"); }
-.ico-settings { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#settings"); mask-image: url("icons.svg?v=75366a6f8c748812#settings"); }
-.ico-search { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#search"); mask-image: url("icons.svg?v=75366a6f8c748812#search"); }
-.ico-key { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#key"); mask-image: url("icons.svg?v=75366a6f8c748812#key"); }
-.ico-signout { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#signout"); mask-image: url("icons.svg?v=75366a6f8c748812#signout"); }
-.ico-plus { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#plus"); mask-image: url("icons.svg?v=75366a6f8c748812#plus"); }
-.ico-help { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#help"); mask-image: url("icons.svg?v=75366a6f8c748812#help"); }
-.ico-filter { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#filter"); mask-image: url("icons.svg?v=75366a6f8c748812#filter"); }
-.ico-sort { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sort"); mask-image: url("icons.svg?v=75366a6f8c748812#sort"); }
-.ico-export { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#export"); mask-image: url("icons.svg?v=75366a6f8c748812#export"); }
-.ico-menu { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#menu"); mask-image: url("icons.svg?v=75366a6f8c748812#menu"); }
-.ico-more { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#more"); mask-image: url("icons.svg?v=75366a6f8c748812#more"); }
-.ico-bell { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#bell"); mask-image: url("icons.svg?v=75366a6f8c748812#bell"); }
-.ico-close { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#close"); mask-image: url("icons.svg?v=75366a6f8c748812#close"); }
-.ico-chevron-right { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#chevron-right"); mask-image: url("icons.svg?v=75366a6f8c748812#chevron-right"); }
-.ico-chevron-left { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#chevron-left"); mask-image: url("icons.svg?v=75366a6f8c748812#chevron-left"); }
-.ico-chevron-down { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#chevron-down"); mask-image: url("icons.svg?v=75366a6f8c748812#chevron-down"); }
-.ico-check { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#check"); mask-image: url("icons.svg?v=75366a6f8c748812#check"); }
-.ico-user { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#user"); mask-image: url("icons.svg?v=75366a6f8c748812#user"); }
-.ico-home { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#home"); mask-image: url("icons.svg?v=75366a6f8c748812#home"); }
-.ico-goods-in { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#goods-in"); mask-image: url("icons.svg?v=75366a6f8c748812#goods-in"); }
-.ico-counts { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#counts"); mask-image: url("icons.svg?v=75366a6f8c748812#counts"); }
-.ico-orders { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#orders"); mask-image: url("icons.svg?v=75366a6f8c748812#orders"); }
-.ico-sales { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sales"); mask-image: url("icons.svg?v=75366a6f8c748812#sales"); }
-.ico-matching { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#matching"); mask-image: url("icons.svg?v=75366a6f8c748812#matching"); }
-.ico-sec-home { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-home"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-home"); }
-.ico-sec-approvals { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-approvals"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-approvals"); }
-.ico-sec-items { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-items"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-items"); }
-.ico-sec-inventory { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-inventory"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-inventory"); }
-.ico-sec-purchases { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-purchases"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-purchases"); }
-.ico-sec-sales { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-sales"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-sales"); }
-.ico-sec-listings { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-listings"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-listings"); }
-.ico-sec-reports { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-reports"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-reports"); }
+.ico-dashboard { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#dashboard"); mask-image: url("icons.svg?v=5bd6dbdf15661178#dashboard"); }
+.ico-products { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#products"); mask-image: url("icons.svg?v=5bd6dbdf15661178#products"); }
+.ico-stock { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#stock"); mask-image: url("icons.svg?v=5bd6dbdf15661178#stock"); }
+.ico-purchasing { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#purchasing"); mask-image: url("icons.svg?v=5bd6dbdf15661178#purchasing"); }
+.ico-reports { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#reports"); mask-image: url("icons.svg?v=5bd6dbdf15661178#reports"); }
+.ico-approvals { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#approvals"); mask-image: url("icons.svg?v=5bd6dbdf15661178#approvals"); }
+.ico-settings { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#settings"); mask-image: url("icons.svg?v=5bd6dbdf15661178#settings"); }
+.ico-search { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#search"); mask-image: url("icons.svg?v=5bd6dbdf15661178#search"); }
+.ico-key { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#key"); mask-image: url("icons.svg?v=5bd6dbdf15661178#key"); }
+.ico-signout { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#signout"); mask-image: url("icons.svg?v=5bd6dbdf15661178#signout"); }
+.ico-plus { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#plus"); mask-image: url("icons.svg?v=5bd6dbdf15661178#plus"); }
+.ico-help { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#help"); mask-image: url("icons.svg?v=5bd6dbdf15661178#help"); }
+.ico-filter { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#filter"); mask-image: url("icons.svg?v=5bd6dbdf15661178#filter"); }
+.ico-sort { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sort"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sort"); }
+.ico-export { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#export"); mask-image: url("icons.svg?v=5bd6dbdf15661178#export"); }
+.ico-menu { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#menu"); mask-image: url("icons.svg?v=5bd6dbdf15661178#menu"); }
+.ico-more { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#more"); mask-image: url("icons.svg?v=5bd6dbdf15661178#more"); }
+.ico-bell { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#bell"); mask-image: url("icons.svg?v=5bd6dbdf15661178#bell"); }
+.ico-close { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#close"); mask-image: url("icons.svg?v=5bd6dbdf15661178#close"); }
+.ico-chevron-right { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#chevron-right"); mask-image: url("icons.svg?v=5bd6dbdf15661178#chevron-right"); }
+.ico-chevron-left { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#chevron-left"); mask-image: url("icons.svg?v=5bd6dbdf15661178#chevron-left"); }
+.ico-chevron-down { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#chevron-down"); mask-image: url("icons.svg?v=5bd6dbdf15661178#chevron-down"); }
+.ico-check { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#check"); mask-image: url("icons.svg?v=5bd6dbdf15661178#check"); }
+.ico-user { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#user"); mask-image: url("icons.svg?v=5bd6dbdf15661178#user"); }
+.ico-home { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#home"); mask-image: url("icons.svg?v=5bd6dbdf15661178#home"); }
+.ico-goods-in { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#goods-in"); mask-image: url("icons.svg?v=5bd6dbdf15661178#goods-in"); }
+.ico-counts { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#counts"); mask-image: url("icons.svg?v=5bd6dbdf15661178#counts"); }
+.ico-orders { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#orders"); mask-image: url("icons.svg?v=5bd6dbdf15661178#orders"); }
+.ico-sales { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sales"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sales"); }
+.ico-matching { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#matching"); mask-image: url("icons.svg?v=5bd6dbdf15661178#matching"); }
+.ico-sec-home { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-home"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-home"); }
+.ico-sec-approvals { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-approvals"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-approvals"); }
+.ico-sec-items { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-items"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-items"); }
+.ico-sec-inventory { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-inventory"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-inventory"); }
+.ico-sec-purchases { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-purchases"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-purchases"); }
+.ico-sec-sales { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-sales"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-sales"); }
+.ico-sec-listings { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-listings"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-listings"); }
+.ico-sec-reports { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-reports"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-reports"); }
 /* Profit (0074, docs/decisions.md PR23): the reports' chart, in the section's own colour. */
-.ico-sec-profit { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-profit"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-profit"); }
-.ico-sec-settings { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#sec-settings"); mask-image: url("icons.svg?v=75366a6f8c748812#sec-settings"); }
-.ico-receive { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#receive"); mask-image: url("icons.svg?v=75366a6f8c748812#receive"); }
-.ico-count { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#count"); mask-image: url("icons.svg?v=75366a6f8c748812#count"); }
-.ico-dots { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#dots"); mask-image: url("icons.svg?v=75366a6f8c748812#dots"); }
-.ico-edit { -webkit-mask-image: url("icons.svg?v=75366a6f8c748812#edit"); mask-image: url("icons.svg?v=75366a6f8c748812#edit"); }
+.ico-sec-profit { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-profit"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-profit"); }
+.ico-sec-settings { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-settings"); mask-image: url("icons.svg?v=5bd6dbdf15661178#sec-settings"); }
+.ico-receive { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#receive"); mask-image: url("icons.svg?v=5bd6dbdf15661178#receive"); }
+.ico-count { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#count"); mask-image: url("icons.svg?v=5bd6dbdf15661178#count"); }
+.ico-dots { -webkit-mask-image: url("icons.svg?v=5bd6dbdf15661178#dots"); mask-image: url("icons.svg?v=5bd6dbdf15661178#dots"); }
 
 /* ---------- 3. Strips (the test system, every page) and toasts ---------- */
 .strip.test-system {
@@ -1181,7 +1180,7 @@ details.help > :last-child:not(summary) { margin-bottom: 0; }
   html.js details.drawer[open]:not(.is-inline) > summary::before { display: none; }
   html.js details.drawer[open]:not(.is-inline) > summary::after {
     content: ""; flex: none; width: 20px; height: 20px; padding: 10px; border-radius: var(--r-10); background: var(--ink-muted);
-    -webkit-mask: url("icons.svg?v=75366a6f8c748812#close") center / 20px 20px no-repeat; mask: url("icons.svg?v=75366a6f8c748812#close") center / 20px 20px no-repeat;
+    -webkit-mask: url("icons.svg?v=5bd6dbdf15661178#close") center / 20px 20px no-repeat; mask: url("icons.svg?v=5bd6dbdf15661178#close") center / 20px 20px no-repeat;
   }
   html.js details.drawer[open]:not(.is-inline) > :not(summary) { margin-left: 24px; margin-right: 24px; }
   html.js details.drawer[open]:not(.is-inline) > summary + * { margin-top: 20px; }
@@ -2321,8 +2320,6 @@ table.doc-list td.c-link { position: relative; z-index: 2; }
    there (name, ID and its status on the store, a small label for one waiting for a second OK) and one box with Apply (a plain
    dropdown: the box and its own list, which app.js draws), or "+" for one more. 44 px to tap, 16 px in the box (no zoom on a phone).
    One block at the end of the file. */
-/* its cells' hidden words stay inside the list that scrolls sideways, never beside the page (CW-1315) */
-.table-wrap:has(> table.simple-match) { position: relative; }
 table.simple-match th.c-head { min-width: 12rem; text-align: left; vertical-align: top; }
 table.simple-match .sm-code { display: block; color: var(--ink-muted); font: 500 12px/18px var(--font); }
 table.simple-match .sm-name { font-weight: 600; overflow-wrap: anywhere; }
@@ -3194,15 +3191,14 @@ section.card.mt-compare { padding: 0; overflow: hidden; border-radius: var(--r-1
    name and line at the left, a chip per store at the right (34 px: green with a tick where matched, a dashed "+ Store" to open the match, amber
    while a second OK is awaited); the New tab's rows: the name and its line, the likely match as a small pill, Match. */
 .bi-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.bi-tabs { margin: 0 0 16px; }
+.bi-tabs { margin: 0; }
 .bi-tabs > .tab > .count { background: var(--accent); color: var(--on-fill); }
 /* The search, the match status and its Show button on one row, as the other lists' toolbars; they wrap on a phone (the fix round, RD-F10) */
-form.bi-find { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 16px; }
+form.bi-find { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; }
 form.bi-find > input[type="search"] { flex: 1 1 280px; min-width: 0; height: 44px; border: 1px solid #d9d0e1; border-radius: var(--r-10); padding: 0 14px; font: inherit; font-size: 14px; background: var(--card); }
-form.bi-find > .bi-filters { flex: 0 1 auto; max-width: 100%; }
+form.bi-find > .bi-filters { flex: none; max-width: 100%; }
 .bi-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.bi-filters select { flex: 0 1 auto; width: auto; height: 44px; max-width: 100%; border: 1px solid #d9d0e1; border-radius: var(--r-10); padding: 0 38px 0 12px; font: inherit; font-size: 14px; background-color: var(--card); color: var(--ink); }
-@media (max-width: 699.98px) { form.bi-find > .bi-filters { flex: 1 1 100%; } .bi-filters select { flex: 1 1 9rem; min-width: 0; } }
+.bi-filters select { height: 44px; max-width: 100%; border: 1px solid #d9d0e1; border-radius: var(--r-10); padding: 0 10px; font: inherit; font-size: 14px; background: var(--card); color: var(--ink); }
 .bi-clear { margin-left: 4px; font-size: 13px; font-weight: 600; text-decoration: none; }
 section.card.bi-list { padding: 0; overflow: hidden; border-radius: var(--r-16); }
 .bi-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 20px; border-top: 1px solid var(--page); }
@@ -3227,9 +3223,8 @@ section.card.bi-list { padding: 0; overflow: hidden; border-radius: var(--r-16);
 .bi-chip.off { cursor: default; }
 .bi-chip.off:hover { border-color: #c8bcd3; color: var(--ink-muted); }
 a.bi-chip:hover { text-decoration: none; }
-span.bi-chip.on { cursor: default; }
-details.bi-quick { position: relative; display: inline-block; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
-details.bi-quick > summary { list-style: none; margin: 0; }
+details.bi-quick { position: relative; display: inline-block; }
+details.bi-quick > summary { list-style: none; }
 details.bi-quick > summary::-webkit-details-marker { display: none; }
 details.bi-quick[open] { flex: 1 1 100%; display: block; }
 details.bi-quick[open] > summary { border-style: solid; border-color: var(--accent); color: var(--accent-hover); }
@@ -3577,40 +3572,24 @@ section.card.item-stores-row { position: relative; margin: 0 0 20px; padding: 0;
 .item-stores-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
 .item-stores-list > .side-row { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 12px 18px; min-width: 0;
   box-shadow: -1px -1px 0 #f0eaf3; }
-/* CW-1315: a store product in its cell: its variant's name, then its number at the left and Change at the right, on one line at the cell's foot so the
-   stores' lines stand level; a second product under a hairline */
-.item-stores-list .st-listing { display: flex; flex-direction: column; flex: 1 1 auto; gap: 2px; min-width: 0; }
-.item-stores-list .st-listing + .st-listing { margin-top: 6px; padding-top: 8px; border-top: 1px solid #f0eaf3; }
-.item-stores-list .st-name { margin: 0; color: var(--ink-body); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
-.item-stores-list .st-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: auto 0 0; min-height: 32px; }
 .item-stores-row > p.side-row { margin: 0; padding: 12px 18px; }
-.item-stores-row .side-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; min-height: 32px; margin: 0; color: var(--ink);
+.item-stores-row .side-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0; color: var(--ink);
   font: 500 14px/20px var(--font); }
 .item-stores-row .side-sub { margin: 0; color: var(--ink-muted); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
+.item-stores-row .side-row > .card-link { align-self: flex-start; }
 .item-stores-row .tag { margin: 0; }
 @media (max-width: 699.98px), (pointer: coarse) { .item-stores-row .card-link { min-height: 44px; } }
 @media (max-width: 699.98px) { .item-stores-list { grid-template-columns: minmax(0, 1fr); } }
 .item-stores-row .side-name { min-width: 0; overflow-wrap: anywhere; }
-/* The Name part of Details (docs/decisions.md IR1, IR7; CW-1314): the name with a small pencil right after it (a fold, no script). Pressed, the
-   name's line is its box, with Save and Cancel beside it and the hint under them; on a phone the two share the row under the box */
-.item-details .facts-name .name-line { display: flex; align-items: center; gap: 0 6px; }
-.item-details .facts-name .item-name-now { flex: 0 1 auto; min-width: 0; margin: 0; color: var(--ink); font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
-.item-details .name-line:has(> details[open]) > .item-name-now { display: none; }
-.item-details details.name-change { flex: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
-.item-details details.name-change > summary { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; min-height: 0; margin: 0;
-  border-radius: var(--r-8); color: var(--ink-muted); list-style: none; }
-.item-details details.name-change > summary::-webkit-details-marker { display: none; }
-.item-details details.name-change > summary > .ico { width: 16px; height: 16px; }
-.item-details details.name-change > summary:hover { background: var(--page-alt); color: var(--accent-hover); }
-.item-details details.name-change[open] { flex: 1 1 100%; min-width: 0; }
-.item-details details.name-change[open] > summary { display: none; }
-.item-details form.item-name-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: none; margin: 0; }
-.item-details form.item-name-form > input[type="text"] { flex: 1 1 20rem; width: auto; min-width: 0; height: 44px; margin: 0; }
+/* The Name part of Details (docs/decisions.md IR1): the name under its small title, "Change the name" (a fold, no script) and its form: the
+   box as wide as the column, its hint, Save the name; on a phone the button is as wide as the screen */
+.item-details .facts-name .item-name-now { margin: 0; color: var(--ink); font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
+.item-details details.name-change { margin: 4px 0 0; padding: 0; border: 0; border-radius: 0; background: none; }
+.item-details details.name-change > summary { min-height: 32px; margin: 0; }
+.item-details details.name-change[open] > summary { margin-bottom: 4px; }
+.item-details form.item-name-form { gap: 8px; max-width: 40rem; }
 .item-details form.item-name-form p { margin: 0; }
-.item-details form.item-name-form > p.actions { display: flex; flex: none; gap: 8px; }
-.item-details form.item-name-form > p.hint { flex: 1 1 100%; }
-@media (max-width: 699.98px), (pointer: coarse) { .item-details details.name-change > summary { width: 44px; height: 44px; } }
-@container (max-width: 640px) { .item-details form.item-name-form > p.actions { flex: 1 1 100%; } .item-details form.item-name-form > p.actions > .btn { flex: 1 1 0; } }
+@container (max-width: 640px) { form.item-name-form button { width: 100%; } }
 /* ==== end rd2a ============================================================================================================================== */
 /* ==== ca: "Confirm all ready" for ERPNext corrections (docs/decisions.md CA1-CA12; ConfirmAll.dc.html, ConfirmAllCheck.dc.html,
    ConfirmAllDone.dc.html of 31 Oct 2026) ===================================================================================================

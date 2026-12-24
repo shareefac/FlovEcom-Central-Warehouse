@@ -76,19 +76,15 @@
 <?php else: ?>
   <div class="item-stores-list">
 <?php endif; ?>
-<?php // CW-1315 (the owner, 24 Dec 2026): the variant's own name once, then its number with Change at the right (docs/decisions.md OI5) ?>
 <?php foreach ($storeRows as $st): ?>
-  <div class="side-row">
-    <p class="side-line"><span class="side-name"><?= $e($st['store']) ?></span> <?php if ($st['match'] !== null): ?><a class="card-link" href="<?= $e($st['match']) ?>"<?php if ($st['match_tip'] !== null): ?> title="<?= $e($st['match_tip']) ?>"<?php endif; ?>><?= $word('ITEM_PAGE', 'match') ?></a><?php else: ?><span class="tag <?= $e($st['tone']) ?>"<?php if ($st['title'] !== null): ?> title="<?= $e($st['title']) ?>"<?php endif; ?>><?= $e($st['state']) ?></span><?php endif; ?></p>
+  <div class="side-row" title="<?= $e($st['title']) ?>">
+    <p class="side-line"><span class="side-name"><?= $e($st['store']) ?></span><?php if ($st['match'] !== null): ?><a class="card-link" href="<?= $e($st['match']) ?>"><?= $word('ITEM_PAGE', 'match') ?></a><?php else: ?><span class="tag <?= $e($st['tone']) ?>"><?= $e($st['state']) ?></span><?php endif; ?></p>
 <?php foreach ($st['listings'] as $l): ?>
-    <div class="st-listing">
-      <p class="st-name"><?= $e($l['name']) ?></p>
-      <p class="st-meta"><span class="side-sub"><?= $e($l['meta']) ?></span><?php if ($l['href'] !== null): ?> <a class="card-link" href="<?= $u($l['href']) ?>" aria-label="<?= $say('ITEM_PAGE', 'listing_change_named', $l['name']) ?>"><?= $word('ITEM_PAGE', 'listing_change') ?></a><?php endif; ?></p>
-    </div>
-<?php endforeach; ?>
-<?php if ($st['note'] !== null): ?>
-    <p class="side-sub"><?= $e($st['note']) ?></p>
+    <p class="side-sub"><?= $e($l['line']) ?></p>
+<?php if ($l['href'] !== null): ?>
+    <a class="card-link" href="<?= $u($l['href']) ?>"><?= $word('ITEM_PAGE', 'listing_change') ?></a>
 <?php endif; ?>
+<?php endforeach; ?>
   </div>
 <?php endforeach; ?>
 <?php if ($storeRows !== []): ?>
@@ -103,22 +99,19 @@
 <?php if ($rename !== null): ?>
   <div class="facts-group facts-name">
     <p class="facts-title"><?= $word('ITEM_NAME', 'title') ?></p>
-<?php // CW-1314 (the owner, 24 Dec 2026): a small pencil beside the name; pressed, the name is a box in its own place (docs/decisions.md IR7) ?>
-    <div class="name-line">
     <p class="item-name-now"><?= $e($rename['now']) ?></p>
-    <details class="name-change" id="item-name" data-name-edit<?php if ($open === 'name'): ?> open<?php endif; ?>>
-      <summary title="<?= $word('ITEM_NAME', 'change') ?>"><span class="ico ico-edit" aria-hidden="true"></span><span class="visually-hidden"><?= $word('ITEM_NAME', 'change') ?></span></summary>
+    <details class="name-change" id="item-name"<?php if ($open === 'name'): ?> open<?php endif; ?>>
+      <summary class="card-link"><?= $word('ITEM_NAME', 'change') ?></summary>
       <form class="record item-name-form" method="post" action="<?= $u('/ui/items/' . $sku['id'] . '/name') ?>" data-unsaved="1" data-unsaved-text="<?= $word('OP_FINAL', 'unsaved') ?>" data-leaves="1">
         <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
         <input type="hidden" name="form_key" value="<?= $e($rename['formKey']) ?>">
         <input type="hidden" name="name_was" value="<?= $e($rename['now']) ?>">
-        <label class="visually-hidden" for="item-name-new"><?= $word('ITEM_NAME', 'new') ?></label>
-        <input id="item-name-new" type="text" name="name" required autocomplete="off" spellcheck="false" aria-describedby="item-name-hint" value="<?= $e($rename['value']) ?>">
-        <p class="actions"><button type="submit" class="btn primary"><?= $word('ITEM_NAME', 'save') ?></button> <a class="btn" href="<?= $u('/ui/items/' . $sku['id']) ?>" data-leave data-name-cancel><?= $word('ITEM_NAME', 'cancel') ?></a></p>
-        <p class="hint" id="item-name-hint"><?= $say('ITEM_NAME', 'hint', $rename['max']) ?></p>
+        <label for="item-name-new"><?= $word('ITEM_NAME', 'new') ?></label>
+        <input id="item-name-new" type="text" name="name" required autocomplete="off" spellcheck="false" value="<?= $e($rename['value']) ?>">
+        <p class="hint"><?= $say('ITEM_NAME', 'hint', $rename['max']) ?></p>
+        <p class="actions"><button type="submit" class="btn"><?= $word('ITEM_NAME', 'save') ?></button></p>
       </form>
     </details>
-    </div>
   </div>
 <?php endif; ?>
 <?php foreach ($facts as $grp): ?>

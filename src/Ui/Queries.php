@@ -11,7 +11,6 @@ use CW\Mapping\KeyHold;
 use CW\Mapping\OneAtATime;
 use CW\Mapping\SiteState;
 use CW\Matching\Gtin;
-use CW\OrdersOnlyItems;
 use CW\Settings;
 
 /**
@@ -1188,44 +1187,6 @@ final class Queries
         return $this->db->all('SELECT id, code, name, CAST(kind AS CHAR) AS kind FROM channel ORDER BY name, id');
     }
 
-    /** @var array<int, string>|null askedShops(), read once a request */
-    private ?array $asked = null;
-
-    /**
-     * The shops linked by CW's own numbers (orders_only) whose link has told CW what they sell, each with the moment from which an item it asked for is
-     * on its site now (CW\OrdersOnlyItems::shops, docs/decisions.md OI1). On such a shop an item is "matched" when the link asks for it; a shop that is
-     * not in this list goes by its listings.
-     *
-     * @return array<int, string> channel id => a UTC moment
-     */
-    public function askedShops(): array
-    {
-        return $this->asked ??= OrdersOnlyItems::shops($this->db);
-    }
-
-    /**
-     * @param list<int> $skuIds
-     * @return array<int, array<int, bool>> item id => channel id => on its site now (OrdersOnlyItems::of)
-     */
-    public function askedOf(array $skuIds): array
-    {
-        return OrdersOnlyItems::of($this->db, $this->askedShops(), $skuIds);
-    }
-
-    /**
-     * The SQL condition "product `s` is on store $id": matched there, or, on a shop linked by CW's own numbers, asked for by its link (askedShops()).
-     *
-     * @return array{0: string, 1: list<mixed>}
-     */
-    private function onStore(int $id, string $alias = 'cl', string $hint = ''): array
-    {
-        $since = $this->askedShops()[$id] ?? null;
-        return $since === null
-            ? ["EXISTS (SELECT {$hint}1 FROM channel_listing {$alias} WHERE {$alias}.sku_id = s.id AND {$alias}.channel_id = ?)", [$id]]
-            : ["EXISTS (SELECT 1 FROM orders_only_item {$alias} WHERE {$alias}.sku_id = s.id AND {$alias}.channel_id = ? AND {$alias}.last_asked_at >= ? AND "
-                . sprintf(OrdersOnlyItems::NOT_OWN, $alias) . ')', [$id, $since]];
-    }
-
     /**
      * By Item's filter entries: how many warehouse products there are (a product joined into another one is left out
      * everywhere on this page), on how many of them each store has a matched website product, how many are matched on every store,
@@ -1272,18 +1233,6 @@ final class Queries
             'SELECT ' . self::OPEN_SKU_HINT . 'COUNT(DISTINCT p.proposed_sku_id) FROM match_proposal p JOIN channel_listing cl ON cl.id = p.listing_id '
             . "JOIN sku s ON s.id = p.proposed_sku_id WHERE p.status = 'open' AND p.proposed_sku_id IS NOT NULL AND s.merged_into_sku_id IS NULL AND " . self::WAITING_LISTING,
         );
-        // CW-1313 (OI4): a shop linked by CW's own numbers is on the products its link asks for, not on its listings.
-        $byNumber = array_values(array_intersect($storeIds, array_keys($this->askedShops())));
-        foreach ($byNumber as $id) {
-            [$on, $params] = $this->onStore($id);
-            $matched[$id] = (int) $this->db->value('SELECT COUNT(*) FROM sku s WHERE s.merged_into_sku_id IS NULL AND ' . $on, $params);
-        }
-        if ($byNumber !== []) {
-            $rarest = $storeIds;
-            usort($rarest, static fn (int $a, int $b): int => [$matched[$a], $a] <=> [$matched[$b], $b]);
-            [$from, $params] = $this->productFrom('every', null, $rarest, '');
-            $every = (int) $this->db->value('SELECT COUNT(*) ' . $from, $params);
-        }
         return ['total' => $total, 'every' => $every, 'matched' => $matched, 'suggested' => $suggested];
     }
 
@@ -1381,37 +1330,28 @@ final class Queries
         $params = [];
         if ($coverage === 'every') {
             foreach ($storeIds as $i => $id) {
-                [$on, $p] = $this->onStore($id, "c{$i}");
-                $where[] = $on;
-                array_push($params, ...$p);
+                $where[] = "EXISTS (SELECT 1 FROM channel_listing c{$i} WHERE c{$i}.sku_id = s.id AND c{$i}.channel_id = ?)";
+                $params[] = $id;
             }
-        } elseif (in_array($coverage, ['missing', 'on'], true) && $storeId !== null) {
-            // not matched, or (DG4) matched, on that store
-            [$on, $p] = $this->onStore($storeId, 'cl', self::STORE_INDEX_HINT);
-            $where[] = ($coverage === 'missing' ? 'NOT ' : '') . $on;
-            array_push($params, ...$p);
+        } elseif ($coverage === 'missing' && $storeId !== null) {
+            $where[] = 'NOT EXISTS (SELECT ' . self::STORE_INDEX_HINT . '1 FROM channel_listing cl WHERE cl.sku_id = s.id AND cl.channel_id = ?)';
+            $params[] = $storeId;
+        } elseif ($coverage === 'on' && $storeId !== null) {
+            // matched on that store (DG4)
+            $where[] = 'EXISTS (SELECT ' . self::STORE_INDEX_HINT . '1 FROM channel_listing cl WHERE cl.sku_id = s.id AND cl.channel_id = ?)';
+            $params[] = $storeId;
         } elseif ($coverage === 'missing_any') {
             // missing on at least one store (DG4)
             $not = [];
             foreach ($storeIds as $i => $id) {
-                [$on, $p] = $this->onStore($id, "m{$i}");
-                $not[] = 'NOT ' . $on;
-                array_push($params, ...$p);
+                $not[] = "NOT EXISTS (SELECT 1 FROM channel_listing m{$i} WHERE m{$i}.sku_id = s.id AND m{$i}.channel_id = ?)";
+                $params[] = $id;
             }
             $where[] = $not === [] ? '1 = 0' : '(' . implode(' OR ', $not) . ')';
         } elseif ($coverage === 'none' && $storeIds !== []) {
-            // on no store (DG4): the stores that go by their listings in one condition, each shop linked by CW's own numbers in its own
-            $byNumber = array_values(array_intersect($storeIds, array_keys($this->askedShops())));
-            $sites = array_values(array_diff($storeIds, $byNumber));
-            if ($sites !== []) {
-                $where[] = 'NOT EXISTS (SELECT 1 FROM channel_listing cl WHERE cl.sku_id = s.id AND cl.channel_id IN (' . implode(',', array_fill(0, count($sites), '?')) . '))';
-                array_push($params, ...$sites);
-            }
-            foreach ($byNumber as $i => $id) {
-                [$on, $p] = $this->onStore($id, "n{$i}");
-                $where[] = 'NOT ' . $on;
-                array_push($params, ...$p);
-            }
+            // on no store (DG4)
+            $where[] = 'NOT EXISTS (SELECT 1 FROM channel_listing cl WHERE cl.sku_id = s.id AND cl.channel_id IN (' . implode(',', array_fill(0, count($storeIds), '?')) . '))';
+            array_push($params, ...$storeIds);
         }
         if ($text !== '') {
             $where[] = $text;

@@ -48,9 +48,6 @@ $bar = $partial('by_product_bar', []);
       <th scope="row" class="c-head"><span class="sm-code"><?= $e($r['code']) ?></span> <span class="sm-name"><?= $e($r['name'] ?? '') ?></span><?php if ($r['stop'] !== null): ?> <span class="o-sub sm-stop"><?= $e($r['stop']) ?></span><?php endif; ?></th>
 <?php foreach ($r['cells'] as $c): ?>
       <td class="c-store" data-label="<?= $e($c['store']) ?>" data-channel="<?= $e($c['channel']) ?>">
-<?php if ($c['own'] !== null): ?>
-        <span class="muted sm-own"><?= $e($c['own']) ?></span>
-<?php endif; ?>
 <?php if ($c['items'] !== []): ?>
         <ul class="sm-matched">
 <?php foreach ($c['items'] as $m): ?>

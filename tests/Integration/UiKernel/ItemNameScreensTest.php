@@ -14,7 +14,7 @@ use CW\Ui\Words;
 /**
  * Changing an item's name on its page through the real /ui kernel as cw_app (docs/decisions.md IR1-IR6): the Name part of Details with
  * "Change the name" for the catalogue team only (catalogue.edit; a buyer, admin and auditor see the name and no form, and are refused 403
- * when they POST anyway); Save (one effect per form), its notice and the line in the page's history; every refusal in words with
+ * when they POST anyway); Save the name (one effect per form), its notice and the line in the page's history; every refusal in words with
  * what was typed kept and the form open (empty, too long, hidden characters; 409 when someone renamed it meanwhile, the page showing the
  * name it has now; an item joined into another); the same name writes nothing; Find by a name it had; markup that fits a 390 px phone.
  */
@@ -186,23 +186,6 @@ final class ItemNameScreensTest extends KernelUiTestCase
         self::assertSame('My name', (string) self::$db->value('SELECT name FROM sku WHERE id = ?', [$sku]));
     }
 
-    /** CW-1314 (the owner, 24 Dec 2026; IR7): a pencil right after the name; its form in the name's place, with Save and Cancel (a link to the page without the script). */
-    public function testAPencilBesideTheNameOpensItInItsPlace(): void
-    {
-        $sku = $this->item('legacy', 0, 'Pencil pod');
-        $page = $this->signIn($this->uiUser('stock_controller'))->get("/ui/items/{$sku}");
-        $xp = self::xp($page);
-        $line = $xp->query('//div[contains(@class, "facts-name")]/div[@class="name-line"]')->item(0);
-        self::assertInstanceOf(\DOMElement::class, $line);
-        self::assertSame(['p', 'details'], array_map(static fn (\DOMNode $n): string => $n->nodeName, iterator_to_array($xp->query('*', $line))), 'the name, then the pencil');
-        self::assertSame(1, $xp->query('details[@data-name-edit]/summary[@title="' . Words::ITEM_NAME['change'] . '"]/span[contains(@class, "ico-edit") and @aria-hidden="true"]', $line)->length);
-        self::assertSame(1, $xp->query('details/summary/span[@class="visually-hidden" and normalize-space() = "' . Words::ITEM_NAME['change'] . '"]', $line)->length, 'said to a screen reader');
-        self::assertSame("/ui/items/{$sku}", (string) $xp->evaluate('string(details//a[@data-name-cancel and @data-leave]/@href)', $line));
-        self::assertSame(Words::ITEM_NAME['cancel'], self::squash($xp->evaluate('string(details//a[@data-name-cancel])', $line)));
-        $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
-        self::assertStringContainsString('.name-line:has(> details[open]) > .item-name-now { display: none; }', $css, 'open: the box stands where the name stood');
-    }
-
     public function testAPhoneWidthFormAndHostileTextShownAsText(): void
     {
         $sku = $this->item('legacy', 0, 'Plain');
@@ -226,7 +209,7 @@ final class ItemNameScreensTest extends KernelUiTestCase
         self::assertSame(Words::ITEM_NAME['save'], self::squash($xp->evaluate('string(.//button[@type="submit"])', $form)));
         self::assertSame(0, $xp->query('.//script | .//*[@style]', $form)->length);
         $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
-        self::assertMatchesRegularExpression('/@container \(max-width: 640px\) \{[^@]*form\.item-name-form > p\.actions > \.btn \{ flex: 1 1 0; \}/', $css, 'Save and Cancel share the row under the box on a phone');
+        self::assertMatchesRegularExpression('/@container \(max-width: 640px\) \{[^}]*form\.item-name-form button \{ width: 100%; \}/s', $css, 'the button is the phone\'s width');
         self::assertDoesNotMatchRegularExpression('/\.item-name-form[^{]*\{[^}]*\b(min-)?width: \d{3,}px/', $css, 'nothing wider than a phone');
     }
 

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace CW\Ui\Controller;
 
 use CW\Catalogue\ItemCompliance;
-use CW\ChannelKind;
 use CW\CwException;
 use CW\Db;
 use CW\Mapping\SiteSelling;
@@ -100,8 +99,7 @@ final class SellingModeController
         }
         $level = SiteView::levels($db, [$id])[$id] ?? null; // pack G (PG7): the product's own low-stock figure, where no site has its own
         $sites = [];
-        // (the websites only: a shop linked by CW's own numbers has no selling mode in CW, HY7, and nothing to say of a match, CW-1313)
-        foreach ($db->all('SELECT id, code, name, mode, site_writer FROM channel WHERE ' . ChannelKind::siteSql($db) . ' ORDER BY id') as $c) {
+        foreach ($db->all('SELECT id, code, name, mode, site_writer FROM channel ORDER BY id') as $c) {
             $cid = (int) $c['id'];
             $row = $rows[SiteModes::key($id, $cid)] ?? null;
             $ls = $listings[$cid] ?? [];

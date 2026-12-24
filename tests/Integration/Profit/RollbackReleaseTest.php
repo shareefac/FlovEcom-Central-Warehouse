@@ -46,8 +46,7 @@ final class RollbackReleaseTest extends IntegrationTestCase
     // the reason 'returned_undelivered' (CW-1278, docs/decisions.md RPL16): the release before is main 5031924e (CW-1277, live 17 Dec 2026), its files up to 0105
     // the bonded warehouse (CW-1279, docs/decisions.md BW1): the release before was main 2bce97d2 (CW-1278, live 18 Dec 2026), its files up to 0106
     // the bond's place names A1 / A1-1 (CW-1283, docs/decisions.md BW68): the release before is main 5d78d9d2 (CW-1282, live 20 Dec 2026), its files up to 0107
-    // the item page's shops by number (CW-1313, docs/decisions.md OI6): the release before is main 52b3c625 (CW-1312, live 24 Dec 2026), its files up to 0110
-    public const BEFORE_LAST = '0110_reorder_five.sql';
+    public const BEFORE_LAST = '0108_bond_place_names.sql';
     /**
      * The migration files the rollback release takes from this release (README of build/A, "Undo"; CW-1155: RR20; the delivery bills: DL22).
      * CW-1180 (don't restock = written off at once, docs/decisions.md NR1-NR9): the release before was 04dbab6 (CW-1176), whose last is 0079;
@@ -113,18 +112,16 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * reorder.draft_skip_no_price back to true through the settings code: the release before reads it too. The five Reorder changes (CW-1303,
      * docs/decisions.md RF9) are built on CW-1301's 76e17ecf, not live yet when this was written: until it is, the release before is 9cbce16a and its rollback
      * source takes 0109 and 0110; once CW-1301 is live, BEFORE_LAST becomes 0109 and 0110 alone is taken. 0110: two columns the release before never
-     * names, one table (its NO_DELETE entry goes along), one setting it never reads. What a shop's own link asks for (CW-1313, docs/decisions.md OI6) goes
-     * live on top of main 52b3c625 (CW-1312, live 24 Dec 2026), whose migrations stop at 0110; its rollback source is that commit's code with 0111 added,
-     * byte for byte: one table the release before never names, its NO_DELETE entry goes along. */
-    public const ROLLBACK_FILES = ['0111_orders_only_items.sql'];
+     * names, one table (its NO_DELETE entry goes along), one setting it never reads. */
+    public const ROLLBACK_FILES = ['0109_reorder_draft_no_price.sql', '0110_reorder_five.sql'];
     /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259,
      * CW-1211: none (the rollback source, 0104a5a3, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants
      * still checks). */
     public const ROLLBACK_GRANTS = [];
     /** CW-1211 (PG29): the tables of this release's migration files that the rollback source names in Grants::NO_DELETE (select, insert, update).
      * CW-1267: none (0103 makes no table; the rollback source, 84f2dc2d, already holds CW-1211's two). CW-1147: none (0104 makes no table). CW-1271: none
-     * (0105's seven tables keep full rights). CW-1278: none (0106 makes no table). CW-1303: reorder_later (0110). CW-1313: orders_only_item (0111). */
-    public const ROLLBACK_NO_DELETE = ['orders_only_item'];
+     * (0105's seven tables keep full rights). CW-1278: none (0106 makes no table). CW-1303: reorder_later (0110). */
+    public const ROLLBACK_NO_DELETE = ['reorder_later'];
     /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259,
      * CW-1211, CW-1267, CW-1147, CW-1271, CW-1278, CW-1283, CW-1301. */
     public const BEFORE_ALSO = [];
