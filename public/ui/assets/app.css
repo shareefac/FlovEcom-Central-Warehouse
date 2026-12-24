@@ -3862,7 +3862,7 @@ table.kg-taxes .c-no { width: 3rem; color: var(--ink-muted); text-align: right; 
 table.kg-grid { border-collapse: collapse; }
 table.kg-grid > thead th { background: var(--page-alt); color: var(--ink-muted); font: 400 13px/18px var(--font); border: 1px solid var(--hairline); }
 table.kg-grid > tbody > tr > th, table.kg-grid > tbody > tr > td { border: 1px solid var(--hairline); }
-table.kg-grid input.kg-tick { width: 15px; height: 15px; margin: 0 6px 0 0; vertical-align: -2px; }
+table.kg-grid input.kg-tick { width: 15px; height: 15px; min-height: 0; margin: 0 6px 0 0; vertical-align: -2px; } /* a box's 44 px here pushed the line's number under its tick */
 table.kg-grid input.kg-item { width: 100%; min-width: 10rem; }
 table.kg-grid .kg-item-cell { display: flex; align-items: center; gap: 8px; }
 table.kg-grid a.kg-code { color: var(--ink-muted); text-decoration: underline; text-decoration-color: var(--hairline); }
