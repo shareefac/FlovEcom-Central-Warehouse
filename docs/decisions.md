@@ -26741,20 +26741,24 @@ and an invoice being written; one press opens its panel in the page. `CW\Ui\Fetc
   no amount. It can still be ticked. Already on this document: said, and no box; the page itself compares, by CW number.
 - **Invoice.** By brand and name, no suggestion and none of Reorder's figures; "Quantity on the invoice" stays empty until the person types it (a product
   may be ticked without: the line asks for it, as always). The line takes the price on file, as the product box does; the newest price is shown beside it.
-- **The boxes** have no name: never sent with the document and never "not saved". Ticks and amounts stay while the filters change; another supplier,
-  whoever chose it, clears them and reads the list again. A product whose pack changed since is unticked and says so.
+- **The boxes** have no name: never sent with the document and never "not saved". Ticks and amounts stay while the filters change. Another supplier,
+  whoever chose it: the ticks and the rows go at once, then its list is read; a tick is for the supplier it was made for and is never added for another
+  one. A product whose pack changed since is unticked and says so.
 - **Two packs of one product** (a case found by its code, the usual pack in the list): the tick stays for the pack it was made in while the supplier has it
   (`data-packs`: every pack in use), the row of the other pack says so, and ticking that row puts its pack in place.
 - **"Show N more"** sends what the pages on show hold (`seen`, a short hash of their products). They hold others now (the list was worked out again, a
   product came in): the answer is the first page, and the panel says that it starts from the top, ticks kept; so no product is left out without a word.
-- **On the document meanwhile** by another way (someone else added it, the product box): unticked, and named with what is on the line and what was ticked,
-  at once or at the end of an adding, and beside its row for as long as it is on the document.
+- **On the document meanwhile** by another way (someone else added it, the product box, a line changed to it in its own box, a line copied over another one):
+  unticked, and named with what is on the line and what was ticked, at once or at the end of an adding, and beside its row for as long as it is on the
+  document. "Add" looks at the lines once more itself.
 - **The page sent as a whole while something is ticked** (someone else saved the document, a save that did not arrive): the ticks and amounts come back
-  with the page it draws, for the same document and supplier, a minute at most.
+  with the page it draws, for the same document and supplier, a minute at most. A new document's come back on the page of the one that press made (its
+  address says what was done, `notice=`), never on another document opened instead.
 - **Confirm and "make final"** stop while something is ticked and not added, and say so in the panel.
 
 **RF11. Lines of the list in a whole save.** A new line carries `f`, the units in a pack the list showed, and `s`, the units it suggested (`DocGrid`; a
-line chosen in the product box has neither). `f` goes with the line to the place that takes its pack for good (`pack_shown` in
+line chosen in the product box has neither; a copy of the line with Ctrl+D has both, unless another pack is typed on the line copied: then neither).
+`f` goes with the line to the place that takes its pack for good (`pack_shown` in
 `PurchaseOrders::normaliseLines()` and `moveLines()`; `SupplierInvoices::goodsLine()`) and is compared with the very row it is stored from: there is no
 earlier look that could differ. Another pack there, also one made meanwhile for a product that had none (the line names the product alone): 409
 `pack_changed`, nothing saved, the line kept and marked; the panel reads its list again by itself (`data-kg-packs`), so the line can be taken out and added in
@@ -26769,5 +26773,8 @@ box does), or the page holds no more (422 `no_room`). Its words are about the pr
 "nothing was saved" (`LiveSaveWords::listed()`). The same key sent again answers what the first did.
 
 **RF13. Many ticked lines there go one after the other,** the next when the one before is answered ("12 of 40 added", with Stop); a refused one stays
-ticked and says why, the others go on, except when the page is full. Saving that stops with a line on its way (signed out, the order confirmed by someone):
-that line is unticked and says that nobody knows, so it is never added twice; Stop goes with it. Many lines in one request is a later step.
+ticked and says why, the others go on, except when the page is full. Each goes as it was ticked when "Add" was pressed (pack, amount, price): the list is
+not read while they go, and one that was on its way is read after them. Stop waits for the answer of a line that was sent; one that was never sent (it is
+behind other saves, or waits for the network) is taken back and stays ticked, the other saves go on. Saving that stops with a line on its way (signed
+out, the order confirmed by someone): that line is unticked and says that nobody knows, so it is never added twice; Stop goes with it. Many lines in one
+request is a later step.
