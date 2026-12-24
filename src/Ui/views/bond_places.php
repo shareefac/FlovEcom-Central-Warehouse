@@ -11,7 +11,7 @@
 // CW-1306 (docs/decisions.md BE16): the labels' choice and its button on one line; the tick box right beside its place; each place says what is on it
 // (the two items with the most units, then "and 2 more"); a level split into lines shows the sum of its lines, not its own 0.
 // CW-1306/1308 (BE27): a place that can be counted leads to the new count with it chosen (bond.record).
-// Fix round (BE26): a bay's labels are a button of the labels' form: on the sheet chosen there (CW-1312); whatever is ticked, only the bay.
+// Fix round (BE26): a bay's labels are a button of the labels' form: with the number of labels a page chosen there; whatever is ticked, only the bay.
 $levelWord = static fn (array $p): string => $p['parent_id'] === null
     ? \CW\Ui\Words::say('BOND', $p['level_no'] === 1 ? 'level_floor' : 'level_name', $p['code'])
     : \CW\Ui\Words::say('BOND', 'line_name', $p['code']);
@@ -70,26 +70,14 @@ $typedDo = (string) ($typed['do'] ?? '');
 <?= $empty(\CW\Ui\Words::BOND['no_places'], $canSetup ? \CW\Ui\Words::BOND['no_places_text'] : '') ?>
 <?php else: ?>
 <form class="toolbar bond-find bond-labels" id="labels-form" method="get" action="<?= $u('/ui/bond/places/labels.pdf') ?>" aria-label="<?= $word('BOND', 'labels') ?>">
-  <label class="bond-date bond-sheet"><?= $word('BOND', 'labels_sheet') ?>
+  <label class="bond-date"><?= $word('BOND', 'labels_per_page') ?>
     <select name="per">
-      <optgroup label="<?= $word('BOND', 'labels_stickers') ?>">
-<?php foreach ($sheets as $sheet): ?>
-        <option value="<?= $e($sheet) ?>" data-stickers<?php if ($labels['per'] === $sheet): ?> selected<?php endif; ?>><?= $e(\CW\Ui\Words::BOND_STICKERS[$sheet]) ?></option>
-<?php endforeach; ?>
-      </optgroup>
-      <optgroup label="<?= $word('BOND', 'labels_paper') ?>">
 <?php foreach ($perPage as $pp): ?>
-        <option value="<?= $e($pp) ?>"<?php if ($labels['per'] === (string) $pp): ?> selected<?php endif; ?>><?= $say('BOND', 'labels_a_page', $pp) ?></option>
+      <option value="<?= $e($pp) ?>"<?php if ($pp === 4): ?> selected<?php endif; ?>><?= $e($pp) ?></option>
 <?php endforeach; ?>
-      </optgroup>
     </select>
   </label>
-  <label class="bond-date bond-first"><?= $word('BOND', 'labels_first') ?> <input type="text" name="first" value="<?= $e($labels['first']) ?>" inputmode="numeric" autocomplete="off" aria-describedby="labels-hint"></label>
-<?php if ($labels['bay'] !== ''): // a bay's labels were asked for and refused: the same bay again, first, so that Enter sends it too ?>
-  <button type="submit" class="btn" name="bay" value="<?= $e($labels['bay']) ?>"><?= $say('BOND', 'labels_of_bay', $labels['bay']) ?></button>
-<?php endif; ?>
-  <button type="submit" class="btn<?php if ($labels['bay'] !== ''): ?> ghost<?php endif; ?>"><?= $word('BOND', 'labels_ticked') ?></button>
-  <p class="hint bond-first" id="labels-hint"><?= $word('BOND', 'labels_hint') ?></p>
+  <button type="submit" class="btn"><?= $word('BOND', 'labels_ticked') ?></button>
 </form>
 <?php foreach ($bays as $bay): ?>
 <?php $letters = $bay['bay']; ?>
@@ -113,7 +101,7 @@ $typedDo = (string) ($typed['do'] ?? '');
 <?php foreach ($bay['places'] as $p): ?>
 <?php $level = $p['parent_id'] === null; $mine = (int) ($typed['place'] ?? 0) === $p['id']; $what = $levelWord($p); ?>
       <tr id="place-<?= $e($p['id']) ?>"<?php if (!$p['is_active']): ?> class="off"<?php endif; ?>>
-        <td class="c-tick"><input type="checkbox" name="place[]" value="<?= $e($p['id']) ?>" form="labels-form"<?php if (in_array($p['id'], $labels['ticked'], true)): ?> checked<?php endif; ?> aria-label="<?= $say('BOND', 'label_for', $what) ?>"></td>
+        <td class="c-tick"><input type="checkbox" name="place[]" value="<?= $e($p['id']) ?>" form="labels-form" aria-label="<?= $say('BOND', 'label_for', $what) ?>"></td>
         <th scope="row" class="c-at"><?php if (!$level): ?><span class="muted" aria-hidden="true">&#8627; </span><?php endif; ?><code><?= $e($p['code']) ?></code><span class="o-sub"><?= $e($what) ?><?php if ($p['name'] !== $p['code']): ?> &middot; <?= $e($p['name']) ?><?php endif; ?></span></th>
         <td data-label="<?= $word('BOND', 'col_has') ?>"><?php if ($p['has']['items'] !== []): ?><ul class="plain bond-names-list"><?php foreach ($p['has']['items'] as $h): ?><li><?= $e($h['name']) ?><?php if (count($p['has']['items']) + $p['has']['more'] > 1): ?> <span class="muted"><?= $n($h['units']) ?></span><?php endif; ?></li><?php endforeach; ?><?php if ($p['has']['more'] > 0): ?><li class="muted"><?= $say('BOND', 'more_items', $p['has']['more']) ?></li><?php endif; ?></ul><?php elseif ($p['units_all'] === 0): ?><span class="muted"><?= $word('BOND', 'place_empty') ?></span><?php elseif ($p['lines'] > 0): ?><span class="muted"><?= $word('BOND', 'see_lines') ?></span><?php endif; ?></td>
         <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($p['units_all']) ?><?php if ($p['lines'] > 0): ?><span class="o-sub"><?= $say('BOND', 'place_lines_n', $p['lines']) ?></span><?php endif; ?></td>

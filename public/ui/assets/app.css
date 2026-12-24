@@ -4675,15 +4675,10 @@ table.bond-form-lines td.num input.short { width: 7rem; max-width: 100%; margin:
 .bond-find .bond-date > input[type="date"], .bond-find .bond-date > select { width: auto; min-width: 10rem; height: 40px; min-height: 40px; }
 .bond-find > .btn { height: 40px; min-height: 40px; }
 .bond-find.bond-labels .bond-date > select { min-width: 6rem; }
-/* The labels' sheet (CW-1312): which sticker to start at, and the hint, only for the sheets of stickers */
-.bond-find .bond-first > input { width: 6.5rem; height: 40px; min-height: 40px; }
-.bond-labels > p.hint { flex: 1 1 100%; max-width: 46rem; margin: 0; }
-.bond-labels:not(:has(option[data-stickers]:checked)) .bond-first { display: none; }
-@media (max-width: 699.98px), (pointer: coarse) { .bond-find .tb-search input[type="search"], .bond-find .bond-first > input, .bond-find .bond-date > input[type="date"], .bond-find .bond-date > select, .bond-find > .btn, .bond-find > .btn:not(.sm) { height: 44px; min-height: 44px; } }
+@media (max-width: 699.98px), (pointer: coarse) { .bond-find .tb-search input[type="search"], .bond-find .bond-date > input[type="date"], .bond-find .bond-date > select, .bond-find > .btn, .bond-find > .btn:not(.sm) { height: 44px; min-height: 44px; } }
 @media (max-width: 639.98px) {
   .bond-find .tb-search { flex: 1 1 100%; }
   .bond-find .bond-date { flex: 1 1 8rem; min-width: 0; }
-  .bond-find .bond-sheet { flex: 1 1 100%; }
   .bond-find .bond-date > input[type="date"], .bond-find .bond-date > select { width: 100%; min-width: 0; }
   .bond-find > .btn { flex: 1 1 100%; }
 }
