@@ -220,7 +220,7 @@ final class BondUnitTest extends TestCase
                 self::assertCount((int) ceil(($first - 1 + count($labels)) / 27), $pages, "{$sheet} from {$first}: 27 a sheet");
                 self::assertSame(1, preg_match('#/MediaBox \[0 0 595\.28 841\.89\]#', $pdf), 'A4');
                 self::assertStringNotContainsString('generated ', $pdf, "{$sheet}: no foot line, it would stand on the last stickers");
-                self::assertSame(1, preg_match('#/ViewerPreferences\s*<<\s*/PrintScaling\s*/None\s*>>#', $pdf), "{$sheet}: a print window starts at the actual size");
+                self::assertSame(1, preg_match('#^%PDF-1\.7\b.*/ViewerPreferences <</PrintScaling /None /Duplex /Simplex>>#s', $pdf), "{$sheet}: a print window starts at the actual size and one side");
                 self::assertSame(0, preg_match('# re S\b| l S\b#', $pdf), "{$sheet}: no frame, a sheet a little off would show it on the next sticker");
                 // every bar and every text belongs to the sticker its middle lies on
                 $on = [];
