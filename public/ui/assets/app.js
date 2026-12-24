@@ -193,8 +193,8 @@
   // the decision form is its own GET form's, never the decision form's). Listened to on the document, so a field outside its form counts.
   var markOwner = function (ev) {
     var t = ev.target;
-    var owner = t && !(t.closest && t.closest('[data-kg-fetch]')) && (t.form || (t.closest ? t.closest('form') : null)); // (Fetch items' own boxes: not the document's)
-    if (owner && owner.hasAttribute('data-unsaved')) {
+    var owner = t && (t.form || (t.closest ? t.closest('form') : null));
+    if (owner && owner.hasAttribute('data-unsaved') && !(t.closest && t.closest('[data-kg-fetch]'))) { // (Fetch items' own boxes are not the document's)
       owner.setAttribute('data-dirty', '1');
     }
   };

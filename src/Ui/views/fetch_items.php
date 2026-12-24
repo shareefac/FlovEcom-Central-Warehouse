@@ -43,8 +43,8 @@ $own = static fn (string $k): string => \CW\Ui\Words::FETCH[$k . ($order ? '' : 
     <tr data-fetch-row data-id="<?= $e($r['id']) ?>" data-si="<?= $e($r['si']) ?>" data-sku="<?= $e($r['sku']) ?>" data-name="<?= $e($r['name']) ?>" data-code="<?= $e($r['code']) ?>" data-pack="<?= $e($r['pack']) ?>" data-upp="<?= $e($r['upp']) ?>" data-their="<?= $e($r['their']) ?>" data-price="<?= $e($r['price']) ?>" data-unit="<?= $e($r['unit']) ?>" data-stock="<?= $e($r['stock']) ?>" data-coming="<?= $e($r['coming']) ?>" data-e4="<?= $e($r['e4'] ?? '') ?>" data-suggested="<?= $e($r['suggested']) ?>"<?php if ($r['hand']): ?> data-hand<?php endif; ?>>
       <th scope="row" class="c-head c-item"><label class="kg-fetch-pick"><input type="checkbox" data-fetch-tick> <span class="o-name"><?= $e($r['name']) ?></span></label><span class="o-sub kg-fetch-what"><?= $e($r['code']) ?><?php if ($r['brand'] !== ''): ?> · <?= $e($r['brand']) ?><?php endif; ?><?php if ($order && $r['their'] !== ''): ?> · <?= $e($r['their']) ?><?php endif; ?> · <?= $e($r['pack']) ?></span>
         <span class="tag" data-fetch-on hidden><?= $e($own('on_this')) ?></span>
-<?php foreach ($r['notes'] as $n): ?>
-        <span class="o-line"><?= $e($n) ?></span>
+<?php foreach ($r['notes'] as $note): ?>
+        <span class="o-line"><?= $e($note) ?></span>
 <?php endforeach; ?>
         <span class="o-line kg-fetch-why" data-fetch-why role="status" hidden></span></th>
 <?php if (!$order): ?>

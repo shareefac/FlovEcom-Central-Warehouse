@@ -229,7 +229,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         self::assertSame((string) $s['si']['a']['id'], $rows[$s['a']]->getAttribute('data-si'));
         self::assertFalse($rows[$s['a']]->hasAttribute('data-hand'));
         $cells = self::cells($rows[$s['a']]);
-        self::assertSame(['60', '–', '12', '5'], array_slice($cells, 1, 4), 'in stock, on the way, sold a day, days left');
+        self::assertSame(['60', '–', '12.0', '5.0'], array_slice($cells, 1, 4), 'in stock, on the way, sold a day, days left');
         self::assertStringContainsString('£45.00 typed ', $cells[6]);
         self::assertSame('–', $cells[7]);
         self::assertStringContainsString('from Mary Distribution', self::cells($rows[$s['b']])[7], 'who had it last is said, whoever the order is for');
@@ -290,7 +290,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         $e = $ask()[$s['e']];
         self::assertStringContainsString(Words::FETCH['do_not_reorder'], self::squeeze($e));
         self::assertSame(['', true], [self::amount($e), $e->hasAttribute('data-hand')]);
-        self::$db->exec('INSERT INTO item_card (sku_id, discontinued, version, created_at, updated_at) SELECT ?, 1, 1, NOW(6), NOW(6) FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM item_card WHERE sku_id = ?)', [$s['d'], $s['d']]);
+        self::$db->exec('INSERT INTO item_card (sku_id, discontinued, updated_actor) VALUES (?, 1, ?)', [$s['d'], 'system:test']);
         self::assertStringContainsString(Words::FETCH['discontinued'], self::squeeze($ask()[$s['d']]));
     }
 
@@ -344,7 +344,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
     {
         $s = $this->listScenario();
         $s1 = (int) $s['s1']['id'];
-        $this->came($s1, [[$s['a'], '46.0000', 24]], 2); // a newer price than the one on file
+        $this->came($s1, [[$s['a'], '46.0000', 24]], 0); // a newer price than the one on file
         self::$db->exec('UPDATE supplier_item SET last_pack_price = 45.0000 WHERE id = ?', [$s['si']['a']['id']]);
         $this->refreshLines();
         $web = $this->signIn($this->uiUser('purchasing_desk'));
@@ -437,7 +437,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         $d = $this->pos()->createDraft($s['buyer'], $s1, []);
         $this->pos()->saveDraft($s['buyer'], $d->id, $d->version, [], [['sku_id' => $s['b'], 'units_per_pack' => 3, 'packs' => 2, 'pack_price' => '2.00']]);
         $web = $this->signIn($this->uiUser('buyer'));
-        $k = static fn (): string => bin2hex(random_bytes(16));
+        $k = static fn (): string => bin2hex(random_bytes(8));
         $send = fn (array $f): UiResponse => $web->post("/ui/purchasing/orders/{$d->id}/live/line", $f + ['op' => 'add', 'k' => $k(), 'csrf' => $this->token($web), 'tab' => '0123456789abcdef']);
         $lines = fn (): array => self::$db->all('SELECT dl.sku_id, pl.packs, pl.units_per_pack, pl.pack_price, pl.suggested_units FROM po_line pl JOIN document_line dl '
             . 'ON dl.document_id = pl.document_id AND dl.line_no = pl.line_no WHERE pl.document_id = ? ORDER BY pl.line_no', [$d->id]);

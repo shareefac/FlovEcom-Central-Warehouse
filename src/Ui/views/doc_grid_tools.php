@@ -47,6 +47,6 @@ $own = static fn (string $k): string => \CW\Ui\Words::FETCH[$k . ($fetch['order'
         <span class="kg-fetch-said" data-kg-fetch-said role="status" hidden></span>
         <span class="kg-fetch-sum" data-kg-fetch-sum aria-live="polite"><?= $word('FETCH', 'picked_none') ?></span>
         <button type="button" class="btn" data-kg-fetch-stop hidden><?= $word('FETCH', 'stop') ?></button>
-        <button type="button" class="btn primary" data-kg-fetch-add disabled><?= $word('FETCH', 'add_none') ?></button>
+        <button type="button" class="btn soft" data-kg-fetch-add disabled><?= $word('FETCH', 'add_none') ?></button>
       </div>
     </section>
