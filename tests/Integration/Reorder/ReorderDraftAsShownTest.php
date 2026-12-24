@@ -128,4 +128,19 @@ final class ReorderDraftAsShownTest extends ReceivingTestCase
         }
         self::assertGreaterThan(0, $refused, 'the moment between the check and the save was among them');
     }
+
+    /** Finding 16: what the list suggested is kept with the line as it is said; a number of units, or nothing is made. */
+    public function testWhatTheListSuggestedIsKept(): void
+    {
+        $s = $this->listScenario();
+        $drafts = new DraftPos(self::$db, $this->pos, new ReorderList(self::$db, $this->pos), new ReorderRefresh(self::$db, $this->pos));
+        $n = (int) self::$db->value('SELECT COUNT(*) FROM document');
+        foreach (['30', -1, DraftPos::MAX_SUGGESTED + 1, null] as $bad) {
+            $this->refusedCode('bad_pick', fn () => $drafts->create($s['buyer'], [['sku_id' => $s['b'], 'packs' => 2], ['sku_id' => $s['a'], 'packs' => 5, 'suggested_units' => $bad]]));
+        }
+        self::assertSame($n, (int) self::$db->value('SELECT COUNT(*) FROM document'));
+        $r = $drafts->create($s['buyer'], [['sku_id' => $s['a'], 'packs' => 5, 'suggested_units' => 0], ['sku_id' => $s['b'], 'packs' => 2, 'suggested_units' => 70]]);
+        self::assertSame([0, 70], array_map('intval', self::$db->column('SELECT pl.suggested_units FROM po_line pl JOIN document_line dl ON dl.document_id = pl.document_id AND dl.line_no = pl.line_no '
+            . 'WHERE pl.document_id = ? ORDER BY dl.sku_id', [$r['drafts'][0]['document_id']])));
+    }
 }
