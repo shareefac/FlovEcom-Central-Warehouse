@@ -83,8 +83,8 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
     qty(p, 1).focus(); await scan(p, '123456789');
     same('figures that are no units and no barcode: looked up, not left there', [val(p, 'qty_1'), said(p)], ['', 'No place or product has the code 123456789. Type the units of line 1 again.']);
     qty(p, 1).focus(); p.keys('7', ''); qty(p, 1).setSelectionRange(1, 1); p.keys('a3', ''); click(p, p.$('input[name="note"]'));
-    await p.until(() => isOpen(p), 6000, 'the list of A3');
-    same('a label left in Units with the mouse: taken from there', [val(p, 'qty_1'), looks(p).slice(-1)], ['7', ['a3']]);
+    await p.settle(); same('a label left in Units with the mouse: taken from there', [val(p, 'qty_1'), looks(p).slice(-1)], ['7', ['a3']]);
+    p.keys(''); await p.until(() => isOpen(p), 6000, 'the list of A3'); same('its products when the note is left', at(p), 'search');
     same('no script error', p.errors, []);
   });
 
