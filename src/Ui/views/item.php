@@ -79,11 +79,11 @@
 <?php // CW-1315 (the owner, 24 Dec 2026): the variant's own name once, then its number with Change at the right (docs/decisions.md OI5) ?>
 <?php foreach ($storeRows as $st): ?>
   <div class="side-row">
-    <p class="side-line"><span class="side-name"><?= $e($st['store']) ?></span><?php if ($st['match'] !== null): ?><a class="card-link" href="<?= $e($st['match']) ?>"><?= $word('ITEM_PAGE', 'match') ?></a><?php else: ?><span class="tag <?= $e($st['tone']) ?>"<?php if ($st['title'] !== null): ?> title="<?= $e($st['title']) ?>"<?php endif; ?>><?= $e($st['state']) ?></span><?php endif; ?></p>
+    <p class="side-line"><span class="side-name"><?= $e($st['store']) ?></span> <?php if ($st['match'] !== null): ?><a class="card-link" href="<?= $e($st['match']) ?>"><?= $word('ITEM_PAGE', 'match') ?></a><?php else: ?><span class="tag <?= $e($st['tone']) ?>"<?php if ($st['title'] !== null): ?> title="<?= $e($st['title']) ?>"<?php endif; ?>><?= $e($st['state']) ?></span><?php endif; ?></p>
 <?php foreach ($st['listings'] as $l): ?>
     <div class="st-listing">
       <p class="st-name"><?= $e($l['name']) ?></p>
-      <p class="st-meta"><span class="side-sub"><?= $e($l['meta']) ?></span><?php if ($l['href'] !== null): ?><a class="card-link" href="<?= $u($l['href']) ?>" aria-label="<?= $say('ITEM_PAGE', 'listing_change_named', $l['name']) ?>"><?= $word('ITEM_PAGE', 'listing_change') ?></a><?php endif; ?></p>
+      <p class="st-meta"><span class="side-sub"><?= $e($l['meta']) ?></span><?php if ($l['href'] !== null): ?> <a class="card-link" href="<?= $u($l['href']) ?>" aria-label="<?= $say('ITEM_PAGE', 'listing_change_named', $l['name']) ?>"><?= $word('ITEM_PAGE', 'listing_change') ?></a><?php endif; ?></p>
     </div>
 <?php endforeach; ?>
 <?php if ($st['note'] !== null): ?>
