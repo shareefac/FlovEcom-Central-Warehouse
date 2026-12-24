@@ -717,6 +717,7 @@ final class PurchaseOrdersController
             'limit' => $type['approval_rule'] !== 'none' ? Html::money((int) $type['approval_limit_units']) : null,
             'overLimit' => false,
             'error' => $error === null ? null : self::plain($error),
+            'errorCode' => $error?->errorCode,
             'freeAsk' => self::freeAsk($error),
             'importErrors' => [],
             'editable' => true,
@@ -744,7 +745,6 @@ final class PurchaseOrdersController
             'rejected' => null,
             'companyNote' => null,
             'changes' => null,
-            'errorCode' => $error?->errorCode,
             'reasonError' => null,
         ], $status, $layout);
     }

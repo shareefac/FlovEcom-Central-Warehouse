@@ -3277,8 +3277,8 @@
             page = restarted ? 1 : page;
             pageNow = page;
             seenNow = node.getAttribute('data-seen') || '';
-            if (said.textContent === say2('failed')) {
-              tell2('', false); // it can be read again
+            if (said.textContent === say2('failed') || said.textContent === say2('restarted')) {
+              tell2('', false); // it was about the read before
             }
             at('for').textContent = say2('for').replace('%s', node.getAttribute('data-name') || '');
             at('for').hidden = false;
@@ -3555,8 +3555,8 @@
           return;
         }
         each(all, function (p) {
+          p.on = false; // first: the line on the document is this one, not one found there (meanwhile)
           putLine(p.it, p.q.trim() === '' ? '' : String(whole(p.q)), p.it.price);
-          p.on = false;
         });
         dirty();
         renumber();

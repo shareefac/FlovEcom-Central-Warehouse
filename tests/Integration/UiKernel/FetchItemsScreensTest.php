@@ -288,7 +288,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         self::assertSame($amount, self::amount($a), 'what is on the way never changes an amount');
         // Hidden on Reorder: here, and marked.
         $page = $web->get('/ui/purchasing/reorder');
-        $v = (new \DOMXPath($page->dom()))->evaluate('string(//button[@name="later" and starts-with(@value, "' . $s['b'] . ':") and contains(@value, ":7:")]/@value)');
+        $v = (new \DOMXPath($page->dom()))->evaluate('string(//button[@name="later" and starts-with(@value, "' . $s['b'] . ':' . $s1 . ':7:")]/@value)');
         self::assertSame(303, $web->post('/ui/purchasing/reorder/later', ['later' => $v] + $page->form('/ui/purchasing/reorder/draft'))->status);
         $b = $ask(['need' => '1'])[$s['b']];
         self::assertStringContainsString('Elux Wholesale has none', self::squeeze($b));
@@ -369,8 +369,8 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         // A product of page 2 is on page 1 now: the 100th of page 1 is on page 2, and page 2 alone would leave the one that moved out.
         self::$db->exec("UPDATE sku SET name = 'Many 0006' WHERE id = ?", [$ids[150]]);
         $again = $web->get(self::PO, $q + ['page' => '2', 'seen' => $seen]);
-        self::assertSame(['1', 1, 100, 'Showing 100 of 204.'], [$root($again, 'data-page'), self::nodes($again, '//div[@data-again]'), count(self::rows($again)),
-            self::squeeze((new \DOMXPath($again->dom()))->query('//*[@data-fetch-count]')->item(0))], 'from the top');
+        self::assertSame(['1', 1, 100], [$root($again, 'data-page'), self::nodes($again, '//div[@data-again]'), count(self::rows($again))], 'from the top');
+        self::assertStringContainsString('Showing 100 of 204.', $again->text());
         self::assertArrayHasKey($ids[150], self::rows($again));
         self::assertNotSame($seen, $root($again, 'data-seen'));
         // A page left open over this release sends none: as before. Nonsense is another list.

@@ -151,9 +151,10 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
     /** The value of a row's "Supplier has none" button for $days days. */
     private static function button(UiResponse $page, int $sku, int $days): string
     {
-        $v = (new \DOMXPath($page->dom()))->evaluate('string(//button[@name="later" and starts-with(@value, "' . $sku . ':") and contains(@value, ":' . $days . ':")]/@value)');
-        self::assertNotSame('', $v, "the button of {$sku} for {$days} days");
-        return (string) $v;
+        $all = array_map(static fn (\DOMNode $a): string => (string) $a->nodeValue, iterator_to_array((new \DOMXPath($page->dom()))->query('//button[@name="later"]/@value') ?: []));
+        $v = array_values(preg_grep('/^' . $sku . ':[0-9]+:' . $days . ':/', $all) ?: []); // the days by their place: a supplier's number may be 7 too
+        self::assertCount(1, $v, "the button of {$sku} for {$days} days");
+        return $v[0];
     }
 
     private function press(KernelBrowser $web, UiResponse $page, array $over, array $form = []): UiResponse
