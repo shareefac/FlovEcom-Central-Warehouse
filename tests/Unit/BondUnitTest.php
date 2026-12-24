@@ -299,6 +299,9 @@ final class BondUnitTest extends TestCase
         $out = [];
         preg_match_all('#stream\n(.*?)\nendstream#s', $pdf, $streams);
         foreach ($streams[1] as $stream) {
+            if (str_starts_with($stream, '/CIDInit')) {
+                continue; // a font's table of letters, no page
+            }
             preg_match_all("#{$n} {$n} {$n} {$n} re f\b|BT /F(\d+) {$n} Tf ET|BT {$n} {$n} Td \((.*?)\) Tj ET#", $stream, $all, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
             $page = [];
             $size = 0.0;
