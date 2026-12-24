@@ -31,6 +31,8 @@ use CW\PurchaseOrders\PoMath;
 final class ReorderLines
 {
     public const LOW = ['any', 'set', 'own'];
+    /** What the supplier filter means (`from`, RF3): the product's main supplier, the one it was last bought from while another is its main one, either. */
+    public const FROM = ['main', 'last', 'any'];
     /** ReorderMath::compare() in SQL (RF1); idsN() the same for "Buy for N days": sales a day do not depend on N, so both lists stand in one order. */
     private const ORDER = 'ORDER BY rl.urgent DESC, rl.d_e6 DESC, rl.cover_now_e1, rl.sku_id';
     /**
@@ -251,8 +253,14 @@ final class ReorderLines
             $params[] = (string) $f['brand'];
         }
         if (($f['supplier'] ?? null) !== null) {
-            $where[] = 'rl.supplier_id = ?';
-            $params[] = (int) $f['supplier'];
+            // `from` (RF3): its main products (the list and its drafts), those last bought there though another supplier is their main one or none is, or both.
+            $by = in_array($f['from'] ?? null, self::FROM, true) ? (string) $f['from'] : 'main';
+            $where[] = match ($by) {
+                'last' => 'rl.last_supplier_id = ? AND (rl.supplier_id IS NULL OR rl.supplier_id <> ?)',
+                'any' => '(rl.supplier_id = ? OR rl.last_supplier_id = ?)',
+                default => 'rl.supplier_id = ?',
+            };
+            array_push($params, ...array_fill(0, $by === 'main' ? 1 : 2, (int) $f['supplier']));
         }
         $low = in_array($f['low'] ?? 'any', self::LOW, true) ? (string) ($f['low'] ?? 'any') : 'any';
         if ($low === 'set') {

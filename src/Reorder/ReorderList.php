@@ -34,7 +34,8 @@ use CW\Suppliers\SupplierPrices;
  *
  * Pack G (docs/decisions.md PG5-PG7): each line also carries its safety stock and whether the stock available now is below it
  * (ReorderMath), the item's low-stock figure (item_reorder.low_stock_level), and the source of its spare days. The list's items
- * include those with a low-stock figure. The screens read the stored lines (ReorderRefresh -> reorder_line, ReorderLines); this
+ * include those with a low-stock figure. CW-1303 (RF3, RF4): and who it was last bought from (`last_bought`: LastBought) and since when it
+ * has been out (`out`: OutDays): said beside the line, they change no figure of it. The screens read the stored lines (ReorderRefresh -> reorder_line, ReorderLines); this
  * class works them out (the refresh, one item's page, "create draft orders", the website-stock view).
  */
 final class ReorderList
@@ -179,13 +180,27 @@ final class ReorderList
             return [];
         }
         $ids = array_map(static fn (array $r): int => (int) $r['id'], $rows);
-        $stock = $f['stock'] === 'site' ? $this->siteStock($ids) : array_map(static fn (array $s): array => ['available' => $s['available'], 'date' => null,
-            'unreliable' => false], (new Purchasing($this->db))->stockOf($ids));
+        $own = $f['stock'] === 'site' ? null : (new Purchasing($this->db))->stockOf($ids);
+        $stock = $own === null ? $this->siteStock($ids) : array_map(static fn (array $s): array => ['available' => $s['available'], 'date' => null, 'unreliable' => false], $own);
+        // RF4: since when those that sell and have nothing left (nor on its way for the shops to sell) have had nothing; CW's own stock only.
+        $outSince = $own === null ? [] : (new OutDays($this->db, $this->settings, $this->clock))->since(array_values(array_map(static fn (array $r): int => (int) $r['id'],
+            array_filter($rows, static fn (array $r): bool => $r['rate'] !== null && DemandMath::toE4((string) $r['rate']) > 0
+                && $own[(int) $r['id']]['available'] + $own[(int) $r['id']]['incoming'] <= 0))));
         $onOrder = $this->pos->onOrder($ids);
         $inDrafts = $this->pos->inDrafts($ids);
-        // The main supplier's price in force (CW-1301; docs/decisions.md SP3), for its own pack: one read of each kind for all of them.
-        $prices = (new SupplierPrices($this->db, $this->clock))->of(array_map(static fn (array $r): array => ['supplier_id' => $r['supplier_id'], 'sku_id' => $r['id'],
-            'units_per_pack' => $r['units_per_pack']], array_column(array_filter($rows, static fn (array $r): bool => $r['si_id'] !== null), null, 'id')));
+        // The main supplier's price in force (CW-1301; docs/decisions.md SP3), for its own pack, and that of the supplier it was last bought from for the
+        // pack that came (RF3): one read of each kind for all of them.
+        $last = (new LastBought($this->db))->of($ids);
+        $ask = [];
+        foreach ($rows as $r) {
+            if ($r['si_id'] !== null) {
+                $ask['main:' . $r['id']] = ['supplier_id' => $r['supplier_id'], 'sku_id' => $r['id'], 'units_per_pack' => $r['units_per_pack']];
+            }
+        }
+        foreach ($last as $id => $x) {
+            $ask['last:' . $id] = LastBought::ask($id, $x);
+        }
+        $prices = (new SupplierPrices($this->db, $this->clock))->of($ask);
         $out = [];
         foreach ($rows as $r) {
             $id = (int) $r['id'];
@@ -209,7 +224,7 @@ final class ReorderList
                 $cardLevel === 'block' => 'blocked by its item card: ' . ItemRules::labels($card['blocked']),
                 default => null,
             };
-            $from = $prices[$id] ?? null;
+            $from = $prices['main:' . $id] ?? null;
             $price = $from === null ? null : PoMath::e4($from['pack_price']);
             $rate = $r['rate'] === null ? 0 : DemandMath::toE4((string) $r['rate']);
             $a = $stock[$id]['available'] ?? 0;
@@ -277,7 +292,7 @@ final class ReorderList
                 'site_date' => $stock[$id]['date'] ?? null, 'site_unreliable' => $stock[$id]['unreliable'] ?? false, 'site_channel' => self::SITE_CHANNEL, 'never' => $never,
                 'own_shop' => $r['own_shop'] === null ? null : (string) $r['own_shop'], 'no_supplier' => !$hasSupplier, 'flags' => $flags,
                 'card_blocked' => $card['blocked'], 'card_warnings' => $card['warnings'], 'card_level' => $cardLevel,
-                'computed_at' => $r['computed_at'],
+                'computed_at' => $r['computed_at'], 'last_bought' => isset($last[$id]) ? LastBought::line($last[$id], $prices['last:' . $id]) : null, 'out' => $outSince[$id] ?? null,
             ];
             if (($f['buy_for'] ?? null) !== null) {
                 $row = self::forDays($row, (int) $f['buy_for']); // BF2: the same figures as a stored line bought for those days
