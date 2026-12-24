@@ -153,7 +153,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         return (new \DOMXPath($r->dom()))->query($xpath)->length;
     }
 
-    private static function count(string $sql, array $p = []): int
+    private static function num(string $sql, array $p = []): int
     {
         return (int) self::$db->value($sql, $p);
     }
@@ -375,23 +375,23 @@ final class FetchItemsScreensTest extends KernelUiTestCase
             + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
         $r = $post([['si' => $a, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 120], ['si' => $b, 'q' => '1', 'p' => '8.00', 'f' => 10, 's' => 0], ['sku' => $s['d'], 'q' => '7', 'p' => '1.10']]);
         self::assertSame(303, $r->status, $r->describe());
-        $id = self::count('SELECT MAX(id) FROM document');
+        $id = self::num('SELECT MAX(id) FROM document');
         self::assertSame([['4', '120'], ['1', null], ['7', null]], array_map(static fn (array $l): array => [(string) $l['packs'], $l['suggested_units'] === null ? null : (string) $l['suggested_units']],
             self::$db->all('SELECT packs, suggested_units FROM po_line WHERE document_id = ? ORDER BY line_no', [$id])));
         // The pack changed since the list was read: nothing saved, the line kept and named.
-        $n = self::count('SELECT COUNT(*) FROM document');
+        $n = self::num('SELECT COUNT(*) FROM document');
         self::$db->exec('UPDATE supplier_item SET units_per_pack = 30 WHERE id = ?', [$a]);
         $r = $post([['si' => $b, 'q' => '1', 'p' => '8.00', 'f' => 10, 's' => 30], ['si' => $a, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 120]]);
         self::assertSame(409, $r->status, $r->describe());
-        self::assertSame($n, self::count('SELECT COUNT(*) FROM document'));
+        self::assertSame($n, self::num('SELECT COUNT(*) FROM document'));
         self::assertSame(1, self::nodes($r, '//tr[@data-kg-new][@data-si="' . $a . '"][@data-kg-fetched="24"][@data-kg-suggested="120"][contains(@class, "kg-bad")]'));
         self::assertStringContainsString(Words::BUY_ERROR['pack_changed'], $r->text());
         self::assertSame(303, $post([['si' => $a, 'q' => '4', 'p' => '45.00']])->status, 'a line of the product box as before');
         // Never more lines than the page can open again: 28 fields and 4 a line, under 1000.
         $many = static fn (int $k, array $more = ['f' => 10, 's' => 0]): array => array_fill(0, $k, ['si' => $b, 'q' => '1', 'p' => '8.00'] + $more);
-        $n = self::count('SELECT COUNT(*) FROM document');
+        $n = self::num('SELECT COUNT(*) FROM document');
         $r = $post($many(243));
-        self::assertSame([422, $n], [$r->status, self::count('SELECT COUNT(*) FROM document')], $r->describe());
+        self::assertSame([422, $n], [$r->status, self::num('SELECT COUNT(*) FROM document')], $r->describe());
         self::assertStringContainsString(Words::BUY_ERROR['no_room'], $r->text());
         self::assertSame(303, $post($many(242))->status);
         self::assertSame(303, $post($many(243, []))->status, 'typed lines as before');
@@ -413,14 +413,14 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         $r = $post([['si' => $a, 'q' => '', 'p' => '45.00', 'f' => 24, 's' => 0]]);
         self::assertSame(422, $r->status, 'ticked without a quantity: the page asks for it, as always');
         self::$db->exec('UPDATE supplier_item SET units_per_pack = 30 WHERE id = ?', [$a]);
-        $n = self::count('SELECT COUNT(*) FROM document');
+        $n = self::num('SELECT COUNT(*) FROM document');
         $r = $post([['si' => $a, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 0]]);
-        self::assertSame([409, $n], [$r->status, self::count('SELECT COUNT(*) FROM document')], $r->describe());
+        self::assertSame([409, $n], [$r->status, self::num('SELECT COUNT(*) FROM document')], $r->describe());
         self::assertStringContainsString(Words::INVOICE_ERROR['pack_changed'], $r->text());
         self::assertSame(1, self::nodes($r, '//tr[@data-kg-new][@data-si="' . $a . '"][@data-kg-fetched="24"][contains(@class, "kg-bad")]'));
         $many = static fn (int $k, array $more = ['f' => 10, 's' => 0]): array => array_fill(0, $k, ['si' => $b, 'q' => '1', 'p' => '8.00'] + $more);
         $r = $post($many(476));
-        self::assertSame([422, $n], [$r->status, self::count('SELECT COUNT(*) FROM document')], $r->describe()); // 48 + 2 a line, under 1000
+        self::assertSame([422, $n], [$r->status, self::num('SELECT COUNT(*) FROM document')], $r->describe()); // 48 + 2 a line, under 1000
         self::assertStringContainsString(Words::INVOICE_ERROR['no_room'], $r->text());
         self::assertSame(303, $post($many(476, []))->status, 'typed lines as before');
     }
@@ -474,7 +474,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         }
         // The page holds no more: 28 fields and 4 a line (6 for the one without a pack on file).
         $full = [['sku_id' => $s['b'], 'units_per_pack' => 3, 'packs' => 2, 'pack_price' => '2.00'], ...array_fill(0, 240, ['supplier_item_id' => $b, 'packs' => 1])];
-        $this->pos()->saveDraft($s['buyer'], $d->id, self::count('SELECT version FROM document WHERE id = ?', [$d->id]), [], $full); // 28 + 6 + 240 * 4 = 994
+        $this->pos()->saveDraft($s['buyer'], $d->id, self::num('SELECT version FROM document WHERE id = ?', [$d->id]), [], $full); // 28 + 6 + 240 * 4 = 994
         self::assertSame(200, $send($fetch)->status, 'the last one that fits: 998'); // 998 < 1000
         self::$db->exec('DELETE FROM item_reorder WHERE sku_id = ?', [$s['e']]);
         $refused(['si' => '', 'sku' => (string) $s['e'], 'upp' => '1', 'price' => '1.00'] + $fetch, 422, Words::FETCH['no_room']);
