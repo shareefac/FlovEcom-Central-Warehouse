@@ -7466,7 +7466,7 @@ final class Words
         'merged_item' => 'Not saved: a product on this order was joined into another product. Replace the line with the product it was joined into.',
         // A line of Fetch items (docs/decisions.md RF11, RF12)
         'supplier_changed' => 'Not added: this order is for %s now.',
-        'pack_changed' => 'The pack of this product changed after the list was read. Nothing was saved: fetch it again.',
+        'pack_changed' => 'The pack of this product changed after the list was read. Nothing was saved: take its line out, then add it again.',
         'already_on_draft' => 'Not added: it is on line %s already, with %s to order.',
         'no_room' => 'This order would hold more lines than one page can show. Nothing was saved: put some of them on another order.',
         'not_draft' => 'Nothing was changed: this order is not a draft any more (someone confirmed or cancelled it meanwhile).',
@@ -8328,6 +8328,8 @@ final class Words
         'blocked' => 'Not suggested: its product card blocks it.',
         'not_before' => 'Not bought from %s before.',
         'changed' => 'Its pack changed since you ticked it. Look, and tick it again.',
+        'other_pack' => 'Ticked in another pack: %s. Tick this row to have it in this pack instead.',
+        'restarted' => 'The list was worked out again meanwhile, so it starts from the top. Your ticks are kept.',
         // What is ticked, and adding it
         'picked_none' => 'Nothing ticked',
         'picked' => '%s ticked, %s',
@@ -8352,12 +8354,26 @@ final class Words
         'not_added' => 'Not added: CW could not take it. Open the order again, then try once more.',
         'unsure' => 'CW did not say whether this line was added. Open the order again and look before you add it.',
         'pack_changed' => 'Not added: its pack changed after this list was read. Change a filter to read it again.',
+        'no_supply' => 'Not added: this supplier does not have it in this pack any more. Change a filter to read the list again.',
+        'joined' => 'Not added: it was joined into another product. Change a filter to read the list again.',
+        'line_field' => 'Not added: %s',
         'no_room' => 'Not added: this page holds the most lines it can. Put the rest on another order.',
         'room_none' => 'This page holds the most lines it can. Put the rest on another order.',
         'room_none_i' => 'This page holds the most lines it can. Put the rest on another invoice.',
         'room_one' => 'There is room for 1 more line only. Untick %s first.',
         'room_many' => 'There is room for %s more lines only. Untick %s first.',
         'moved' => 'The supplier changed, so nothing is ticked any more.',
+        'kept' => 'The page was drawn again. Your ticks are kept.',
+        // Ticked, and on the document meanwhile by another way (someone else added it, or the product box)
+        'taken' => 'It is on the order already: %s. You had ticked %s.',
+        'taken_i' => 'It is on the invoice already: %s. You had ticked %s.',
+        'taken_one' => '1 you had ticked is on the order already: %s.',
+        'taken_one_i' => '1 you had ticked is on the invoice already: %s.',
+        'taken_many' => '%s you had ticked are on the order already: %s.',
+        'taken_many_i' => '%s you had ticked are on the invoice already: %s.',
+        'taken_item' => '%s (%s, you had %s)',
+        'and_more' => 'and %s more',
+        'amount' => '%s × %s',
         // Confirm, or "make final", with ticks that were not added
         'waits_one' => '1 ticked product is not on the order yet. Add it, or untick it.',
         'waits_many' => '%s ticked products are not on the order yet. Add them, or untick them.',
@@ -14796,7 +14812,7 @@ final class Words
     /** A refused change of an invoice or a credit note, by error code (a code without words keeps the service's sentence). */
     public const INVOICE_ERROR = [
         // A line of Fetch items (docs/decisions.md RF11)
-        'pack_changed' => 'The pack of this product changed after the list was read. Nothing was saved: fetch it again.',
+        'pack_changed' => 'The pack of this product changed after the list was read. Nothing was saved: take its line out, then add it again.',
         'no_room' => 'This invoice would hold more lines than one page can show. Nothing was saved: put some of them on another invoice.',
         'separate_not_ticked' => 'Tick "This is a separate delivery" to confirm it, and say why.', // CW-1152 (NI8)
         'on_line' => 'Line %s: %s',

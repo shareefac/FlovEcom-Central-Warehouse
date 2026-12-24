@@ -186,8 +186,8 @@ final class LiveController
                     : 'SELECT name FROM sku WHERE id = ?', [(int) ($sent['supplier_item_id'] ?? $sent['sku_id'])]) ?? '');
             }
             $refused = $ctx->documents()->get($doc->id);
-            return $this->fragment($ctx, $refused, $e->httpStatus, ['refusal' => LiveSaveWords::refusal($e, $sent, $uid), 'op' => ['op' => $op, 'key' => $req->field('k')]]
-                + self::since($ctx));
+            return $this->fragment($ctx, $refused, $e->httpStatus, ['refusal' => LiveSaveWords::refusal($e, $sent, $uid, listed: $op === 'add' && $req->field('fetch') === '1'),
+                'op' => ['op' => $op, 'key' => $req->field('k')]] + self::since($ctx));
         }
         // The line's version this save itself wrote (a line changed: `saved`): the page moves its waiting saves of that line onto it, and only
         // then (an `unchanged`, or a fragment read after someone else's change, never does: the Codex review of b40f96a, a1/b1/c1).
