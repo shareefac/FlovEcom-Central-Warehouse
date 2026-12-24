@@ -3926,6 +3926,7 @@ table.kg-grid tr.kg-fade { opacity: 0; transition: opacity .18s ease-out; }
   .kg-fetch { overflow: visible; }
   .kg-fetch-list { max-height: none; overflow: visible; }
   .kg-fetch-pick { min-height: 44px; align-items: center; }
+  table.stack.kg-fetch-table td.kg-fetch-last { grid-column: 1 / -1; }
   .kg-fetch-bar { position: sticky; bottom: 0; z-index: 21; box-shadow: var(--shadow-up); }
   .kg-fetch-sum { flex: 1 1 100%; }
   .kg-fetch-bar > button { flex: 1 1 0; min-height: 44px; }
