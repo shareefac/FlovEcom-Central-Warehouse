@@ -58,7 +58,7 @@ final class ReorderScreensTest extends KernelUiTestCase
         $web = $this->signIn($this->uiUser('buyer'));
         $page = $web->get('/ui/purchasing/reorder', ['brand' => 'Elux']);
         self::assertSame(200, $page->status, $page->describe());
-        self::assertSame([self::skuCode($s['b']), self::skuCode($s['d']), self::skuCode($s['a'])], self::codes($page), 'Elux lines to order: B and D urgent, then A');
+        self::assertSame([self::skuCode($s['a']), self::skuCode($s['b']), self::skuCode($s['d'])], self::codes($page), 'Elux lines to order, the most sold a day first (RF1)');
         self::assertStringContainsString('9 excluded: Pre-duty stockpiling 14–22 Sep', $page->text(), 'Show the maths names the stockpiling window');
         self::assertStringContainsString('Left out: Pre-duty stockpiling 14–22 Sep', $page->text(), 'the plain Why names it too (F308)');
         self::assertStringContainsString(Words::say('REORDER', 'data_from', (string) self::$db->value("SELECT name FROM channel WHERE code = 'vapeandgo'"), '1 Jun 2026',

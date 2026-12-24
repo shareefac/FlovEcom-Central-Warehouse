@@ -49,7 +49,7 @@ final class ReorderEngineScreensTest extends KernelUiTestCase
         $web = $this->signIn($this->uiUser('buyer'));
         $page = $web->get('/ui/purchasing/reorder');
         self::assertSame(200, $page->status, $page->describe());
-        self::assertSame(array_map(self::skuCode(...), [$s['c'], $s['b'], $s['d'], $s['a']]), self::codes($page));
+        self::assertSame(array_map(self::skuCode(...), [$s['a'], $s['c'], $s['b'], $s['d']]), self::codes($page), 'the most sold a day first (RF1)');
         self::assertStringContainsString(Words::say('REORDER_ENGINE', 'figures_every', 15), $page->text());
         self::assertStringContainsString(Words::say('REORDER_ENGINE', 'safety_stock', 60), $page->text(), 'A\'s safety stock beside what we have');
         self::assertStringContainsString(Words::say('REORDER_ENGINE', 'below_chip', 25), $page->text(), 'C is below its safety stock');
@@ -182,7 +182,7 @@ final class ReorderEngineScreensTest extends KernelUiTestCase
         $web = $this->signIn($this->uiUser('buyer'));
         $page = $web->get('/ui/purchasing/reorder/low-stock');
         self::assertSame(200, $page->status, $page->describe());
-        self::assertSame(array_map(self::skuCode(...), [$s['c'], $s['b'], $s['d'], $s['e'], $s['a']]), self::codes($page), 'every product of the list');
+        self::assertSame(array_map(self::skuCode(...), [$s['c'], $s['b'], $s['d'], $s['a'], $s['e']]), self::codes($page), 'every product of the list, below its safety stock first, then the most sold a day');
         self::assertStringContainsString(Words::REORDER_LOW['writers_none'], $page->text());
         $form = $page->form('/ui/purchasing/reorder/low-stock');
         $form['pick_' . $s['a']] = '1';

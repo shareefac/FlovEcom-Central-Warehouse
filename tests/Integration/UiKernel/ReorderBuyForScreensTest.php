@@ -76,7 +76,7 @@ final class ReorderBuyForScreensTest extends KernelUiTestCase
 
         $two = $web->get('/ui/purchasing/reorder', ['buy_for' => '14']);
         self::assertSame(200, $two->status, $two->describe());
-        self::assertSame(array_map(self::skuCode(...), [$s['c'], $s['b'], $s['d'], $s['a']]), self::codes($two));
+        self::assertSame(array_map(self::skuCode(...), [$s['a'], $s['c'], $s['b'], $s['d']]), self::codes($two), 'the most sold a day first (RF1)');
         self::assertSame(['', '7', '14', '28'], array_column(self::choices($two), 0));
         self::assertSame(['14'], array_column(array_filter(self::choices($two), static fn (array $c): bool => $c[2]), 0));
         $form = $two->form('/ui/purchasing/reorder/draft');
