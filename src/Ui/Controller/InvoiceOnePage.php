@@ -923,6 +923,9 @@ final class InvoiceOnePage
         foreach ($lines as &$l) {
             $sum += $l['amount'] === null ? 0 : InvoiceMath::e2((string) $l['amount']);
             $l['packs_text'] = $l['kind'] === 'goods' ? ReceivingController::packsText((int) $l['packs'], (string) ($l['purchase_unit'] ?? 'each'), (int) $l['units_per_pack']) : null;
+            // Its pack alone, as the product box and Fetch items say it (DocGrid): the page puts the amount in front of it.
+            [$unit, $upp] = [(string) ($l['purchase_unit'] ?? ''), (int) $l['units_per_pack']];
+            $l['pack_label'] = $l['kind'] === 'goods' ? PurchaseOrdersController::pack(in_array($unit, ['', 'each', 'unit'], true) ? ($upp > 1 ? 'case' : 'each') : $unit, $upp) : null;
             $l['kind_word'] = Words::of('INVOICE_LINE', (string) $l['kind']);
             $l['price_text'] = $l['pack_price'] === null ? '' : self::price((string) $l['pack_price']);
             $l['amount_text'] = $l['amount'] === null ? '' : InvoiceMath::fromE2(InvoiceMath::e2((string) $l['amount']));

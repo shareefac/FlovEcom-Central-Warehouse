@@ -82,7 +82,7 @@ final class DraftPos
      * Pack PO (docs/decisions.md PO11, review finding 4): a pick may carry what the list SHOWED, `supplier_item_id` (null: no main
      * supplier) and `units_per_pack`; the screen always sends them. When the item's main supply is no longer that supplier item in
      * that pack (another supplier, another pack, none), the line is skipped (`why` changed) and listed, never ordered in what the
-     * buyer did not see. A pick without them (the API, older callers) takes the main supply as it is now. A pack changed after that check, while the drafts
+     * buyer did not see. A pick without them (the API, older callers) takes the main supply as it is now. A pack changed, or a supplier item switched off, after that check, while the drafts
      * are being made: 409 supply_changed, nothing made at all (the pack checked goes with the line to the save: PurchaseOrders `pack_shown`).
      *
      * @param list<array{sku_id: int, packs: int, supplier_item_id?: ?int, units_per_pack?: int, suggested_units?: int}> $picks suggested_units: what the list
@@ -202,9 +202,11 @@ final class DraftPos
                 try {
                     $d = $this->pos->saveDraft($caller, $d->id, $d->version, [], array_map(static fn (array $i): array => $i['line'], $items));
                 } catch (CwException $e) {
-                    $l = $e->errorCode === 'pack_changed' ? $items[(int) ($e->detail['line'] ?? 0) - 1]['of'] ?? null : null;
-                    throw $l === null ? $e : new CwException('supply_changed', "{$l['code']}: " . self::changedReason((string) ($l['supplier'] ?? '?'), (int) $e->detail['units_per_pack']), 409,
-                        ['sku_id' => (int) $l['sku_id']]);
+                    // Another pack by now, or a supplier item switched off or no longer this supplier's (the save names it as a field of its line).
+                    $upp = $e->errorCode === 'pack_changed' ? (int) $e->detail['units_per_pack'] : null;
+                    $l = $upp !== null || ($e->errorCode === 'bad_line' && ($e->detail['field'] ?? null) === 'supplier_item_id') ? $items[(int) ($e->detail['line'] ?? 0) - 1]['of'] ?? null : null;
+                    throw $l === null ? $e : new CwException('supply_changed', "{$l['code']}: " . ($upp === null ? 'its main supply changed after the list was shown: look at the list again'
+                        : self::changedReason((string) ($l['supplier'] ?? '?'), $upp)), 409, ['sku_id' => (int) $l['sku_id']]);
                 }
                 $s = (array) $db->one('SELECT s.code, s.min_order_value, po.net_total FROM purchase_order po JOIN supplier s ON s.id = po.supplier_id WHERE po.document_id = ?',
                     [$d->id]);
