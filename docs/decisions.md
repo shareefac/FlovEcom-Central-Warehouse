@@ -26249,7 +26249,8 @@ Take out shut that list and saved the form without the place. Now: a press on Ta
 says "No product was chosen on A3, so it is not on a line." The next press on Take out is not held: it was said, and what is on the form is seen. The labels
 read behind an Enter that still waits for its answer were dropped when a press elsewhere (the note, the units, Take out) shut the list: the bar looks them up; one without its Enter
 yet stands in the scan box. Escape and Close still give up all of it (BE21). After a choice, and when the form is full, the cursor is in the scan box at once, also while
-the next label of the row is looked up: a label read right then was typed into the hidden list and lost. A question of the bar that waited for a list opened by hand
+the next label of the row is looked up: a label read right then was typed into the hidden list and lost. While a question is open or waits, the bar says it ("More than one
+product is on A3: choose the one you took."), marked while it waits, not "Looking up A3..." still (tried by hand, 24 Dec 2026). A question of the bar that waited for a list opened by hand
 waits for the units of that line too: it opened over them and took the figures as a search.
 
 **SC15. What was scanned is what is saved (the outside review, 23 Dec 2026; with BE29).** A scan never becomes another place, another product or another number, and never
