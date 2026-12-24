@@ -25892,12 +25892,13 @@ narrowest bar (less when the label is too narrow), 15 to 30 mm high: every scann
 nothing else (no address, no secret), so a scanner that types what it reads fills the place box of the record forms as they are, and a label
 stays right whatever address CW has. A QR label printed before says the same text. A long name shrinks, then takes a second line.
 CW-1312 (the owner, 24 Dec 2026: "i will be priinting in a4 sheet the sticker wew can peal off. 3 columns and 9 rows"): the page prints on stickers
-unless plain paper is chosen. Two sheets of 27 are sold, so both are offered by the size on their pack (PdfWriter::STICKERS, the makers' measurements):
-63.5 x 29.6 mm (the one chosen first; Avery L4737, Label Planet LP27/63) and 70 x 32 mm (LP27/70S). On a sticker: the code (38 points; 28 with a name),
+unless plain paper is chosen: 27 a sheet, 63.5 x 29.6 mm (PdfWriter::STICKERS, the maker's measurements; Label Planet LP27/63, the size of Avery L4737).
+The other sheet of 27 that is sold, 70 x 32 mm, was offered beside it and taken out before it went live (the owner, the same day, after trying it: "this
+size is the correct size no need the other one"). On a sticker: the code (38 points; 28 with a name),
 the name on one line, the barcode (11.6 mm high, its narrowest bar 0.47 to 0.6 mm), 3 mm clear of the edge, no frame and no foot line; the file asks the
 print window for the actual size and one side. "Start at sticker" uses up a sheet some stickers were taken from: the labels run on from that sticker
 without a gap; a number that is none of the 27, or the box emptied, is asked again, never read as 1 (a refused bay stays asked for). An address without
-`per`, or with one CW does not know, prints on the first of the two sheets (before: 4 a page on plain paper), one without `first` from sticker 1; a
+`per`, or with one CW does not know, prints on the stickers (before: 4 a page on plain paper), one without `first` from sticker 1; a
 bookmark with `per=4` prints as before. The sheets for plain paper (1 to 8 a page) are as they were.
 
 **BW30. Counts are blind until they differ.** The open sheet lists the items the place holds (and lines for an admitted item found there) without

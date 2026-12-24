@@ -192,13 +192,12 @@ final class PdfWriter
     }
 
     /**
-     * The A4 sheets of stickers that peel off (CW-1312), 27 a sheet, 3 across and 9 down, in the two sizes they are sold in; in mm: a sticker's width and
-     * height, how far the first one is from the left and the top of the paper, and from one sticker's edge to the next one's across and down. The
-     * makers' own measurements: 27-63 = Label Planet LP27/63 (the size of Avery L4737), 27-70 = LP27/70S (no white edge between them or at the sides).
+     * The A4 sheet of stickers that peel off (CW-1312), 27 a sheet, 3 across and 9 down, 63.5 x 29.6 mm; in mm: a sticker's width and height, how far
+     * the first one is from the left and the top of the paper, and from one sticker's edge to the next one's across and down. The maker's own
+     * measurements: Label Planet LP27/63, the size of Avery L4737. Another sheet = another line here and its words in Words::BOND_STICKERS.
      */
     public const STICKERS = [
         '27-63' => ['cols' => 3, 'rows' => 9, 'w' => 63.5, 'h' => 29.6, 'left' => 7.25, 'top' => 15.3, 'across' => 66.0, 'down' => 29.6],
-        '27-70' => ['cols' => 3, 'rows' => 9, 'w' => 70.0, 'h' => 31.95, 'left' => 0.0, 'top' => 4.725, 'across' => 70.0, 'down' => 31.95],
     ];
 
     /**
