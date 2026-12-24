@@ -6071,7 +6071,7 @@
         rows.removeAttribute('aria-busy');
         mark(null);
         empty(rows);
-        says.textContent = word('failed');
+        says.textContent = (word('failed') + ' ' + (opened.lost || '')).trim();
         place();
         if (pressed) {
           missed(true);
