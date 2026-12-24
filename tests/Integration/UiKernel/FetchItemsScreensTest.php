@@ -301,6 +301,34 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::FETCH['discontinued'], self::squeeze($ask()[$s['d']]));
     }
 
+    /** The final Codex review, finding 17: what the document's supplier brought itself, though another one brought the product since. */
+    public function testThePackItsOwnSupplierBroughtLastThoughAnotherBroughtItSince(): void
+    {
+        $s = $this->listScenario();
+        [$s1, $s2] = [(int) $s['s1']['id'], (int) $s['s2']['id']];
+        $z = $this->brandItem('Zeta Pod Plum', 'Zeta'); // never sold: Reorder does not list it
+        $this->came($s1, [[$s['d'], '9.0000', 6], [$z, '3.0000', 4]], 30);
+        $this->came($s1, [[$s['d'], '14.0000', 12]], 20);
+        $this->came($s2, [[$s['d'], '7.0000', 5], [$z, '2.0000', 2]], 3); // the newest of all
+        $this->refreshLines();
+        $not = Words::say('FETCH', 'not_before', 'Elux Wholesale');
+        foreach ([[self::PO, 'buyer'], [self::PI, 'purchasing_desk']] as [$url, $role]) {
+            $web = $this->signIn($this->uiUser($role));
+            $rows = self::rows($web->get($url, ['supplier' => (string) $s1, 'by' => '', 'need' => '0']));
+            self::assertSame(['12', '4'], [$rows[$s['d']]->getAttribute('data-upp'), $rows[$z]->getAttribute('data-upp')], $url . ': its own newest delivery');
+            self::assertSame(['', ''], [$rows[$s['d']]->getAttribute('data-si'), $rows[$z]->getAttribute('data-si')], 'no pack on file');
+            foreach ([$s['d'], $z] as $id) {
+                self::assertStringNotContainsString($not, self::squeeze($rows[$id]), $url);
+            }
+            self::assertSame('1', $rows[$s['c']]->getAttribute('data-upp'), $url);
+            self::assertStringContainsString($not, self::squeeze($rows[$s['c']]), 'Mary\'s only');
+            if ($url === self::PO) {
+                self::assertStringContainsString('from Mary Distribution', self::cells($rows[$s['d']])[7], 'last bought from: the newest of all');
+                self::assertStringContainsString('from Mary Distribution', self::cells($rows[$z])[7]);
+            }
+        }
+    }
+
     // ---- every product (RF10) -----------------------------------------------------------------------------------------------------------
 
     public function testEveryProductByWordsBarcodeCodeAndNumberAPageAtATime(): void
