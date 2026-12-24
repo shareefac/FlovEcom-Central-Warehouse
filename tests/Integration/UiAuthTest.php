@@ -239,7 +239,7 @@ final class UiAuthTest extends UiTestCase
 
         self::assertSame(Sessions::IDLE_SECONDS, 1800, 'the default of session.idle_minutes: 30 minutes');
         self::assertSame(Sessions::ABSOLUTE_SECONDS, 43200, 'the default of session.absolute_hours: 12 hours');
-        self::assertSame(['idle' => 1800, 'absolute' => 43200], (new Sessions(self::$db))->limits(), 'the settings at their baselines: the limits of before');
+        self::assertSame(['idle' => 1800, 'absolute' => 43200, 'owner_idle' => 1800, 'owner_absolute' => 43200], (new Sessions(self::$db))->limits(), 'the settings at their baselines: the limits of before');
     }
 
     public function testAnAccountIsLockedAfterTenFailuresForFifteenMinutes(): void

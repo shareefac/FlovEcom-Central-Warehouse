@@ -222,7 +222,9 @@ abstract class UiTestCase extends MappingTestCase
     /** Every answer of the UI carries the same hard headers (a page, an error, a redirect or an asset). */
     protected static function assertHardened(UiResponse $r, string $what): void
     {
-        self::assertSame("default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'", $r->header('content-security-policy'), "{$what}: CSP");
+        // (Apache adds the same policy to the page's own on a file it may cache: the same one twice is the same policy)
+        self::assertSame(["default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"],
+            array_values(array_unique(explode(', ', (string) $r->header('content-security-policy')))), "{$what}: CSP");
         self::assertSame('nosniff', $r->header('x-content-type-options'), "{$what}: nosniff");
         if ($r->status !== 304) {
             self::assertSame('DENY', $r->header('x-frame-options'), "{$what}: X-Frame-Options");

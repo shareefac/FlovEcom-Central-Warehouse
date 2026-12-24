@@ -76,6 +76,11 @@ final class UiSecurityTest extends UiTestCase
         }
         foreach (self::POSTS as $path) {
             $r = $web->post($path, ['csrf' => 'x', 'action' => 'link']);
+            if (str_ends_with($path, '/live')) { // the poll of the page's script: told in JSON, never a redirect (docs/decisions.md LV3)
+                self::assertSame(401, $r->status, "POST {$path}");
+                self::assertSame('{"signed_out":true}', trim($r->body), "POST {$path}");
+                continue;
+            }
             self::assertSame(303, $r->status, "POST {$path}");
             // A form sent without a session is lost, and the sign-in page says so; signing out without one loses nothing.
             self::assertSame($path === '/ui/logout' ? '/ui/login' : '/ui/login?why=lost', $r->location(), "POST {$path}");
