@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CW\Ui\Controller;
 
 use CW\Catalogue\ItemRules;
+use CW\ChannelKind;
 use CW\CwException;
 use CW\Db;
 use CW\Mapping\BulkDecisions;
@@ -139,7 +140,7 @@ final class ByProductController
         }
         $base = ['cov' => $cov['value'], 'q' => $text === '' ? null : $text, 'n' => $n] + self::extraQuery($extra);
         $cells = self::marked($ctx->db, $q->productCells($pinned ? [$at, ...$ids] : $ids));
-        $rows = self::rows($products, $stores, $cells, $me->canDecide(), $cov['value'], $text, $n);
+        $rows = self::rows($products, $stores, $cells, self::byNumber($q, $pinned ? [$at, ...$ids] : $ids), $me->canDecide(), $cov['value'], $text, $n);
         // The bulk action (M55, U124): the actions this person may take on the suggested variants of ticked items. A row can be
         // ticked when a store suggests a variant for its item; it sends back what the page showed of each (the variant, its
         // suggestion and its version: `cells_<item>`), so the preview and the apply know what the person saw. EVERY suggestion
@@ -184,7 +185,9 @@ final class ByProductController
         }
         $choice = [['value' => '', 'label' => Words::BY_ITEM_BULK['all_stores']]];
         foreach ($stores as $s) {
-            $choice[] = ['value' => (string) $s['code'], 'label' => (string) $s['name']];
+            if ($s['kind'] !== ChannelKind::ORDERS_ONLY) { // nothing there waits for a match (CW-1313, OI4)
+                $choice[] = ['value' => (string) $s['code'], 'label' => (string) $s['name']];
+            }
         }
         $pills = [['value' => '', 'label' => Words::BY_PRODUCT['all'], 'tone' => null, 'count' => $counts['total'], 'current' => $cov['kind'] === null,
             'href' => Html::url(ByProductContext::LIST_PATH, ['cov' => null] + $base)],
@@ -402,7 +405,7 @@ final class ByProductController
         // The rows and their cells in slices of 500 items. Of the profiles (the widest rows there are) only the matched variants'
         // are read, for the parent product's name; the variants are named by their option numbers.
         foreach (array_chunk($ids, 500) as $chunk) {
-            foreach (self::rows($q->productRows($chunk), $stores, self::marked($ctx->db, $q->productCells($chunk, false)), false, null, '') as $r) {
+            foreach (self::rows($q->productRows($chunk), $stores, self::marked($ctx->db, $q->productCells($chunk, false)), self::byNumber($q, $chunk), false, null, '') as $r) {
                 $line = [$r['code'], $r['name'], $r['parent'], $r['brand']];
                 foreach ($r['cells'] as $c) {
                     $line[] = self::csvCell($c);
@@ -437,7 +440,7 @@ final class ByProductController
         $c = self::choices($ctx, $id, $sku, $store, $bp, $barcodes, $req->param('q'), $page);
         // What the store holds for the item now: a second variant can still be matched (one item on two pages).
         $now = self::rows([['id' => $id, 'code' => $sku['code'], 'name' => $sku['name'], 'brand' => $sku['brand']]], [$store], self::marked($ctx->db, $q->productCells([$id])),
-            false, null, '')[0]['cells'][0];
+            self::byNumber($q, [$id]), false, null, '')[0]['cells'][0];
         // Previous and Next always name the search they page through: an emptied search too, which a link built from its values
         // alone would lose (the next page would fall back to the first search).
         $pager = $bp->withPicker($c['text'], 1);
@@ -548,6 +551,10 @@ final class ByProductController
         $store = ByProductContext::store($stores, $req->param('channel'));
         if ($store === null) {
             return $ctx->error(404, 'unknown_store', 'no such store', $list);
+        }
+        if ($store['kind'] === ChannelKind::ORDERS_ONLY) {
+            // Linked by CW's own numbers: there is nothing to match there (CW-1313, OI4; an old link or bookmark lands here).
+            return $ctx->error(404, 'linked_by_number', 'nothing is matched by hand on this store', ['/ui/items/' . $id, (string) $sku['code']]);
         }
         $bp = new ByProductContext($id, (string) $store['code'], (int) $store['id'], (string) $store['name'],
             ByProductContext::coverage($req->param('cov'), $stores)['value'], ByProductContext::text($req->param('lq') ?? ''), null, null,
@@ -661,10 +668,13 @@ final class ByProductController
      * @param list<array<string, mixed>> $products
      * @param list<array{id: int, code: string, name: string}> $stores
      * @param array{matched: list<array<string, mixed>>, suggested: list<array<string, mixed>>, waiting: list<array<string, mixed>>} $cells
+     * @param array{shops: array<int, string>, items: array<int, array<int, bool>>} $byNumber byNumber()'s: a store linked by CW's own numbers (CW-1313, OI4) is
+     *        matched where its own link asks for the item (before it ever asked: where it has a listing), else not on the store; there is nothing to
+     *        open, match or change in its cell
      * @param int|null $n how many items the person's list shows, when it is not the setting's (the links to a variant's page carry it)
      * @return list<array<string, mixed>>
      */
-    private static function rows(array $products, array $stores, array $cells, bool $canDecide, ?string $coverage, string $text, ?int $n = null): array
+    private static function rows(array $products, array $stores, array $cells, array $byNumber, bool $canDecide, ?string $coverage, string $text, ?int $n = null): array
     {
         $by = [];
         foreach (['matched', 'waiting', 'suggested'] as $state) {
@@ -686,6 +696,15 @@ final class ByProductController
             $out = [];
             foreach ($stores as $si => $s) {
                 $has = $by[$id][(int) $s['id']] ?? [];
+                if ($s['kind'] === ChannelKind::ORDERS_ONLY) {
+                    $sold = isset($byNumber['shops'][(int) $s['id']]) ? ($byNumber['items'][$id][(int) $s['id']] ?? false) : ($has['matched'] ?? []) !== [];
+                    $on += $sold ? 1 : 0;
+                    $out[] = ['store' => (string) $s['name'], 'state' => $sold ? 'matched' : 'none', 'chip' => $sold ? 'matched' : 'none',
+                        'title' => $sold ? Words::ITEM_PAGE['by_number'] : null, 'items' => $sold ? [['variant' => (string) $p['code'], 'notes' => []]] : [], 'link' => null, 'more' => 0,
+                        'sale' => null, 'band' => null, 'hold' => false, 'also_waiting' => 0, 'also_suggested' => 0, 'review' => null, 'map' => null,
+                        'channel' => (string) $s['code'], 'quick' => null];
+                    continue;
+                }
                 $suggested = $has['suggested'] ?? [];
                 // The strongest suggestion first; one whose pair was marked "not a match" before comes after the others (M59).
                 usort($suggested, static fn (array $a, array $b): int => [(bool) ($a['rejected'] ?? false), array_search($a['band'], Proposals::BANDS, true), (int) $a['listing_id']]
@@ -744,6 +763,17 @@ final class ByProductController
                 'cells' => $out, 'on' => $on, 'tone' => $on === count($stores) ? 'done' : ($on > 0 ? 'needs' : 'waiting'), 'here' => false, 'pinned' => false];
         }
         return $rows;
+    }
+
+    /**
+     * What the stores linked by CW's own numbers sell of these items (Queries::askedShops, askedOf).
+     *
+     * @param list<int> $ids
+     * @return array{shops: array<int, string>, items: array<int, array<int, bool>>}
+     */
+    private static function byNumber(Queries $q, array $ids): array
+    {
+        return ['shops' => $q->askedShops(), 'items' => $q->askedOf($ids)];
     }
 
     /**

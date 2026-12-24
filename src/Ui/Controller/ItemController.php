@@ -8,8 +8,10 @@ use CW\Bond\BondViews;
 use CW\Catalogue\BarcodeReviews;
 use CW\Catalogue\CardProposals;
 use CW\Catalogue\ItemCards;
+use CW\Catalogue\ItemCompliance;
 use CW\Catalogue\ItemNames;
 use CW\Catalogue\ItemRules;
+use CW\ChannelKind;
 use CW\Clock;
 use CW\Counts\CountSheets;
 use CW\CwException;
@@ -601,13 +603,15 @@ final class ItemController
      * and on sale (its website state as CW\Mapping\SiteState reads it, not too old), matched but not on sale (the store's word for it), matched
      * with its state not known, on hold (every matched variant there quarantined), waiting for a second OK, suggested, not linked. By Item's
      * own read of an item's cells (Queries::productCells).
+     * CW-1313 (OI3): an orders_only shop is linked by CW's own numbers, so its state is what its own link asks for (byNumber()).
      *
-     * @return list<array{store: string, state: string, text: string, tone: string}>
+     * @return list<array{store: string, own: bool, state: string, text: string, tone: string}>
      */
     private static function sells(Context $ctx, int $id): array
     {
         $q = $ctx->queries();
         $cells = $q->productCells([$id]);
+        $asked = $q->askedOf([$id])[$id] ?? [];
         $now = Clock::now();
         $days = null;
         $out = [];
@@ -616,7 +620,10 @@ final class ItemController
             $mine = static fn (array $rows): array => array_values(array_filter($rows, static fn (array $r): bool => (int) $r['channel_id'] === $cid));
             $matched = $mine($cells['matched']);
             $arg = null;
-            if ($matched !== []) {
+            $own = $store['kind'] === ChannelKind::ORDERS_ONLY;
+            if ($own && isset($q->askedShops()[$cid])) {
+                $state = self::byNumber($ctx, $id, $asked[$cid] ?? null, $matched !== []);
+            } elseif ($matched !== []) {
                 $live = array_values(array_filter($matched, static fn (array $r): bool => $r['status'] !== 'quarantined'));
                 $state = $live === [] ? 'on_hold' : 'matched';
                 foreach ($live as $r) {
@@ -637,10 +644,24 @@ final class ItemController
             } else {
                 $state = $mine($cells['waiting']) !== [] ? 'waiting' : ($mine($cells['suggested']) !== [] ? 'suggested' : 'not_linked');
             }
-            $out[] = ['store' => (string) $store['name'], 'state' => $state, 'tone' => Words::tone('ITEM_SELLS', $state),
+            $out[] = ['store' => (string) $store['name'], 'own' => $own, 'state' => $state, 'tone' => Words::tone('ITEM_SELLS', $state),
                 'text' => Words::say('ITEM', 'sells_chip', (string) $store['name'], $arg === null ? Words::of('ITEM_SELLS', $state) : Words::say('ITEM_SELLS', $state, $arg))];
         }
         return $out;
+    }
+
+    /**
+     * An item's state on a shop that is linked by CW's own numbers and whose link has told CW what it sells (CW-1313, OI3): on its site now (on sale, or
+     * CW answers the shop that it may not be sold: Availability::itemStock's blocked and stopped), it was and is not now (its link asked for it once, or
+     * an order took it), or never there.
+     */
+    private static function byNumber(Context $ctx, int $id, ?bool $asked, bool $sold): string
+    {
+        if ($asked !== true) {
+            return $asked === false || $sold ? 'gone' : 'not_sold';
+        }
+        $stopped = (string) $ctx->db->value('SELECT sell_policy FROM sku WHERE id = ?', [$id]) === 'stopped' || isset((new ItemCompliance($ctx->db))->selling([$id])[$id]);
+        return $stopped ? 'stopped' : 'on_sale';
     }
 
     /**
@@ -744,10 +765,12 @@ final class ItemController
     /**
      * The Store listings card (the redesign's artboard Item, RD-A4): each store in the owner's order with its state as a small label (where it
      * sells, IV5), the store products matched to the item there (their page: Change, for who may look at matching) and, where none is, Match…
-     * (the store's picker for who may decide).
+     * (the store's picker for who may decide). A store product is named once, by its variant's own name (CW-1315, OI5: the variant's name on the shops
+     * holds the product's; the product's only where the variant has none), then its number, and what one sale uses only when that is not 1 product. An
+     * orders_only shop has nothing to match and nothing to change (CW-1313, OI3): its CW number is the link.
      *
      * @param array<string, mixed> $sku Queries::sku()
-     * @param list<array{store: string, state: string, text: string, tone: string}> $sells
+     * @param list<array{store: string, own: bool, state: string, text: string, tone: string}> $sells
      * @param list<array<string, mixed>> $listings the page's listing rows
      * @return list<array<string, mixed>>
      */
@@ -762,20 +785,38 @@ final class ItemController
         }
         $out = [];
         foreach ($sells as $st) {
-            $mine = array_values(array_filter($listings, static fn (array $l): bool => $l['linked'] && $l['channel'] === $st['store']));
+            $mine = $st['own'] ? [] : array_values(array_filter($listings, static fn (array $l): bool => $l['linked'] && $l['channel'] === $st['store']));
             $out[] = [
                 'store' => $st['store'], 'tone' => $st['tone'], 'state' => ucfirst(Words::of('ITEM_SELLS', $st['state'] === 'not_on_sale' ? 'matched' : $st['state'])),
-                'title' => $st['text'],
+                // on the label, and only when it says more than the label: the store's own word for "not on sale", how a shop comes to sell the item
+                'title' => match ($st['state']) {
+                    'not_on_sale' => $st['text'],
+                    'not_sold' => Words::ITEM_PAGE['not_sold_tip'],
+                    default => null,
+                },
                 'listings' => array_map(static fn (array $l): array => [
-                    'line' => Words::say('ITEM_PAGE', 'listing_line', trim(((string) ($l['title'] ?? Words::LISTING['no_title'])) . ' ' . ((string) ($l['variant_title'] ?? ''))),
-                        (string) $l['variant'], Words::saleUses($l['units_per_item'])),
+                    'name' => self::variantName($l),
+                    'meta' => implode(' · ', [Words::say('ITEM_PAGE', 'listing_variant', (string) $l['variant']),
+                        ...((int) $l['units_per_item'] === 1 ? [] : [Words::saleUses($l['units_per_item'])])]),
                     'href' => $look ? '/ui/review/listing/' . $l['id'] : null,
                 ], $mine),
-                'match' => $mine === [] && $decide && isset($codes[$st['store']])
+                'note' => $st['own'] && in_array($st['state'], ['on_sale', 'matched', 'stopped'], true) ? Words::ITEM_PAGE['by_number'] : null,
+                'match' => !$st['own'] && $mine === [] && $decide && isset($codes[$st['store']])
                     ? Html::url('/ui/review/products/' . $id . '/map', ['channel' => $codes[$st['store']]]) : null,
             ];
         }
         return $out;
+    }
+
+    /** A store product by its variant's own name, else its product's, else "(no name)". @param array<string, mixed> $l a listing row */
+    private static function variantName(array $l): string
+    {
+        foreach ([$l['variant_title'] ?? null, $l['title'] ?? null] as $name) {
+            if (trim((string) $name) !== '') {
+                return trim((string) $name);
+            }
+        }
+        return Words::LISTING['no_title'];
     }
 
     /** A change with its sign: "+20", "−4" (a true minus), "0". */

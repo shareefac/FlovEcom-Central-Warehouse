@@ -6612,6 +6612,43 @@
     });
   });
 
+  // A name changed in its own place (the item page; docs/decisions.md IR7): the pencil puts the cursor at the end of the name; Esc or Cancel puts the
+  // name back as it is and closes the box, with nothing left unsaved. Without this script the pencil still opens it, and Cancel opens the page again.
+  each(document.querySelectorAll('details[data-name-edit]'), function (d) {
+    var form = d.querySelector('form');
+    var box = form ? form.querySelector('input[name="name"]') : null;
+    var now = form ? form.querySelector('input[name="name_was"]') : null;
+    var pencil = d.querySelector('summary');
+    if (!box || !now || !pencil) {
+      return;
+    }
+    var pressed = false;
+    pencil.addEventListener('click', function () { pressed = !d.open; });
+    d.addEventListener('toggle', function () {
+      if (d.open && pressed) {
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+      }
+      pressed = false;
+    });
+    var shut = function (ev) {
+      ev.preventDefault();
+      box.value = now.value;
+      form.removeAttribute('data-dirty');
+      d.open = false;
+      pencil.focus();
+    };
+    var cancel = form.querySelector('[data-name-cancel]');
+    if (cancel) {
+      cancel.addEventListener('click', shut);
+    }
+    form.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !ev.isComposing) {
+        shut(ev);
+      }
+    });
+  });
+
   // The message after a change (a toast at the bottom right) fades after a while; a click on it fades it at once. It stays for a
   // person who moves into it with the keyboard or the mouse.
   each(document.querySelectorAll('p.toast'), function (t) {

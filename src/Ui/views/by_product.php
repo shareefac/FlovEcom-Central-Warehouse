@@ -116,7 +116,9 @@ $bar = $partial('by_product_bar', ['export' => $stores === [] ? null : $csv_link
     $c['more'] === 1 ? \CW\Ui\Words::BY_PRODUCT['more_one'] : ($c['more'] > 1 ? \CW\Ui\Words::say('BY_PRODUCT', 'more_many', $c['more']) : null), $c['sale'],
     $c['hold'] ? \CW\Ui\Words::BY_PRODUCT['on_hold'] : null, $c['also_waiting'] > 0 ? \CW\Ui\Words::say('BY_PRODUCT', 'also_waiting', $c['also_waiting']) : null,
     $c['also_suggested'] > 0 ? \CW\Ui\Words::say('BY_PRODUCT', 'also_suggested', $c['also_suggested']) : null], static fn (?string $v): bool => $v !== null && $v !== '')); ?>
-<?php if ($c['state'] === 'matched'): ?>
+<?php if ($c['state'] === 'matched' && $c['link'] === null): // a store linked by CW's own numbers: nothing to open (CW-1313, OI4) ?>
+      <span class="bi-chip on" data-label="<?= $e($c['store']) ?>" data-state="matched" title="<?= $say('RD_MATCH', 'matched_on', $c['store']) ?>: <?= $e($extra) ?>"><span class="ico ico-check" aria-hidden="true"></span><?= $e($c['store']) ?><span class="visually-hidden"> (<?= $e($stateWord($c['chip'])) ?> <?= $e($extra) ?>)</span></span>
+<?php elseif ($c['state'] === 'matched'): ?>
       <a class="bi-chip on<?php if ($c['hold']): ?> hold<?php endif; ?>" data-label="<?= $e($c['store']) ?>" href="<?= $e($c['map'] ?? $c['link']) ?>" data-state="matched" title="<?= $say('RD_MATCH', 'matched_on', $c['store']) ?><?php if ($extra !== ''): ?>: <?= $e($extra) ?><?php endif; ?>"><span class="ico ico-check" aria-hidden="true"></span><?= $e($c['store']) ?><span class="visually-hidden"> (<?= $e($stateWord($c['chip'])) ?><?php if ($extra !== ''): ?> <?= $e($extra) ?><?php endif; ?>)</span></a>
 <?php elseif ($c['state'] === 'waiting'): ?>
       <a class="bi-chip wait" data-label="<?= $e($c['store']) ?>" href="<?= $e($c['link']) ?>" data-state="waiting" title="<?= $say('RD_MATCH', 'waiting_on', $c['store']) ?><?php if ($extra !== ''): ?>: <?= $e($extra) ?><?php endif; ?>"><?= $e($c['store']) ?><span class="visually-hidden"> (<?= $e($stateWord($c['chip'])) ?><?php if ($extra !== ''): ?> <?= $e($extra) ?><?php endif; ?>)</span></a>
