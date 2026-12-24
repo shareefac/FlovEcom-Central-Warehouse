@@ -60,12 +60,12 @@ final class LiveSaveWords
      * A refusal of a box saved by itself, for the view live_conflict (on its line, or its head box): the code, the line or box, the words and
      * the choices in the plan's order (each a value of data-live-choice, its words, and whether it is the safe one: Esc, "keep theirs"). $sent: what the page sent (the boxes, in
      * PurchaseOrders' names: packs, pack_price, units_per_pack, supplier_item_id / sku_id; the head's value). Null for a refusal the page
-     * cannot show on a line (it says the error's words where it can).
+     * cannot show on a line (it says the error's words where it can). $listed: a line of Fetch items, said beside its product in the list, not on a line.
      *
      * @param array<string, mixed> $sent
      * @return array<string, mixed>
      */
-    public static function refusal(CwException $e, array $sent, ?int $uid = null, ?string $field = null): array
+    public static function refusal(CwException $e, array $sent, ?int $uid = null, ?string $field = null, bool $listed = false): array
     {
         $d = $e->detail;
         $who = static fn (): string => is_string($d['by'] ?? null) && $d['by'] !== '' ? $d['by'] : Words::LIVE_SAVE['someone'];
@@ -139,11 +139,33 @@ final class LiveSaveWords
             case 'live_off':
                 $out['words'] = [Words::LIVE_SAVE['live_off']];
                 break;
+            case 'pack_changed': // a line of Fetch items (docs/decisions.md RF12): said in its list
+            case 'no_room':
+                $out['words'] = [Words::FETCH[$e->errorCode]];
+                break;
             default:
                 $out['field'] = is_string($d['field'] ?? null) ? $d['field'] : $field;
-                $out['words'] = [PurchaseOrdersController::plain($e)];
+                $out['words'] = [($listed ? self::listed($e) : null) ?? PurchaseOrdersController::plain($e)];
         }
         return $out;
+    }
+
+    /**
+     * Why a line of Fetch items was not added, in words about its product: no line's number (it has none yet), no line to take out, never "nothing was
+     * saved" (the others of the list are). Null: the page's usual words are right as they are.
+     */
+    private static function listed(CwException $e): ?string
+    {
+        $field = (string) ($e->detail['field'] ?? '');
+        return match (true) {
+            $e->errorCode === 'merged_item', $e->errorCode === 'bad_line' && in_array($field, ['sku_id', 'item'], true) => Words::FETCH['joined'],
+            $e->errorCode === 'too_many_lines' => Words::FETCH['no_room'],
+            $e->errorCode !== 'bad_line' => null,
+            $field === 'supplier_item_id' => Words::FETCH['no_supply'],
+            $field === 'units_per_pack' => Words::FETCH['pack_changed'],
+            isset(Words::LINE_FIELD[$field]) => Words::say('FETCH', 'line_field', sprintf(Words::LINE_FIELD[$field], Html::money(intdiv(PoMath::MAX_PACK_PRICE_E4, 10_000)))),
+            default => Words::FETCH['not_added'],
+        };
     }
 
     /**

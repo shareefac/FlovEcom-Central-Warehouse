@@ -384,7 +384,7 @@ final class DocKeyGridScreensTest extends KernelUiTestCase
             self::assertSame(['approve'], array_map(static fn (\DOMElement $b): string => $b->getAttribute('value'),
                 iterator_to_array((new \DOMXPath($page->dom()))->query('//div[contains(@class, "po-edit-bar")]/button[contains(concat(" ", @class, " "), " primary ")][@form="po-form"]'))), $path);
             self::assertSame(1, self::nodes($page, '//form[@id="po-form"][starts-with(@data-kg-editor, "po:")]'), $path);
-            foreach (['data-kg-add-row', 'data-kg-several-open', 'data-kg-delete'] as $tool) {
+            foreach (['data-kg-add-row', 'data-kg-fetch-open', 'data-kg-delete'] as $tool) {
                 self::assertSame(1, self::nodes($page, '//div[contains(@class, "kg-tools")]//button[@' . $tool . '][@hidden]'), $tool . ': drawn hidden, the script shows it');
             }
             self::assertSame(1, self::nodes($page, '//*[@aria-live="polite"]/*[@data-kg-undo-line][@hidden]//button[@type="button"][. = "' . Words::DOC_GRID['undo'] . '"]'));

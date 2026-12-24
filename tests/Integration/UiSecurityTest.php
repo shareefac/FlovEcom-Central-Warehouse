@@ -33,6 +33,7 @@ final class UiSecurityTest extends UiTestCase
         '/ui/purchasing/reorder/suppliers', '/ui/purchasing/reorder/low-stock',
         // --- end of Pack G
         '/ui/purchasing/orders/new', '/ui/purchasing/orders/products?q=pod', // PO on one page (docs/decisions.md PX1, PX8)
+        '/ui/purchasing/orders/fetch?supplier=1', '/ui/purchasing/invoices/fetch?supplier=1', // Fetch items (docs/decisions.md RF10)
         '/ui/items/families/1/find?q=pod', // a family's picker (docs/decisions.md FP3)
         '/ui/receiving/1/products?q=pod', // a delivery's scan box (docs/decisions.md GW3)
         ];
@@ -52,7 +53,7 @@ final class UiSecurityTest extends UiTestCase
         '/ui/queues/modes/1/accept', '/ui/queues/modes/1/dismiss', '/ui/queues/oversold/1/handle', '/ui/queues/oversold/1/note',
         '/ui/queues/corrections/confirm-all', // Confirm all ready: the press (docs/decisions.md CA5)
         // --- Pack G
-        '/ui/purchasing/reorder/suppliers', '/ui/purchasing/reorder/low-stock', '/ui/purchasing/reorder/refresh',
+        '/ui/purchasing/reorder/suppliers', '/ui/purchasing/reorder/low-stock', '/ui/purchasing/reorder/refresh', '/ui/purchasing/reorder/later',
         // --- end of Pack G
         '/ui/purchasing/orders', '/ui/purchasing/orders/1/lines', // PO on one page (docs/decisions.md PX2)
         '/ui/items/families/1/pick', // a family's picker (docs/decisions.md FP4)

@@ -11,7 +11,7 @@ use CW\Tests\Support\LineUids;
  * A purchase order's lines through its own service (PurchaseOrders::saveDraft -> Documents::setLines; 0070, docs/decisions.md LV8): a line
  * sent without an id gets the order's next free one, the order's own lines (po_line) are as before, and the confirmed order's fingerprint
  * covers no id. Since step 3b (who is here on the screen, docs/decisions.md LV18) a line keeps its id through every whole save of the order:
- * PurchaseOrders::lines() names each line's id and every path that saves the lines it read (a save of the page, Add, Add multiple, the file
+ * PurchaseOrders::lines() names each line's id and every path that saves the lines it read (a save of the page, Add, Fetch items, the file
  * appended, a supplier changed, a new supplier) passes it on; a new line, a file that replaces the lines, a copy and an amendment get new ones.
  */
 final class PoLineUidTest extends PurchaseOrderTestCase
@@ -124,7 +124,7 @@ final class PoLineUidTest extends PurchaseOrderTestCase
         $d = $this->draftPo($buyer, $sid, [['supplier_item_id' => $si[0], 'packs' => 2], ['supplier_item_id' => $si[1], 'packs' => 3]]);
         self::assertSame([1, 2], self::uidsOf($d->id));
 
-        // The file appended (Add multiple and the file): the lines there keep theirs, a line of the file already there adds to it, a new one is new.
+        // The file appended (the file): the lines there keep theirs, a line of the file already there adds to it, a new one is new.
         $dir = sys_get_temp_dir() . '/cw_po_uid_' . bin2hex(random_bytes(4));
         mkdir($dir, 0700);
         try {

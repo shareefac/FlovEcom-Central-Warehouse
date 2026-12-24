@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace CW\Tests\Integration;
 
 use CW\Db;
-use CW\Reorder\ReorderLines;
 use CW\Schema\SqlSplitter;
 use CW\Tests\Support\IntegrationTestCase;
 use CW\Tests\Support\MigrationFixture;
@@ -19,6 +18,8 @@ use CW\Tests\Support\MigrationFixture;
 final class Migration0061Test extends IntegrationTestCase
 {
     private const FILE = '0061_reorder_buy_for.sql';
+    /** ReorderLines::INPUTS as this file made them (0110 added one more: CW-1303). */
+    private const INPUTS = ['d_e6', 'lead_days', 'safety_days', 'stock_position', 'min_stock', 'max_stock', 'units_per_pack', 'moq_packs', 'multiple_packs', 'round_nearest', 'pack_price_e4'];
     private ?string $dir = null;
 
     protected function tearDown(): void
@@ -73,11 +74,11 @@ final class Migration0061Test extends IntegrationTestCase
         return $ids;
     }
 
-    /** @return list<?int> the inputs stored for an item (ReorderLines::INPUTS order) */
+    /** @return list<?int> the inputs stored for an item (INPUTS order) */
     private static function inputs(Db $db, int $id): array
     {
         return array_map(static fn (mixed $v): ?int => $v === null ? null : (int) $v,
-            array_values((array) $db->one('SELECT ' . implode(', ', ReorderLines::INPUTS) . ' FROM reorder_line WHERE sku_id = ?', [$id])));
+            array_values((array) $db->one('SELECT ' . implode(', ', self::INPUTS) . ' FROM reorder_line WHERE sku_id = ?', [$id])));
     }
 
     public function testTheColumnsTheInputsOfTheRowsThereAndTheSettings(): void
@@ -93,7 +94,7 @@ final class Migration0061Test extends IntegrationTestCase
             . 'ORDER BY ORDINAL_POSITION') as $c) {
             $cols[(string) $c['COLUMN_NAME']] = [(string) $c['COLUMN_TYPE'], (string) $c['IS_NULLABLE']];
         }
-        self::assertSame(ReorderLines::INPUTS, array_slice(array_keys($cols), -11), 'at the end, in this order');
+        self::assertSame(self::INPUTS, array_slice(array_keys($cols), -11), 'at the end, in this order');
         self::assertSame([['bigint', 'YES'], ['smallint', 'YES'], ['smallint', 'YES'], ['bigint', 'YES'], ['int', 'YES'], ['int', 'YES'], ['int', 'YES'], ['int', 'YES'],
             ['int', 'YES'], ['tinyint(1)', 'YES'], ['bigint', 'YES']], array_values(array_slice($cols, -11)), 'signed, NULL = not stored yet');
 

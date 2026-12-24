@@ -697,10 +697,15 @@ final class PurchaseOrders
      * SAME_PRODUCT_SECONDS and the page did not ask for more ($more): 409 line_exists (their line, packs, who and when), never a silent double.
      * A new line goes last (Documents::appendLine: the next free id, version 1). At most MAX_LINES lines.
      *
+     * $shown: a line ticked in a list drawn earlier (Fetch items; docs/decisions.md RF12): what that list showed. The draft must still be that supplier's
+     * and the pack still that size, the product may be on no line of the draft (its packs are never added to one), and the lines must still fit the page
+     * (`fits`, given the draft's lines and this one); else nothing is added: 409 supplier_changed, pack_changed, already_on_draft, 422 no_room.
+     *
      * @param array<string, mixed> $pick
+     * @param array{supplier_id: int, units_per_pack: int, suggested_units: ?int, fits: \Closure(list<array<string, mixed>>): bool}|null $shown
      * @return array{status: 'added'|'incremented'|'done', document: Document, uid: ?int}
      */
-    public function addLineLive(Caller $caller, int $id, array $pick, int $packs, ?string $price, string $opKey, bool $more = false, ?string $tab = null): array
+    public function addLineLive(Caller $caller, int $id, array $pick, int $packs, ?string $price, string $opKey, bool $more = false, ?string $tab = null, ?array $shown = null): array
     {
         $opKey = LiveChanges::key($opKey);
         $charge = ($pick['kind'] ?? 'item') === 'charge';
@@ -710,17 +715,23 @@ final class PurchaseOrders
         $new = $charge
             ? ['kind' => 'charge', 'description' => is_string($pick['description'] ?? null) ? $pick['description'] : null, 'pack_price' => $price]
             : ['kind' => 'item'] + (($pick['supplier_item_id'] ?? null) !== null ? ['supplier_item_id' => $pick['supplier_item_id']]
-                : ['sku_id' => $pick['sku_id'] ?? null, 'units_per_pack' => $pick['units_per_pack'] ?? null]) + ['packs' => $packs, 'pack_price' => $price];
-        return $this->db->transaction(function (Db $db) use ($caller, $id, $new, $packs, $opKey, $more, $tab, $charge): array {
+                : ['sku_id' => $pick['sku_id'] ?? null, 'units_per_pack' => $pick['units_per_pack'] ?? null]) + ['packs' => $packs, 'pack_price' => $price]
+                + ($shown === null ? [] : ['suggested_units' => $shown['suggested_units']]);
+        return $this->db->transaction(function (Db $db) use ($caller, $id, $new, $packs, $opKey, $more, $tab, $charge, $shown): array {
             $me = $this->poster($caller);
             $supplier = $this->lockLive($id);
             $done = LiveChanges::done($db, 'po', $id, $opKey);
             if ($done !== null) {
                 return self::replayed($done, $this->docs->get($id));
             }
+            if ($shown !== null && (int) $supplier['id'] !== $shown['supplier_id']) {
+                throw new CwException('supplier_changed', "this order is for {$supplier['name']} now", 409, ['supplier' => (string) $supplier['name']]);
+            }
             $count = (int) $db->value('SELECT COUNT(*) FROM po_line WHERE document_id = ?', [$id]);
             $n = $this->normaliseLines($caller, $supplier, [$new], $count)[0];
-            if (!$charge) {
+            if ($shown !== null) {
+                $this->asShown($id, $n, $shown);
+            } elseif (!$charge) {
                 $same = $this->sameOnDraft($id, $n['po'], $n['doc']['sku_id']);
                 if ($same !== null) {
                     return $this->addTo($caller, $me['id'], $id, $same, $packs, $more, $supplier, 'add', $opKey, null, $tab);
@@ -728,6 +739,28 @@ final class PurchaseOrders
             }
             return $this->appendLive($caller, $id, $n, 'add', $opKey, null, $tab);
         });
+    }
+
+    /**
+     * addLineLive()'s checks of a line ticked in a list drawn earlier, under the draft's lock.
+     *
+     * @param array{doc: array<string, mixed>, po: array<string, mixed>} $n the line as it would be stored
+     * @param array{supplier_id: int, units_per_pack: int, suggested_units: ?int, fits: \Closure(list<array<string, mixed>>): bool} $shown
+     */
+    private function asShown(int $id, array $n, array $shown): void
+    {
+        if ((int) $n['po']['units_per_pack'] !== $shown['units_per_pack']) {
+            throw new CwException('pack_changed', "this product comes {$n['po']['units_per_pack']} to a pack now, the list said {$shown['units_per_pack']}", 409);
+        }
+        $lines = $this->lines($id);
+        foreach ($lines as $i => $l) {
+            if ($l['kind'] === 'item' && (int) $l['sku_id'] === (int) $n['doc']['sku_id']) {
+                throw new CwException('already_on_draft', 'this product is on line ' . ($i + 1) . ' already', 409, ['line' => $i + 1, 'packs' => (int) $l['packs']]);
+            }
+        }
+        if (!($shown['fits'])([...$lines, $n['po']])) {
+            throw new CwException('no_room', 'the page holds no more lines', 422);
+        }
     }
 
     /**
@@ -1903,19 +1936,13 @@ final class PurchaseOrders
     }
 
     /**
-     * Resolves what was scanned or typed to an item of this supplier (addLine's order): `found` (sku_id, supplier_item or
-     * null, units_per_pack, purchase_unit), `choices` (several candidates, each with its supply's last pack price: the lines' grid fills a
-     * line with it, docs/decisions.md KG2) or `not_found`. That price is the one ON FILE, for the supplier invoice's and Goods In's pages too; the
-     * order's page offers the price in force instead (withPrices(); CW-1301, SP3).
+     * resolve()'s first part: a text that is exactly one product's: a barcode (with the units it stands for), this supplier's code, a number written
+     * as a CW number. Null: it is none of them, so its words are looked for. Fetch items asks the same (docs/decisions.md RF10).
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    public function resolve(int $supplierId, string $q): array
+    public function resolveCode(int $supplierId, string $q): ?array
     {
-        $q = trim($q);
-        if ($q === '') {
-            return ['status' => 'not_found'];
-        }
         if (preg_match('/^[0-9]{6,64}$/D', $q) === 1) {
             $b = $this->db->one('SELECT b.sku_id, b.units_per_scan FROM sku_barcode b JOIN sku s ON s.id = b.sku_id WHERE b.barcode IN (?, ?) AND b.is_usable = 1 '
                 . 'AND s.merged_into_sku_id IS NULL ORDER BY b.barcode = ? DESC LIMIT 1', [$q, Gtin::key($q) ?? $q, $q]);
@@ -1940,6 +1967,27 @@ final class PurchaseOrders
             if ($sku !== null) {
                 return $this->forItem($supplierId, (int) $sku['id'], 1);
             }
+        }
+        return null;
+    }
+
+    /**
+     * Resolves what was scanned or typed to an item of this supplier (addLine's order): `found` (sku_id, supplier_item or
+     * null, units_per_pack, purchase_unit), `choices` (several candidates, each with its supply's last pack price: the lines' grid fills a
+     * line with it, docs/decisions.md KG2) or `not_found`. That price is the one ON FILE, for the supplier invoice's and Goods In's pages too; the
+     * order's page offers the price in force instead (withPrices(); CW-1301, SP3).
+     *
+     * @return array<string, mixed>
+     */
+    public function resolve(int $supplierId, string $q): array
+    {
+        $q = trim($q);
+        if ($q === '') {
+            return ['status' => 'not_found'];
+        }
+        $exact = $this->resolveCode($supplierId, $q);
+        if ($exact !== null) {
+            return $exact;
         }
         $found = (new Queries($this->db))->searchSkus($q, self::SEARCH_LIMIT, false, true);
         if ($found === []) {

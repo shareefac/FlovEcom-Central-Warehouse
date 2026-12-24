@@ -6,6 +6,7 @@ namespace CW\Ui\Controller;
 
 use CW\Audit;
 use CW\Catalogue\ItemRules;
+use CW\Clock;
 use CW\CwException;
 use CW\Db;
 use CW\Documents\Documents;
@@ -16,10 +17,12 @@ use CW\PurchaseOrders\PurchaseOrders;
 use CW\Reorder\DemandBuilder;
 use CW\Reorder\DemandMath;
 use CW\Reorder\DraftPos;
+use CW\Reorder\Explain;
+use CW\Reorder\OnTheWay;
 use CW\Reorder\ReorderJobs;
+use CW\Reorder\ReorderLater;
 use CW\Reorder\ReorderLines;
 use CW\Reorder\ReorderList;
-use CW\Reorder\ReorderMath;
 use CW\Reorder\ReorderRefresh;
 use CW\Reorder\ReorderSettings;
 use CW\Ui\Context;
@@ -52,6 +55,10 @@ use CW\Ui\Words;
  * `buy_days` (it wins: the field is drawn empty, so a number there was just typed), within reorder.buy_for_min_days..max_days. The list,
  * its counts and costs, its order, the download, the "Why" and "Create draft orders" (the form carries `buy_for`) then follow N; the usual
  * list is the one without it.
+ *
+ * CW-1303 (docs/decisions.md RF1-RF9): the fastest sellers first; the figures strip and the groups count the WHOLE list; a row says who it was last bought
+ * from, what is on its way and since when it is out; "Supplier has none" (later()) leaves a product off what to buy for some days. A row starts ticked only
+ * when it can be ordered and nothing of it is coming. Every press comes back to the same filters and page; a refused one to the same ticks and amounts.
  */
 final class ReorderController
 {
@@ -63,6 +70,8 @@ final class ReorderController
     private const FLAG_BLOCKED = ['urgent', 'supplier_inactive', 'merged', 'card_blocked'];
     private const FLAG_NEEDS = ['no_supplier', 'supplier_draft', 'supplier_pending_approval', 'no_price', 'site_stock_unreliable', 'card_warning', 'discontinued'];
     public const SKIPPED_IN_URL = 50;
+    /** How many products that left the page are named (gone(); the same number in app.js). */
+    private const GONE_NAMED = 10;
     /** The most linked items "Recalculate" rebuilds inside a UI request (I84); more: bin/reorder_demand.php. */
     public const UI_REBUILD_MAX_ITEMS = 3000;
 
@@ -83,17 +92,22 @@ final class ReorderController
             ['rate', 'number'], ['rate_raw_30', 'number'], ['factor', 'number'], ['lead_days', 'number'], ['review_days', 'number'], ['safety_days', 'number'],
             ['cover_days', 'number'], ['target', 'number'], ['reorder_point', 'number'], ['stock_source', 'text'], ['available', 'number'], ['on_order', 'number'],
             ['in_drafts', 'number'], ['need', 'number'], ['packs', 'number'], ['units_per_pack', 'number'], ['purchase_unit', 'text'], ['units', 'number'],
-            ['pack_price', 'number'], ['value', 'number'], ['cover_now_days', 'text'], ['urgent', 'text'], ['flags', 'text'], ['why', 'text']]);
+            ['pack_price', 'number'], ['value', 'number'], ['cover_now_days', 'text'], ['urgent', 'text'], ['flags', 'text'], ['why', 'text'],
+            // CW-1303 (RF3, RF4), at the end: the columns before are where they were
+            ['last_bought_on', 'text'], ['last_bought_from', 'text'], ['last_bought_price', 'number'], ['last_bought_units_per_pack', 'number'], ['out_since', 'text']]);
         [$f] = $this->buyFor($ctx, $this->query($ctx->req), $ctx->req->param('buy_days'));
         $stored = new ReorderLines($ctx->db);
-        $chunks = $f['stock'] === 'cw' ? array_chunk($stored->ids($f), 1000) : array_chunk($list->lines($f), 1000);
+        $f = self::withHidden($f, ReorderLater::hidden((new ReorderLater($ctx->db))->now())); // the list shown: hidden products left out (RF5)
+        $chunks = $f['stock'] === 'cw' ? array_chunk($stored->ids($f), 1000) : array_chunk(self::keep($list->lines($f), $f), 1000);
         foreach ($chunks as $chunk) {
-            foreach ($list->explain($f['stock'] === 'cw' ? $stored->lines($chunk, $f['buy_for']) : $chunk) as $l) {
+            foreach ($list->explain($f['stock'] === 'cw' ? $stored->lines($chunk, $f['buy_for']) : $list->lastBought($chunk)) as $l) {
                 $csv->add([$l['code'], $l['name'], $l['brand'], $l['supplier'], $l['supplier_code'], DemandMath::e4(DemandMath::halfUpDiv($l['d_e6'], 100)),
                     DemandMath::e4($l['rate_e4']), DemandMath::e4($l['rate_raw_30_e4']), intdiv($l['factor_e2'], 100) . '.' . str_pad((string) ($l['factor_e2'] % 100), 2, '0', STR_PAD_LEFT),
                     $l['lead'], $l['review'], $l['safety'], $l['cover_days'], $l['target'], $l['rop'], $l['stock_source'], $l['available'], $l['on_order'], $l['in_drafts'],
                     $l['need'], $l['packs'], $l['upp'], $l['purchase_unit'], $l['units'], $l['pack_price'], ReorderList::amount($l['value_e4']),
-                    $l['cover_now_e1'] === null ? '' : ReorderList::cover($l['cover_now_e1']), $l['urgent'] ? 'yes' : 'no', implode(' ', $l['flags']), $l['explain']]);
+                    $l['cover_now_e1'] === null ? '' : ReorderList::cover($l['cover_now_e1']), $l['urgent'] ? 'yes' : 'no', implode(' ', $l['flags']), $l['explain'],
+                    $l['last_bought']['on'] ?? '', $l['last_bought']['supplier'] ?? '', ($l['last_bought']['own'] ?? false) ? $l['last_bought']['price'] : null,
+                    $l['last_bought']['upp'] ?? null, $l['out']['since'] ?? '']);
             }
         }
         return FilesController::download($csv->output(), 'text/csv; charset=utf-8', 'reorder.csv');
@@ -104,10 +118,11 @@ final class ReorderController
     {
         $req = $ctx->req;
         $f = ReorderList::filters($this->formFilters($req));
+        $typed = self::typed($req);
         // BF6: the days the list was bought for travel with the form; outside the range now: refused, nothing ordered.
         $range = ReorderSettings::buyFor($ctx->settings());
         if ($f['buy_for'] === null && trim((string) $req->field('buy_for')) !== '' || $f['buy_for'] !== null && ($f['buy_for'] < $range['min'] || $f['buy_for'] > $range['max'])) {
-            return $this->listPage($ctx, ['buy_for' => null] + $f, 422, Words::REORDER_ENGINE_ERROR['bad_buy_for']);
+            return $this->listPage($ctx, ['buy_for' => null] + $f, 422, Words::REORDER_ENGINE_ERROR['bad_buy_for'], $typed);
         }
         $count = $req->field('row_count');
         if ($count === null || preg_match('/^(0|[1-9][0-9]{0,3})$/D', $count) !== 1) {
@@ -140,7 +155,8 @@ final class ReorderController
             // BF6: N is part of what the form did (the usual list's payload as before).
             $did = ['picks' => $picks, 'stock' => $f['stock']] + ($f['buy_for'] === null ? [] : ['buy_for' => $f['buy_for']]);
             $r = FormOnce::run($ctx, 'ui.reorder.draft', $did, function (Db $db) use ($ctx, $picks, $f): OpResult {
-                $res = $this->draftPos($ctx)->create($ctx->caller(), $picks, $f['stock'], $ctx->req->field(FormOnce::FIELD), $f['buy_for']);
+                $res = $this->draftPos($ctx)->create($ctx->caller(), $picks, $f['stock'], $ctx->req->field(FormOnce::FIELD), $f['buy_for'],
+                    self::ids($ctx->req->field('hidden_seen'), ReorderList::PAGE)); // RF5: what the page showed as hidden may be ordered all the same
                 if ($res['drafts'] === []) {
                     throw new CwException('nothing_ordered', Words::say('BUY_ERROR', 'nothing_ordered', implode('; ', array_map(static fn (array $s): string => "{$s['code']}: {$s['reason']}",
                         array_slice($res['skipped'], 0, 10))) . (count($res['skipped']) > 10 ? '; …' : '')), 422);
@@ -153,16 +169,45 @@ final class ReorderController
                         'skipped' => implode(',', array_slice(array_column($res['skipped'], 'sku_id'), 0, self::SKIPPED_IN_URL)),
                         'skipped_n' => count($res['skipped']) > self::SKIPPED_IN_URL ? (string) count($res['skipped']) : null,
                         // Pack PO (PO11): the lines skipped because what the list showed changed (their reason is not the list's now).
-                        'changed' => self::changedIds($res['skipped']),
-                        'brand' => $f['brand'], 'supplier' => $f['supplier'], 'stock' => $f['stock'] === 'cw' ? null : $f['stock'],
-                        'buy_for' => $f['buy_for'] === null ? null : (string) $f['buy_for']]);
+                        'changed' => self::changedIds($res['skipped'])] + self::listQuery($f, self::formPage($ctx->req)));
                 return OpResult::of(303, ['result' => 'drafts', 'drafts' => array_column($res['drafts'], 'document_id'), 'skipped' => array_column($res['skipped'], 'sku_id'),
                     'redirect' => $redirect]);
             });
         } catch (CwException $e) {
-            return $this->listPage($ctx, $f, $e->httpStatus, self::plain($e));
+            return $this->listPage($ctx, $f, $e->httpStatus, self::plain($e), $typed);
         }
         return FormOnce::redirect($r);
+    }
+
+    /**
+     * POST /ui/purchasing/reorder/later (reorder.manage; docs/decisions.md RF5): a row's "Supplier has none" button (`later`: the product, its main supplier
+     * and when its figures were read, as the row showed them, and the days) or "Show it again now" (`again`: the product). The list's own form sends it, so
+     * a refusal keeps every tick and amount; the same press twice is one (ReorderLater). A page that is behind: its line is worked out again and shown.
+     */
+    public function later(Context $ctx): HtmlResponse
+    {
+        $req = $ctx->req;
+        $f = ReorderList::filters($this->formFilters($req));
+        $later = new ReorderLater($ctx->db);
+        try {
+            $again = UiRequest::id($req->field('again'));
+            if ($again !== null) {
+                $sku = $later->again($ctx->caller(), $again)['sku_id'];
+            } else {
+                if (preg_match('/^([1-9][0-9]{0,9}):([1-9][0-9]{0,9}):([0-9]{1,2}):([0-9: .-]{26})$/D', (string) $req->field('later'), $m) !== 1) {
+                    throw new CwException('bad_later', Words::REORDER_ENGINE_ERROR['bad_later'], 422);
+                }
+                $sku = (int) $m[1];
+                $later->hide($ctx->caller(), $sku, (int) $m[2], (int) $m[3], $m[4]);
+            }
+        } catch (CwException $e) {
+            if (in_array($e->errorCode, ['later_changed', 'later_delivered'], true)) {
+                $this->refresher($ctx)->items([$sku]);
+            }
+            return $this->listPage($ctx, $f, $e->httpStatus, self::plain($e), self::typed($req));
+        }
+        return HtmlResponse::redirect(Html::url('/ui/purchasing/reorder', ['notice' => $again === null ? 'later' : 'again', 'item' => (string) $sku]
+            + self::listQuery($f, self::formPage($req))));
     }
 
     /**
@@ -224,7 +269,7 @@ final class ReorderController
             }
             $notice = 'recalculated_later';
         }
-        return HtmlResponse::redirect(Html::url('/ui/purchasing/reorder', ['notice' => $notice]));
+        return HtmlResponse::redirect($this->backToList($ctx->req, $notice));
     }
 
     // ------------------------------------------------------------------------------------------
@@ -335,10 +380,14 @@ final class ReorderController
     // Pages
     // ------------------------------------------------------------------------------------------
 
-    /** @param array{brand: ?string, supplier: ?int, q: string, urgent: bool, show: string, stock: string, buy_for?: ?int} $f */
-    private function listPage(Context $ctx, array $f, int $status, ?string $error): HtmlResponse
+    /**
+     * @param array{brand: ?string, supplier: ?int, q: string, urgent: bool, show: string, stock: string, buy_for?: ?int, later?: bool} $f
+     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>|null $typed what the list's form held (typed()), when a press on it was refused
+     */
+    private function listPage(Context $ctx, array $f, int $status, ?string $error, ?array $typed = null): HtmlResponse
     {
         $list = $this->list($ctx);
+        $read = Clock::db(Clock::now()); // before anything is read (RF5: when the website-stock rows were read)
         $page = max(1, (int) (UiRequest::id($ctx->req->param('page') ?? $ctx->req->field('page')) ?? 1));
         $range = ReorderSettings::buyFor($ctx->settings());
         $days = $f['buy_for'] ?? null;
@@ -347,41 +396,65 @@ final class ReorderController
         }
         $f['buy_for'] = $days;
         $waiting = 0;
+        $later = (new ReorderLater($ctx->db))->now();
+        $g = self::withHidden($f, ReorderLater::hidden($later));
+        $away = ['n' => 0, 'fast' => 0]; // what this list leaves out: hidden until later
         if ($f['stock'] === 'cw') {
             // Pack G (PG3): one page of the stored list; the list is worked out by ReorderRefresh, never here.
             $stored = new ReorderLines($ctx->db);
-            $res = $stored->page($f, $page, ReorderList::PAGE);
+            $res = $stored->page($g, $page, ReorderList::PAGE);
             $pages = max(1, intdiv($res['total'] + ReorderList::PAGE - 1, ReorderList::PAGE));
             if ($page > $pages) {
                 $page = $pages;
-                $res = $stored->page($f, $page, ReorderList::PAGE);
+                $res = $stored->page($g, $page, ReorderList::PAGE);
             }
             $total = $res['total'];
+            $sums = $res['sums'];
             $lines = $list->explain($res['lines']);
             $brands = $stored->brands();
             $waiting = $res['waiting']; // BF4: lines of these filters not worked out for N yet
+            $at = $stored->readAt(array_map(static fn (array $l): int => (int) $l['sku_id'], $lines));
+            if (($g['hide'] ?? []) !== []) {
+                $h = $stored->page(['only' => $g['hide']] + $f, 1, 1);
+                $away = ['n' => $h['total'], 'fast' => $h['sums']['fast']];
+            }
         } else {
             $all = $list->lines($f);
+            if (($g['hide'] ?? []) !== []) {
+                $h = self::keep($all, ['only' => $g['hide']]);
+                $away = ['n' => count($h), 'fast' => ReorderLines::sumsOf($h)['fast']];
+            }
+            $all = self::keep($all, $g);
             $total = count($all);
+            $sums = ReorderLines::sumsOf($all);
+            $at = [];
             $pages = max(1, intdiv($total + ReorderList::PAGE - 1, ReorderList::PAGE));
             $page = min($pages, $page);
-            $lines = $list->explain(array_slice($all, ($page - 1) * ReorderList::PAGE, ReorderList::PAGE));
+            $lines = $list->explain($list->lastBought(array_slice($all, ($page - 1) * ReorderList::PAGE, ReorderList::PAGE)));
             $brands = $list->brands();
         }
         $drafts = self::draftsOf($ctx, array_values(array_filter(array_map(static fn (array $l): ?int => (int) $l['in_drafts'] > 0 ? (int) $l['sku_id'] : null, $lines))));
         $invoices = $ctx->me()->can('invoices.view');
-        $rows = array_map(static fn (array $l): array => self::screenLine($l, $drafts[(int) $l['sku_id']] ?? null, $invoices), $lines);
+        $skipNoPrice = ReorderSettings::engine($ctx->settings())['skip_no_price'];
+        $way = (new OnTheWay($ctx->db))->of(array_map(static fn (array $l): int => (int) $l['sku_id'], $lines)); // RF4: one read for the page
+        $rows = array_map(static fn (array $l): array => self::screenLine($l, $drafts[(int) $l['sku_id']] ?? null, $invoices, $way[(int) $l['sku_id']] ?? null,
+            $later[(int) $l['sku_id']] ?? null) + ['cannot' => DraftPos::refusal($l, $skipNoPrice)], $lines);
         // The report (docs/decisions.md W9.11): the lines grouped will run out, to buy, enough for now; the figures strip.
-        $valueE4 = 0;
-        $urgent = 0;
         foreach ($rows as &$r) {
             $r['group'] = $r['urgent'] ? 'urgent' : ((int) $r['packs'] > 0 ? 'buy' : 'enough');
-            $valueE4 = self::addCost($valueE4, (int) ($r['value_e4'] ?? 0));
-            $urgent += $r['urgent'] ? 1 : 0;
+            $r = self::ticked($r, $typed) + $r;
+            $r['read_at'] = $at[(int) $r['sku_id']] ?? $read;
         }
         unset($r);
         $me = $ctx->me();
         $canDraft = Documents::mayPost($me->roles, 'PO');
+        $groups = Html::groups($rows, ['urgent' => ['blocked', Words::REORDER['group_urgent']], 'buy' => ['info', Words::REORDER['group_buy']],
+            'enough' => ['done', Words::REORDER['group_enough']]]);
+        $of = ['urgent' => $sums['urgent'], 'buy' => $sums['buy'], 'enough' => $total - $sums['urgent'] - $sums['buy']];
+        foreach ($groups as &$grp) {
+            $grp['total'] = $of[$grp['key']]; // of the whole list (RF6)
+        }
+        unset($grp);
         $notice = $this->notice($ctx);
         $names = [];
         foreach ($ctx->queries()->channels() as $c) {
@@ -389,14 +462,16 @@ final class ReorderController
         }
         return $ctx->page('reorder', [
             'rows' => $rows,
-            'groups' => Html::groups($rows, ['urgent' => ['blocked', Words::REORDER['group_urgent']], 'buy' => ['info', Words::REORDER['group_buy']],
-                'enough' => ['done', Words::REORDER['group_enough']]]),
-            'strip' => ['urgent' => $urgent, 'value' => Html::money(ReorderList::amount($valueE4))],
+            'groups' => $groups,
+            'strip' => ['urgent' => $sums['urgent'], 'value' => Html::money(ReorderList::amount($sums['value_e4'])), 'no_price' => $sums['no_price']],
+            'away' => $away,
+            'gone' => $this->gone($ctx, $typed ?? [], array_map(static fn (array $r): int => (int) $r['sku_id'], $rows)),
+            'moreFrom' => $this->moreFrom($ctx, $f, ReorderLater::hidden($later), $canDraft),
             'total' => $total,
             'page' => $page,
             'pages' => $pages,
             'filters' => $f,
-            'filtered' => $f['brand'] !== null || $f['supplier'] !== null || $f['q'] !== '' || $f['urgent'] || $f['below'],
+            'filtered' => $f['brand'] !== null || $f['supplier'] !== null || $f['q'] !== '' || $f['urgent'] || $f['below'] || $f['later'],
             'history' => $list->header(),
             'channelNames' => $names,
             'brands' => $brands,
@@ -404,17 +479,193 @@ final class ReorderController
             'suppliers' => $list->suppliers(),
             'canDraft' => $canDraft,
             'canManage' => $me->can('reorder.manage'),
+            'laterDays' => ReorderLater::DAYS,
             'lookOnly' => $canDraft ? null : Words::whoCan('doc.PO.post'),
             'formKey' => $canDraft ? ($error !== null ? ($ctx->req->field(FormOnce::FIELD) ?? FormOnce::newKey()) : FormOnce::newKey()) : null,
             'error' => $error,
             'created' => $notice === 'drafts' ? $this->created($ctx) : null,
-            'query' => ['brand' => $f['brand'], 'supplier' => $f['supplier'], 'q' => $f['q'] === '' ? null : $f['q'], 'urgent' => $f['urgent'] ? '1' : null,
-                'show' => $f['show'] === 'need' ? null : $f['show'], 'stock' => $f['stock'] === 'cw' ? null : $f['stock'], 'below' => $f['below'] ? '1' : null,
-                'buy_for' => $days === null ? null : (string) $days],
+            'query' => self::listQuery($f),
             // BF1, BF8: the choice (the usual cycles, the presets, the days chosen when they are not a preset), its range, its words.
             'buyFor' => ['days' => $days, 'min' => $range['min'], 'max' => $range['max'], 'words' => $days === null ? null : self::daysWords($days),
-                'options' => self::buyForOptions($range['presets'], $days), 'waiting' => $waiting],
-        ], $status, ['title' => Words::MENU['reorder'], 'active' => 'reorder', 'notice' => self::NOTICES[$notice ?? ''] ?? null]);
+                'options' => self::buyForOptions($range['presets'], $days, $cycle = $this->cycle($ctx)), 'waiting' => $waiting,
+                'made_of' => $days === null ? null : Words::say('REORDER_BUY_FOR', $cycle['about'] ? 'made_of_about' : 'made_of', $cycle['lead'], $cycle['safety'],
+                    $cycle['lead'] + $days + $cycle['safety'])],
+        ], $status, ['title' => Words::MENU['reorder'], 'active' => 'reorder', 'notice' => $status === 200 ? $this->laterNotice($ctx, $notice) ?? self::NOTICES[$notice ?? ''] ?? null : null]);
+    }
+
+    /**
+     * The list's address for these filters (RF7): what every link back to the list carries, and where every press on it returns, the page too (from 2 on).
+     *
+     * @param array<string, mixed> $f ReorderList::filters()
+     * @return array<string, int|string|null>
+     */
+    public static function listQuery(array $f, int $page = 1): array
+    {
+        return ['brand' => $f['brand'], 'supplier' => $f['supplier'], 'q' => $f['q'] === '' ? null : $f['q'], 'urgent' => $f['urgent'] ? '1' : null,
+            'show' => $f['show'] === 'need' ? null : $f['show'], 'stock' => $f['stock'] === 'cw' ? null : $f['stock'], 'below' => $f['below'] ? '1' : null,
+            'buy_for' => ($f['buy_for'] ?? null) === null ? null : (string) $f['buy_for'], 'later' => ($f['later'] ?? false) ? '1' : null, 'page' => $page > 1 ? (string) $page : null];
+    }
+
+    /** Back to the list a form was on, its filters and its page kept (the forms of the page carry them), with a notice. */
+    public function backToList(UiRequest $req, string $notice): string
+    {
+        return Html::url('/ui/purchasing/reorder', ['notice' => $notice] + self::listQuery(ReorderList::filters($this->formFilters($req)), self::formPage($req)));
+    }
+
+    private static function formPage(UiRequest $req): int
+    {
+        return UiRequest::id($req->field('page')) ?? 1;
+    }
+
+    /**
+     * The filters with the products hidden until later (RF5): what to buy leaves them out (`hide`), "only the hidden ones" is nothing else (`only`), every
+     * product shows them with their words.
+     *
+     * @param array<string, mixed> $f
+     * @param list<int> $hidden
+     * @return array<string, mixed>
+     */
+    private static function withHidden(array $f, array $hidden): array
+    {
+        if ($f['later'] ?? false) {
+            return $f + ['only' => $hidden];
+        }
+        return $f['show'] === 'need' || $f['below'] ? $f + ['hide' => $hidden] : $f;
+    }
+
+    /** `hide` and `only` on lines in hand, as ReorderLines has them on the stored ones. @param list<array<string, mixed>> $lines @param array<string, mixed> $f @return list<array<string, mixed>> */
+    private static function keep(array $lines, array $f): array
+    {
+        return array_values(array_filter($lines, static fn (array $l): bool => !in_array((int) $l['sku_id'], $f['hide'] ?? [], true)
+            && (!isset($f['only']) || in_array((int) $l['sku_id'], $f['only'], true))));
+    }
+
+    /**
+     * What the list's form held: each row's tick and amount with the supplier item and pack they were for (RF7). `own`: a person typed the amount, i.e. it is
+     * not the one the page suggested (`suggested_seen`: product:packs of its rows; not sent by an older page: every amount is taken as typed).
+     *
+     * @return array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>
+     */
+    private static function typed(UiRequest $req): array
+    {
+        $out = [];
+        $seen = [];
+        foreach (array_slice(explode(',', (string) $req->field('suggested_seen')), 0, ReorderList::PAGE) as $v) {
+            if (preg_match('/^([1-9][0-9]{0,9}):([0-9]{1,10})$/D', $v, $m) === 1) {
+                $seen[(int) $m[1]] = $m[2];
+            }
+        }
+        foreach (array_slice($req->fieldsMatching('/^packs_[1-9][0-9]{0,9}$/'), 0, ReorderList::PAGE, true) as $name => $packs) {
+            $sku = (int) substr($name, 6);
+            $packs = mb_substr(trim($packs), 0, 20);
+            $out[$sku] = ['pick' => $req->field("pick_{$sku}") === '1', 'packs' => $packs, 'own' => $packs !== ($seen[$sku] ?? null), 'si' => (string) $req->field("si_{$sku}"),
+                'upp' => (string) $req->field("upp_{$sku}")];
+        }
+        return $out;
+    }
+
+    /**
+     * A row's tick and amount. Drawn new: ticked when there is something to buy, it can be ordered, and nothing says it is coming or away already (a draft,
+     * goods on the way, hidden, another supplier has it: `hand`, a person ticks those). Drawn again after a refusal: as the person left it, never ticked
+     * anew, an amount nobody typed as the list suggests it now; a row whose main supplier or pack changed since is not filled in again and says so (RF7).
+     *
+     * @param array<string, mixed> $r
+     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>|null $typed
+     * @return array{hand: bool, ticked: bool, amount: int|string, kept_changed: bool}
+     */
+    private static function ticked(array $r, ?array $typed): array
+    {
+        $hand = (int) $r['in_drafts'] > 0 || $r['way'] !== null || $r['later'] !== null;
+        $out = ['hand' => $hand, 'ticked' => (int) $r['packs'] > 0 && !$hand && $r['cannot'] === null, 'amount' => (int) $r['packs'], 'kept_changed' => false];
+        if ($typed === null) {
+            return $out;
+        }
+        $t = $typed[(int) $r['sku_id']] ?? null;
+        if ($t !== null && ($t['si'] !== (string) $r['supplier_item_id'] || $t['upp'] !== (string) $r['upp'])) {
+            return ['ticked' => false, 'kept_changed' => true] + $out;
+        }
+        return $t === null ? ['ticked' => false] + $out : ['ticked' => $t['pick'] && $r['cannot'] === null] + ($t['own'] ? ['amount' => $t['packs']] : []) + $out;
+    }
+
+    /**
+     * After a refused press: the products that were ticked and are not on the page any more (hidden by someone, not to buy now, on another page), with their
+     * amounts, in words; null when there is none (RF7).
+     *
+     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}> $typed
+     * @param list<int> $shown
+     */
+    private function gone(Context $ctx, array $typed, array $shown): ?string
+    {
+        $had = array_diff_key(array_filter($typed, static fn (array $t): bool => $t['pick']), array_fill_keys($shown, true));
+        if ($had === []) {
+            return null;
+        }
+        $names = [];
+        foreach ($ctx->db->all('SELECT id, name FROM sku WHERE id IN (' . implode(', ', array_fill(0, count($had), '?')) . ') ORDER BY name, id', array_keys($had)) as $s) {
+            $packs = $had[(int) $s['id']]['packs'];
+            $names[] = $packs === '' ? (string) $s['name'] : Words::say('REORDER_ROW', 'gone_had', (string) $s['name'], $packs);
+        }
+        $n = count($names);
+        if ($n === 0) {
+            return null;
+        }
+        $list = implode(', ', array_slice($names, 0, self::GONE_NAMED)) . ($n > self::GONE_NAMED ? ' ' . Words::say('REORDER', 'and_more', $n - self::GONE_NAMED) : '');
+        return $n === 1 ? Words::say('REORDER_ROW', 'gone_one', $list) : Words::say('REORDER_ROW', 'gone_many', $n, $list);
+    }
+
+    /**
+     * With a supplier chosen: how many more products to buy were last bought from it although another one is their main supplier, or none is (RF3). The list
+     * and its drafts stay the main supplier's; those are put on an order to this supplier by hand.
+     *
+     * @param array<string, mixed> $f
+     * @param list<int> $hidden
+     * @return array{text: string, href: ?string}|null
+     */
+    private function moreFrom(Context $ctx, array $f, array $hidden, bool $canDraft): ?array
+    {
+        if ($f['supplier'] === null || $f['stock'] !== 'cw' || $f['later']) {
+            return null;
+        }
+        $n = count((new ReorderLines($ctx->db))->ids(['supplier' => $f['supplier'], 'from' => 'last', 'buy_for' => $f['buy_for'], 'hide' => $hidden] + ReorderList::filters([])));
+        $s = $n === 0 ? null : $ctx->db->one('SELECT name, status FROM supplier WHERE id = ?', [$f['supplier']]);
+        return $s === null ? null : ['text' => $n === 1 ? Words::say('REORDER_ROW', 'more_from_one', (string) $s['name']) : Words::say('REORDER_ROW', 'more_from_many', $n, (string) $s['name']),
+            'href' => $canDraft && $s['status'] !== 'inactive' ? Html::url('/ui/purchasing/orders/new', ['supplier' => $f['supplier'], 'fetch' => 1]) : null];
+    }
+
+    /**
+     * The days the choices of "Buy for" are made of (RF8): the normal order cycle, delivery and spare days, and whether some products or suppliers have their own.
+     *
+     * @return array{review: int, lead: int, safety: int, about: bool, own_review: bool}
+     */
+    private function cycle(Context $ctx): array
+    {
+        $p = ReorderSettings::params($ctx->settings());
+        return ['review' => $p['review'], 'lead' => $p['lead'], 'safety' => $p['safety'],
+            'about' => $ctx->db->value('SELECT 1 FROM reorder_line WHERE listed = 1 AND (lead_days <> ? OR safety_days <> ?) LIMIT 1', [$p['lead'], $p['safety']]) !== null,
+            'own_review' => $ctx->db->value("SELECT 1 FROM supplier WHERE status <> 'inactive' AND review_days <> ? LIMIT 1", [$p['review']]) !== null];
+    }
+
+    /** What "Supplier has none" or "Show it again now" did, with the product's name (RF5), read again from the redirect's `item`. */
+    private function laterNotice(Context $ctx, ?string $notice): ?string
+    {
+        $id = UiRequest::id($ctx->req->param('item'));
+        if ($id === null || !in_array($notice, ['later', 'again'], true)) {
+            return null;
+        }
+        $sku = $ctx->db->one('SELECT code, name FROM sku WHERE id = ?', [$id]);
+        $h = (new ReorderLater($ctx->db))->now([$id])[$id] ?? null;
+        return match (true) {
+            $sku === null || ($notice === 'later') === ($h === null) => null,
+            $h === null => Words::say('REORDER_ROW', 'again_done', (string) $sku['name'], (string) $sku['code']),
+            $h['hides'] => Words::say('REORDER_ROW', 'later_done', self::shortDay($h['until']), (string) $sku['name'], (string) $sku['code']),
+            default => Words::say('REORDER_ROW', 'later_stays', (string) $sku['name'], (string) $sku['code'], $h['instead']['supplier'], self::shortDay($h['instead']['on'])),
+        };
+    }
+
+    /** A UK day in few letters: "19 Dec", with its year when that is not this one. */
+    public static function shortDay(string $ymd): string
+    {
+        return Explain::date($ymd, substr($ymd, 0, 4) !== Clock::now()->setTimezone(new \DateTimeZone('Europe/London'))->format('Y'));
     }
 
     /**
@@ -445,12 +696,6 @@ final class ReorderController
         return [$f, $note];
     }
 
-    /** Two costs (e4) added, held at ReorderMath::VALUE_MAX_E4 like each line's (BF13): the page's total never leaves the whole numbers. */
-    public static function addCost(int $a, int $b): int
-    {
-        return $a > ReorderMath::VALUE_MAX_E4 - $b ? ReorderMath::VALUE_MAX_E4 : $a + $b;
-    }
-
     /** A number of days as people read it (BF8): "1 week", "2 weeks" for whole weeks, else "1 day", "10 days". */
     public static function daysWords(int $days): string
     {
@@ -464,17 +709,22 @@ final class ReorderController
      * The choices of "Buy for" (BF8): the usual order cycles first, then the presets, then the days chosen when they are not a preset (so the
      * list drawn for a typed number says so); the one shown is selected.
      *
+     * Each says the days of stock it comes to (RF8): the days chosen with the days for delivery and the spare days ("about" when some products have their own).
+     *
      * @param list<int> $presets
+     * @param array{review: int, lead: int, safety: int, about: bool, own_review: bool} $cycle
      * @return list<array{value: string, words: string, selected: bool}>
      */
-    public static function buyForOptions(array $presets, ?int $days): array
+    public static function buyForOptions(array $presets, ?int $days, array $cycle): array
     {
-        $out = [['value' => '', 'words' => Words::REORDER_BUY_FOR['usual'], 'selected' => $days === null]];
+        $words = static fn (int $d): string => Words::say('REORDER_BUY_FOR', $cycle['about'] ? 'choice_about' : 'choice', self::daysWords($d), $cycle['lead'] + $d + $cycle['safety']);
+        $out = [['value' => '', 'words' => $cycle['own_review'] ? Words::REORDER_BUY_FOR['usual'] : Words::say('REORDER_BUY_FOR', 'usual_days', $cycle['review']),
+            'selected' => $days === null]];
         foreach ($presets as $p) {
-            $out[] = ['value' => (string) $p, 'words' => self::daysWords($p), 'selected' => $p === $days];
+            $out[] = ['value' => (string) $p, 'words' => $words($p), 'selected' => $p === $days];
         }
         if ($days !== null && !in_array($days, $presets, true)) {
-            $out[] = ['value' => (string) $days, 'words' => self::daysWords($days), 'selected' => true];
+            $out[] = ['value' => (string) $days, 'words' => $words($days), 'selected' => true];
         }
         return $out;
     }
@@ -486,9 +736,11 @@ final class ReorderController
      *
      * @param array<string, mixed> $l a ReorderList::explain() line
      * @param bool $invoices the reader may open the supplier's invoices (invoices.view, as it is now): only then an invoice's number (SP5)
+     * @param array<string, mixed>|null $way what is on its way (OnTheWay::of(), RF4)
+     * @param array<string, mixed>|null $later "Supplier has none" (ReorderLater::now(), RF5)
      * @return array<string, mixed>
      */
-    public static function screenLine(array $l, ?int $draft, bool $invoices): array
+    public static function screenLine(array $l, ?int $draft, bool $invoices, ?array $way = null, ?array $later = null): array
     {
         $flags = [];
         foreach ((array) $l['flags'] as $fl) {
@@ -498,17 +750,21 @@ final class ReorderController
                 'card_warning' => ItemRules::labels((array) $l['card_warnings']),
                 default => '',
             };
-            $flags[] = ['word' => Words::of('REORDER_FLAG', (string) $fl) . ($rules === '' ? '' : ' (' . $rules . ')'),
+            $flags[] = ['flag' => (string) $fl, 'word' => Words::of('REORDER_FLAG', (string) $fl) . ($rules === '' ? '' : ' (' . $rules . ')'),
                 'tone' => in_array($fl, self::FLAG_BLOCKED, true) ? 'blocked' : (in_array($fl, self::FLAG_NEEDS, true) ? 'needs' : 'info')];
         }
         if (!empty($l['below_safety'])) { // pack G (PG5): below the safety stock now
-            $flags[] = ['word' => Words::say('REORDER_ENGINE', 'below_chip', (int) $l['safety_stock']), 'tone' => 'needs'];
+            $flags[] = ['flag' => 'below', 'word' => Words::say('REORDER_ENGINE', 'below_chip', (int) $l['safety_stock']), 'tone' => 'needs'];
+        }
+        if (($l['out'] ?? null) !== null) { // RF4: the worst news first
+            array_unshift($flags, ['flag' => 'out', 'word' => self::outWords($l['out']), 'tone' => 'blocked']);
         }
         $inDrafts = (int) $l['in_drafts'];
         return $l + [
             'per_day' => ReorderList::perDay((int) $l['d_e6']),
             'value' => Html::money(ReorderList::amount($l['value_e4'])),
             'price' => Html::money($l['pack_price']),
+            'price_e4' => $l['pack_price'] === null ? null : PoMath::e4((string) $l['pack_price']), // what is ticked, added up on the page
             // CW-1301 (SP5): a line stored before it has none until the next refresh.
             'price_words' => PriceFrom::words($l['price_from'] ?? null, $invoices),
             'price_was' => PriceFrom::was($l['price_from'] ?? null),
@@ -518,7 +774,70 @@ final class ReorderController
             'draft' => $draft,
             'draft_note' => $inDrafts === 0 ? null : ($inDrafts >= (int) $l['need'] ? Words::REORDER['on_draft_covers']
                 : Words::say('REORDER', 'on_draft_more', (int) $l['need'] - $inDrafts)),
+            'last_words' => self::lastWords($l, $invoices),
+            'way' => $way === null ? null : ['line' => $on = self::wayLine($way, $invoices), 'words' => Words::say('REORDER_ROW', 'way', $on), 'invoices' => $way['invoices'], 'note' => Words::REORDER_ROW[(int) $l['units'] > 0
+                && $way['units'] >= (int) $l['units'] ? 'way_covers' : 'way_tick'], 'links' => $invoices],
+            'later' => $later === null ? null : ['hides' => $later['hides'], 'words' => self::laterWords($later)],
         ];
+    }
+
+    /** "Hidden until 3 Jan: … has none (…)", or, with another supplier that has it, to buy it there (RF5). @param array<string, mixed> $later ReorderLater::now() */
+    public static function laterWords(array $later): string
+    {
+        return $later['hides'] ? Words::say('REORDER_ROW', 'later_row', self::shortDay($later['until']), $later['supplier'], $later['by'], self::shortDay($later['on']))
+            : Words::say('REORDER_ROW', 'later_buy', $later['supplier'], self::shortDay($later['until']), $later['by'], self::shortDay($later['on']), $later['instead']['supplier'],
+                self::shortDay($later['instead']['on']));
+    }
+
+    /** "Sold out today", "Out for 12 days", "Out for 37 days or more" (RF4). @param array{since: string, open: bool} $out */
+    private static function outWords(array $out): string
+    {
+        $days = DemandMath::day(Clock::now()->setTimezone(new \DateTimeZone('Europe/London'))->format('Y-m-d')) - DemandMath::day($out['since']);
+        return match (true) {
+            $days <= 0 => Words::REORDER_ROW['out_today'],
+            $out['open'] => Words::say('REORDER_ROW', 'out_more', $days),
+            $days === 1 => Words::REORDER_ROW['out_one'],
+            default => Words::say('REORDER_ROW', 'out_many', $days),
+        };
+    }
+
+    /**
+     * "Last bought 19 Dec from … at £2.83" when that delivery's own price is still that supplier's; else who and when, and apart "Price now £2.83 (typed
+     * 22 Dec 2026)" (RF3, E11) - unless it is the price of the Cost column already (the main supplier, the same pack). Null: no delivery known.
+     *
+     * @param array<string, mixed> $l
+     * @return array{line: string, last: string, now: ?string}|null
+     */
+    public static function lastWords(array $l, bool $invoices): ?array
+    {
+        $b = $l['last_bought'] ?? null;
+        if ($b === null) {
+            return null;
+        }
+        $day = self::shortDay($b['on']);
+        $price = Html::money($b['price']);
+        $pack = (int) $b['upp'];
+        $line = match (true) {
+            !$b['own'] => Words::say('REORDER_ROW', 'last_from', $day, $b['supplier']),
+            $pack > 1 => Words::say('REORDER_ROW', 'last_from_pack', $day, $b['supplier'], $price, $pack),
+            default => Words::say('REORDER_ROW', 'last_from_at', $day, $b['supplier'], $price),
+        };
+        $shown = (int) $b['supplier_id'] === (int) $l['supplier_id'] && $pack === (int) $l['upp'];
+        $from = $b['own'] || $price === '' || $shown ? null : PriceFrom::words($b['from'], $invoices);
+        return ['line' => $line, 'last' => Words::say('REORDER_ROW', 'last', $line), 'now' => $from === null ? null
+            : ($pack > 1 ? Words::say('REORDER_ROW', 'price_now_pack', $price, $pack, $from) : Words::say('REORDER_ROW', 'price_now', $price, $from))];
+    }
+
+    /**
+     * What is on its way: "110 (invoice SINV-000801, 23 Dec)"; several invoices: each with its units. An invoice's number is for who may open invoices (SP5).
+     *
+     * @param array{units: int, invoices: list<array{id: int, number: string, on: string, units: int}>} $way
+     */
+    public static function wayLine(array $way, bool $invoices): string
+    {
+        $on = static fn (array $i): string => $invoices ? Words::say('REORDER_ROW', 'way_on', $i['number'], self::shortDay($i['on'])) : Words::say('REORDER_ROW', 'way_on_plain', self::shortDay($i['on']));
+        return Words::say('REORDER_ROW', 'way_line', Html::int($way['units']), count($way['invoices']) === 1 ? $on($way['invoices'][0])
+            : implode('; ', array_map(static fn (array $i): string => Words::say('REORDER_ROW', 'way_part', Html::int($i['units']), $on($i)), $way['invoices'])));
     }
 
     /**
@@ -568,6 +887,7 @@ final class ReorderController
         $changed = array_flip(self::ids($ctx->req->param('changed'), self::SKIPPED_IN_URL));
         $skipped = [];
         if ($skus !== []) {
+            $later = (new ReorderLater($ctx->db))->now($skus);
             foreach ($this->list($ctx)->lines(ReorderList::filters(['show' => 'all']), $skus) as $l) {
                 $skipped[] = ['sku_id' => $l['sku_id'], 'code' => $l['code'], 'name' => $l['name'], 'reason' => match (true) {
                     isset($changed[(int) $l['sku_id']]) => Words::REORDER['skip_changed'], // pack PO (PO11)
@@ -580,6 +900,8 @@ final class ReorderController
                     $l['supplier_item_id'] === null => Words::REORDER['skip_no_supplier'],
                     $l['supplier_status'] === 'inactive' => Words::say('REORDER', 'skip_supplier_stopped', (string) ($l['supplier_name'] ?? $l['supplier'])),
                     $l['supplier_status'] !== 'active' => Words::say('REORDER_ENGINE', 'skip_supplier_waiting', (string) ($l['supplier_name'] ?? $l['supplier'])),
+                    ($later[(int) $l['sku_id']]['hides'] ?? false) => Words::say('REORDER_ROW', 'skip_later', self::shortDay($later[(int) $l['sku_id']]['until']),
+                        $later[(int) $l['sku_id']]['by']), // RF5
                     $l['pack_price'] === null => Words::REORDER_ENGINE['skip_no_price'],
                     default => Words::REORDER['skip_other'],
                 }];
@@ -618,7 +940,8 @@ final class ReorderController
         return $ctx->page('reorder_item', [
             'sku' => $sku,
             'title' => $title,
-            'line' => $line === null ? null : self::screenLine($line, null, $ctx->me()->can('invoices.view')),
+            'line' => $line === null ? null : self::screenLine($line, null, $ctx->me()->can('invoices.view'), (new OnTheWay($ctx->db))->of([$id])[$id] ?? null,
+                (new ReorderLater($ctx->db))->now([$id])[$id] ?? null),
             'demand' => $demand,
             'monthly' => $demand === null ? ($live['monthly'] ?? []) : Html::json($demand['monthly']),
             'live' => $live,
@@ -759,7 +1082,7 @@ final class ReorderController
     private function query(UiRequest $req): array
     {
         $out = [];
-        foreach (['brand', 'supplier', 'q', 'urgent', 'show', 'stock', 'below', 'buy_for'] as $k) {
+        foreach (['brand', 'supplier', 'q', 'urgent', 'show', 'stock', 'below', 'buy_for', 'later'] as $k) {
             $out[$k] = $req->param($k);
         }
         return $out;
@@ -769,7 +1092,7 @@ final class ReorderController
     private function formFilters(UiRequest $req): array
     {
         $out = [];
-        foreach (['brand', 'supplier', 'q', 'urgent', 'show', 'stock', 'below', 'buy_for'] as $k) {
+        foreach (['brand', 'supplier', 'q', 'urgent', 'show', 'stock', 'below', 'buy_for', 'later'] as $k) {
             $out[$k] = $req->field($k);
         }
         return $out;

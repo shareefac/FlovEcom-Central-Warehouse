@@ -412,6 +412,9 @@ final class UiUnitTest extends TestCase
         // the step's routes are gone.
         self::assertSame('doc.PO.post', $byPath['GET /ui/purchasing/orders/new']);
         self::assertSame('doc.PO.post', $byPath['GET /ui/purchasing/orders/products']);
+        // Fetch items (docs/decisions.md RF10): its list, on an order for who writes orders, on an invoice for the invoice desk; read only.
+        self::assertSame(['doc.PO.post', 'doc.SINV.post'], [$byPath['GET /ui/purchasing/orders/fetch'], $byPath['GET /ui/purchasing/invoices/fetch']]);
+        self::assertArrayNotHasKey('POST /ui/purchasing/orders/fetch', $byPath);
         // A delivery's scan box (docs/decisions.md GW3): its choices are for who receives goods, read only.
         self::assertSame('doc.GRN.post', $byPath['GET /ui/receiving/{id}/products']);
         self::assertArrayNotHasKey('POST /ui/receiving/{id}/products', $byPath);
@@ -1155,8 +1158,8 @@ final class UiUnitTest extends TestCase
         // No new dropdown for the invoice: its supplier and item boxes are the order page's. The fourth combo() call is Lines to place's item
         // box (docs/decisions.md LQ4) and the fifth a quick adjustment's line (AG4), on the same engine (testOneDropdownForTheMatchingCellsTheSupplierAndTheProduct counts them).
         self::assertSame(8, substr_count($js, ' = combo('), 'no new dropdown: the supplier and the item boxes are the order page\'s (and a grid line\'s item box, KG22; a delivery\'s scan box, GW3; a count sheet\'s product box, CP1)');
-        self::assertStringContainsString("var ALSO = { '[data-po-fragment]': '/ui/purchasing/invoices/products?', '[data-aj-fragment]': '/ui/stock/counts/' };", $js,
-            'the same fragment from the invoice\'s own route; the adjustment screen\'s product box from a count sheet\'s (docs/decisions.md CP2)');
+        self::assertStringContainsString("var ALSO = { '[data-po-fragment]': '/ui/purchasing/invoices/products?', '[data-aj-fragment]': '/ui/stock/counts/', '[data-fetch-fragment]': '/ui/purchasing/invoices/fetch?' };", $js,
+            'the same fragment from the invoice\'s own route; the adjustment screen\'s product box from a count sheet\'s (docs/decisions.md CP2); Fetch items\' list for an invoice (RF10)');
         self::assertStringContainsString("if (!form || !/^\\/ui\\/stock\\/counts\\/[1-9][0-9]{0,17}\\/products\\?$/.test(base) || !window.fetch || !window.DOMParser) {", $js,
             'the count sheet\'s box asks only its own route');
         self::assertStringContainsString("if (path && url.indexOf(path) !== 0 && ALSO[marker] && url.indexOf(ALSO[marker]) === 0) {", $js);
@@ -1678,8 +1681,8 @@ final class UiUnitTest extends TestCase
         self::assertSame(1, preg_match_all('/\bsendBeacon\s*\(/', $live));
         self::assertStringContainsString("var FRAGMENTS = { '[data-qp-fragment]': '/ui/review/products/', '[data-lc-fragment]': '/ui/review/listing/', "
             . "'[data-sm-fragment]': '/ui/match/options?', '[data-po-fragment]': '/ui/purchasing/orders/products?', '[data-lq-fragment]': '/ui/queues/suspense/items?', '[data-aj-fragment]': '/ui/stock/adjustments/products?', "
-            . "'[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/', '[data-bond-fragment]': '/ui/bond/choices/' };", $js,
-            'each marker with the path of its own route, nothing else (the last: the Bond forms\' dropdowns, CW-1306, docs/decisions.md BE1)');
+            . "'[data-fp-fragment]': '/ui/items/families/', '[data-gi-fragment]': '/ui/receiving/', '[data-bond-fragment]': '/ui/bond/choices/', '[data-fetch-fragment]': '/ui/purchasing/orders/fetch?' };", $js,
+            'each marker with the path of its own route, nothing else (the last two: the Bond forms\' dropdowns, CW-1306, docs/decisions.md BE1; Fetch items, CW-1303, RF10)');
         self::assertStringContainsString("if ((!sent && (!path || url.indexOf(path) !== 0 || body !== undefined)) || !window.fetch || !window.DOMParser) {", $js, 'a path of that route, or no request');
         // Two kinds are SENT (docs/decisions.md KG21, KG24): the lines' grid's "+ Add new item" and the editor's Save, each only to its own
         // routes (a whole-address pattern), with the form's body (its CSRF token and FormOnce key); everything else is the GET of a fragment.
@@ -1968,13 +1971,13 @@ final class UiUnitTest extends TestCase
         self::assertStringContainsString("document.addEventListener('kg-swapped', function () { each(document.querySelectorAll('form[data-leaves]'), leaving); });", $js);
         self::assertStringContainsString("querySelector('[data-kg-per]')", $grid, 'the pack\'s price says its pack as the item changes');
         // An item changed in place (the Codex review, round 2): its own pack (not the old item's items-per-pack box, put out of sight), the
-        // VAT words of the code it is worked out with; a long figure wraps in a phone's card; "Add several"'s search box 16 px on a phone.
+        // VAT words of the code it is worked out with; a long figure wraps in a phone's card; the boxes of Fetch items 16 px on a phone (RF10).
         self::assertStringContainsString("var uppBox = tr.hasAttribute('data-kg-swap') ? null : cellIn(tr, 'upp');", $grid);
         self::assertStringContainsString("(oldUpp.closest('label') || oldUpp).hidden = true;", $grid);
         self::assertStringContainsString("oldUpp.removeAttribute('data-kg-cell');", $grid, 'and out of the keys\' boxes (round 3)');
         self::assertStringContainsString("var vatEl = tr.querySelector('[data-kg-vat-code]');", $grid);
         self::assertSame(1, preg_match('/form\.kg-paper table\.kg-grid td\.num \.o-sub \{[^}]*white-space: normal; overflow-wrap: anywhere;/', $plain));
-        self::assertSame(1, preg_match('/@media \(max-width: 700px\) \{[^@]*form\.kg-paper \.kg-several input\[type="search"\] \{ min-height: 44px; font-size: 16px; \}/s', $plain));
+        self::assertSame(1, preg_match('/@media \(max-width: 700px\) \{[^@]*form\.kg-doc \.kg-fetch \.kg-fetch-filters label select, form\.kg-doc \.kg-fetch \.kg-fetch-table input\.packs \{ min-height: 44px; font-size: 16px; \}/s', $plain));
         // The alignment pass (docs/decisions.md LP9; the owner, 18 Nov 2026: "just make sure all aligned"). The head's blocks of a row share
         // their top line and height (the labels' row 22 px; a block a column whose last part grows; a label as high as a fact's words); the
         // head's and foot's labels read as the paper's words; a fact's box is 36 px like a fact; the item's name on its own line (a long one

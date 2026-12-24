@@ -92,8 +92,8 @@ final class LiveController
     /**
      * POST /ui/purchasing/orders/{id}/live/line (doc.PO.post; the session's token and the same origin, as every POST): one line's change, by
      * `op`: set (uid, rev, and the boxes sent: packs, price, upp, si, or sku with u), add (si, or sku with u, or charge: the delivery; packs,
-     * price, k), remove (uid, rev), restore (uid, after, k; Undo); `more` = 1 answers "Add N more". The answer is the draft as it is now
-     * (po_live) with what was done (data-op-status: saved, unchanged, added, incremented, done, removed, restored; data-op-uid); a refusal
+     * price, k; a line of Fetch items also fetch, supplier, upp, suggested: what its list showed), remove (uid, rev), restore (uid, after, k;
+     * Undo); `more` = 1 answers "Add N more". The answer is the draft as it is now (po_live) with what was done (data-op-status: saved, unchanged, added, incremented, done, removed, restored; data-op-uid); a refusal
      * (409, 422, a request CW cannot take: 400) is the same fragment with the refusal in words on its line (live_conflict). A request of
      * another shape: 400.
      */
@@ -158,8 +158,17 @@ final class LiveController
                     if (preg_match('/^[0-9]{1,7}$/D', $packs) !== 1) {
                         throw new CwException('bad_line', 'packs: a whole number', 422, ['field' => 'packs']);
                     }
+                    $shown = null;
+                    if ($req->field('fetch') === '1') {
+                        // A line of Fetch items (docs/decisions.md RF12): only as its list showed it, and never added to a line already there.
+                        [$from, $upp, $n] = [UiRequest::id($req->field('supplier')), UiRequest::id($req->field('upp')), $req->field('suggested') ?? '0'];
+                        if ($charge !== '' || $from === null || $upp === null || preg_match('/^[0-9]{1,9}$/D', $n) !== 1) {
+                            return $ctx->error(400, 'bad_line', Words::ERROR['bad_form']);
+                        }
+                        $shown = ['supplier_id' => $from, 'units_per_pack' => $upp, 'suggested_units' => (int) $n === 0 ? null : (int) $n, 'fits' => PurchaseOrdersController::editorFits(...)];
+                    }
                     $sent = ['packs' => $packs, 'pack_price' => $price];
-                    $r = $svc->addLineLive($ctx->caller(), $doc->id, $pick, (int) $packs, $price === '' ? null : $price, (string) $req->field('k'), $more, $tab);
+                    $r = $svc->addLineLive($ctx->caller(), $doc->id, $pick, (int) $packs, $price === '' ? null : $price, (string) $req->field('k'), $more, $tab, $shown);
                     break;
                 case 'remove':
                     $sent = ['remove' => true];
@@ -177,8 +186,8 @@ final class LiveController
                     : 'SELECT name FROM sku WHERE id = ?', [(int) ($sent['supplier_item_id'] ?? $sent['sku_id'])]) ?? '');
             }
             $refused = $ctx->documents()->get($doc->id);
-            return $this->fragment($ctx, $refused, $e->httpStatus, ['refusal' => LiveSaveWords::refusal($e, $sent, $uid), 'op' => ['op' => $op, 'key' => $req->field('k')]]
-                + self::since($ctx));
+            return $this->fragment($ctx, $refused, $e->httpStatus, ['refusal' => LiveSaveWords::refusal($e, $sent, $uid, listed: $op === 'add' && $req->field('fetch') === '1'),
+                'op' => ['op' => $op, 'key' => $req->field('k')]] + self::since($ctx));
         }
         // The line's version this save itself wrote (a line changed: `saved`): the page moves its waiting saves of that line onto it, and only
         // then (an `unchanged`, or a fragment read after someone else's change, never does: the Codex review of b40f96a, a1/b1/c1).

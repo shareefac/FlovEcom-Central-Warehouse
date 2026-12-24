@@ -57,7 +57,7 @@ $headSide = $partial('doc_head_bar', ['form' => 'pi-form', 'default' => \CW\Ui\W
 </section>
 <?php endif; ?>
 
-<form id="pi-form" class="po-editor doc-form pi-editor kg-doc" method="post" enctype="multipart/form-data" action="<?= $u($formAction) ?>" data-kg-editor="pi:<?= $e($isNew ? 'new' : $doc->id) ?>"<?php if (!$isNew): ?> data-kg-address="<?= $u('/ui/purchasing/invoices/' . $doc->id) ?>"<?php endif; ?> novalidate data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>"<?php if ($grid['newRows'] !== [] || $grid['removed'] !== []): ?> data-dirty="1"<?php endif; ?><?php if (($errorCode ?? null) === 'version_conflict'): ?> data-kg-conflict<?php endif; ?>>
+<form id="pi-form" class="po-editor doc-form pi-editor kg-doc" method="post" enctype="multipart/form-data" action="<?= $u($formAction) ?>" data-kg-editor="pi:<?= $e($isNew ? 'new' : $doc->id) ?>"<?php if (!$isNew): ?> data-kg-address="<?= $u('/ui/purchasing/invoices/' . $doc->id) ?>"<?php endif; ?> novalidate data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>"<?php if ($grid['newRows'] !== [] || $grid['removed'] !== []): ?> data-dirty="1"<?php endif; ?><?php if (($errorCode ?? null) === 'version_conflict'): ?> data-kg-conflict<?php elseif (($errorCode ?? null) === 'pack_changed'): ?> data-kg-packs<?php endif; ?>>
   <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
 <?php if (!$isNew): ?>
   <input type="hidden" name="version" value="<?= $e($formVersion ?? $doc->version) ?>">
@@ -155,7 +155,7 @@ $headSide = $partial('doc_head_bar', ['form' => 'pi-form', 'default' => \CW\Ui\W
 $rowNo = 0;
 ?>
     <div class="table-wrap">
-    <table class="stack list board doc-lines pi-lines kg-grid" data-kg-grid data-kg-max="<?= $e($grid['max']) ?>" data-kg-remove="x_%d" data-kg-max-qty="<?= $e(\CW\PurchaseOrders\PoMath::MAX_PACKS) ?>" data-kg-min-qty="1" data-kg-vat="<?= $e($gridVat['code'] ?? '') ?>" data-kg-rates="<?= $e(json_encode($gridVat['rates'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) ?>"<?= $partial('doc_grid_words', []) ?>>
+    <table class="stack list board doc-lines pi-lines kg-grid" data-kg-grid data-kg-max="<?= $e($grid['max']) ?>" data-kg-remove="x_%d" data-kg-max-qty="<?= $e(\CW\PurchaseOrders\PoMath::MAX_PACKS) ?>" data-kg-min-qty="1" data-kg-vat="<?= $e($gridVat['code'] ?? '') ?>" data-kg-rates="<?= $e(json_encode($gridVat['rates'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) ?>" data-kg-fit="<?= $e(json_encode($fit)) ?>"<?= $partial('doc_grid_words', []) ?>>
       <thead>
         <tr>
           <th scope="col" class="c-no"><input type="checkbox" class="kg-tick" data-kg-tick-all data-kg-js hidden tabindex="-1" aria-label="<?= $word('DOC_GRID', 'tick_all') ?>"><?= $word('DOC_GRID', 'no') ?></th>
@@ -225,7 +225,7 @@ $rowNo = 0;
     </table>
     </div>
     <template data-kg-row><?= $partial('pi_grid_line', ['r' => null, 'no' => 0, 'bad' => null]) ?></template>
-<?= $partial('doc_grid_tools', ['newItem' => $canAddItem ? 'pi-add-item' : null, 'download' => null, 'upload' => null]) ?>
+<?= $partial('doc_grid_tools', ['fetch' => $fetch, 'newItem' => $canAddItem ? 'pi-add-item' : null, 'download' => null, 'upload' => null]) ?>
 <?= $partial('doc_grid_keys', []) ?>
 <?php if ($canAddItem): ?>
     <details class="card po-add" id="pi-add-item" data-po-panel data-ni-url="<?= $e(\CW\Ui\Controller\PoAddNew::NEW_ITEM['pi']) ?>"<?php if ($supplierFixed): ?> data-supplier="<?= $e($supplierId) ?>"<?php endif; ?><?php if ($itemOpen): ?> open<?php endif; ?>>
