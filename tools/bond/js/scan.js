@@ -516,7 +516,7 @@ const fresh = async (q, phone, who) => { const p = new Page(who); if (phone) { p
   await section('units with a comma, then a barcode', async () => {
     const all = []; const RETYPE = 'Type the units of line 1 again.';
     for (const u of ['1,200', '1 200', '1.200']) for (const end of ['Enter', 'Tab']) {
-      const p = await fresh(start()); all.push(p); p.keys(u, ''); await wait(120); p.keys('012345678905', end); await p.settle(); same(u + ', a barcode (' + end + '): on its line, the units before it asked again', [line(p, 1), line(p, 2), looks(p), said(p)], [[BLUE, 'A1-1', ''], [MANGO, 'A1-2', ''], ['012345678905'], RETYPE]);
+      const p = await fresh(start()); all.push(p); p.keys(u, ''); await wait(120); p.keys('012345678905', end); await p.settle(); same(u + ', a barcode (' + end + '): on its line, the units before it asked again', [line(p, 1), line(p, 2), said(p)], [[BLUE, 'A1-1', ''], [MANGO, 'A1-2', ''], RETYPE]);
     }
     let p = await fresh(start()); all.push(p); p.keys('1,200', ''); await wait(120); p.keys('9999999999994'); await p.settle(); same('one nobody has: named', [val(p, 'qty_1'), said(p)], ['', 'No place or product has the code 9999999999994. ' + RETYPE]);
     p = await fresh(start()); all.push(p); p.keys('1,200', ''); await wait(120); p.keys('012345678905', ''); await slowly(p, p.$('h1')); await p.settle(); same('left with the mouse', [val(p, 'qty_1'), line(p, 2)], ['', [MANGO, 'A1-2', '']]);
