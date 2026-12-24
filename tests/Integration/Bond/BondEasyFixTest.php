@@ -249,7 +249,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         self::assertSame(0, self::many($web->get('/ui/bond/take-outs/new'), $one), 'a new form: line after line');
         self::assertSame(0, self::many($web->get('/ui/bond/take-outs/new', ['sku' => '999999']), $one));
         $words = $web->get('/ui/bond/moves/new');
-        foreach (['data-choose' => 'choose', 'data-total-unit' => 'total_unit', 'data-on-line' => 'pick_on_line', 'data-not-chosen' => 'pick_not_chosen', 'data-ticked' => 'pick_ticked'] as $attr => $word) {
+        foreach (['data-choose' => 'choose', 'data-total-unit' => 'total_unit', 'data-on-line' => 'pick_on_line', 'data-not-chosen' => 'pick_not_chosen', 'data-ticked-already' => 'pick_ticked'] as $attr => $word) {
             self::assertSame(Words::BOND[$word], self::attr($words, '//div[@data-bond-words]', $attr), $attr);
         }
         // Nothing found, not allowed yet: who may allow it gets the page in a new tab (the half-filled form stays); anyone else only the words

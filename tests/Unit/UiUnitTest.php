@@ -2040,4 +2040,22 @@ final class UiUnitTest extends TestCase
         self::assertStringContainsString("/ui/purchasing/orders/' . \$doc->id . '/items.pdf'", $action);
         self::assertSame(1, substr_count($action, 'data-key-print'), 'Ctrl+P stays the order PDF\'s');
     }
+
+    /**
+     * The words a block of the script reads off its page (bond_words.php, bond_scan.php) are attributes of one element that shows nothing itself: none
+     * of their names may be one the script looks for on any page ("[data-ticked]" is the count sheet's "N ticked": it wrote a 0 over the Allow items list).
+     */
+    public function testNoWordOfTheBondPagesIsAnAttributeTheScriptLooksForAnywhere(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $js = (string) file_get_contents($root . '/public/ui/assets/app.js');
+        preg_match_all("/querySelector(?:All)?\\('\\[(data-[a-z-]+)\\]/", $js, $m);
+        $looked = array_diff(array_unique($m[1]), ['data-bond-words', 'data-bond-scan']); // the two elements themselves
+        self::assertContains('data-ticked', $looked, 'the count sheet\'s own');
+        foreach (['bond_words.php', 'bond_scan.php'] as $view) {
+            preg_match_all('/\s(data-[a-z-]+)(?==|\s|>|<)/', (string) file_get_contents($root . '/src/Ui/views/' . $view), $m);
+            self::assertGreaterThan(5, count($m[1]), $view);
+            self::assertSame([], array_values(array_intersect($m[1], $looked)), $view);
+        }
+    }
 }
