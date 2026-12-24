@@ -240,7 +240,7 @@ final class PdfWriter
                     $pdf->SetFont('Helvetica', '', $small);
                     $name = $this->fit($name, $wide);
                 }
-                $pdf->Text($x + ($s['w'] - $pdf->GetStringWidth($name)) / 2, $top + $size * $capital + 1.2 + $small * $capital, $name);
+                $pdf->Text($x + ($s['w'] - $pdf->GetStringWidth($name)) / 2, $top + $size * $capital + 1.1 + $small * $capital, $name);
             }
             $bars = Code128::widths((string) $l['code']);
             $m = min(0.6, $wide / (array_sum($bars) + 2 * Code128::QUIET));

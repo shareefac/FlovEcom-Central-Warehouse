@@ -84,8 +84,11 @@ $typedDo = (string) ($typed['do'] ?? '');
       </optgroup>
     </select>
   </label>
-  <label class="bond-date bond-first"><?= $word('BOND', 'labels_first') ?> <input type="text" name="first" value="<?= $e($labels['first']) ?>" inputmode="numeric" maxlength="2" autocomplete="off" aria-describedby="labels-hint"></label>
-  <button type="submit" class="btn"><?= $word('BOND', 'labels_ticked') ?></button>
+  <label class="bond-date bond-first"><?= $word('BOND', 'labels_first') ?> <input type="text" name="first" value="<?= $e($labels['first']) ?>" inputmode="numeric" autocomplete="off" aria-describedby="labels-hint"></label>
+<?php if ($labels['bay'] !== ''): // a bay's labels were asked for and refused: the same bay again, first, so that Enter sends it too ?>
+  <button type="submit" class="btn" name="bay" value="<?= $e($labels['bay']) ?>"><?= $say('BOND', 'labels_of_bay', $labels['bay']) ?></button>
+<?php endif; ?>
+  <button type="submit" class="btn<?php if ($labels['bay'] !== ''): ?> ghost<?php endif; ?>"><?= $word('BOND', 'labels_ticked') ?></button>
   <p class="hint bond-first" id="labels-hint"><?= $word('BOND', 'labels_hint') ?></p>
 </form>
 <?php foreach ($bays as $bay): ?>

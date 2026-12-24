@@ -946,7 +946,7 @@ final class BondController
         return $ctx->page('bond_places', ['bond' => $bond, 'places' => $all, 'bays' => $bays, 'free' => $free, 'nextBay' => $nextBay, 'askedNote' => $askedNote,
             'canSetup' => $ctx->me()->can('bond.setup'), 'canRecord' => $ctx->me()->can('bond.record'), 'typed' => $typed,
             'formKey' => FormOnce::newKey(), 'sheets' => array_keys(PdfWriter::STICKERS), 'perPage' => array_keys(PdfWriter::LABELS_PER_PAGE),
-            'labels' => $typed['labels'] ?? ['per' => self::LABELS_PER, 'first' => '1', 'ticked' => []],
+            'labels' => $typed['labels'] ?? ['per' => self::LABELS_PER, 'first' => '1', 'bay' => '', 'ticked' => []],
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx), $error?->httpStatus ?? 200,
             ['title' => Words::SEGMENT['bond_places'], 'notice' => self::notice($ctx)['notice']]);
     }
@@ -1021,7 +1021,7 @@ final class BondController
         $sticker = PdfWriter::STICKERS[$per] ?? null;
         $first = trim((string) ($ctx->req->param('first') ?? ''));
         $ids = $ctx->req->query['place'] ?? [];
-        $ids = is_array($ids) ? array_slice(array_values(array_filter($ids, 'is_string')), 0, 2000) : [];
+        $ids = is_array($ids) ? array_slice(array_values(array_filter($ids, static fn (mixed $id): bool => is_string($id) && preg_match('/^[1-9]\d{0,9}$/D', $id) === 1)), 0, 2000) : [];
         $bay = strtoupper(trim((string) ($ctx->req->param('bay') ?? '')));
         $bay = PlaceCode::bayNumber($bay) === null ? '' : $bay;
         $all = $v->places($bond['id']);
@@ -1032,7 +1032,7 @@ final class BondController
                 $chosen[] = ['code' => $p['code'], 'name' => $p['name']];
             }
         }
-        $typed = ['labels' => ['per' => $per, 'first' => $first, 'ticked' => array_map(intval(...), $ids)]];
+        $typed = ['labels' => ['per' => $per, 'first' => $first, 'bay' => $bay, 'ticked' => array_map(intval(...), $ids)]];
         if ($chosen === []) {
             return $this->places($ctx, new CwException('no_labels', 'no place chosen', 422), $typed);
         }

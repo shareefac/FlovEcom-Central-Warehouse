@@ -12098,6 +12098,7 @@ final class Words
         'labels_hint' => 'A new sheet starts at sticker 1. On a part-used sheet, count row by row from the top left to the first sticker still there. In the print window choose "Actual size" or 100%, not "Fit to page".',
         'labels_ticked' => 'Print labels of the ticked places',
         'labels_bay' => 'Labels of this bay',
+        'labels_of_bay' => 'Print labels of bay %s',
         'label_for' => 'Label of %s',
         'place_lines_n' => '%s lines',
         'being_counted' => 'Being counted',

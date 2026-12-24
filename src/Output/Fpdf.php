@@ -31,6 +31,7 @@ final class Fpdf extends \FPDF
     {
         $this->stickers = true;
         $this->PDFVersion = '1.6'; // the first with PrintScaling
+        $this->AliasNbPages(''); // no page numbers here: a place named "{nb}" keeps its name
     }
 
     protected function _putcatalog(): void
