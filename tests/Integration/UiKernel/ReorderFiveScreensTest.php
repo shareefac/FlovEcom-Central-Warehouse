@@ -199,7 +199,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         $mary = $web->get('/ui/purchasing/reorder', ['supplier' => (string) $s2]);
         self::assertSame([$s['c']], self::skus($mary));
         self::assertStringContainsString(Words::say('REORDER_ROW', 'more_from_one', 'Mary Distribution'), $mary->text());
-        self::assertContains('/ui/purchasing/orders/new?supplier=' . $s2, $mary->hrefs());
+        self::assertContains('/ui/purchasing/orders/new?supplier=' . $s2 . '&fetch=1', $mary->hrefs(), 'the order with Fetch items open (RF10)');
         self::assertStringNotContainsString('last bought from', $web->get('/ui/purchasing/reorder', ['supplier' => (string) $s1])->text(), 'none: nothing said');
         self::assertStringNotContainsString('last bought from', $page->text());
     }
