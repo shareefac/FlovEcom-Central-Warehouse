@@ -109,16 +109,19 @@ final class RollbackReleaseTest extends IntegrationTestCase
      * its default when the row is gone, and its place set-up is refused by 0108's rule, so a rollback is only while the bond has no place). The supplier's
      * price in force (CW-1301, docs/decisions.md SP6) goes live on top of main 9cbce16a (CW-1288, live 22 Dec 2026), whose migrations stop at 0108; its
      * rollback source is that commit's code with 0109 added, byte for byte (one setting switched: no table, no grant change), and the undo sets
-     * reorder.draft_skip_no_price back to true through the settings code: the release before reads it too. */
-    public const ROLLBACK_FILES = ['0109_reorder_draft_no_price.sql'];
+     * reorder.draft_skip_no_price back to true through the settings code: the release before reads it too. The five Reorder changes (CW-1303,
+     * docs/decisions.md RF9) are built on CW-1301's 76e17ecf, not live yet when this was written: until it is, the release before is 9cbce16a and its rollback
+     * source takes 0109 and 0110; once CW-1301 is live, BEFORE_LAST becomes 0109 and 0110 alone is taken. 0110: two columns the release before never
+     * names, one table (its NO_DELETE entry goes along), one setting it never reads. */
+    public const ROLLBACK_FILES = ['0109_reorder_draft_no_price.sql', '0110_reorder_five.sql'];
     /** CW-1247 (R6): the grant entries the rollback source carries with its migration files (Grants::UPDATE_COLUMNS), table => columns. CW-1259,
      * CW-1211: none (the rollback source, 0104a5a3, already holds CW-1247's carrier_label_placed entry, which testTheRollbackReleaseKeepsThePlacementsGrants
      * still checks). */
     public const ROLLBACK_GRANTS = [];
     /** CW-1211 (PG29): the tables of this release's migration files that the rollback source names in Grants::NO_DELETE (select, insert, update).
      * CW-1267: none (0103 makes no table; the rollback source, 84f2dc2d, already holds CW-1211's two). CW-1147: none (0104 makes no table). CW-1271: none
-     * (0105's seven tables keep full rights). CW-1278: none (0106 makes no table). */
-    public const ROLLBACK_NO_DELETE = [];
+     * (0105's seven tables keep full rights). CW-1278: none (0106 makes no table). CW-1303: reorder_later (0110). */
+    public const ROLLBACK_NO_DELETE = ['reorder_later'];
     /** The release before's migrations after BEFORE_LAST (live releases that went first with later numbers): none for OV18, CW-1237, CW-1247, CW-1259,
      * CW-1211, CW-1267, CW-1147, CW-1271, CW-1278, CW-1283, CW-1301. */
     public const BEFORE_ALSO = [];

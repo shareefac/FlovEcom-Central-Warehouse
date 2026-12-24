@@ -291,6 +291,9 @@ final class Grants
         // CW-1211 (0102; docs/decisions.md PG25): CW's own out-of-stock days and the days worked out (a day worked out again sets its rows' oos
         // to 0 and writes them again): never deleted.
         'reorder_stock_day', 'reorder_stock_fold',
+        // CW-1303 (0110; docs/decisions.md RF5): a product hidden for some days because its supplier has none (pressed again: its row is written
+        // again; shown again: its day is set back): never deleted.
+        'reorder_later',
         // --- end of Pack G
         // Pack H (0038): a customer (switched off, never deleted), the price it last paid for an item (changed, never removed) and the
         // header of a hand-over (changed while it is a draft; documents are never deleted).

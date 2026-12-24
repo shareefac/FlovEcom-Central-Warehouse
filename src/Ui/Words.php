@@ -3026,6 +3026,7 @@ final class Words
         'reorder.buy_for_presets' => 'Buy for: the choices offered (days)',
         'reorder.buy_for_min_days' => 'Buy for: fewest days',
         'reorder.buy_for_max_days' => 'Buy for: most days',
+        'reorder.round_to' => 'Suggest single items in steps of',
         'receiving.unstamped_refusal_from' => 'Unstamped goods refused from',
         'receiving.duty_pence_per_ml' => 'Vaping duty (pence per ml)',
         'receiving.backdate_max_days' => 'Days back a delivery may be dated',
@@ -4781,6 +4782,8 @@ final class Words
             . 'A number outside the fewest and most days below is not offered.',
         'reorder.buy_for_min_days' => 'The fewest days a person may buy for on Reorder.',
         'reorder.buy_for_max_days' => 'The most days a person may buy for on Reorder.',
+        'reorder.round_to' => '5: amounts are rounded to the nearest 5, and never below 5. 1: exact amounts. Not used for a product bought in packs, with a smallest order or steps at '
+            . 'its supplier, or with its own smallest or largest stock.',
         'company.confirmed' => 'Until the owner confirms the company details, every purchase order PDF says DO NOT SEND.',
         'approvals.supplier_activation' => 'A new supplier, a supplier used again, and an overseas supplier\'s duty-stamp arrangement wait for a reviewer\'s OK. '
             . 'Off: a buyer\'s request makes the supplier usable at once, marked "approved alone".',
@@ -8053,6 +8056,8 @@ final class Words
         'smallest' => 'smallest order %s packs',
         'steps' => 'in steps of %s packs',
         'nearest' => 'rounded to the nearest pack',
+        'step_nearest' => 'rounded to the nearest %s', // CW-1303 (RF2): single items in steps of 5
+        'step_least' => 'never fewer than %s',
         'urgent' => 'Urgent: you will run out before the next delivery.',
         'drafts' => '%s are on draft orders already (not included above).',
         // --- Pack G

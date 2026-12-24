@@ -106,12 +106,13 @@ final class ReorderList
             'available' => (int) $l['available'], 'on_order' => (int) $l['on_order'], 'in_drafts' => (int) $l['in_drafts'], 'upp' => (int) $l['upp'],
             'moq' => (int) $l['moq'], 'mult' => (int) $l['mult'], 'rounding' => (string) $l['rounding'], 'never' => $l['never'] !== null,
             'pack_price_e4' => $l['pack_price'] === null ? null : PoMath::e4((string) $l['pack_price']),
+            'round_to' => (int) ($l['round_to'] ?? 1), // the step the line was worked out with (RF2), as the SQL of "Buy for N days" uses
         ]);
         return array_replace($l, $m, ['review' => $days, 'usual_review' => (int) ($l['usual_review'] ?? $l['review']), 'buy_for' => $days]);
     }
 
     /**
-     * Every line matching the filters, in list order (urgent, cover now, value). $skus limits the list to those items (the
+     * Every line matching the filters, in list order (ReorderMath::compare). $skus limits the list to those items (the
      * draft-PO form); $withExplain adds `explain` (the "Why" text) to each line. With `buy_for` (BF1) every line is bought for those
      * days (forDays()) before "Products to buy" and the order are applied.
      *
@@ -218,7 +219,7 @@ final class ReorderList
                 'available' => $a, 'on_order' => $onOrder[$id] ?? 0, 'in_drafts' => $inDrafts[$id] ?? 0,
                 'upp' => $hasSupplier ? (int) $r['units_per_pack'] : 1, 'moq' => $hasSupplier ? (int) $r['moq_packs'] : 1,
                 'mult' => $hasSupplier ? (int) $r['order_multiple_packs'] : 1, 'rounding' => (string) ($r['pack_rounding'] ?? 'up'), 'never' => $never !== null,
-                'pack_price_e4' => $price,
+                'pack_price_e4' => $price, 'round_to' => $p['round_to'],
             ]);
             $flags = [];
             if ($line['urgent']) {
@@ -265,7 +266,7 @@ final class ReorderList
                 'supplier' => $hasSupplier ? (string) $r['supplier_code_cw'] : null, 'supplier_name' => $r['supplier_name'], 'supplier_status' => $r['supplier_status'],
                 'supplier_code' => $r['supplier_code'], 'purchase_unit' => $hasSupplier ? (string) $r['purchase_unit'] : 'each',
                 'upp' => $hasSupplier ? (int) $r['units_per_pack'] : 1, 'moq' => $hasSupplier ? (int) $r['moq_packs'] : 1,
-                'mult' => $hasSupplier ? (int) $r['order_multiple_packs'] : 1, 'rounding' => (string) ($r['pack_rounding'] ?? 'up'),
+                'mult' => $hasSupplier ? (int) $r['order_multiple_packs'] : 1, 'rounding' => (string) ($r['pack_rounding'] ?? 'up'), 'round_to' => $p['round_to'],
                 'pack_price' => $from['pack_price'] ?? null,
                 'price_from' => $from === null ? null : ['source' => $from['source'], 'on' => $from['on'], 'ref' => $from['ref'], 'was' => $from['was']],
                 'rate_e4' => $rate, 'rate_raw_30_e4' => $r['rate_raw_30'] === null ? 0 : DemandMath::toE4((string) $r['rate_raw_30']),

@@ -11,8 +11,8 @@ use CW\PurchaseOrders\PoMath;
  * The stored reorder list (pack G; docs/decisions.md PG3): what the list, its download and Low-stock warnings read, so a page view
  * reads one page of lines and never works the list out (ReorderRefresh writes it).
  *
- *  page()   one page in list order (urgent, then days left, no sales last, then the value, then the item), and the total. Two reads:
- *           the ids of the page from the compact rows (reorder_line, an index in list order), then their whole lines
+ *  page()   one page in list order (urgent, then the fastest seller, then the fewest days left, then the item: RF1), and the total. Two reads:
+ *           the ids of the page from the compact rows (reorder_line, sorted as they are read), then their whole lines
  *           (reorder_line_detail, by primary key).
  *  ids()    every id in list order (the download, read in chunks with lines()).
  *  lines()  the whole lines of some ids, in the order given.
@@ -31,12 +31,17 @@ use CW\PurchaseOrders\PoMath;
 final class ReorderLines
 {
     public const LOW = ['any', 'set', 'own'];
-    private const ORDER = 'ORDER BY rl.urgent DESC, rl.no_demand, rl.cover_now_e1, rl.value_e4 DESC, rl.sku_id';
+    /** ReorderMath::compare() in SQL (RF1); idsN() the same for "Buy for N days": sales a day do not depend on N, so both lists stand in one order. */
+    private const ORDER = 'ORDER BY rl.urgent DESC, rl.d_e6 DESC, rl.cover_now_e1, rl.sku_id';
     /**
      * A line's packs bought for N days from its packs before the smallest order and steps (`packs0` of buyForSql()'s table `k`): 0 when
-     * never suggested or nothing to buy, else ⌈max(packs0, moq) / mult⌉·mult.
+     * never suggested or nothing to buy, else ⌈max(p, moq) / mult⌉·mult, where p = max(s, ⌊(2·packs0 + s) / 2s⌋·s): single items in steps of s (RF2;
+     * ReorderMath::line()), which is packs0 itself where the step is 1.
      */
-    private const PACKS_N = 'IF(k.never_suggested = 1 OR k.packs0 = 0, 0, ((GREATEST(k.packs0, k.moq_packs) + k.multiple_packs - 1) DIV k.multiple_packs) * k.multiple_packs)';
+    private const PACKS_N = 'IF(k.never_suggested = 1 OR k.packs0 = 0, 0, ((GREATEST(k.step, ((2 * k.packs0 + k.step) DIV (2 * k.step)) * k.step, k.moq_packs) + k.multiple_packs - 1) '
+        . 'DIV k.multiple_packs) * k.multiple_packs)';
+    /** The step single items are bought in, from the stored inputs: ReorderMath::step() in SQL (RF2, E4: the row holds the setting, whether it applies is worked out here). */
+    private const STEP = 'IF(rl.units_per_pack = 1 AND rl.moq_packs = 1 AND rl.multiple_packs = 1 AND rl.min_stock IS NULL AND rl.max_stock IS NULL, GREATEST(1, COALESCE(rl.round_to, 1)), 1)';
     /**
      * The reads of buyForSql()'s table (BF9): `k` is worked out once into a table of its own (NO_MERGE), and no condition is pushed into it
      * (NO_DERIVED_CONDITION_PUSHDOWN), so each row's need is worked out once, not again for "to buy", the count and the order.
@@ -45,10 +50,10 @@ final class ReorderLines
     /**
      * The compact inputs of a line's need (0061; BF3), in the order inputs() gives them: sales a day × the factor (e6), delivery days, spare
      * days, available + on order, the smallest and largest stock, the pack, its smallest order and steps (packs), nearest rounding, the pack
-     * price (e4). NULL d_e6: not stored yet.
+     * price (e4). NULL d_e6: not stored yet. And (0110; RF2) the step of single items as it was set when the line was worked out (NULL: none, 1).
      */
     public const INPUTS = ['d_e6', 'lead_days', 'safety_days', 'stock_position', 'min_stock', 'max_stock', 'units_per_pack', 'moq_packs', 'multiple_packs',
-        'round_nearest', 'pack_price_e4'];
+        'round_nearest', 'pack_price_e4', 'round_to'];
 
     public function __construct(private readonly Db $db)
     {
@@ -158,7 +163,7 @@ final class ReorderLines
     {
         return [(int) $l['d_e6'], (int) $l['lead'], (int) $l['safety'], (int) $l['position'], $l['min_stock'] === null ? null : (int) $l['min_stock'],
             $l['max_stock'] === null ? null : (int) $l['max_stock'], (int) $l['upp'], (int) $l['moq'], (int) $l['mult'], $l['rounding'] === 'nearest' ? 1 : 0,
-            $l['pack_price'] === null ? null : PoMath::e4((string) $l['pack_price'])];
+            $l['pack_price'] === null ? null : PoMath::e4((string) $l['pack_price']), isset($l['round_to']) ? (int) $l['round_to'] : null];
     }
 
     /** The days of "Buy for N days" in the filters, or null (the usual order cycles). @param array<string, mixed> $f */
@@ -172,8 +177,7 @@ final class ReorderLines
     private static function idsN(string $sql, bool $need): string
     {
         return 'SELECT ' . self::HINT_N . ' k.sku_id FROM ' . $sql . ($need ? ' WHERE ' . self::PACKS_N . ' > 0' : '')
-            . ' ORDER BY k.urgent DESC, k.no_demand, k.cover_now_e1, COALESCE(LEAST(CAST(' . self::PACKS_N . ' AS DECIMAL(65, 0)) * k.pack_price_e4, '
-            . ReorderMath::VALUE_MAX_E4 . '), 0) DESC, k.sku_id'; // the cost as ReorderMath::value(): exact, held at its largest (BF13)
+            . ' ORDER BY k.urgent DESC, k.d_e6 DESC, k.cover_now_e1, k.sku_id'; // self::ORDER on k (RF1)
     }
 
     /**
@@ -183,11 +187,10 @@ final class ReorderLines
      *   raw = ⌈d·(L + days + S) / 10^6⌉;  target = min(max(raw, min_stock ?? 0), max_stock ?? ∞);  need = max(0, target - P)
      *   packs0 = ⌈need / upp⌉, or ⌊(2·need + upp) / (2·upp)⌋ rounded to the nearest: both are (need·(1+r) + upp - 1 + r) DIV (upp·(1+r))
      *            with r = 1 for nearest, else 0 (packs0 = 0 whenever need = 0)
-     * then PACKS_N (the smallest order, the steps, never suggested) and value = packs × price (0 without one; worked out in DECIMAL and held at
-     * ReorderMath::VALUE_MAX_E4 as ReorderMath::value() does, BF13) in the reads (idsN(), page()).
-     * A row without inputs (d_e6 NULL, BF4) has no packs (`ready` 0): never "to buy", value 0.
-     * Returns the FROM part (a derived table `k`: sku_id, urgent, no_demand, cover_now_e1, never_suggested, moq_packs, multiple_packs,
-     * pack_price_e4, ready, packs0), its parameters, and whether only lines with packs are kept ("Products to buy"; every product and below
+     * then PACKS_N (single items in steps, the smallest order, the steps, never suggested) in the reads (idsN(), page()).
+     * A row without inputs (d_e6 NULL, BF4) has no packs (`ready` 0): never "to buy", and last in its group.
+     * Returns the FROM part (a derived table `k`: sku_id, urgent, d_e6, cover_now_e1, never_suggested, moq_packs, multiple_packs,
+     * pack_price_e4, step, ready, packs0), its parameters, and whether only lines with packs are kept ("Products to buy"; every product and below
      * the safety stock: whatever there is to buy, as the usual list).
      * BF9 (EXPLAIN on 20,000 lines): the inner read names no index of the list's order (they start with `listed`, true of nearly every row:
      * read through one, every row was a second look-up by primary key, 100 ms of a 146 ms count); a brand or a supplier still takes its own.
@@ -198,8 +201,8 @@ final class ReorderLines
     private static function buyForSql(array $f, int $days): array
     {
         [$where, $params, $join] = self::where($f, false);
-        $sql = '(SELECT rl.sku_id, rl.urgent, rl.no_demand, rl.cover_now_e1, rl.never_suggested, rl.moq_packs, rl.multiple_packs, rl.pack_price_e4, '
-            . 'rl.d_e6 IS NOT NULL AS ready, '
+        $sql = '(SELECT rl.sku_id, rl.urgent, rl.d_e6, rl.cover_now_e1, rl.never_suggested, rl.moq_packs, rl.multiple_packs, rl.pack_price_e4, '
+            . self::STEP . ' AS step, rl.d_e6 IS NOT NULL AS ready, '
             . '(GREATEST(0, LEAST(GREATEST((rl.d_e6 * (rl.lead_days + ? + rl.safety_days) + 999999) DIV 1000000, COALESCE(rl.min_stock, 0)), '
             . 'COALESCE(rl.max_stock, 9223372036854775807)) - rl.stock_position) * (1 + rl.round_nearest) + rl.units_per_pack - 1 + rl.round_nearest) '
             . 'DIV (rl.units_per_pack * (1 + rl.round_nearest)) AS packs0 '

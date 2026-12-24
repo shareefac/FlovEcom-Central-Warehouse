@@ -28,7 +28,7 @@ use CW\Settings;
  * 23 Dec 2026): the product goes on the draft at 0, its price is typed on the order, and each draft says how many of its lines wait for one
  * (`no_price`). A line already on a draft is not skipped: the list does not
  * tick it, so a tick is the buyer's own (I79). After the drafts the lines of the picked items are worked out again (ReorderRefresh),
- * so the list shows them on their drafts at once.
+ * so the list shows them on their drafts at once. A draft's lines stand in the list's order (CW-1303, RF1), not by code.
  *
  * "Buy for N days" (docs/decisions.md BF6): the list shown for N sends N with the form; each line's suggestion stored with the draft
  * (`suggested_units`) is then the suggestion for N, the quantity the buyer saw. N must be within ReorderSettings::buyFor() (422 bad_buy_for).
@@ -108,6 +108,7 @@ final class DraftPos
             foreach ($this->list->lines($f, array_keys($want)) as $l) {
                 $lines[(int) $l['sku_id']] = $l;
             }
+            $at = array_flip(array_keys($lines)); // the list's order (ReorderMath::compare)
             $skipped = [];
             $bySupplier = [];
             foreach ($want as $sku => $packs) {
@@ -141,14 +142,14 @@ final class DraftPos
                     $skipped[] = ['sku_id' => $sku, 'code' => $code, 'reason' => $reason];
                     continue;
                 }
-                $bySupplier[(int) $l['supplier_id']][] = ['code' => $code, 'line' => ['supplier_item_id' => (int) $l['supplier_item_id'], 'packs' => $packs,
+                $bySupplier[(int) $l['supplier_id']][] = ['at' => $at[$sku], 'line' => ['supplier_item_id' => (int) $l['supplier_item_id'], 'packs' => $packs,
                     'suggested_units' => (int) $l['units']]];
             }
             ksort($bySupplier);
             $drafts = [];
             $warnings = [];
             foreach ($bySupplier as $supplierId => $items) {
-                usort($items, static fn (array $a, array $b): int => strcmp($a['code'], $b['code']));
+                usort($items, static fn (array $a, array $b): int => $a['at'] <=> $b['at']); // CW-1303 (RF1): the fastest seller first, as the list the buyer saw
                 $d = $this->pos->createDraft($caller, $supplierId, [], 'reorder');
                 $d = $this->pos->saveDraft($caller, $d->id, $d->version, [], array_map(static fn (array $i): array => $i['line'], $items));
                 $s = (array) $db->one('SELECT s.code, s.min_order_value, po.net_total FROM purchase_order po JOIN supplier s ON s.id = po.supplier_id WHERE po.document_id = ?',

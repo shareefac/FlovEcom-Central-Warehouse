@@ -75,7 +75,7 @@ final class Explain
      * @param array<string, mixed> $x lead, review, safety, cover_days, target, target_raw, min_applied, max_applied, min_stock, max_stock,
      *        buy_for and usual_review (a line bought for N days, ReorderList::forDays()),
      *        stock_source (cw|site), site_date, site_channel, available, on_order, in_drafts, position, need, packs, packs_raw, units, upp,
-     *        purchase_unit, moq, moq_applied, mult, mult_applied, rounding, no_supplier, never (?string), urgent, rop, rate_raw_30_e4
+     *        purchase_unit, moq, moq_applied, mult, mult_applied, rounding, round_to, round_applied, no_supplier, never (?string), urgent, rop, rate_raw_30_e4
      */
     public static function supply(array $x): string
     {
@@ -119,6 +119,9 @@ final class Explain
             }
             if (($x['rounding'] ?? 'up') === 'nearest') {
                 $notes[] = 'nearest pack';
+            }
+            if (!empty($x['round_applied'])) { // CW-1303 (RF2)
+                $notes[] = 'nearest ' . (int) $x['round_to'] . ', at least ' . (int) $x['round_to'];
             }
             if (!empty($x['no_supplier'])) {
                 $notes[] = 'no preferred supplier';
