@@ -128,7 +128,7 @@ foreach ($history['channels'] as $c) {
 <?php if ($filters['later']): ?>
 <p class="note rl-note"><?= $word('REORDER_ROW', 'away_list') ?> <a href="<?= $u('/ui/purchasing/reorder', ['later' => null] + $query) ?>"><?= $word('REORDER_ROW', 'away_back') ?></a></p>
 <?php elseif ($away['n'] > 0): ?>
-<p class="note rl-note"><?php if ($away['n'] === 1): ?><?= $word('REORDER_ROW', 'away_one') ?><?php else: ?><?= $say('REORDER_ROW', 'away_many', $away['n']) ?><?php endif; ?><?php if ($away['fast'] === 1): ?> <?= $word('REORDER_ROW', 'away_fast_one') ?><?php elseif ($away['fast'] > 1): ?> <?= $say('REORDER_ROW', 'away_fast_many', $away['fast']) ?><?php endif; ?> <a href="<?= $u('/ui/purchasing/reorder', ['later' => '1'] + $query) ?>"><?= $word('REORDER_ROW', 'away_show') ?></a></p>
+<p class="note rl-note"><?php if ($away['n'] === 1): ?><?= $word('REORDER_ROW', 'away_one') ?><?php else: ?><?= $say('REORDER_ROW', 'away_many', $away['n']) ?><?php endif; ?><?php if ($away['fast'] === 1): ?> <?= $word('REORDER_ROW', $away['n'] === 1 ? 'away_fast_only' : 'away_fast_one') ?><?php elseif ($away['fast'] > 1): ?> <?= $say('REORDER_ROW', 'away_fast_many', $away['fast']) ?><?php endif; ?> <a href="<?= $u('/ui/purchasing/reorder', ['later' => '1'] + $query) ?>"><?= $word('REORDER_ROW', 'away_show') ?></a></p>
 <?php endif; ?>
 <?php if ($canDraft): // ticked, and not on the page the press came back to (RF7): a refused press names them here, app.js after any other ?>
 <p class="note rl-note" data-rl-gone role="status" data-one="<?= $word('REORDER_ROW', 'gone_one') ?>" data-many="<?= $word('REORDER_ROW', 'gone_many') ?>" data-had="<?= $word('REORDER_ROW', 'gone_had') ?>" data-more="<?= $word('REORDER', 'and_more') ?>"<?php if ($gone === null): ?> hidden<?php endif; ?>><?= $e($gone) ?></p>
@@ -212,6 +212,7 @@ foreach ($history['channels'] as $c) {
 <?php if ($r['kept_changed']): ?>
           <span class="inline-alert" role="alert"><?= $word('REORDER_ROW', 'kept_changed') ?></span>
 <?php endif; ?>
+          <div class="rl-more">
           <details class="why">
             <summary><?= $word('REORDER', 'why') ?></summary>
             <p><?php foreach ($r['why'] as $sentence): ?><?= $e($sentence) ?> <?php endforeach; ?></p>
@@ -226,6 +227,7 @@ foreach ($history['channels'] as $c) {
             <p><?= $word('REORDER_ROW', 'later_ask') ?><?php foreach ($laterDays as $d): ?> <button class="btn sm" type="submit" formaction="/ui/purchasing/reorder/later" formnovalidate name="later" value="<?= $e($r['sku_id'] . ':' . $r['supplier_id'] . ':' . $d . ':' . $r['read_at']) ?>" aria-label="<?= $say('REORDER_ROW', 'later_label', $r['name'], $d) ?>" data-keep="1"><?= $say('REORDER_ROW', 'later_days', $d) ?></button><?php endforeach; ?></p>
           </details>
 <?php endif; ?>
+          </div>
         </th>
         <td class="num" data-label="<?= $word('REORDER', 'sells_a_day') ?>"><?= $e($r['per_day']) ?></td>
         <td class="num" data-label="<?php if ($filters['stock'] === 'site'): ?><?= $word('REORDER', 'have_site') ?><?php else: ?><?= $word('REORDER', 'have') ?><?php endif; ?>"><?= $say('REORDER', 'have_line', $r['available'], $r['on_order']) ?> <span class="o-sub"><?= $say('REORDER', 'days_left', $r['days_left']) ?></span><?php if ((int) ($r['safety_stock'] ?? 0) > 0): ?> <span class="o-sub"><?= $say('REORDER_ENGINE', 'safety_stock', (int) $r['safety_stock']) ?></span><?php endif; ?></td>
@@ -237,7 +239,7 @@ foreach ($history['channels'] as $c) {
           <span class="o-sub"><?= $say('REORDER', 'pack_of', $r['upp']) ?></span>
 <?php endif; ?>
         </td>
-        <td class="num c-cost" data-label="<?= $word('REORDER', 'value_label') ?>"><?= $e($r['value'] === '' ? '–' : $r['value']) ?><?php if ($r['price'] !== ''): ?> <span class="o-sub"><?= $say('REORDER', 'per_pack', $r['price']) ?></span><?php endif; ?><?php if ($r['price_words'] !== null): ?> <span class="o-sub"><?= $e($r['price_words']) ?></span><?php endif; ?><?php if ($r['price_was'] !== null): ?> <span class="tag needs"><?= $e($r['price_was']) ?></span><?php endif; ?></td>
+        <td class="num c-cost" data-label="<?= $word('REORDER', 'value_label') ?>"><span data-rl-cost><?= $e($r['value'] === '' ? '–' : $r['value']) ?></span><?php if ($r['price'] !== ''): ?> <span class="o-sub"><?= $say('REORDER', 'per_pack', $r['price']) ?></span><?php endif; ?><?php if ($r['price_words'] !== null): ?> <span class="o-sub"><?= $e($r['price_words']) ?></span><?php endif; ?><?php if ($r['price_was'] !== null): ?> <span class="tag needs"><?= $e($r['price_was']) ?></span><?php endif; ?></td>
       </tr>
 <?php endforeach; ?>
     </tbody>

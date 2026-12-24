@@ -308,7 +308,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::assertStringContainsString('Hidden until ' . self::short('+7 days') . ': Elux Legend Blue Razz (' . sprintf('CW-%06d', $s['a']) . '). It comes back by itself, or at once when a delivery is booked.',
             $after->text());
         self::assertSame([$s['b'], $s['d']], self::skus($after));
-        self::assertStringContainsString(Words::REORDER_ROW['away_one'] . ' ' . Words::REORDER_ROW['away_fast_one'], $after->text(), 'never out of sight: a count, and how good a seller');
+        self::assertStringContainsString(Words::REORDER_ROW['away_one'] . ' ' . Words::REORDER_ROW['away_fast_only'], $after->text(), 'never out of sight: a count, and how good a seller');
         self::assertContains('/ui/purchasing/reorder?later=1&q=elux&buy_for=14', $after->hrefs());
         self::assertStringNotContainsString('Blue Razz', $web->get('/ui/purchasing/reorder.csv', $q)->body, 'the download is the list shown');
         // Only the hidden ones: who and when, unticked, and back.

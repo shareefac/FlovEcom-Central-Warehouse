@@ -1978,6 +1978,9 @@ final class UiUnitTest extends TestCase
         self::assertStringContainsString("var vatEl = tr.querySelector('[data-kg-vat-code]');", $grid);
         self::assertSame(1, preg_match('/form\.kg-paper table\.kg-grid td\.num \.o-sub \{[^}]*white-space: normal; overflow-wrap: anywhere;/', $plain));
         self::assertSame(1, preg_match('/@media \(max-width: 700px\) \{[^@]*form\.kg-doc \.kg-fetch \.kg-fetch-filters label select, form\.kg-doc \.kg-fetch \.kg-fetch-table input\.packs \{ min-height: 44px; font-size: 16px; \}/s', $plain));
+        // The line at the bottom of Fetch items stands on a phone's tab bar, not behind it, and the chat bubble above it (CW-1303, seen by hand on 24 Dec 2026).
+        self::assertSame(1, preg_match('/@media \(max-width: 699\.98px\) \{\s*body:has\(\.tabbar\):not\(:has\(\.doc-bar, \.decide-bar, \.item-bar\)\) \.kg-fetch-bar \{ bottom: calc\(var\(--tabbar-h\)/', $plain));
+        self::assertSame(1, preg_match("/var BARS = '[^']*\\.kg-fetch-bar'/", $js));
         // The alignment pass (docs/decisions.md LP9; the owner, 18 Nov 2026: "just make sure all aligned"). The head's blocks of a row share
         // their top line and height (the labels' row 22 px; a block a column whose last part grows; a label as high as a fact's words); the
         // head's and foot's labels read as the paper's words; a fact's box is 36 px like a fact; the item's name on its own line (a long one

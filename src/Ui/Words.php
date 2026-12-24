@@ -8306,6 +8306,11 @@ final class Words
         'untick' => 'Untick all',
         'left_one' => '1 with a note is left out: tick it yourself if you want it.',
         'left_many' => '%s with a note are left out: tick them yourself if you want them.',
+        // ... and when "Tick all" has nothing to take
+        'by_hand' => 'These have a note or no amount: tick the ones you want, one by one.',
+        'by_hand_i' => 'These have a note: tick the ones you want, one by one.',
+        'all_on' => 'All of these are on this order already.',
+        'all_on_i' => 'All of these are on this invoice already.',
         'product' => 'Product',
         'in_stock' => 'In stock',
         'way' => 'On the way',
@@ -8375,7 +8380,9 @@ final class Words
         'taken_many_i' => '%s you had ticked are on the invoice already: %s.',
         'taken_item' => '%s (%s, you had %s)',
         'and_more' => 'and %s more',
-        'amount' => '%s × %s',
+        'amount' => '%s × %s', // packs; single items are their number alone
+        'amount_none' => 'no amount',
+        'amount_none_i' => 'no quantity',
         // Confirm, or "make final", with ticks that were not added
         'waits_one' => '1 ticked product is not on the order yet. Add it, or untick it.',
         'waits_many' => '%s ticked products are not on the order yet. Add them, or untick them.',
@@ -8426,6 +8433,7 @@ final class Words
         'again_done' => 'Back on the list: %s (%s).',
         'away_one' => '1 product is hidden until later: its supplier has none.',
         'away_many' => '%s products are hidden until later: their suppliers have none.',
+        'away_fast_only' => 'It sells 1 or more a day.',
         'away_fast_one' => '1 of them sells 1 or more a day.',
         'away_fast_many' => '%s of them sell 1 or more a day.',
         'away_show' => 'Show them',

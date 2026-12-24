@@ -3086,7 +3086,8 @@
       };
       var shown = function (id) { return rows().filter(function (tr) { return tr.getAttribute('data-id') === id; })[0] || null; };
       var sayOf = function (k, v) { return v.reduce(function (t, x) { return t.replace('%s', function () { return x; }); }, say2(k)); };
-      var packsOf = function (q, pack) { return q === '' ? pack : sayOf('amount', [q, pack]); }; // "3 x box of 10"
+      var inPack = function (q, pack) { return q === '' ? pack : sayOf('amount', [q, pack]); }; // "3 x box of 10"
+      var packsOf = function (q, pack) { return pack !== say2('each') ? inPack(q, pack) : (q === '' ? say2('amount-none') : q); }; // single items: the number alone
       var had = function (p) { return packsOf(p.q.trim(), p.it.pack); };
       // Does the row show the product in the pack it was ticked in? If not: has the supplier that pack still (data-packs)?
       var sameAs = function (p, tr) { return p.it.si === (tr.getAttribute('data-si') || '') && p.it.upp === (tr.getAttribute('data-upp') || '1'); };
@@ -3177,6 +3178,8 @@
           tell2(takenSaid(), true);
         }
         var left = 0;
+        var off = 0; // not on the document, and not ticked in another pack
+        var all = 0;
         each(rows(), function (tr) {
           var p = pickOf(tr.getAttribute('data-id'));
           var there = !!held[tr.getAttribute('data-code') || ' '];
@@ -3189,14 +3192,18 @@
           amountIn(tr).disabled = tick.disabled;
           tick.checked = !!p && p.on && !other;
           tr.classList.toggle('is-ticked', tick.checked);
-          why(tr, !p ? '' : (p.why + (other ? ' ' + sayOf('other-pack', [had(p)]) : '')).trim());
+          why(tr, !p ? '' : (p.why + (other ? ' ' + sayOf('other-pack', [inPack(p.q.trim(), p.it.pack)]) : '')).trim());
           left += !there && tr.hasAttribute('data-hand') ? 1 : 0;
+          off += !there && !other ? 1 : 0;
+          all += there ? 0 : 1;
         });
         var n = easy().length;
         at('all').hidden = n === 0;
         at('all').textContent = say2('tick').replace('%s', num(n));
-        at('state').textContent = reading > 0 ? say2('loading') : (n > 0 && left > 0 ? oneOf('left', left) : '');
+        var none = rows().length === 0 || n > 0 ? '' : (all === 0 ? say2('all-on') : (off > 0 ? say2('by-hand') : '')); // nothing for "Tick all": why
+        at('state').textContent = reading > 0 ? say2('loading') : (n > 0 && left > 0 ? oneOf('left', left) : none);
         sum();
+        at('state').parentNode.classList.toggle('is-empty', n === 0 && at('none').hidden && at('state').textContent === '');
       };
       // The rows just read: a pick kept from before shows its amount. The row has another pack: the tick stays for the one it was made in while the
       // supplier has it, else it is not ticked any more, and said.
@@ -3414,10 +3421,11 @@
         }
         if (now() === '') {
           goTo(supplierBox()); // the supplier first
-        } else if (coarse) {
-          panel.scrollIntoView({ block: 'start' }); // (a phone's keyboard would hide the list)
-        } else {
-          words.focus();
+          return;
+        }
+        panel.scrollIntoView({ block: 'start' }); // it opens under the lines: the list in sight, not only its first box
+        if (!coarse) { // (a phone's keyboard would hide the list)
+          words.focus({ preventScroll: true });
         }
       };
       var shut = function () {
@@ -8425,7 +8433,7 @@
   // the page and come back to the same list: the ticks and amounts of the other rows are put back once, each only for the supplier item
   // and pack it was typed for, and a row that was not there before stays unticked. An amount nobody typed is not kept: the list may suggest
   // another one now (data-rl-amount: the one suggested). A ticked row that is not on the page any more is named above the list
-  // (data-rl-gone). The words are the page's (Words::REORDER_ROW).
+  // (data-rl-gone). A row's own cost (data-rl-cost) follows the amount in its box. The words are the page's (Words::REORDER_ROW).
   // (Read and thrown away on whatever page comes next, and used only on the list the press came back to: it never waits for a later visit.)
   var RL_KEEP = 'cw-reorder-kept';
   var rlKept = null;
@@ -8469,6 +8477,14 @@
       var f = form.elements[name];
       return f ? f.value : '';
     };
+    var pounds = function (e4) { return '\u00a3' + (Math.round(e4 / 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    var costOf = function (row) {
+      var t = row ? row.querySelector('input[data-rl-tick]') : null;
+      var cell = row ? row.querySelector('[data-rl-cost]') : null;
+      if (t && cell && t.getAttribute('data-price') !== '') { // no price: the dash stays
+        cell.textContent = pounds(whole(amountOf(t)) * parseInt(t.getAttribute('data-price'), 10));
+      }
+    };
     var count = function () {
       if (!said) {
         return;
@@ -8493,7 +8509,7 @@
       var word = function (k) { return said.getAttribute('data-' + k) || ''; };
       var num = function (v) { return v.toLocaleString('en-GB'); };
       said.textContent = n === 0 ? word('none') : word('text').replace('%s', num(n)).replace('%s', items === 1 ? word('one') : word('many').replace('%s', num(items)))
-        .replace('%s', '\u00a3' + (Math.round(cost / 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+        .replace('%s', pounds(cost))
         + (bare > 0 ? ' ' + word('no-price').replace('%s', num(bare)) : '');
       said.hidden = false;
     };
@@ -8515,7 +8531,12 @@
       });
     });
     form.addEventListener('change', count);
-    form.addEventListener('input', count);
+    form.addEventListener('input', function (ev) {
+      if (ev.target.hasAttribute && ev.target.hasAttribute('data-rl-amount')) {
+        costOf(ev.target.closest('tr'));
+      }
+      count();
+    });
     form.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Enter' || !ev.target.hasAttribute || !ev.target.hasAttribute('data-rl-amount')) {
         return;
@@ -8572,6 +8593,11 @@
       }
       window.scrollTo(0, kept.y || 0);
     }
+    each(form.querySelectorAll('input[data-rl-amount]'), function (a) { // typed before: put back just now, or on a page drawn again after a refusal
+      if (a.value !== a.getAttribute('data-rl-amount')) {
+        costOf(a.closest('tr'));
+      }
+    });
     count();
   });
   // ==== end reorder-list ===============================================================================================================
@@ -11696,7 +11722,7 @@
     });
 
     // ---- above the page's own bars (4.4; M23): the bubble stands 12 px above the highest bar shown near the bottom, a floating one too
-    var BARS = '.tabbar, .doc-bar, .decide-bar, .item-bar, .actions.sticky, .bulkbar, .aj-foot';
+    var BARS = '.tabbar, .doc-bar, .decide-bar, .item-bar, .actions.sticky, .bulkbar, .aj-foot, .kg-fetch-bar';
     var liftFrame = 0;
     var lift = function () {
       liftFrame = 0;
