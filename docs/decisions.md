@@ -26701,7 +26701,7 @@ the person ticked (`hidden_seen`).
 rows, not of the page's 200; products without a price are named under the Cost. A row starts ticked when there is something to buy, it can be ordered, and
 nothing of it is on a draft, on its way or hidden. A row that cannot be ordered has a shut box and says why (no main supplier, not approved, ...), by the
 rule the drafts use (`DraftPos::refusal()`). A draft is in the pack the person saw or not made: the pack checked goes with the line to where it is stored
-(`pack_shown`, RF11), and one that changes in between refuses the whole press (409 `supply_changed`: no draft at all, ticks and amounts kept, that row as it is
+(`pack_shown`, RF11), and one that changes in between (or a supplier item switched off) refuses the whole press (409 `supply_changed`: no draft at all, ticks and amounts kept, that row as it is
 now). `po_line.suggested_units` is what the page had suggested (`suggested_seen` × the pack shown), a record of what the person saw; a caller that does not say
 it gets what is worked out at the press. "Tick all" and "Untick all" for each group (app.js) leave out shut boxes, amounts of 0 and the rows a person ticks
 by hand; the bar says what is ticked in products, items and money.
