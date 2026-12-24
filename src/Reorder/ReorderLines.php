@@ -35,7 +35,7 @@ final class ReorderLines
     /** What the supplier filter means (`from`, RF3): the product's main supplier, the one it was last bought from while another is its main one, either. */
     public const FROM = ['main', 'last', 'any'];
     /** ReorderMath::compare() in SQL (RF1); idsN() the same for "Buy for N days": sales a day do not depend on N, so both lists stand in one order. */
-    private const ORDER = 'ORDER BY rl.urgent DESC, rl.d_e6 DESC, rl.cover_now_e1, rl.sku_id';
+    public const ORDER = 'ORDER BY rl.urgent DESC, rl.d_e6 DESC, rl.cover_now_e1, rl.sku_id';
     /**
      * A line's packs bought for N days from its packs before the smallest order and steps (`packs0` of buyForSql()'s table `k`): 0 when
      * never suggested or nothing to buy, else ⌈max(p, moq) / mult⌉·mult, where p = max(s, ⌊(2·packs0 + s) / 2s⌋·s): single items in steps of s (RF2;

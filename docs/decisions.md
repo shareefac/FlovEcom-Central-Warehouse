@@ -10145,7 +10145,8 @@ delivery, a stock record or an order changed elsewhere at the next scheduled run
 settings and low-stock clicks refresh their items at once. (4) The sales-history import rebuilds the demand but leaves the list to the
 schedule. (5) No new permission: reorder.view / reorder.manage / doc.PO.post as before (pack E's editable roles take the defaults).
 (6) The website-stock view (`stock=site`, before go-live only) still works its lines out on the page. (7) A PO "Fetch items" button inside
-the order editor (ERPNext's E4 button) was not built: the reorder list's supplier filter and "create draft orders" replace it.
+the order editor (ERPNext's E4 button) was not built: the reorder list's supplier filter and "create draft orders" replace it. (Built since, on the
+owner's word of 23 Dec 2026: RF10.)
 
 **PG17. The independent review of 14 Oct 2026 (Codex, `runs/packg_codex_review.txt`): three findings, each shown by a test that failed
 first (`runs/packg_fix_red.log`), then fixed.**
@@ -17197,7 +17198,7 @@ list stays open and the cursor in the box; none, the box says so; the line's own
 line has already, chosen again, change nothing: its price stays, nothing is sent, its name is back in the box.
 
 **KG23. Many lines quickly.** "+ Add row" goes to the empty line; "Add several" is a search with ticks ("Add 3 lines": each a line, 1 pack,
-the supplier's price); scanning keeps adding (the cursor stays in the box; the same item scanned again is one pack more on its line, as Add
+the supplier's price; since 24 Dec 2026 "Fetch items" is in its place: RF10); scanning keeps adding (the cursor stays in the box; the same item scanned again is one pack more on its line, as Add
 does on the server). Ticking lines shows "Delete N lines" (one Undo for the lot).
 
 **KG24. Save without leaving the page** (the owner: "save all in ajax"). With the script, Save / Save as draft / Ctrl+S send the form by
@@ -26415,3 +26416,36 @@ days of their own.
 **RF9. Going back.** By a rollback build, as after every migration (the release before + 0110's file + `reorder_later` in its Grants): the release before
 refuses a database with a migration it has no file for. Its code runs on 0110's database: it does not read the two new columns or the new table and
 leaves them as they are; its refresh writes every line again in exact amounts, and hidden products are on its list again. Nothing else to restore.
+
+**RF10. "Fetch items" on a purchase order and a supplier invoice (the owner, 23 Dec 2026: as in ERPNext, filter by brand and supplier, tick, add; this
+turns back point 7 of PG16, which had left it out).** One button under the lines, in place of "Add multiple" (KG23), on a new order, a draft in both looks
+and an invoice being written; one press opens its panel in the page. `CW\Ui\FetchItems` reads one page of its list (100, "Show N more") and
+`views/fetch_items.php` draws it: `GET /ui/purchasing/orders/fetch` (doc.PO.post) and `GET /ui/purchasing/invoices/fetch` (doc.SINV.post), read only.
+- **Order.** "Only what we need to buy" starts ticked, for who has reorder.view: exactly the products and the order of Reorder's own list (`ReorderLines`,
+  whose main supplier or last seller is the one chosen). Not ticked: every product, not joined into another and no shop's own; those on file with the
+  supplier, and those it delivered last though Reorder does not list them (`LastBought`), too. Without reorder.view: the products, no figures.
+- **Whose line it is.** The filter's supplier only chooses what is listed. Every line is for the DOCUMENT's supplier, in its pack and at its price, and
+  the panel says so; the amount is `ReorderList::forPack()` with that pack. No pack on file: the one it brought last, else single items.
+- **An exact code** (a barcode, the supplier's code, a CW number) shows that product whatever the filters say; a case's barcode or a code its pack.
+- **What a person should see first** stands under the name in words and keeps the row out of "Tick all N" (`data-hand`): on another draft, on its way
+  (Reorder's words; it never changes an amount), hidden on Reorder, discontinued, "do not reorder", blocked by its card, never bought from this supplier, or
+  no amount. It can still be ticked. Already on this document: said, and no box; the page itself compares, by CW number.
+- **Invoice.** By brand and name, no suggestion and none of Reorder's figures; "Quantity on the invoice" stays empty until the person types it (a product
+  may be ticked without: the line asks for it, as always). The line takes the price on file, as the product box does; the newest price is shown beside it.
+- **The boxes** have no name: never sent with the document and never "not saved". Ticks and amounts stay while the filters change; another supplier,
+  whoever chose it, clears them and reads the list again. A product whose pack changed since is unticked and says so.
+- **Confirm and "make final"** stop while something is ticked and not added, and say so in the panel.
+
+**RF11. Lines of the list in a whole save.** A new line carries `f`, the units in a pack the list showed, and `s`, the units it suggested (`DocGrid`; a
+line chosen in the product box has neither). The supplier's pack is another one now: 409 `pack_changed`, nothing saved, the line kept and marked. The
+document would hold more than its page can open again (`editorFits()`, `linesFit()`; the page works the same sum out before it adds, `data-kg-fit`): 422
+`no_room`, nothing saved. Lines typed one by one are taken as before. `s` is kept in `po_line.suggested_units`, a record only.
+
+**RF12. One line of the list on a draft where each box saves by itself.** `/live/line`, op add, with `fetch=1` and what the list showed: `supplier`, `upp`,
+`suggested`. Under the order's lock it is refused, with no question asked, when the order is for another supplier (409 `supplier_changed`), the pack is
+another one (409 `pack_changed`), the product is on a line already, in any pack (409 `already_on_draft`: never one more pack added to it, as the product
+box does), or the page holds no more (422 `no_room`). The same key sent again answers what the first did.
+
+**RF13. Many ticked lines there go one after the other,** the next when the one before is answered ("12 of 40 added", with Stop); a refused one stays
+ticked and says why, the others go on, except when the page is full. Saving that stops with a line on its way (signed out, the order confirmed by someone):
+that line is unticked and says that nobody knows, so it is never added twice. Many lines in one request is a later step.

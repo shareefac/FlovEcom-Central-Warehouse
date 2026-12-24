@@ -23,6 +23,7 @@ use CW\PurchaseOrders\PurchaseOrders;
 use CW\Suppliers\Suppliers;
 use CW\Ui\Context;
 use CW\Ui\DocGrid;
+use CW\Ui\FetchItems;
 use CW\Ui\FormOnce;
 use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
@@ -87,6 +88,25 @@ final class PurchaseOrdersController
     public static function editorFits(array $lines): bool
     {
         return count($lines) <= PurchaseOrders::MAX_EDITOR_LINES && self::editorFields($lines) < UiRequest::maxInputVars();
+    }
+
+    /**
+     * Lines of Fetch items never make an order the one-form editor cannot open again (docs/decisions.md RF11): 422 no_room. Any other line as before.
+     *
+     * @param list<array<string, mixed>> $lines the lines to save, the delivery charge too
+     * @param list<array<string, mixed>> $new the form's new lines (DocGrid::read)
+     */
+    private static function roomFor(array $lines, array $new): void
+    {
+        if (DocGrid::fetched($new) && !self::editorFits($lines)) {
+            throw new CwException('no_room', 'the page holds no more lines', 422);
+        }
+    }
+
+    /** What the page needs to work editorFits() out itself, for Fetch items (data-kg-fit). @return array<string, int> */
+    public static function fit(): array
+    {
+        return ['fixed' => self::EDITOR_FIXED_FIELDS, 'charge' => 4, 'si' => 4, 'sku' => 6, 'new' => 0, 'vars' => UiRequest::maxInputVars(), 'max' => PurchaseOrders::MAX_EDITOR_LINES];
     }
 
     /** About how many lines with supplier items the editor carries on this server (the read-only notice). */
@@ -316,6 +336,7 @@ final class PurchaseOrdersController
             // The grid's new lines (docs/decisions.md KG4), then the delivery charge: saved with the draft in its one transaction.
             [$lines, $keys] = self::gridLines($ctx->db, [], [], $new, [], [], self::ticked($req, $ask));
             $lines = self::withCharge($req, $lines);
+            self::roomFor($lines, $new);
             $r = FormOnce::run($ctx, 'ui.po.create', self::request($req), function (Db $db) use ($ctx, $sid, $header, $lines, $ask): OpResult {
                 $svc = $this->service($ctx);
                 $moved = $svc->moveLines(0, $sid, $lines); // a line picked before the supplier box changed: the chosen supplier's (KG30)
@@ -360,6 +381,12 @@ final class PurchaseOrdersController
             $choices = self::withStock($ctx->db, $rows, array_map(self::productChoice(...), $rows));
         }
         return $ctx->fragment('po_products', ['choices' => $choices, 'says' => $choices === [] && mb_strlen($q) >= 2 ? Words::say('PO_ONE', 'none', $q) : '']);
+    }
+
+    /** GET /ui/purchasing/orders/fetch: the list of Fetch items (docs/decisions.md RF10), a fragment app.js draws under the order's lines; read only. */
+    public function fetch(Context $ctx): HtmlResponse
+    {
+        return $ctx->fragment('fetch_items', (new FetchItems($ctx, true))->read());
     }
 
     /** A resolve() `found` as a choice row (the order's product box and the supplier invoice's item box, PV). @param array<string, mixed> $r @return array<string, mixed> */
@@ -778,6 +805,10 @@ final class PurchaseOrdersController
             'item' => ['name' => $text('item_name'), 'brand' => $text('item_brand'), 'barcode' => $text('item_barcode'), 'code' => $text('item_code'),
                 'upp' => $text('item_upp', '1'), 'price' => $text('item_price'), 'anyway' => $text('item_anyway') === '1'],
             'productsUrl' => '/ui/purchasing/orders/products?' . ($fixed ? 'supplier=' . (int) $supplierId : ''),
+            // Fetch items (docs/decisions.md RF10): its list's address, this order's id, whether "Only what we need to buy" is there, opened at once.
+            'fetch' => ['order' => true, 'url' => '/ui/purchasing/orders/fetch?', 'need' => $me->can('reorder.view'),
+                'open' => $doc === null && $ctx->req->param('fetch') === '1' && $supplierId !== null],
+            'fit' => self::fit(),
             'pick' => $pick,
             'typed' => $typed,
             'choices' => $extra['choices'] ?? null,
@@ -950,6 +981,8 @@ final class PurchaseOrdersController
                 => Words::say('BUY_ERROR', 'line_field', $e->detail['line'], sprintf(Words::LINE_FIELD[(string) $e->detail['field']],
                     Html::money(intdiv(PoMath::MAX_PACK_PRICE_E4, 10_000)))),
             isset(Words::ERROR[$code]) && !str_contains(Words::ERROR[$code], '%') => Words::ERROR[$code],
+            $code === 'supplier_changed' => Words::say('BUY_ERROR', 'supplier_changed', (string) ($e->detail['supplier'] ?? '')),
+            $code === 'already_on_draft' => Words::say('BUY_ERROR', 'already_on_draft', (int) ($e->detail['line'] ?? 0), (int) ($e->detail['packs'] ?? 0)),
             $code === 'too_many_lines' => Words::say('BUY_ERROR', 'too_many_lines', PurchaseOrders::MAX_LINES),
             $code === 'bad_line', $code === 'bad_field', $code === 'bad_price' => Words::say('BUY_ERROR', 'other', self::sentence($e->getMessage())),
             isset(Words::BUY_ERROR[$code]) && !in_array($code, ['other', 'nothing_ordered', 'supplier_incomplete', 'scan_pending', 'not_found'], true) => Words::BUY_ERROR[$code],
@@ -1077,7 +1110,9 @@ final class PurchaseOrdersController
             }
             [$lines, $keys] = self::gridLines($ctx->db, $lines, $keys, $new, $editable ? DocGrid::removedLines($req->post, 'line_%d_remove') : [],
                 array_column($current, 'uid'), self::ticked($req, $ask));
-            return self::withCharge($req, $lines);
+            $lines = self::withCharge($req, $lines);
+            self::roomFor($lines, $new);
+            return $lines;
         };
         try {
             $new = DocGrid::read($req->field(DocGrid::FIELD), PurchaseOrders::MAX_LINES);
@@ -2156,6 +2191,8 @@ final class PurchaseOrdersController
      * A line's own id (docs/decisions.md LV8, LV18): a saved line kept carries its own (PurchaseOrders::lines(), the draft's lines at the version
      * the page was drawn with); a new line that takes the place of a saved line removed in the same post (its item changed in place, KG22) takes
      * that line's id, so a mark on it stays; any other new line gets a new one.
+     * A line of Fetch items (docs/decisions.md RF11) keeps the units suggested there (suggested_units) and is refused when its pack is not the one its list
+     * showed (409 pack_changed).
      *
      * @param list<array<string, mixed>> $kept
      * @param list<string> $keptKeys
@@ -2177,6 +2214,7 @@ final class PurchaseOrdersController
         }
         $lines = [];
         $keys = [];
+        $packed = DocGrid::packsChanged($db, $new);
         foreach (DocGrid::order($keptKeys, $new, $removed) as [$kind, $i]) {
             if ($kind === 'kept') {
                 $lines[] = $kept[$i];
@@ -2196,13 +2234,17 @@ final class PurchaseOrdersController
             if ($l['sku'] !== null && !isset($live[$l['sku']])) {
                 throw new CwException('bad_line', "line {$at}, item: there is no such item, or it was joined into another", 422, ['line' => $at, 'field' => 'item', 'row' => $row]);
             }
+            if (isset($packed[$i])) {
+                throw new CwException('pack_changed', "line {$at}: its pack is not the one the list showed", 409, ['line' => $at, 'row' => $row]);
+            }
             $uid = null;
             if ($l['line'] !== null && isset($removed[$l['line']]) && !isset($taken[$l['line']]) && is_int($uids[$l['line'] - 1] ?? null)) {
                 $uid = $uids[$l['line'] - 1];
                 $taken[$l['line']] = true;
             }
             $lines[] = ['kind' => 'item'] + ($l['si'] !== null ? ['supplier_item_id' => $l['si']] : ['sku_id' => $l['sku']] + ($l['u'] !== null ? ['units_per_pack' => $l['u']] : []))
-                + ['packs' => $packs, 'pack_price' => trim($l['p']) === '' ? ($free ? '0' : null) : $l['p']] + ($uid !== null ? ['uid' => $uid] : []);
+                + ['packs' => $packs, 'pack_price' => trim($l['p']) === '' ? ($free ? '0' : null) : $l['p']] + ($uid !== null ? ['uid' => $uid] : [])
+                + (($l['s'] ?? 0) > 0 ? ['suggested_units' => $l['s']] : []);
             $keys[] = $row;
         }
         return [$lines, $keys];

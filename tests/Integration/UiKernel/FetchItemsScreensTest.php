@@ -172,21 +172,21 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         $draft = $this->pos()->createDraft($s['buyer'], (int) $s['s1']['id'], []);
         $buyer = $this->signIn($this->uiUser('buyer'));
         $desk = $this->signIn($this->uiUser('purchasing_desk'));
-        $pages = [[$buyer, '/ui/purchasing/orders/new', self::PO, '', true], [$buyer, '/ui/purchasing/orders/' . $draft->id, self::PO, (string) $draft->id, true],
-            [$desk, '/ui/purchasing/invoices/new', self::PI, '', false]];
+        $pages = [[$buyer, '/ui/purchasing/orders/new', self::PO, true], [$buyer, '/ui/purchasing/orders/' . $draft->id, self::PO, true],
+            [$desk, '/ui/purchasing/invoices/new', self::PI, false]];
         foreach ([...$pages, 'form'] as $p) {
             if ($p === 'form') { // the old look of a draft, kept as the way back
                 $this->setting('po.draft_look', '"form"');
                 $p = $pages[1];
             }
-            [$web, $path, $url, $doc, $order] = $p;
+            [$web, $path, $url, $order] = $p;
             $page = $web->get($path);
             self::assertSame(200, $page->status, $page->describe());
             $x = new \DOMXPath($page->dom());
             self::assertSame(Words::FETCH['button'], self::squeeze($x->query('//div[contains(@class, "kg-tools")]//button[@data-kg-fetch-open][@hidden][@aria-controls="kg-fetch"]')->item(0)), $path);
             $panel = $x->query('//form//section[@id="kg-fetch"][@hidden]')->item(0);
             self::assertInstanceOf(\DOMElement::class, $panel);
-            self::assertSame([$url . '?', $doc, $order], [$panel->getAttribute('data-kg-fetch'), $panel->getAttribute('data-doc'), $panel->hasAttribute('data-order')], $path);
+            self::assertSame([$url . '?', $order], [$panel->getAttribute('data-kg-fetch'), $panel->hasAttribute('data-order')], $path);
             self::assertSame(0, $x->query('.//input[@name] | .//select[@name] | .//button[@name] | .//button[not(@type="button")]', $panel)->length, 'nothing of it is sent with the document');
             self::assertSame($order ? 1 : 0, $x->query('.//input[@data-kg-fetch-need][@checked]', $panel)->length, $path);
             self::assertSame($order ? 0 : 1, substr_count(self::squeeze($panel), Words::FETCH['from']), $path);

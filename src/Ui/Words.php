@@ -93,7 +93,7 @@ final class Words
         'NEW_PRODUCTS', 'NEW_PRODUCT_WHY', 'NEW_PRODUCT_DONE',
         'ROLES_EDIT', 'ROLES_ERROR', 'REPORTS', // Pack E
         // --- Pack G (the reorder engine)
-        'REORDER_ROW', 'REORDER_ENGINE', 'REORDER_BUY_FOR', 'REORDER_ENGINE_ERROR', 'REORDER_ENGINE_NOTICE', 'REORDER_SUPPLIERS', 'REORDER_LOW', 'REORDER_LOW_SKIP',
+        'REORDER_ROW', 'FETCH', 'REORDER_ENGINE', 'REORDER_BUY_FOR', 'REORDER_ENGINE_ERROR', 'REORDER_ENGINE_NOTICE', 'REORDER_SUPPLIERS', 'REORDER_LOW', 'REORDER_LOW_SKIP',
         // --- end of Pack G
         // Pack H (0038): hand-overs, customers and their balances, the duty register.
         'HANDOVER', 'HANDOVER_NOTICE', 'HANDOVER_ERROR', 'HANDOVER_PDF', 'CUSTOMER', 'CUSTOMER_KIND', 'CUSTOMER_FIELD_ERROR', 'CUSTOMER_ERROR',
@@ -7464,6 +7464,11 @@ final class Words
         'supplier_has_lines' => 'Not saved: the supplier can change only while the order has no products. Remove them first, or start a new order.',
         'item_blocked' => 'Not confirmed: a product on this order is blocked by its product card (see the warnings above). Remove it, or ask for its card to be corrected.',
         'merged_item' => 'Not saved: a product on this order was joined into another product. Replace the line with the product it was joined into.',
+        // A line of Fetch items (docs/decisions.md RF11, RF12)
+        'supplier_changed' => 'Not added: this order is for %s now.',
+        'pack_changed' => 'The pack of this product changed after the list was read. Nothing was saved: fetch it again.',
+        'already_on_draft' => 'Not added: it is on line %s already, with %s to order.',
+        'no_room' => 'This order would hold more lines than one page can show. Nothing was saved: put some of them on another order.',
         'not_draft' => 'Nothing was changed: this order is not a draft any more (someone confirmed or cancelled it meanwhile).',
         'not_sendable' => 'Nothing was recorded: only a confirmed order is sent.',
         'send_warnings' => 'Nothing was recorded: this PDF says DO NOT SEND. Tick "I sent it anyway – record it" if you sent it all the same.',
@@ -7751,16 +7756,10 @@ final class Words
         // What app.js says when the page holds as many lines as a document may have (the service's limit; the server refuses more anyway).
         'too_many' => 'This page holds the most lines it can. Save it, then add the rest to another one.',
         'all_keys' => 'All keys (?)', // the hint line's button: the panel of every key (KEYS)
-        // The buttons under the lines (KG23): a new row, several items at once ("Add Multiple" of ERPNext), "+ Add new item" (PO_ADD new_item)
+        // The buttons under the lines (KG23): a new row, "+ Add new item" (PO_ADD new_item); several products at once: FETCH (RF10)
         'add_row' => 'Add row',
-        'add_several' => 'Add multiple',
         'new_item' => '+ New item', // the button under the lines (the dropdown's last line stays "+ Add new item")
         'keys_button' => 'Keys (?)', // the head's button: the panel of every key
-        'several_title' => 'Add multiple',
-        'several_search' => 'Search this supplier\'s items',
-        'several_add' => 'Add %s lines',
-        'several_add_one' => 'Add 1 line',
-        'several_close' => 'Close',
         'open_item' => 'Open the item',
         // Saving without a page reload (KG24): what the page says
         'saving' => 'Saving…',
@@ -8275,6 +8274,95 @@ final class Words
     ];
 
     /** Reorder's rows and figures (CW-1303; docs/decisions.md RF3-RF8): last bought, on the way, out for N days, "Supplier has none", what cannot be ordered, the ticks. */
+    /** "Fetch items" under the lines of a purchase order and of a supplier invoice (CW-1303, docs/decisions.md RF10-RF13). `_i`: the invoice's words. */
+    public const FETCH = [
+        'button' => 'Fetch items',
+        'close' => 'Close',
+        'for' => 'Lines are added for %s, the supplier of this order, at its price and pack.',
+        'for_i' => 'Lines are added for %s, the supplier of this invoice, in its pack and at its price on file.',
+        'from' => 'Has this invoice an order or a delivery in CW? Choose it in "From" at the top: its lines come with their amounts.',
+        'choose' => 'Choose the supplier of the order first.',
+        'choose_i' => 'Choose the supplier of the invoice first.',
+        // The filters
+        'supplier' => 'Supplier',
+        'all_suppliers' => 'All suppliers',
+        'brand' => 'Brand',
+        'all_brands' => 'All brands',
+        'search' => 'Name, code or barcode',
+        'need' => 'Only what we need to buy',
+        // The list
+        'loading' => 'Looking…',
+        'failed' => 'The list could not be read.',
+        'again' => 'Try again',
+        'none' => 'Nothing found. Change the filters.',
+        'none_need' => 'Nothing found. Change the filters or untick "Only what we need to buy".',
+        'none_all' => 'Look at all suppliers',
+        'showing' => 'Showing %s of %s.',
+        'figures_at' => 'Figures worked out %s.',
+        'more' => 'Show %s more',
+        'tick_all' => 'Tick all %s',
+        'untick' => 'Untick all',
+        'left_one' => '1 with a note is left out: tick it yourself if you want it.',
+        'left_many' => '%s with a note are left out: tick them yourself if you want them.',
+        'product' => 'Product',
+        'in_stock' => 'In stock',
+        'way' => 'On the way',
+        'per_day' => 'Sold a day',
+        'days_left' => 'Days left',
+        'to_order' => 'To order',
+        'to_order_of' => 'To order: %s',
+        'price' => 'Last price',
+        'last_from' => 'Last bought from',
+        'their_code' => 'Their code',
+        'qty' => 'Quantity on the invoice',
+        'qty_of' => 'Quantity on the invoice: %s',
+        'no_price' => 'No price yet',
+        'on_line' => 'On the line: %s (price on file)',
+        // What to know before ticking
+        'on_this' => 'Already on this order',
+        'on_this_i' => 'Already on this invoice',
+        'on_draft' => 'On another draft: %s, %s.',
+        'on_drafts' => 'On %s other drafts: %s in all.',
+        'discontinued' => 'Not suggested: discontinued.',
+        'do_not_reorder' => 'Not suggested: marked "do not reorder".',
+        'blocked' => 'Not suggested: its product card blocks it.',
+        'not_before' => 'Not bought from %s before.',
+        'changed' => 'Its pack changed since you ticked it. Look, and tick it again.',
+        // What is ticked, and adding it
+        'picked_none' => 'Nothing ticked',
+        'picked' => '%s ticked, %s',
+        'no_price_one' => '+ 1 without a price',
+        'no_price_many' => '+ %s without a price',
+        'no_amount_one' => '1 without an amount',
+        'no_amount_many' => '%s without an amount',
+        'no_qty_one' => '1 without a quantity: type it on the line before you save',
+        'no_qty_many' => '%s without a quantity: type them on the lines before you save',
+        'add_none' => 'Add lines',
+        'add_one' => 'Add 1 line',
+        'add_many' => 'Add %s lines',
+        'added_one' => '1 line added.',
+        'added_many' => '%s lines added.',
+        'keep' => 'Save to keep them.',
+        'adding' => '%s of %s added…',
+        'stop' => 'Stop',
+        'stopped' => 'Stopped: %s of %s added. The others are still ticked.',
+        'refused_one' => '1 was not added: the reason is beside it.',
+        'refused_many' => '%s were not added: the reasons are beside them.',
+        'locked' => 'This order cannot be changed on this page any more.',
+        'not_added' => 'Not added: CW could not take it. Open the order again, then try once more.',
+        'unsure' => 'CW did not say whether this line was added. Open the order again and look before you add it.',
+        'room_none' => 'This page holds the most lines it can. Put the rest on another order.',
+        'room_none_i' => 'This page holds the most lines it can. Put the rest on another invoice.',
+        'room_one' => 'There is room for 1 more line only. Untick %s first.',
+        'room_many' => 'There is room for %s more lines only. Untick %s first.',
+        'moved' => 'The supplier changed, so nothing is ticked any more.',
+        // Confirm, or "make final", with ticks that were not added
+        'waits_one' => '1 ticked product is not on the order yet. Add it, or untick it.',
+        'waits_many' => '%s ticked products are not on the order yet. Add them, or untick them.',
+        'waits_one_i' => '1 ticked product is not on the invoice yet. Add it, or untick it.',
+        'waits_many_i' => '%s ticked products are not on the invoice yet. Add them, or untick them.',
+    ];
+
     public const REORDER_ROW = [
         // Last bought (RF3)
         'last' => 'Last bought %s',
@@ -14702,6 +14790,9 @@ final class Words
 
     /** A refused change of an invoice or a credit note, by error code (a code without words keeps the service's sentence). */
     public const INVOICE_ERROR = [
+        // A line of Fetch items (docs/decisions.md RF11)
+        'pack_changed' => 'The pack of this product changed after the list was read. Nothing was saved: fetch it again.',
+        'no_room' => 'This invoice would hold more lines than one page can show. Nothing was saved: put some of them on another invoice.',
         'separate_not_ticked' => 'Tick "This is a separate delivery" to confirm it, and say why.', // CW-1152 (NI8)
         'on_line' => 'Line %s: %s',
         // CW-917 (EC7, EC8): the copies of ERPNext purchase invoices.

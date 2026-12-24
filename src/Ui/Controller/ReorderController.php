@@ -592,7 +592,7 @@ final class ReorderController
         $n = count((new ReorderLines($ctx->db))->ids(['supplier' => $f['supplier'], 'from' => 'last', 'buy_for' => $f['buy_for'], 'hide' => $hidden] + ReorderList::filters([])));
         $s = $n === 0 ? null : $ctx->db->one('SELECT name, status FROM supplier WHERE id = ?', [$f['supplier']]);
         return $s === null ? null : ['text' => $n === 1 ? Words::say('REORDER_ROW', 'more_from_one', (string) $s['name']) : Words::say('REORDER_ROW', 'more_from_many', $n, (string) $s['name']),
-            'href' => $canDraft && $s['status'] !== 'inactive' ? Html::url('/ui/purchasing/orders/new', ['supplier' => $f['supplier']]) : null];
+            'href' => $canDraft && $s['status'] !== 'inactive' ? Html::url('/ui/purchasing/orders/new', ['supplier' => $f['supplier'], 'fetch' => 1]) : null];
     }
 
     /**
@@ -626,7 +626,7 @@ final class ReorderController
     }
 
     /** A UK day in few letters: "19 Dec", with its year when that is not this one. */
-    private static function shortDay(string $ymd): string
+    public static function shortDay(string $ymd): string
     {
         return Explain::date($ymd, substr($ymd, 0, 4) !== Clock::now()->setTimezone(new \DateTimeZone('Europe/London'))->format('Y'));
     }
@@ -740,11 +740,16 @@ final class ReorderController
             'last_words' => self::lastWords($l, $invoices),
             'way' => $way === null ? null : ['line' => $on = self::wayLine($way, $invoices), 'words' => Words::say('REORDER_ROW', 'way', $on), 'invoices' => $way['invoices'], 'note' => Words::REORDER_ROW[(int) $l['units'] > 0
                 && $way['units'] >= (int) $l['units'] ? 'way_covers' : 'way_tick'], 'links' => $invoices],
-            'later' => $later === null ? null : ['hides' => $later['hides'], 'words' => $later['hides']
-                ? Words::say('REORDER_ROW', 'later_row', self::shortDay($later['until']), $later['supplier'], $later['by'], self::shortDay($later['on']))
-                : Words::say('REORDER_ROW', 'later_buy', $later['supplier'], self::shortDay($later['until']), $later['by'], self::shortDay($later['on']), $later['instead']['supplier'],
-                    self::shortDay($later['instead']['on']))],
+            'later' => $later === null ? null : ['hides' => $later['hides'], 'words' => self::laterWords($later)],
         ];
+    }
+
+    /** "Hidden until 3 Jan: … has none (…)", or, with another supplier that has it, to buy it there (RF5). @param array<string, mixed> $later ReorderLater::now() */
+    public static function laterWords(array $later): string
+    {
+        return $later['hides'] ? Words::say('REORDER_ROW', 'later_row', self::shortDay($later['until']), $later['supplier'], $later['by'], self::shortDay($later['on']))
+            : Words::say('REORDER_ROW', 'later_buy', $later['supplier'], self::shortDay($later['until']), $later['by'], self::shortDay($later['on']), $later['instead']['supplier'],
+                self::shortDay($later['instead']['on']));
     }
 
     /** "Sold out today", "Out for 12 days", "Out for 37 days or more" (RF4). @param array{since: string, open: bool} $out */
@@ -766,7 +771,7 @@ final class ReorderController
      * @param array<string, mixed> $l
      * @return array{line: string, last: string, now: ?string}|null
      */
-    private static function lastWords(array $l, bool $invoices): ?array
+    public static function lastWords(array $l, bool $invoices): ?array
     {
         $b = $l['last_bought'] ?? null;
         if ($b === null) {
@@ -791,7 +796,7 @@ final class ReorderController
      *
      * @param array{units: int, invoices: list<array{id: int, number: string, on: string, units: int}>} $way
      */
-    private static function wayLine(array $way, bool $invoices): string
+    public static function wayLine(array $way, bool $invoices): string
     {
         $on = static fn (array $i): string => $invoices ? Words::say('REORDER_ROW', 'way_on', $i['number'], self::shortDay($i['on'])) : Words::say('REORDER_ROW', 'way_on_plain', self::shortDay($i['on']));
         return Words::say('REORDER_ROW', 'way_line', Html::int($way['units']), count($way['invoices']) === 1 ? $on($way['invoices'][0])
