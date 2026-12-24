@@ -26254,7 +26254,7 @@ waits for the units of that line too: it opened over them and took the figures a
 
 **SC15. What was scanned is what is saved (the outside review, 23 Dec 2026; with BE29).** A scan never becomes another place, another product or another number, and never
 vanishes without a word; in doubt nothing is filled and it is said.
-- A question of the bar (the products of A3, the places of a product) opens over nobody's keys: it waits while the cursor is in Units, in the note with words in it or in another
+- A question of the bar (the products of A3, the places of a product) opens over nobody's keys: it waits while the cursor is in Units, in the note (empty too: the first word would go into its search) or in another
   box of the page (its search), and comes when they are left. "125" typed at that moment was 1 unit, and "25" a search. Nor under a mouse button that is down: the click that
   ends the press shut the question again, or gave it up; it comes after the click.
 - The list of a question that does not load: the code read for it is named, the question is asked again, and the scans behind that code wait for the bar (the next label

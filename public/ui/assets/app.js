@@ -6963,12 +6963,12 @@
         }, stands);
       }
     };
-    // Whether a person is busy: the cursor in Units, in the note with words in it or in another box of the page, or a mouse button down (the click that ends
+    // Whether a person is busy: the cursor in Units, in the note or in another box of the page, or a mouse button down (the click that ends
     // it is for what was there when it began). No list opens over that (SC15)
     var pressed = false;
     var busy = function () {
       var el = document.activeElement;
-      return pressed || (kbTyping(el) && el !== box && !on.panel.contains(el) && (el !== remark || remark.value.trim() !== ''));
+      return pressed || (kbTyping(el) && el !== box && !on.panel.contains(el));
     };
     // The list of a question of the bar, and what to do with its answer (null: shut without one). `stands`: whether its line is still as it was asked for.
     var choose = function (field, then, stands) {
