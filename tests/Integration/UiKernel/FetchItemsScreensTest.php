@@ -158,6 +158,11 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         return (int) self::$db->value($sql, $p);
     }
 
+    private function repack(Caller $buyer, int $supplierItem, int $units): void
+    {
+        (new SupplierItems(self::$db))->update($buyer, $supplierItem, self::num('SELECT version FROM supplier_item WHERE id = ?', [$supplierItem]), ['units_per_pack' => (string) $units]);
+    }
+
     private function pos(): PurchaseOrders
     {
         return new PurchaseOrders(self::$db, new Documents(self::$db, DocumentHandlers::all(self::$db)));
@@ -290,7 +295,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         $e = $ask()[$s['e']];
         self::assertStringContainsString(Words::FETCH['do_not_reorder'], self::squeeze($e));
         self::assertSame(['', true], [self::amount($e), $e->hasAttribute('data-hand')]);
-        self::$db->exec('INSERT INTO item_card (sku_id, discontinued, updated_actor) VALUES (?, 1, ?)', [$s['d'], 'system:test']);
+        (new ItemCards(self::$db))->save($this->staffUser('stock_controller'), $s['d'], 0, ['discontinued' => 'yes']);
         self::assertStringContainsString(Words::FETCH['discontinued'], self::squeeze($ask()[$s['d']]));
     }
 
@@ -344,19 +349,21 @@ final class FetchItemsScreensTest extends KernelUiTestCase
     {
         $s = $this->listScenario();
         $s1 = (int) $s['s1']['id'];
-        $this->came($s1, [[$s['a'], '46.0000', 24]], 0); // a newer price than the one on file
-        self::$db->exec('UPDATE supplier_item SET last_pack_price = 45.0000 WHERE id = ?', [$s['si']['a']['id']]);
+        $n = $this->brandItem('Elux Legend Apple', 'Elux');
+        $si = $this->reorderSupplierItem($s['buyer'], $s1, $n, 24, null, ['supplier_code' => 'ELX-N']);
+        (new SupplierItems(self::$db))->recordPrice($s['buyer'], (int) $si['id'], '45.0000', self::ukDay('-5 days'), null);
+        $this->came($s1, [[$n, '46.0000', 24]], 2); // a newer price than the one on file
         $this->refreshLines();
         $web = $this->signIn($this->uiUser('purchasing_desk'));
         $r = $web->get(self::PI, ['supplier' => (string) $s1, 'by' => (string) $s1, 'need' => '1']);
         $rows = self::rows($r);
-        self::assertSame([$s['a'], $s['b']], array_keys($rows), 'by brand, then name');
-        self::assertSame(['', '45.00', '', '0', false], [self::amount($rows[$s['a']]), $rows[$s['a']]->getAttribute('data-price'), $rows[$s['a']]->getAttribute('data-unit'),
-            $rows[$s['a']]->getAttribute('data-suggested'), $rows[$s['a']]->hasAttribute('data-hand')]);
+        self::assertSame([$n, $s['a'], $s['b']], array_keys($rows), 'by brand, then name');
+        self::assertSame(['', '45.00', '', '0', false], [self::amount($rows[$n]), $rows[$n]->getAttribute('data-price'), $rows[$n]->getAttribute('data-unit'),
+            $rows[$n]->getAttribute('data-suggested'), $rows[$n]->hasAttribute('data-hand')]);
         self::assertSame(['Product', 'Their code', 'In stock', 'On the way', 'Quantity on the invoice', 'Last price'], array_map(self::squeeze(...),
             iterator_to_array((new \DOMXPath($r->dom()))->query('//thead//th'))));
-        self::assertStringContainsString('£46.00 from delivery ', self::squeeze($rows[$s['a']]));
-        self::assertStringContainsString(Words::say('FETCH', 'on_line', '£45.00'), self::squeeze($rows[$s['a']]));
+        self::assertStringContainsString('£46.00 from delivery ', self::squeeze($rows[$n]));
+        self::assertStringContainsString(Words::say('FETCH', 'on_line', '£45.00'), self::squeeze($rows[$n]));
         self::assertStringNotContainsString('price on file', self::squeeze($rows[$s['b']]));
         self::assertStringNotContainsString('Figures worked out', $r->text());
         self::assertStringContainsString(Words::FETCH['choose_i'], $web->get(self::PI)->text());
@@ -380,7 +387,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
             self::$db->all('SELECT packs, suggested_units FROM po_line WHERE document_id = ? ORDER BY line_no', [$id])));
         // The pack changed since the list was read: nothing saved, the line kept and named.
         $n = self::num('SELECT COUNT(*) FROM document');
-        self::$db->exec('UPDATE supplier_item SET units_per_pack = 30 WHERE id = ?', [$a]);
+        $this->repack($s['buyer'], $a, 30);
         $r = $post([['si' => $b, 'q' => '1', 'p' => '8.00', 'f' => 10, 's' => 30], ['si' => $a, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 120]]);
         self::assertSame(409, $r->status, $r->describe());
         self::assertSame($n, self::num('SELECT COUNT(*) FROM document'));
@@ -412,7 +419,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         self::assertSame(303, $post([['si' => $a, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 0]])->status);
         $r = $post([['si' => $a, 'q' => '', 'p' => '45.00', 'f' => 24, 's' => 0]]);
         self::assertSame(422, $r->status, 'ticked without a quantity: the page asks for it, as always');
-        self::$db->exec('UPDATE supplier_item SET units_per_pack = 30 WHERE id = ?', [$a]);
+        $this->repack($s['buyer'], $a, 30);
         $n = self::num('SELECT COUNT(*) FROM document');
         $r = $post([['si' => $a, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 0]]);
         self::assertSame([409, $n], [$r->status, self::num('SELECT COUNT(*) FROM document')], $r->describe());

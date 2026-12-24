@@ -3169,7 +3169,7 @@
           draw();
           return;
         }
-        var doc = editor.split(':')[1] || '';
+        var doc = (form.getAttribute('data-kg-editor') || '').split(':')[1] || ''; // (a new order is a draft once it is saved)
         var ask = [['supplier', s], ['by', first ? s : by.value], ['brand', first ? '' : brand.value], ['q', first ? '' : words.value.trim()], ['need', need && need.checked ? '1' : '0'],
           ['page', String(page)], ['doc', /^[1-9][0-9]*$/.test(doc) ? doc : ''], ['open', first ? '1' : '']];
         list.setAttribute('aria-busy', 'true');
@@ -3389,14 +3389,11 @@
             mine.added += 1;
           } else {
             p.on = what !== 'unsure'; // (maybe on the order: never ticked for a second one)
-            p.why = what === 'unsure' ? say2('unsure') : text || say2('not-added');
+            p.why = what === 'unsure' ? say2('unsure') : (what === 'refused' || what === 'full' ? text || say2('not-added') : '');
             mine.refused += 1;
           }
           if (what === 'unsure' || what === 'locked' || what === 'off') {
-            if (what === 'off') {
-              p.why = '';
-            }
-            end(say2('stopped').replace('%s', num(mine.added)).replace('%s', num(mine.all)) + (what === 'locked' ? ' ' + say2('locked') : ''), true);
+            end(say2('stopped').replace('%s', num(mine.added)).replace('%s', num(mine.all)) + (frozen() ? ' ' + say2('locked') : ''), true);
             return;
           }
           if (what === 'full') {
@@ -10969,7 +10966,7 @@
               } else {
                 markBad(it);
               }
-              tellPut(it, 'refused');
+              tellPut(it, it.lost ? 'unsure' : 'refused');
               status('not-saved');
               dirty();
               send();
@@ -11053,13 +11050,13 @@
         var code = clash ? clash.getAttribute('data-code') || '' : '';
         if (code === 'not_draft') {
           lock(clash, it); // before anything is drawn: my box not saved is named, never taken away
-          tellPut(it, 'locked');
+          tellPut(it, it.lost ? 'unsure' : 'locked'); // (sent before, its answer lost: it may have been added then)
           return;
         }
         if (code === 'live_off') {
           markBad(it); // not saved: kept as typed for the Save button
           off();
-          tellPut(it, 'off');
+          tellPut(it, it.lost ? 'unsure' : 'off');
           return;
         }
         // A product chosen after this save, or this save's own: refused, it is dropped (refusedChange). My own change in conflict asks, as any save;
