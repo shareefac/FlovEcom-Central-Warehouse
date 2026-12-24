@@ -193,6 +193,11 @@ final class ShopsByNumberScreensTest extends KernelUiTestCase
         self::assertSame(['Not on the site now', 'Not on the site now'], [$cell($gone, 'eluxsalt'), $cell($sold, 'eluxsalt')], 'as the item page says');
         self::assertSame(0, $xp->query('//td[@data-channel="eluxsalt" or @data-channel="hayativapes"]//form')->length, 'no box');
         self::assertSame(4, $xp->query('//td[@data-channel="vapeandgo"]//form')->length, 'the website has its box');
+        // Joined into another item after its shop asked for it, found by its CW number: the kept item has the note
+        self::$db->exec('UPDATE sku SET merged_into_sku_id = ? WHERE id = ?', [$off, $gone]);
+        self::asked($this->elux, $gone);
+        $joined = self::xp($web->get('/ui/match', ['q' => sprintf('CW-%06d', $gone)]));
+        self::assertSame('Not sold here', self::squash($joined->evaluate('string(//tr[@id="m-' . $gone . '"]/td[@data-channel="eluxsalt"])')));
         $words = Words::error('linked_by_number');
         foreach (["/ui/review/products/{$sku}/map", "/ui/review/products/{$sku}/map/options"] as $path) {
             $r = $web->get($path, ['channel' => 'eluxsalt']);

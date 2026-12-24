@@ -462,7 +462,7 @@ final class SimpleMatchController
             foreach ($stores as $si => $s) {
                 $items = $by[$id][(int) $s['id']] ?? [];
                 if ($s['kind'] === ChannelKind::ORDERS_ONLY) {
-                    $told = isset($byNumber['shops'][(int) $s['id']]);
+                    $told = isset($byNumber['shops'][(int) $s['id']]) && ($p['merged_into_sku_id'] ?? null) === null; // (a joined item: the kept one has the note, OI3)
                     $asked = $byNumber['items'][$id][(int) $s['id']] ?? null;
                     $sold = $told ? $asked === true : $items !== [];
                     $out[] = ['store' => (string) $s['name'], 'channel' => (string) $s['code'], 'items' => [], 'said' => null, 'add' => null,
