@@ -603,6 +603,32 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::$db->exec('UPDATE supplier_item SET units_per_pack = 24 WHERE id = ?', [$a]);
     }
 
+    /** The same moment, its supplier item switched off: the same words, naming the product (never "Line 1, supplier_item_id"), and no draft at all. */
+    public function testASupplierItemSwitchedOffWhileTheDraftsAreMadeSaysSoInPlainWords(): void
+    {
+        $s = $this->listScenario();
+        $a = (int) $s['si']['a']['id'];
+        $web = $this->watched('buyer');
+        $form = ['packs_' . $s['b'] => '7', 'packs_' . $s['a'] => '9'] + $web->get('/ui/purchasing/reorder')->form('/ui/purchasing/reorder/draft');
+        $n = (int) self::$db->value('SELECT COUNT(*) FROM document');
+        $other = TestDb::connect();
+        $done = false;
+        HookStatement::$hook = static function (string $sql) use (&$done, $other, $a): void {
+            if (!$done && str_starts_with($sql, 'INSERT INTO purchase_order ')) { // checked already, not saved yet
+                $done = true;
+                $other->exec('UPDATE supplier_item SET is_active = 0 WHERE id = ?', [$a]);
+            }
+        };
+        $r = $web->post('/ui/purchasing/reorder/draft', $form);
+        HookStatement::$hook = null;
+        self::$db->exec('UPDATE supplier_item SET is_active = 1 WHERE id = ?', [$a]);
+        self::assertTrue($done);
+        self::assertSame([409, $n], [$r->status, (int) self::$db->value('SELECT COUNT(*) FROM document')], $r->describe());
+        self::assertStringContainsString('No draft order was made: ' . sprintf('CW-%06d', $s['a']) . ': its main supply changed after the list was shown: look at the list again.', $r->text());
+        self::assertStringNotContainsString('supplier_item_id', $r->text());
+        self::assertSame('7', $r->form('/ui/purchasing/reorder/draft')['packs_' . $s['b']], 'the other amounts are kept');
+    }
+
     /** Finding 13: the list worked out again while a page is drawn: a row never carries the time of newer figures than the ones it shows. */
     public function testARowsTimeIsTheTimeOfTheFiguresItShows(): void
     {

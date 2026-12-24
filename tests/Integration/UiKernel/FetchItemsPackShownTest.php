@@ -13,6 +13,7 @@ use CW\Tests\Support\HookStatement;
 use CW\Tests\Support\KernelUiTestCase;
 use CW\Tests\Support\TestDb;
 use CW\Tests\Support\UiResponse;
+use CW\Ui\Controller\PurchaseOrdersController;
 use CW\Ui\DocGrid;
 use CW\Ui\Words;
 
@@ -130,6 +131,11 @@ final class FetchItemsPackShownTest extends KernelUiTestCase
         $desk = $this->staffUser('purchasing_desk');
         $d = $si->createDraft($desk, 'invoice', $s1, []);
         $si->saveLines($desk, $d->id, $d->version, [$si->goodsLine($s1, 1, '45.00', null, (int) $s['si']['a']['id'])]);
+        // The saved line says its pack alone, as the lists do, never with the amount in front ("1 pack of 24"): the page puts the amount before it.
+        $saved = (new \DOMXPath($web->get("/ui/purchasing/invoices/{$d->id}")->dom()))->query('//tr[@data-kg-line="1"]')->item(0);
+        self::assertInstanceOf(\DOMElement::class, $saved);
+        $of = self::$db->one('SELECT purchase_unit AS unit, units_per_pack AS upp FROM supplier_item WHERE id = ?', [(int) $s['si']['a']['id']]);
+        self::assertSame(PurchaseOrdersController::pack((string) $of['unit'], (int) $of['upp']), $saved->getAttribute('data-pack'));
         $before = self::counted();
         $r = $web->post("/ui/purchasing/invoices/{$d->id}/lines", [DocGrid::FIELD => json_encode([$line]), 'action' => 'save'] + $web->get("/ui/purchasing/invoices/{$d->id}")->form('/lines', true));
         self::assertRefused($r, Words::INVOICE_ERROR, $before, '@data-sku="' . $s['d'] . '"', 'on a draft');
