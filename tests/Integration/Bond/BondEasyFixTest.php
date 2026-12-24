@@ -458,9 +458,9 @@ final class BondEasyFixTest extends KernelUiTestCase
         $web = $this->signIn($this->uiUser('stock_controller'));
         $page = $web->get('/ui/bond/places');
         $form = '//form[@id="labels-form"]';
-        self::assertSame(['27-63', '27-70', '1', '2', '4', '6', '8'], self::attributes($page, $form . '//select[@name="per"]//option', 'value'));
+        self::assertSame(['27-63', '1', '2', '4', '6', '8'], self::attributes($page, $form . '//select[@name="per"]//option', 'value'));
         self::assertSame(['27-63'], self::attributes($page, $form . '//select[@name="per"]//option[@selected]', 'value'), 'the stickers, unless something else is chosen');
-        self::assertSame(['27-63', '27-70'], self::attributes($page, $form . '//option[@data-stickers]', 'value'), 'what shows "Start at sticker"');
+        self::assertSame(['27-63'], self::attributes($page, $form . '//option[@data-stickers]', 'value'), 'what shows "Start at sticker"');
         self::assertSame(['1'], self::attributes($page, $form . '//input[@name="first"]', 'value'));
         self::assertSame(0, self::many($page, $form . '//input[@name="first"][@maxlength]'), 'a pasted " 27" is never cut to " 2", a sticker already used');
         self::assertSame(1, self::many($page, $form . '//p[@id="labels-hint"]'));
@@ -484,23 +484,20 @@ final class BondEasyFixTest extends KernelUiTestCase
         $used = $get(['per' => '27-63', 'first' => '5', 'place' => [$a1, $a3]]);
         [$x5, $y5] = $at($used->body, 'A1');
         self::assertEqualsWithDelta([66.0 * 72 / 25.4, 29.6 * 72 / 25.4], [$x5 - $x1, $y1 - $y5], 0.1);
-        $over = $get(['per' => '27-70', 'first' => '27', 'place' => [$a1, $a3]]);
+        $over = $get(['per' => '27-63', 'first' => '27', 'place' => [$a1, $a3]]);
         self::assertSame(2, preg_match_all('#/Type\s*/Page\b#', $over->body), 'the last sticker, then a new sheet');
-        // the other size lies elsewhere: its first sticker's middle is 4 mm more to the left (35 for 39) and its words start 9.4 mm higher (8.9 for 18.3)
-        [$x70, $y70] = $at($get(['per' => '27-70', 'first' => '1', 'place' => [$a1]])->body, 'A1');
-        self::assertEqualsWithDelta([-4.0 * 72 / 25.4, 9.4 * 72 / 25.4], [$x70 - $x1, $y70 - $y1], 0.1);
         // nothing chosen in the address, or a sheet CW does not know: the stickers from the first one
-        foreach ([[], ['per' => '3'], ['per' => '27-64']] as $q) {
+        foreach ([[], ['per' => '3'], ['per' => '27-70']] as $q) { // 27-70: tried on the practice site and taken out (the owner, 24 Dec 2026)
             $plain = $get($q + ['place' => [$a1]]);
             self::assertSame(200, $plain->status, $plain->describe());
             self::assertSame([$x1, $y1], $at($plain->body, 'A1'));
         }
         // no such sticker: asked again, the sheet, the number and the ticks kept
         foreach (['0', '28', '-1', '2.5', 'x', '1 2', '', '007', '"><script>x</script>'] as $bad) { // '' = the box emptied: never read as 1 either
-            $asked = $get(['per' => '27-70', 'first' => $bad, 'place' => [$a1, $a3]]);
+            $asked = $get(['per' => '27-63', 'first' => $bad, 'place' => [$a1, $a3]]);
             self::assertSame(422, $asked->status, $bad);
             self::assertStringContainsString(Words::BOND_ERROR['bad_first_sticker'], $asked->text());
-            self::assertSame(['27-70'], self::attributes($asked, $form . '//option[@selected]', 'value'));
+            self::assertSame(['27-63'], self::attributes($asked, $form . '//option[@selected]', 'value'));
             self::assertSame([$bad], self::attributes($asked, $form . '//input[@name="first"]', 'value'));
             self::assertSame([$a1, $a3], self::attributes($asked, '//input[@name="place[]"][@checked]', 'value'));
         }
@@ -525,7 +522,7 @@ final class BondEasyFixTest extends KernelUiTestCase
         $none = $get(['per' => '8', 'first' => '1']);
         self::assertSame(422, $none->status);
         self::assertSame(['8'], self::attributes($none, $form . '//option[@selected]', 'value'));
-        self::assertSame(['1'], self::attributes($get(['per' => '27-70']), $form . '//input[@name="first"]', 'value'), 'an address without a number: 1 in the box');
+        self::assertSame(['1'], self::attributes($get(['per' => '27-63']), $form . '//input[@name="first"]', 'value'), 'an address without a number: 1 in the box');
     }
 
     /** Tester 2, L16: an item only in a basket not paid yet is nothing to do: counted in the line under the list, not a row. */

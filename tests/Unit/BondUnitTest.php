@@ -196,11 +196,10 @@ final class BondUnitTest extends TestCase
     /**
      * CW-1312 (the owner, 24 Dec 2026: "i will be priinting in a4 sheet the sticker wew can peal off. 3 columns and 9 rows"): the sheets of stickers.
      * Where each sticker lies is written here by hand from the makers' measurements (Label Planet LP27/63 = Avery L4737: 63.5 x 29.6 mm, 7.25 from the
-     * left, 15.3 from the top, 66 across, 29.6 down; LP27/70S: 70 x 31.95 mm, 0 from the left, 4.725 from the top, no gaps), never from PdfWriter's own list.
+     * left, 15.3 from the top, 66 across, 29.6 down), never from PdfWriter's own list. The 70 x 32 mm sheet was tried and taken out by the owner the same day.
      */
     private const STICKER_SHEETS = [
         '27-63' => ['w' => 63.5, 'h' => 29.6, 'left' => 7.25, 'top' => 15.3, 'across' => 66.0, 'down' => 29.6],
-        '27-70' => ['w' => 70.0, 'h' => 31.95, 'left' => 0.0, 'top' => 4.725, 'across' => 70.0, 'down' => 31.95],
     ];
 
     public function testTheStickersLieOnTheSheetTheyPeelFrom(): void
@@ -277,7 +276,7 @@ final class BondUnitTest extends TestCase
                 }
             }
         }
-        foreach ([['27-64', 1], ['27', 1], ['27-63', 0], ['27-63', 28]] as [$sheet, $first]) {
+        foreach ([['27-70', 1], ['27-64', 1], ['27', 1], ['27-63', 0], ['27-63', 28]] as [$sheet, $first]) {
             try {
                 (new PdfWriter('x', '', true, false))->stickers($labels, $sheet, $first);
                 self::fail("refused: {$sheet} from {$first}");
