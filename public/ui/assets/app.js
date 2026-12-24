@@ -7372,6 +7372,7 @@
       }
       if (waiting) { // the list someone is in is not taken from them (SC13), nor the keys they type, nor their click (SC15)
         asks = function () { choose(field, words, then, stands); };
+        asks.over = function () { return !!stands && !stands(); }; // answered by hand, or its line changed: no longer said
         return;
       }
       if (stands && !stands()) {
@@ -7402,6 +7403,8 @@
         if (ask && !on.opened() && !busy()) {
           asks = null;
           ask();
+        } else if (ask && !on.opened() && ask.over()) {
+          tellNotes();
         }
       }, 0);
     };
