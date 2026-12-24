@@ -296,7 +296,11 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         $form = $all->form('/ui/purchasing/reorder/draft');
         self::assertSame((string) $s['a'], $form['hidden_seen']);
         // Low-stock warnings are not about buying: it stays there.
-        self::assertStringContainsString('Blue Razz', $web->get('/ui/purchasing/reorder/low-stock')->text());
+        $low = $web->get('/ui/purchasing/reorder/low-stock');
+        self::assertStringContainsString('Blue Razz', $low->text());
+        $said = fn (int $sku): string => self::squeeze((new \DOMXPath($low->dom()))->query('//table[contains(@class, "low-stock")]/tbody/tr[th/a[@href="/ui/purchasing/reorder/items/' . $sku . '"]]')->item(0));
+        self::assertStringContainsString('Hidden until ' . self::short('+7 days') . ': Elux Wholesale has none (Buyer 1, ' . self::short('now') . ').', $said($s['a']), 'the words there too');
+        self::assertStringNotContainsString('has none', $said($s['b']));
         self::assertStringContainsString('Elux Wholesale has none', $web->get('/ui/purchasing/reorder/items/' . $s['a'])->text());
         // The website stock's list leaves it out too.
         $site = $web->get('/ui/purchasing/reorder', ['stock' => 'site']);
@@ -476,6 +480,56 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::REORDER_ROW['kept_changed'], self::squeeze(self::row($two, $s['b'])));
         self::assertStringNotContainsString(Words::REORDER_ROW['kept_changed'], self::squeeze(self::row($two, $s['c'])));
         self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM purchase_order WHERE source = 'reorder'"));
+    }
+
+    /** The page a refused press draws has the press's address, which takes no GET: its filter bar goes to the list's own (it answered 405). */
+    public function testTheFilterBarWorksAfterARefusedPress(): void
+    {
+        $this->listScenario();
+        $web = $this->signIn($this->uiUser('purchasing_manager'));
+        $page = $web->get('/ui/purchasing/reorder', ['brand' => 'elux']);
+        $form = array_filter($page->form('/ui/purchasing/reorder/draft'), static fn (string $k): bool => !str_starts_with($k, 'pick_'), ARRAY_FILTER_USE_KEY);
+        foreach (['draft' => $web->post('/ui/purchasing/reorder/draft', $form), 'later' => $web->post('/ui/purchasing/reorder/later', ['later' => 'x'] + $form), 'list' => $page] as $what => $r) {
+            self::assertSame($what === 'list' ? 200 : 422, $r->status, $r->describe());
+            self::assertSame('/ui/purchasing/reorder', (new \DOMXPath($r->dom()))->evaluate('string(//form[contains(@class, "toolbar")]/@action)'), $what);
+        }
+        self::assertSame(200, $web->get('/ui/purchasing/reorder', ['show' => 'all', 'stock' => 'cw'])->status);
+    }
+
+    /** A refused press: a ticked row that is not on the page any more is named, with the amount; an amount nobody typed follows the list (RF7). */
+    public function testARefusedPressNamesWhatIsGoneAndKeepsOnlyWhatWasTyped(): void
+    {
+        $s = $this->listScenario();
+        $web = $this->signIn($this->uiUser('buyer'));
+        $page = $web->get('/ui/purchasing/reorder');
+        $form = $page->form('/ui/purchasing/reorder/draft');
+        $was = $form['packs_' . $s['a']];
+        self::assertStringContainsString($s['a'] . ':' . $was, $form['suggested_seen']);
+        self::assertSame($was, (new \DOMXPath($page->dom()))->evaluate('string(//input[@name="packs_' . $s['a'] . '"]/@data-rl-amount)'), 'the page knows what was suggested');
+        self::assertSame(1, (new \DOMXPath($page->dom()))->query('//p[@data-rl-gone][@hidden][. = ""]')->length, 'nothing is gone');
+        // Meanwhile: A sells more, and someone hides B.
+        self::$db->exec("UPDATE reorder_line_detail SET line = JSON_SET(line, '$.packs', CAST(? AS UNSIGNED)) WHERE sku_id = ?", [(int) $was + 2, $s['a']]);
+        (new ReorderLater(self::$db))->hide($this->staffUser('buyer'), $s['b'], (int) $s['s1']['id'], 7, Clock::db(Clock::now()));
+        $bad = ['packs_' . $s['c'] => '2.5', 'packs_' . $s['b'] => '12'];
+        $r = $web->post('/ui/purchasing/reorder/draft', $bad + $form);
+        self::assertSame(422, $r->status, $r->describe());
+        $now = $r->form('/ui/purchasing/reorder/draft');
+        self::assertSame([(string) ((int) $was + 2), '2.5'], [$now['packs_' . $s['a']], $now['packs_' . $s['c']]], 'nobody typed A\'s; C\'s stays as typed');
+        self::assertSame(['pick_' . $s['a'], 'pick_' . $s['c']], self::ticked($r), 'the ticks stay');
+        self::assertNotContains($s['b'], self::skus($r));
+        $gone = fn (UiResponse $r): string => self::squeeze((new \DOMXPath($r->dom()))->query('//p[@data-rl-gone][not(@hidden)]')->item(0));
+        self::assertSame('1 product you ticked is not on this page any more, so it is not ticked: Elux Legend Cola (you had 12).', $gone($r));
+        // Typed: kept, also when it is what the list suggested then no more. A page drawn before this release sends no `suggested_seen`: as it was sent.
+        $typed = $web->post('/ui/purchasing/reorder/draft', ['packs_' . $s['a'] => '9'] + $bad + $form)->form('/ui/purchasing/reorder/draft');
+        self::assertSame('9', $typed['packs_' . $s['a']]);
+        $old = $web->post('/ui/purchasing/reorder/draft', $bad + array_diff_key($form, ['suggested_seen' => 1]))->form('/ui/purchasing/reorder/draft');
+        self::assertSame($was, $old['packs_' . $s['a']]);
+        // An unticked row that is gone is not named; the whole list gone: still said.
+        self::assertSame('', $gone($web->post('/ui/purchasing/reorder/draft', $bad + array_diff_key($form, ['pick_' . $s['b'] => 1]))));
+        $empty = $web->post('/ui/purchasing/reorder/draft', ['q' => 'nothing like this'] + $bad + $form);
+        self::assertSame([], self::skus($empty));
+        self::assertStringStartsWith('3 products you ticked are not on this page any more, so they are not ticked: ', $gone($empty));
+        self::assertStringContainsString('Lost Mary BM600 Grape (you had 2.5)', $gone($empty));
     }
 
     /** Without the script: Enter in a box presses the form's first button, which is shut, so nothing is sent; every row button names its own address. */

@@ -12,6 +12,7 @@ use CW\Files\FileStore;
 use CW\Files\LocalFileStorage;
 use CW\Invoices\SupplierInvoices;
 use CW\Output\PdfWriter;
+use CW\PurchaseOrders\PoMath;
 use CW\PurchaseOrders\PurchaseOrders;
 use CW\Receiving\GoodsReceipts;
 use CW\Reorder\ReorderLines;
@@ -22,6 +23,7 @@ use CW\Tests\Support\KernelBrowser;
 use CW\Tests\Support\KernelUiTestCase;
 use CW\Tests\Support\UiResponse;
 use CW\Ui\DocGrid;
+use CW\Ui\Html;
 use CW\Ui\Words;
 
 /**
@@ -343,6 +345,56 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         self::assertSame(0, self::nodes($two, '//button[@data-kg-fetch-more]'));
     }
 
+    /** "Show more" of a list that changed since its first page: it starts from the top again, so no product is left out (RF10). */
+    public function testTheNextPageOfAListThatChangedStartsFromTheTop(): void
+    {
+        $s = $this->listScenario();
+        $ids = [];
+        for ($i = 0; $i < 204; $i++) {
+            $ids[] = $this->brandItem(sprintf('Many %03d', $i), 'Many');
+        }
+        $web = $this->signIn($this->uiUser('buyer'));
+        $q = ['supplier' => (string) $s['s1']['id'], 'brand' => 'Many'];
+        $root = static fn (UiResponse $r, string $a): string => (string) (new \DOMXPath($r->dom()))->evaluate('string(//div[@data-fetch-fragment]/@' . $a . ')');
+        $one = $web->get(self::PO, $q);
+        $seen = $root($one, 'data-seen');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', $seen);
+        $two = $web->get(self::PO, $q + ['page' => '2', 'seen' => $seen]);
+        self::assertSame(array_slice($ids, 100, 100), array_keys(self::rows($two)));
+        self::assertSame(['2', false], [$root($two, 'data-page'), self::nodes($two, '//div[@data-again]') > 0]);
+        self::assertSame(array_slice($ids, 200), array_keys(self::rows($web->get(self::PO, $q + ['page' => '3', 'seen' => $root($two, 'data-seen')]))));
+        // Another order of the same products on the pages read: nothing is missed, so nothing starts again.
+        self::$db->exec("UPDATE sku SET name = 'Many 0005' WHERE id = ?", [$ids[50]]);
+        self::assertSame(array_slice($ids, 100, 100), array_keys(self::rows($web->get(self::PO, $q + ['page' => '2', 'seen' => $seen]))));
+        // A product of page 2 is on page 1 now: the 100th of page 1 is on page 2, and page 2 alone would leave the one that moved out.
+        self::$db->exec("UPDATE sku SET name = 'Many 0006' WHERE id = ?", [$ids[150]]);
+        $again = $web->get(self::PO, $q + ['page' => '2', 'seen' => $seen]);
+        self::assertSame(['1', 1, 100, 'Showing 100 of 204.'], [$root($again, 'data-page'), self::nodes($again, '//div[@data-again]'), count(self::rows($again)),
+            self::squeeze((new \DOMXPath($again->dom()))->query('//*[@data-fetch-count]')->item(0))], 'from the top');
+        self::assertArrayHasKey($ids[150], self::rows($again));
+        self::assertNotSame($seen, $root($again, 'data-seen'));
+        // A page left open over this release sends none: as before. Nonsense is another list.
+        self::assertCount(100, self::rows($web->get(self::PO, $q + ['page' => '2'])));
+        self::assertSame('1', $root($web->get(self::PO, $q + ['page' => '2', 'seen' => 'x']), 'data-page'));
+    }
+
+    /** Every pack a product has at the supplier is on its row, so a tick for one of them is known to be right still when another one is shown (RF10). */
+    public function testARowNamesEveryPackTheSupplierHasOfIt(): void
+    {
+        $s = $this->listScenario();
+        $s1 = (int) $s['s1']['id'];
+        $b = (int) $s['si']['b']['id'];
+        $case = (int) $this->reorderSupplierItem($s['buyer'], $s1, $s['b'], 50, '38.00', ['supplier_code' => 'ELX-B50'])['id'];
+        $web = $this->signIn($this->uiUser('buyer'));
+        $packs = fn (array $q): array => array_map(static fn (\DOMElement $r): array => [$r->getAttribute('data-si'), $r->getAttribute('data-packs')],
+            self::rows($web->get(self::PO, $q + ['supplier' => (string) $s1, 'by' => ''])));
+        self::assertSame([$s['b'] => [(string) $b, "{$b}:10 {$case}:50"]], $packs(['q' => 'cola']));
+        self::assertSame([$s['b'] => [(string) $case, "{$b}:10 {$case}:50"]], $packs(['q' => 'ELX-B50']), 'the case by its code: the other one is named too');
+        self::assertSame([$s['d'] => ['', '']], $packs(['q' => 'mint']), 'none on file');
+        self::$db->exec('UPDATE supplier_item SET is_active = 0 WHERE id = ?', [$case]);
+        self::assertSame([$s['b'] => [(string) $b, "{$b}:10"]], $packs(['q' => 'cola']));
+    }
+
     // ---- an invoice (RF10) --------------------------------------------------------------------------------------------------------------
 
     public function testAnInvoicesListSuggestsNothingAndTakesThePriceOnFile(): void
@@ -394,6 +446,11 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         self::assertSame($n, self::num('SELECT COUNT(*) FROM document'));
         self::assertSame(1, self::nodes($r, '//tr[@data-kg-new][@data-si="' . $z . '"][@data-kg-fetched="24"][@data-kg-suggested="120"][contains(@class, "kg-bad")]'));
         self::assertStringContainsString(Words::BUY_ERROR['pack_changed'], $r->text());
+        self::assertSame(1, self::nodes($r, '//form[@id="po-form"][@data-kg-packs]'), 'the page reads its list again by itself');
+        self::assertStringContainsString('take its line out, then add it again', Words::BUY_ERROR['pack_changed']);
+        $this->setting('po.draft_look', '"form"');
+        self::assertSame(1, self::nodes($post([['si' => $z, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 120]]), '//form[@id="po-form"][@data-kg-packs]'), 'the old look too');
+        $this->setting('po.draft_look', '"paper"');
         self::assertSame(303, $post([['si' => $z, 'q' => '4', 'p' => '45.00']])->status, 'a line of the product box as before');
         // Never more lines than the page can open again: 28 fields and 4 a line, under 1000.
         $many = static fn (int $k, array $more = ['f' => 10, 's' => 0]): array => array_fill(0, $k, ['si' => $b, 'q' => '1', 'p' => '8.00'] + $more);
@@ -401,6 +458,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         $r = $post($many(243));
         self::assertSame([422, $n], [$r->status, self::num('SELECT COUNT(*) FROM document')], $r->describe());
         self::assertStringContainsString(Words::BUY_ERROR['no_room'], $r->text());
+        self::assertSame(0, self::nodes($r, '//form[@data-kg-packs]'), 'only when a pack changed');
         self::assertSame(303, $post($many(242))->status);
         self::assertSame(303, $post($many(243, []))->status, 'typed lines as before');
         // Not the page's own shape: refused, never read half.
@@ -425,6 +483,8 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         $r = $post([['si' => $a, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 0]]);
         self::assertSame([409, $n], [$r->status, self::num('SELECT COUNT(*) FROM document')], $r->describe());
         self::assertStringContainsString(Words::INVOICE_ERROR['pack_changed'], $r->text());
+        self::assertSame(1, self::nodes($r, '//form[@id="pi-form"][@data-kg-packs]'));
+        self::assertStringContainsString('take its line out, then add it again', Words::INVOICE_ERROR['pack_changed']);
         self::assertSame(1, self::nodes($r, '//tr[@data-kg-new][@data-si="' . $a . '"][@data-kg-fetched="24"][contains(@class, "kg-bad")]'));
         $many = static fn (int $k, array $more = ['f' => 10, 's' => 0]): array => array_fill(0, $k, ['si' => $b, 'q' => '1', 'p' => '8.00'] + $more);
         $r = $post($many(476));
@@ -476,6 +536,24 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         // The product box as before: the same product again adds to its line.
         self::assertSame(200, $send(['si' => (string) $a, 'packs' => '1', 'price' => '45.00', 'more' => '1'])->status);
         self::assertSame(5, (int) $lines()[1]['packs']);
+        // Refused as a line: the words are about this product, never a line's number, a line to take out, or "nothing was saved" (the others were).
+        $z = (int) $this->reorderSupplierItem($s['buyer'], $s1, $new = $this->brandItem('Elux Legend Kiwi', 'Elux'), 24, '45.00')['id'];
+        $said = function (array $f) use ($send, $fetch, $z): string {
+            $r = $send($f + ['si' => (string) $z] + $fetch);
+            self::assertContains($r->status, [409, 422], $r->describe());
+            return self::squeeze((new \DOMXPath($r->dom()))->query('//div[@data-live-part="conflict"]/p')->item(0));
+        };
+        self::$db->exec('UPDATE supplier_item SET is_active = 0 WHERE id = ?', [$z]);
+        self::assertSame(Words::FETCH['no_supply'], $said([]));
+        self::assertStringContainsString('Remove the line', $said(['fetch' => '']), 'the product box: as before');
+        self::$db->exec('UPDATE supplier_item SET is_active = 1 WHERE id = ?', [$z]);
+        self::$db->exec('UPDATE sku SET merged_into_sku_id = ? WHERE id = ?', [$s['a'], $new]);
+        self::assertSame(Words::FETCH['joined'], $said([]));
+        self::$db->exec('UPDATE sku SET merged_into_sku_id = NULL WHERE id = ?', [$new]);
+        self::assertSame('Not added: ' . sprintf(Words::LINE_FIELD['pack_price'], Html::money(intdiv(PoMath::MAX_PACK_PRICE_E4, 10_000))), $said(['price' => '9999999999']));
+        foreach (['no_supply', 'joined'] as $w) {
+            self::assertDoesNotMatchRegularExpression('/line \d|%s|the line|nothing was saved/i', Words::FETCH[$w]);
+        }
         // Not the page's shape.
         foreach ([['supplier' => ''], ['upp' => '0'], ['suggested' => '1.5'], ['charge' => '5.00']] as $bad) {
             self::assertSame(400, $send($bad + $fetch)->status, json_encode($bad) ?: '');
