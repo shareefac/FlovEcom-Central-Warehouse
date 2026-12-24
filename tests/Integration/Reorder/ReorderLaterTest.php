@@ -55,7 +55,7 @@ final class ReorderLaterTest extends ArrivalsTestCase
         return $out;
     }
 
-    private static function audits(string $action): int
+    private static function auditRows(string $action): int
     {
         return (int) self::$db->value('SELECT COUNT(*) FROM audit_log WHERE action = ?', [$action]);
     }
@@ -77,7 +77,7 @@ final class ReorderLaterTest extends ArrivalsTestCase
         self::assertSame([$s['b']], array_keys($this->later('2026-12-24 12:00:00')->now([$s['b'], $s['a']])));
         self::assertSame([], $this->later('2026-12-24 12:00:00')->now([$s['a']]));
         self::assertSame([], $this->later('2026-12-24 12:00:00')->now([]));
-        self::assertSame(2, self::audits('reorder.later'));
+        self::assertSame(2, self::auditRows('reorder.later'));
     }
 
     public function testGoodsBookedOrOnTheirWaySinceBringItBack(): void
@@ -155,7 +155,7 @@ final class ReorderLaterTest extends ArrivalsTestCase
         // Delivered since the person looked.
         $this->came($desk, $s1, [self::row($s['b'], '0.8000', 1, 10)], 0);
         $this->refusedCode('later_delivered', fn () => $this->later()->hide($s['buyer'], $s['b'], $s1, 7, self::seen('-5 minutes')));
-        self::assertSame([[], 0, 0], [$this->hides(), (int) self::$db->value('SELECT COUNT(*) FROM reorder_later'), self::audits('reorder.later')], 'nothing was written');
+        self::assertSame([[], 0, 0], [$this->hides(), (int) self::$db->value('SELECT COUNT(*) FROM reorder_later'), self::auditRows('reorder.later')], 'nothing was written');
     }
 
     public function testTwoPeopleAndShowItAgain(): void
@@ -165,18 +165,18 @@ final class ReorderLaterTest extends ArrivalsTestCase
         $seen = self::seen('-1 minute');
         $this->later()->hide($s['buyer'], $s['b'], $s1, 3, $seen);
         $this->later()->hide($s['buyer'], $s['b'], $s1, 3, $seen); // the same press twice
-        self::assertSame(1, self::audits('reorder.later'));
+        self::assertSame(1, self::auditRows('reorder.later'));
         $manager = $this->staffUser('purchasing_manager');
         $r = $this->later()->hide($manager, $s['b'], $s1, 14, self::seen('-30 seconds'));
         self::assertSame(self::day('+14 days'), $r['until'], 'the last press counts, and the row says whose it is');
         self::assertSame([(string) self::$db->value('SELECT display_name FROM staff_user WHERE id = ?', [$manager->staffUserId]), 14],
             [$this->later()->now()[$s['b']]['by'], $this->later()->now()[$s['b']]['days']]);
-        self::assertSame([1, 2], [(int) self::$db->value('SELECT COUNT(*) FROM reorder_later'), self::audits('reorder.later')]);
+        self::assertSame([1, 2], [(int) self::$db->value('SELECT COUNT(*) FROM reorder_later'), self::auditRows('reorder.later')]);
         self::assertSame('Elux Legend Cola', $this->later()->again($s['buyer'], $s['b'])['name'] ?? null);
         self::assertSame([], $this->hides());
-        self::assertSame([self::day('today'), 1], [(string) self::$db->value('SELECT until_on FROM reorder_later'), self::audits('reorder.later_end')], 'kept, ended today');
+        self::assertSame([self::day('today'), 1], [(string) self::$db->value('SELECT until_on FROM reorder_later'), self::auditRows('reorder.later_end')], 'kept, ended today');
         self::assertNotNull($this->later()->again($s['buyer'], $s['b']), 'already back: nothing to do, no error');
-        self::assertSame(1, self::audits('reorder.later_end'));
+        self::assertSame(1, self::auditRows('reorder.later_end'));
         $this->later()->hide($s['buyer'], $s['b'], $s1, 7, self::seen('-1 second'));
         self::assertSame([$s['b'] => true], $this->hides(), 'hidden again the same day');
     }
