@@ -198,6 +198,8 @@ final class FetchItemsScreensTest extends KernelUiTestCase
             self::assertSame($order ? 1 : 0, $x->query('.//input[@data-kg-fetch-need][@checked]', $panel)->length, $path);
             self::assertSame($order ? 0 : 1, substr_count(self::squeeze($panel), Words::FETCH['from']), $path);
             self::assertFalse($panel->hasAttribute('data-open'));
+            // A document not made yet says the newest one there is: only a newer one can be the one its form makes (the ticks kept, RF10).
+            self::assertSame(str_ends_with($path, '/new') ? (string) $draft->id : null, $panel->hasAttribute('data-newest') ? $panel->getAttribute('data-newest') : null, $path);
             self::assertStringNotContainsString('Add multiple', $page->body);
             // The page's own rule of how many lines it can hold, for the page to work out itself.
             $fit = json_decode((string) $x->evaluate('string(//table[@data-kg-grid]/@data-kg-fit)'), true);

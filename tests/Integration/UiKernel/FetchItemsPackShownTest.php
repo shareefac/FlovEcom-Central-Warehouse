@@ -141,6 +141,65 @@ final class FetchItemsPackShownTest extends KernelUiTestCase
         // A line of the product box says no pack: this supplier's own, as before.
         self::assertSame(303, $post([array_diff_key($line, ['f' => 1, 's' => 1])], $s1)->status);
         self::assertSame([[7, 12]], self::saved('sinv_line'));
+        // On a draft of a supplier that has none, moved to one that sells it by the 12: refused, and the words name that reason too.
+        $d = $si->createDraft($desk, 'invoice', $s2, []);
+        $before = self::counted();
+        $r = $web->post("/ui/purchasing/invoices/{$d->id}/lines", [DocGrid::FIELD => json_encode([$line]), 'supplier_id' => (string) $s1, 'action' => 'save']
+            + $web->get("/ui/purchasing/invoices/{$d->id}")->form('/lines', true));
+        self::assertRefused($r, Words::INVOICE_ERROR, $before, '@data-sku="' . $s['d'] . '"', 'the supplier changed');
+        $said = (new \DOMXPath($r->dom()))->query('//tr[@data-kg-new]//*[contains(@class, "kg-error")]');
+        self::assertStringContainsString('the supplier changed', (string) $said->item(0)?->textContent);
+    }
+
+    // ---- items per pack typed by the person ------------------------------------------------------------------------------------------------
+
+    /** On an order a product not set up with the supplier has its items per pack in a box of its own (LP11): the pack typed there is the one shown. */
+    public function testAPackThePersonTypedOnAnOrdersLineOfTheListIsTheirs(): void
+    {
+        $s = $this->listScenario();
+        [$s1, $s2, $d] = [(int) $s['s1']['id'], (int) $s['s2']['id'], (int) $s['d']];
+        $web = $this->signIn($this->uiUser('buyer'));
+        $pos = new PurchaseOrders(self::$db, self::docs());
+        $line = ['sku' => $d, 'u' => 10, 'q' => '3', 'p' => '12.00', 'f' => 1, 's' => 30];
+        $stored = static fn (?int $id = null): array => array_map(static fn (array $l): string => "{$l['sku_id']}: {$l['packs']}x{$l['units_per_pack']}@{$l['pack_price']} of {$l['suggested_units']}"
+            . ($l['supplier_item_id'] === null ? '' : ', set up'), self::$db->all('SELECT dl.sku_id, pl.packs, pl.units_per_pack, pl.pack_price, pl.suggested_units, pl.supplier_item_id FROM po_line pl '
+            . 'JOIN document_line dl ON dl.document_id = pl.document_id AND dl.line_no = pl.line_no WHERE pl.document_id = ? ORDER BY pl.line_no', [$id ?? self::num('SELECT MAX(document_id) FROM po_line')]));
+        $new = fn (array $over = []): UiResponse => $web->post('/ui/purchasing/orders', $over + ['supplier_id' => (string) $s1, 'action' => 'save', DocGrid::FIELD => json_encode([$line])]
+            + $web->get('/ui/purchasing/orders/new')->form('/ui/purchasing/orders'));
+        $draft = function (array $lines) use ($pos, $s, $s1): int {
+            $made = $pos->createDraft($s['buyer'], $s1, []);
+            return $pos->saveDraft($s['buyer'], $made->id, $made->version, [], $lines)->id;
+        };
+        $save = fn (int $id, array $over): UiResponse => $web->post("/ui/purchasing/orders/{$id}/lines", $over + ['action' => 'save'] + $web->get("/ui/purchasing/orders/{$id}")->form('/lines'));
+        $grid = [DocGrid::FIELD => json_encode([$line])];
+        $typed = "{$d}: 3x10@12.0000 of 30";
+        // A new order, saved and confirmed at once: nothing on it is new to the person.
+        $r = $new();
+        self::assertSame([303, [$typed]], [$r->status, $r->status === 303 ? $stored() : []], $r->describe());
+        $r = $new(['action' => 'approve']);
+        self::assertSame([303, [$typed]], [$r->status, $r->status === 303 ? $stored() : []], $r->describe());
+        self::assertStringContainsString('notice=approved', (string) $r->location());
+        // A draft, saved together with a line whose typed pack is kept for the supplier; then the listed line's own pack is kept so too.
+        $id = $draft([['sku_id' => $s['e'], 'units_per_pack' => 1, 'packs' => 2, 'pack_price' => '1.50']]);
+        $r = $save($id, $grid + ['line_1_upp' => '6', 'line_1_price' => '9.00', 'line_1_save' => '1']);
+        self::assertSame([303, ["{$s['e']}: 2x6@9.0000 of , set up", $typed]], [$r->status, $stored($id)], $r->describe());
+        $r = $save($id, ['line_2_save' => '1']);
+        self::assertSame([303, "{$typed}, set up"], [$r->status, $stored($id)[1] ?? null], $r->describe());
+        self::assertSame(1, self::num('SELECT COUNT(*) FROM supplier_item WHERE supplier_id = ? AND sku_id = ? AND units_per_pack = 10', [$s1, $d]));
+        // Moved to a supplier that sells it by the 6: the 30 pieces typed, in its packs.
+        $this->reorderSupplierItem($s['buyer'], $s2, $d, 6, '7.00');
+        $id = $draft([]);
+        $r = $save($id, $grid + ['supplier_id' => (string) $s2]);
+        self::assertSame([303, 1, 1], [$r->status, count($stored($id)), preg_match("/^{$d}: 5x6@.*, set up$/", $stored($id)[0] ?? '')], $r->describe());
+        // Set up meanwhile in another pack: still what the person typed. The pack typed back to 1: as the list showed it.
+        self::$db->exec('UPDATE supplier_item SET units_per_pack = 24 WHERE supplier_id = ? AND sku_id = ?', [$s1, $d]);
+        self::assertSame([303, [$typed]], [$new()->status, $stored()]);
+        self::assertSame([303, ["{$d}: 3x1@12.0000 of 30"]], [$new([DocGrid::FIELD => json_encode([array_diff_key($line, ['u' => 1])])])->status, $stored()]);
+        // It is a line of the list all the same: the page's room is asked for it.
+        $n = self::counted();
+        $r = $new([DocGrid::FIELD => json_encode(array_fill(0, 170, $line))]);
+        self::assertSame([422, $n], [$r->status, self::counted()], $r->describe());
+        self::assertStringContainsString(Words::BUY_ERROR['no_room'], $r->text());
     }
 
     // ---- at every moment of the save (finding 2) --------------------------------------------------------------------------------------------
