@@ -9,4 +9,4 @@
   data-over-here="<?= $word('BOND', 'over_here') ?>" data-over-there="<?= $word('BOND', 'over_there') ?>" data-total="<?= $word('BOND', 'total_n') ?>" data-total-one="<?= $word('BOND', 'total_one') ?>"
   data-total-unit="<?= $word('BOND', 'total_unit') ?>" data-choose="<?= $word('BOND', 'choose') ?>" data-not-chosen="<?= $word('BOND', 'pick_not_chosen') ?>" data-on-line="<?= $word('BOND', 'pick_on_line') ?>"
   data-ticked="<?= $word('BOND', 'pick_ticked') ?>" data-no-from="<?= $word('BOND', 'pick_no_from') ?>" data-no-place="<?= $word('BOND', 'pick_no_place') ?>"
-  data-no-barcode="<?= $word('BOND', 'pick_no_barcode') ?>" data-behind="<?= $word('BOND', 'pick_behind') ?>"></div>
+  data-no-barcode="<?= $word('BOND', 'pick_no_barcode') ?>" data-label="<?= $word('BOND', 'pick_label') ?>" data-behind="<?= $word('BOND', 'pick_behind') ?>"></div>

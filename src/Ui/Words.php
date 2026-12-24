@@ -11910,6 +11910,7 @@ final class Words
         'pick_no_from' => 'This product is not on that place.',
         'pick_none_from' => 'The bond holds none of this product now.',
         'pick_no_barcode' => 'No product in this list has that barcode.',
+        'pick_label' => '%s is a place\'s label, not a product. Scan the product, or pick it from the list.',
         'pick_behind' => 'Then scan this again: %s.',
         'pick_no_item' => 'Nothing found. No item has that name, CW number or barcode.',
         'pick_off_allowed' => 'Allowed already',

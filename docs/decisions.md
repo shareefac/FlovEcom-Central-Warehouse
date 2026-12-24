@@ -26254,12 +26254,15 @@ waits for the units of that line too: it opened over them and took the figures a
 
 **SC15. What was scanned is what is saved (the outside review, 23 Dec 2026; with BE29).** A scan never becomes another place, another product or another number, and never
 vanishes without a word; in doubt nothing is filled and it is said.
-- A question of the bar (the products of A3, the places of a product) opens over nobody's keys: it waits while the cursor is in Units, or in the note with words in it, and
-  comes when they are left. "125" typed at that moment was 1 unit, and "25" a search.
+- A question of the bar (the products of A3, the places of a product) opens over nobody's keys: it waits while the cursor is in Units, in the note with words in it or in another
+  box of the page (its search), and comes when they are left. "125" typed at that moment was 1 unit, and "25" a search. Nor under a mouse button that is down: the click that
+  ends the press shut the question again, or gave it up; it comes after the click.
+- The list of a question that does not load: the code read for it is named, the question is asked again, and the scans behind that code wait for the bar (the next label
+  took its place and was told that it is the wrong one). The same code read twice is asked again.
 - The question which place a scanned product came from is its line's only while that line has that product and no place. Changed or emptied by hand meanwhile: nothing is
   asked, nothing is written on it, and a product that is on no line then is named. A choice that is on another line already leaves its own line empty, units too.
 - The units a scan was read into are asked again only when nobody typed in that box since, the same number typed again too.
-- A barcode scanned over a whole selected number: the number is known and stays, as with a label.
+- A barcode scanned over a whole selected number: the number is known and stays, as with a label. One read behind "1,200" or "1 200" is found as behind 1200, and the units are asked again.
 - The note: a product's barcode read there goes to the bar as a label does, but only a scanner's quick keys or a keyboard app's one go; pasted, typed by hand or a key held
   down it is part of the note.
 
@@ -26413,12 +26416,16 @@ A count sheet that came back has the cursor on the reason, the count or the item
 **BE29. What was scanned is what is saved: the lists and the server (the outside review, 23 Dec 2026; the scan bar's half: SC15).**
 - A whole place code ("A1-1", "a1") or a barcode (eight figures or more) with Enter takes its own row or none, in every Bond list: with C1-10 the only place left, the label C1-1 took
   it. The list stays, the text selected, and says it: not on that place, no such place, the place it comes from, no product with that barcode. The arrows and a click choose any row.
+  Where a product is asked, a place's label ("A2") names none and is said to be one: the names are searched with their spaces taken out, so the label A2 took "Papaya 20mg". New take-out's
+  bar takes it (SC11).
 - A bare number is a CW number only with exactly the six figures of a CW label (as a scan, or "named exactly"); eight or more are a barcode and never one, not even as a row ("00001236" named
   CW-001236); fewer are a row of a search, not exact. "CW-1236" and "#1236" are as before. For the Bond only: the house's SearchText did not change.
 - What a line's text names is read by one rule, for what is booked and for what a form that comes back shows (BondViews::cwNumber, and the script's parts()): "CW-" and the number as CW writes
   it, then nothing or a space. "CW-12-34" came back as CW-000012 and the next Save booked that. Text that names no item comes back exactly as it was typed.
 - A list with no answer after 5 seconds is over, as one that failed: said, a late answer dropped, and the scans behind its Enter are looked up by the bar or, on the forms without one,
   named. Typing again or opening the list again asks again.
+- On the forms without a bar, the scans read behind a line that still waits for its units (slow answers) are named under those units until the next choice; so are those behind an Enter whose
+  list was left by a press. The one half read at that moment goes on in the units, whole, and is refused there: its last figures alone would have been units.
 - More than the paid orders are short (the release list): the line that goes over it is marked, the cursor in its units (it was line 1's product).
 - The item page counts every place of an item (it stopped at 200 and said too few "more"). By item says "Being counted" when every place that holds the item is being counted: "Take out" led
   to a form with no place to choose.

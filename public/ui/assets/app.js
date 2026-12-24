@@ -5726,6 +5726,7 @@
     var later = []; // the keys pressed after that Enter (the next label): fed on when it has acted
     var chosen = false; // whether that Enter chose something
     var left = null; // words typed over a choice, their list shut by this very press: a Save it makes is held
+    var again = null; // the sentence of the scans to be read again, on a form without a scan bar (BE29)
     var active = null; // the choice the keys are on
     var ticks = null; // the ticked items of "Allow items" (below), or null
 
@@ -5795,6 +5796,26 @@
         set(start, Math.min(r.bottom + 4, Math.max(from + 8, to - 172)), wideAs, Math.max(160, Math.min(30 * rem, below)));
       }
     };
+    // Keys read behind an Enter as the scans they are; `tail`: the last one, its Enter not here yet.
+    var scansOf = function (keys) {
+      var all = keys.map(function (key) { return key === 'Enter' ? '\n' : key; }).join('').split('\n');
+      var tail = all.pop();
+      return { all: all.map(function (s) { return s.trim(); }).filter(function (s) { return s !== ''; }), tail: tail };
+    };
+    // Scans no list and no box is there for, on a form without a scan bar: named beside `el` (the units still to be typed) until the next choice (BE29).
+    var readAgain = function (scans, el) {
+      if (again) {
+        again.parentNode.removeChild(again);
+        again = null;
+      }
+      if (scans.length > 0) {
+        again = make('span', 'bond-over');
+        again.setAttribute('data-bond-behind', '');
+        again.setAttribute('role', 'status');
+        el.parentNode.appendChild(again);
+        again.textContent = fill(word('behind'), [scans.join(', ')]);
+      }
+    };
     // Shut; `back`: the cursor goes back to the field it belongs to.
     var close = function (back) {
       if (!opened) {
@@ -5821,6 +5842,9 @@
       }
       if (kept.length > 0 && bondLines && bondLines.kept) {
         bondLines.kept(kept); // New take-out: none is dropped unsaid (scan-take-out, below)
+      } else if (kept.length > 0) {
+        var on = was.box.closest('tr');
+        readAgain(scansOf(kept.concat('Enter')).all, (on && on.querySelector('input[name^="qty_"], input[data-bond-next]')) || was.face);
       }
       if (was.pick) { // opened by a scan (scan-take-out, below) and shut without a choice
         var pick = was.pick;
@@ -5923,6 +5947,9 @@
       } else {
         say(line);
       }
+      if (opened.lost) { // a question of the scan bar asked again (scan-take-out, below)
+        says.appendChild(document.createTextNode(' ' + opened.lost));
+      }
       if (ticks && opened.kind === 'tick') {
         ticks.show();
       }
@@ -5941,14 +5968,23 @@
       }
     };
     // A whole place code ("A1-1", "a1") or a barcode names its own row or none: Enter never takes another row for it, not the only one there is, and says
-    // so (BE29). The arrows and a click choose any row. '' for any other text, the sentence for these.
+    // so (BE29); where a product is asked a place's label names none ("A2" is in "Papaya 20mg", its space taken out). The arrows and a click choose any
+    // row. '' for any other text, the sentence for these.
     var notHere = function () {
       var text = find.value.trim();
-      if (opened.kind !== 'from' && opened.kind !== 'into') {
+      var places = opened.kind === 'from' || opened.kind === 'into';
+      var code = (places ? text.replace(/\s+/g, '') : text).toUpperCase(); // (words with a space, "a 2", are a product's)
+      var label = /^[A-Z]{1,2}[1-9](-[1-9][0-9]?)?$/.test(code);
+      if (!places && label) {
+        return fill(word('label'), [code]);
+      }
+      if (!rows.firstChild) {
+        return ''; // the answer's own words say it
+      }
+      if (!places) {
         return /^[0-9]{8,}$/.test(text) ? word('no-barcode') : '';
       }
-      var code = text.replace(/\s+/g, '').toUpperCase();
-      if (!/^[A-Z]{1,2}[1-9](-[1-9][0-9]?)?$/.test(code)) {
+      if (!label) {
         return '';
       }
       var out = opened.kind === 'into' ? inRow(opened.box.closest('tr'), 'from') : null; // (left out of a move's To)
@@ -5957,7 +5993,7 @@
     var enter = function () {
       var all = choices();
       var exact = Array.prototype.filter.call(rows.children, function (li) { return li.hasAttribute('data-exact'); });
-      var none = exact.length === 0 && rows.firstChild ? notHere() : '';
+      var none = exact.length === 0 ? notHere() : '';
       if (active) {
         choose(active);
       } else if (exact.length === 1) {
@@ -6039,7 +6075,7 @@
         place();
         if (pressed) {
           missed(true);
-          feed(keys, asked);
+          feed(keys, asked, true);
         }
       };
       var slow = window.setTimeout(failed, SLOW);
@@ -6094,27 +6130,27 @@
     // The keys that came after an Enter whose answer was still on its way (a scanner reads the next label within half a second), now that it has acted:
     // nothing was chosen: letters go on with the words, a whole scan is not part of them and is named, to be read again (BE29); else each one where the
     // cursor would have been: the next list, the units (figures only), the next line. The label of the only place, filled in by itself meanwhile, is that
-    // place; another label is looked up there and said.
-    var feed = function (keys, asked) {
+    // place; another label is looked up there and said. What has neither a list nor a box there (the next line's scans before this one's units) is named.
+    // `lost`: the list did not load.
+    var feed = function (keys, asked, lost) {
       if (keys.length === 0) {
         return;
       }
       if (bondLines && bondLines.feed) { // New take-out: no label is dropped there (scan-take-out, below)
-        bondLines.feed(keys, chosen, asked);
+        bondLines.feed(keys, chosen, asked, lost);
         return;
       }
       var end = keys.indexOf('Enter');
       var text = (end < 0 ? keys : keys.slice(0, end)).join('');
       var rest = end < 0 ? [] : keys.slice(end + 1);
       if (!chosen) {
-        var scans = keys.map(function (key) { return key === 'Enter' ? '\n' : key; }).join('').split('\n');
-        text = scans.pop(); // no Enter yet: the start of the next scan, or of the next word
-        scans = scans.map(function (s) { return s.trim(); }).filter(function (s) { return s !== ''; });
+        var scans = scansOf(keys);
+        text = scans.tail; // no Enter yet: the start of the next scan, or of the next word
         if (!opened) {
           return;
         }
-        if (scans.length > 0) {
-          says.textContent = (says.textContent + ' ' + fill(word('behind'), [scans.join(', ')])).trim();
+        if (scans.all.length > 0) {
+          says.textContent = (says.textContent + ' ' + fill(word('behind'), [scans.all.join(', ')])).trim();
         }
         if (text !== '') {
           find.value = ((find.selectionStart < find.selectionEnd ? '' : find.value) + text).slice(0, find.maxLength); // (nothing found: selected, these take its place)
@@ -6145,6 +6181,12 @@
       }
       var to = opened || (units ? (out && out.box.value.trim() !== '' && row === out.box.closest('tr') ? out : null) : (at ? faceOf(at) : null));
       if (!to) {
+        var over = scansOf(keys);
+        readAgain(over.all, at);
+        if (units && over.tail !== '') { // still being read: the rest of it comes here, and a barcode's last figures alone would be units
+          at.value = over.tail;
+          fire(at);
+        }
         return;
       }
       if (opened === to) {
@@ -6426,6 +6468,7 @@
     var choose = function (li, pressed) {
       var field = opened;
       chosen = true;
+      readAgain([]); // what was to be scanned again is being scanned, or was seen
       if (field.kind === 'tick') {
         ticks.turn(li, pressed);
         return;
@@ -6588,7 +6631,7 @@
       });
       refresh();
       bondLines = { form: form, panel: panel, lines: lines, used: used, add: add, inRow: inRow, put: put, parts: parts, skuOf: skuOf, open: open, close: close, place: place,
-        slow: SLOW, amount: amount, plain: plain, fire: fire, fill: fill, press: press, leave: leave, opened: function () { return opened; },
+        slow: SLOW, scansOf: scansOf, amount: amount, plain: plain, fire: fire, fill: fill, press: press, leave: leave, opened: function () { return opened; },
         held: function (ev) { return heldBack(ev, form); } }; // for the scan bar (scan-take-out, below): it fills these same lines
     });
 
@@ -6707,7 +6750,7 @@
     var last = null; // the line of the last scan that found one: the cursor goes to its units
     var notes = []; // the sentences of these scans: they stay until the next one
     var choosing = false; // the products of a place are asked: a label read meanwhile waits too
-    var asks = null; // a choice that waits until the list someone opened by hand is shut and nobody types in Units or the note (SC14, SC15)
+    var asks = null; // a choice that waits until the list someone opened by hand is shut and nobody types or presses (SC14, SC15)
     var given = null; // the scan of a place whose products were asked, given up by this very press: a Take out it makes is held
     var SLOW = on.slow;
     var LABEL = /^[a-z]{1,2}[1-9](-[1-9][0-9]?)?$/i; // a place's label
@@ -6920,14 +6963,16 @@
         }, stands);
       }
     };
-    // Whether a person is typing: the cursor in Units, or in the note with words in it. No list opens over that (SC15)
-    var typing = function () {
-      var el = document.activeElement || box;
-      return isUnits(el) || (el === remark && remark.value.trim() !== '');
+    // Whether a person is busy: the cursor in Units, in the note with words in it or in another box of the page, or a mouse button down (the click that ends
+    // it is for what was there when it began). No list opens over that (SC15)
+    var pressed = false;
+    var busy = function () {
+      var el = document.activeElement;
+      return pressed || (kbTyping(el) && el !== box && !on.panel.contains(el) && (el !== remark || remark.value.trim() !== ''));
     };
     // The list of a question of the bar, and what to do with its answer (null: shut without one). `stands`: whether its line is still as it was asked for.
     var choose = function (field, then, stands) {
-      if (on.opened() || typing()) { // the list someone is in is not taken from them (SC13), nor the keys they type (SC15)
+      if (on.opened() || busy()) { // the list someone is in is not taken from them (SC13), nor the keys they type, nor their click (SC15)
         asks = function () { choose(field, then, stands); };
         return;
       }
@@ -6941,6 +6986,10 @@
       choosing = field.kind === 'product';
       field.pick = function (li) {
         choosing = false;
+        field.lost = '';
+        if (li) { // answered: what its list did not load for is over (on.feed)
+          notes = notes.filter(function (n) { return !/^list /.test(n.once || ''); });
+        }
         then(li);
         done();
       };
@@ -6952,16 +7001,25 @@
     on.shut = function () {
       window.setTimeout(function () { // (the next list of the line may open right after it: BE23; then its units are typed first: SC14)
         var ask = asks;
-        if (ask && !on.opened() && !typing()) {
+        if (ask && !on.opened() && !busy()) {
           asks = null;
           ask();
         }
       }, 0);
     };
-    form.addEventListener('focusout', function (ev) {
-      if (asks && (isUnits(ev.target) || ev.target === remark)) {
+    document.addEventListener('focusout', function () {
+      if (asks) {
         on.shut();
       }
+    });
+    document.addEventListener('mousedown', function (ev) { pressed = ev.button === 0; }, true);
+    each(['mouseup', 'click', 'dragend', 'mousemove'], function (name) { // (a drag, a menu or the scrollbar may end a press untold: the next move tells)
+      document.addEventListener(name, function (ev) {
+        if (pressed && (name !== 'mousemove' || ev.buttons === 0)) {
+          pressed = false;
+          on.shut();
+        }
+      }, true);
     });
 
     // ---- the box ------------------------------------------------------------------------------------------------------------------------------
@@ -7017,9 +7075,24 @@
     };
     // The keys that came after an Enter in a list whose answer was still on its way (BE21), now that it has acted: they are typed where the cursor is, one after
     // the other, as they would have been (SC13): the next list, the units, the box. A code that a list opened by hand did not have goes to the bar first, which
-    // says so; words nobody chose stay in their box, marked.
-    on.feed = function (keys, chosen, asked) {
+    // says so; words nobody chose stay in their box, marked. `lost`: the list did not load. When it was a question's, the code read for it is named and the
+    // question asked again; the scans behind that code are the bar's, they would only take its place there (SC15).
+    on.feed = function (keys, chosen, asked, lost) {
       var field = on.opened();
+      if (lost && field && field.pick) {
+        var find = on.panel.querySelector('input');
+        var code = find.value.trim();
+        var cut = keys.lastIndexOf('Enter') + 1;
+        var scans = on.scansOf(keys.slice(0, cut)).all;
+        if (code !== '' && scans[0] !== code) { // (the same one read again: it is asked again)
+          field.lost = word('failed', [code]); // under the list too: on a phone it lies over the bar
+          note(field.lost, true, 'list ' + code);
+          each(scans, function (text) { ask({ text: text }); });
+          find.value = '';
+          on.fire(find);
+          keys = keys.slice(cut);
+        }
+      }
       var end = keys.indexOf('Enter');
       if (keys.length > 0 && !chosen && field && !field.pick) {
         var text = on.panel.querySelector('input').value.trim();
@@ -7053,13 +7126,9 @@
     // A list left by a press while an Enter in it waited for its answer: the scans read behind that Enter are looked up; what has no Enter yet stands in the
     // box, where Take out finds it (SC14).
     on.kept = function (keys) {
-      var scans = keys.map(function (key) { return key === 'Enter' ? '\n' : key; }).join('').split('\n');
-      box.value += scans.pop();
-      each(scans, function (text) {
-        if (text.trim() !== '') {
-          ask({ text: text.trim() });
-        }
-      });
+      var scans = on.scansOf(keys);
+      box.value += scans.tail;
+      each(scans.all, function (text) { ask({ text: text }); });
     };
     box.addEventListener('pointerdown', function () { box.setAttribute('inputmode', 'text'); }); // touched: someone types the code by hand
 
@@ -7132,7 +7201,7 @@
     // scan (`keep`), wherever the cursor was. Where that cannot be told it is left empty and asked again: never part of a number. Where units end and a
     // barcode begins cannot be told either ("30" "0123" or "300" "123").
     var takeScan = function (el) {
-      var figures = on.plain(el.value);
+      var figures = el.value.replace(/[^0-9]/g, ''); // ("1,200" and a barcode behind it: no thousands any more)
       var scan = null;
       var before = null; // how often the box was typed in before the scan, when it holds again what stood in it
       if (LETTER.test(el.value)) {
