@@ -592,7 +592,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         HookStatement::$hook = null;
         self::assertTrue($done);
         self::assertSame([409, $n, []], [$r->status, (int) self::$db->value('SELECT COUNT(*) FROM document'), self::ordered()], $r->describe());
-        self::assertStringContainsString('No draft order was made: ' . sprintf('CW-%06d', $s['a']) . ': its main supply changed after the list was shown (now Elux Wholesale, packs of 30): '
+        self::assertStringContainsString('No draft order was made: ' . sprintf('CW-%06d', $s['a']) . ': its main supply changed after the list was shown (now ' . $s['s1']['code'] . ', packs of 30): '
             . 'look at the list again.', $r->text());
         // The others as they were left; the one that changed is shown as it is now, to be looked at.
         $now = $r->form('/ui/purchasing/reorder/draft');
@@ -627,8 +627,8 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::assertStringContainsString('777', self::squeeze(self::row($page, $s['a'])));
         self::assertStringEndsWith(':' . (string) self::$db->value('SELECT read_at FROM reorder_line WHERE sku_id = ?', [$s['a']]), self::button($page, $s['a'], 7));
         // Bought for some days too; the website stock's list, worked out on the page, has the page's own time.
-        self::assertStringEndsWith(':' . (string) self::$db->value('SELECT read_at FROM reorder_line WHERE sku_id = ?', [$s['a']]),
-            self::button($web->get('/ui/purchasing/reorder', ['buy_for' => '14']), $s['a'], 7));
+        self::assertStringEndsWith(':' . (string) self::$db->value('SELECT read_at FROM reorder_line WHERE sku_id = ?', [$s['b']]),
+            self::button($web->get('/ui/purchasing/reorder', ['buy_for' => '14']), $s['b'], 7));
         self::assertGreaterThan((string) self::$db->value('SELECT MAX(read_at) FROM reorder_line'), substr(self::button($web->get('/ui/purchasing/reorder', ['stock' => 'site']), $s['c'], 7), -26));
     }
 

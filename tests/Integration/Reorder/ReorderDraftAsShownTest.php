@@ -119,7 +119,7 @@ final class ReorderDraftAsShownTest extends ReceivingTestCase
             } catch (CwException $e) {
                 $refused++;
                 self::assertSame(['supply_changed', 409, $s['a']], [$e->errorCode, $e->httpStatus, $e->detail['sku_id'] ?? null], $when . ': ' . $e->getMessage());
-                self::assertStringContainsString('its main supply changed after the list was shown (now Elux Wholesale, packs of 30): look at the list again', $e->getMessage(), $when);
+                self::assertStringContainsString('its main supply changed after the list was shown (now ' . $s['s1']['code'] . ', packs of 30): look at the list again', $e->getMessage(), $when);
                 self::assertSame($before, $count(), $when . ': no draft at all');
             } finally {
                 HookStatement::$hook = null;

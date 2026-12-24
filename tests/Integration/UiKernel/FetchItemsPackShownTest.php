@@ -246,6 +246,7 @@ final class FetchItemsPackShownTest extends KernelUiTestCase
         self::$db->exec('UPDATE supplier_item SET units_per_pack = 30 WHERE id = ?', [$a]); // since the save, by another person
         self::assertSame(1, $pos->linesNotGiven($d->id, [$given + ['pack_shown' => 24]]), 'still 24 on the page');
         self::assertSame(0, $pos->linesNotGiven($d->id, [$given + ['pack_shown' => 30]]));
+        self::$db->exec('UPDATE supplier_item SET units_per_pack = 24 WHERE id = ?', [$a]);
     }
 
     // ---- room for the lines as they are stored (finding 11) ---------------------------------------------------------------------------------
