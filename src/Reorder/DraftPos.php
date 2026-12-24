@@ -30,6 +30,9 @@ use CW\Settings;
  * tick it, so a tick is the buyer's own (I79). After the drafts the lines of the picked items are worked out again (ReorderRefresh),
  * so the list shows them on their drafts at once. A draft's lines stand in the list's order (CW-1303, RF1), not by code.
  *
+ * What a line cannot be ordered for is one rule, refusal(): the list shuts the tick box of such a line and says why, and it is asked again here (RF6). And
+ * a line somebody hid after the page was drawn ("Supplier has none", RF5; `why` later) is left out and listed, unless the page had shown it as hidden.
+ *
  * "Buy for N days" (docs/decisions.md BF6): the list shown for N sends N with the form; each line's suggestion stored with the draft
  * (`suggested_units`) is then the suggestion for N, the quantity the buyer saw. N must be within ReorderSettings::buyFor() (422 bad_buy_for).
  */
@@ -45,6 +48,29 @@ final class DraftPos
     }
 
     /**
+     * Why a line cannot go on a draft order at all, whatever its amount; null: it can. One rule for the list's tick boxes and for create().
+     *
+     * @param array<string, mixed> $l a ReorderList::lines() line
+     * @return 'merged'|'own_item'|'card_blocked'|'never'|'no_supplier'|'supplier_inactive'|'supplier_waiting'|'no_price'|null
+     */
+    public static function refusal(array $l, bool $skipNoPrice): ?string
+    {
+        $has = static fn (string $flag): bool => in_array($flag, (array) $l['flags'], true);
+        return match (true) {
+            $has('merged') => 'merged',
+            $has('own_item') => 'own_item', // a shop's own now, whatever the list showed (SP4)
+            $has('card_blocked') => 'card_blocked', // a confirmed item card that breaks a TRPR or the single-use rule (IM3, I103)
+            // Pack G (PG8): an item the list never suggests is doubtful when ticked; the order editor takes it on purpose.
+            $has('discontinued') || $has('do_not_reorder') => 'never',
+            $l['supplier_item_id'] === null => 'no_supplier',
+            $l['supplier_status'] === 'inactive' => 'supplier_inactive',
+            $l['supplier_status'] !== 'active' => 'supplier_waiting',
+            $skipNoPrice && $l['pack_price'] === null => 'no_price',
+            default => null,
+        };
+    }
+
+    /**
      * Pack PO (docs/decisions.md PO11, review finding 4): a pick may carry what the list SHOWED, `supplier_item_id` (null: no main
      * supplier) and `units_per_pack`; the screen always sends them. When the item's main supply is no longer that supplier item in
      * that pack (another supplier, another pack, none), the line is skipped (`why` changed) and listed, never ordered in what the
@@ -53,11 +79,13 @@ final class DraftPos
      * @param list<array{sku_id: int, packs: int, supplier_item_id?: ?int, units_per_pack?: int}> $picks
      * @param string $stock the list's stock source (cw | site): the suggestion stored with each line is the one the buyer saw
      * @param int|null $buyFor the days the list was bought for (BF6), or null: each supplier's order cycle
+     * @param list<int>|null $hidden the products the list showed as hidden ("Supplier has none", RF5): those may be ordered all the same; null: a caller
+     *   that shows no list (nothing is left out for it)
      * @return array{drafts: list<array{document_id: int, supplier_id: int, supplier: string, lines: int, units: int, net: string, below_minimum: bool,
      *   no_price: int}>,
      *   skipped: list<array{sku_id: int, code: string, reason: string, why?: string}>, warnings: list<string>}
      */
-    public function create(Caller $caller, array $picks, string $stock = 'cw', ?string $formKey = null, ?int $buyFor = null): array
+    public function create(Caller $caller, array $picks, string $stock = 'cw', ?string $formKey = null, ?int $buyFor = null, ?array $hidden = null): array
     {
         if (count($picks) > self::MAX_PICKS) {
             throw new CwException('too_many_lines', 'at most ' . self::MAX_PICKS . ' items at once', 422);
@@ -93,7 +121,7 @@ final class DraftPos
             throw new CwException('nothing_picked', 'tick at least one line with more than 0 packs', 422);
         }
         $skipNoPrice = ReorderSettings::engine($this->settings ?? new Settings($this->db))['skip_no_price'];
-        return $this->db->transaction(function (Db $db) use ($caller, $want, $shown, $stock, $formKey, $skipNoPrice, $buyFor): array {
+        return $this->db->transaction(function (Db $db) use ($caller, $want, $shown, $stock, $formKey, $skipNoPrice, $buyFor, $hidden): array {
             // The products' rows held to the end, in id order, BEFORE it is read whose they are (SP4): a product being given to a shop (ItemOwners::add
             // holds its row FOR UPDATE) is waited for and then left out with its reason; one given after waits for these drafts. Read committed: the
             // list below reads after the locks. The order of locks: the form's key, the products, then the suppliers, the orders and the list's lines
@@ -109,6 +137,7 @@ final class DraftPos
                 $lines[(int) $l['sku_id']] = $l;
             }
             $at = array_flip(array_keys($lines)); // the list's order (ReorderMath::compare)
+            $later = $hidden === null ? [] : array_diff_key((new ReorderLater($db))->now(array_keys($want)), array_flip($hidden));
             $skipped = [];
             $bySupplier = [];
             foreach ($want as $sku => $packs) {
@@ -122,22 +151,24 @@ final class DraftPos
                         . ($l['supplier_item_id'] === null ? 'none' : ($l['supplier'] ?? '?') . ', packs of ' . (int) $l['upp']) . '): look at the list again'];
                     continue;
                 }
-                $reason = match (true) {
-                    $l === null => 'not on the reorder list',
-                    in_array('merged', $l['flags'], true) => (string) $l['never'] . ': order that item instead',
-                    in_array('own_item', $l['flags'], true) => (string) $l['never'], // a shop's own now, whatever the list showed (SP4)
-                    // A confirmed item card that breaks a TRPR or the single-use rule blocks ordering (IM3, I103).
-                    in_array('card_blocked', $l['flags'], true) => 'blocked by its item card: ' . ItemRules::labels($l['card_blocked'])
+                $reason = match ($l === null ? 'gone' : self::refusal($l, $skipNoPrice)) {
+                    'gone' => 'not on the reorder list',
+                    'merged' => (string) $l['never'] . ': order that item instead',
+                    'own_item' => (string) $l['never'],
+                    'card_blocked' => 'blocked by its item card: ' . ItemRules::labels($l['card_blocked'])
                         . ': it cannot be ordered (correct the item card and confirm it again if it is wrong)',
-                    // Pack G (PG8): an item the list never suggests is doubtful when ticked; the order editor takes it on purpose.
-                    in_array('discontinued', $l['flags'], true) || in_array('do_not_reorder', $l['flags'], true) => 'never suggested ('
-                        . (string) $l['never'] . '): add it to an order in the order editor if you mean it',
-                    $l['supplier_item_id'] === null => 'no preferred supplier: mark one of its supplier items as preferred',
-                    $l['supplier_status'] === 'inactive' => "its preferred supplier {$l['supplier']} is inactive",
-                    $l['supplier_status'] !== 'active' => "its preferred supplier {$l['supplier']} is not approved yet",
-                    $skipNoPrice && $l['pack_price'] === null => "no price yet for its supplier item at {$l['supplier']}: record the price first",
-                    default => null,
+                    'never' => 'never suggested (' . (string) $l['never'] . '): add it to an order in the order editor if you mean it',
+                    'no_supplier' => 'no preferred supplier: mark one of its supplier items as preferred',
+                    'supplier_inactive' => "its preferred supplier {$l['supplier']} is inactive",
+                    'supplier_waiting' => "its preferred supplier {$l['supplier']} is not approved yet",
+                    'no_price' => "no price yet for its supplier item at {$l['supplier']}: record the price first",
+                    null => null,
                 };
+                if ($reason === null && ($later[$sku]['hides'] ?? false)) {
+                    $skipped[] = ['sku_id' => $sku, 'code' => $code, 'why' => 'later',
+                        'reason' => "hidden until {$later[$sku]['until']} by {$later[$sku]['by']}: {$later[$sku]['supplier']} has none"];
+                    continue;
+                }
                 if ($reason !== null) {
                     $skipped[] = ['sku_id' => $sku, 'code' => $code, 'reason' => $reason];
                     continue;

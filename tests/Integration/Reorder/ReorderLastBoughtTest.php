@@ -115,7 +115,8 @@ final class ReorderLastBoughtTest extends ArrivalsTestCase
         $g2 = $this->came($desk, $s2, [self::row($off, '4.2000', 1, 6)], 9, [], '15:00');
         $look = new LastBought(self::$db);
         $of = $look->of([$off, $s['c'], $s['d']]);
-        self::assertSame([$off => [$s2, $g2->id, 6, self::day('-9 days')], $s['c'] => [$s2, $g1->id, 1, self::day('-9 days')]],
+        ksort($of);
+        self::assertSame([$s['c'] => [$s2, $g1->id, 1, self::day('-9 days')], $off => [$s2, $g2->id, 6, self::day('-9 days')]],
             array_map(static fn (array $r): array => [$r['supplier_id'], $r['document_id'], $r['units_per_pack'], $r['on']], $of), 'the later of one day; no key without a delivery');
         $p = $look->priced([$off, $s['d']], new SupplierPrices(self::$db));
         self::assertSame(['4.2000', true, $s2], [$p[$off]['price'], $p[$off]['own'], $p[$off]['supplier_id']]);

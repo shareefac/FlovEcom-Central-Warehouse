@@ -51,7 +51,8 @@ final class ReorderBuyForUnitTest extends TestCase
         return $m + ['sku_id' => 1, 'code' => 'CW-000001', 'rate_e4' => $in['rate_e4'], 'factor_e2' => $in['factor_e2'], 'lead' => $in['lead'], 'review' => $in['review'],
             'safety' => $in['safety'], 'min_stock' => $in['min_stock'], 'max_stock' => $in['max_stock'], 'available' => $in['available'], 'on_order' => $in['on_order'],
             'in_drafts' => $in['in_drafts'], 'upp' => $in['upp'], 'moq' => $in['moq'], 'mult' => $in['mult'], 'rounding' => $in['rounding'], 'never' => $in['never'],
-            'pack_price' => $in['pack_price'], 'purchase_unit' => 'box', 'flags' => [], 'stock_source' => 'cw', 'no_supplier' => false, 'rate_raw_30_e4' => 0];
+            'pack_price' => $in['pack_price'], 'purchase_unit' => 'box', 'flags' => [], 'stock_source' => 'cw', 'no_supplier' => false, 'rate_raw_30_e4' => 0]
+            + (isset($in['round_to']) ? ['round_to' => $in['round_to']] : []); // a line stored before 0110 has none
     }
 
     /** T = ⌈d·(L+N+S)⌉ in place of ⌈d·(L+R+S)⌉; the reorder point, "urgent" and the safety stock stay what they were. */

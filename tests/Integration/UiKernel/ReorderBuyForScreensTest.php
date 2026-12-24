@@ -80,8 +80,8 @@ final class ReorderBuyForScreensTest extends KernelUiTestCase
         self::assertSame(['', '7', '14', '28'], array_column(self::choices($two), 0));
         self::assertSame(['14'], array_column(array_filter(self::choices($two), static fn (array $c): bool => $c[2]), 0));
         $form = $two->form('/ui/purchasing/reorder/draft');
-        self::assertSame(['14', '9', '5', '20', '21'], [$form['buy_for'], $form['packs_' . $s['a']], $form['packs_' . $s['b']], $form['packs_' . $s['c']], $form['packs_' . $s['d']]],
-            'the packs for 2 weeks: A 22 × 12 = 264 - 60 -> 9 boxes; B 42 -> 5; C 115 -> 20; D 21');
+        self::assertSame(['14', '9', '5', '20', '20'], [$form['buy_for'], $form['packs_' . $s['a']], $form['packs_' . $s['b']], $form['packs_' . $s['c']], $form['packs_' . $s['d']]],
+            'the packs for 2 weeks: A 22 × 12 = 264 - 60 -> 9 boxes; B 42 -> 5; C 115 -> 20; D 21 -> 20 (in 5s)');
         self::assertStringContainsString(Words::say('REORDER_BUY_FOR', 'chosen', '2 weeks'), $two->text(), 'the figures say the days chosen');
         self::assertStringContainsString(Words::say('WHY', 'cover_buy_for', 3, 14, 5, 22), $two->text(), 'A\'s Why: bought for 14 days (you chose)');
         self::assertStringContainsString('3 lead + 14 bought for (you chose, in place of 7 review) + 5 safety = 22 days', $two->text(), 'the maths');

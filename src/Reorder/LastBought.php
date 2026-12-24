@@ -20,6 +20,9 @@ use CW\Suppliers\SupplierPrices;
 final class LastBought
 {
     public const CHUNK = 500;
+    /** Goods of a delivery's line (dl, gl, its delivery gr) that came to US and were kept, not a shop's own at that moment. Its document (d) must stand: status 'posted'. */
+    public const STANDING = 'COALESCE(gl.accepted_units, 0) + COALESCE(gl.verify_units, 0) + COALESCE(gl.quarantine_units, 0) > 0 '
+        . 'AND NOT EXISTS (SELECT 1 FROM item_owner o WHERE o.sku_id = dl.sku_id AND o.from_at <= gr.received_at AND (o.to_at IS NULL OR o.to_at > gr.received_at))';
 
     public function __construct(private readonly Db $db)
     {
@@ -43,8 +46,7 @@ final class LastBought
                 . 'gr.received_at, gl.units_per_pack, gr.supplier_id, ROW_NUMBER() OVER (PARTITION BY dl.sku_id ORDER BY gr.received_at DESC, gl.document_id DESC, gl.line_no DESC) AS n '
                 . 'FROM document_line dl JOIN grn_line gl ON gl.document_id = dl.document_id AND gl.line_no = dl.line_no '
                 . "JOIN document d ON d.id = gl.document_id AND d.status = 'posted' JOIN goods_receipt gr ON gr.document_id = d.id WHERE dl.sku_id IN ({$in}) "
-                . 'AND COALESCE(gl.accepted_units, 0) + COALESCE(gl.verify_units, 0) + COALESCE(gl.quarantine_units, 0) > 0 '
-                . 'AND NOT EXISTS (SELECT 1 FROM item_owner o WHERE o.sku_id = dl.sku_id AND o.from_at <= gr.received_at AND (o.to_at IS NULL OR o.to_at > gr.received_at))) t '
+                . 'AND ' . self::STANDING . ') t '
                 . 'JOIN supplier sup ON sup.id = t.supplier_id WHERE t.n = 1', $chunk) as $r) {
                 $sku = (int) $r['sku_id'];
                 $lines[(int) $r['document_id'] . ':' . (int) $r['line_no']][] = $sku;

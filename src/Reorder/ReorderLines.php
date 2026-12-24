@@ -13,12 +13,13 @@ use CW\PurchaseOrders\PoMath;
  *
  *  page()   one page in list order (urgent, then the fastest seller, then the fewest days left, then the item: RF1), and the total. Two reads:
  *           the ids of the page from the compact rows (reorder_line, sorted as they are read), then their whole lines
- *           (reorder_line_detail, by primary key).
+ *           (reorder_line_detail, by primary key). With the total the sums of the WHOLE list (RF6), by exactly the same condition as its rows.
  *  ids()    every id in list order (the download, read in chunks with lines()).
  *  lines()  the whole lines of some ids, in the order given.
  * Filters (ReorderList::filters plus `low`): brand (the column ignores case), main supplier, words of the name, brand or code, or a CW
  * code, urgent only, below the safety stock only (whatever there is to buy), show need (something to buy) or all, and low (Low-stock
- * warnings: any, set (CW keeps a figure), own (each website keeps its own)).
+ * warnings: any, set (CW keeps a figure), own (each website keeps its own)); and two lists of ids the page gives (RF5: "Supplier has none"): `hide`, left
+ * out, and `only`, nothing but those.
  *
  * "Buy for N days" (filter `buy_for`; docs/decisions.md BF1-BF3, BF9): every listed line bought for N days in place of its order cycle.
  * The compact rows hold the inputs of a line's need (INPUTS, written by ReorderRefresh with the line), so a read of the compact rows works
@@ -65,8 +66,11 @@ final class ReorderLines
      * One page and the total. Bought for N days (`buy_for`) also `waiting`: how many lines of the filters have no inputs for N yet (BF4:
      * written by the refresh since 0061; until then such a line is never "to buy" for N, and the page says so); 0 for the usual list.
      *
-     * @param array<string, mixed> $f ReorderList::filters() (+ `low`)
-     * @return array{lines: list<array<string, mixed>>, total: int, waiting: int}
+     * `sums` is the whole list, not the page (RF6): how many are urgent, how many are not but have something to buy, what all of it costs (held at
+     * ReorderMath::VALUE_MAX_E4), how many of those to buy have no price and so are not in that cost, and how many sell 1 or more a day.
+     *
+     * @param array<string, mixed> $f ReorderList::filters() (+ `low`, `hide`, `only`)
+     * @return array{lines: list<array<string, mixed>>, total: int, waiting: int, sums: array{urgent: int, buy: int, value_e4: int, no_price: int, fast: int}}
      */
     public function page(array $f, int $page, int $size): array
     {
@@ -74,15 +78,73 @@ final class ReorderLines
         $limit = ' LIMIT ' . max(1, $size) . ' OFFSET ' . max(0, ($page - 1) * $size);
         if ($days !== null) {
             [$sql, $params, $need] = self::buyForSql($f, $days);
-            $c = (array) $this->db->one('SELECT ' . self::HINT_N . ' COUNT(*) AS n, COALESCE(SUM(' . self::PACKS_N . ' > 0), 0) AS buy, '
-                . 'COALESCE(SUM(k.ready = 0), 0) AS waiting FROM ' . $sql, $params);
+            $c = (array) $this->db->one('SELECT ' . self::HINT_N . ' COALESCE(SUM(k.ready = 0), 0) AS waiting, '
+                . self::sumsSql('k', $need ? '(' . self::PACKS_N . ' > 0)' : '1', '(' . self::PACKS_N . ' > 0)',
+                    'LEAST(CAST(' . self::PACKS_N . ' AS DECIMAL(40, 0)) * k.pack_price_e4, ' . ReorderMath::VALUE_MAX_E4 . ')') . ' FROM ' . $sql, $params);
             $ids = array_map('intval', $this->db->column(self::idsN($sql, $need) . $limit, $params));
-            return ['lines' => $this->lines($ids, $days), 'total' => (int) ($need ? $c['buy'] : $c['n']), 'waiting' => (int) $c['waiting']];
+            return ['lines' => $this->lines($ids, $days), 'total' => (int) $c['n'], 'waiting' => (int) $c['waiting'], 'sums' => self::sums($c)];
         }
         [$where, $params, $join] = self::where($f);
-        $total = (int) $this->db->value("SELECT COUNT(*) FROM reorder_line rl{$join} WHERE {$where}", $params);
+        // A shop's own product now is on the list of every product, never to buy there (lines()): not counted either.
+        $c = (array) $this->db->one('SELECT ' . self::sumsSql('rl', '1', '(rl.need = 1 AND op.sku_id IS NULL)', 'rl.value_e4', 'op.sku_id IS NULL')
+            . " FROM reorder_line rl{$join} LEFT JOIN item_owner op ON op.open_sku = rl.sku_id WHERE {$where}", $params);
         $ids = array_map('intval', $this->db->column("SELECT rl.sku_id FROM reorder_line rl{$join} WHERE {$where} " . self::ORDER . $limit, $params));
-        return ['lines' => $this->lines($ids), 'total' => $total, 'waiting' => 0];
+        return ['lines' => $this->lines($ids), 'total' => (int) $c['n'], 'waiting' => 0, 'sums' => self::sums($c)];
+    }
+
+    /**
+     * The count and the sums of a list (RF6): $keep which rows are on it, $buy which have something to buy, $value what a row costs (e4), $ours which may be urgent.
+     */
+    private static function sumsSql(string $t, string $keep, string $buy, string $value, string $ours = '1'): string
+    {
+        $urgent = "({$t}.urgent = 1 AND {$ours})";
+        return "COALESCE(SUM({$keep}), 0) AS n, COALESCE(SUM({$keep} AND {$urgent}), 0) AS urgent, COALESCE(SUM({$buy} AND NOT {$urgent}), 0) AS buy, "
+            . "LEAST(COALESCE(SUM(IF({$buy}, COALESCE({$value}, 0), 0)), 0), " . ReorderMath::VALUE_MAX_E4 . ') AS value_e4, '
+            . "COALESCE(SUM({$buy} AND {$t}.pack_price_e4 IS NULL), 0) AS no_price, COALESCE(SUM({$keep} AND {$t}.d_e6 >= 1000000), 0) AS fast";
+    }
+
+    /** @param array<string, mixed> $c @return array{urgent: int, buy: int, value_e4: int, no_price: int, fast: int} */
+    private static function sums(array $c): array
+    {
+        return ['urgent' => (int) $c['urgent'], 'buy' => (int) $c['buy'], 'value_e4' => (int) $c['value_e4'], 'no_price' => (int) $c['no_price'], 'fast' => (int) $c['fast']];
+    }
+
+    /**
+     * The same sums of lines already in hand (the website stock's list, which is worked out whole on the page).
+     *
+     * @param list<array<string, mixed>> $lines
+     * @return array{urgent: int, buy: int, value_e4: int, no_price: int, fast: int}
+     */
+    public static function sumsOf(array $lines): array
+    {
+        $s = ['urgent' => 0, 'buy' => 0, 'value_e4' => 0, 'no_price' => 0, 'fast' => 0];
+        foreach ($lines as $l) {
+            $buy = (int) $l['packs'] > 0;
+            $s['urgent'] += $l['urgent'] ? 1 : 0;
+            $s['buy'] += $buy && !$l['urgent'] ? 1 : 0;
+            $value = (int) ($l['value_e4'] ?? 0);
+            $s['value_e4'] = $s['value_e4'] > ReorderMath::VALUE_MAX_E4 - $value ? ReorderMath::VALUE_MAX_E4 : $s['value_e4'] + $value;
+            $s['no_price'] += $buy && $l['pack_price'] === null ? 1 : 0;
+            $s['fast'] += (int) $l['d_e6'] >= 1_000_000 ? 1 : 0;
+        }
+        return $s;
+    }
+
+    /**
+     * When the figures of some products were read (UTC, Clock::DB): what "Supplier has none" compares a delivery with (RF5).
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    public function readAt(array $ids): array
+    {
+        $out = [];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            foreach ($this->db->all('SELECT sku_id, read_at FROM reorder_line WHERE sku_id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk) as $r) {
+                $out[(int) $r['sku_id']] = (string) $r['read_at'];
+            }
+        }
+        return $out;
     }
 
     /**
@@ -261,6 +323,12 @@ final class ReorderLines
                 default => 'rl.supplier_id = ?',
             };
             array_push($params, ...array_fill(0, $by === 'main' ? 1 : 2, (int) $f['supplier']));
+        }
+        foreach (['only' => 'IN', 'hide' => 'NOT IN'] as $k => $in) {
+            if (is_array($f[$k] ?? null) && ($f[$k] !== [] || $k === 'only')) {
+                $where[] = $f[$k] === [] ? '1 = 0' : "rl.sku_id {$in} (" . implode(', ', array_fill(0, count($f[$k]), '?')) . ')';
+                array_push($params, ...array_map('intval', array_values($f[$k])));
+            }
         }
         $low = in_array($f['low'] ?? 'any', self::LOW, true) ? (string) ($f['low'] ?? 'any') : 'any';
         if ($low === 'set') {
