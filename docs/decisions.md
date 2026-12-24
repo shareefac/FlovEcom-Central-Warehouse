@@ -26384,7 +26384,7 @@ only the rows shown are asked.
 
 **RF4. On the way, and out for some days: said, never counted.** Goods of ours on a final supplier invoice that have not arrived (`OnTheWay`, read when
 the page is drawn) are a FLAG, as "already on a draft" is: the row says how many, which invoice and its date, and starts unticked; no amount, position,
-"Will run out" or place in the list changes, because part of it may be on an order Reorder counts already. No age limit: an old one shows its date. "It
+"Will run out" or place in the list changes, because part of it may be on an order Reorder counts already. No age limit: an old one shows its date. "That
 covers this" only from the suggested number up. A product that sells and has nothing left says since when (`OutDays`, from CW's nightly stock record, 60
 days at most: "or more"); the line stores the first DAY, so it does not change every night. Nothing is said when the record is not up to yesterday.
 
@@ -26412,5 +26412,6 @@ A row sends four fields at most (200 rows: below PHP's 1,000), so new actions ar
 **RF8. "Buy for" says the days of stock.** "2 weeks (21 days of stock)": the days chosen, delivery and spare days; "about" when some products or suppliers have
 days of their own.
 
-**RF9. Going back.** The release before this one works on 0110's database: it does not read the two new columns or the new table, and its own refresh
-leaves them as they are. Hidden products are simply on its list again.
+**RF9. Going back.** By a rollback build, as after every migration (the release before + 0110's file + `reorder_later` in its Grants): the release before
+refuses a database with a migration it has no file for. Its code runs on 0110's database: it does not read the two new columns or the new table and
+leaves them as they are; its refresh writes every line again in exact amounts, and hidden products are on its list again. Nothing else to restore.
