@@ -53,7 +53,7 @@ final class Migration0110Test extends IntegrationTestCase
         return [
             'columns' => $db->column("SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME, ':', COLUMN_TYPE, ':', IS_NULLABLE, ':', ORDINAL_POSITION) FROM information_schema.COLUMNS "
                 . 'WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1'),
-            'indexes' => $db->column("SELECT CONCAT(TABLE_NAME, '.', INDEX_NAME, ':', SEQ_IN_INDEX, ':', COLUMN_NAME) FROM information_schema.STATISTICS "
+            'indexes' => $db->column("SELECT CONCAT(TABLE_NAME, '.', INDEX_NAME, ':', SEQ_IN_INDEX, ':', COALESCE(COLUMN_NAME, EXPRESSION)) FROM information_schema.STATISTICS "
                 . 'WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1'),
             'lines' => $db->all('SELECT * FROM reorder_line ORDER BY sku_id'),
             'settings' => $db->all('SELECT setting_key, value_type, CAST(value_json AS CHAR) AS v, provisional, decision, updated_actor FROM app_setting ORDER BY setting_key'),

@@ -141,10 +141,10 @@ final class ReorderBuyForUnitTest extends TestCase
     public function testTheCompactInputs(): void
     {
         self::assertSame(['d_e6', 'lead_days', 'safety_days', 'stock_position', 'min_stock', 'max_stock', 'units_per_pack', 'moq_packs', 'multiple_packs',
-            'round_nearest', 'pack_price_e4'], ReorderLines::INPUTS);
-        self::assertSame([12_000_000, 2, 5, 102, null, null, 24, 1, 1, 0, 450_000], ReorderLines::inputs(self::line()));
-        self::assertSame([12_000_000, 2, 5, 102, 3, 90, 24, 2, 5, 1, null],
-            ReorderLines::inputs(self::line(['min_stock' => 3, 'max_stock' => 90, 'moq' => 2, 'mult' => 5, 'rounding' => 'nearest', 'pack_price' => null])));
+            'round_nearest', 'pack_price_e4', 'round_to'], ReorderLines::INPUTS);
+        self::assertSame([12_000_000, 2, 5, 102, null, null, 24, 1, 1, 0, 450_000, null], ReorderLines::inputs(self::line()), 'a line without a step: exact amounts');
+        self::assertSame([12_000_000, 2, 5, 102, 3, 90, 24, 2, 5, 1, null, 5],
+            ReorderLines::inputs(self::line(['round_to' => 5, 'min_stock' => 3, 'max_stock' => 90, 'moq' => 2, 'mult' => 5, 'rounding' => 'nearest', 'pack_price' => null])));
         self::assertSame(-8, ReorderLines::inputs(self::line(['available' => -50, 'on_order' => 42]))[3], 'stock + on order may be below 0');
     }
 
@@ -221,7 +221,7 @@ final class ReorderBuyForUnitTest extends TestCase
         $set = implode("\n", array_filter($statements, static fn (string $s): bool => str_starts_with(ltrim($s), 'SET @cw_0061')));
         self::assertStringContainsString('ALGORITHM = INSTANT', $set);
         self::assertStringContainsString("WHEN COUNT(*) = 11 THEN 'DO 0'", $set);
-        foreach (ReorderLines::INPUTS as $c) {
+        foreach (array_slice(ReorderLines::INPUTS, 0, 11) as $c) { // round_to came with 0110
             self::assertStringContainsString("ADD COLUMN {$c} ", $set, $c);
             self::assertStringContainsString("'{$c}'", $set, "{$c}: counted");
         }
