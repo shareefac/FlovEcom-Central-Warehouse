@@ -392,7 +392,8 @@ final class ItemPageScreensTest extends KernelUiTestCase
         self::assertSame([$name($vpg) => [$state('on_sale'), 'done'], $name($big) => [$state('matched'), 'needs'], $name($ef) => [$state('suggested'), 'needs'],
             $name($alt) => [$state('on_hold'), 'blocked']], self::sells($page), 'the owner\'s order of the stores, then the others');
         self::assertSame(Words::say('ITEM', 'sells_chip', $name($big), Words::say('ITEM_SELLS', 'not_on_sale', 'Draft')),
-            (string) self::xp($page)->evaluate('string(//section[contains(@class, "item-stores")]/div[@class="item-stores-list"]/div[contains(@class, "side-row")][2]/@title)'), 'why it is not on sale, in full');
+            (string) self::xp($page)->evaluate('string(//section[contains(@class, "item-stores")]/div[@class="item-stores-list"]/div[contains(@class, "side-row")][2]/p[@class="side-line"]/span[contains(@class, "tag")]/@title)'), 'why it is not on sale, in full');
+        self::assertSame(1, self::xp($page)->query('//section[contains(@class, "item-stores")]//*[@title]')->length, 'a tip only where it says more than the label (CW-1315)');
         self::assertSame(['/ui/review/listing/' . $onSale], array_slice(array_map(static fn (\DOMElement $a): string => $a->getAttribute('href'),
             iterator_to_array(self::xp($page)->query('//section[contains(@class, "item-stores")]//a[normalize-space() = "' . Words::ITEM_PAGE['listing_change'] . '"]') ?: [])), 0, 1),
             'the store product matched there, its Change');
@@ -405,6 +406,34 @@ final class ItemPageScreensTest extends KernelUiTestCase
         self::assertSame([$name($big), Words::ITEM_PAGE['match'], 'match'], [array_keys(self::sells($mapper))[1], ...self::sells($mapper)[$name($big)]]);
         self::assertSame('/ui/review/products/' . $plain . '/map?channel=vapebig', (string) self::xp($mapper)->evaluate('string(//section[contains(@class, "item-stores")]//a[normalize-space() = "'
             . Words::ITEM_PAGE['match'] . '"]/@href)'), 'the store\'s picker');
+    }
+
+    /** CW-1315 (the owner, 24 Dec 2026: "you need to only show thee variant name"; OI5): the variant's name once, its number, Change; no "1 sale = 1 product". */
+    public function testAStoreProductIsNamedOnceByItsVariantsName(): void
+    {
+        $vpg = $this->site('vapeandgo');
+        $big = $this->site('vapebig');
+        $sku = $this->item('strict', 5, 'Banana Ice 5mg');
+        $p = 'Banana Ice Nic Salt E-Liquid by Elux Legend 10ml';
+        $one = $this->profiled($vpg, '42414', ['product_title' => $p, 'variant_title' => $p . ' | 5mg'], $sku);
+        $two = $this->profiled($vpg, '42415', ['product_title' => $p, 'variant_title' => ''], $sku);
+        $box = $this->profiled($big, '13906', ['product_title' => 'Elux Legend Box', 'variant_title' => 'Elux Legend Box of 10 - 5mg'], $sku);
+        self::$db->exec('UPDATE channel_listing SET units_per_item = 10 WHERE id = ?', [$box]);
+        $cells = static function (UiResponse $r): array {
+            $xp = self::xp($r);
+            $out = [];
+            foreach ($xp->query('//section[contains(@class, "item-stores")]//div[@class="st-listing"]') ?: [] as $d) {
+                $out[] = [self::squash($xp->evaluate('string(p[@class="st-name"])', $d)), self::squash($xp->evaluate('string(p[@class="st-meta"]/span)', $d)),
+                    (string) $xp->evaluate('string(p[@class="st-meta"]/a/@href)', $d)];
+            }
+            sort($out);
+            return $out;
+        };
+        $want = [[$p, 'Variant 42415', "/ui/review/listing/{$two}"], [$p . ' | 5mg', 'Variant 42414', "/ui/review/listing/{$one}"],
+            ['Elux Legend Box of 10 - 5mg', 'Variant 13906 · 1 sale = 10 products', "/ui/review/listing/{$box}"]];
+        $page = $this->signIn($this->uiUser('viewer'))->get("/ui/items/{$sku}");
+        self::assertSame($want, $cells($page));
+        self::assertStringNotContainsString('1 sale = 1 product', self::squash(self::xp($page)->evaluate('string(//section[contains(@class, "item-stores")])')));
     }
 
     // ------------------------------------------------------------------------------------------

@@ -29,7 +29,7 @@ use CW\Tests\Support\TestDb;
  *    and an unknown code are null; the code is resolved by the commit's own rule (OrdersOnlyCodes::resolve);
  *  - the body is checked strictly (1-200 codes, strings of 1-32 printable characters, none twice, no other key, the JSON's own shape);
  *  - only an orders_only shop may ask (a website: 403 not_for_this_channel), in every mode; no Idempotency-Key needed, one sent is ignored;
- *  - nothing is written (no idempotency, listing, audit, feed, ledger or exception row);
+ *  - nothing is written (no idempotency, listing, audit, feed, ledger or exception row) but the note of what was asked for (CW-1313, OI2);
  *  - the statements of one call do not grow with the number of codes (no query per code);
  *  - the answer is ONE moment: a commit by another session between two of its reads never shows (fix round 1, HS10);
  *  - the feed's own figure SQL is byte for byte what it was (the expression is shared, not copied);
@@ -398,6 +398,76 @@ final class ItemStockRouteTest extends ApiKernelTestCase
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM orders_only_exception'), 'an unknown code asked opens no staff exception');
     }
 
+    // ---- the note of what a shop asks for (CW-1313, docs/decisions.md OI1, OI2) ---------------------------------------------------------------
+
+    /** @return list<array<string, mixed>> */
+    private static function noted(int $channel): array
+    {
+        return self::$db->all('SELECT sku_id, first_asked_at, last_asked_at FROM orders_only_item WHERE channel_id = ? ORDER BY sku_id', [$channel]);
+    }
+
+    public function testEachItemAShopAsksForIsNotedOnceAndItsTimeAtMostOnceAnHour(): void
+    {
+        [$hy, $hk] = $this->hayati();
+        $a = $this->item('strict', 9);
+        $b = $this->item('strict', 0);
+        $old = self::makeSku('Joined');
+        self::$db->exec('UPDATE sku SET merged_into_sku_id = ? WHERE id = ?', [$b, $old]);
+        $first = self::data($this->ask($hk, [self::code($a), self::code($old), 'CW-999999', 'nonsense']));
+        self::assertSame([$a, $b], array_map(static fn (array $r): int => (int) $r['sku_id'], self::noted($hy->channelId)), 'the kept item of a joined one; no code that names no item');
+        foreach (self::noted($hy->channelId) as $r) {
+            self::assertSame($r['first_asked_at'], $r['last_asked_at']);
+            self::assertLessThan(120, abs(time() - strtotime($r['last_asked_at'] . ' UTC')));
+        }
+        // asked again a minute later: the same answer, not one row written
+        $before = self::noted($hy->channelId);
+        self::assertSame($first['items'], self::data($this->ask($hk, [self::code($a), self::code($old), 'CW-999999', 'nonsense']))['items']);
+        self::assertSame($before, self::noted($hy->channelId));
+        // its time older than an hour: written again, the first time kept; the other one is left
+        self::$db->exec('UPDATE orders_only_item SET first_asked_at = DATE_SUB(first_asked_at, INTERVAL 3 DAY), last_asked_at = DATE_SUB(last_asked_at, INTERVAL 61 MINUTE) WHERE sku_id = ?', [$a]);
+        self::$db->exec('UPDATE orders_only_item SET last_asked_at = DATE_SUB(last_asked_at, INTERVAL 59 MINUTE) WHERE sku_id = ?', [$b]);
+        $was = array_column(self::noted($hy->channelId), null, 'sku_id');
+        self::data($this->ask($hk, [self::code($a), self::code($b)]));
+        $is = array_column(self::noted($hy->channelId), null, 'sku_id');
+        self::assertSame($was[$a]['first_asked_at'], $is[$a]['first_asked_at']);
+        self::assertGreaterThan($was[$a]['last_asked_at'], $is[$a]['last_asked_at']);
+        self::assertSame($was[$b], $is[$b]);
+        // another shop's asks are its own
+        [$ex, $ek] = $this->apiSite('eluxsalt', 'shadow');
+        self::$db->exec("UPDATE channel SET kind = 'orders_only', name = 'Elux Salt' WHERE id = ?", [$ex->channelId]);
+        self::data($this->ask($ek, [self::code($b)]));
+        self::assertSame([[$a, $b], [$b]], [array_map('intval', array_column(self::noted($hy->channelId), 'sku_id')), array_map('intval', array_column(self::noted($ex->channelId), 'sku_id'))]);
+    }
+
+    /** The note is worth less than the answer: a row someone holds, or a table that is not there, never fails or holds up the shop's question. */
+    public function testTheShopHasItsAnswerWhenTheNoteCannotBeWritten(): void
+    {
+        [$hy, $hk] = $this->hayati();
+        $a = $this->item('strict', 4);
+        self::data($this->ask($hk, [self::code($a)]));
+        self::$db->exec('UPDATE orders_only_item SET last_asked_at = DATE_SUB(last_asked_at, INTERVAL 2 HOUR)');
+        $was = self::noted($hy->channelId);
+        $other = TestDb::connect();
+        $other->pdo()->beginTransaction();
+        $other->all('SELECT * FROM orders_only_item WHERE channel_id = ? AND sku_id = ? FOR UPDATE', [$hy->channelId, $a]);
+        $log = tempnam(sys_get_temp_dir(), 'cw1313');
+        $to = ini_set('error_log', (string) $log);
+        try {
+            $t = microtime(true);
+            self::assertSame(self::entry(self::code($a), self::code($a), true, 'ok', 4), $this->stockOf($hk, self::code($a)));
+            self::assertLessThan(6.0, microtime(true) - $t);
+            $said = (string) file_get_contents((string) $log);
+        } finally {
+            ini_set('error_log', (string) $to);
+            unlink((string) $log);
+            $other->pdo()->rollBack();
+        }
+        self::assertStringContainsString('items asked for by shop ' . $hy->channelId . ' not noted', $said, 'and the error log says so');
+        self::assertSame($was, self::noted($hy->channelId));
+        self::data($this->ask($hk, [self::code($a)]));
+        self::assertGreaterThan($was[0]['last_asked_at'], self::noted($hy->channelId)[0]['last_asked_at'], 'the next minute writes it');
+    }
+
     // ---- no query per code ---------------------------------------------------------------------------------------------------------------------
 
     public function testTheStatementsOfACallDoNotGrowWithTheCodes(): void
@@ -423,6 +493,7 @@ final class ItemStockRouteTest extends ApiKernelTestCase
             RecordingStatement::$sql = [];
             return $sql;
         };
+        self::data($this->ask($hk, [self::code($old), ...$real])); // asked for within the hour already: the note has nothing to write
         $one = $run([self::code($old)]);
         $codes = [self::code($old), ...$real];
         for ($i = count($codes); $i < 200; $i++) {
@@ -430,7 +501,7 @@ final class ItemStockRouteTest extends ApiKernelTestCase
         }
         $all = $run($codes);
         self::assertCount(count($one), $all, "200 codes read with as many statements as one:\n" . implode("\n", $all));
-        self::assertLessThanOrEqual(8, count($all), implode("\n", $all));
+        self::assertLessThanOrEqual(9, count($all), implode("\n", $all)); // the note's one read more (CW-1313); nothing due: no write
         self::assertCount(1, array_filter($all, static fn (string $s): bool => str_contains($s, 'FROM sku WHERE code IN (')), 'the codes in one statement');
         $figure = array_values(array_filter($all, static fn (string $s): bool => str_contains($s, 'SUM(b.on_hand + b.incoming - b.allocated - b.held)')));
         self::assertCount(1, $figure, 'the figure in one statement');

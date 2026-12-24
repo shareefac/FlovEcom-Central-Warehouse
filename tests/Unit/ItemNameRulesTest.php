@@ -66,7 +66,7 @@ final class ItemNameRulesTest extends TestCase
         foreach (['title', 'change', 'new', 'hint', 'save', 'h_renamed'] as $k) {
             self::assertNotSame('', Words::of('ITEM_NAME', $k), $k);
         }
-        self::assertSame('Save the name', Words::ITEM_NAME['save']);
+        self::assertSame(['Save', 'Cancel', 'Change the name'], [Words::ITEM_NAME['save'], Words::ITEM_NAME['cancel'], Words::ITEM_NAME['change']]);
         self::assertSame('name changed from "A" to "B"', Words::say('ITEM_NAME', 'h_renamed', 'A', 'B'));
         self::assertSame('Was called: Old', Words::say('SEARCH', 'was_called', 'Old'));
     }
