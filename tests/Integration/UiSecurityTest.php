@@ -52,7 +52,7 @@ final class UiSecurityTest extends UiTestCase
         '/ui/queues/modes/1/accept', '/ui/queues/modes/1/dismiss', '/ui/queues/oversold/1/handle', '/ui/queues/oversold/1/note',
         '/ui/queues/corrections/confirm-all', // Confirm all ready: the press (docs/decisions.md CA5)
         // --- Pack G
-        '/ui/purchasing/reorder/suppliers', '/ui/purchasing/reorder/low-stock', '/ui/purchasing/reorder/refresh',
+        '/ui/purchasing/reorder/suppliers', '/ui/purchasing/reorder/low-stock', '/ui/purchasing/reorder/refresh', '/ui/purchasing/reorder/later',
         // --- end of Pack G
         '/ui/purchasing/orders', '/ui/purchasing/orders/1/lines', // PO on one page (docs/decisions.md PX2)
         '/ui/items/families/1/pick', // a family's picker (docs/decisions.md FP4)

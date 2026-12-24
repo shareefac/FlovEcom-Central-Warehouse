@@ -63,7 +63,8 @@ final class ReorderBuyForScreensTest extends KernelUiTestCase
         $web = $this->signIn($this->uiUser('buyer'));
         $usual = $web->get('/ui/purchasing/reorder');
         self::assertSame(200, $usual->status, $usual->describe());
-        self::assertSame([['', Words::REORDER_BUY_FOR['usual'], true], ['7', '1 week', false], ['14', '2 weeks', false], ['28', '4 weeks', false]], self::choices($usual));
+        self::assertSame([['', Words::REORDER_BUY_FOR['usual'], true], ['7', '1 week (about 14 days of stock)', false], ['14', '2 weeks (about 21 days of stock)', false],
+            ['28', '4 weeks (about 35 days of stock)', false]], self::choices($usual));
         $xp = new \DOMXPath($usual->dom());
         $box = $xp->query('//form[contains(@class, "toolbar")]//input[@name="buy_days"]')->item(0);
         \assert($box instanceof \DOMElement);
@@ -93,7 +94,7 @@ final class ReorderBuyForScreensTest extends KernelUiTestCase
 
         // A number typed wins over the choice and is shown as the choice; out of range: said, the choice stands.
         $typed = $web->get('/ui/purchasing/reorder', ['buy_for' => '14', 'buy_days' => '45']);
-        self::assertSame(['45', '45 days', true], self::choices($typed)[4] ?? null);
+        self::assertSame(['45', '45 days (about 52 days of stock)', true], self::choices($typed)[4] ?? null);
         self::assertSame(['45', '24'], [$typed->form('/ui/purchasing/reorder/draft')['buy_for'], $typed->form('/ui/purchasing/reorder/draft')['packs_' . $s['a']]],
             'A: 53 × 12 = 636 - 60 = 576 -> 24 boxes');
         foreach (['500', '0', '2.5', 'two'] as $bad) {
@@ -135,13 +136,13 @@ final class ReorderBuyForScreensTest extends KernelUiTestCase
             . 'pack_price_e4 = 99999999999 WHERE sku_id = ?', [$s['d']]);
         $huge = $web->get('/ui/purchasing/reorder', ['buy_for' => '180']);
         self::assertSame(200, $huge->status, $huge->describe());
-        self::assertSame('179000001', $huge->form('/ui/purchasing/reorder/draft')['packs_' . $s['d']]);
+        self::assertSame('179000000', $huge->form('/ui/purchasing/reorder/draft')['packs_' . $s['d']], '179,000,001 in 5s (RF2)');
         self::assertStringContainsString('£100,000,000,000,000.00', $huge->text(), 'held at the largest cost');
         self::assertSame(200, $web->get('/ui/purchasing/reorder.csv', ['buy_for' => '180'])->status);
 
         // The choices come from the setting (a number outside 1-180 is not offered).
         $this->setting('reorder.buy_for_presets', '"21,7,200,7"');
-        self::assertSame([['', Words::REORDER_BUY_FOR['usual'], true], ['21', '3 weeks', false], ['7', '1 week', false]], self::choices($web->get('/ui/purchasing/reorder')));
+        self::assertSame([['', Words::REORDER_BUY_FOR['usual'], true], ['21', '3 weeks (about 28 days of stock)', false], ['7', '1 week (about 14 days of stock)', false]], self::choices($web->get('/ui/purchasing/reorder')));
     }
 
     public function testCreateDraftOrdersWithN(): void

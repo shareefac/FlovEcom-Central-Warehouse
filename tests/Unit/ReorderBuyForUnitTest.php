@@ -114,9 +114,9 @@ final class ReorderBuyForUnitTest extends TestCase
         self::assertSame(ReorderMath::VALUE_MAX_E4, $line['value_e4']);
         self::assertSame('100,000,000,000,000.00', ReorderList::money($line['value_e4']), 'the page prints it');
         self::assertSame('100000000000000.00', ReorderList::amount($line['value_e4']), 'the download too');
-        self::assertSame(ReorderMath::VALUE_MAX_E4, ReorderController::addCost(ReorderMath::VALUE_MAX_E4, 450_000), 'the page\'s total is held there too');
-        self::assertSame(ReorderMath::VALUE_MAX_E4, ReorderController::addCost(ReorderMath::VALUE_MAX_E4 - 1, ReorderMath::VALUE_MAX_E4));
-        self::assertSame(900_000, ReorderController::addCost(450_000, 450_000));
+        self::assertSame(ReorderMath::VALUE_MAX_E4, ReorderMath::addCost(ReorderMath::VALUE_MAX_E4, 450_000), 'the page\'s total is held there too');
+        self::assertSame(ReorderMath::VALUE_MAX_E4, ReorderMath::addCost(ReorderMath::VALUE_MAX_E4 - 1, ReorderMath::VALUE_MAX_E4));
+        self::assertSame(900_000, ReorderMath::addCost(450_000, 450_000));
     }
 
     /** A stored line bought for N: ReorderMath's own figures with N, `buy_for` and the usual cycle kept; again for another N, the same. */
@@ -138,6 +138,22 @@ final class ReorderBuyForUnitTest extends TestCase
         self::assertNull(ReorderList::forDays(self::line(['pack_price' => null]), 14)['value_e4']);
     }
 
+    /** Another supplier's pack (CW-1303, RF2): the need stays, the packs, the cost and the step of 5 are worked out again; "Buy for" is kept. */
+    public function testTheSameLineFromAChosenSupplier(): void
+    {
+        $l = self::line(['round_to' => 5]); // 66 needed: 3 packs of 24
+        self::assertSame([66, 3, 72, 1_350_000], [$l['need'], $l['packs'], $l['units'], $l['value_e4']]);
+        $one = ReorderList::forPack($l, ['upp' => 1, 'moq' => 1, 'mult' => 1, 'pack_price' => '1.9000']);
+        self::assertSame([66, 70, 70, 1_330_000, 1, '1.9000', 7], [$one['need'], $one['packs'], $one['units'], $one['value_e4'], $one['upp'], $one['pack_price'], $one['review']], 'singly: in 5s');
+        self::assertArrayNotHasKey('buy_for', $one);
+        $ten = ReorderList::forPack($one, ['upp' => 10, 'moq' => 4, 'mult' => 3, 'pack_price' => null]);
+        self::assertSame([9, 90, null], [$ten['packs'], $ten['units'], $ten['value_e4']], '7 packs, at least 4, in 3s; no price');
+        $two = ReorderList::forPack(ReorderList::forDays($l, 14), ['upp' => 1, 'moq' => 1, 'mult' => 1, 'pack_price' => '1.9000']);
+        self::assertSame([150, 14, 7, 14], [$two['packs'], $two['review'], $two['usual_review'], $two['buy_for']], '150 needed for 14 days');
+        self::assertSame($l, ReorderList::forPack($l, ['upp' => 24, 'moq' => 1, 'mult' => 1, 'pack_price' => '45.0000']), 'its own pack: the same line');
+        self::assertSame(0, ReorderList::forPack(self::line(['never' => 'merged']), ['upp' => 1, 'moq' => 1, 'mult' => 1, 'pack_price' => null])['packs']);
+    }
+
     /** The compact inputs of a line (0061): what the SQL works N out from. */
     public function testTheCompactInputs(): void
     {
@@ -154,12 +170,16 @@ final class ReorderBuyForUnitTest extends TestCase
     {
         self::assertSame(['1 day', '10 days', '1 week', '2 weeks', '4 weeks', '45 days', '26 weeks'],
             array_map(ReorderController::daysWords(...), [1, 10, 7, 14, 28, 45, 182]));
-        $o = ReorderController::buyForOptions([7, 14, 28], null);
-        self::assertSame([['', Words::REORDER_BUY_FOR['usual'], true], ['7', '1 week', false], ['14', '2 weeks', false], ['28', '4 weeks', false]],
+        // CW-1303 (RF8): with the days of stock each comes to: the days chosen, 2 for delivery, 5 spare.
+        $cycle = ['review' => 7, 'lead' => 2, 'safety' => 5, 'about' => false, 'own_review' => false];
+        $o = ReorderController::buyForOptions([7, 14, 28], null, $cycle);
+        self::assertSame([['', 'Usual (order every 7 days)', true], ['7', '1 week (14 days of stock)', false], ['14', '2 weeks (21 days of stock)', false], ['28', '4 weeks (35 days of stock)', false]],
             array_map(static fn (array $x): array => [$x['value'], $x['words'], $x['selected']], $o));
-        self::assertSame(['14'], array_column(array_filter(ReorderController::buyForOptions([7, 14, 28], 14), static fn (array $x): bool => $x['selected']), 'value'));
-        $typed = ReorderController::buyForOptions([7, 14, 28], 45);
-        self::assertSame(['45', '45 days', true], [end($typed)['value'], end($typed)['words'], end($typed)['selected']], 'a typed number is shown as chosen');
+        self::assertSame([Words::REORDER_BUY_FOR['usual'], '1 week (about 14 days of stock)'],
+            array_column(ReorderController::buyForOptions([7], null, ['about' => true, 'own_review' => true] + $cycle), 'words'), 'some suppliers or products have days of their own');
+        self::assertSame(['14'], array_column(array_filter(ReorderController::buyForOptions([7, 14, 28], 14, $cycle), static fn (array $x): bool => $x['selected']), 'value'));
+        $typed = ReorderController::buyForOptions([7, 14, 28], 45, $cycle);
+        self::assertSame(['45', '45 days (52 days of stock)', true], [end($typed)['value'], end($typed)['words'], end($typed)['selected']], 'a typed number is shown as chosen');
         self::assertSame(5, count($typed));
         foreach (['14' => 14, '1' => 1, '999' => 999, '0' => null, '1000' => null, '07' => null, '-3' => null, '2.5' => null, 'x' => null, '' => null] as $raw => $want) {
             self::assertSame($want, ReorderList::filters(['buy_for' => (string) $raw])['buy_for'], "buy_for={$raw}");

@@ -7984,7 +7984,7 @@ final class Words
         'on_draft_more' => 'Buy %s more.',
         'open_draft' => 'Open the draft',
         'create' => 'Create draft orders',
-        'create_text' => 'One draft per main supplier, at the newest price we know. Lines already on a draft are not ticked: tick one only to buy more.',
+        'create_text' => 'One draft per main supplier, at the newest price we know. Lines on a draft or on the way are not ticked: tick one only to buy more.',
         'previous' => 'Previous page',
         'next' => 'Next page',
         // After "Create draft orders" (F323)
@@ -8243,6 +8243,9 @@ final class Words
         'refreshed' => 'Done: the list was worked out again with the stock and orders of now.',
         'refreshed_page' => 'Done: the products of that page were worked out again. The rest follow within minutes.',
         // --- end of Pack G
+        // CW-1303 (RF5): the words when the product can no longer be named; else REORDER_ROW later_done, later_stays, again_done
+        'later' => 'Done.',
+        'again' => 'Done: it is back on the list.',
     ];
 
     // --- Pack G: the reorder engine (docs/decisions.md PG1-PG16) --------------------------------------------------------------------
@@ -8271,12 +8274,99 @@ final class Words
         'made_no_price_many' => '%s products have no price yet: type it on the order',
     ];
 
+    /** Reorder's rows and figures (CW-1303; docs/decisions.md RF3-RF8): last bought, on the way, out for N days, "Supplier has none", what cannot be ordered, the ticks. */
+    public const REORDER_ROW = [
+        // Last bought (RF3)
+        'last' => 'Last bought %s',
+        'last_from' => '%s from %s',
+        'last_from_at' => '%s from %s at %s',
+        'last_from_pack' => '%s from %s at %s a pack of %s',
+        'price_now' => 'Price now %s (%s)',
+        'price_now_pack' => 'Price now %s a pack of %s (%s)',
+        'last_dt' => 'Last bought',
+        'more_from_one' => '1 more product to buy was last bought from %s, which is not its main supplier. Use Fetch items on an order to it.',
+        'more_from_many' => '%s more products to buy were last bought from %s, which is not their main supplier. Use Fetch items on an order to it.',
+        'more_from_go' => 'Start an order',
+        // On the way (RF4)
+        'way' => 'On the way: %s',
+        'way_line' => '%s (%s)',
+        'way_on' => 'invoice %s, %s',
+        'way_on_plain' => 'a supplier invoice, %s',
+        'way_part' => '%s on %s',
+        'way_covers' => 'That covers this.',
+        'way_tick' => 'Tick it only to buy more.',
+        'way_dt' => 'On the way',
+        'way_open' => 'Open %s',
+        // Out for N days (RF4)
+        'out_today' => 'Sold out today',
+        'out_one' => 'Out for 1 day',
+        'out_many' => 'Out for %s days',
+        'out_more' => 'Out for %s days or more',
+        // Supplier has none (RF5)
+        'later' => 'Supplier has none',
+        'later_ask' => 'Hide it from this list for',
+        'later_days' => '%s days',
+        'later_label' => 'Hide %s for %s days: its supplier has none',
+        'later_row' => 'Hidden until %s: %s has none (%s, %s).',
+        'later_buy' => '%s has none until %s (%s, %s), but %s delivered it on %s: buy it there.',
+        'again' => 'Show it again now',
+        'again_note' => 'Take this note off',
+        'again_label' => 'Show it again now: %s',
+        'again_note_label' => 'Take this note off: %s',
+        'later_done' => 'Hidden until %s: %s (%s). It comes back by itself, or at once when a delivery is booked.',
+        'later_stays' => '%s (%s) stays on the list, not ticked: %s delivered it on %s, so buy it there.',
+        'again_done' => 'Back on the list: %s (%s).',
+        'away_one' => '1 product is hidden until later: its supplier has none.',
+        'away_many' => '%s products are hidden until later: their suppliers have none.',
+        'away_fast_one' => '1 of them sells 1 or more a day.',
+        'away_fast_many' => '%s of them sell 1 or more a day.',
+        'away_show' => 'Show them',
+        'away_list' => 'Only the products hidden until later are shown.',
+        'away_back' => 'Back to the whole list',
+        'away_none' => 'No product is hidden.',
+        'skip_later' => 'hidden until %s by %s: its supplier has none',
+        // What cannot be ordered (RF6)
+        'cannot' => 'Cannot be ordered: %s.',
+        'no_merged' => 'it was joined into another product',
+        'no_own_item' => 'it is a shop\'s own product',
+        'no_card_blocked' => 'its product card blocks it',
+        'no_never' => 'it is never suggested',
+        'no_no_supplier' => 'no main supplier',
+        'no_supplier_inactive' => 'we stopped ordering from its main supplier',
+        'no_supplier_waiting' => 'its main supplier is not approved yet',
+        'no_no_price' => 'no price yet at its main supplier',
+        'set_one' => 'Set one',
+        // The order and the ticks (RF1, RF6, RF7)
+        'fastest' => 'The fastest sellers come first.',
+        'whole' => 'the whole list',
+        'group_of' => '%s of %s on this page',
+        'no_price_one' => '1 product without a price is not in it',
+        'no_price_many' => '%s products without a price are not in it',
+        'tick' => 'Tick all',
+        'untick' => 'Untick all',
+        'tick_label' => 'Tick all: %s',
+        'untick_label' => 'Untick all: %s',
+        'picked' => '%s ticked, %s, %s',
+        'items_one' => '1 item',
+        'items_many' => '%s items',
+        'picked_no_price' => '+ %s without a price',
+        'picked_none' => 'Nothing is ticked.',
+        'no_enter' => 'Enter does not send this page',
+        'kept_changed' => 'Its main supplier or pack changed since you typed: check the amount and tick it again.',
+    ];
+
     /**
      * "Buy for N days" on Suggestions (docs/decisions.md BF1-BF8): the choice, its days in words, the figure strip's line, the refusals.
      */
     public const REORDER_BUY_FOR = [
         'label' => 'Buy for',
         'usual' => 'Usual (each supplier\'s order cycle)',
+        // CW-1303 (RF8): the days of stock said with the choice; "about" when some products have delivery or spare days of their own
+        'usual_days' => 'Usual (order every %s days)',
+        'choice' => '%s (%s days of stock)',
+        'choice_about' => '%s (about %s days of stock)',
+        'made_of' => 'plus %s days for delivery and %s spare days: %s days of stock',
+        'made_of_about' => 'plus about %s days for delivery and %s spare days: about %s days of stock',
         'day_one' => '1 day',
         'days' => '%s days',
         'week_one' => '1 week',
@@ -8298,6 +8388,10 @@ final class Words
         'bad_action' => 'Choose one of the two buttons. Nothing was changed.',
         'unknown_supplier' => 'That supplier was not found. Nothing was saved.',
         'bad_buy_for' => 'That number of days to buy for is not allowed. Nothing was ordered. Choose the days again.', // BF6
+        // CW-1303 (RF5)
+        'bad_later' => 'Choose 3, 7 or 14 days. Nothing was changed.',
+        'later_changed' => 'Its main supplier changed a moment ago, so it was not hidden. The line below is as it is now: look at it again.',
+        'later_delivered' => 'It was delivered or sent a moment ago, so it was not hidden. The line below is as it is now: look at it again.',
     ];
 
     /** Notices of the pack's pages (ReorderEngineController::NOTICES). */

@@ -7,6 +7,7 @@ namespace CW\Tests\Integration\Reorder;
 use CW\Caller;
 use CW\Clock;
 use CW\Reorder\DraftPos;
+use CW\Reorder\Explain;
 use CW\Reorder\ReorderLater;
 use CW\Reorder\ReorderLines;
 use CW\Reorder\ReorderList;
@@ -103,6 +104,7 @@ final class ReorderLaterTest extends ArrivalsTestCase
         // On its way on a supplier's final invoice since: back; that invoice cancelled: hidden again.
         ['desk' => $d2, 'buyer' => $b2, 'supplier' => $sup] = $this->people('Sends it Ltd');
         $x = $this->invoiceOfOrder($d2, $b2, (int) $sup['id'], 4);
+        self::$db->exec('UPDATE supplier_item SET is_preferred = 1 WHERE sku_id = ?', [$x['sku']]);
         $this->later()->hide($b2, $x['sku'], (int) $sup['id'], 14, self::seen('-1 minute'));
         self::assertTrue($this->hides()[$x['sku']]);
         $p = $this->invoices->submit($d2, $x['doc']->id, $x['doc']->version);
@@ -121,8 +123,8 @@ final class ReorderLaterTest extends ArrivalsTestCase
         $this->later()->hide($s['buyer'], $s['b'], $s1, 7, self::seen('-1 minute'));
         $h = $this->later()->now()[$s['b']];
         self::assertSame([false, ['supplier_id' => $s2, 'supplier' => 'Mary Distribution', 'on' => self::day('-5 days')]], [$h['hides'], $h['instead']]);
-        // We do not order there any more: then it is hidden. Longer than 90 days ago: hidden too.
-        self::$db->exec("UPDATE supplier SET status = 'inactive' WHERE id = ?", [$s2]);
+        // We do not order there (yet, or any more): then it is hidden. Longer than 90 days ago: hidden too.
+        self::$db->exec("UPDATE supplier SET status = 'pending_approval' WHERE id = ?", [$s2]);
         self::assertSame([true, null], [$this->later()->now()[$s['b']]['hides'], $this->later()->now()[$s['b']]['instead']]);
         self::$db->exec("UPDATE supplier SET status = 'active' WHERE id = ?", [$s2]);
         self::$db->exec('UPDATE goods_receipt SET received_at = DATE_SUB(received_at, INTERVAL 86 DAY)');
@@ -234,7 +236,7 @@ final class ReorderLaterTest extends ArrivalsTestCase
         $by = (string) self::$db->value('SELECT display_name FROM staff_user WHERE id = ?', [$s['buyer']->staffUserId]);
         $picks = [['sku_id' => $s['a'], 'packs' => 2], ['sku_id' => $s['b'], 'packs' => 1]];
         $r = $drafts->create($s['buyer'], $picks, 'cw', null, null, []);
-        self::assertSame([[1], [[$s['b'], 'later', 'hidden until ' . self::day('+7 days') . " by {$by}: Elux Wholesale has none"]]],
+        self::assertSame([[1], [[$s['b'], 'later', 'hidden until ' . Explain::date(self::day('+7 days')) . " by {$by}: Elux Wholesale has none"]]],
             [array_column($r['drafts'], 'lines'), array_map(static fn (array $x): array => [$x['sku_id'], $x['why'], $x['reason']], $r['skipped'])]);
         $r = $drafts->create($s['buyer'], $picks, 'cw', null, null, [$s['b']]);
         self::assertSame([[2], []], [array_column($r['drafts'], 'lines'), $r['skipped']], 'the page said it is hidden and it was ticked all the same');
