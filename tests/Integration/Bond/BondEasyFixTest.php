@@ -97,6 +97,30 @@ final class BondEasyFixTest extends KernelUiTestCase
         return $out;
     }
 
+    /** @return list<string> the attribute $name of each element $query finds */
+    private static function attributes(UiResponse $r, string $query, string $name): array
+    {
+        $out = [];
+        foreach (self::xp($r)->query($query) ?: [] as $n) {
+            self::assertInstanceOf(\DOMElement::class, $n);
+            $out[] = $n->getAttribute($name);
+        }
+        return $out;
+    }
+
+    /** A PDF's content streams, inflated, page by page. */
+    private static function pdfText(string $pdf): string
+    {
+        $out = '';
+        preg_match_all('#/Length (\d+)>>\nstream\n#', $pdf, $m, PREG_OFFSET_CAPTURE);
+        foreach ($m[0] as $i => [$head, $at]) {
+            $stream = substr($pdf, $at + strlen($head), (int) $m[1][$i][0]);
+            $plain = @gzuncompress($stream);
+            $out .= ($plain === false ? $stream : $plain) . "\n";
+        }
+        return $out;
+    }
+
     private static function many(UiResponse $r, string $query): int
     {
         $n = self::xp($r)->query($query);
@@ -422,6 +446,68 @@ final class BondEasyFixTest extends KernelUiTestCase
         $pdf = $web->send('GET', '/ui/bond/places/labels.pdf', ['per' => '1', 'bay' => 'A', 'place' => [(string) self::place('B1'), (string) self::place('A2')]], []);
         self::assertSame(200, $pdf->status, $pdf->describe());
         self::assertSame(6, preg_match_all('#/Type\s*/Page\b#', $pdf->body), 'A1, A1-1, A1-2, A1-3, A2, A3: one a page');
+    }
+
+    /**
+     * CW-1312 (the owner, 24 Dec 2026: "in a4 sheet the sticker wew can peal off. 3 columns and 9 rows"): the Places page prints on stickers unless plain
+     * paper is chosen; a part-used sheet starts where its stickers start; a number that is no sticker is asked again with everything chosen kept.
+     */
+    public function testThePlacesLabelsPrintOnStickers(): void
+    {
+        $this->makeBond();
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $page = $web->get('/ui/bond/places');
+        $form = '//form[@id="labels-form"]';
+        self::assertSame(['27-63', '27-70', '1', '2', '4', '6', '8'], self::attributes($page, $form . '//select[@name="per"]//option', 'value'));
+        self::assertSame(['27-63'], self::attributes($page, $form . '//select[@name="per"]//option[@selected]', 'value'), 'the stickers, unless something else is chosen');
+        self::assertSame(['27-63', '27-70'], self::attributes($page, $form . '//option[@data-stickers]', 'value'), 'what shows "Start at sticker"');
+        self::assertSame(['1'], self::attributes($page, $form . '//input[@name="first"]', 'value'));
+        self::assertSame(1, self::many($page, $form . '//p[@id="labels-hint"]'));
+
+        $a1 = (string) self::place('A1');
+        $a3 = (string) self::place('A3');
+        $get = static fn (array $q) => $web->send('GET', '/ui/bond/places/labels.pdf', $q, []);
+        $at = static function (string $pdf, string $code): array { // where the text stands: x and y in points
+            self::assertSame(1, preg_match('#BT ([\d.]+) ([\d.]+) Td \(' . preg_quote($code, '#') . '\) Tj#', self::pdfText($pdf), $m), $code);
+            return [(float) $m[1], (float) $m[2]];
+        };
+        $new = $get(['per' => '27-63', 'first' => '1', 'place' => [$a1, $a3]]);
+        self::assertSame(200, $new->status, $new->describe());
+        self::assertSame(1, preg_match_all('#/Type\s*/Page\b#', $new->body), 'two stickers: one sheet');
+        self::assertStringContainsString('/PrintScaling /None', $new->body);
+        [$x1, $y1] = $at($new->body, 'A1');
+        [$x3, $y3] = $at($new->body, 'A3');
+        self::assertEqualsWithDelta([66.0 * 72 / 25.4, 0.0], [$x3 - $x1, $y3 - $y1], 0.1, 'side by side');
+        // a part-used sheet: 5 = the second row, the middle one: one across, one down
+        $used = $get(['per' => '27-63', 'first' => '5', 'place' => [$a1, $a3]]);
+        [$x5, $y5] = $at($used->body, 'A1');
+        self::assertEqualsWithDelta([66.0 * 72 / 25.4, 29.6 * 72 / 25.4], [$x5 - $x1, $y1 - $y5], 0.1);
+        $over = $get(['per' => '27-70', 'first' => '27', 'place' => [$a1, $a3]]);
+        self::assertSame(2, preg_match_all('#/Type\s*/Page\b#', $over->body), 'the last sticker, then a new sheet');
+        // nothing chosen in the address, or a sheet CW does not know: the stickers from the first one
+        foreach ([[], ['per' => '3'], ['per' => '27-64', 'first' => '']] as $q) {
+            $plain = $get($q + ['place' => [$a1]]);
+            self::assertSame(200, $plain->status, $plain->describe());
+            self::assertSame([$x1, $y1], $at($plain->body, 'A1'));
+        }
+        // no such sticker: asked again, the sheet, the number and the ticks kept
+        foreach (['0', '28', '-1', '2.5', 'x', '1 2'] as $bad) {
+            $asked = $get(['per' => '27-70', 'first' => $bad, 'place' => [$a1, $a3]]);
+            self::assertSame(422, $asked->status, $bad);
+            self::assertStringContainsString(Words::BOND_ERROR['bad_first_sticker'], $asked->text());
+            self::assertSame(['27-70'], self::attributes($asked, $form . '//option[@selected]', 'value'));
+            self::assertSame([$bad], self::attributes($asked, $form . '//input[@name="first"]', 'value'));
+            self::assertSame([$a1, $a3], self::attributes($asked, '//input[@name="place[]"][@checked]', 'value'));
+        }
+        // plain paper: as before, the sticker's number not looked at
+        $paper = $get(['per' => '1', 'first' => 'x', 'place' => [$a1, $a3]]);
+        self::assertSame(200, $paper->status, $paper->describe());
+        self::assertSame(2, preg_match_all('#/Type\s*/Page\b#', $paper->body));
+        self::assertStringNotContainsString('/PrintScaling', $paper->body);
+        // nothing ticked: refused in words, the sheet chosen kept
+        $none = $get(['per' => '8', 'first' => '1']);
+        self::assertSame(422, $none->status);
+        self::assertSame(['8'], self::attributes($none, $form . '//option[@selected]', 'value'));
     }
 
     /** Tester 2, L16: an item only in a basket not paid yet is nothing to do: counted in the line under the list, not a row. */
