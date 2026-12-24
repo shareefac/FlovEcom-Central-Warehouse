@@ -2381,9 +2381,11 @@
       check(tr);
       totals();
       twice();
+      fetchItems.look(); // another product on the line than the panel knows
     };
     // A line's item changed in place: a new line's is replaced; a saved line is sent as a new line with its number (it takes its place).
-    var swap = function (tr, li) {
+    // $filling: its boxes are filled after it (Ctrl+D), which then tells the panel of Fetch items.
+    var swap = function (tr, li, filling) {
       if (sending) {
         return; // a save is on its way (hold)
       }
@@ -2421,6 +2423,9 @@
       check(tr);
       if (liveSave()) {
         kb.live.product(tr); // the line's product changed in place (or a new line's before it is added): saved by itself
+      }
+      if (!filling) {
+        fetchItems.look(); // the product is on the document now, the one before it is not
       }
       goTo(cellIn(tr, 'qty') || price);
     };
@@ -3044,16 +3049,18 @@
       var num = function (n) { return n.toLocaleString('en-GB'); };
       var oneOf = function (k, n) { return say2(k + (n === 1 ? '-one' : '-many')).replace('%s', num(n)); };
       var coarse = !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-      var picks = []; // what a person ticked or typed, in that order: id, it (the line it would be), q (the amount), on (ticked), why (not added),
-      //                 there (on the document meanwhile by another way, and said), no (the run it was refused in)
+      var picks = []; // what a person ticked or typed, in that order: id, of (the supplier it is for), it (the line it would be), q (the amount),
+      //                 on (ticked), why (not added), there (on the document meanwhile by another way, and said), no (the run it was refused in)
       var taken = []; // ... those just found on the document, to be named
       var sid = null; // the supplier the list on show is for (null: none read yet)
       var asked = null; // ... and the one it was asked for last
       var pageNow = 1;
       var seenNow = ''; // what the pages on show hold, in the server's words (data-seen)
       var turn = 0;
-      var timer = 0;
-      var run = null; // lines being added one after the other: the picks left, the one on its way (now), how many, added, refused, stopped
+      var reading = 0; // the page of the list being read (0: none)
+      var timer = 0; // words typed: read a moment later
+      var run = null; // lines being added one after the other: those left, as they were ticked when Add was pressed; the one on its way (one, its
+      //                 pick now, back: takes it back while it was not sent); how many, added, refused, stopped; page: to read after it (0: none)
       var rows = function () { return Array.prototype.slice.call(list.querySelectorAll('tr[data-fetch-row]')); };
       var tickOf = function (tr) { return tr.querySelector('input[data-fetch-tick]'); };
       var amountIn = function (tr) { return tr.querySelector('input[data-fetch-amount]'); };
@@ -3098,7 +3105,7 @@
           p.typed = false;
         }
         if (!p) {
-          p = { id: id, it: itOf(tr), q: amountIn(tr).value, on: false, why: '' };
+          p = { id: id, of: sid, it: itOf(tr), q: amountIn(tr).value, on: false, why: '' };
           picks.push(p);
         }
         return p;
@@ -3188,7 +3195,7 @@
         var n = easy().length;
         at('all').hidden = n === 0;
         at('all').textContent = say2('tick').replace('%s', num(n));
-        at('state').textContent = n > 0 && left > 0 ? oneOf('left', left) : '';
+        at('state').textContent = reading > 0 ? say2('loading') : (n > 0 && left > 0 ? oneOf('left', left) : '');
         sum();
       };
       // The rows just read: a pick kept from before shows its amount. The row has another pack: the tick stays for the one it was made in while the
@@ -3233,15 +3240,26 @@
       };
       var read = function (page) {
         window.clearTimeout(timer);
+        timer = 0;
+        if (run) {
+          run.page = page; // not while lines are being added: after them
+          return;
+        }
         var mine = ++turn;
         var s = now();
         asked = s;
+        reading = s === '' ? 0 : page;
         var first = sid !== s; // another supplier than the list on show was for: its filters with it
+        if (first) { // ... and its rows at once: nothing of them is ticked, typed or added for this one
+          picks = picks.filter(function (p) { return p.of === s; });
+          empty2();
+          at('for').hidden = true;
+        }
         if (s === '') {
           sid = '';
+          list.removeAttribute('aria-busy');
           empty2();
           list.appendChild(line(say2('choose')));
-          at('for').hidden = true;
           draw();
           return;
         }
@@ -3249,12 +3267,13 @@
         var ask = [['supplier', s], ['by', first ? s : by.value], ['brand', first ? '' : brand.value], ['q', first ? '' : words.value.trim()], ['need', need && need.checked ? '1' : '0'],
           ['page', String(page)], ['seen', page > 1 ? seenNow : ''], ['doc', /^[1-9][0-9]*$/.test(doc) ? doc : ''], ['open', first ? '1' : '']];
         list.setAttribute('aria-busy', 'true');
-        at('state').textContent = say2('loading');
+        draw();
         fragment(url + ask.filter(function (kv) { return kv[1] !== ''; }).map(function (kv) { return kv[0] + '=' + encodeURIComponent(kv[1]); }).join('&'), '[data-fetch-fragment]')
           .then(function (node) {
             if (mine !== turn) {
               return; // asked again since
             }
+            reading = 0;
             list.removeAttribute('aria-busy');
             if (now() !== s || node.getAttribute('data-supplier') !== s) {
               throw new Error('another supplier');
@@ -3314,6 +3333,7 @@
             if (mine !== turn) {
               return;
             }
+            reading = 0;
             list.removeAttribute('aria-busy');
             if (page > 1) {
               list.querySelector('[data-kg-fetch-more]').disabled = false;
@@ -3343,6 +3363,9 @@
           var some = on().length > 0;
           picks = [];
           taken = [];
+          if (run && run.back) {
+            run.back(); // a line not sent yet was for the supplier before
+          }
           run = null;
           locked(false);
           tell2(some ? say2('moved') : '', false);
@@ -3371,7 +3394,7 @@
         }
         try {
           window.sessionStorage.setItem(FETCH_KEEP, JSON.stringify({ at: Date.now(), editor: form.getAttribute('data-kg-editor') || '', supplier: sid,
-            picks: all.map(function (p) { return { id: p.id, it: p.it, q: p.q, on: true, why: '', typed: p.typed }; }) }));
+            picks: all.map(function (p) { return { id: p.id, of: p.of, it: p.it, q: p.q, on: true, why: '', typed: p.typed }; }) }));
         } catch (e) {
           return; // no storage in this browser: the ticks go with the page
         }
@@ -3453,6 +3476,7 @@
         stop.hidden = !yes;
       };
       var end = function (text, bad) { // all said and done: the panel stays, what was not added still ticked
+        var page = run && !frozen() ? run.page : 0; // the list asked for meanwhile
         meanwhile();
         run = null;
         var also = takenSaid();
@@ -3465,12 +3489,15 @@
         }
         draw();
         tell2((text + ' ' + also).trim(), bad);
+        if (page > 0) {
+          read(page);
+        }
         if (frozen() || (active && active !== document.body && !panel.contains(active))) {
           return; // the cursor is in a line meanwhile: it stays there
         }
         var told = bad ? rows().filter(function (tr) { var p = pickOf(tr.getAttribute('data-id')); return !!p && p.why !== ''; }) : [];
         var first = told.filter(function (tr) { return !tickOf(tr).disabled; })[0];
-        if (first) {
+        if (first && page !== 1) { // (its row is about to be drawn again)
           tickOf(first).focus();
         } else if (told.length > 0 && !add.disabled) {
           add.focus();
@@ -3482,19 +3509,21 @@
       // One after the other, on a draft where each box is saved by itself: the next only when CW has answered the one before (RF13).
       var next = function () {
         var mine = run;
-        while (mine.left.length > 0 && !mine.left[0].on) {
+        while (mine.left.length > 0 && !mine.left[0].p.on) {
           mine.left.shift(); // on the order meanwhile (someone added it)
         }
         if (mine.left.length === 0 || mine.stopped) {
           end(mine.left.length > 0 ? say2('stopped').replace('%s', num(mine.added)).replace('%s', num(mine.all)) : added(mine.added, mine.refused), mine.left.length > 0 || mine.refused > 0);
           return;
         }
-        var p = mine.left.shift();
+        var one = mine.left.shift();
+        var p = one.p;
+        mine.one = one;
         mine.now = p;
         tell2(say2('adding').replace('%s', num(mine.added)).replace('%s', num(mine.all)), false);
-        var f = p.it.si !== '' ? { si: p.it.si } : { sku: p.it.sku, u: p.it.upp };
-        each([['packs', String(whole(p.q))], ['price', p.it.price], ['fetch', '1'], ['supplier', sid], ['upp', p.it.fetched], ['suggested', p.it.suggested]], function (kv) { f[kv[0]] = kv[1]; });
-        var went = liveSave() && kb.live.put(f, function (what, text) {
+        var f = one.it.si !== '' ? { si: one.it.si } : { sku: one.it.sku, u: one.it.upp };
+        each([['packs', String(whole(one.q))], ['price', one.it.price], ['fetch', '1'], ['supplier', one.of], ['upp', one.it.fetched], ['suggested', one.it.suggested]], function (kv) { f[kv[0]] = kv[1]; });
+        mine.back = liveSave() ? kb.live.put(f, function (what, text) {
           if (run !== mine) {
             return; // another supplier since: the list and its ticks are gone
           }
@@ -3509,6 +3538,7 @@
             mine.refused += 1;
           }
           mine.now = null;
+          mine.back = null;
           if (what === 'unsure' || what === 'locked' || what === 'off') {
             end(say2('stopped').replace('%s', num(mine.added)).replace('%s', num(mine.all)) + (frozen() ? ' ' + say2('locked') : ''), true);
             return;
@@ -3517,24 +3547,29 @@
             mine.stopped = mine.left.length > 0; // the next ones would be refused too
           }
           next();
-        });
-        if (!went) {
+        }) : null;
+        if (!mine.back) {
           end(say2('stopped').replace('%s', num(mine.added)).replace('%s', num(mine.all)), true);
         }
       };
       var go = function () {
-        var all = on();
-        if (sending || run || all.length === 0) {
+        if (sending || run) {
           return; // a save is on its way (hold): the ticks stay for after it
         }
         if (now() !== sid) {
           return; // the list for the supplier now is on its way
         }
+        meanwhile(); // what the lines hold at this moment
+        var all = on().filter(function (p) { return p.of === sid; });
+        if (all.length === 0) {
+          draw();
+          return;
+        }
         var wrong = all.filter(function (p) {
           var n = whole(p.q);
           return order || p.q.trim() !== '' ? n === null || n < 1 || n > maxQty : false; // (an invoice's may wait for its quantity: the line asks for it)
         });
-        each(picks, function (p) { p.why = ''; });
+        each(picks, function (p) { p.why = p.there ? p.why : ''; });
         if (wrong.length > 0) {
           var says = word('v-qty').replace('%s', maxQty.toLocaleString('en-GB'));
           each(wrong, function (p) { p.why = says; });
@@ -3553,11 +3588,20 @@
           return;
         }
         if (liveSave()) {
-          run = { left: all, now: null, all: all.length, added: 0, refused: 0, stopped: false };
+          // Each as it is ticked now; a list on its way is left, nobody has seen it: read again after them.
+          var page = timer !== 0 ? 1 : reading;
+          window.clearTimeout(timer);
+          timer = 0;
+          turn++;
+          reading = 0;
+          list.removeAttribute('aria-busy');
+          run = { left: all.map(function (p) { return { p: p, of: p.of, it: p.it, q: p.q }; }), one: null, now: null, back: null, all: all.length, added: 0, refused: 0,
+            stopped: false, page: page };
           locked(true);
           next();
           return;
         }
+        var also = takenSaid(); // those just found on it
         each(all, function (p) {
           p.on = false; // first: the line on the document is this one, not one found there (meanwhile)
           putLine(p.it, p.q.trim() === '' ? '' : String(whole(p.q)), p.it.price);
@@ -3566,12 +3610,18 @@
         renumber();
         totals();
         twice();
-        end(added(all.length, 0) + ' ' + say2('keep'), false);
+        end((added(all.length, 0) + ' ' + say2('keep') + ' ' + also).trim(), also !== '');
       };
       add.addEventListener('click', go);
       stop.addEventListener('click', function () {
-        if (run) {
-          run.stopped = true; // the one on its way is answered first
+        if (!run) {
+          return;
+        }
+        run.stopped = true; // the one on its way is answered first
+        if (run.back && run.back()) { // ... not one that was never sent (it waited behind other saves, or for the network): taken back, still ticked
+          run.left.unshift(run.one);
+          run.now = null;
+          next();
         }
       });
       at('all').addEventListener('click', function () {
@@ -3669,10 +3719,11 @@
       if (panel.hasAttribute('data-open')) {
         show(true); // from Reorder, with the supplier chosen
       }
-      // What was ticked when this page was sent (fetchItems.keep): there again, for the same document and supplier only.
+      // What was ticked when this page was sent (fetchItems.keep): there again, for the same document and supplier only. A new document's: also on the page
+      // of the one its press made, whose address says what was done (notice=); never on another document opened instead.
       var mark = form.getAttribute('data-kg-editor') || '';
       if (fetchKept && fetchKept.picks && Date.now() - fetchKept.at < 60000 && now() !== '' && fetchKept.supplier === now()
-        && (fetchKept.editor === mark || fetchKept.editor === mark.split(':')[0] + ':new')) {
+        && (fetchKept.editor === mark || (fetchKept.editor === mark.split(':')[0] + ':new' && /[?&]notice=[a-z]/.test(window.location.search)))) {
         picks = fetchKept.picks;
         tell2(say2('kept'), false);
         show(false);
@@ -4035,6 +4086,11 @@
         if (oldPackPrice(all[at - 1])) {
           src.p = ''; // never the old pack's price beside the new pack: none, so CW fills it in for the copy
         }
+        var listed = all[at - 1].getAttribute('data-kg-fetched');
+        if (listed !== null && whole(listed) === src.now) { // a line of Fetch items, still in the pack its list showed: the copy is one too (RF11)
+          src.fetched = listed;
+          src.suggested = all[at - 1].getAttribute('data-kg-suggested') || '0';
+        }
         if (tr === empty) {
           box.clear();
           addLine(src, src.q, src.p);
@@ -4049,8 +4105,12 @@
             cellIn(tr, 'qty').value = src.q; // not on its way: the swap adds it (again), with these packs
           }
           if (!hasIt(tr, li)) {
-            swap(tr, li);
+            swap(tr, li, true);
           }
+        }
+        if (src.fetched !== undefined && isNew(tr)) {
+          tr.setAttribute('data-kg-fetched', src.fetched);
+          tr.setAttribute('data-kg-suggested', src.suggested);
         }
         var qty = cellIn(tr, 'qty');
         var price = cellIn(tr, 'price');
@@ -4065,6 +4125,7 @@
         }
         dirty();
         totals();
+        fetchItems.look();
         if (liveSave()) {
           kb.live.changed(tr); // its boxes filled by the key, not typed: saved by itself
         }
@@ -14088,13 +14149,25 @@
         },
         added: function (tr) { enqueue({ op: 'add', tr: tr, f: {}, key: key() }); },
         // A line of Fetch items, as its list showed it (docs/decisions.md RF12): drawn when CW has it. told(what, words), once: added, refused, full (the page
-        // holds no more), off (saving by itself stopped, it was not added), locked, unsure (no answer to know it by). False: nothing was sent.
+        // holds no more), off (saving by itself stopped, it was not added), locked, unsure (no answer to know it by). Null: nothing was taken; else what
+        // takes the line back, true when it was never sent (one that was, its answer lost too, may be on the order), and then nothing is told of it.
         put: function (f, told) {
           if (!on || locked) {
-            return false;
+            return null;
           }
-          enqueue({ op: 'add', f: f, key: key(), told: told });
-          return true;
+          var it = { op: 'add', f: f, key: key(), told: told };
+          enqueue(it);
+          return function () {
+            if (it.went || queue.indexOf(it) < 0) {
+              return false;
+            }
+            queue.splice(queue.indexOf(it), 1);
+            if (later !== null) {
+              status(tries > 1 ? 'offline' : 'not-saved'); // as before it: the saves in front of it wait for the network
+            }
+            dirty();
+            return true;
+          };
         },
         // Another product is about to be put in the line's boxes: what is typed there for the one it has goes first; the line's look is kept (its
         // add refused, or "Use mine" after all, shows it again).
