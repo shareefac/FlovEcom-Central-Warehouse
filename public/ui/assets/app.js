@@ -2073,6 +2073,16 @@
       var n = whole(upp ? upp.value : tr.getAttribute('data-kg-upp') || '1');
       return n !== null && n >= 1 && n <= MAX_UPP ? n : null;
     };
+    // A saved line of an order with its items per pack typed and its price not, since both were stored: the price in its box is for the pack it had, the
+    // server works it out with the save (SP8).
+    var oldPackPrice = function (tr) {
+      var upp = cellIn(tr, 'upp');
+      var price = cellIn(tr, 'price');
+      if (!orders || tr.hasAttribute('data-kg-new') || !upp || !price) {
+        return false;
+      }
+      return liveSave() ? kb.live.oldPackPrice(tr, price) : upp.value.trim() !== upp.defaultValue && price.value.trim() === price.defaultValue;
+    };
     // The choice is the product and the pack the line has already. (A saved invoice line names its item alone, the choice maybe the supplier's
     // pack of it: told by its CW code then.)
     var hasIt = function (tr, li) {
@@ -3432,6 +3442,9 @@
         }
         src.upp = String(src.now); // its pack as it stands there, not the one it was picked with
         src.u = src.si !== '' ? '' : src.upp;
+        if (oldPackPrice(all[at - 1])) {
+          src.p = ''; // never the old pack's price beside the new pack: none, so CW fills it in for the copy
+        }
         if (tr === empty) {
           box.clear();
           addLine(src, src.q, src.p);
@@ -11094,8 +11107,9 @@
           if (it.tr) {
             it.tr.removeAttribute('data-live-hold');
           }
-          if (it.op === 'add' && it.tr && target && named === 'packs' && target !== document.activeElement && ['', String(it.f.packs)].indexOf(target.value.trim()) < 0) {
-            left(it.tr, target); // a new line refused for packs put right meanwhile: added again with what it holds now
+          var sentAs = named === 'packs' ? it.f.packs : named === 'upp' ? it.f.u : undefined;
+          if (it.op === 'add' && it.tr && target && sentAs !== undefined && target !== document.activeElement && ['', String(sentAs)].indexOf(target.value.trim()) < 0) {
+            left(it.tr, target); // a new line refused for packs or items per pack put right meanwhile: added again with what it holds now
             return;
           }
           markBad(it);
@@ -11590,6 +11604,13 @@
         // A line may be taken out unless it is a new line whose add went (on its way, or waiting to be sent again): it may be on the draft
         // already (its answer lost), so it waits for that answer (the Codex verify of be061fd, 3).
         removable: function (tr) { return !sentAdd(tr); },
+        // Its items per pack wait to be saved, or are on their way, and no price since: the one in its box is for the pack before.
+        oldPackPrice: function (tr, price) {
+          var sets = (flying ? [flying] : []).concat(queue).filter(function (q) { return q.tr === tr && q.op === 'set'; });
+          var last = -1;
+          each(sets, function (q, n) { last = q.f.upp !== undefined ? n : last; });
+          return last >= 0 && !typed(price) && !sets.slice(last).some(function (q) { return q.f.price !== undefined; });
+        },
         removed: function (trs) {
           removedLast = [];
           each(trs, function (tr) {
@@ -11610,8 +11631,10 @@
             // and says so when more was on it (unsaved).
             var sets = queue.filter(function (q) { return q.tr === tr && q.op === 'set'; });
             queue = queue.filter(function (q) { return sets.indexOf(q) < 0; });
+            var none = cellFor(tr, 'packs'); // holding 0: that took it out, it is no figure lost
+            none = none && /^0+$/.test(none.value.trim()) ? none : null;
             enqueue({ op: 'remove', tr: tr, f: {}, uid: uidOf(tr), rev: num(tr.getAttribute('data-live-at')) || num(tr.getAttribute('data-rev')), after: prev ? uidOf(prev) : 0,
-              sets: sets, unsaved: sets.length > 0 || cells(tr).some(typed) });
+              sets: sets, unsaved: sets.length > 0 || cells(tr).some(function (el) { return el !== none && typed(el); }) });
           });
         },
         undo: function (trs) {

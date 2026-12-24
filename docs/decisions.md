@@ -26308,8 +26308,9 @@ again after a refusal (Confirm's question, a wrong figure) still says what CW pu
 page does not send it, so the server works it out as SP9 does (a price the supplier's records give or gave for that pack is CW's, also when none is in
 force now; any other the person's).
 A new line that says nothing of the kind has a typed price: Ctrl+D copies the line above with the pack on the screen, and says the price is CW's
-only while the line above's box still holds CW's own; a line above without a whole number of items per pack is not copied. A new line refused for its packs
-takes the packs of the copy too, then goes again.
+only while the line above's box still holds CW's own; a line above without a whole number of items per pack is not copied, and one whose items per pack
+were typed and are not stored yet, no price typed with them, is copied without its price (that one is for the pack before: `oldPackPrice()`; CW fills it in).
+A new line refused for its packs takes the packs of the copy too, then goes again.
 A supplier invoice's lines are as they were.
 
 **SP9. Another supplier on a draft (KG30).** A price is TYPED when it is none of those the old supplier's records give for that pack
