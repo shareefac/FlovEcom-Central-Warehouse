@@ -68,7 +68,8 @@ foreach ($history['channels'] as $c) {
 <?php if ($buyFor['waiting'] > 0): ?>
 <p class="note"><?= $say('REORDER_BUY_FOR', 'waiting', $figures['minutes']) ?></p>
 <?php endif; ?>
-<form class="toolbar" method="get" aria-label="<?= $word('UI', 'filter') ?>" data-leaves="1">
+<?php // Its own address: a refused press draws this page at the press's address, which takes no GET. ?>
+<form class="toolbar" method="get" action="/ui/purchasing/reorder" aria-label="<?= $word('UI', 'filter') ?>" data-leaves="1">
   <div class="tb-search"><span class="ico ico-search" aria-hidden="true"></span><label class="visually-hidden" for="tb-q"><?= $word('REORDER', 'product') ?></label><input id="tb-q" type="search" name="q" value="<?= $e($filters['q']) ?>" maxlength="100" placeholder="<?= $word('REORDER', 'product_hint') ?>"></div>
   <div class="tb-state tb-buyfor">
     <label for="tb-buyfor"><?= $word('REORDER_BUY_FOR', 'label') ?></label>
@@ -129,6 +130,9 @@ foreach ($history['channels'] as $c) {
 <?php elseif ($away['n'] > 0): ?>
 <p class="note rl-note"><?php if ($away['n'] === 1): ?><?= $word('REORDER_ROW', 'away_one') ?><?php else: ?><?= $say('REORDER_ROW', 'away_many', $away['n']) ?><?php endif; ?><?php if ($away['fast'] === 1): ?> <?= $word('REORDER_ROW', 'away_fast_one') ?><?php elseif ($away['fast'] > 1): ?> <?= $say('REORDER_ROW', 'away_fast_many', $away['fast']) ?><?php endif; ?> <a href="<?= $u('/ui/purchasing/reorder', ['later' => '1'] + $query) ?>"><?= $word('REORDER_ROW', 'away_show') ?></a></p>
 <?php endif; ?>
+<?php if ($canDraft): // ticked, and not on the page the press came back to (RF7): a refused press names them here, app.js after any other ?>
+<p class="note rl-note" data-rl-gone role="status" data-one="<?= $word('REORDER_ROW', 'gone_one') ?>" data-many="<?= $word('REORDER_ROW', 'gone_many') ?>" data-had="<?= $word('REORDER_ROW', 'gone_had') ?>" data-more="<?= $word('REORDER', 'and_more') ?>"<?php if ($gone === null): ?> hidden<?php endif; ?>><?= $e($gone) ?></p>
+<?php endif; ?>
 
 <?php if ($rows === [] && $filters['later']): ?>
 <?= $empty(\CW\Ui\Words::REORDER_ROW['away_none'], '', '/ui/purchasing/reorder', \CW\Ui\Words::REORDER_ROW['away_back']) ?>
@@ -155,6 +159,7 @@ foreach ($history['channels'] as $c) {
   <input type="hidden" name="later" value="<?= $e($filters['later'] ? '1' : '') ?>">
   <input type="hidden" name="page" value="<?= $e($page) ?>">
   <input type="hidden" name="hidden_seen" value="<?= $e(implode(',', array_column(array_filter($rows, static fn (array $r): bool => $r['later'] !== null && $r['later']['hides']), 'sku_id'))) ?>">
+  <input type="hidden" name="suggested_seen" value="<?= $e(implode(',', array_map(static fn (array $r): string => $r['sku_id'] . ':' . (int) $r['packs'], $rows))) ?>">
 <?php endif; ?>
 <?php foreach ($groups as $g): ?>
 <div class="grp-block doc-group <?= $e($g['tone']) ?>">
@@ -224,9 +229,9 @@ foreach ($history['channels'] as $c) {
         <td class="num" data-label="<?= $word('REORDER', 'sells_a_day') ?>"><?= $e($r['per_day']) ?></td>
         <td class="num" data-label="<?php if ($filters['stock'] === 'site'): ?><?= $word('REORDER', 'have_site') ?><?php else: ?><?= $word('REORDER', 'have') ?><?php endif; ?>"><?= $say('REORDER', 'have_line', $r['available'], $r['on_order']) ?> <span class="o-sub"><?= $say('REORDER', 'days_left', $r['days_left']) ?></span><?php if ((int) ($r['safety_stock'] ?? 0) > 0): ?> <span class="o-sub"><?= $say('REORDER_ENGINE', 'safety_stock', (int) $r['safety_stock']) ?></span><?php endif; ?></td>
 <?php if ($canDraft): ?>
-        <td data-label="<?= $word('REORDER', 'buy') ?>"><label class="choice"><input type="checkbox" name="pick_<?= $e($r['sku_id']) ?>" value="1" data-rl-tick="1" data-upp="<?= $e($r['upp']) ?>" data-price="<?= $e($r['price_e4'] ?? '') ?>"<?php if ($r['hand']): ?> data-hand="1"<?php endif; ?><?php if ($r['ticked']): ?> checked<?php endif; ?><?php if ($r['cannot'] !== null): ?> disabled aria-describedby="no-<?= $e($r['sku_id']) ?>"<?php endif; ?>> <span class="visually-hidden"><?= $say('REORDER', 'buy_label', $r['name']) ?></span></label></td>
+        <td data-label="<?= $word('REORDER', 'buy') ?>"><label class="choice"><input type="checkbox" name="pick_<?= $e($r['sku_id']) ?>" value="1" data-rl-tick="1" data-name="<?= $e($r['name']) ?>" data-upp="<?= $e($r['upp']) ?>" data-price="<?= $e($r['price_e4'] ?? '') ?>"<?php if ($r['hand']): ?> data-hand="1"<?php endif; ?><?php if ($r['ticked']): ?> checked<?php endif; ?><?php if ($r['cannot'] !== null): ?> disabled aria-describedby="no-<?= $e($r['sku_id']) ?>"<?php endif; ?>> <span class="visually-hidden"><?= $say('REORDER', 'buy_label', $r['name']) ?></span></label></td>
 <?php endif; ?>
-        <td class="num" data-label="<?= $word('REORDER', 'suggest') ?>"><?php if ($canDraft): ?><input class="packs" type="number" name="packs_<?= $e($r['sku_id']) ?>" value="<?= $e($r['amount']) ?>" min="0" max="1000000" step="1" enterkeyhint="next" data-rl-amount="1" aria-label="<?= $say('REORDER', 'packs_label', $r['name']) ?>"><input type="hidden" name="si_<?= $e($r['sku_id']) ?>" value="<?= $e($r['supplier_item_id'] ?? '') ?>"><input type="hidden" name="upp_<?= $e($r['sku_id']) ?>" value="<?= $e($r['upp']) ?>"><?php else: ?><?= $n($r['packs']) ?><?php endif; ?>
+        <td class="num" data-label="<?= $word('REORDER', 'suggest') ?>"><?php if ($canDraft): ?><input class="packs" type="number" name="packs_<?= $e($r['sku_id']) ?>" value="<?= $e($r['amount']) ?>" min="0" max="1000000" step="1" enterkeyhint="next" data-rl-amount="<?= $e((int) $r['packs']) ?>" aria-label="<?= $say('REORDER', 'packs_label', $r['name']) ?>"><input type="hidden" name="si_<?= $e($r['sku_id']) ?>" value="<?= $e($r['supplier_item_id'] ?? '') ?>"><input type="hidden" name="upp_<?= $e($r['sku_id']) ?>" value="<?= $e($r['upp']) ?>"><?php else: ?><?= $n($r['packs']) ?><?php endif; ?>
 <?php if ($r['upp'] > 1): ?>
           <span class="o-sub"><?= $say('REORDER', 'pack_of', $r['upp']) ?></span>
 <?php endif; ?>

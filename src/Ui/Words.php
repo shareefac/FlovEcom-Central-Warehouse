@@ -8443,6 +8443,9 @@ final class Words
         'picked_none' => 'Nothing is ticked.',
         'no_enter' => 'Enter does not send this page',
         'kept_changed' => 'Its main supplier or pack changed since you typed: check the amount and tick it again.',
+        'gone_one' => '1 product you ticked is not on this page any more, so it is not ticked: %s.',
+        'gone_many' => '%s products you ticked are not on this page any more, so they are not ticked: %s.',
+        'gone_had' => '%s (you had %s)',
     ];
 
     /**

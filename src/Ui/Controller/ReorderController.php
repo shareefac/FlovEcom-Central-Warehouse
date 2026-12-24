@@ -70,6 +70,8 @@ final class ReorderController
     private const FLAG_BLOCKED = ['urgent', 'supplier_inactive', 'merged', 'card_blocked'];
     private const FLAG_NEEDS = ['no_supplier', 'supplier_draft', 'supplier_pending_approval', 'no_price', 'site_stock_unreliable', 'card_warning', 'discontinued'];
     public const SKIPPED_IN_URL = 50;
+    /** How many products that left the page are named (gone(); the same number in app.js). */
+    private const GONE_NAMED = 10;
     /** The most linked items "Recalculate" rebuilds inside a UI request (I84); more: bin/reorder_demand.php. */
     public const UI_REBUILD_MAX_ITEMS = 3000;
 
@@ -380,7 +382,7 @@ final class ReorderController
 
     /**
      * @param array{brand: ?string, supplier: ?int, q: string, urgent: bool, show: string, stock: string, buy_for?: ?int, later?: bool} $f
-     * @param array<int, array{pick: bool, packs: string, si: string, upp: string}>|null $typed what the list's form held (typed()), when a press on it was refused
+     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>|null $typed what the list's form held (typed()), when a press on it was refused
      */
     private function listPage(Context $ctx, array $f, int $status, ?string $error, ?array $typed = null): HtmlResponse
     {
@@ -463,6 +465,7 @@ final class ReorderController
             'groups' => $groups,
             'strip' => ['urgent' => $sums['urgent'], 'value' => Html::money(ReorderList::amount($sums['value_e4'])), 'no_price' => $sums['no_price']],
             'away' => $away,
+            'gone' => $this->gone($ctx, $typed ?? [], array_map(static fn (array $r): int => (int) $r['sku_id'], $rows)),
             'moreFrom' => $this->moreFrom($ctx, $f, ReorderLater::hidden($later), $canDraft),
             'total' => $total,
             'page' => $page,
@@ -538,16 +541,24 @@ final class ReorderController
     }
 
     /**
-     * What the list's form held: each row's tick and amount with the supplier item and pack they were for (RF7).
+     * What the list's form held: each row's tick and amount with the supplier item and pack they were for (RF7). `own`: a person typed the amount, i.e. it is
+     * not the one the page suggested (`suggested_seen`: product:packs of its rows; not sent by an older page: every amount is taken as typed).
      *
-     * @return array<int, array{pick: bool, packs: string, si: string, upp: string}>
+     * @return array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>
      */
     private static function typed(UiRequest $req): array
     {
         $out = [];
+        $seen = [];
+        foreach (array_slice(explode(',', (string) $req->field('suggested_seen')), 0, ReorderList::PAGE) as $v) {
+            if (preg_match('/^([1-9][0-9]{0,9}):([0-9]{1,10})$/D', $v, $m) === 1) {
+                $seen[(int) $m[1]] = $m[2];
+            }
+        }
         foreach (array_slice($req->fieldsMatching('/^packs_[1-9][0-9]{0,9}$/'), 0, ReorderList::PAGE, true) as $name => $packs) {
             $sku = (int) substr($name, 6);
-            $out[$sku] = ['pick' => $req->field("pick_{$sku}") === '1', 'packs' => mb_substr(trim($packs), 0, 20), 'si' => (string) $req->field("si_{$sku}"),
+            $packs = mb_substr(trim($packs), 0, 20);
+            $out[$sku] = ['pick' => $req->field("pick_{$sku}") === '1', 'packs' => $packs, 'own' => $packs !== ($seen[$sku] ?? null), 'si' => (string) $req->field("si_{$sku}"),
                 'upp' => (string) $req->field("upp_{$sku}")];
         }
         return $out;
@@ -556,10 +567,10 @@ final class ReorderController
     /**
      * A row's tick and amount. Drawn new: ticked when there is something to buy, it can be ordered, and nothing says it is coming or away already (a draft,
      * goods on the way, hidden, another supplier has it: `hand`, a person ticks those). Drawn again after a refusal: as the person left it, never ticked
-     * anew; a row whose main supplier or pack changed since is not filled in again and says so (RF7).
+     * anew, an amount nobody typed as the list suggests it now; a row whose main supplier or pack changed since is not filled in again and says so (RF7).
      *
      * @param array<string, mixed> $r
-     * @param array<int, array{pick: bool, packs: string, si: string, upp: string}>|null $typed
+     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>|null $typed
      * @return array{hand: bool, ticked: bool, amount: int|string, kept_changed: bool}
      */
     private static function ticked(array $r, ?array $typed): array
@@ -573,7 +584,33 @@ final class ReorderController
         if ($t !== null && ($t['si'] !== (string) $r['supplier_item_id'] || $t['upp'] !== (string) $r['upp'])) {
             return ['ticked' => false, 'kept_changed' => true] + $out;
         }
-        return $t === null ? ['ticked' => false] + $out : ['ticked' => $t['pick'] && $r['cannot'] === null, 'amount' => $t['packs']] + $out;
+        return $t === null ? ['ticked' => false] + $out : ['ticked' => $t['pick'] && $r['cannot'] === null] + ($t['own'] ? ['amount' => $t['packs']] : []) + $out;
+    }
+
+    /**
+     * After a refused press: the products that were ticked and are not on the page any more (hidden by someone, not to buy now, on another page), with their
+     * amounts, in words; null when there is none (RF7).
+     *
+     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}> $typed
+     * @param list<int> $shown
+     */
+    private function gone(Context $ctx, array $typed, array $shown): ?string
+    {
+        $had = array_diff_key(array_filter($typed, static fn (array $t): bool => $t['pick']), array_fill_keys($shown, true));
+        if ($had === []) {
+            return null;
+        }
+        $names = [];
+        foreach ($ctx->db->all('SELECT id, name FROM sku WHERE id IN (' . implode(', ', array_fill(0, count($had), '?')) . ') ORDER BY name, id', array_keys($had)) as $s) {
+            $packs = $had[(int) $s['id']]['packs'];
+            $names[] = $packs === '' ? (string) $s['name'] : Words::say('REORDER_ROW', 'gone_had', (string) $s['name'], $packs);
+        }
+        $n = count($names);
+        if ($n === 0) {
+            return null;
+        }
+        $list = implode(', ', array_slice($names, 0, self::GONE_NAMED)) . ($n > self::GONE_NAMED ? ' ' . Words::say('REORDER', 'and_more', $n - self::GONE_NAMED) : '');
+        return $n === 1 ? Words::say('REORDER_ROW', 'gone_one', $list) : Words::say('REORDER_ROW', 'gone_many', $n, $list);
     }
 
     /**

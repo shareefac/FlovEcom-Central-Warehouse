@@ -6462,7 +6462,9 @@
   // elsewhere, and never a shut box or an amount of 0); Enter in an amount goes to the next one, never sends the page (without the
   // script the form's first button is a shut one, so Enter does nothing). "Supplier has none" and its way back (data-keep) leave
   // the page and come back to the same list: the ticks and amounts of the other rows are put back once, each only for the supplier item
-  // and pack it was typed for, and a row that was not there before stays unticked. The words are the page's (Words::REORDER_ROW).
+  // and pack it was typed for, and a row that was not there before stays unticked. An amount nobody typed is not kept: the list may suggest
+  // another one now (data-rl-amount: the one suggested). A ticked row that is not on the page any more is named above the list
+  // (data-rl-gone). The words are the page's (Words::REORDER_ROW).
   // (Read and thrown away on whatever page comes next, and used only on the list the press came back to: it never waits for a later visit.)
   var RL_KEEP = 'cw-reorder-kept';
   var rlKept = null;
@@ -6472,6 +6474,25 @@
   } catch (e) {
     rlKept = null;
   }
+  if (!rlKept || !rlKept.rows || Date.now() - rlKept.at >= 60000 || !/[?&]notice=(later|again)(&|$)/.test(window.location.search)) {
+    rlKept = null;
+  }
+  each(rlKept ? document.querySelectorAll('[data-rl-gone]') : [], function (box) {
+    var pressed = (/[?&]item=([0-9]+)/.exec(window.location.search) || [])[1]; // the row whose button was pressed: the notice says it
+    var word = function (k, v) { return v.reduce(function (t, x) { return t.replace('%s', function () { return x; }); }, box.getAttribute('data-' + k) || ''); };
+    var names = [];
+    each(Object.keys(rlKept.rows), function (id) {
+      var k = rlKept.rows[id];
+      if (k[0] && k[5] && id !== pressed && !document.querySelector('input[name="pick_' + id + '"]')) {
+        names.push(k[6] === '' ? k[5] : word('had', [k[5], k[6]]));
+      }
+    });
+    if (names.length > 0) {
+      var all = names.slice(0, 10).join(', ') + (names.length > 10 ? ' ' + word('more', [String(names.length - 10)]) : '');
+      box.textContent = names.length === 1 ? word('one', [all]) : word('many', [String(names.length), all]);
+      box.hidden = false;
+    }
+  });
   each(document.querySelectorAll('form[data-rl]'), function (form) {
     var ticks = form.querySelectorAll('input[data-rl-tick]');
     var said = form.querySelector('[data-rl-picked]');
@@ -6556,7 +6577,9 @@
         each(ticks, function (t) {
           var id = t.name.slice(5);
           var a = amountOf(t);
-          rows[id] = [t.checked, a ? a.value : '', field('si_' + id), field('upp_' + id), t.hasAttribute('data-hand')];
+          var amount = a ? a.value : '';
+          rows[id] = [t.checked, a && amount !== a.getAttribute('data-rl-amount') ? amount : null, field('si_' + id), field('upp_' + id), t.hasAttribute('data-hand'),
+            t.getAttribute('data-name') || '', amount];
         });
         try {
           window.sessionStorage.setItem(RL_KEEP, JSON.stringify({ at: Date.now(), y: window.pageYOffset, dirty: form.hasAttribute('data-dirty'), rows: rows }));
@@ -6566,7 +6589,7 @@
       });
     });
     var kept = rlKept;
-    if (kept && kept.rows && Date.now() - kept.at < 60000 && /[?&]notice=(later|again)(&|$)/.test(window.location.search)) {
+    if (kept) {
       each(ticks, function (t) {
         var id = t.name.slice(5);
         var k = kept.rows[id];
@@ -6580,7 +6603,7 @@
           }
         } else {
           t.checked = k[0] && (k[4] || !t.hasAttribute('data-hand')); // just hidden, or on a draft since: a person ticks it again
-          if (a) { a.value = k[1]; }
+          if (a && k[1] !== null) { a.value = k[1]; }
         }
       });
       if (kept.dirty) {
