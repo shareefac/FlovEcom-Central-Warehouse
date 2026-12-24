@@ -600,6 +600,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::REORDER_ROW['kept_changed'], self::squeeze(self::row($r, $s['a'])));
         self::assertSame(303, $web->post('/ui/purchasing/reorder/draft', ['pick_' . $s['a'] => '1', 'packs_' . $s['a'] => '4'] + $now)->status);
         self::assertSame([$s['a'] => [4, 30], $s['b'] => [7, 10]], array_map(static fn (array $l): array => array_slice($l, 0, 2), self::ordered()));
+        self::$db->exec('UPDATE supplier_item SET units_per_pack = 24 WHERE id = ?', [$a]);
     }
 
     /** Finding 13: the list worked out again while a page is drawn: a row never carries the time of newer figures than the ones it shows. */
