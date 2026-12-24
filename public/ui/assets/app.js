@@ -6002,10 +6002,18 @@
   // script the form's first button is a shut one, so Enter does nothing). "Supplier has none" and its way back (data-keep) leave
   // the page and come back to the same list: the ticks and amounts of the other rows are put back once, each only for the supplier item
   // and pack it was typed for, and a row that was not there before stays unticked. The words are the page's (Words::REORDER_ROW).
+  // (Read and thrown away on whatever page comes next, and used only on the list the press came back to: it never waits for a later visit.)
+  var RL_KEEP = 'cw-reorder-kept';
+  var rlKept = null;
+  try {
+    rlKept = JSON.parse(window.sessionStorage.getItem(RL_KEEP) || 'null');
+    window.sessionStorage.removeItem(RL_KEEP);
+  } catch (e) {
+    rlKept = null;
+  }
   each(document.querySelectorAll('form[data-rl]'), function (form) {
     var ticks = form.querySelectorAll('input[data-rl-tick]');
     var said = form.querySelector('[data-rl-picked]');
-    var KEEP = 'cw-reorder-kept';
     var amountOf = function (tick) {
       var row = tick.closest('tr');
       return row ? row.querySelector('input[data-rl-amount]') : null;
@@ -6090,20 +6098,14 @@
           rows[id] = [t.checked, a ? a.value : '', field('si_' + id), field('upp_' + id), t.hasAttribute('data-hand')];
         });
         try {
-          window.sessionStorage.setItem(KEEP, JSON.stringify({ at: Date.now(), y: window.pageYOffset, dirty: form.hasAttribute('data-dirty'), rows: rows }));
+          window.sessionStorage.setItem(RL_KEEP, JSON.stringify({ at: Date.now(), y: window.pageYOffset, dirty: form.hasAttribute('data-dirty'), rows: rows }));
         } catch (e) {
           return; // no storage in this browser: the list comes back as it is drawn
         }
       });
     });
-    var kept = null;
-    try {
-      kept = JSON.parse(window.sessionStorage.getItem(KEEP) || 'null');
-      window.sessionStorage.removeItem(KEEP);
-    } catch (e) {
-      kept = null;
-    }
-    if (kept && kept.rows && Date.now() - kept.at < 60000) {
+    var kept = rlKept;
+    if (kept && kept.rows && Date.now() - kept.at < 60000 && /[?&]notice=(later|again)(&|$)/.test(window.location.search)) {
       each(ticks, function (t) {
         var id = t.name.slice(5);
         var k = kept.rows[id];
