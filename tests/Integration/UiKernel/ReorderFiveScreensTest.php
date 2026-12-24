@@ -164,7 +164,8 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
     /** The value of a row's "Show it again now" or "Take this note off". */
     private static function again(UiResponse $page, int $sku): string
     {
-        return (string) (new \DOMXPath($page->dom()))->evaluate('string(.//button[@name="again"]/@value)', self::row($page, $sku));
+        $tr = self::row($page, $sku);
+        return $tr === null ? '' : (string) (new \DOMXPath($tr->ownerDocument ?? new \DOMDocument()))->evaluate('string(.//button[@name="again"]/@value)', $tr);
     }
 
     private function pos(): PurchaseOrders
