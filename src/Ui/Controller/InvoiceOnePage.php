@@ -1032,8 +1032,8 @@ final class InvoiceOnePage
             // Codex review of e1db3a4, M2, PV22), so the save after it does not fill the terms' date again.
             'dueShown' => $clearedHere ? $text('due_shown') : $form['due_date'],
             'linesFit' => self::linesFit(count($lines), $stamps),
-            // Fetch items (docs/decisions.md RF10): its list's address; the numbers of linesFit() for the page.
-            'fetch' => ['order' => false, 'url' => self::FETCH . '?', 'need' => false, 'open' => false],
+            // Fetch items (docs/decisions.md RF10): its list's address, a new invoice: the newest document there is; the numbers of linesFit() for the page.
+            'fetch' => ['order' => false, 'url' => self::FETCH . '?', 'need' => false, 'newest' => $doc === null ? FetchItems::newest($db) : null, 'open' => false],
             'fit' => self::fit($stamps),
             'from' => $text('from'),
             'charge' => ['kind' => $text('charge_kind', 'freight'), 'amount' => $text('charge_amount'), 'description' => $text('charge_description')],

@@ -14924,7 +14924,7 @@ final class Words
     /** A refused change of an invoice or a credit note, by error code (a code without words keeps the service's sentence). */
     public const INVOICE_ERROR = [
         // A line of Fetch items (docs/decisions.md RF11)
-        'pack_changed' => 'The pack of this product changed after the list was read. Nothing was saved: take its line out, then add it again.',
+        'pack_changed' => 'The pack is not the one the list showed (the product\'s pack or the supplier changed). Nothing was saved: take its line out, then add it again.',
         'no_room' => 'This invoice would hold more lines than one page can show. Nothing was saved: put some of them on another invoice.',
         'separate_not_ticked' => 'Tick "This is a separate delivery" to confirm it, and say why.', // CW-1152 (NI8)
         'on_line' => 'Line %s: %s',

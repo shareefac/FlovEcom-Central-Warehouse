@@ -820,8 +820,9 @@ final class PurchaseOrdersController
             'item' => ['name' => $text('item_name'), 'brand' => $text('item_brand'), 'barcode' => $text('item_barcode'), 'code' => $text('item_code'),
                 'upp' => $text('item_upp', '1'), 'price' => $text('item_price'), 'anyway' => $text('item_anyway') === '1'],
             'productsUrl' => '/ui/purchasing/orders/products?' . ($fixed ? 'supplier=' . (int) $supplierId : ''),
-            // Fetch items (docs/decisions.md RF10): its list's address, this order's id, whether "Only what we need to buy" is there, opened at once.
-            'fetch' => ['order' => true, 'url' => '/ui/purchasing/orders/fetch?', 'need' => $me->can('reorder.view'),
+            // Fetch items (docs/decisions.md RF10): its list's address, whether "Only what we need to buy" is there, a new order: the newest document there
+            // is, opened at once.
+            'fetch' => ['order' => true, 'url' => '/ui/purchasing/orders/fetch?', 'need' => $me->can('reorder.view'), 'newest' => $doc === null ? FetchItems::newest($ctx->db) : null,
                 'open' => $doc === null && $ctx->req->param('fetch') === '1' && $supplierId !== null],
             'fit' => self::fit(),
             'pick' => $pick,
@@ -2205,7 +2206,8 @@ final class PurchaseOrdersController
      * the page was drawn with); a new line that takes the place of a saved line removed in the same post (its item changed in place, KG22) takes
      * that line's id, so a mark on it stays; any other new line gets a new one.
      * A line of Fetch items (docs/decisions.md RF11) keeps the units suggested there (suggested_units) and says the pack its list showed (pack_shown): the
-     * service refuses it when that is not the pack it would store (409 pack_changed).
+     * service refuses it when that is not the pack it would store (409 pack_changed). A product not set up with the supplier (`sku`) has its items per
+     * pack in a box of its own on the line (LP11): the pack typed there is the one shown.
      *
      * @param list<array<string, mixed>> $kept
      * @param list<string> $keptKeys
@@ -2253,7 +2255,7 @@ final class PurchaseOrdersController
             }
             $lines[] = ['kind' => 'item'] + ($l['si'] !== null ? ['supplier_item_id' => $l['si']] : ['sku_id' => $l['sku']] + ($l['u'] !== null ? ['units_per_pack' => $l['u']] : []))
                 + ['packs' => $packs, 'pack_price' => trim($l['p']) === '' ? ($free ? '0' : null) : $l['p']] + ($uid !== null ? ['uid' => $uid] : [])
-                + (($l['s'] ?? 0) > 0 ? ['suggested_units' => $l['s']] : []) + (isset($l['f']) ? ['pack_shown' => $l['f']] : []);
+                + (($l['s'] ?? 0) > 0 ? ['suggested_units' => $l['s']] : []) + (isset($l['f']) ? ['pack_shown' => $l['si'] !== null ? $l['f'] : $l['u'] ?? 1] : []);
             $keys[] = $row;
         }
         return [$lines, $keys];

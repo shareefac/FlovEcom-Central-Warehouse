@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CW\Ui;
 
+use CW\Db;
 use CW\PurchaseOrders\PoMath;
 use CW\PurchaseOrders\PurchaseOrders;
 use CW\Reorder\LastBought;
@@ -34,6 +35,15 @@ final class FetchItems
     /** @param bool $order a purchase order's list; false: a supplier invoice's */
     public function __construct(private readonly Context $ctx, private readonly bool $order)
     {
+    }
+
+    /**
+     * The newest document there is, said by the page of one not made yet (data-newest): the one its form makes has a higher number, so the ticks kept over
+     * that press never come back on an older document (docs/decisions.md RF10).
+     */
+    public static function newest(Db $db): int
+    {
+        return (int) $db->value('SELECT MAX(id) FROM document');
     }
 
     /**

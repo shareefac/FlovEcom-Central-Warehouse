@@ -26753,7 +26753,8 @@ and an invoice being written; one press opens its panel in the page. `CW\Ui\Fetc
   document. "Add" looks at the lines once more itself.
 - **The page sent as a whole while something is ticked** (someone else saved the document, a save that did not arrive): the ticks and amounts come back
   with the page it draws, for the same document and supplier, a minute at most. A new document's come back on the page of the one that press made (its
-  address says what was done, `notice=`), never on another document opened instead.
+  address says what was done, `notice=`, and it is newer than every document there was when the new page was drawn, `data-newest`), never on another
+  document opened instead.
 - **Confirm and "make final"** stop while something is ticked and not added, and say so in the panel.
 
 **RF11. Lines of the list in a whole save.** A new line carries `f`, the units in a pack the list showed, and `s`, the units it suggested (`DocGrid`; a
@@ -26761,8 +26762,10 @@ line chosen in the product box has neither; a copy of the line with Ctrl+D has b
 `f` goes with the line to the place that takes its pack for good (`pack_shown` in
 `PurchaseOrders::normaliseLines()` and `moveLines()`; `SupplierInvoices::goodsLine()`) and is compared with the very row it is stored from: there is no
 earlier look that could differ. Another pack there, also one made meanwhile for a product that had none (the line names the product alone): 409
-`pack_changed`, nothing saved, the line kept and marked; the panel reads its list again by itself (`data-kg-packs`), so the line can be taken out and added in
-the pack of now. A line that goes to another supplier (KG30) is compared in its old pack, then moved. The
+`pack_changed`, nothing saved, the line kept and marked (on an invoice the words also name the other reason: the supplier was changed, and the new one sells
+that product in another pack); the panel reads its list again by itself (`data-kg-packs`), so the line can be taken out and added in
+the pack of now. On an order a product not set up with the supplier has its items per pack in a box of its own (LP11): the pack the person typed there is
+the pack shown, not `f` (`gridLines()`). A line that goes to another supplier (KG30) is compared in its old pack, then moved. The
 document would hold more than its page can open again (`editorFits()`, `linesFit()`; the page works the same sum out before it adds, `data-kg-fit`): 422
 `no_room`, nothing saved; asked of the lines as they are stored, after a change of supplier has moved them. Lines typed one by one are taken as before. `s` is kept in `po_line.suggested_units`, a record only.
 

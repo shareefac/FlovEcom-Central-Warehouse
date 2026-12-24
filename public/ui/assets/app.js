@@ -3393,7 +3393,7 @@
           return;
         }
         try {
-          window.sessionStorage.setItem(FETCH_KEEP, JSON.stringify({ at: Date.now(), editor: form.getAttribute('data-kg-editor') || '', supplier: sid,
+          window.sessionStorage.setItem(FETCH_KEEP, JSON.stringify({ at: Date.now(), editor: form.getAttribute('data-kg-editor') || '', newest: panel.getAttribute('data-newest') || '', supplier: sid,
             picks: all.map(function (p) { return { id: p.id, of: p.of, it: p.it, q: p.q, on: true, why: '', typed: p.typed }; }) }));
         } catch (e) {
           return; // no storage in this browser: the ticks go with the page
@@ -3720,10 +3720,12 @@
         show(true); // from Reorder, with the supplier chosen
       }
       // What was ticked when this page was sent (fetchItems.keep): there again, for the same document and supplier only. A new document's: also on the page
-      // of the one its press made, whose address says what was done (notice=); never on another document opened instead.
+      // of the one its press made, whose address says what was done (notice=) and whose number is higher than any there was when the new page was drawn
+      // (data-newest); never on another document opened instead.
       var mark = form.getAttribute('data-kg-editor') || '';
       if (fetchKept && fetchKept.picks && Date.now() - fetchKept.at < 60000 && now() !== '' && fetchKept.supplier === now()
-        && (fetchKept.editor === mark || (fetchKept.editor === mark.split(':')[0] + ':new' && /[?&]notice=[a-z]/.test(window.location.search)))) {
+        && (fetchKept.editor === mark || (fetchKept.editor === mark.split(':')[0] + ':new' && /[?&]notice=[a-z]/.test(window.location.search)
+          && whole(mark.split(':')[1]) > whole(fetchKept.newest)))) {
         picks = fetchKept.picks;
         tell2(say2('kept'), false);
         show(false);
