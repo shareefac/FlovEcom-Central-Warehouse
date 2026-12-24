@@ -139,6 +139,10 @@ final class LiveSaveWords
             case 'live_off':
                 $out['words'] = [Words::LIVE_SAVE['live_off']];
                 break;
+            case 'pack_changed': // a line of Fetch items (docs/decisions.md RF12): said in its list
+            case 'no_room':
+                $out['words'] = [Words::FETCH[$e->errorCode]];
+                break;
             default:
                 $out['field'] = is_string($d['field'] ?? null) ? $d['field'] : $field;
                 $out['words'] = [PurchaseOrdersController::plain($e)];

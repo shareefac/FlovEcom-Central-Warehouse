@@ -453,7 +453,7 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         };
         // The supplier or the pack is not the one shown; the product is on a line already, in any pack.
         $refused(['supplier' => (string) $s2] + $fetch, 409, Words::say('BUY_ERROR', 'supplier_changed', 'Elux Wholesale'));
-        $refused(['upp' => '12'] + $fetch, 409, Words::BUY_ERROR['pack_changed']);
+        $refused(['upp' => '12'] + $fetch, 409, Words::FETCH['pack_changed']);
         $refused(['si' => (string) $b, 'upp' => '10', 'price' => '8.00'] + $fetch, 409, Words::say('BUY_ERROR', 'already_on_draft', 1, 2));
         // As shown: added, with the units suggested; sent again with its key: the same line, once.
         $key = $k();
@@ -477,6 +477,6 @@ final class FetchItemsScreensTest extends KernelUiTestCase
         $this->pos()->saveDraft($s['buyer'], $d->id, self::count('SELECT version FROM document WHERE id = ?', [$d->id]), [], $full); // 28 + 6 + 240 * 4 = 994
         self::assertSame(200, $send($fetch)->status, 'the last one that fits: 998'); // 998 < 1000
         self::$db->exec('DELETE FROM item_reorder WHERE sku_id = ?', [$s['e']]);
-        $refused(['si' => '', 'sku' => (string) $s['e'], 'upp' => '1', 'price' => '1.00'] + $fetch, 422, Words::BUY_ERROR['no_room']);
+        $refused(['si' => '', 'sku' => (string) $s['e'], 'upp' => '1', 'price' => '1.00'] + $fetch, 422, Words::FETCH['no_room']);
     }
 }

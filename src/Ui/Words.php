@@ -8351,6 +8351,8 @@ final class Words
         'locked' => 'This order cannot be changed on this page any more.',
         'not_added' => 'Not added: CW could not take it. Open the order again, then try once more.',
         'unsure' => 'CW did not say whether this line was added. Open the order again and look before you add it.',
+        'pack_changed' => 'Not added: its pack changed after this list was read. Change a filter to read it again.',
+        'no_room' => 'Not added: this page holds the most lines it can. Put the rest on another order.',
         'room_none' => 'This page holds the most lines it can. Put the rest on another order.',
         'room_none_i' => 'This page holds the most lines it can. Put the rest on another invoice.',
         'room_one' => 'There is room for 1 more line only. Untick %s first.',
