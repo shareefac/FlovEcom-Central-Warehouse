@@ -26408,6 +26408,9 @@ by hand; the bar says what is ticked in products, items and money.
 shut one). Every press on the page comes back to the same filters and page. A refused press comes back with every tick and amount as the person left them:
 nothing is ticked again. "Supplier has none" keeps the other rows' ticks and amounts in the tab for the one page it comes back to, a minute at most. Both ways
 a tick and an amount belong to the supplier item and pack they were typed for: a row that changed since is unticked and says so; a new one starts unticked.
+An amount nobody typed is not kept: it is what the list suggests now (`suggested_seen`: what the page had suggested, one field for all its rows). A ticked row
+that is not on the page any more (hidden by someone, not to buy now) is named above the list with its amount, the first 10 by name. The filter bar names its
+own address: a refused press is answered at the press's address, which takes no GET.
 A row sends four fields at most (200 rows: below PHP's 1,000), so new actions are buttons with a value.
 
 **RF8. "Buy for" says the days of stock.** "2 weeks (21 days of stock)": the days chosen, delivery and spare days; "about" when some products or suppliers have
@@ -26434,18 +26437,28 @@ and an invoice being written; one press opens its panel in the page. `CW\Ui\Fetc
   may be ticked without: the line asks for it, as always). The line takes the price on file, as the product box does; the newest price is shown beside it.
 - **The boxes** have no name: never sent with the document and never "not saved". Ticks and amounts stay while the filters change; another supplier,
   whoever chose it, clears them and reads the list again. A product whose pack changed since is unticked and says so.
+- **Two packs of one product** (a case found by its code, the usual pack in the list): the tick stays for the pack it was made in while the supplier has it
+  (`data-packs`: every pack in use), the row of the other pack says so, and ticking that row puts its pack in place.
+- **"Show N more"** sends what the pages on show hold (`seen`, a short hash of their products). They hold others now (the list was worked out again, a
+  product came in): the answer is the first page, and the panel says that it starts from the top, ticks kept; so no product is left out without a word.
+- **On the document meanwhile** by another way (someone else added it, the product box): unticked, and named with what is on the line and what was ticked,
+  at once or at the end of an adding, and beside its row for as long as it is on the document.
+- **The page sent as a whole while something is ticked** (someone else saved the document, a save that did not arrive): the ticks and amounts come back
+  with the page it draws, for the same document and supplier, a minute at most.
 - **Confirm and "make final"** stop while something is ticked and not added, and say so in the panel.
 
 **RF11. Lines of the list in a whole save.** A new line carries `f`, the units in a pack the list showed, and `s`, the units it suggested (`DocGrid`; a
-line chosen in the product box has neither). The supplier's pack is another one now: 409 `pack_changed`, nothing saved, the line kept and marked. The
+line chosen in the product box has neither). The supplier's pack is another one now: 409 `pack_changed`, nothing saved, the line kept and marked; the
+panel reads its list again by itself (`data-kg-packs`), so the line can be taken out and added in the pack of now. The
 document would hold more than its page can open again (`editorFits()`, `linesFit()`; the page works the same sum out before it adds, `data-kg-fit`): 422
 `no_room`, nothing saved. Lines typed one by one are taken as before. `s` is kept in `po_line.suggested_units`, a record only.
 
 **RF12. One line of the list on a draft where each box saves by itself.** `/live/line`, op add, with `fetch=1` and what the list showed: `supplier`, `upp`,
 `suggested`. Under the order's lock it is refused, with no question asked, when the order is for another supplier (409 `supplier_changed`), the pack is
 another one (409 `pack_changed`), the product is on a line already, in any pack (409 `already_on_draft`: never one more pack added to it, as the product
-box does), or the page holds no more (422 `no_room`). The same key sent again answers what the first did.
+box does), or the page holds no more (422 `no_room`). Its words are about the product, beside it in the list: no line's number, no line to take out, never
+"nothing was saved" (`LiveSaveWords::listed()`). The same key sent again answers what the first did.
 
 **RF13. Many ticked lines there go one after the other,** the next when the one before is answered ("12 of 40 added", with Stop); a refused one stays
 ticked and says why, the others go on, except when the page is full. Saving that stops with a line on its way (signed out, the order confirmed by someone):
-that line is unticked and says that nobody knows, so it is never added twice. Many lines in one request is a later step.
+that line is unticked and says that nobody knows, so it is never added twice; Stop goes with it. Many lines in one request is a later step.

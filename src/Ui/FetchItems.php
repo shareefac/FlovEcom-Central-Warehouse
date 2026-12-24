@@ -37,8 +37,11 @@ final class FetchItems
     }
 
     /**
-     * @return array<string, mixed> the fragment's data (views/fetch_items.php): supplier (null: none chosen), rows, total, page, more, figures, need, at,
-     *   filtered, options (the filters' choices, only when asked: `open`)
+     * A page after the first belongs under the ones the person has: it is read with `seen`, what those held (find()). They hold other products now (the
+     * list was worked out again meanwhile, someone added a product): the first page is answered in its place (`again`), so no product is left out unseen.
+     *
+     * @return array<string, mixed> the fragment's data (views/fetch_items.php): supplier (null: none chosen), rows, total, page, again, seen, more, figures,
+     *   need, at, filtered, options (the filters' choices, only when asked: `open`)
      */
     public function read(): array
     {
@@ -47,7 +50,7 @@ final class FetchItems
         $sid = UiRequest::id($req->param('supplier'));
         $supplier = $sid === null ? null : $db->one('SELECT id, name FROM supplier WHERE id = ?', [$sid]);
         $figures = $this->order && $this->ctx->me()->can('reorder.view');
-        $out = ['order' => $this->order, 'supplier' => null, 'rows' => [], 'total' => 0, 'page' => 1, 'more' => 0, 'figures' => $figures, 'need' => false, 'at' => null,
+        $out = ['order' => $this->order, 'supplier' => null, 'rows' => [], 'total' => 0, 'page' => 1, 'again' => false, 'seen' => '', 'more' => 0, 'figures' => $figures, 'need' => false, 'at' => null,
             'filtered' => false, 'options' => null];
         if ($supplier === null) {
             return $out;
@@ -57,13 +60,16 @@ final class FetchItems
             'need' => $figures && $req->param('need') === '1'];
         // A barcode, this supplier's code or a CW number is that product, whatever the filters say; a barcode of a case or a code names its pack too.
         $exact = $f['q'] === '' ? null : (new PurchaseOrders($db, $this->ctx->documents(), $this->ctx->settings()))->resolveCode($sid, $f['q']);
-        $page = min(UiRequest::id($req->param('page')) ?? 1, 10_000);
-        [$listed, $total] = $exact === null ? $this->find($sid, $f, $figures, $page) : $this->found([(int) ($exact['sku_id'] ?? $exact['choices'][0]['sku_id'])]);
+        $asked = min(UiRequest::id($req->param('page')) ?? 1, 10_000);
+        [$listed, $total, $page, $seen] = $exact === null ? $this->find($sid, $f, $figures, $asked, $req->param('seen'))
+            : [...$this->found([(int) ($exact['sku_id'] ?? $exact['choices'][0]['sku_id'])]), 1, ''];
         return array_merge($out, [
             'supplier' => ['id' => $sid, 'name' => (string) $supplier['name']],
             'rows' => $this->rows($sid, (string) $supplier['name'], $listed, $figures, $exact, UiRequest::id($req->param('doc'))),
             'total' => $total,
             'page' => $page,
+            'again' => $exact === null && $page !== $asked,
+            'seen' => $seen,
             'more' => max(0, min(self::SIZE, $total - $page * self::SIZE)),
             'need' => $f['need'],
             'filtered' => $f['by'] !== null,
@@ -77,9 +83,11 @@ final class FetchItems
      * not joined into another and not a shop's own: on an order Reorder's order first, then those it does not list, by name; on an invoice by brand and name.
      *
      * @param array{by: ?int, brand: string, q: string, need: bool} $f
-     * @return array{0: array<int, bool>, 1: int} sku id => whether Reorder lists it
+     * @param string|null $seen what the pages before this one held, as they were answered (the fourth below); null: not asked (the first page)
+     * @return array{0: array<int, bool>, 1: int, 2: int, 3: string} sku id => whether Reorder lists it; how many in all; the page it is (1 when the pages before
+     *   it hold other products now, in any order of them); what the pages up to this one hold
      */
-    private function find(int $sid, array $f, bool $figures, int $page): array
+    private function find(int $sid, array $f, bool $figures, int $page, ?string $seen): array
     {
         $where = ['s.merged_into_sku_id IS NULL', 'NOT EXISTS (SELECT 1 FROM item_owner op WHERE op.open_sku = s.id)'];
         $params = [];
@@ -118,13 +126,21 @@ final class FetchItems
         $order = $figures ? str_replace('ORDER BY ', 'ORDER BY rl.sku_id IS NULL, ', ReorderLines::ORDER) . ', s.name, s.id' : 'ORDER BY s.brand IS NULL, s.brand, s.name, s.id';
         $db = $this->ctx->db;
         $listed = [];
-        foreach ($db->all("SELECT s.id, rl.sku_id IS NOT NULL AS listed {$from} {$order} LIMIT " . self::SIZE . ' OFFSET ' . ($page - 1) * self::SIZE, $params) as $r) {
+        foreach ($db->all("SELECT s.id, rl.sku_id IS NOT NULL AS listed {$from} {$order} LIMIT " . $page * self::SIZE, $params) as $r) { // from the top: to know the pages before
             $listed[(int) $r['id']] = (int) $r['listed'] === 1;
         }
-        return [$listed, (int) $db->value("SELECT COUNT(*) {$from}", $params)];
+        $held = static function (int $pages) use ($listed): string {
+            $ids = array_slice(array_keys($listed), 0, $pages * self::SIZE);
+            sort($ids);
+            return substr(hash('sha256', implode(',', $ids)), 0, 16);
+        };
+        if ($page > 1 && $seen !== null && !hash_equals($held($page - 1), $seen)) {
+            $page = 1;
+        }
+        return [array_slice($listed, ($page - 1) * self::SIZE, self::SIZE, true), (int) $db->value("SELECT COUNT(*) {$from}", $params), $page, $held($page)];
     }
 
-    /** @param list<int> $ids @return array{0: array<int, bool>, 1: int} as find() */
+    /** @param list<int> $ids @return array{0: array<int, bool>, 1: int} the products, whether Reorder lists each; how many */
     private function found(array $ids): array
     {
         $listed = array_fill_keys($ids, false);
@@ -170,7 +186,7 @@ final class FetchItems
             $products[(int) $r['id']] = $r;
         }
         $lines = $figures ? array_column((new ReorderLines($db))->lines(array_keys(array_filter($listed))), null, 'sku_id') : [];
-        $packs = $this->packs($sid, $ids, $exact);
+        [$packs, $every] = $this->packs($sid, $ids, $exact);
         $prices = new SupplierPrices($db);
         // When it was last bought: the stored line's own (RF3), else asked now. An invoice asks only for what the supplier has nothing on file for.
         $ask = array_values(array_filter($ids, fn (int $id): bool => $this->order ? !isset($lines[$id]) : !isset($packs[$id])));
@@ -205,6 +221,7 @@ final class FetchItems
             $new = $price === null ? '' : PoMath::price((string) $price['pack_price']);
             $out[] = $c + [
                 'id' => $id,
+                'packs' => implode(' ', $every[$id] ?? []),
                 'brand' => (string) $r['brand'],
                 'amount' => $amount > 0 ? (string) $amount : '',
                 'suggested' => $amount * (int) $c['upp'],
@@ -266,21 +283,26 @@ final class FetchItems
 
     /**
      * The document's supplier's pack of each product: in use, the main one first, else the smallest pack; for a code or a case's barcode the pack it names.
+     * And every pack in use of each ("id:units"): a tick for one of them stays right while the list shows the product in another one.
      *
      * @param list<int> $ids
      * @param array<string, mixed>|null $exact
-     * @return array<int, array<string, mixed>>
+     * @return array{0: array<int, array<string, mixed>>, 1: array<int, list<string>>}
      */
     private function packs(int $sid, array $ids, ?array $exact): array
     {
         $out = [];
-        $rows = ($exact['supplier_item'] ?? null) !== null ? [$exact['supplier_item']] : $this->ctx->db->all('SELECT * FROM supplier_item WHERE supplier_id = ? AND is_active = 1 '
+        $every = [];
+        $rows = $this->ctx->db->all('SELECT * FROM supplier_item WHERE supplier_id = ? AND is_active = 1 '
             . 'AND sku_id IN (' . self::marks($ids) . ') ORDER BY is_preferred DESC, units_per_pack, id', [$sid, ...$ids]);
         foreach ($rows as $r) {
+            $every[(int) $r['sku_id']][] = $r['id'] . ':' . (int) $r['units_per_pack'];
+        }
+        foreach (($exact['supplier_item'] ?? null) !== null ? [$exact['supplier_item']] : $rows as $r) {
             $out[(int) $r['sku_id']] ??= ['supplier_item_id' => (int) $r['id'], 'units_per_pack' => (int) $r['units_per_pack'], 'supplier_code' => $r['supplier_code'],
                 'purchase_unit' => (string) $r['purchase_unit'], 'last_pack_price' => $r['last_pack_price'], 'moq' => (int) $r['moq_packs'], 'mult' => (int) $r['order_multiple_packs']];
         }
-        return $out;
+        return [$out, $every];
     }
 
     /**
