@@ -142,25 +142,6 @@ final class DocGrid
         return array_filter($new, static fn (array $l): bool => isset($l['f'])) !== [];
     }
 
-    /**
-     * The new lines of Fetch items whose pack changed since their list was drawn: their places in $new. An order or invoice in 3 boxes of 10 is never saved
-     * as 3 of 24 (docs/decisions.md RF11). One read.
-     *
-     * @param list<array<string, mixed>> $new
-     * @return array<int, true>
-     */
-    public static function packsChanged(Db $db, array $new): array
-    {
-        $ask = array_filter($new, static fn (array $l): bool => isset($l['f']) && $l['si'] !== null);
-        $now = [];
-        foreach (array_chunk(array_values(array_unique(array_column($ask, 'si'))), 1000) as $chunk) {
-            foreach ($db->all('SELECT id, units_per_pack FROM supplier_item WHERE id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk) as $r) {
-                $now[(int) $r['id']] = (int) $r['units_per_pack'];
-            }
-        }
-        return array_fill_keys(array_keys(array_filter($ask, static fn (array $l): bool => isset($now[$l['si']]) && $now[$l['si']] !== $l['f'])), true);
-    }
-
     /** Packs (or a qty) as typed: a whole number, else null (the service's words refuse it). */
     public static function packs(string $q): ?int
     {

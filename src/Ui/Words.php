@@ -8503,6 +8503,7 @@ final class Words
         'bad_later' => 'Choose 3, 7 or 14 days. Nothing was changed.',
         'later_changed' => 'Its main supplier changed a moment ago, so it was not hidden. The line below is as it is now: look at it again.',
         'later_delivered' => 'It was delivered or sent a moment ago, so it was not hidden. The line below is as it is now: look at it again.',
+        'again_changed' => 'Its main supplier changed a moment ago, so nothing was changed. The line below is as it is now: look at it again.',
     ];
 
     /** Notices of the pack's pages (ReorderEngineController::NOTICES). */

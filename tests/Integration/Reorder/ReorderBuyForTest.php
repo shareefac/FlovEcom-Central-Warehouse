@@ -94,8 +94,8 @@ final class ReorderBuyForTest extends ReorderTestCase
         // The stored list bought for N is the list worked out now for N (the whole line, through its JSON), in the same order.
         foreach (['28', '1', '180'] as $n) {
             $live = array_column($this->reorderList()->lines(ReorderList::filters(['show' => 'all', 'buy_for' => $n])), null, 'sku_id');
-            self::assertEquals(array_map(static fn (array $l): array => json_decode((string) json_encode($l), true), $live), $this->page(['show' => 'all', 'buy_for' => $n]),
-                "N = {$n}");
+            self::assertEquals(array_map(static fn (array $l): array => json_decode((string) json_encode($l), true), $live),
+                array_map(static fn (array $l): array => array_diff_key($l, ['read_at' => 1]), $this->page(['show' => 'all', 'buy_for' => $n])), "N = {$n}");
             self::assertSame(array_keys($live), array_keys($this->page(['show' => 'all', 'buy_for' => $n])), "N = {$n}: the order");
         }
 

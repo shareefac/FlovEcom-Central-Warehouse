@@ -26691,18 +26691,26 @@ main supplier it was said of, until that day (UK), and ends at once when goods o
 person saw were read (30 seconds are allowed for a list being worked out while a delivery is booked). When ANOTHER supplier we still order from delivered it in the last 90 days it is not hidden: the row stays,
 unticked, and says where to buy it. The page always says how many are hidden, how many of those sell 1 or more a day, and shows them with one press, each
 with who, when and "Show it again now". "Every product", Low-stock warnings and the product's page show them with the words; the download is the list shown.
-The press sends the main supplier and the time of the figures: refused when either changed, the line worked out again. A draft leaves out a line hidden
-after the page was drawn, and orders one the page showed as hidden and the person ticked (`hidden_seen`).
+The press sends the main supplier and the time of the figures: refused when either changed, the line worked out again. That time is read with the figures, in
+one statement (`ReorderLines::lines()`, `read_at`), so it never belongs to newer figures than the row shows. "Show it again now" ends only what the person saw:
+it sends the product and the supplier that has none; when another supplier's hiding counts by now nothing is changed (409 `again_changed`) and the line says
+how it is now. Pressed twice it changes nothing more. A draft leaves out a line hidden after the page was drawn, and orders one the page showed as hidden and
+the person ticked (`hidden_seen`).
 
 **RF6. The whole list's figures, and what starts ticked.** Will run out, Cost and each group's count are of the whole list, by the same condition as the
 rows, not of the page's 200; products without a price are named under the Cost. A row starts ticked when there is something to buy, it can be ordered, and
 nothing of it is on a draft, on its way or hidden. A row that cannot be ordered has a shut box and says why (no main supplier, not approved, ...), by the
-rule the drafts use (`DraftPos::refusal()`). "Tick all" and "Untick all" for each group (app.js) leave out shut boxes, amounts of 0 and the rows a person ticks
+rule the drafts use (`DraftPos::refusal()`). A draft is in the pack the person saw or not made: the pack checked goes with the line to where it is stored
+(`pack_shown`, RF11), and one that changes in between refuses the whole press (409 `supply_changed`: no draft at all, ticks and amounts kept, that row as it is
+now). `po_line.suggested_units` is what the page had suggested (`suggested_seen` × the pack shown), a record of what the person saw; a caller that does not say
+it gets what is worked out at the press. "Tick all" and "Untick all" for each group (app.js) leave out shut boxes, amounts of 0 and the rows a person ticks
 by hand; the bar says what is ticked in products, items and money.
 
 **RF7. Nothing typed is lost.** Enter in an amount goes to the next amount and never sends the page (without the script too: the form's first button is a
 shut one). Every press on the page comes back to the same filters and page. A refused press comes back with every tick and amount as the person left them:
-nothing is ticked again. "Supplier has none" keeps the other rows' ticks and amounts in the tab for the one page it comes back to, a minute at most. Both ways
+nothing is ticked again. One tick does not come back: of a row that a person has to tick by hand (on a draft, on its way, hidden) only since the page was
+drawn (`hand_seen`: the page's rows that were so then), or hidden only since then; it is unticked, with its note, because nobody ticked it as it is now, and
+the next press would order what somebody hid. "Supplier has none" keeps the other rows' ticks and amounts in the tab for the one page it comes back to, a minute at most. Both ways
 a tick and an amount belong to the supplier item and pack they were typed for: a row that changed since is unticked and says so; a new one starts unticked.
 An amount nobody typed is not kept: it is what the list suggests now (`suggested_seen`: what the page had suggested, one field for all its rows). A ticked row
 that is not on the page any more (hidden by someone, not to buy now) is named above the list with its amount, the first 10 by name. The filter bar names its
@@ -26724,7 +26732,9 @@ and an invoice being written; one press opens its panel in the page. `CW\Ui\Fetc
   whose main supplier or last seller is the one chosen). Not ticked: every product, not joined into another and no shop's own; those on file with the
   supplier, and those it delivered last though Reorder does not list them (`LastBought`), too. Without reorder.view: the products, no figures.
 - **Whose line it is.** The filter's supplier only chooses what is listed. Every line is for the DOCUMENT's supplier, in its pack and at its price, and
-  the panel says so; the amount is `ReorderList::forPack()` with that pack. No pack on file: the one it brought last, else single items.
+  the panel says so; the amount is `ReorderList::forPack()` with that pack. No pack on file: the one that supplier itself brought last, though another one
+  brought the product since (`LastBought::packsFrom()`; "Not bought from X before" goes by the same), else single items. "Last bought" beside the product
+  stays the newest delivery of all.
 - **An exact code** (a barcode, the supplier's code, a CW number) shows that product whatever the filters say; a case's barcode or a code its pack.
 - **What a person should see first** stands under the name in words and keeps the row out of "Tick all N" (`data-hand`): on another draft, on its way
   (Reorder's words; it never changes an amount), hidden on Reorder, discontinued, "do not reorder", blocked by its card, never bought from this supplier, or
@@ -26744,10 +26754,13 @@ and an invoice being written; one press opens its panel in the page. `CW\Ui\Fetc
 - **Confirm and "make final"** stop while something is ticked and not added, and say so in the panel.
 
 **RF11. Lines of the list in a whole save.** A new line carries `f`, the units in a pack the list showed, and `s`, the units it suggested (`DocGrid`; a
-line chosen in the product box has neither). The supplier's pack is another one now: 409 `pack_changed`, nothing saved, the line kept and marked; the
-panel reads its list again by itself (`data-kg-packs`), so the line can be taken out and added in the pack of now. The
+line chosen in the product box has neither). `f` goes with the line to the place that takes its pack for good (`pack_shown` in
+`PurchaseOrders::normaliseLines()` and `moveLines()`; `SupplierInvoices::goodsLine()`) and is compared with the very row it is stored from: there is no
+earlier look that could differ. Another pack there, also one made meanwhile for a product that had none (the line names the product alone): 409
+`pack_changed`, nothing saved, the line kept and marked; the panel reads its list again by itself (`data-kg-packs`), so the line can be taken out and added in
+the pack of now. A line that goes to another supplier (KG30) is compared in its old pack, then moved. The
 document would hold more than its page can open again (`editorFits()`, `linesFit()`; the page works the same sum out before it adds, `data-kg-fit`): 422
-`no_room`, nothing saved. Lines typed one by one are taken as before. `s` is kept in `po_line.suggested_units`, a record only.
+`no_room`, nothing saved; asked of the lines as they are stored, after a change of supplier has moved them. Lines typed one by one are taken as before. `s` is kept in `po_line.suggested_units`, a record only.
 
 **RF12. One line of the list on a draft where each box saves by itself.** `/live/line`, op add, with `fetch=1` and what the list showed: `supplier`, `upp`,
 `suggested`. Under the order's lock it is refused, with no question asked, when the order is for another supplier (409 `supplier_changed`), the pack is

@@ -796,7 +796,6 @@ final class InvoiceOnePage
         $si = $ctx->supplierInvoices();
         $out = [];
         $keys = [];
-        $packed = DocGrid::packsChanged($ctx->db, $new);
         foreach (DocGrid::order($keptKeys, $new, $removed) as [$kind, $i]) {
             if ($kind === 'kept') {
                 $out[] = $kept[$i];
@@ -810,14 +809,12 @@ final class InvoiceOnePage
             if ($packs === null || $packs < 1) {
                 throw new CwException('bad_line', Words::INVOICE_ERROR['bad_packs'], 422, ['line' => $at, 'row' => $row, 'field' => 'packs']);
             }
-            if (isset($packed[$i])) { // a line of Fetch items (docs/decisions.md RF11)
-                throw new CwException('pack_changed', "line {$at}: its pack is not the one the list showed", 409, ['line' => $at, 'row' => $row]);
-            }
             try {
                 // An item's items per pack (u) are a case's barcode's, as Add takes a scanned case: this supplier's pack of that size, else a case.
-                // A pack picked before the supplier box changed: moved to this supplier as a draft's lines are (KG30).
-                $out[] = $l['si'] !== null ? $si->goodsLineFor($supplierId, $packs, $l['p'] === '' ? null : $l['p'], $l['si'])
-                    : $si->goodsLine($supplierId, $packs, $l['p'] === '' ? null : $l['p'], $l['sku'], null, $l['u'] ?? 1);
+                // A pack picked before the supplier box changed: moved to this supplier as a draft's lines are (KG30). A line of Fetch items: only in the
+                // pack its list showed (f; docs/decisions.md RF11).
+                $out[] = $l['si'] !== null ? $si->goodsLineFor($supplierId, $packs, $l['p'] === '' ? null : $l['p'], $l['si'], $l['f'] ?? null)
+                    : $si->goodsLine($supplierId, $packs, $l['p'] === '' ? null : $l['p'], $l['sku'], null, $l['u'] ?? 1, packShown: $l['f'] ?? null);
             } catch (CwException $e) {
                 throw new CwException($e->errorCode, $e->getMessage(), $e->httpStatus, ['line' => $at, 'row' => $row] + $e->detail);
             }

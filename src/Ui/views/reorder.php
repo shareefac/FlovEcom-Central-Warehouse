@@ -159,6 +159,7 @@ foreach ($history['channels'] as $c) {
   <input type="hidden" name="later" value="<?= $e($filters['later'] ? '1' : '') ?>">
   <input type="hidden" name="page" value="<?= $e($page) ?>">
   <input type="hidden" name="hidden_seen" value="<?= $e(implode(',', array_column(array_filter($rows, static fn (array $r): bool => $r['later'] !== null && $r['later']['hides']), 'sku_id'))) ?>">
+  <input type="hidden" name="hand_seen" value="<?= $e(implode(',', array_column(array_filter($rows, static fn (array $r): bool => $r['hand']), 'sku_id'))) ?>">
   <input type="hidden" name="suggested_seen" value="<?= $e(implode(',', array_map(static fn (array $r): string => $r['sku_id'] . ':' . (int) $r['packs'], $rows))) ?>">
 <?php endif; ?>
 <?php foreach ($groups as $g): ?>
@@ -203,7 +204,7 @@ foreach ($history['channels'] as $c) {
           <span class="o-line"><?= $e($r['way']['words']) ?>. <?= $e($r['way']['note']) ?><?php if ($r['way']['links']): ?><?php foreach ($r['way']['invoices'] as $i): ?> <a href="<?= $u('/ui/purchasing/invoices/' . $i['id']) ?>"><?= $say('REORDER_ROW', 'way_open', $i['number']) ?></a><?php endforeach; ?><?php endif; ?></span>
 <?php endif; ?>
 <?php if ($r['later'] !== null): ?>
-          <span class="o-line"><?= $e($r['later']['words']) ?><?php if ($canDraft && $canManage): ?> <button class="btn sm" type="submit" formaction="/ui/purchasing/reorder/later" formnovalidate name="again" value="<?= $e($r['sku_id']) ?>" aria-label="<?= $say('REORDER_ROW', $r['later']['hides'] ? 'again_label' : 'again_note_label', $r['name']) ?>" data-keep="1"><?php if ($r['later']['hides']): ?><?= $word('REORDER_ROW', 'again') ?><?php else: ?><?= $word('REORDER_ROW', 'again_note') ?><?php endif; ?></button><?php endif; ?></span>
+          <span class="o-line"><?= $e($r['later']['words']) ?><?php if ($canDraft && $canManage): ?> <button class="btn sm" type="submit" formaction="/ui/purchasing/reorder/later" formnovalidate name="again" value="<?= $e($r['sku_id'] . ':' . $r['later']['supplier_id']) ?>" aria-label="<?= $say('REORDER_ROW', $r['later']['hides'] ? 'again_label' : 'again_note_label', $r['name']) ?>" data-keep="1"><?php if ($r['later']['hides']): ?><?= $word('REORDER_ROW', 'again') ?><?php else: ?><?= $word('REORDER_ROW', 'again_note') ?><?php endif; ?></button><?php endif; ?></span>
 <?php endif; ?>
 <?php if ($canDraft && $r['cannot'] !== null): ?>
           <span class="o-line rl-cannot" id="no-<?= $e($r['sku_id']) ?>"><?= $say('REORDER_ROW', 'cannot', \CW\Ui\Words::of('REORDER_ROW', 'no_' . $r['cannot'])) ?><?php if ($r['cannot'] === 'no_supplier'): ?> <a href="<?= $u('/ui/items/' . $r['sku_id']) ?>"><?= $word('REORDER_ROW', 'set_one') ?></a><?php endif; ?></span>

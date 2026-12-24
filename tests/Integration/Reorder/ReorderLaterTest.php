@@ -12,6 +12,7 @@ use CW\Reorder\ReorderLater;
 use CW\Reorder\ReorderLines;
 use CW\Reorder\ReorderList;
 use CW\Reorder\ReorderRefresh;
+use CW\Suppliers\SupplierItems;
 use CW\Tests\Integration\Arrivals\ArrivalsTestCase;
 use CW\Tests\Integration\Suppliers\SupplierPriceFixtures;
 
@@ -143,7 +144,7 @@ final class ReorderLaterTest extends ArrivalsTestCase
         $desk = $this->staffUser('purchasing_desk');
         foreach (['reviewer', 'purchasing_desk', 'admin'] as $role) {
             $this->refusedCode('role_not_allowed', fn () => $this->later()->hide($this->staffUser($role), $s['b'], $s1, 7, self::seen('-1 minute')));
-            $this->refusedCode('role_not_allowed', fn () => $this->later()->again($this->staffUser($role), $s['b']));
+            $this->refusedCode('role_not_allowed', fn () => $this->later()->again($this->staffUser($role), $s['b'], $s1));
         }
         $this->refusedCode('staff_required', fn () => $this->later()->hide(Caller::system('test'), $s['b'], $s1, 7, self::seen('-1 minute')));
         foreach ([0, 5, 30] as $days) {
@@ -174,13 +175,35 @@ final class ReorderLaterTest extends ArrivalsTestCase
         self::assertSame([(string) self::$db->value('SELECT display_name FROM staff_user WHERE id = ?', [$manager->staffUserId]), 14],
             [$this->later()->now()[$s['b']]['by'], $this->later()->now()[$s['b']]['days']]);
         self::assertSame([1, 2], [(int) self::$db->value('SELECT COUNT(*) FROM reorder_later'), self::auditRows('reorder.later')]);
-        self::assertSame('Elux Legend Cola', $this->later()->again($s['buyer'], $s['b'])['name'] ?? null);
+        self::assertSame('Elux Legend Cola', $this->later()->again($s['buyer'], $s['b'], $s1)['name'] ?? null);
         self::assertSame([], $this->hides());
         self::assertSame([self::day('today'), 1], [(string) self::$db->value('SELECT until_on FROM reorder_later'), self::auditRows('reorder.later_end')], 'kept, ended today');
-        self::assertNotNull($this->later()->again($s['buyer'], $s['b']), 'already back: nothing to do, no error');
+        self::assertNotNull($this->later()->again($s['buyer'], $s['b'], $s1), 'already back: nothing to do, no error');
         self::assertSame(1, self::auditRows('reorder.later_end'));
         $this->later()->hide($s['buyer'], $s['b'], $s1, 7, self::seen('-1 second'));
         self::assertSame([$s['b'] => true], $this->hides(), 'hidden again the same day');
+    }
+
+    /** The final Codex review, finding 14: "Show it again now" ends the hiding the person saw, never one said since of another main supplier. */
+    public function testShowItAgainEndsOnlyTheHidingOfTheSupplierSeen(): void
+    {
+        $s = $this->listScenario();
+        [$s1, $s2] = [(int) $s['s1']['id'], (int) $s['s2']['id']];
+        $this->later()->hide($s['buyer'], $s['b'], $s1, 7, self::seen('-1 minute'));
+        // Another main supplier since, and somebody was told that this one has none either.
+        (new SupplierItems(self::$db))->create($s['buyer'], $s2, $s['b'], ['units_per_pack' => '6', 'is_preferred' => '1'], ['pack_price' => '5.00']);
+        $manager = $this->staffUser('purchasing_manager');
+        $this->later()->hide($manager, $s['b'], $s2, 14, self::seen('-30 seconds'));
+        $rows = fn (): array => self::$db->all('SELECT supplier_id, until_on FROM reorder_later WHERE sku_id = ? ORDER BY supplier_id', [$s['b']]);
+        $was = $rows();
+        $e = $this->refusedCode('again_changed', fn () => $this->later()->again($s['buyer'], $s['b'], $s1));
+        self::assertSame([409, $s['b'], $was, [$s['b'] => true], 0], [$e->httpStatus, $e->detail['sku_id'] ?? null, $rows(), $this->hides(), self::auditRows('reorder.later_end')], 'nothing changed');
+        // The one on the page now: ended, and only it; pressed twice it is one.
+        self::assertSame('Elux Legend Cola', $this->later()->again($s['buyer'], $s['b'], $s2)['name'] ?? null);
+        self::assertSame([[], 1], [$this->hides(), self::auditRows('reorder.later_end')]);
+        self::assertSame([(string) $was[0]['until_on'], self::day('today')], array_map('strval', array_column($rows(), 'until_on')), 'the other supplier\'s stays as it was');
+        $this->later()->again($s['buyer'], $s['b'], $s2);
+        self::assertSame(1, self::auditRows('reorder.later_end'));
     }
 
     /** The list leaves the hidden ones out, with the same condition for the rows, the count and the sums; the totals of the whole list. */

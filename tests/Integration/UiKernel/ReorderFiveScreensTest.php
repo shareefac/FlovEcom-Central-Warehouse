@@ -17,10 +17,13 @@ use CW\PurchaseOrders\PurchaseOrders;
 use CW\Receiving\GoodsReceipts;
 use CW\Reorder\Explain;
 use CW\Reorder\ReorderLater;
+use CW\Reorder\ReorderList;
 use CW\Suppliers\SupplierItems;
 use CW\Tests\Integration\Reorder\ReorderFixtures;
+use CW\Tests\Support\HookStatement;
 use CW\Tests\Support\KernelBrowser;
 use CW\Tests\Support\KernelUiTestCase;
+use CW\Tests\Support\TestDb;
 use CW\Tests\Support\UiResponse;
 use CW\Ui\Words;
 
@@ -37,6 +40,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
 
     protected function tearDown(): void
     {
+        HookStatement::$hook = null;
         $this->cleanReorderFixtures();
         if ($this->dir !== '') {
             exec('rm -rf ' . escapeshellarg($this->dir));
@@ -155,6 +159,29 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         $v = array_values(preg_grep('/^' . $sku . ':[0-9]+:' . $days . ':/', $all) ?: []); // the days by their place: a supplier's number may be 7 too
         self::assertCount(1, $v, "the button of {$sku} for {$days} days");
         return $v[0];
+    }
+
+    /** The value of a row's "Show it again now" or "Take this note off". */
+    private static function again(UiResponse $page, int $sku): string
+    {
+        $tr = self::row($page, $sku);
+        return $tr === null ? '' : (string) (new \DOMXPath($tr->ownerDocument ?? new \DOMDocument()))->evaluate('string(.//button[@name="again"]/@value)', $tr);
+    }
+
+    private function pos(): PurchaseOrders
+    {
+        return new PurchaseOrders(self::$db, new Documents(self::$db, DocumentHandlers::all(self::$db)));
+    }
+
+    /** @return array<int, array{0: int, 1: int, 2: ?int}> product => packs, units a pack, units suggested, on every draft Reorder made */
+    private static function ordered(): array
+    {
+        $out = [];
+        foreach (self::$db->all("SELECT dl.sku_id, pl.packs, pl.units_per_pack, pl.suggested_units FROM purchase_order po JOIN po_line pl ON pl.document_id = po.document_id JOIN document_line dl "
+            . "ON dl.document_id = pl.document_id AND dl.line_no = pl.line_no WHERE po.source = 'reorder' ORDER BY dl.sku_id, pl.document_id") as $l) {
+            $out[(int) $l['sku_id']] = [(int) $l['packs'], (int) $l['units_per_pack'], $l['suggested_units'] === null ? null : (int) $l['suggested_units']];
+        }
+        return $out;
     }
 
     private function press(KernelBrowser $web, UiResponse $page, array $over, array $form = []): UiResponse
@@ -313,7 +340,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::assertStringContainsString('&q=elux&buy_for=14', (string) $r->location(), $r->describe());
         self::assertStringContainsString('hidden until ' . self::short('+7 days') . ' by Buyer 1: its supplier has none', $web->follow($r)->text());
         // Shown again.
-        $r = $this->press($web, $only, ['again' => (string) $s['a']]);
+        $r = $this->press($web, $only, ['again' => self::again($only, $s['a'])]);
         self::assertSame('/ui/purchasing/reorder?notice=again&item=' . $s['a'] . '&q=elux&buy_for=14&later=1', $r->location());
         $done = $web->follow($r);
         self::assertStringContainsString('Back on the list: Elux Legend Blue Razz', $done->text());
@@ -481,6 +508,177 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         self::assertStringContainsString(Words::REORDER_ROW['kept_changed'], self::squeeze(self::row($two, $s['b'])));
         self::assertStringNotContainsString(Words::REORDER_ROW['kept_changed'], self::squeeze(self::row($two, $s['c'])));
         self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM purchase_order WHERE source = 'reorder'"));
+    }
+
+    /**
+     * The final Codex review, findings 12 and 13's neighbour: after a refusal a row that needs a person only NOW (hidden, on a draft, on the way since the
+     * page was drawn) comes back unticked with its note, so what somebody hid is not ordered with the next press; a row that needed one already and was
+     * ticked by hand stays ticked.
+     */
+    public function testARowThatNeedsAPersonOnlySinceThePageWasDrawnComesBackUnticked(): void
+    {
+        $s = $this->listScenario();
+        $s1 = (int) $s['s1']['id'];
+        $f = $this->brandItem('Elux Legend Kiwi', 'Elux');
+        $this->reorderSupplierItem($s['buyer'], $s1, $f, 10, '4.00', ['is_preferred' => '1']);
+        self::$db->exec("INSERT INTO item_reorder (sku_id, min_stock, updated_actor) VALUES (?, 20, 'system:test')", [$f]);
+        $this->refreshLines();
+        $web = $this->signIn($this->uiUser('buyer'));
+        $post = fn (array $over, array $form): UiResponse => $web->post('/ui/purchasing/reorder/draft', $over + $form);
+        $list = '/ui/purchasing/reorder/draft';
+        $page = $web->get('/ui/purchasing/reorder', ['show' => 'all']);
+        $form = $page->form($list);
+        self::assertSame([], array_diff(['pick_' . $s['a'], 'pick_' . $s['b'], 'pick_' . $s['c'], 'pick_' . $f], self::ticked($page)));
+        // Meanwhile: somebody hides A, C goes on a draft, B is sent by its supplier.
+        (new ReorderLater(self::$db))->hide($this->staffUser('buyer'), $s['a'], $s1, 7, Clock::db(Clock::now()));
+        $d = $this->pos()->createDraft($s['buyer'], (int) $s['s2']['id'], []);
+        $this->pos()->saveDraft($s['buyer'], $d->id, $d->version, [], [['supplier_item_id' => (int) $s['si']['c']['id'], 'packs' => 1]]);
+        $this->sent($s['buyer'], $s1, (int) $s['si']['b']['id'], 1);
+        $this->refreshLines();
+        // The press is refused for an amount left empty somewhere else.
+        $r = $post(['packs_' . $f => ''], $form);
+        self::assertSame(422, $r->status, $r->describe());
+        self::assertSame(['pick_' . $f], self::ticked($r), 'nobody ticked the others as they are now');
+        self::assertStringContainsString('Elux Wholesale has none', self::squeeze(self::row($r, $s['a'])));
+        self::assertStringContainsString('On the way: 10', self::squeeze(self::row($r, $s['b'])));
+        self::assertTrue(self::box($r, $s['c'])->hasAttribute('data-hand'));
+        // Corrected and sent: only what is ticked, never what somebody hid.
+        $r = $post(['packs_' . $f => '2'], $r->form($list));
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame([$f => [2, 10, 20]], self::ordered());
+        // Drawn with them hidden, on a draft and on the way, and ticked by hand on purpose: the ticks stay through a refusal, and those are ordered.
+        $page = $web->get('/ui/purchasing/reorder', ['show' => 'all']);
+        self::assertSame([], self::ticked($page));
+        $hand = ['pick_' . $s['a'] => '1', 'pick_' . $s['b'] => '1', 'pick_' . $s['c'] => '1', 'packs_' . $s['a'] => '5', 'packs_' . $s['b'] => '4'];
+        $r = $post(['packs_' . $s['c'] => 'x'] + $hand, $form = $page->form($list));
+        self::assertSame([422, ['pick_' . $s['a'], 'pick_' . $s['b'], 'pick_' . $s['c']]], [$r->status, self::sorted(self::ticked($r))]);
+        self::assertLessThanOrEqual(4, count(preg_grep('/_' . $s['a'] . '$/D', array_keys($r->form($list))) ?: []), 'four fields a row at most');
+        // C hidden since as well: it said "on a draft" when it was ticked, not that its supplier has none.
+        (new ReorderLater(self::$db))->hide($this->staffUser('buyer'), $s['c'], (int) $s['s2']['id'], 7, Clock::db(Clock::now()));
+        $r2 = $post(['packs_' . $s['c'] => 'x'], $r->form($list));
+        self::assertSame(['pick_' . $s['a'], 'pick_' . $s['b']], self::sorted(self::ticked($r2)));
+        $r = $post(['packs_' . $s['c'] => '1'], $r2->form($list));
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame([$s['a'] => [5, 24], $s['b'] => [4, 10], $f => [2, 10]], array_map(static fn (array $l): array => array_slice($l, 0, 2), self::ordered()));
+        // A page that does not say which rows needed a person: they come back for the person to tick.
+        self::assertSame([], self::ticked($post(['packs_' . $s['c'] => 'x'] + $hand, array_diff_key($form, ['hand_seen' => 1]))));
+    }
+
+    /** @param list<string> $names @return list<string> */
+    private static function sorted(array $names): array
+    {
+        sort($names, SORT_NATURAL);
+        return $names;
+    }
+
+    /** Finding 3: another person changes a pack while the drafts are being made: the whole press is refused in the words for that, everything typed kept. */
+    public function testAPackChangedWhileTheDraftsAreMadeRefusesThePress(): void
+    {
+        $s = $this->listScenario();
+        $a = (int) $s['si']['a']['id'];
+        $web = $this->watched('buyer');
+        $page = $web->get('/ui/purchasing/reorder');
+        $form = ['packs_' . $s['b'] => '7', 'packs_' . $s['a'] => '9'] + array_diff_key($page->form('/ui/purchasing/reorder/draft'), ['pick_' . $s['c'] => 1]);
+        $n = (int) self::$db->value('SELECT COUNT(*) FROM document');
+        $other = TestDb::connect();
+        $done = false;
+        HookStatement::$hook = static function (string $sql) use (&$done, $other, $a): void {
+            if (!$done && str_starts_with($sql, 'INSERT INTO purchase_order ')) { // checked already, not saved yet
+                $done = true;
+                $other->exec('UPDATE supplier_item SET units_per_pack = 30 WHERE id = ?', [$a]);
+            }
+        };
+        $r = $web->post('/ui/purchasing/reorder/draft', $form);
+        HookStatement::$hook = null;
+        self::assertTrue($done);
+        self::assertSame([409, $n, []], [$r->status, (int) self::$db->value('SELECT COUNT(*) FROM document'), self::ordered()], $r->describe());
+        self::assertStringContainsString('No draft order was made: ' . sprintf('CW-%06d', $s['a']) . ': its main supply changed after the list was shown (now ' . $s['s1']['code'] . ', packs of 30): '
+            . 'look at the list again.', $r->text());
+        // The others as they were left; the one that changed is shown as it is now, to be looked at.
+        $now = $r->form('/ui/purchasing/reorder/draft');
+        self::assertSame([['pick_' . $s['b']], '7', '30'], [self::ticked($r), $now['packs_' . $s['b']], $now['upp_' . $s['a']]]);
+        self::assertStringContainsString(Words::REORDER_ROW['kept_changed'], self::squeeze(self::row($r, $s['a'])));
+        self::assertSame(303, $web->post('/ui/purchasing/reorder/draft', ['pick_' . $s['a'] => '1', 'packs_' . $s['a'] => '4'] + $now)->status);
+        self::assertSame([$s['a'] => [4, 30], $s['b'] => [7, 10]], array_map(static fn (array $l): array => array_slice($l, 0, 2), self::ordered()));
+        self::$db->exec('UPDATE supplier_item SET units_per_pack = 24 WHERE id = ?', [$a]);
+    }
+
+    /** Finding 13: the list worked out again while a page is drawn: a row never carries the time of newer figures than the ones it shows. */
+    public function testARowsTimeIsTheTimeOfTheFiguresItShows(): void
+    {
+        $s = $this->listScenario();
+        $at = (string) self::$db->value('SELECT read_at FROM reorder_line WHERE sku_id = ?', [$s['a']]);
+        $web = $this->watched('buyer');
+        $other = TestDb::connect();
+        $done = false;
+        HookStatement::$hook = static function (string $sql) use (&$done, $other, $s): void {
+            if (!$done && str_contains($sql, 'FROM reorder_line_detail')) {
+                $done = true;
+                $now = Clock::db(Clock::now());
+                $other->exec("UPDATE reorder_line_detail SET line = JSON_SET(line, '$.available', 777), read_at = ? WHERE sku_id = ?", [$now, $s['a']]);
+                $other->exec('UPDATE reorder_line SET available = 777, read_at = ? WHERE sku_id = ?', [$now, $s['a']]);
+            }
+        };
+        $page = $web->get('/ui/purchasing/reorder');
+        HookStatement::$hook = null;
+        self::assertTrue($done);
+        self::assertStringNotContainsString('777', self::squeeze(self::row($page, $s['a'])), 'the figures of before');
+        self::assertStringEndsWith(':' . $at, self::button($page, $s['a'], 7), 'and their time');
+        $page = $web->get('/ui/purchasing/reorder');
+        self::assertStringContainsString('777', self::squeeze(self::row($page, $s['a'])));
+        self::assertStringEndsWith(':' . (string) self::$db->value('SELECT read_at FROM reorder_line WHERE sku_id = ?', [$s['a']]), self::button($page, $s['a'], 7));
+        // Bought for some days too; the website stock's list, worked out on the page, has the page's own time.
+        self::assertStringEndsWith(':' . (string) self::$db->value('SELECT read_at FROM reorder_line WHERE sku_id = ?', [$s['b']]),
+            self::button($web->get('/ui/purchasing/reorder', ['buy_for' => '14']), $s['b'], 7));
+        self::assertGreaterThan((string) self::$db->value('SELECT MAX(read_at) FROM reorder_line'), substr(self::button($web->get('/ui/purchasing/reorder', ['stock' => 'site']), $s['c'], 7), -26));
+    }
+
+    /** Finding 14: "Show it again now" on a page drawn before the main supplier changed never ends what was said since of the new one. */
+    public function testShowItAgainOnAPageThatIsBehind(): void
+    {
+        $s = $this->listScenario();
+        [$s1, $s2] = [(int) $s['s1']['id'], (int) $s['s2']['id']];
+        $web = $this->signIn($this->uiUser('buyer'));
+        (new ReorderLater(self::$db))->hide($s['buyer'], $s['b'], $s1, 7, Clock::db(Clock::now()));
+        $only = $web->get('/ui/purchasing/reorder', ['later' => '1']);
+        (new SupplierItems(self::$db))->create($s['buyer'], $s2, $s['b'], ['units_per_pack' => '6', 'is_preferred' => '1'], ['pack_price' => '5.00']);
+        (new ReorderLater(self::$db))->hide($this->staffUser('purchasing_manager'), $s['b'], $s2, 14, Clock::db(Clock::now()));
+        $r = $this->press($web, $only, ['again' => self::again($only, $s['b'])]);
+        self::assertSame(409, $r->status, $r->describe());
+        self::assertStringContainsString(Words::REORDER_ENGINE_ERROR['again_changed'], $r->text());
+        self::assertStringContainsString('Hidden until ' . self::short('+14 days') . ': Mary Distribution has none', self::squeeze(self::row($r, $s['b'])), 'the line as it is now');
+        self::assertSame([$s['b']], ReorderLater::hidden((new ReorderLater(self::$db))->now()));
+        // From the page of now it is shown again; the same press again is harmless. Nobody's button: refused.
+        $done = $this->press($web, $r, ['again' => self::again($r, $s['b'])]);
+        self::assertStringContainsString('notice=again', (string) $done->location(), $done->describe());
+        self::assertSame([], (new ReorderLater(self::$db))->now());
+        self::assertSame(303, $this->press($web, $r, ['again' => self::again($r, $s['b'])])->status);
+        foreach ([(string) $s['b'], $s['b'] . ':0', $s['b'] . ':' . $s2 . ':7', 'x'] as $bad) {
+            self::assertSame(422, $this->press($web, $r, ['again' => $bad])->status, $bad);
+        }
+    }
+
+    /** Finding 16: a draft keeps what the page suggested, not what the list would suggest at the press. */
+    public function testADraftKeepsWhatThePageSuggested(): void
+    {
+        $s = $this->listScenario();
+        $web = $this->signIn($this->uiUser('buyer'));
+        $form = $web->get('/ui/purchasing/reorder')->form('/ui/purchasing/reorder/draft');
+        self::assertSame(['5', '3', '20'], [$form['packs_' . $s['a']], $form['packs_' . $s['b']], $form['packs_' . $s['c']]]);
+        self::$db->exec("INSERT INTO item_reorder (sku_id, min_stock, updated_actor) VALUES (?, 500, 'system:test')", [$s['b']]); // since the page was drawn
+        $r = $web->post('/ui/purchasing/reorder/draft', ['packs_' . $s['a'] => '9'] + $form);
+        self::assertSame(303, $r->status, $r->describe());
+        self::assertSame([$s['a'] => [9, 24, 120], $s['b'] => [3, 10, 30], $s['c'] => [20, 6, 120]], self::ordered());
+        // A page that does not say what it suggested, or says it in another shape: as it was worked out at the press.
+        $units = (int) (new ReorderList(self::$db, $this->pos()))->lines(ReorderList::filters(['show' => 'all']), [$s['b']])[0]['units'];
+        self::assertGreaterThan(30, $units);
+        $one = array_filter($form, static fn (string $k): bool => !str_starts_with($k, 'pick_') || $k === 'pick_' . $s['b'], ARRAY_FILTER_USE_KEY);
+        foreach ([null, $s['b'] . ':x', $s['b'] . ':9999999999'] as $seen) {
+            $fresh = $web->get('/ui/purchasing/reorder')->form('/ui/purchasing/reorder/draft')['form_key'];
+            $r = $web->post('/ui/purchasing/reorder/draft', ['form_key' => $fresh] + ($seen === null ? [] : ['suggested_seen' => $seen]) + array_diff_key($one, ['suggested_seen' => 1]));
+            self::assertSame(303, $r->status, $r->describe());
+            self::assertSame([3, 10, $units], self::ordered()[$s['b']], (string) $seen);
+        }
     }
 
     /** The page a refused press draws has the press's address, which takes no GET: its filter bar goes to the list's own (it answered 405). */

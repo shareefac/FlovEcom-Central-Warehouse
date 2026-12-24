@@ -134,6 +134,7 @@ final class ReorderController
             return $ctx->error(400, 'form_truncated', Words::BUY_ERROR['reorder_truncated']);
         }
         $picks = [];
+        $suggested = self::suggested($req);
         try {
             foreach ($rows as $name => $packs) {
                 $sku = (int) substr($name, 6);
@@ -148,6 +149,9 @@ final class ReorderController
                 // Pack PO (PO11, review finding 4): what the line showed (its main supplier item and pack), when the form sent it.
                 if ($req->field("si_{$sku}") !== null) {
                     $pick += ['supplier_item_id' => UiRequest::id($req->field("si_{$sku}")), 'units_per_pack' => UiRequest::id($req->field("upp_{$sku}"))];
+                    // What the page suggested, in units: kept with the order's line, whatever the list would suggest by now (RF7). Not said: worked out now.
+                    $units = isset($suggested[$sku], $pick['units_per_pack']) ? (int) $suggested[$sku] * $pick['units_per_pack'] : null;
+                    $pick += is_int($units) && $units <= DraftPos::MAX_SUGGESTED ? ['suggested_units' => $units] : [];
                 }
                 $picks[] = $pick;
             }
@@ -174,6 +178,9 @@ final class ReorderController
                     'redirect' => $redirect]);
             });
         } catch (CwException $e) {
+            if ($e->errorCode === 'supply_changed') { // while the drafts were being made: its line as it is now
+                $this->refresher($ctx)->items([(int) $e->detail['sku_id']]);
+            }
             return $this->listPage($ctx, $f, $e->httpStatus, self::plain($e), $typed);
         }
         return FormOnce::redirect($r);
@@ -181,8 +188,9 @@ final class ReorderController
 
     /**
      * POST /ui/purchasing/reorder/later (reorder.manage; docs/decisions.md RF5): a row's "Supplier has none" button (`later`: the product, its main supplier
-     * and when its figures were read, as the row showed them, and the days) or "Show it again now" (`again`: the product). The list's own form sends it, so
-     * a refusal keeps every tick and amount; the same press twice is one (ReorderLater). A page that is behind: its line is worked out again and shown.
+     * and when its figures were read, as the row showed them, and the days) or "Show it again now" (`again`: the product and the supplier it says has none).
+     * The list's own form sends it, so a refusal keeps every tick and amount; the same press twice is one (ReorderLater). A page that is behind: its line is
+     * worked out again and shown.
      */
     public function later(Context $ctx): HtmlResponse
     {
@@ -190,9 +198,10 @@ final class ReorderController
         $f = ReorderList::filters($this->formFilters($req));
         $later = new ReorderLater($ctx->db);
         try {
-            $again = UiRequest::id($req->field('again'));
-            if ($again !== null) {
-                $sku = $later->again($ctx->caller(), $again)['sku_id'];
+            $again = preg_match('/^([1-9][0-9]{0,9}):([1-9][0-9]{0,9})$/D', (string) $req->field('again'), $m) === 1;
+            if ($again) {
+                $sku = (int) $m[1];
+                $later->again($ctx->caller(), $sku, (int) $m[2]);
             } else {
                 if (preg_match('/^([1-9][0-9]{0,9}):([1-9][0-9]{0,9}):([0-9]{1,2}):([0-9: .-]{26})$/D', (string) $req->field('later'), $m) !== 1) {
                     throw new CwException('bad_later', Words::REORDER_ENGINE_ERROR['bad_later'], 422);
@@ -201,12 +210,12 @@ final class ReorderController
                 $later->hide($ctx->caller(), $sku, (int) $m[2], (int) $m[3], $m[4]);
             }
         } catch (CwException $e) {
-            if (in_array($e->errorCode, ['later_changed', 'later_delivered'], true)) {
+            if (in_array($e->errorCode, ['later_changed', 'later_delivered', 'again_changed'], true)) {
                 $this->refresher($ctx)->items([$sku]);
             }
             return $this->listPage($ctx, $f, $e->httpStatus, self::plain($e), self::typed($req));
         }
-        return HtmlResponse::redirect(Html::url('/ui/purchasing/reorder', ['notice' => $again === null ? 'later' : 'again', 'item' => (string) $sku]
+        return HtmlResponse::redirect(Html::url('/ui/purchasing/reorder', ['notice' => $again ? 'again' : 'later', 'item' => (string) $sku]
             + self::listQuery($f, self::formPage($req))));
     }
 
@@ -231,6 +240,7 @@ final class ReorderController
         $code = $e->errorCode;
         return match (true) {
             in_array($code, ['bad_pick', 'nothing_ordered', 'rebuild_on_server', 'refresh_later'], true) => $e->getMessage(), // made in words here
+            $code === 'supply_changed' => Words::say('BUY_ERROR', 'nothing_ordered', $e->getMessage()), // the words of a press whose lines were all left out
             isset(Words::REORDER_ENGINE_ERROR[$code]) => Words::REORDER_ENGINE_ERROR[$code], // pack G (and BF6's bad_buy_for)
             $code === 'version_conflict' => Words::BUY_ERROR['version_conflict_settings'],
             isset(Words::ERROR[$code]) && !str_contains(Words::ERROR[$code], '%') => Words::ERROR[$code],
@@ -382,7 +392,7 @@ final class ReorderController
 
     /**
      * @param array{brand: ?string, supplier: ?int, q: string, urgent: bool, show: string, stock: string, buy_for?: ?int, later?: bool} $f
-     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>|null $typed what the list's form held (typed()), when a press on it was refused
+     * @param array<int, array{pick: bool, packs: string, own: bool, hand: bool, hidden: bool, si: string, upp: string}>|null $typed what the list's form held (typed()), when a press on it was refused
      */
     private function listPage(Context $ctx, array $f, int $status, ?string $error, ?array $typed = null): HtmlResponse
     {
@@ -413,7 +423,6 @@ final class ReorderController
             $lines = $list->explain($res['lines']);
             $brands = $stored->brands();
             $waiting = $res['waiting']; // BF4: lines of these filters not worked out for N yet
-            $at = $stored->readAt(array_map(static fn (array $l): int => (int) $l['sku_id'], $lines));
             if (($g['hide'] ?? []) !== []) {
                 $h = $stored->page(['only' => $g['hide']] + $f, 1, 1);
                 $away = ['n' => $h['total'], 'fast' => $h['sums']['fast']];
@@ -427,7 +436,6 @@ final class ReorderController
             $all = self::keep($all, $g);
             $total = count($all);
             $sums = ReorderLines::sumsOf($all);
-            $at = [];
             $pages = max(1, intdiv($total + ReorderList::PAGE - 1, ReorderList::PAGE));
             $page = min($pages, $page);
             $lines = $list->explain($list->lastBought(array_slice($all, ($page - 1) * ReorderList::PAGE, ReorderList::PAGE)));
@@ -443,7 +451,7 @@ final class ReorderController
         foreach ($rows as &$r) {
             $r['group'] = $r['urgent'] ? 'urgent' : ((int) $r['packs'] > 0 ? 'buy' : 'enough');
             $r = self::ticked($r, $typed) + $r;
-            $r['read_at'] = $at[(int) $r['sku_id']] ?? $read;
+            $r['read_at'] ??= $read; // a stored line's own, read with it
         }
         unset($r);
         $me = $ctx->me();
@@ -540,26 +548,36 @@ final class ReorderController
             && (!isset($f['only']) || in_array((int) $l['sku_id'], $f['only'], true))));
     }
 
-    /**
-     * What the list's form held: each row's tick and amount with the supplier item and pack they were for (RF7). `own`: a person typed the amount, i.e. it is
-     * not the one the page suggested (`suggested_seen`: product:packs of its rows; not sent by an older page: every amount is taken as typed).
-     *
-     * @return array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>
-     */
-    private static function typed(UiRequest $req): array
+    /** What the page had suggested, in packs (`suggested_seen`: product:packs of its rows). @return array<int, string> product => packs */
+    private static function suggested(UiRequest $req): array
     {
-        $out = [];
         $seen = [];
         foreach (array_slice(explode(',', (string) $req->field('suggested_seen')), 0, ReorderList::PAGE) as $v) {
             if (preg_match('/^([1-9][0-9]{0,9}):([0-9]{1,10})$/D', $v, $m) === 1) {
                 $seen[(int) $m[1]] = $m[2];
             }
         }
+        return $seen;
+    }
+
+    /**
+     * What the list's form held: each row's tick and amount with the supplier item and pack they were for (RF7). `own`: a person typed the amount, i.e. it is
+     * not the one the page suggested (suggested(); not sent by an older page: every amount is taken as typed). `hand`, `hidden`: the page showed the row as one
+     * a person ticks, as hidden (`hand_seen`, `hidden_seen`; not sent: as none).
+     *
+     * @return array<int, array{pick: bool, packs: string, own: bool, hand: bool, hidden: bool, si: string, upp: string}>
+     */
+    private static function typed(UiRequest $req): array
+    {
+        $out = [];
+        $seen = self::suggested($req);
+        $hand = array_fill_keys(self::ids($req->field('hand_seen'), ReorderList::PAGE), true);
+        $hidden = array_fill_keys(self::ids($req->field('hidden_seen'), ReorderList::PAGE), true);
         foreach (array_slice($req->fieldsMatching('/^packs_[1-9][0-9]{0,9}$/'), 0, ReorderList::PAGE, true) as $name => $packs) {
             $sku = (int) substr($name, 6);
             $packs = mb_substr(trim($packs), 0, 20);
-            $out[$sku] = ['pick' => $req->field("pick_{$sku}") === '1', 'packs' => $packs, 'own' => $packs !== ($seen[$sku] ?? null), 'si' => (string) $req->field("si_{$sku}"),
-                'upp' => (string) $req->field("upp_{$sku}")];
+            $out[$sku] = ['pick' => $req->field("pick_{$sku}") === '1', 'packs' => $packs, 'own' => $packs !== ($seen[$sku] ?? null), 'hand' => isset($hand[$sku]),
+                'hidden' => isset($hidden[$sku]), 'si' => (string) $req->field("si_{$sku}"), 'upp' => (string) $req->field("upp_{$sku}")];
         }
         return $out;
     }
@@ -568,9 +586,11 @@ final class ReorderController
      * A row's tick and amount. Drawn new: ticked when there is something to buy, it can be ordered, and nothing says it is coming or away already (a draft,
      * goods on the way, hidden, another supplier has it: `hand`, a person ticks those). Drawn again after a refusal: as the person left it, never ticked
      * anew, an amount nobody typed as the list suggests it now; a row whose main supplier or pack changed since is not filled in again and says so (RF7).
+     * And a row that is one for a person to tick only since the page was drawn, or hidden only since then, comes back unticked with its note: nobody ticked it
+     * as it is now. (Left ticked, the next page would say it had shown the row as hidden, and what somebody hid would be ordered.)
      *
      * @param array<string, mixed> $r
-     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}>|null $typed
+     * @param array<int, array{pick: bool, packs: string, own: bool, hand: bool, hidden: bool, si: string, upp: string}>|null $typed
      * @return array{hand: bool, ticked: bool, amount: int|string, kept_changed: bool}
      */
     private static function ticked(array $r, ?array $typed): array
@@ -584,14 +604,18 @@ final class ReorderController
         if ($t !== null && ($t['si'] !== (string) $r['supplier_item_id'] || $t['upp'] !== (string) $r['upp'])) {
             return ['ticked' => false, 'kept_changed' => true] + $out;
         }
-        return $t === null ? ['ticked' => false] + $out : ['ticked' => $t['pick'] && $r['cannot'] === null] + ($t['own'] ? ['amount' => $t['packs']] : []) + $out;
+        if ($t === null) {
+            return ['ticked' => false] + $out;
+        }
+        $since = ($hand && !$t['hand']) || (($r['later']['hides'] ?? false) && !$t['hidden']);
+        return ['ticked' => $t['pick'] && !$since && $r['cannot'] === null] + ($t['own'] ? ['amount' => $t['packs']] : []) + $out;
     }
 
     /**
      * After a refused press: the products that were ticked and are not on the page any more (hidden by someone, not to buy now, on another page), with their
      * amounts, in words; null when there is none (RF7).
      *
-     * @param array<int, array{pick: bool, packs: string, own: bool, si: string, upp: string}> $typed
+     * @param array<int, array{pick: bool, packs: string, own: bool, hand: bool, hidden: bool, si: string, upp: string}> $typed
      * @param list<int> $shown
      */
     private function gone(Context $ctx, array $typed, array $shown): ?string
@@ -777,7 +801,7 @@ final class ReorderController
             'last_words' => self::lastWords($l, $invoices),
             'way' => $way === null ? null : ['line' => $on = self::wayLine($way, $invoices), 'words' => Words::say('REORDER_ROW', 'way', $on), 'invoices' => $way['invoices'], 'note' => Words::REORDER_ROW[(int) $l['units'] > 0
                 && $way['units'] >= (int) $l['units'] ? 'way_covers' : 'way_tick'], 'links' => $invoices],
-            'later' => $later === null ? null : ['hides' => $later['hides'], 'words' => self::laterWords($later)],
+            'later' => $later === null ? null : ['hides' => $later['hides'], 'supplier_id' => $later['supplier_id'], 'words' => self::laterWords($later)],
         ];
     }
 

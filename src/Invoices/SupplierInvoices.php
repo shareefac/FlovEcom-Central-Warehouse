@@ -521,11 +521,12 @@ final class SupplierInvoices
      * supplier's active packs of an item not joined into another ($supplierItemId: its item and pack; else 422 unknown_supplier_item), or an
      * item not joined into another ($skuId; else 422 unknown_sku) with this supplier's preferred pack of it, or $per units a pack (a case's
      * barcode), or $unitsPerPack typed; at the price typed (a pack's, 4 decimals at most), else the pack's last price, else £0. Not linked to
-     * a delivery or an order (the match flags it). Reads only.
+     * a delivery or an order (the match flags it). $packShown: the units a pack of a line of Fetch items had in its list; another pack here is refused (409
+     * pack_changed), read once and stored as read (docs/decisions.md RF11). Reads only.
      *
      * @return array<string, mixed>
      */
-    public function goodsLine(int $supplierId, int $packs, ?string $packPrice, ?int $skuId, ?int $supplierItemId = null, int $per = 1, ?int $unitsPerPack = null): array
+    public function goodsLine(int $supplierId, int $packs, ?string $packPrice, ?int $skuId, ?int $supplierItemId = null, int $per = 1, ?int $unitsPerPack = null, ?int $packShown = null): array
     {
         if ($packs < 1 || $packs > PoMath::MAX_PACKS) {
             throw new CwException('bad_line', 'packs: a whole number from 1 to ' . number_format(PoMath::MAX_PACKS), 422, ['field' => 'packs']);
@@ -545,6 +546,9 @@ final class SupplierInvoices
         $si = $chosen ?? ($unitsPerPack !== null ? null : $this->db->one('SELECT supplier_code, purchase_unit, units_per_pack, last_pack_price FROM supplier_item '
             . 'WHERE supplier_id = ? AND sku_id = ? AND is_active = 1 ORDER BY is_preferred DESC, id LIMIT 1', [$supplierId, $skuId]));
         $upp = $unitsPerPack ?? ($per > 1 || $si === null ? $per : (int) $si['units_per_pack']);
+        if ($packShown !== null && $packShown !== $upp) {
+            throw new CwException('pack_changed', 'its pack is not the one the list showed', 409);
+        }
         $price = $packPrice !== null && trim($packPrice) !== '' ? self::packPrice($packPrice, 'pack_price')
             : ($si !== null && $si['last_pack_price'] !== null && $upp === (int) $si['units_per_pack'] ? (string) $si['last_pack_price'] : '0.0000');
         return ['kind' => 'goods', 'sku_id' => $skuId, 'packs' => $packs, 'units_per_pack' => $upp, 'pack_price' => $price,
@@ -623,14 +627,15 @@ final class SupplierInvoices
 
     /**
      * A goods line typed under another supplier (the lines' grid: a line picked before the supplier box changed, docs/decisions.md KG30)
-     * moved to $to as changeSupplier moves a draft's lines: goodsLine() with the supplier of the pack it names, then repointLines. Reads only.
+     * moved to $to as changeSupplier moves a draft's lines: goodsLine() with the supplier of the pack it names ($packShown is asked of that pack), then
+     * repointLines. Reads only.
      *
      * @return array<string, mixed>
      */
-    public function goodsLineFor(int $to, int $packs, ?string $packPrice, int $supplierItemId): array
+    public function goodsLineFor(int $to, int $packs, ?string $packPrice, int $supplierItemId, ?int $packShown = null): array
     {
         $own = (int) ($this->db->value('SELECT supplier_id FROM supplier_item WHERE id = ?', [$supplierItemId]) ?? $to);
-        $line = $this->goodsLine($own, $packs, $packPrice, null, $supplierItemId);
+        $line = $this->goodsLine($own, $packs, $packPrice, null, $supplierItemId, packShown: $packShown);
         return $own === $to ? $line : $this->repointLines($own, $to, [$line])[0][0];
     }
 
