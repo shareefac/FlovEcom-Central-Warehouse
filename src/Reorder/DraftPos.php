@@ -39,6 +39,8 @@ use CW\Settings;
 final class DraftPos
 {
     public const MAX_PICKS = 2000;
+    /** The most units a suggestion may be (po_line.suggested_units, as PurchaseOrders takes it). */
+    public const MAX_SUGGESTED = 2_000_000_000;
     /** How many products on an order have no price yet (SP4): asked by the order's id. */
     public const NO_PRICE = "SELECT COUNT(*) FROM po_line WHERE document_id = ? AND kind = 'item' AND pack_price = 0";
 
@@ -70,14 +72,22 @@ final class DraftPos
         };
     }
 
+    /** Why a line is not ordered as the list showed it: $supplier (null: none) and its pack are its main supply now. */
+    private static function changedReason(?string $supplier, int $upp): string
+    {
+        return 'its main supply changed after the list was shown (now ' . ($supplier === null ? 'none' : "{$supplier}, packs of {$upp}") . '): look at the list again';
+    }
+
     /**
      * Pack PO (docs/decisions.md PO11, review finding 4): a pick may carry what the list SHOWED, `supplier_item_id` (null: no main
      * supplier) and `units_per_pack`; the screen always sends them. When the item's main supply is no longer that supplier item in
      * that pack (another supplier, another pack, none), the line is skipped (`why` changed) and listed, never ordered in what the
-     * buyer did not see. A pick without them (the API, older callers) takes the main supply as it is now.
+     * buyer did not see. A pick without them (the API, older callers) takes the main supply as it is now. A pack changed after that check, while the drafts
+     * are being made: 409 supply_changed, nothing made at all (the pack checked goes with the line to the save: PurchaseOrders `pack_shown`).
      *
-     * @param list<array{sku_id: int, packs: int, supplier_item_id?: ?int, units_per_pack?: int}> $picks
-     * @param string $stock the list's stock source (cw | site): the suggestion stored with each line is the one the buyer saw
+     * @param list<array{sku_id: int, packs: int, supplier_item_id?: ?int, units_per_pack?: int, suggested_units?: int}> $picks suggested_units: what the list
+     *   suggested when it was drawn, kept with the line (po_line); without it, what is worked out now
+     * @param string $stock the list's stock source (cw | site) for what is worked out now
      * @param int|null $buyFor the days the list was bought for (BF6), or null: each supplier's order cycle
      * @param list<int>|null $hidden the products the list showed as hidden ("Supplier has none", RF5): those may be ordered all the same; null: a caller
      *   that shows no list (nothing is left out for it)
@@ -98,6 +108,7 @@ final class DraftPos
         }
         $want = [];
         $shown = [];
+        $suggested = [];
         foreach ($picks as $p) {
             if (!is_array($p) || !is_int($p['sku_id'] ?? null) || !is_int($p['packs'] ?? null) || $p['sku_id'] < 1 || $p['packs'] < 0 || $p['packs'] > PoMath::MAX_PACKS) {
                 throw new CwException('bad_pick', 'each picked item has an item and a number of packs from 0 to ' . number_format(PoMath::MAX_PACKS), 400);
@@ -113,6 +124,12 @@ final class DraftPos
                 }
                 $shown[$p['sku_id']] = ['supplier_item_id' => $si, 'units_per_pack' => $upp];
             }
+            if (array_key_exists('suggested_units', $p)) {
+                if (!is_int($p['suggested_units']) || $p['suggested_units'] < 0 || $p['suggested_units'] > self::MAX_SUGGESTED) {
+                    throw new CwException('bad_pick', 'what the list suggested is a number of units', 400);
+                }
+                $suggested[$p['sku_id']] = $p['suggested_units'];
+            }
             if ($p['packs'] > 0) {
                 $want[$p['sku_id']] = $p['packs'];
             }
@@ -121,7 +138,7 @@ final class DraftPos
             throw new CwException('nothing_picked', 'tick at least one line with more than 0 packs', 422);
         }
         $skipNoPrice = ReorderSettings::engine($this->settings ?? new Settings($this->db))['skip_no_price'];
-        return $this->db->transaction(function (Db $db) use ($caller, $want, $shown, $stock, $formKey, $skipNoPrice, $buyFor, $hidden): array {
+        return $this->db->transaction(function (Db $db) use ($caller, $want, $shown, $suggested, $stock, $formKey, $skipNoPrice, $buyFor, $hidden): array {
             // The products' rows held to the end, in id order, BEFORE it is read whose they are (SP4): a product being given to a shop (ItemOwners::add
             // holds its row FOR UPDATE) is waited for and then left out with its reason; one given after waits for these drafts. Read committed: the
             // list below reads after the locks. The order of locks: the form's key, the products, then the suppliers, the orders and the list's lines
@@ -147,8 +164,8 @@ final class DraftPos
                 $seen = $shown[$sku] ?? null;
                 if ($l !== null && $seen !== null && ($seen['supplier_item_id'] !== ($l['supplier_item_id'] === null ? null : (int) $l['supplier_item_id'])
                     || ($seen['units_per_pack'] !== null && $l['supplier_item_id'] !== null && $seen['units_per_pack'] !== (int) $l['upp']))) {
-                    $skipped[] = ['sku_id' => $sku, 'code' => $code, 'why' => 'changed', 'reason' => 'its main supply changed after the list was shown (now '
-                        . ($l['supplier_item_id'] === null ? 'none' : ($l['supplier'] ?? '?') . ', packs of ' . (int) $l['upp']) . '): look at the list again'];
+                    $skipped[] = ['sku_id' => $sku, 'code' => $code, 'why' => 'changed',
+                        'reason' => self::changedReason($l['supplier_item_id'] === null ? null : (string) ($l['supplier'] ?? '?'), (int) $l['upp'])];
                     continue;
                 }
                 $reason = match ($l === null ? 'gone' : self::refusal($l, $skipNoPrice)) {
@@ -173,8 +190,8 @@ final class DraftPos
                     $skipped[] = ['sku_id' => $sku, 'code' => $code, 'reason' => $reason];
                     continue;
                 }
-                $bySupplier[(int) $l['supplier_id']][] = ['at' => $at[$sku], 'line' => ['supplier_item_id' => (int) $l['supplier_item_id'], 'packs' => $packs,
-                    'suggested_units' => (int) $l['units']]];
+                $bySupplier[(int) $l['supplier_id']][] = ['at' => $at[$sku], 'of' => $l, 'line' => ['supplier_item_id' => (int) $l['supplier_item_id'], 'packs' => $packs,
+                    'pack_shown' => (int) $l['upp'], 'suggested_units' => $suggested[$sku] ?? (int) $l['units']]];
             }
             ksort($bySupplier);
             $drafts = [];
@@ -182,7 +199,13 @@ final class DraftPos
             foreach ($bySupplier as $supplierId => $items) {
                 usort($items, static fn (array $a, array $b): int => $a['at'] <=> $b['at']); // CW-1303 (RF1): the fastest seller first, as the list the buyer saw
                 $d = $this->pos->createDraft($caller, $supplierId, [], 'reorder');
-                $d = $this->pos->saveDraft($caller, $d->id, $d->version, [], array_map(static fn (array $i): array => $i['line'], $items));
+                try {
+                    $d = $this->pos->saveDraft($caller, $d->id, $d->version, [], array_map(static fn (array $i): array => $i['line'], $items));
+                } catch (CwException $e) {
+                    $l = $e->errorCode === 'pack_changed' ? $items[(int) ($e->detail['line'] ?? 0) - 1]['of'] ?? null : null;
+                    throw $l === null ? $e : new CwException('supply_changed', "{$l['code']}: " . self::changedReason((string) ($l['supplier'] ?? '?'), (int) $e->detail['units_per_pack']), 409,
+                        ['sku_id' => (int) $l['sku_id']]);
+                }
                 $s = (array) $db->one('SELECT s.code, s.min_order_value, po.net_total FROM purchase_order po JOIN supplier s ON s.id = po.supplier_id WHERE po.document_id = ?',
                     [$d->id]);
                 $below = $s['min_order_value'] !== null && PoMath::e2((string) $s['net_total']) < PoMath::e2((string) $s['min_order_value']);

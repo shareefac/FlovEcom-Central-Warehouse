@@ -188,16 +188,18 @@ final class FetchItems
         $lines = $figures ? array_column((new ReorderLines($db))->lines(array_keys(array_filter($listed))), null, 'sku_id') : [];
         [$packs, $every] = $this->packs($sid, $ids, $exact);
         $prices = new SupplierPrices($db);
-        // When it was last bought: the stored line's own (RF3), else asked now. An invoice asks only for what the supplier has nothing on file for.
-        $ask = array_values(array_filter($ids, fn (int $id): bool => $this->order ? !isset($lines[$id]) : !isset($packs[$id])));
-        $last = array_map(static fn (array $l): ?array => $l['last_bought'] ?? null, $lines) + ($ask === [] ? [] : (new LastBought($db))->priced($ask, $prices));
+        $bought = new LastBought($db);
+        // An order says who a product was last bought from, whoever that is: the stored line's own (RF3), else asked now.
+        $ask = $this->order ? array_values(array_filter($ids, static fn (int $id): bool => !isset($lines[$id]))) : [];
+        $last = array_map(static fn (array $l): ?array => $l['last_bought'] ?? null, $lines) + ($ask === [] ? [] : $bought->priced($ask, $prices));
+        // What this supplier has nothing on file for: the pack it brought itself last, though another one brought the product since.
+        $its = $bought->packsFrom($sid, array_values(array_filter($ids, static fn (int $id): bool => !isset($packs[$id]))));
         $rows = [];
         foreach ($ids as $id) {
             // The supplier's own pack; else the one it brought last, else a case's as its barcode says, else single items.
-            $b = $last[$id] ?? null;
             $rows[$id] = ['sku_id' => $id, 'sku_code' => $products[$id]['code'], 'name' => $products[$id]['name'], 'brand' => $products[$id]['brand']]
                 + ($packs[$id] ?? ['supplier_item_id' => null, 'supplier_code' => null, 'purchase_unit' => null, 'last_pack_price' => null, 'moq' => 1, 'mult' => 1,
-                    'units_per_pack' => ($exact['units_per_pack'] ?? 1) > 1 ? (int) $exact['units_per_pack'] : ($b !== null && $b['supplier_id'] === $sid ? (int) $b['upp'] : 1)]);
+                    'units_per_pack' => ($exact['units_per_pack'] ?? 1) > 1 ? (int) $exact['units_per_pack'] : $its[$id] ?? 1]);
         }
         $now = $prices->of(array_map(static fn (array $r): array => ['supplier_id' => $sid] + $r, $rows));
         $stock = DocGrid::stock($db, $ids);
@@ -214,7 +216,7 @@ final class FetchItems
             $line = isset($lines[$id]) ? ReorderList::forPack($lines[$id], ['upp' => (int) $c['upp'], 'moq' => (int) $r['moq'], 'mult' => (int) $r['mult'],
                 'pack_price' => $price['pack_price'] ?? null]) : null;
             $notes = $this->notes($name, $products[$id], $line, $drafts[$id] ?? null, $later[$id] ?? null, $way[$id] ?? null, $invoices,
-                $r['supplier_item_id'] === null && (int) ($last[$id]['supplier_id'] ?? 0) !== $sid);
+                $r['supplier_item_id'] === null && !isset($its[$id]));
             $amount = (int) ($line['packs'] ?? 0);
             // The price of the line, and of now: on an order the same; an invoice's line takes the price on file, as its product box does.
             $on = $c['price'] === '' ? null : PoMath::e4($c['price']);

@@ -74,7 +74,7 @@ final class ReorderEngineTest extends ReorderTestCase
         self::assertSame([0, 15, false], [$all[$s['e']]['packs'], $all[$s['e']]['safety_stock'], $all[$s['e']]['below_safety']]);
         // Every stored line is the line worked out now (the whole line, through its JSON).
         $live = array_column($this->reorderList()->lines(ReorderList::filters(['show' => 'all'])), null, 'sku_id');
-        self::assertEquals(array_map(static fn (array $l): array => json_decode((string) json_encode($l), true), $live), $all);
+        self::assertEquals(array_map(static fn (array $l): array => json_decode((string) json_encode($l), true), $live), array_map(static fn (array $l): array => array_diff_key($l, ['read_at' => 1]), $all));
         // Below the safety stock, whatever there is to buy; the compact columns the list filters by.
         self::assertSame([$s['c'], $s['b'], $s['d']], array_keys($this->page(['below' => '1'])));
         self::assertSame([$s['b'], $s['d']], array_keys($this->page(['below' => '1', 'brand' => 'elux'])), 'the brand filter ignores case');

@@ -91,14 +91,14 @@ final class PurchaseOrdersController
     }
 
     /**
-     * Lines of Fetch items never make an order the one-form editor cannot open again (docs/decisions.md RF11): 422 no_room. Any other line as before.
+     * Lines of Fetch items never make an order the one-form editor cannot open again (docs/decisions.md RF11): 422 no_room, and the whole save is undone.
+     * Asked of the order's lines as they are stored: one moved to a supplier that has no pack of it on file sends more fields. Any other line as before.
      *
-     * @param list<array<string, mixed>> $lines the lines to save, the delivery charge too
-     * @param list<array<string, mixed>> $new the form's new lines (DocGrid::read)
+     * @param list<array<string, mixed>> $given the lines of the form (gridLines(): those of Fetch items say `pack_shown`)
      */
-    private static function roomFor(array $lines, array $new): void
+    private static function roomFor(PurchaseOrders $svc, int $id, array $given): void
     {
-        if (DocGrid::fetched($new) && !self::editorFits($lines)) {
+        if (array_filter($given, static fn (array $l): bool => isset($l['pack_shown'])) !== [] && !self::editorFits($svc->lines($id))) {
             throw new CwException('no_room', 'the page holds no more lines', 422);
         }
     }
@@ -336,7 +336,6 @@ final class PurchaseOrdersController
             // The grid's new lines (docs/decisions.md KG4), then the delivery charge: saved with the draft in its one transaction.
             [$lines, $keys] = self::gridLines($ctx->db, [], [], $new, [], [], self::ticked($req, $ask));
             $lines = self::withCharge($req, $lines);
-            self::roomFor($lines, $new);
             $r = FormOnce::run($ctx, 'ui.po.create', self::request($req), function (Db $db) use ($ctx, $sid, $header, $lines, $ask): OpResult {
                 $svc = $this->service($ctx);
                 $moved = $svc->moveLines(0, $sid, $lines); // a line picked before the supplier box changed: the chosen supplier's (KG30)
@@ -598,6 +597,22 @@ final class PurchaseOrdersController
     }
 
     /**
+     * applied(), then the room its page has for all of it as it is stored (roomFor()), in the same transaction.
+     *
+     * @param array<string, mixed> $header
+     * @param list<array<string, mixed>> $lines
+     * @param array{action: string, q: string, packs: int, si: ?int, sku: ?int} $ask
+     * @param list<array<string, mixed>>|null $sent
+     * @return array{status: string, document: Document, choices?: list<array<string, mixed>>, unpriced?: int, filled?: int}
+     */
+    private function apply(Context $ctx, PurchaseOrders $svc, int $id, int $version, array $header, array $lines, array $ask, ?array $sent = null): array
+    {
+        $res = $this->applied($ctx, $svc, $id, $version, $header, $lines, $ask, $sent);
+        self::roomFor($svc, $id, $lines);
+        return $res;
+    }
+
+    /**
      * The one form applied to a draft, inside the caller's transaction (PX2): "+ Add new supplier" puts the new supplier on it with the
      * details typed (PurchaseOrders::setNewSupplier); everything else saves the table and the details (saveDraft), then Confirm approves,
      * "+ Add new item" makes the item and its line (addNewItem), Add adds the choice or what was scanned (addSupplierItem, addLine). The
@@ -609,7 +624,7 @@ final class PurchaseOrdersController
      * @param list<array<string, mixed>>|null $sent the lines as the page sent them, when they were moved to another supplier since (a new order)
      * @return array{status: string, document: Document, choices?: list<array<string, mixed>>, unpriced?: int, filled?: int}
      */
-    private function apply(Context $ctx, PurchaseOrders $svc, int $id, int $version, array $header, array $lines, array $ask, ?array $sent = null): array
+    private function applied(Context $ctx, PurchaseOrders $svc, int $id, int $version, array $header, array $lines, array $ask, ?array $sent = null): array
     {
         $adding = $ask['action'] === 'new_item' || ($ask['action'] === 'add' && ($ask['si'] !== null || $ask['sku'] !== null || $ask['q'] !== ''));
         if ($adding && ($ask['packs'] < 1 || $ask['packs'] > PoMath::MAX_PACKS)) {
@@ -1110,9 +1125,7 @@ final class PurchaseOrdersController
             }
             [$lines, $keys] = self::gridLines($ctx->db, $lines, $keys, $new, $editable ? DocGrid::removedLines($req->post, 'line_%d_remove') : [],
                 array_column($current, 'uid'), self::ticked($req, $ask));
-            $lines = self::withCharge($req, $lines);
-            self::roomFor($lines, $new);
-            return $lines;
+            return self::withCharge($req, $lines);
         };
         try {
             $new = DocGrid::read($req->field(DocGrid::FIELD), PurchaseOrders::MAX_LINES);
@@ -2191,8 +2204,8 @@ final class PurchaseOrdersController
      * A line's own id (docs/decisions.md LV8, LV18): a saved line kept carries its own (PurchaseOrders::lines(), the draft's lines at the version
      * the page was drawn with); a new line that takes the place of a saved line removed in the same post (its item changed in place, KG22) takes
      * that line's id, so a mark on it stays; any other new line gets a new one.
-     * A line of Fetch items (docs/decisions.md RF11) keeps the units suggested there (suggested_units) and is refused when its pack is not the one its list
-     * showed (409 pack_changed).
+     * A line of Fetch items (docs/decisions.md RF11) keeps the units suggested there (suggested_units) and says the pack its list showed (pack_shown): the
+     * service refuses it when that is not the pack it would store (409 pack_changed).
      *
      * @param list<array<string, mixed>> $kept
      * @param list<string> $keptKeys
@@ -2214,7 +2227,6 @@ final class PurchaseOrdersController
         }
         $lines = [];
         $keys = [];
-        $packed = DocGrid::packsChanged($db, $new);
         foreach (DocGrid::order($keptKeys, $new, $removed) as [$kind, $i]) {
             if ($kind === 'kept') {
                 $lines[] = $kept[$i];
@@ -2234,9 +2246,6 @@ final class PurchaseOrdersController
             if ($l['sku'] !== null && !isset($live[$l['sku']])) {
                 throw new CwException('bad_line', "line {$at}, item: there is no such item, or it was joined into another", 422, ['line' => $at, 'field' => 'item', 'row' => $row]);
             }
-            if (isset($packed[$i])) {
-                throw new CwException('pack_changed', "line {$at}: its pack is not the one the list showed", 409, ['line' => $at, 'row' => $row]);
-            }
             $uid = null;
             if ($l['line'] !== null && isset($removed[$l['line']]) && !isset($taken[$l['line']]) && is_int($uids[$l['line'] - 1] ?? null)) {
                 $uid = $uids[$l['line'] - 1];
@@ -2244,7 +2253,7 @@ final class PurchaseOrdersController
             }
             $lines[] = ['kind' => 'item'] + ($l['si'] !== null ? ['supplier_item_id' => $l['si']] : ['sku_id' => $l['sku']] + ($l['u'] !== null ? ['units_per_pack' => $l['u']] : []))
                 + ['packs' => $packs, 'pack_price' => trim($l['p']) === '' ? ($free ? '0' : null) : $l['p']] + ($uid !== null ? ['uid' => $uid] : [])
-                + (($l['s'] ?? 0) > 0 ? ['suggested_units' => $l['s']] : []);
+                + (($l['s'] ?? 0) > 0 ? ['suggested_units' => $l['s']] : []) + (isset($l['f']) ? ['pack_shown' => $l['f']] : []);
             $keys[] = $row;
         }
         return [$lines, $keys];

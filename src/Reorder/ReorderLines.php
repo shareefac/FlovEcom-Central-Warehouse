@@ -130,23 +130,6 @@ final class ReorderLines
     }
 
     /**
-     * When the figures of some products were read (UTC, Clock::DB): what "Supplier has none" compares a delivery with (RF5).
-     *
-     * @param list<int> $ids
-     * @return array<int, string>
-     */
-    public function readAt(array $ids): array
-    {
-        $out = [];
-        foreach (array_chunk($ids, 1000) as $chunk) {
-            foreach ($this->db->all('SELECT sku_id, read_at FROM reorder_line WHERE sku_id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')', $chunk) as $r) {
-                $out[(int) $r['sku_id']] = (string) $r['read_at'];
-            }
-        }
-        return $out;
-    }
-
-    /**
      * @param array<string, mixed> $f
      * @return list<int>
      */
@@ -162,7 +145,9 @@ final class ReorderLines
     }
 
     /**
-     * The whole lines of some ids, in the order given; with $days, each bought for those days (ReorderList::forDays(), BF2).
+     * The whole lines of some ids, in the order given; with $days, each bought for those days (ReorderList::forDays(), BF2). Each with `read_at`, when its
+     * figures were read (UTC, Clock::DB): what "Supplier has none" compares a delivery with (RF5). One statement gives both, so the time is never that of newer
+     * figures than these.
      *
      * @param list<int> $ids
      * @return list<array<string, mixed>>
@@ -175,10 +160,10 @@ final class ReorderLines
         $by = [];
         foreach (array_chunk($ids, 1000) as $chunk) {
             // By primary key whatever the statistics say (a freshly filled table read "one row" and was scanned whole: PG12).
-            foreach ($this->db->all('SELECT sku_id, CAST(line AS CHAR) AS line FROM reorder_line_detail FORCE INDEX (PRIMARY) WHERE sku_id IN ('
-                . implode(', ', array_fill(0, count($chunk), '?')) . ')',
+            foreach ($this->db->all('SELECT d.sku_id, CAST(d.line AS CHAR) AS line, rl.read_at FROM reorder_line_detail d FORCE INDEX (PRIMARY) '
+                . 'LEFT JOIN reorder_line rl FORCE INDEX (PRIMARY) ON rl.sku_id = d.sku_id WHERE d.sku_id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')',
                 $chunk) as $r) {
-                $by[(int) $r['sku_id']] = (array) json_decode((string) $r['line'], true, 64, JSON_THROW_ON_ERROR);
+                $by[(int) $r['sku_id']] = ['read_at' => $r['read_at']] + (array) json_decode((string) $r['line'], true, 64, JSON_THROW_ON_ERROR);
             }
         }
         // CW-1153 (the final review of 2d13f32, M20): an item that is a shop's own NOW is never suggested on any line (the All view, its export,

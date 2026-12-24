@@ -99,7 +99,7 @@ final class ReorderLater
     }
 
     /**
-     * Leaves a product off what to buy for $days days. $seenAt is when the figures the person looked at were read (the row's: ReorderLines::readAt()). Refused
+     * Leaves a product off what to buy for $days days. $seenAt is when the figures the person looked at were read (the row's `read_at`: ReorderLines::lines()). Refused
      * when the page is behind: another main supplier (later_changed) or goods of it since (later_delivered). The same press twice is one.
      *
      * @return array{sku_id: int, code: string, name: string, supplier: string, until: string, hides: bool, instead: ?array{supplier_id: int, supplier: string, on: string}}
@@ -137,15 +137,24 @@ final class ReorderLater
         });
     }
 
-    /** "Show it again now": back on the list today; a product that is back already stays as it is. @return array{sku_id: int, code: string, name: string} */
-    public function again(Caller $caller, int $skuId): array
+    /**
+     * "Show it again now": what was said of $supplierId, the supplier the person saw, ends today; a product that is back already stays as it is. Something said
+     * since of another main supplier is not the person's to end from that page: 409 again_changed, nothing changed.
+     *
+     * @return array{sku_id: int, code: string, name: string}
+     */
+    public function again(Caller $caller, int $skuId, int $supplierId): array
     {
-        return $this->db->transaction(function (Db $db) use ($caller, $skuId): array {
+        return $this->db->transaction(function (Db $db) use ($caller, $skuId, $supplierId): array {
             (new ReorderSettings($db))->manager($caller);
             $sku = $this->product($db, $skuId);
+            $h = $this->now([$skuId])[$skuId] ?? null;
+            if ($h !== null && $h['supplier_id'] !== $supplierId) {
+                throw new CwException('again_changed', 'its main supplier changed: look at it again', 409, ['sku_id' => $skuId]);
+            }
             $today = $this->today();
-            if ($db->exec('UPDATE reorder_later SET until_on = ? WHERE sku_id = ? AND until_on > ?', [$today, $skuId, $today]) > 0) {
-                Audit::write($db, $caller, 'reorder.later_end', 'sku', (string) $skuId, null, ['until' => $today]);
+            if ($db->exec('UPDATE reorder_later SET until_on = ? WHERE sku_id = ? AND supplier_id = ? AND until_on > ?', [$today, $skuId, $supplierId, $today]) > 0) {
+                Audit::write($db, $caller, 'reorder.later_end', 'sku', (string) $skuId, null, ['supplier_id' => $supplierId, 'until' => $today]);
             }
             return $sku;
         });

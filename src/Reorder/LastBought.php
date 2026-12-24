@@ -42,11 +42,7 @@ final class LastBought
         foreach (array_chunk(array_values(array_unique(array_map('intval', $skus))), self::CHUNK) as $chunk) {
             $in = implode(', ', array_fill(0, count($chunk), '?'));
             $lines = [];
-            foreach ($this->db->all('SELECT t.sku_id, t.document_id, t.line_no, t.received_at, t.units_per_pack, t.supplier_id, sup.name FROM (SELECT dl.sku_id, gl.document_id, gl.line_no, '
-                . 'gr.received_at, gl.units_per_pack, gr.supplier_id, ROW_NUMBER() OVER (PARTITION BY dl.sku_id ORDER BY gr.received_at DESC, gl.document_id DESC, gl.line_no DESC) AS n '
-                . 'FROM document_line dl JOIN grn_line gl ON gl.document_id = dl.document_id AND gl.line_no = dl.line_no '
-                . "JOIN document d ON d.id = gl.document_id AND d.status = 'posted' JOIN goods_receipt gr ON gr.document_id = d.id WHERE dl.sku_id IN ({$in}) "
-                . 'AND ' . self::STANDING . ') t '
+            foreach ($this->db->all('SELECT t.sku_id, t.document_id, t.line_no, t.received_at, t.units_per_pack, t.supplier_id, sup.name FROM (' . self::newest("dl.sku_id IN ({$in})") . ') t '
                 . 'JOIN supplier sup ON sup.id = t.supplier_id WHERE t.n = 1', $chunk) as $r) {
                 $sku = (int) $r['sku_id'];
                 $lines[(int) $r['document_id'] . ':' . (int) $r['line_no']][] = $sku;
@@ -69,6 +65,34 @@ final class LastBought
             }
         }
         return $out;
+    }
+
+    /**
+     * The same for ONE supplier, whoever brought the product since: the units a pack of its own newest standing delivery; no key for a product it never
+     * brought. One read per CHUNK products (an order's or an invoice's Fetch items: that document's supplier, RF10).
+     *
+     * @param list<int> $skus
+     * @return array<int, int>
+     */
+    public function packsFrom(int $supplier, array $skus): array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $skus))), self::CHUNK) as $chunk) {
+            foreach ($this->db->all('SELECT t.sku_id, t.units_per_pack FROM (' . self::newest('gr.supplier_id = ? AND dl.sku_id IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')')
+                . ') t WHERE t.n = 1', [$supplier, ...$chunk]) as $r) {
+                $out[(int) $r['sku_id']] = max(1, (int) $r['units_per_pack']);
+            }
+        }
+        return $out;
+    }
+
+    /** The standing deliveries' lines of $which, the newest one of each product numbered 1 (`n`). */
+    private static function newest(string $which): string
+    {
+        return 'SELECT dl.sku_id, gl.document_id, gl.line_no, gr.received_at, gl.units_per_pack, gr.supplier_id, '
+            . 'ROW_NUMBER() OVER (PARTITION BY dl.sku_id ORDER BY gr.received_at DESC, gl.document_id DESC, gl.line_no DESC) AS n '
+            . 'FROM document_line dl JOIN grn_line gl ON gl.document_id = dl.document_id AND gl.line_no = dl.line_no '
+            . "JOIN document d ON d.id = gl.document_id AND d.status = 'posted' JOIN goods_receipt gr ON gr.document_id = d.id WHERE {$which} AND " . self::STANDING;
     }
 
     /**

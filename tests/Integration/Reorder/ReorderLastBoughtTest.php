@@ -39,7 +39,7 @@ final class ReorderLastBoughtTest extends ArrivalsTestCase
     {
         $now = (new ReorderList(self::$db, $this->pos))->lines(ReorderList::filters(['show' => 'all']), [$sku])[0];
         $this->refreshLines();
-        self::assertEquals($now, (new ReorderLines(self::$db))->lines([$sku])[0], 'the stored line is the line worked out now');
+        self::assertEquals($now, array_diff_key((new ReorderLines(self::$db))->lines([$sku])[0], ['read_at' => 1]), 'the stored line is the line worked out now');
         $last = self::$db->value('SELECT last_supplier_id FROM reorder_line WHERE sku_id = ?', [$sku]);
         self::assertSame($now['last_bought']['supplier_id'] ?? null, $last === null ? null : (int) $last, 'its supplier beside the line');
         return $now;
@@ -122,6 +122,20 @@ final class ReorderLastBoughtTest extends ArrivalsTestCase
         self::assertSame(['4.2000', true, $s2], [$p[$off]['price'], $p[$off]['own'], $p[$off]['supplier_id']]);
         self::assertArrayNotHasKey($s['d'], $p);
         self::assertSame([], $look->of([]));
+        // One supplier's own newest delivery (RF10), whoever brought the product since; one taken back is not one.
+        $s1 = (int) $s['s1']['id'];
+        $g3 = $this->came($desk, $s1, [self::row($off, '4.4000', 1, 12)], 2);
+        self::assertSame([[$off => 12], [$off => 6, $s['c'] => 1], $s1], [$look->packsFrom($s1, [$off, $s['c'], $s['d']]), self::byKey($look->packsFrom($s2, [$off, $s['c'], $s['d'], $off])),
+            $look->of([$off])[$off]['supplier_id']]);
+        $this->docs->reverse($desk, $g3->id, 'entered_in_error', null);
+        self::assertSame([[], [], []], [$look->packsFrom($s1, [$off]), $look->packsFrom(999_999, [$off]), $look->packsFrom($s2, [])]);
+    }
+
+    /** @param array<int, int> $a @return array<int, int> */
+    private static function byKey(array $a): array
+    {
+        krsort($a);
+        return $a;
     }
 
     public function testTheListOfThoseLastBoughtFromAnotherSupplier(): void
