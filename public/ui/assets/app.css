@@ -914,6 +914,7 @@ details.more[open] > summary { border-color: var(--accent); background: var(--ac
 .more-menu > details > summary::-webkit-details-marker { display: none; }
 .more-menu > details[open] > summary.btn { background: var(--accent-soft); color: var(--accent-hover); }
 .more-menu .doc-act-panel { margin: 6px 8px; max-width: none; }
+.more-menu .doc-act-panel .chip { white-space: normal; text-align: left; } /* a long one was cut at the menu's edge */
 @media (max-width: 699.98px), (pointer: coarse) { .more-menu > .btn, .more-menu > form > .btn, .more-menu > details > summary.btn, .menu-item { min-height: 44px; } }
 /* On a phone the menu is in the flow under its button, the open menu taking its row (the Codex review of 9ce3515, M3; PV26): nothing is
    placed against the page, with or without the script. */
