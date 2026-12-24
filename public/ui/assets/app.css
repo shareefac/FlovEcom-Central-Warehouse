@@ -3921,6 +3921,7 @@ form.kg-doc .kg-fetch-filters select { padding-right: 32px; } /* a long name end
 .kg-fetch-pick input { position: absolute; left: 0; top: 1px; margin: 0; }
 .kg-fetch-what { display: block; }
 .kg-fetch-table .o-line { max-width: none; }
+.kg-fetch-table th > .tag:not([hidden]) { margin-top: 4px; }
 .kg-fetch-table .kg-fetch-why { color: var(--sf-red-ink); }
 .kg-fetch-table input.packs { width: 5.5rem; }
 .kg-fetch-last { font-size: 13px; line-height: 20px; }
