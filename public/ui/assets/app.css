@@ -4723,7 +4723,7 @@ table.bond-places-table th.bond-do { width: 8rem; }
   .has-scan table.stack.doc-lines.bond-form-lines tr[data-bond-line] { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 14px; }
   .has-scan table.stack.doc-lines.bond-form-lines tr.sc-now { border: 2px solid var(--accent); padding: 9px 13px; }
   .has-scan table.stack.doc-lines.bond-form-lines tr.sc-now > td { background: none; box-shadow: none; }
-  .has-scan table.stack.bond-form-lines td.c-no[data-label] { display: flex; grid-column: 2; grid-row: 1; justify-self: end; align-self: start; gap: 4px; padding: 6px 0; font-size: 12px; line-height: 20px; }
+  .has-scan table.stack.bond-form-lines td.c-no[data-label] { display: flex; grid-column: 2; grid-row: 1; justify-self: end; align-self: start; width: auto; gap: 4px; padding: 6px 0; font-size: 12px; line-height: 20px; }
   .has-scan table.stack.bond-form-lines td.c-field.c-field:nth-child(2) { grid-row: 1; }
   .has-scan table.stack.bond-form-lines td.c-field.c-field:nth-child(3) { grid-column: 1; }
   .has-scan table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] { grid-column: 2; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: start; }
