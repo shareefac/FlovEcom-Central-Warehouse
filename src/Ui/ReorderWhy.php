@@ -86,10 +86,6 @@ final class ReorderWhy
             if (($l['rounding'] ?? 'up') === 'nearest') {
                 $notes[] = Words::WHY['nearest'];
             }
-            if (!empty($l['round_applied'])) { // CW-1303 (RF2): single items in steps; a need below half a step is raised to one step
-                $step = (int) $l['round_to'];
-                $notes[] = Words::say('WHY', 2 * $need < $step ? 'step_least' : 'step_nearest', $step);
-            }
             $out[] = Words::say('WHY', 'buy', $need, $packs . ($notes === [] ? '' : ' (' . implode(', ', $notes) . ')'));
         }
         if (!empty($l['urgent'])) {

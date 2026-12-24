@@ -52,7 +52,6 @@ final class InvoicesController
         $one = new InvoiceOnePage(); // the supplier invoice on one page (docs/decisions.md PV)
         $r->add('GET', InvoiceOnePage::NEW, 'doc.SINV.post', $one->newPage(...));
         $r->add('GET', InvoiceOnePage::PRODUCTS, 'doc.SINV.post', $one->products(...));
-        $r->add('GET', InvoiceOnePage::FETCH, 'doc.SINV.post', $one->fetch(...)); // Fetch items (docs/decisions.md RF10)
         // The lines' grid's "+ Add new item" by the script (docs/decisions.md KG21): the item and its pack, never the invoice; items.create inside.
         $r->add('POST', PoAddNew::NEW_ITEM['pi'], 'doc.SINV.post', static fn (Context $ctx): HtmlResponse => PoAddNew::newItemLine($ctx, 'pi'));
         $r->add('GET', self::TO_MATCH, 'invoices.view', $c->toMatch(...));

@@ -45,10 +45,8 @@ final class ReorderLookScreensTest extends KernelUiTestCase
                     $rows++;
                     $labels = array_map(static fn (\DOMNode $c): string => $c instanceof \DOMElement ? $c->getAttribute('data-label') : '', iterator_to_array($xp->query('td', $tr) ?: []));
                     self::assertSame(array_slice($cols, 1), $labels, $role . ': a row has the head\'s columns, in its order');
-                    self::assertSame(1, $xp->query('th/div[@class="rl-more"]/details[@class="why"]/summary[normalize-space(.)="' . $r['why'] . '"]', $tr)->length, 'why, under the product, on a line of its own');
-                    self::assertSame(1, $xp->query('th/div[@class="rl-more"]/details[@class="why"]/details[contains(@class, "maths")]', $tr)->length, 'the maths inside it');
-                    self::assertSame(0, $xp->query('th/details', $tr)->length, 'none beside the badges');
-                    self::assertSame(1, $xp->query('td[last()]/span[@data-rl-cost]', $tr)->length, 'the cost, which follows the amount typed');
+                    self::assertSame(1, $xp->query('th/details[@class="why"]/summary[normalize-space(.)="' . $r['why'] . '"]', $tr)->length, 'why, under the product');
+                    self::assertSame(1, $xp->query('th/details[@class="why"]/details[contains(@class, "maths")]', $tr)->length, 'the maths inside it');
                     self::assertSame(0, $xp->query('td//details', $tr)->length);
                     self::assertNotSame('', trim((string) $xp->query('td[last()]', $tr)->item(0)?->textContent), 'the cost, or a dash');
                     self::assertSame($buys ? 1 : 0, $xp->query('td/label/input[starts-with(@name, "pick_")]', $tr)->length);

@@ -104,18 +104,17 @@ final class ReorderMathTest extends TestCase
         self::assertSame([66, 0, 0], [$l['need'], $l['packs'], $l['units']]);
     }
 
-    /** CW-1303 (docs/decisions.md RF1): the fastest seller first; the days left only between two that sell the same; the cost has no say. */
     public function testTheListOrder(): void
     {
         $rows = [
-            ['sku_id' => 1, 'urgent' => false, 'd_e6' => 2_000_000, 'cover_now_e1' => 50, 'value_e4' => 100],
-            ['sku_id' => 2, 'urgent' => true, 'd_e6' => 1_000_000, 'cover_now_e1' => -10, 'value_e4' => 100],
-            ['sku_id' => 3, 'urgent' => false, 'd_e6' => 0, 'cover_now_e1' => null, 'value_e4' => 900],
-            ['sku_id' => 4, 'urgent' => false, 'd_e6' => 2_000_000, 'cover_now_e1' => 50, 'value_e4' => 500],
-            ['sku_id' => 5, 'urgent' => true, 'd_e6' => 3_000_000, 'cover_now_e1' => 80, 'value_e4' => null],
-            ['sku_id' => 6, 'urgent' => false, 'd_e6' => 2_000_000, 'cover_now_e1' => 20, 'value_e4' => null],
+            ['sku_id' => 1, 'urgent' => false, 'cover_now_e1' => 50, 'value_e4' => 100],
+            ['sku_id' => 2, 'urgent' => true, 'cover_now_e1' => 80, 'value_e4' => 100],
+            ['sku_id' => 3, 'urgent' => false, 'cover_now_e1' => null, 'value_e4' => 900],
+            ['sku_id' => 4, 'urgent' => false, 'cover_now_e1' => 50, 'value_e4' => 500],
+            ['sku_id' => 5, 'urgent' => true, 'cover_now_e1' => -10, 'value_e4' => null],
+            ['sku_id' => 6, 'urgent' => false, 'cover_now_e1' => 20, 'value_e4' => null],
         ];
         usort($rows, ReorderMath::compare(...));
-        self::assertSame([5, 2, 6, 1, 4, 3], array_column($rows, 'sku_id'), 'urgent first, then sales a day descending (none last), then days left ascending, then the product');
+        self::assertSame([5, 2, 6, 4, 1, 3], array_column($rows, 'sku_id'), 'urgent first, then cover now ascending (∞ last), then value descending');
     }
 }

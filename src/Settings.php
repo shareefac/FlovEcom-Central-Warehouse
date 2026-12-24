@@ -348,8 +348,6 @@ final class Settings
             'pattern_says' => 'numbers of days separated by commas, like 7,14,28 (empty: only a typed number)'],
         'reorder.buy_for_min_days' => ['min' => 1, 'max' => 365, 'at_most' => ['reorder.buy_for_max_days'], 'required' => true], // (C8)
         'reorder.buy_for_max_days' => ['min' => 1, 'max' => 365, 'at_least' => ['reorder.buy_for_min_days'], 'required' => true],
-        // CW-1303 (0110; docs/decisions.md RF2): the step single items are suggested in; 1 = exact amounts.
-        'reorder.round_to' => ['min' => 1, 'max' => 100, 'required' => true],
         // ---- The reason a new adjustment opens on (0065; docs/decisions.md AJ9-AJ11): one of the reasons offered on stock corrections
         // (Settings > Reasons), or empty: the person chooses each time.
         'stock.adjust_opens_on' => ['reason_use' => 'adjustment'],

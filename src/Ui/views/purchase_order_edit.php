@@ -58,7 +58,7 @@ $headSide = $partial('doc_head_bar', ['form' => 'po-form', 'default' => \CW\Ui\W
 <?= $partial('po_supplier_needs', ['needs' => $supplierNeeds]) ?>
 <?php endif; ?>
 
-<form id="po-form" class="po-editor kg-doc" method="post" action="<?= $u($formAction) ?>" data-kg-editor="po:<?= $e($isNew ? 'new' : $doc->id) ?>"<?php if (!$isNew): ?> data-kg-address="<?= $u('/ui/purchasing/orders/' . $doc->id) ?>"<?php endif; ?> novalidate data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>"<?php if ($grid['newRows'] !== [] || $grid['removed'] !== []): ?> data-dirty="1"<?php endif; ?><?php if (($errorCode ?? null) === 'version_conflict'): ?> data-kg-conflict<?php elseif (($errorCode ?? null) === 'pack_changed'): ?> data-kg-packs<?php endif; ?><?php if ($live !== null): ?><?= $partial('live_attrs', ['live' => $live]) ?><?php endif; ?>>
+<form id="po-form" class="po-editor kg-doc" method="post" action="<?= $u($formAction) ?>" data-kg-editor="po:<?= $e($isNew ? 'new' : $doc->id) ?>"<?php if (!$isNew): ?> data-kg-address="<?= $u('/ui/purchasing/orders/' . $doc->id) ?>"<?php endif; ?> novalidate data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>"<?php if ($grid['newRows'] !== [] || $grid['removed'] !== []): ?> data-dirty="1"<?php endif; ?><?php if (($errorCode ?? null) === 'version_conflict'): ?> data-kg-conflict<?php endif; ?><?php if ($live !== null): ?><?= $partial('live_attrs', ['live' => $live]) ?><?php endif; ?>>
   <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
 <?php if (!$isNew): ?>
   <input type="hidden" name="version" value="<?= $e($formVersion ?? $doc->version) ?>">
@@ -133,7 +133,7 @@ $focused = static function (string $price) use (&$first): bool {
 };
 ?>
     <div class="table-wrap">
-    <table class="stack list board po-lines doc-lines kg-grid" data-kg-grid data-kg-max="<?= $e($grid['max']) ?>" data-kg-remove="line_%d_remove" data-kg-vat="<?= $e($gridVat['code']) ?>" data-kg-rates="<?= $e(json_encode($gridVat['rates'], JSON_UNESCAPED_UNICODE)) ?>" data-kg-max-qty="<?= $e(\CW\PurchaseOrders\PoMath::MAX_PACKS) ?>" data-kg-min-qty="0" data-kg-fit="<?= $e(json_encode($fit)) ?>"<?= $partial('doc_grid_words', []) ?>>
+    <table class="stack list board po-lines doc-lines kg-grid" data-kg-grid data-kg-max="<?= $e($grid['max']) ?>" data-kg-remove="line_%d_remove" data-kg-vat="<?= $e($gridVat['code']) ?>" data-kg-rates="<?= $e(json_encode($gridVat['rates'], JSON_UNESCAPED_UNICODE)) ?>" data-kg-max-qty="<?= $e(\CW\PurchaseOrders\PoMath::MAX_PACKS) ?>" data-kg-min-qty="0"<?= $partial('doc_grid_words', []) ?>>
       <thead>
         <tr>
           <th scope="col" class="c-no"><input type="checkbox" class="kg-tick" data-kg-tick-all data-kg-js hidden tabindex="-1" aria-label="<?= $word('DOC_GRID', 'tick_all') ?>"><?= $word('DOC_GRID', 'no') ?></th>
@@ -204,7 +204,7 @@ $focus = !$gone && $need && $focused($priceNow);
     </table>
     </div>
     <template data-kg-row><?= $partial('po_grid_line', ['r' => null, 'no' => 0, 'bad' => null]) ?></template>
-<?= $partial('doc_grid_tools', ['fetch' => $fetch, 'newItem' => $canAddItem ? 'po-add-item' : null, 'download' => $isNew ? null : '/ui/purchasing/orders/' . $doc->id . '/lines.xlsx',
+<?= $partial('doc_grid_tools', ['newItem' => $canAddItem ? 'po-add-item' : null, 'download' => $isNew ? null : '/ui/purchasing/orders/' . $doc->id . '/lines.xlsx',
     'upload' => !$isNew && !$editable ? '#po-upload' : null]) ?>
 <?= $partial('doc_grid_keys', []) ?>
 <?php if ($canAddItem): ?>

@@ -109,7 +109,7 @@ $set = count(array_filter($rows, static fn (array $r): bool => ($r['low_stock_le
     <tbody>
 <?php foreach ($g['rows'] as $r): ?>
       <tr>
-        <th scope="row" class="c-head"><a class="o-name" href="<?= $u('/ui/purchasing/reorder/items/' . $r['sku_id']) ?>"><?= $e($r['code']) ?></a><span class="o-sub"><?= $e($r['name']) ?><?php if ($r['brand'] !== null): ?> · <?= $e($r['brand']) ?><?php endif; ?></span><?php if ($r['later_words'] !== null): ?><span class="o-line"><?= $e($r['later_words']) ?></span><?php endif; ?></th>
+        <th scope="row" class="c-head"><a class="o-name" href="<?= $u('/ui/purchasing/reorder/items/' . $r['sku_id']) ?>"><?= $e($r['code']) ?></a><span class="o-sub"><?= $e($r['name']) ?><?php if ($r['brand'] !== null): ?> · <?= $e($r['brand']) ?><?php endif; ?></span></th>
 <?php if ($canManage): ?>
         <td data-label="<?= $word('REORDER_LOW', 'tick') ?>"><label class="choice"><input type="checkbox" name="pick_<?= $e($r['sku_id']) ?>" value="1"> <span class="visually-hidden"><?= $say('REORDER_LOW', 'tick_label', $r['name']) ?></span></label></td>
 <?php endif; ?>

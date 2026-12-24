@@ -59,7 +59,7 @@ final class ReorderPriceInForceTest extends ArrivalsTestCase
         $now = $this->list()->lines(ReorderList::filters(['show' => 'all', 'stock' => $stock]), [$sku])[0];
         if ($stock === 'cw') {
             $this->refreshLines();
-            self::assertEquals($now, array_diff_key((new ReorderLines(self::$db))->lines([$sku])[0], ['read_at' => 1]), 'the stored line is the line worked out now');
+            self::assertEquals($now, (new ReorderLines(self::$db))->lines([$sku])[0], 'the stored line is the line worked out now');
         }
         return $now;
     }

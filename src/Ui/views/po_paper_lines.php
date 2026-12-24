@@ -53,7 +53,7 @@ $focused = static function (string $price) use (&$first): bool {
 <?php else: ?>
 <?php $rowNo = 0; ?>
     <div class="table-wrap">
-    <table class="stack list board po-lines doc-lines kg-grid" data-kg-grid data-kg-max="<?= $e($grid['max']) ?>" data-kg-remove="line_%d_remove" data-kg-vat="<?= $e($gridVat['code']) ?>" data-kg-rates="<?= $e(json_encode($gridVat['rates'], JSON_UNESCAPED_UNICODE)) ?>" data-kg-max-qty="<?= $e(\CW\PurchaseOrders\PoMath::MAX_PACKS) ?>" data-kg-min-qty="0" data-kg-fit="<?= $e(json_encode($fit)) ?>"<?= $partial('doc_grid_words', []) ?>>
+    <table class="stack list board po-lines doc-lines kg-grid" data-kg-grid data-kg-max="<?= $e($grid['max']) ?>" data-kg-remove="line_%d_remove" data-kg-vat="<?= $e($gridVat['code']) ?>" data-kg-rates="<?= $e(json_encode($gridVat['rates'], JSON_UNESCAPED_UNICODE)) ?>" data-kg-max-qty="<?= $e(\CW\PurchaseOrders\PoMath::MAX_PACKS) ?>" data-kg-min-qty="0"<?= $partial('doc_grid_words', []) ?>>
       <thead>
         <tr>
           <th scope="col" class="c-no"><input type="checkbox" class="kg-tick" data-kg-tick-all data-kg-js hidden tabindex="-1" aria-label="<?= $word('DOC_GRID', 'tick_all') ?>"><?= $word('DOC_GRID', 'no') ?></th>
@@ -99,7 +99,7 @@ $focused = static function (string $price) use (&$first): bool {
     </table>
     </div>
     <template data-kg-row><?= $partial('po_paper_line', ['edit' => true, 'r' => null, 'no' => 0, 'bad' => null]) ?></template>
-<?= $partial('doc_grid_tools', ['fetch' => $fetch, 'newItem' => $canAddItem ? 'po-add-item' : null, 'download' => $isNew ? null : '/ui/purchasing/orders/' . $doc->id . '/lines.xlsx',
+<?= $partial('doc_grid_tools', ['newItem' => $canAddItem ? 'po-add-item' : null, 'download' => $isNew ? null : '/ui/purchasing/orders/' . $doc->id . '/lines.xlsx',
     'upload' => !$isNew && !$editable ? '#po-upload' : null]) ?>
 <?= $partial('doc_grid_keys', []) ?>
 <?php endif; ?>

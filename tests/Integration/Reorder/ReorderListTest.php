@@ -41,7 +41,7 @@ final class ReorderListTest extends ReorderTestCase
         $s = $this->listScenario();
         $this->orders($s);
         $l = $this->lines();
-        self::assertSame([$s['c'], $s['b'], $s['d'], $s['a']], array_keys($l), 'urgent first, then the most sold a day (RF1); E is never suggested');
+        self::assertSame([$s['c'], $s['b'], $s['d'], $s['a']], array_keys($l), 'urgent first (cover 0: value descending), then by cover now; E is never suggested');
         $a = $l[$s['a']];
         self::assertSame([120_000, 3, 7, 5, 15, 180, 96, 60, 48 + 14, 72, 122, 58, 3, 72, '45.0000', 3 * 450_000, false, 102],
             [$a['rate_e4'], $a['lead'], $a['review'], $a['safety'], $a['cover_days'], $a['target'], $a['rop'], $a['available'], $a['on_order'], $a['in_drafts'],
@@ -60,11 +60,11 @@ final class ReorderListTest extends ReorderTestCase
             $c['urgent'], $c['rop']], "the supplier's lead and review days");
         self::assertSame(['urgent'], $c['flags']);
         $d = $l[$s['d']];
-        self::assertSame([null, 1, 15, 15, null, ['urgent', 'no_supplier']], [$d['supplier_id'], $d['upp'], $d['packs'], $d['units'], $d['value_e4'], $d['flags']]);
-        self::assertStringContainsString('Need 14 → 15 units (nearest 5, at least 5, no preferred supplier).', $d['explain']);
+        self::assertSame([null, 1, 14, 14, null, ['urgent', 'no_supplier']], [$d['supplier_id'], $d['upp'], $d['packs'], $d['units'], $d['value_e4'], $d['flags']]);
+        self::assertStringContainsString('Need 14 → 14 units (no preferred supplier).', $d['explain']);
         // show=all: the item never suggested appears, with its reason.
         $all = $this->lines(['show' => 'all']);
-        self::assertSame([$s['c'], $s['e'], $s['b'], $s['d'], $s['a']], array_keys($all));
+        self::assertSame([$s['c'], $s['b'], $s['d'], $s['e'], $s['a']], array_keys($all));
         $e = $all[$s['e']];
         self::assertSame([42, 42, 0, ['urgent', 'no_supplier', 'do_not_reorder'], 'marked "do not reorder"'], [$e['target'], $e['need'], $e['packs'], $e['flags'], $e['never']]);
         self::assertStringContainsString('Need 42, never suggested: marked "do not reorder".', $e['explain']);
@@ -73,16 +73,16 @@ final class ReorderListTest extends ReorderTestCase
     public function testTheFilters(): void
     {
         $s = $this->listScenario();
-        self::assertSame([$s['a'], $s['b'], $s['d']], array_keys($this->lines(['brand' => 'elux'])), 'brand (any case)');
+        self::assertSame([$s['b'], $s['d'], $s['a']], array_keys($this->lines(['brand' => 'elux'])), 'brand (any case)');
         self::assertSame([$s['c']], array_keys($this->lines(['supplier' => (string) $s['s2']['id']])), 'preferred supplier');
         self::assertSame([$s['b']], array_keys($this->lines(['q' => 'legend cola'])), 'words');
         self::assertSame([$s['a']], array_keys($this->lines(['q' => sprintf('CW-%06d', $s['a'])])), 'a CW code');
-        self::assertSame([$s['a'], $s['c'], $s['b'], $s['d']], array_keys($this->lines(['urgent' => '1'])), 'A is urgent too without its orders: 60 < 96');
+        self::assertSame([$s['c'], $s['b'], $s['d'], $s['a']], array_keys($this->lines(['urgent' => '1'])), 'A is urgent too without its orders: 60 < 96');
         self::assertSame([$s['a']], array_keys($this->lines(['show' => 'all'], [$s['a']])), 'the draft form reads its items only');
         self::assertSame([], $this->lines([], []));
         $f = ReorderList::filters(['brand' => ' ', 'supplier' => 'x', 'show' => 'everything', 'stock' => 'erp', 'urgent' => 'yes']);
-        self::assertSame(['brand' => null, 'supplier' => null, 'q' => '', 'urgent' => false, 'show' => 'need', 'stock' => 'cw', 'below' => false, 'buy_for' => null, 'later' => false], $f,
-            'unknown values: the defaults (pack G: below the safety stock only, off; BF1: the usual order cycles; RF5: not only the hidden ones)');
+        self::assertSame(['brand' => null, 'supplier' => null, 'q' => '', 'urgent' => false, 'show' => 'need', 'stock' => 'cw', 'below' => false, 'buy_for' => null], $f,
+            'unknown values: the defaults (pack G: below the safety stock only, off; BF1: the usual order cycles)');
         $list = $this->reorderList();
         self::assertSame(['Elux', 'Lost Mary'], $list->brands());
         self::assertSame([(int) $s['s1']['id'], (int) $s['s2']['id']], array_column($list->suppliers(), 'id'));

@@ -3,7 +3,7 @@
 // in the bar at the bottom of the list) under More: the download, the sales data and its upkeep (what is loaded, "Work out again", "Work
 // out sales again"; reorder.manage), the brands, the days left out and the sales history pages. The forms post where they did. CW-1211 (PG21):
 // each store's days are the ones the demand uses (its import, then CW's own record when it is named), and a late record says the nightly
-// count stopped, never "load the new sales". Its two forms carry the list's filters and page, so a press comes back to the same list (RF7).
+// count stopped, never "load the new sales".
 ?>
 <div class="doc-actions" role="group" aria-label="<?= $word('DOC', 'actions') ?>">
   <details class="more">
@@ -39,17 +39,11 @@
 <?php if ($canManage): ?>
           <form class="inline" method="post" action="/ui/purchasing/reorder/refresh" data-leaves="1">
             <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-<?php foreach (['page' => $page] + $query as $k => $v): ?>
-            <input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v ?? '') ?>">
-<?php endforeach; ?>
             <input type="hidden" name="items" value="<?= $e(implode(',', array_column($rows, 'sku_id'))) ?>">
             <button class="btn" type="submit" title="<?= $word('REORDER_ENGINE', 'refresh_hint') ?>"><?= $word('REORDER_ENGINE', 'refresh') ?></button>
           </form>
           <form class="inline" method="post" action="/ui/purchasing/reorder/recalculate" data-leaves="1">
             <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-<?php foreach (['page' => $page] + $query as $k => $v): ?>
-            <input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v ?? '') ?>">
-<?php endforeach; ?>
             <button class="btn" type="submit" title="<?= $word('REORDER', 'recalculate_hint') ?>"><?= $word('REORDER', 'recalculate') ?></button>
           </form>
 <?php endif; ?>

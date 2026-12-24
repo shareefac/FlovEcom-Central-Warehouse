@@ -14,15 +14,9 @@
 <?php foreach ($line['flag_list'] as $fl): ?>
   <?= $chip($fl['tone'], $fl['word']) ?>
 <?php endforeach; ?>
-<?php if ($line['later'] !== null): ?>
-  <p class="note"><?= $e($line['later']['words']) ?></p>
-<?php endif; ?>
   <dl>
     <dt><?= $word('REORDER_ITEM', 'main_supplier') ?></dt>
     <dd><?php if ($line['supplier'] !== null): ?><?= $say('REORDER_ITEM', 'supplier_line', (string) ($line['supplier_name'] ?? $line['supplier']), \CW\Ui\Words::of('SUPPLIER_STATUS', (string) $line['supplier_status']), \CW\Ui\Controller\PurchaseOrdersController::pack((string) $line['purchase_unit'], (int) $line['upp'])) ?><?php if ($line['supplier_code'] !== null): ?>, <?= $say('REORDER_ITEM', 'their_code', (string) $line['supplier_code']) ?><?php endif; ?>, <?= $say('REORDER_ITEM', 'moq', $line['moq'], $line['mult']) ?><?php else: ?><?= $word('REORDER_ITEM', 'no_main') ?><?php endif; ?></dd>
-<?php if ($line['last_words'] !== null): ?>
-    <dt><?= $word('REORDER_ROW', 'last_dt') ?></dt><dd><?= $e($line['last_words']['line']) ?><?php if ($line['last_words']['now'] !== null): ?>. <?= $e($line['last_words']['now']) ?><?php endif; ?></dd>
-<?php endif; ?>
     <dt><?= $word('REORDER_ITEM', 'delivery') ?></dt><dd><?= $say('REORDER_ITEM', 'n_days', $line['lead']) ?></dd>
     <dt><?= $word('REORDER_ITEM', 'every') ?></dt><dd><?= $say('REORDER_ITEM', 'n_days', $line['review']) ?></dd>
     <dt><?= $word('REORDER_ITEM', 'spare') ?></dt><dd><?= $say('REORDER_ITEM', 'n_days', $line['safety']) ?></dd>
@@ -31,9 +25,6 @@
     <dt><?= $word('REORDER_ITEM', 'aim') ?></dt><dd><?= $n($line['target']) ?></dd>
     <dt><?= $word('REORDER_ITEM', 'urgent_below') ?></dt><dd><?= $n($line['rop']) ?></dd>
     <dt><?= $word('REORDER_ITEM', 'in_stock') ?></dt><dd><?= $say('REORDER_ITEM', 'in_stock_line', $line['available'], $line['on_order'], $line['in_drafts']) ?></dd>
-<?php if ($line['way'] !== null): ?>
-    <dt><?= $word('REORDER_ROW', 'way_dt') ?></dt><dd><?= $e($line['way']['line']) ?></dd>
-<?php endif; ?>
     <dt><?= $word('REORDER_ITEM', 'suggest_line') ?></dt><dd><?= $say('REORDER_ITEM', 'suggest_value', $line['upp'] > 1 ? \CW\Ui\Words::say('WHY', 'packs', $line['packs'], $line['upp'], $line['units']) : \CW\Ui\Words::say('WHY', 'single', $line['units']), $line['value'] === '' ? '£0.00' : $line['value']) ?></dd>
   </dl>
   <details class="why maths">

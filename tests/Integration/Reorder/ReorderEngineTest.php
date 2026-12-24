@@ -56,25 +56,25 @@ final class ReorderEngineTest extends ReorderTestCase
      *   A  lead 3 (its supplier item) + 7 + 5 = 15 days × 12 = 180; have 60 -> need 120 -> 5 boxes of 24; safety 60, not below (60 = 60)
      *   B  2 (normal) + 7 + 5 = 14 × 2 = 28; have 0 -> 3 packs of 10 = 30; safety 10, below
      *   C  4 + 14 (its supplier) + 5 = 23 × 5 = 115 -> 20 packs of 6 = 120; safety 25, below
-     *   D  14 × 1 = 14, no supplier: 15 singles (in 5s: RF2); safety 5, below
+     *   D  14 × 1 = 14, no supplier: 14 singles; safety 5, below
      *   E  never suggested ("do not reorder"): nothing to buy, never below
      */
     public function testTheStoredListIsTheWorkedOutList(): void
     {
         $s = $this->listScenario();
         $need = $this->page();
-        self::assertSame([$s['a'], $s['c'], $s['b'], $s['d']], array_keys($need), 'the same order as the list worked out on the page (urgent, sales a day, days left: RF1)');
+        self::assertSame([$s['c'], $s['b'], $s['d'], $s['a']], array_keys($need), 'the same order as the list worked out on the page (urgent, days left, value)');
         $pick = static fn (array $l): array => [$l['target'], $l['available'], $l['on_order'], $l['need'], $l['packs'], $l['units'], $l['safety_stock'], $l['below_safety']];
         self::assertSame([180, 60, 0, 120, 5, 120, 60, false], $pick($need[$s['a']]));
         self::assertSame([28, 0, 0, 28, 3, 30, 10, true], $pick($need[$s['b']]));
         self::assertSame([115, 0, 0, 115, 20, 120, 25, true], $pick($need[$s['c']]));
-        self::assertSame([14, 0, 0, 14, 15, 15, 5, true], $pick($need[$s['d']]));
+        self::assertSame([14, 0, 0, 14, 14, 14, 5, true], $pick($need[$s['d']]));
         $all = $this->page(['show' => 'all']);
-        self::assertSame([$s['a'], $s['c'], $s['e'], $s['b'], $s['d']], array_keys($all));
+        self::assertSame([$s['c'], $s['b'], $s['d'], $s['e'], $s['a']], array_keys($all));
         self::assertSame([0, 15, false], [$all[$s['e']]['packs'], $all[$s['e']]['safety_stock'], $all[$s['e']]['below_safety']]);
         // Every stored line is the line worked out now (the whole line, through its JSON).
         $live = array_column($this->reorderList()->lines(ReorderList::filters(['show' => 'all'])), null, 'sku_id');
-        self::assertEquals(array_map(static fn (array $l): array => json_decode((string) json_encode($l), true), $live), array_map(static fn (array $l): array => array_diff_key($l, ['read_at' => 1]), $all));
+        self::assertEquals(array_map(static fn (array $l): array => json_decode((string) json_encode($l), true), $live), $all);
         // Below the safety stock, whatever there is to buy; the compact columns the list filters by.
         self::assertSame([$s['c'], $s['b'], $s['d']], array_keys($this->page(['below' => '1'])));
         self::assertSame([$s['b'], $s['d']], array_keys($this->page(['below' => '1', 'brand' => 'elux'])), 'the brand filter ignores case');

@@ -23,7 +23,6 @@ use CW\PurchaseOrders\PurchaseOrders;
 use CW\Suppliers\Suppliers;
 use CW\Ui\Context;
 use CW\Ui\DocGrid;
-use CW\Ui\FetchItems;
 use CW\Ui\FormOnce;
 use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
@@ -88,25 +87,6 @@ final class PurchaseOrdersController
     public static function editorFits(array $lines): bool
     {
         return count($lines) <= PurchaseOrders::MAX_EDITOR_LINES && self::editorFields($lines) < UiRequest::maxInputVars();
-    }
-
-    /**
-     * Lines of Fetch items never make an order the one-form editor cannot open again (docs/decisions.md RF11): 422 no_room, and the whole save is undone.
-     * Asked of the order's lines as they are stored: one moved to a supplier that has no pack of it on file sends more fields. Any other line as before.
-     *
-     * @param list<array<string, mixed>> $given the lines of the form (gridLines(): those of Fetch items say `pack_shown`)
-     */
-    private static function roomFor(PurchaseOrders $svc, int $id, array $given): void
-    {
-        if (array_filter($given, static fn (array $l): bool => isset($l['pack_shown'])) !== [] && !self::editorFits($svc->lines($id))) {
-            throw new CwException('no_room', 'the page holds no more lines', 422);
-        }
-    }
-
-    /** What the page needs to work editorFits() out itself, for Fetch items (data-kg-fit). @return array<string, int> */
-    public static function fit(): array
-    {
-        return ['fixed' => self::EDITOR_FIXED_FIELDS, 'charge' => 4, 'si' => 4, 'sku' => 6, 'new' => 0, 'vars' => UiRequest::maxInputVars(), 'max' => PurchaseOrders::MAX_EDITOR_LINES];
     }
 
     /** About how many lines with supplier items the editor carries on this server (the read-only notice). */
@@ -382,12 +362,6 @@ final class PurchaseOrdersController
         return $ctx->fragment('po_products', ['choices' => $choices, 'says' => $choices === [] && mb_strlen($q) >= 2 ? Words::say('PO_ONE', 'none', $q) : '']);
     }
 
-    /** GET /ui/purchasing/orders/fetch: the list of Fetch items (docs/decisions.md RF10), a fragment app.js draws under the order's lines; read only. */
-    public function fetch(Context $ctx): HtmlResponse
-    {
-        return $ctx->fragment('fetch_items', (new FetchItems($ctx, true))->read());
-    }
-
     /** A resolve() `found` as a choice row (the order's product box and the supplier invoice's item box, PV). @param array<string, mixed> $r @return array<string, mixed> */
     public static function foundRow(Db $db, array $r): array
     {
@@ -597,22 +571,6 @@ final class PurchaseOrdersController
     }
 
     /**
-     * applied(), then the room its page has for all of it as it is stored (roomFor()), in the same transaction.
-     *
-     * @param array<string, mixed> $header
-     * @param list<array<string, mixed>> $lines
-     * @param array{action: string, q: string, packs: int, si: ?int, sku: ?int} $ask
-     * @param list<array<string, mixed>>|null $sent
-     * @return array{status: string, document: Document, choices?: list<array<string, mixed>>, unpriced?: int, filled?: int}
-     */
-    private function apply(Context $ctx, PurchaseOrders $svc, int $id, int $version, array $header, array $lines, array $ask, ?array $sent = null): array
-    {
-        $res = $this->applied($ctx, $svc, $id, $version, $header, $lines, $ask, $sent);
-        self::roomFor($svc, $id, $lines);
-        return $res;
-    }
-
-    /**
      * The one form applied to a draft, inside the caller's transaction (PX2): "+ Add new supplier" puts the new supplier on it with the
      * details typed (PurchaseOrders::setNewSupplier); everything else saves the table and the details (saveDraft), then Confirm approves,
      * "+ Add new item" makes the item and its line (addNewItem), Add adds the choice or what was scanned (addSupplierItem, addLine). The
@@ -624,7 +582,7 @@ final class PurchaseOrdersController
      * @param list<array<string, mixed>>|null $sent the lines as the page sent them, when they were moved to another supplier since (a new order)
      * @return array{status: string, document: Document, choices?: list<array<string, mixed>>, unpriced?: int, filled?: int}
      */
-    private function applied(Context $ctx, PurchaseOrders $svc, int $id, int $version, array $header, array $lines, array $ask, ?array $sent = null): array
+    private function apply(Context $ctx, PurchaseOrders $svc, int $id, int $version, array $header, array $lines, array $ask, ?array $sent = null): array
     {
         $adding = $ask['action'] === 'new_item' || ($ask['action'] === 'add' && ($ask['si'] !== null || $ask['sku'] !== null || $ask['q'] !== ''));
         if ($adding && ($ask['packs'] < 1 || $ask['packs'] > PoMath::MAX_PACKS)) {
@@ -732,7 +690,6 @@ final class PurchaseOrdersController
             'limit' => $type['approval_rule'] !== 'none' ? Html::money((int) $type['approval_limit_units']) : null,
             'overLimit' => false,
             'error' => $error === null ? null : self::plain($error),
-            'errorCode' => $error?->errorCode,
             'freeAsk' => self::freeAsk($error),
             'importErrors' => [],
             'editable' => true,
@@ -760,6 +717,7 @@ final class PurchaseOrdersController
             'rejected' => null,
             'companyNote' => null,
             'changes' => null,
+            'errorCode' => $error?->errorCode,
             'reasonError' => null,
         ], $status, $layout);
     }
@@ -820,11 +778,6 @@ final class PurchaseOrdersController
             'item' => ['name' => $text('item_name'), 'brand' => $text('item_brand'), 'barcode' => $text('item_barcode'), 'code' => $text('item_code'),
                 'upp' => $text('item_upp', '1'), 'price' => $text('item_price'), 'anyway' => $text('item_anyway') === '1'],
             'productsUrl' => '/ui/purchasing/orders/products?' . ($fixed ? 'supplier=' . (int) $supplierId : ''),
-            // Fetch items (docs/decisions.md RF10): its list's address, whether "Only what we need to buy" is there, a new order: the newest document there
-            // is, opened at once.
-            'fetch' => ['order' => true, 'url' => '/ui/purchasing/orders/fetch?', 'need' => $me->can('reorder.view'), 'newest' => $doc === null ? FetchItems::newest($ctx->db) : null,
-                'open' => $doc === null && $ctx->req->param('fetch') === '1' && $supplierId !== null],
-            'fit' => self::fit(),
             'pick' => $pick,
             'typed' => $typed,
             'choices' => $extra['choices'] ?? null,
@@ -997,8 +950,6 @@ final class PurchaseOrdersController
                 => Words::say('BUY_ERROR', 'line_field', $e->detail['line'], sprintf(Words::LINE_FIELD[(string) $e->detail['field']],
                     Html::money(intdiv(PoMath::MAX_PACK_PRICE_E4, 10_000)))),
             isset(Words::ERROR[$code]) && !str_contains(Words::ERROR[$code], '%') => Words::ERROR[$code],
-            $code === 'supplier_changed' => Words::say('BUY_ERROR', 'supplier_changed', (string) ($e->detail['supplier'] ?? '')),
-            $code === 'already_on_draft' => Words::say('BUY_ERROR', 'already_on_draft', (int) ($e->detail['line'] ?? 0), (int) ($e->detail['packs'] ?? 0)),
             $code === 'too_many_lines' => Words::say('BUY_ERROR', 'too_many_lines', PurchaseOrders::MAX_LINES),
             $code === 'bad_line', $code === 'bad_field', $code === 'bad_price' => Words::say('BUY_ERROR', 'other', self::sentence($e->getMessage())),
             isset(Words::BUY_ERROR[$code]) && !in_array($code, ['other', 'nothing_ordered', 'supplier_incomplete', 'scan_pending', 'not_found'], true) => Words::BUY_ERROR[$code],
@@ -2205,9 +2156,6 @@ final class PurchaseOrdersController
      * A line's own id (docs/decisions.md LV8, LV18): a saved line kept carries its own (PurchaseOrders::lines(), the draft's lines at the version
      * the page was drawn with); a new line that takes the place of a saved line removed in the same post (its item changed in place, KG22) takes
      * that line's id, so a mark on it stays; any other new line gets a new one.
-     * A line of Fetch items (docs/decisions.md RF11) keeps the units suggested there (suggested_units) and says the pack its list showed (pack_shown): the
-     * service refuses it when that is not the pack it would store (409 pack_changed). A product not set up with the supplier (`sku`) has its items per
-     * pack in a box of its own on the line (LP11): the pack typed there is the one shown.
      *
      * @param list<array<string, mixed>> $kept
      * @param list<string> $keptKeys
@@ -2254,8 +2202,7 @@ final class PurchaseOrdersController
                 $taken[$l['line']] = true;
             }
             $lines[] = ['kind' => 'item'] + ($l['si'] !== null ? ['supplier_item_id' => $l['si']] : ['sku_id' => $l['sku']] + ($l['u'] !== null ? ['units_per_pack' => $l['u']] : []))
-                + ['packs' => $packs, 'pack_price' => trim($l['p']) === '' ? ($free ? '0' : null) : $l['p']] + ($uid !== null ? ['uid' => $uid] : [])
-                + (($l['s'] ?? 0) > 0 ? ['suggested_units' => $l['s']] : []) + (isset($l['f']) ? ['pack_shown' => $l['si'] !== null ? $l['f'] : $l['u'] ?? 1] : []);
+                + ['packs' => $packs, 'pack_price' => trim($l['p']) === '' ? ($free ? '0' : null) : $l['p']] + ($uid !== null ? ['uid' => $uid] : []);
             $keys[] = $row;
         }
         return [$lines, $keys];

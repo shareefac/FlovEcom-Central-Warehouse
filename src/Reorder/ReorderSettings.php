@@ -54,7 +54,7 @@ final class ReorderSettings
      * The reorder.* settings, checked (a value outside its range is a configuration error: 500 bad_setting).
      *
      * @return array{lead: int, review: int, safety: int, short_window: int, long_window: int, weight_e6: int, min_short: int, min_long: int,
-     *   cap_multiple: int, cap_floor: int, promo_drop: string, promo_uplift: string, promo_min_units: int, stale_days: int, round_to: int}
+     *   cap_multiple: int, cap_floor: int, promo_drop: string, promo_uplift: string, promo_min_units: int, stale_days: int}
      */
     public static function params(Settings $s): array
     {
@@ -89,7 +89,6 @@ final class ReorderSettings
             'promo_uplift' => $dec('reorder.promo_units_uplift', '1', '100'),
             'promo_min_units' => $int('reorder.promo_min_units', 0, 1_000_000),
             'stale_days' => $int('reorder.stale_history_days', 0, 120),
-            'round_to' => $int('reorder.round_to', 1, 100), // CW-1303 (RF2): single items are suggested in steps of this; 1 = exact
         ];
     }
 

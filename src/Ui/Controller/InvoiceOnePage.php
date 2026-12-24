@@ -19,7 +19,6 @@ use CW\Suppliers\SupplierItems;
 use CW\Suppliers\Suppliers;
 use CW\Ui\Context;
 use CW\Ui\DocGrid;
-use CW\Ui\FetchItems;
 use CW\Ui\FormOnce;
 use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
@@ -44,7 +43,6 @@ final class InvoiceOnePage
 {
     public const NEW = '/ui/purchasing/invoices/new';
     public const PRODUCTS = '/ui/purchasing/invoices/products';
-    public const FETCH = '/ui/purchasing/invoices/fetch';
     public const BASE = '/ui/purchasing/invoices';
     /** The header fields of the one form (only those the form sent are saved on a draft). */
     public const HEADER = ['invoice_number', 'invoice_date', 'due_date', 'note', 'net_total', 'vat_total'];
@@ -81,34 +79,6 @@ final class InvoiceOnePage
     public static function linesFit(int $lines, int $more = 0): bool
     {
         return self::FIXED_FIELDS + self::LINE_FIELDS * $lines + $more < UiRequest::maxInputVars();
-    }
-
-    /** The duty stamps "How its goods come in" asks (KG37), each a field of the one form. @param array<string, mixed>|null $arrival ArrivalsController::invoiceBox() */
-    private static function stamps(?array $arrival): int
-    {
-        return $arrival !== null && $arrival['editable'] && $arrival['mode'] === 'received'
-            ? count(array_filter($arrival['stampLines'], static fn (array $sl): bool => (bool) $sl['required'])) : 0;
-    }
-
-    /** What the page needs to work linesFit() out itself, for Fetch items (data-kg-fit): a new line may also bring a stamp. @return array<string, int> */
-    private static function fit(int $stamps): array
-    {
-        return ['fixed' => self::FIXED_FIELDS + $stamps, 'charge' => self::LINE_FIELDS, 'si' => self::LINE_FIELDS, 'sku' => self::LINE_FIELDS, 'new' => 1,
-            'vars' => UiRequest::maxInputVars(), 'max' => SupplierInvoices::MAX_LINES];
-    }
-
-    /** Lines of Fetch items never make an invoice the one form cannot open again (docs/decisions.md RF11): 422 no_room, and the whole save is undone. */
-    private static function roomFor(Context $ctx, int $id): void
-    {
-        $si = $ctx->supplierInvoices();
-        $lines = $si->lines($id);
-        if (self::linesFit(count($lines), count($lines))) {
-            return; // whatever stamps are asked
-        }
-        $rec = $si->record($id);
-        if (!self::linesFit(count($lines), self::stamps(ArrivalsController::invoiceBox($ctx, $rec, Document::fromRow($rec), true, $lines)))) {
-            throw new CwException('no_room', 'the page holds no more lines', 422);
-        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -150,12 +120,6 @@ final class InvoiceOnePage
             $choices = PurchaseOrdersController::withStock($ctx->db, $rows, array_map(PurchaseOrdersController::productChoice(...), $rows));
         }
         return $ctx->fragment('po_products', ['choices' => $choices, 'says' => $choices === [] && mb_strlen($q) >= 2 ? Words::say('PO_ONE', 'none', $q) : '']);
-    }
-
-    /** GET /ui/purchasing/invoices/fetch: the list of Fetch items (docs/decisions.md RF10) for an invoice: this supplier's products, no suggestion; read only. */
-    public function fetch(Context $ctx): HtmlResponse
-    {
-        return $ctx->fragment('fetch_items', (new FetchItems($ctx, false))->read());
     }
 
     /**
@@ -519,7 +483,6 @@ final class InvoiceOnePage
         $caller = $ctx->caller();
         $doc = $ctx->documents()->get($id);
         $v = $version;
-        $fetched = DocGrid::fetched($new);
         $status = $ask['action'] === 'remove' ? 'removed' : 'saved';
         $from = (int) $si->record($id)['supplier_id'];
         $unpriced = null;
@@ -606,9 +569,6 @@ final class InvoiceOnePage
                     $status = 'item_added';
                 }
                 break;
-        }
-        if ($fetched) {
-            self::roomFor($ctx, $id);
         }
         if ($file !== null) {
             // Attached with the save, committed with it: a "make final" refused after it keeps the file with the draft (the Codex review of
@@ -811,10 +771,9 @@ final class InvoiceOnePage
             }
             try {
                 // An item's items per pack (u) are a case's barcode's, as Add takes a scanned case: this supplier's pack of that size, else a case.
-                // A pack picked before the supplier box changed: moved to this supplier as a draft's lines are (KG30). A line of Fetch items: only in the
-                // pack its list showed (f; docs/decisions.md RF11).
-                $out[] = $l['si'] !== null ? $si->goodsLineFor($supplierId, $packs, $l['p'] === '' ? null : $l['p'], $l['si'], $l['f'] ?? null)
-                    : $si->goodsLine($supplierId, $packs, $l['p'] === '' ? null : $l['p'], $l['sku'], null, $l['u'] ?? 1, packShown: $l['f'] ?? null);
+                // A pack picked before the supplier box changed: moved to this supplier as a draft's lines are (KG30).
+                $out[] = $l['si'] !== null ? $si->goodsLineFor($supplierId, $packs, $l['p'] === '' ? null : $l['p'], $l['si'])
+                    : $si->goodsLine($supplierId, $packs, $l['p'] === '' ? null : $l['p'], $l['sku'], null, $l['u'] ?? 1);
             } catch (CwException $e) {
                 throw new CwException($e->errorCode, $e->getMessage(), $e->httpStatus, ['line' => $at, 'row' => $row] + $e->detail);
             }
@@ -923,9 +882,6 @@ final class InvoiceOnePage
         foreach ($lines as &$l) {
             $sum += $l['amount'] === null ? 0 : InvoiceMath::e2((string) $l['amount']);
             $l['packs_text'] = $l['kind'] === 'goods' ? ReceivingController::packsText((int) $l['packs'], (string) ($l['purchase_unit'] ?? 'each'), (int) $l['units_per_pack']) : null;
-            // Its pack alone, as the product box and Fetch items say it (DocGrid): the page puts the amount in front of it.
-            [$unit, $upp] = [(string) ($l['purchase_unit'] ?? ''), (int) $l['units_per_pack']];
-            $l['pack_label'] = $l['kind'] === 'goods' ? PurchaseOrdersController::pack(in_array($unit, ['', 'each', 'unit'], true) ? ($upp > 1 ? 'case' : 'each') : $unit, $upp) : null;
             $l['kind_word'] = Words::of('INVOICE_LINE', (string) $l['kind']);
             $l['price_text'] = $l['pack_price'] === null ? '' : self::price((string) $l['pack_price']);
             $l['amount_text'] = $l['amount'] === null ? '' : InvoiceMath::fromE2(InvoiceMath::e2((string) $l['amount']));
@@ -995,7 +951,8 @@ final class InvoiceOnePage
         $problems = $doc !== null ? $si->problems($id) : [];
         $arrival = $rec === null || $doc === null ? null : ArrivalsController::invoiceBox($ctx, $rec, $doc, $editable, $lines); // pack J (PJ6, PJ9, PJ10)
         // The duty stamps "How its goods come in" asks (its choices are this form's, KG37): fields the form sends with its lines.
-        $stamps = self::stamps($arrival);
+        $stamps = $arrival !== null && $arrival['editable'] && $arrival['mode'] === 'received'
+            ? count(array_filter($arrival['stampLines'], static fn (array $sl): bool => (bool) $sl['required'])) : 0;
         $data = [
             'isNew' => $doc === null,
             'doc' => $doc,
@@ -1035,9 +992,6 @@ final class InvoiceOnePage
             // Codex review of e1db3a4, M2, PV22), so the save after it does not fill the terms' date again.
             'dueShown' => $clearedHere ? $text('due_shown') : $form['due_date'],
             'linesFit' => self::linesFit(count($lines), $stamps),
-            // Fetch items (docs/decisions.md RF10): its list's address, a new invoice: the newest document there is; the numbers of linesFit() for the page.
-            'fetch' => ['order' => false, 'url' => self::FETCH . '?', 'need' => false, 'newest' => $doc === null ? FetchItems::newest($db) : null, 'open' => false],
-            'fit' => self::fit($stamps),
             'from' => $text('from'),
             'charge' => ['kind' => $text('charge_kind', 'freight'), 'amount' => $text('charge_amount'), 'description' => $text('charge_description')],
             'chargeOpen' => $text('charge_amount') !== '' || $text('charge_description') !== '',

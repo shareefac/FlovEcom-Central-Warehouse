@@ -147,10 +147,9 @@ final class ReorderRefresh
                 $encoded[(int) $l['sku_id']] = [$l, $json, sha1($json), ReorderLines::inputs($l)];
             }
             $have = [];
-            foreach ($db->all('SELECT sku_id, line_hash, listed, read_at, last_supplier_id, ' . implode(', ', ReorderLines::INPUTS) . ' FROM reorder_line FORCE INDEX (PRIMARY) WHERE sku_id IN ('
+            foreach ($db->all('SELECT sku_id, line_hash, listed, read_at, ' . implode(', ', ReorderLines::INPUTS) . ' FROM reorder_line FORCE INDEX (PRIMARY) WHERE sku_id IN ('
                 . implode(', ', array_fill(0, count($ids), '?')) . ') ORDER BY sku_id FOR UPDATE', $ids) as $r) {
                 $have[(int) $r['sku_id']] = ['hash' => (string) $r['line_hash'], 'listed' => (int) $r['listed'] === 1, 'read_at' => (string) $r['read_at'],
-                    'last' => $r['last_supplier_id'] === null ? null : (int) $r['last_supplier_id'],
                     'inputs' => array_map(static fn (mixed $v): ?int => $v === null ? null : (int) $v, array_map(static fn (string $c): mixed => $r[$c], ReorderLines::INPUTS))];
             }
             $write = [];
@@ -160,7 +159,7 @@ final class ReorderRefresh
                 if ($h !== null && $h['read_at'] > $readAt) {
                     continue; // read later by another refresh: its line stands
                 }
-                if ($h !== null && $h['listed'] && $h['hash'] === $e[2] && $h['inputs'] === $e[3] && $h['last'] === self::lastSupplier($e[0])) {
+                if ($h !== null && $h['listed'] && $h['hash'] === $e[2] && $h['inputs'] === $e[3]) {
                     $seen[] = $id;
                     continue;
                 }
@@ -179,15 +178,15 @@ final class ReorderRefresh
                 foreach ($part as $id => [$l, $json, $hash, $inputs]) {
                     array_push($rows, $id, 1, (int) $l['packs'] > 0 ? 1 : 0, $l['urgent'] ? 1 : 0, $l['below_safety'] ? 1 : 0, $l['never'] !== null ? 1 : 0,
                         $l['cover_now_e1'] === null ? 1 : 0, $l['cover_now_e1'] ?? 0, $l['value_e4'] ?? 0, $l['brand'], $l['supplier_id'], (int) $l['safety_stock'],
-                        (int) $l['available'], $l['low_stock_level'], self::lastSupplier($l), $hash, $readAt, $readAt, ...$inputs);
+                        (int) $l['available'], $l['low_stock_level'], $hash, $readAt, $readAt, ...$inputs);
                     array_push($details, $id, $json, $readAt);
                 }
                 $newer = static fn (string $c): string => "{$c} = IF(new.read_at >= reorder_line.read_at, new.{$c}, reorder_line.{$c})";
                 $db->exec('INSERT INTO reorder_line (sku_id, listed, need, urgent, below_safety, never_suggested, no_demand, cover_now_e1, value_e4, brand, supplier_id, '
-                    . 'safety_stock, available, low_stock_level, last_supplier_id, line_hash, read_at, changed_at, ' . implode(', ', ReorderLines::INPUTS) . ') VALUES '
-                    . implode(', ', array_fill(0, count($part), '(' . implode(', ', array_fill(0, 18 + count(ReorderLines::INPUTS), '?')) . ')')) . ' AS new ON DUPLICATE KEY UPDATE '
+                    . 'safety_stock, available, low_stock_level, line_hash, read_at, changed_at, ' . implode(', ', ReorderLines::INPUTS) . ') VALUES '
+                    . implode(', ', array_fill(0, count($part), '(' . implode(', ', array_fill(0, 17 + count(ReorderLines::INPUTS), '?')) . ')')) . ' AS new ON DUPLICATE KEY UPDATE '
                     . implode(', ', array_map($newer, ['listed', 'need', 'urgent', 'below_safety', 'never_suggested', 'no_demand', 'cover_now_e1', 'value_e4', 'brand',
-                        'supplier_id', 'safety_stock', 'available', 'low_stock_level', 'last_supplier_id', 'line_hash', 'changed_at', ...ReorderLines::INPUTS]))
+                        'supplier_id', 'safety_stock', 'available', 'low_stock_level', 'line_hash', 'changed_at', ...ReorderLines::INPUTS]))
                     . ', read_at = GREATEST(new.read_at, reorder_line.read_at)', $rows); // read_at LAST: the IFs above compare with the stored one
                 $db->exec('INSERT INTO reorder_line_detail (sku_id, line, read_at) VALUES ' . implode(', ', array_fill(0, count($part), '(?, CAST(? AS JSON), ?)'))
                     . ' AS new ON DUPLICATE KEY UPDATE line = IF(new.read_at >= reorder_line_detail.read_at, new.line, reorder_line_detail.line), '
@@ -201,12 +200,6 @@ final class ReorderRefresh
             }
             return $n;
         });
-    }
-
-    /** reorder_line.last_supplier_id (0110; RF3): the supplier the line says it was last bought from. @param array<string, mixed> $l */
-    private static function lastSupplier(array $l): ?int
-    {
-        return isset($l['last_bought']) ? (int) $l['last_bought']['supplier_id'] : null;
     }
 
     /**

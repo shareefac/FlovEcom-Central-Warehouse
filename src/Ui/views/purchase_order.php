@@ -10,7 +10,7 @@
 // One look (live drafts step 2, docs/decisions.md LP1-LP8; the owner, 18 Nov 2026: "I liked how it looks on Shareef's window, the design"):
 // a new order and a draft, for anyone who writes orders, are the same paper with their boxes in place ($paperEdit): the paper's parts
 // (po_paper_head, po_paper_lines, po_paper_foot) inside the one editor form, which posts the whole page with its version as the one-page form
-// did (Save and Confirm in the head's bar, for the form; the grid's keys, Fetch items, + New item and the save without leaving the page by
+// did (Save and Confirm in the head's bar, for the form; the grid's keys, Add multiple, + New item and the save without leaving the page by
 // app.js). A person who may only look gets the same parts with words instead of boxes. The old one-page form is purchase_order_edit.php
 // (po.draft_look = form, the way back for one release). The order's ONE history is the History card: who changed it while it was a draft is
 // in it (LP10; no separate "History of changes" here).
@@ -81,7 +81,7 @@ $paper = ['edit' => true, 'isNew' => $isNew, 'doc' => $doc, 'party' => $party, '
 <?php endif; ?>
 <?php // No company note on the page that makes the order (PX10): the confirmed order's page says it. ?>
 
-<form id="po-form" class="po-editor kg-doc kg-paper" method="post" action="<?= $u($formAction) ?>" data-kg-editor="po:<?= $e($isNew ? 'new' : $doc->id) ?>"<?php if (!$isNew): ?> data-kg-address="<?= $u('/ui/purchasing/orders/' . $doc->id) ?>"<?php endif; ?> novalidate data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>"<?php if ($grid['newRows'] !== [] || $grid['removed'] !== []): ?> data-dirty="1"<?php endif; ?><?php if (($errorCode ?? null) === 'version_conflict'): ?> data-kg-conflict<?php elseif (($errorCode ?? null) === 'pack_changed'): ?> data-kg-packs<?php endif; ?><?php if ($live !== null): ?><?= $partial('live_attrs', ['live' => $live]) ?><?php endif; ?>>
+<form id="po-form" class="po-editor kg-doc kg-paper" method="post" action="<?= $u($formAction) ?>" data-kg-editor="po:<?= $e($isNew ? 'new' : $doc->id) ?>"<?php if (!$isNew): ?> data-kg-address="<?= $u('/ui/purchasing/orders/' . $doc->id) ?>"<?php endif; ?> novalidate data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>"<?php if ($grid['newRows'] !== [] || $grid['removed'] !== []): ?> data-dirty="1"<?php endif; ?><?php if (($errorCode ?? null) === 'version_conflict'): ?> data-kg-conflict<?php endif; ?><?php if ($live !== null): ?><?= $partial('live_attrs', ['live' => $live]) ?><?php endif; ?>>
   <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
 <?php if (!$isNew): ?>
   <input type="hidden" name="version" value="<?= $e($formVersion ?? $doc->version) ?>">
@@ -107,7 +107,7 @@ $paper = ['edit' => true, 'isNew' => $isNew, 'doc' => $doc, 'party' => $party, '
     <p class="note"><?= $say('ORDER', 'too_many', $maxLines) ?></p>
 <?php endif; ?>
     </div>
-<?= $partial('po_paper_lines', ['edit' => true, 'fetch' => $fetch, 'fit' => $fit, 'isNew' => $isNew, 'doc' => $doc, 'lines' => $lines, 'stock' => $stock ?? [], 'state' => $state, 'editable' => $editable, 'grid' => $grid,
+<?= $partial('po_paper_lines', ['edit' => true, 'isNew' => $isNew, 'doc' => $doc, 'lines' => $lines, 'stock' => $stock ?? [], 'state' => $state, 'editable' => $editable, 'grid' => $grid,
     'gridVat' => $gridVat, 'typed' => $typed, 'q' => $q, 'packs' => $packs, 'pick' => $pick, 'productsUrl' => $productsUrl, 'canAddItem' => $canAddItem, 'askItem' => $askItem,
     'liveSave' => $liveSave, 'freeAsk' => $freeAsk ?? null]) ?>
 <?php if ($canAddItem): ?>

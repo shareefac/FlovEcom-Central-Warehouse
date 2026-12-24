@@ -889,7 +889,6 @@ final class Kernel
         // read-only fragment.
         $r->add('GET', '/ui/purchasing/orders/new', 'doc.PO.post', $orders->newPage(...));
         $r->add('GET', '/ui/purchasing/orders/products', 'doc.PO.post', $orders->products(...));
-        $r->add('GET', '/ui/purchasing/orders/fetch', 'doc.PO.post', $orders->fetch(...)); // Fetch items (docs/decisions.md RF10)
         $r->add('POST', '/ui/purchasing/orders', 'doc.PO.post', $orders->create(...));
         // The lines' grid's "+ Add new item" by the script (docs/decisions.md KG21): the item and its pack, never the order; items.create inside.
         $r->add('POST', \CW\Ui\Controller\PoAddNew::NEW_ITEM['po'], 'doc.PO.post', static fn (Context $ctx): HtmlResponse => \CW\Ui\Controller\PoAddNew::newItemLine($ctx, 'po'));
@@ -915,7 +914,6 @@ final class Kernel
         $r->add('GET', '/ui/purchasing/reorder', 'reorder.view', $reorder->index(...));
         $r->add('GET', '/ui/purchasing/reorder.csv', 'reorder.view', $reorder->csv(...));
         $r->add('POST', '/ui/purchasing/reorder/draft', 'doc.PO.post', $reorder->draft(...));
-        $r->add('POST', '/ui/purchasing/reorder/later', 'reorder.manage', $reorder->later(...)); // CW-1303 (RF5)
         $r->add('POST', '/ui/purchasing/reorder/recalculate', 'reorder.manage', $reorder->recalculate(...));
         $r->add('GET', '/ui/purchasing/reorder/items/{id}', 'reorder.view', $reorder->item(...));
         $r->add('POST', '/ui/purchasing/reorder/items/{id}', 'reorder.manage', $reorder->saveItem(...));

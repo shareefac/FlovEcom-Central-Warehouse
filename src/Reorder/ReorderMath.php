@@ -14,8 +14,6 @@ namespace CW\Reorder;
  *   N   = max(0, T - P)                                                                      (need)
  *   k0  = N / upp;  k = ⌈k0⌉, or ⌊k0 + ½⌋ when pack_rounding = 'nearest';  N = 0 or k = 0 -> k = 0, otherwise
  *         k = max(k, moq) and k = ⌈k / mult⌉ · mult                                          (packs)
- *   Bought singly and nothing says otherwise (upp = moq = mult = 1, no min_stock, no max_stock; CW-1303, docs/decisions.md RF2): k > 0 becomes
- *         max(s, ⌊(2k + s) / 2s⌋·s), s = round_to: the nearest step, never below one step. s = 1 (or not given): the exact amount.
  *   suggested units = k·upp; value = k·the main supplier's pack price in force (SP1), at most VALUE_MAX_E4;  urgent ⇔ P < ROP;  cover_now = P / d (∞ when d = 0).
  *   SS  = max(⌈d·S⌉, min_stock ?? 0), then min(SS, max_stock) when set                      (safety stock; pack G, PG5)
  *   below_safety ⇔ A < SS (stock available now, orders not counted: ERPNext's "Items Below Safety Stock"), never for an item never
@@ -34,10 +32,10 @@ final class ReorderMath
 
     /**
      * @param array{rate_e4: int, factor_e2: int, lead: int, review: int, safety: int, min_stock: ?int, max_stock: ?int, available: int,
-     *   on_order: int, in_drafts: int, upp: int, moq: int, mult: int, rounding: string, never: bool, pack_price_e4: ?int, round_to?: int} $in
+     *   on_order: int, in_drafts: int, upp: int, moq: int, mult: int, rounding: string, never: bool, pack_price_e4: ?int} $in
      * @return array{d_e6: int, cover_days: int, target: int, target_raw: int, min_applied: bool, max_applied: bool, rop: int, position: int,
      *   need: int, packs_raw: int, packs: int, moq_applied: bool, mult_applied: bool, units: int, value_e4: ?int, urgent: bool, cover_now_e1: ?int,
-     *   safety_stock: int, below_safety: bool, round_applied: bool}
+     *   safety_stock: int, below_safety: bool}
      */
     public static function line(array $in): array
     {
@@ -78,15 +76,9 @@ final class ReorderMath
         $packs = $packsRaw;
         $moqApplied = false;
         $multApplied = false;
-        $roundApplied = false;
         if ($in['never'] || $need === 0 || $packs === 0) {
             $packs = 0;
         } else {
-            $step = self::step($in);
-            if ($step > 1) { // RF2: the same formula as ReorderLines::PACKS_N
-                $packs = max($step, intdiv(2 * $packs + $step, 2 * $step) * $step);
-                $roundApplied = $packs !== $packsRaw;
-            }
             if ($packs < $in['moq']) {
                 $packs = $in['moq'];
                 $moqApplied = true;
@@ -115,19 +107,7 @@ final class ReorderMath
             'cover_now_e1' => $d === 0 ? null : DemandMath::halfUpDiv($position * 10_000_000, $d),
             'safety_stock' => $safetyStock,
             'below_safety' => !$in['never'] && $in['available'] < $safetyStock,
-            'round_applied' => $roundApplied,
         ];
-    }
-
-    /**
-     * The step single items are suggested in (RF2): round_to when the thing is bought singly and nothing else says how many (pack 1, smallest order 1,
-     * steps of 1, no smallest and no largest stock of the product's own), else 1. Worked out from the pack in use, never stored (E4).
-     *
-     * @param array<string, mixed> $in line()'s
-     */
-    public static function step(array $in): int
-    {
-        return $in['upp'] === 1 && $in['moq'] === 1 && $in['mult'] === 1 && $in['min_stock'] === null && $in['max_stock'] === null ? max(1, (int) ($in['round_to'] ?? 1)) : 1;
     }
 
     /** packs × price (e4), held at VALUE_MAX_E4 (BF13): never past it, never a float; exact below it. */
@@ -139,21 +119,15 @@ final class ReorderMath
         return $packs * $priceE4;
     }
 
-    /** Two costs (e4) added, held at VALUE_MAX_E4 like each line's (BF13): a list's total never leaves the whole numbers. */
-    public static function addCost(int $a, int $b): int
-    {
-        return $a > self::VALUE_MAX_E4 - $b ? self::VALUE_MAX_E4 : $a + $b;
-    }
-
     /**
-     * The list order (CW-1303, docs/decisions.md RF1; spec §7.4 before): urgent first, then the fastest seller (sales a day), then the fewest days
-     * left, then the item. No sales: 0 a day, so last by itself. The cost has no say. The same words as ReorderLines::ORDER.
+     * The list order (spec §7.4): urgent first, then cover now ascending (∞ last), then value descending, then the item.
      *
-     * @param array{urgent: bool, d_e6: int, cover_now_e1: ?int, sku_id: int} $a
-     * @param array{urgent: bool, d_e6: int, cover_now_e1: ?int, sku_id: int} $b
+     * @param array{urgent: bool, cover_now_e1: ?int, value_e4: ?int, sku_id: int} $a
+     * @param array{urgent: bool, cover_now_e1: ?int, value_e4: ?int, sku_id: int} $b
      */
     public static function compare(array $a, array $b): int
     {
-        return [$b['urgent'], $b['d_e6'], $a['cover_now_e1'] ?? 0, $a['sku_id']] <=> [$a['urgent'], $a['d_e6'], $b['cover_now_e1'] ?? 0, $b['sku_id']];
+        return [$b['urgent'], $a['cover_now_e1'] === null, $a['cover_now_e1'] ?? 0, -($a['value_e4'] ?? 0), $a['sku_id']]
+            <=> [$a['urgent'], $b['cover_now_e1'] === null, $b['cover_now_e1'] ?? 0, -($b['value_e4'] ?? 0), $b['sku_id']];
     }
 }

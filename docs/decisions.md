@@ -10145,8 +10145,7 @@ delivery, a stock record or an order changed elsewhere at the next scheduled run
 settings and low-stock clicks refresh their items at once. (4) The sales-history import rebuilds the demand but leaves the list to the
 schedule. (5) No new permission: reorder.view / reorder.manage / doc.PO.post as before (pack E's editable roles take the defaults).
 (6) The website-stock view (`stock=site`, before go-live only) still works its lines out on the page. (7) A PO "Fetch items" button inside
-the order editor (ERPNext's E4 button) was not built: the reorder list's supplier filter and "create draft orders" replace it. (Built since, on the
-owner's word of 23 Dec 2026: RF10.)
+the order editor (ERPNext's E4 button) was not built: the reorder list's supplier filter and "create draft orders" replace it.
 
 **PG17. The independent review of 14 Oct 2026 (Codex, `runs/packg_codex_review.txt`): three findings, each shown by a test that failed
 first (`runs/packg_fix_red.log`), then fixed.**
@@ -17215,7 +17214,7 @@ list stays open and the cursor in the box; none, the box says so; the line's own
 line has already, chosen again, change nothing: its price stays, nothing is sent, its name is back in the box.
 
 **KG23. Many lines quickly.** "+ Add row" goes to the empty line; "Add several" is a search with ticks ("Add 3 lines": each a line, 1 pack,
-the supplier's price; since 24 Dec 2026 "Fetch items" is in its place: RF10); scanning keeps adding (the cursor stays in the box; the same item scanned again is one pack more on its line, as Add
+the supplier's price); scanning keeps adding (the cursor stays in the box; the same item scanned again is one pack more on its line, as Add
 does on the server). Ticking lines shows "Delete N lines" (one Undo for the lot).
 
 **KG24. Save without leaving the page** (the owner: "save all in ajax"). With the script, Save / Save as draft / Ctrl+S send the form by
@@ -26657,127 +26656,3 @@ this amount?" went from the last column to under the product, so opening it no l
 amount it belongs to. A line without a price shows "–" in Cost ("No price yet" stays its chip). The table fits its card at every width: closer
 columns from 641 to 850 px of room, cards below it with the figures two by two (five in a row from 500 px). The filters' panel opens to the left
 beside the search, so it never leaves the page; on a phone "Buy for" stands over its choice. Form field names, words and the draft are unchanged. These rules are of the table's own class (`reorder-list`): Low stock, a `reorder` table too, looks as before.
-
-## Reorder: five changes to buying, part A (CW-1303, branch `cw1303-reorder-five`, 24 Dec 2026; RF1-RF9)
-
-The owner, 23 Dec 2026, to five changes put to him (best sellers first; amounts in 5s; who it was last bought from; "Supplier has none"; Fetch items):
-"Yes, all five". This part is the Reorder page; Fetch items on orders and invoices is the next one and uses the look-ups named here.
-
-**RF1. The fastest sellers first.** Will run out first, as before; inside a group the most sold a day, then the fewest days left, then the item's number.
-The cost has no say any more. One order in SQL (`ReorderLines::ORDER`) and in PHP (`ReorderMath::compare()`), checked against each other in a test. The
-page says so above the list.
-
-**RF2. Single items in 5s.** A product bought singly (pack of 1, no smallest order, no steps, no smallest or largest stock of its own) is suggested in
-steps of `reorder.round_to` (5; 1 switches it off): the nearest step, a half up, never below one step when anything is needed. Packs, smallest orders and
-steps are the supplier's and stay as they were. A line stores the CONFIGURED step; whether it applies is worked out again each time from the pack in use
-(`ReorderMath::step()`), so "Buy for N days" in SQL and another supplier's pack (`ReorderList::forPack()`) agree. A person may still type any amount.
-
-**RF3. Last bought from.** Beside each product: the newest delivery that stands, of goods we kept, not of a shop's own goods (`LastBought`). "Last bought
-19 Dec from … at £2.83" only when the price in force at that supplier (CW-1301's rule, `SupplierPrices`) is that delivery's own; else who and when, and
-apart "Price now £2.83 (typed 22 Dec)". That second line is left out when it is the price the Cost column shows already (its main supplier, the same
-pack). `reorder_line.last_supplier_id` keeps the supplier beside the line, so a list can be read by it. The list and its drafts stay the MAIN
-supplier's: with a supplier chosen, a line says how many more products to buy were last bought there. On the website's stock (worked out at every view)
-only the rows shown are asked.
-
-**RF4. On the way, and out for some days: said, never counted.** Goods of ours on a final supplier invoice that have not arrived (`OnTheWay`, read when
-the page is drawn) are a FLAG, as "already on a draft" is: the row says how many, which invoice and its date, and starts unticked; no amount, position,
-"Will run out" or place in the list changes, because part of it may be on an order Reorder counts already. No age limit: an old one shows its date. "That
-covers this" only from the suggested number up. A product that sells and has nothing left says since when (`OutDays`, from CW's nightly stock record, 60
-days at most: "or more"); the line stores the first DAY, so it does not change every night. Nothing is said when the record is not up to yesterday.
-
-**RF5. "Supplier has none".** A row's button hides the product from what to buy for 3, 7 or 14 days (`ReorderLater`, table `reorder_later`; buyers and
-purchasing managers; audited). It is worked out when the list is read, so nothing cleans it and nothing can leave a product hidden: it counts only for the
-main supplier it was said of, until that day (UK), and ends at once when goods of the product are booked in or are on a final invoice since the figures the
-person saw were read (30 seconds are allowed for a list being worked out while a delivery is booked). When ANOTHER supplier we still order from delivered it in the last 90 days it is not hidden: the row stays,
-unticked, and says where to buy it. The page always says how many are hidden, how many of those sell 1 or more a day, and shows them with one press, each
-with who, when and "Show it again now". "Every product", Low-stock warnings and the product's page show them with the words; the download is the list shown.
-The press sends the main supplier and the time of the figures: refused when either changed, the line worked out again. That time is read with the figures, in
-one statement (`ReorderLines::lines()`, `read_at`), so it never belongs to newer figures than the row shows. "Show it again now" ends only what the person saw:
-it sends the product and the supplier that has none; when another supplier's hiding counts by now nothing is changed (409 `again_changed`) and the line says
-how it is now. Pressed twice it changes nothing more. A draft leaves out a line hidden after the page was drawn, and orders one the page showed as hidden and
-the person ticked (`hidden_seen`).
-
-**RF6. The whole list's figures, and what starts ticked.** Will run out, Cost and each group's count are of the whole list, by the same condition as the
-rows, not of the page's 200; products without a price are named under the Cost. A row starts ticked when there is something to buy, it can be ordered, and
-nothing of it is on a draft, on its way or hidden. A row that cannot be ordered has a shut box and says why (no main supplier, not approved, ...), by the
-rule the drafts use (`DraftPos::refusal()`). A draft is in the pack the person saw or not made: the pack checked goes with the line to where it is stored
-(`pack_shown`, RF11), and one that changes in between (or a supplier item switched off) refuses the whole press (409 `supply_changed`: no draft at all, ticks and amounts kept, that row as it is
-now). `po_line.suggested_units` is what the page had suggested (`suggested_seen` × the pack shown), a record of what the person saw; a caller that does not say
-it gets what is worked out at the press. "Tick all" and "Untick all" for each group (app.js) leave out shut boxes, amounts of 0 and the rows a person ticks
-by hand; the bar says what is ticked in products, items and money.
-
-**RF7. Nothing typed is lost.** Enter in an amount goes to the next amount and never sends the page (without the script too: the form's first button is a
-shut one). Every press on the page comes back to the same filters and page. A refused press comes back with every tick and amount as the person left them:
-nothing is ticked again. One tick does not come back: of a row that a person has to tick by hand (on a draft, on its way, hidden) only since the page was
-drawn (`hand_seen`: the page's rows that were so then), or hidden only since then; it is unticked, with its note, because nobody ticked it as it is now, and
-the next press would order what somebody hid. "Supplier has none" keeps the other rows' ticks and amounts in the tab for the one page it comes back to, a minute at most. Both ways
-a tick and an amount belong to the supplier item and pack they were typed for: a row that changed since is unticked and says so; a new one starts unticked.
-An amount nobody typed is not kept: it is what the list suggests now (`suggested_seen`: what the page had suggested, one field for all its rows). A ticked row
-that is not on the page any more (hidden by someone, not to buy now) is named above the list with its amount, the first 10 by name. The filter bar names its
-own address: a refused press is answered at the press's address, which takes no GET.
-A row sends four fields at most (200 rows: below PHP's 1,000), so new actions are buttons with a value.
-
-**RF8. "Buy for" says the days of stock.** "2 weeks (21 days of stock)": the days chosen, delivery and spare days; "about" when some products or suppliers have
-days of their own.
-
-**RF9. Going back.** By a rollback build, as after every migration (the release before + 0110's file + `reorder_later` in its Grants): the release before
-refuses a database with a migration it has no file for. Its code runs on 0110's database: it does not read the two new columns or the new table and
-leaves them as they are; its refresh writes every line again in exact amounts, and hidden products are on its list again. Nothing else to restore.
-
-**RF10. "Fetch items" on a purchase order and a supplier invoice (the owner, 23 Dec 2026: as in ERPNext, filter by brand and supplier, tick, add; this
-turns back point 7 of PG16, which had left it out).** One button under the lines, in place of "Add multiple" (KG23), on a new order, a draft in both looks
-and an invoice being written; one press opens its panel in the page. `CW\Ui\FetchItems` reads one page of its list (100, "Show N more") and
-`views/fetch_items.php` draws it: `GET /ui/purchasing/orders/fetch` (doc.PO.post) and `GET /ui/purchasing/invoices/fetch` (doc.SINV.post), read only.
-- **Order.** "Only what we need to buy" starts ticked, for who has reorder.view: exactly the products and the order of Reorder's own list (`ReorderLines`,
-  whose main supplier or last seller is the one chosen). Not ticked: every product, not joined into another and no shop's own; those on file with the
-  supplier, and those it delivered last though Reorder does not list them (`LastBought`), too. Without reorder.view: the products, no figures.
-- **Whose line it is.** The filter's supplier only chooses what is listed. Every line is for the DOCUMENT's supplier, in its pack and at its price, and
-  the panel says so; the amount is `ReorderList::forPack()` with that pack. No pack on file: the one that supplier itself brought last, though another one
-  brought the product since (`LastBought::packsFrom()`; "Not bought from X before" goes by the same), else single items. "Last bought" beside the product
-  stays the newest delivery of all.
-- **An exact code** (a barcode, the supplier's code, a CW number) shows that product whatever the filters say; a case's barcode or a code its pack.
-- **What a person should see first** stands under the name in words and keeps the row out of "Tick all N" (`data-hand`): on another draft, on its way
-  (Reorder's words; it never changes an amount), hidden on Reorder, discontinued, "do not reorder", blocked by its card, never bought from this supplier, or
-  no amount. It can still be ticked. Already on this document: said, and no box; the page itself compares, by CW number.
-- **Invoice.** By brand and name, no suggestion and none of Reorder's figures; "Quantity on the invoice" stays empty until the person types it (a product
-  may be ticked without: the line asks for it, as always). The line takes the price on file, as the product box does; the newest price is shown beside it.
-- **The boxes** have no name: never sent with the document and never "not saved". Ticks and amounts stay while the filters change. Another supplier,
-  whoever chose it: the ticks and the rows go at once, then its list is read; a tick is for the supplier it was made for and is never added for another
-  one. A product whose pack changed since is unticked and says so.
-- **Two packs of one product** (a case found by its code, the usual pack in the list): the tick stays for the pack it was made in while the supplier has it
-  (`data-packs`: every pack in use), the row of the other pack says so, and ticking that row puts its pack in place.
-- **"Show N more"** sends what the pages on show hold (`seen`, a short hash of their products). They hold others now (the list was worked out again, a
-  product came in): the answer is the first page, and the panel says that it starts from the top, ticks kept; so no product is left out without a word.
-- **On the document meanwhile** by another way (someone else added it, the product box, a line changed to it in its own box, a line copied over another one):
-  unticked, and named with what is on the line and what was ticked, at once or at the end of an adding, and beside its row for as long as it is on the
-  document. "Add" looks at the lines once more itself.
-- **The page sent as a whole while something is ticked** (someone else saved the document, a save that did not arrive): the ticks and amounts come back
-  with the page it draws, for the same document and supplier, a minute at most. A new document's come back on the page of the one that press made (its
-  address says what was done, `notice=`, and it is newer than every document there was when the new page was drawn, `data-newest`), never on another
-  document opened instead.
-- **Confirm and "make final"** stop while something is ticked and not added, and say so in the panel.
-
-**RF11. Lines of the list in a whole save.** A new line carries `f`, the units in a pack the list showed, and `s`, the units it suggested (`DocGrid`; a
-line chosen in the product box has neither; a copy of the line with Ctrl+D has both, unless another pack is typed on the line copied: then neither).
-`f` goes with the line to the place that takes its pack for good (`pack_shown` in
-`PurchaseOrders::normaliseLines()` and `moveLines()`; `SupplierInvoices::goodsLine()`) and is compared with the very row it is stored from: there is no
-earlier look that could differ. Another pack there, also one made meanwhile for a product that had none (the line names the product alone): 409
-`pack_changed`, nothing saved, the line kept and marked (on an invoice the words also name the other reason: the supplier was changed, and the new one sells
-that product in another pack); the panel reads its list again by itself (`data-kg-packs`), so the line can be taken out and added in
-the pack of now. On an order a product not set up with the supplier has its items per pack in a box of its own (LP11): the pack the person typed there is
-the pack shown, not `f` (`gridLines()`). A line that goes to another supplier (KG30) is compared in its old pack, then moved. The
-document would hold more than its page can open again (`editorFits()`, `linesFit()`; the page works the same sum out before it adds, `data-kg-fit`): 422
-`no_room`, nothing saved; asked of the lines as they are stored, after a change of supplier has moved them. Lines typed one by one are taken as before. `s` is kept in `po_line.suggested_units`, a record only.
-
-**RF12. One line of the list on a draft where each box saves by itself.** `/live/line`, op add, with `fetch=1` and what the list showed: `supplier`, `upp`,
-`suggested`. Under the order's lock it is refused, with no question asked, when the order is for another supplier (409 `supplier_changed`), the pack is
-another one (409 `pack_changed`), the product is on a line already, in any pack (409 `already_on_draft`: never one more pack added to it, as the product
-box does), or the page holds no more (422 `no_room`). Its words are about the product, beside it in the list: no line's number, no line to take out, never
-"nothing was saved" (`LiveSaveWords::listed()`). The same key sent again answers what the first did.
-
-**RF13. Many ticked lines there go one after the other,** the next when the one before is answered ("12 of 40 added", with Stop); a refused one stays
-ticked and says why, the others go on, except when the page is full. Each goes as it was ticked when "Add" was pressed (pack, amount, price): the list is
-not read while they go, and one that was on its way is read after them. Stop waits for the answer of a line that was sent; one that was never sent (it is
-behind other saves, or waits for the network) is taken back and stays ticked, the other saves go on. Saving that stops with a line on its way (signed
-out, the order confirmed by someone): that line is unticked and says that nobody knows, so it is never added twice; Stop goes with it. Many lines in one
-request is a later step.

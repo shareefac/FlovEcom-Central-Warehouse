@@ -47,8 +47,8 @@ final class Migration0011Test extends IntegrationTestCase
     public function testTheSettings(): void
     {
         $rows = array_column(self::$db->all("SELECT setting_key, value_type, CAST(value_json AS CHAR) AS v, provisional, decision FROM app_setting "
-            . "WHERE setting_key LIKE 'reorder.%' AND (decision IS NULL OR (decision NOT LIKE 'PG%' AND decision NOT LIKE 'BF%' AND decision NOT LIKE 'RF%')) ORDER BY setting_key"), null, 'setting_key');
-        // pack G's: Migration0037Test; Buy for N days (0061): Migration0061Test; steps of 5 (0110): Migration0110Test
+            . "WHERE setting_key LIKE 'reorder.%' AND (decision IS NULL OR (decision NOT LIKE 'PG%' AND decision NOT LIKE 'BF%')) ORDER BY setting_key"), null, 'setting_key');
+        // pack G's: Migration0037Test; Buy for N days (0061): Migration0061Test
         self::assertSame(['reorder.default_lead_days', 'reorder.default_review_days', 'reorder.default_safety_days', 'reorder.long_window_days',
             'reorder.min_valid_days_long', 'reorder.min_valid_days_short', 'reorder.promo_min_units', 'reorder.promo_price_drop', 'reorder.promo_units_uplift',
             'reorder.short_weight', 'reorder.short_window_days', 'reorder.spike_cap_floor', 'reorder.spike_cap_multiple', 'reorder.stale_history_days'], array_keys($rows));
@@ -68,7 +68,7 @@ final class Migration0011Test extends IntegrationTestCase
         self::assertSame(0, Settings::cmpDecimal((string) $s->get('reorder.promo_price_drop'), '0.10'));
         self::assertSame(0, Settings::cmpDecimal((string) $s->get('reorder.promo_units_uplift'), '1.50'));
         self::assertSame(['lead' => 2, 'review' => 7, 'safety' => 5, 'short_window' => 28, 'long_window' => 91, 'weight_e6' => 500_000, 'min_short' => 7, 'min_long' => 21,
-            'cap_multiple' => 4, 'cap_floor' => 5, 'promo_min_units' => 20, 'stale_days' => 3, 'round_to' => 5],
+            'cap_multiple' => 4, 'cap_floor' => 5, 'promo_min_units' => 20, 'stale_days' => 3],
             array_diff_key(ReorderSettings::params($s), ['promo_drop' => 1, 'promo_uplift' => 1]));
     }
 

@@ -298,8 +298,7 @@ final class OwnSalesFinalReviewTest extends ReorderTestCase
         $keys = ['reorder.buy_for_max_days', 'reorder.buy_for_min_days', 'reorder.default_lead_days', 'reorder.default_review_days', 'reorder.default_safety_days',
             'reorder.demand_hour', 'reorder.fold_days_per_run', 'reorder.fold_refold_days', 'reorder.long_window_days', 'reorder.low_stock_bulk_max',
             'reorder.min_valid_days_long', 'reorder.min_valid_days_short', 'reorder.own_store_silent_days', 'reorder.promo_min_units', 'reorder.promo_price_drop',
-            'reorder.promo_units_uplift', 'reorder.refresh_chunk_items', 'reorder.refresh_inline_max_items', 'reorder.refresh_minutes', 'reorder.round_to',
-            'reorder.short_weight',
+            'reorder.promo_units_uplift', 'reorder.refresh_chunk_items', 'reorder.refresh_inline_max_items', 'reorder.refresh_minutes', 'reorder.short_weight',
             'reorder.short_window_days', 'reorder.spike_cap_floor', 'reorder.spike_cap_multiple', 'reorder.stale_history_days'];
         self::assertSame($keys, array_map('strval', self::$db->column("SELECT setting_key FROM app_setting WHERE setting_key LIKE 'reorder.%' "
             . "AND value_type IN ('int', 'decimal') ORDER BY setting_key")), 'every reorder number setting is in the list');

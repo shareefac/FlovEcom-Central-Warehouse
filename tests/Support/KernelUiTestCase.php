@@ -74,19 +74,6 @@ abstract class KernelUiTestCase extends MappingTestCase
         return new KernelBrowser($this->kernel(), $ip);
     }
 
-    /** A signed-in browser whose server works on a connection of its own, which says each statement it ran (HookStatement::$hook; the test unsets it). */
-    protected function watched(string $role): KernelBrowser
-    {
-        $was = self::$appDb;
-        self::$appDb = Db::connect(TestDb::config()->dbApp()->withDatabase(TestDb::name()));
-        self::$appDb->pdo()->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [HookStatement::class, []]);
-        try {
-            return $this->signIn($this->uiUser($role));
-        } finally {
-            self::$appDb = $was;
-        }
-    }
-
     /** The sign-in service as the UI builds it, on the app connection. */
     protected function loginService(?Db $db = null): Login
     {

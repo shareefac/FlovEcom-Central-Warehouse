@@ -27,8 +27,6 @@ final class DocGrid
     public const FIELD = 'new_lines';
     /** A typed figure is at most this long (a price box's maxlength). */
     private const TEXT_MAX = 16;
-    /** The most units a suggestion may be (po_line.suggested_units, as PurchaseOrders takes it). */
-    private const SUGGESTED_MAX = 2_000_000_000;
 
     /**
      * The new lines the form sent ($sent: the field as sent), in order. '' or none: no line. $strict (a save): anything but the script's shape is 400 bad_form, so a
@@ -75,11 +73,10 @@ final class DocGrid
     /**
      * One new line as sent: exactly one of si / sku (a positive whole number), q and p as typed (text or a number; at most TEXT_MAX
      * characters); an item (sku) may say its items per pack (u: a case's barcode stands for its units, PX8); `line` N: it replaces saved line
-     * N, removed in the same post (its item changed in place, KG22), and takes its place. A line of Fetch items (docs/decisions.md RF11) also says `f`, the
-     * items per pack its list showed, and `s`, the units CW suggested there (0: none). Null when it is not one.
+     * N, removed in the same post (its item changed in place, KG22), and takes its place. Null when it is not one.
      *
      * @param array<mixed> $l
-     * @return array{si: ?int, sku: ?int, u: ?int, line: ?int, q: string, p: string, f?: int, s?: int}|null
+     * @return array{si: ?int, sku: ?int, u: ?int, line: ?int, q: string, p: string}|null
      */
     private static function line(array $l): ?array
     {
@@ -103,23 +100,13 @@ final class DocGrid
                 return null;
             }
         }
-        $fetched = [];
-        if (($l['f'] ?? null) !== null) {
-            $f = $id($l['f']);
-            $n = $l['s'] ?? 0;
-            $n = is_int($n) ? $n : (is_string($n) && preg_match('/^[0-9]{1,10}$/D', $n) === 1 ? (int) $n : -1);
-            if ($f === null || $f > PoMath::MAX_UNITS_PER_PACK || $n < 0 || $n > self::SUGGESTED_MAX) {
-                return null;
-            }
-            $fetched = ['f' => $f, 's' => $n];
-        }
         $text = static fn (mixed $v): ?string => $v === null ? '' : (is_string($v) || is_int($v) || is_float($v) ? trim((string) $v) : null);
         $q = $text($l['q'] ?? null);
         $p = $text($l['p'] ?? null);
         if ($q === null || $p === null || mb_strlen($q) > self::TEXT_MAX || mb_strlen($p) > self::TEXT_MAX) {
             return null;
         }
-        return ['si' => $si, 'sku' => $sku, 'u' => $u === 1 ? null : $u, 'line' => $line, 'q' => $q, 'p' => $p] + $fetched;
+        return ['si' => $si, 'sku' => $sku, 'u' => $u === 1 ? null : $u, 'line' => $line, 'q' => $q, 'p' => $p];
     }
 
     /**
@@ -132,14 +119,7 @@ final class DocGrid
             return '';
         }
         return (string) json_encode(array_map(static fn (array $l): array => ($l['si'] !== null ? ['si' => $l['si']] : ['sku' => $l['sku']] + ($l['u'] !== null ? ['u' => $l['u']] : []))
-            + ($l['line'] !== null ? ['line' => $l['line']] : []) + ['q' => $l['q'], 'p' => $l['p']]
-            + array_intersect_key($l, ['f' => 0, 's' => 0]), $new), JSON_THROW_ON_ERROR);
-    }
-
-    /** Whether any of the new lines came from Fetch items (`f`): only then is the page's room for lines asked before the save. @param list<array<string, mixed>> $new */
-    public static function fetched(array $new): bool
-    {
-        return array_filter($new, static fn (array $l): bool => isset($l['f'])) !== [];
+            + ($l['line'] !== null ? ['line' => $l['line']] : []) + ['q' => $l['q'], 'p' => $l['p']], $new), JSON_THROW_ON_ERROR);
     }
 
     /** Packs (or a qty) as typed: a whole number, else null (the service's words refuse it). */
@@ -155,7 +135,7 @@ final class DocGrid
      * none chosen yet): each also says what CW put in its price box (`offer`, `put`: self::offer), read for all of them at once.
      *
      * @param list<array{si: ?int, sku: ?int, u: ?int, line: ?int, q: string, p: string}> $new
-     * @return list<array{key: string, si: string, sku: string, u: string, line: string, q: string, p: string, name: string, code: string, item: ?int, pack: string, their: string, upp: int, amount: string, offer?: string, put?: string, f?: int, s?: int}>
+     * @return list<array{key: string, si: string, sku: string, u: string, line: string, q: string, p: string, name: string, code: string, item: ?int, pack: string, their: string, upp: int, amount: string, offer?: string, put?: string}>
      */
     public static function rows(Db $db, array $new, ?int $orderOf = null): array
     {
@@ -207,7 +187,7 @@ final class DocGrid
                 'item' => $si !== null ? (int) $si['sku_id'] : ($sku !== null ? (int) $sku['id'] : null),
                 'pack' => $si === null ? PurchaseOrdersController::pack($upp > 1 ? 'case' : 'each', $upp) : PurchaseOrdersController::pack((string) $si['purchase_unit'], $upp),
                 'their' => (string) ($si['supplier_code'] ?? ''), 'upp' => $upp, 'amount' => self::amount($l['q'], $l['p']),
-                'stock' => $stock[(int) ($items[$j] ?? 0)] ?? null] + array_intersect_key($l, ['f' => 0, 's' => 0])
+                'stock' => $stock[(int) ($items[$j] ?? 0)] ?? null]
                 + ($orderOf === null ? [] : self::offer($known[$whose($l)][(int) ($items[$j] ?? 0)] ?? [],
                     $ever[$whose($l)][(int) ($items[$j] ?? 0)] ?? [], $upp, $today, $l['p']));
         }
