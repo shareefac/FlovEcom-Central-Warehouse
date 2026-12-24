@@ -168,6 +168,7 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         $s = $this->listScenario(); // C: Mary's, packs of 6 at £12; B: Elux's, packs of 10
         [$s1, $s2] = [(int) $s['s1']['id'], (int) $s['s2']['id']];
         self::$db->exec('UPDATE supplier_item_price SET effective_on = ? WHERE supplier_item_id = ?', [self::ukDay('-20 days'), $s['si']['a']['id']]); // typed long before
+        self::$db->exec('UPDATE supplier_item SET last_price_on = ? WHERE id = ?', [self::ukDay('-20 days'), $s['si']['a']['id']]);
         $this->came($s2, [[$s['b'], '9.5000', 10], [$s['a'], '1.9000', 1]], 3);
         $this->came($s1, [[$s['a'], '46.0000', 24]], 2);
         // B's price of Mary since then is another one, typed: who and when, and apart what it costs there now.
