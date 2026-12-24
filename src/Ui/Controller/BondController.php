@@ -891,6 +891,9 @@ final class BondController
     // Places, labels
     // ------------------------------------------------------------------------------------------------------------------------------------
 
+    /** The sheet the labels are printed on when nothing else is chosen (CW-1312: the owner's stickers, 3 across and 9 down). */
+    private const LABELS_PER = '27-63';
+
     /**
      * Bond set-up > Places (CW-1283, docs/decisions.md BW68): the places by bay in the walking order (bay A first on the left inside the door, Z
      * before AA; a level, then its lines). The add-a-bay form offers the free bays within bond.bays_max in order, the first free one chosen.
@@ -942,7 +945,8 @@ final class BondController
         $askedNote = $asked !== '' && $nextBay === null ? (isset($tops[$asked]) ? Words::say('BOND', 'bay_taken', $asked) : Words::BOND['bay_choose']) : null;
         return $ctx->page('bond_places', ['bond' => $bond, 'places' => $all, 'bays' => $bays, 'free' => $free, 'nextBay' => $nextBay, 'askedNote' => $askedNote,
             'canSetup' => $ctx->me()->can('bond.setup'), 'canRecord' => $ctx->me()->can('bond.record'), 'typed' => $typed,
-            'formKey' => FormOnce::newKey(), 'perPage' => array_keys(PdfWriter::LABELS_PER_PAGE),
+            'formKey' => FormOnce::newKey(), 'sheets' => array_keys(PdfWriter::STICKERS), 'perPage' => array_keys(PdfWriter::LABELS_PER_PAGE),
+            'labels' => $typed['labels'] ?? ['per' => self::LABELS_PER, 'first' => '1', 'ticked' => []],
             'error' => $error === null ? null : $this->plain($ctx, $error), 'errorCode' => $error?->errorCode] + self::notice($ctx), $error?->httpStatus ?? 200,
             ['title' => Words::SEGMENT['bond_places'], 'notice' => self::notice($ctx)['notice']]);
     }
@@ -1001,8 +1005,9 @@ final class BondController
     }
 
     /**
-     * The places' labels (A4, PdfWriter::labels): the places ticked (`place[]`), or a whole bay (`bay` = its letters, any case; CW-1283), `per`
-     * labels a page, in the walking order. Each label: the code, big, and the place's name.
+     * The places' labels: the places ticked (`place[]`), or a whole bay (`bay` = its letters, any case; CW-1283), in the walking order. `per` = the sheet
+     * they are printed on: one of PdfWriter::STICKERS (27 stickers that peel off, CW-1312; `first` = the sticker the first label goes on, for a sheet
+     * some were taken from), or a number of labels a page on plain paper (LABELS_PER_PAGE). Each label: the code, big, the place's name, the barcode.
      */
     public function labels(Context $ctx): HtmlResponse
     {
@@ -1011,8 +1016,10 @@ final class BondController
         if ($bond === null) {
             return $ctx->error(404, 'not_found', Words::BOND['no_bond'], [self::PATH . '/places', Words::SEGMENT['bond_places']]);
         }
-        $per = (int) ($ctx->req->param('per') ?? 4);
-        $per = isset(PdfWriter::LABELS_PER_PAGE[$per]) ? $per : 4;
+        $per = (string) ($ctx->req->param('per') ?? '');
+        $per = isset(PdfWriter::STICKERS[$per]) || isset(PdfWriter::LABELS_PER_PAGE[$per]) ? $per : self::LABELS_PER;
+        $sticker = PdfWriter::STICKERS[$per] ?? null;
+        $first = trim((string) ($ctx->req->param('first') ?? ''));
         $ids = $ctx->req->query['place'] ?? [];
         $ids = is_array($ids) ? array_slice(array_values(array_filter($ids, 'is_string')), 0, 2000) : [];
         $bay = strtoupper(trim((string) ($ctx->req->param('bay') ?? '')));
@@ -1025,10 +1032,20 @@ final class BondController
                 $chosen[] = ['code' => $p['code'], 'name' => $p['name']];
             }
         }
+        $typed = ['labels' => ['per' => $per, 'first' => $first, 'ticked' => array_map(intval(...), $ids)]];
         if ($chosen === []) {
-            return $this->places($ctx, new CwException('no_labels', 'no place chosen', 422));
+            return $this->places($ctx, new CwException('no_labels', 'no place chosen', 422), $typed);
         }
-        $pdf = (new PdfWriter(Words::BOND['labels_title'], '', true, false))->labels($chosen, $per);
+        $at = 1;
+        if ($sticker !== null && $first !== '') {
+            // a wrong number is asked again, never read as 1: that would print on places where the stickers are gone
+            $at = preg_match('/^\d{1,2}$/D', $first) === 1 ? (int) $first : 0;
+            if ($at < 1 || $at > $sticker['cols'] * $sticker['rows']) {
+                return $this->places($ctx, new CwException('bad_first_sticker', 'no such sticker on the sheet', 422), $typed);
+            }
+        }
+        $pdf = new PdfWriter(Words::BOND['labels_title'], '', true, false);
+        $pdf = $sticker !== null ? $pdf->stickers($chosen, $per, $at) : $pdf->labels($chosen, (int) $per);
         return FilesController::download($pdf->output(), 'application/pdf', 'bond-place-labels.pdf');
     }
 

@@ -192,6 +192,66 @@ final class PdfWriter
     }
 
     /**
+     * The A4 sheets of stickers that peel off (CW-1312), 27 a sheet, 3 across and 9 down, in the two sizes they are sold in; in mm: a sticker's width and
+     * height, how far the first one is from the left and the top of the paper, and from one sticker's edge to the next one's across and down. The
+     * makers' own measurements: 27-63 = Label Planet LP27/63 (the size of Avery L4737), 27-70 = LP27/70S (no white edge between them or at the sides).
+     */
+    public const STICKERS = [
+        '27-63' => ['cols' => 3, 'rows' => 9, 'w' => 63.5, 'h' => 29.6, 'left' => 7.25, 'top' => 15.3, 'across' => 66.0, 'down' => 29.6],
+        '27-70' => ['cols' => 3, 'rows' => 9, 'w' => 70.0, 'h' => 31.95, 'left' => 0.0, 'top' => 4.725, 'across' => 70.0, 'down' => 31.95],
+    ];
+
+    /**
+     * Stickers (CW-1312; docs/decisions.md BW29): on each the place's CODE, big, its name under it when it has one of its own, and the code as a line
+     * barcode at the foot; all of it 3 mm or more clear of the sticker's edge, since a printer lays a sheet a little off, and no frame, which would show it.
+     * $first: the sticker the first label goes on (1 = top left, counted row by row), for a sheet some stickers were taken from.
+     *
+     * @param list<array{code: string, name: string}> $labels
+     */
+    public function stickers(array $labels, string $sheet, int $first = 1): self
+    {
+        $s = self::STICKERS[$sheet] ?? throw new \InvalidArgumentException('sticker sheets: ' . implode(', ', array_keys(self::STICKERS)));
+        $each = $s['cols'] * $s['rows'];
+        if ($first < 1 || $first > $each) {
+            throw new \InvalidArgumentException("the first sticker is 1 to {$each}");
+        }
+        $pdf = $this->pdf;
+        $pdf->stickers();
+        $pdf->SetAutoPageBreak(false);
+        [$wide, $high, $barsH, $capital] = [57.0, 23.6, 11.6, 0.718 * 0.3528]; // what is printed on a sticker, in its middle; a capital's height for each point
+        foreach (array_values($labels) as $i => $l) {
+            $at = ($first - 1 + $i) % $each;
+            if ($i === 0 || $at === 0) {
+                $pdf->AddPage();
+            }
+            $x = $s['left'] + ($at % $s['cols']) * $s['across'];
+            $top = $s['top'] + intdiv($at, $s['cols']) * $s['down'] + ($s['h'] - $high) / 2;
+            $code = self::text((string) $l['code']);
+            $named = $l['name'] !== '' && $l['name'] !== $l['code'];
+            $size = $named ? 28.0 : 38.0;
+            $pdf->SetFont('Helvetica', 'B', $size);
+            $pdf->Text($x + ($s['w'] - $pdf->GetStringWidth($code)) / 2, $top + $size * $capital, $code);
+            if ($named) {
+                $name = self::text((string) $l['name']);
+                $small = 9.0;
+                $pdf->SetFont('Helvetica', '', $small);
+                if ($pdf->GetStringWidth($name) > $wide) {
+                    $small = 8.0;
+                    $pdf->SetFont('Helvetica', '', $small);
+                    $name = $this->fit($name, $wide);
+                }
+                $pdf->Text($x + ($s['w'] - $pdf->GetStringWidth($name)) / 2, $top + $size * $capital + 1.2 + $small * $capital, $name);
+            }
+            $bars = Code128::widths((string) $l['code']);
+            $m = min(0.6, $wide / (array_sum($bars) + 2 * Code128::QUIET));
+            $this->barcode($bars, $x + ($s['w'] - array_sum($bars) * $m) / 2, $top + $high - $barsH, $m, $barsH);
+        }
+        $pdf->SetFont('Helvetica', '', 9);
+        $pdf->SetAutoPageBreak(true, 18);
+        return $this;
+    }
+
+    /**
      * A place's name on its label (CW-1288): smaller, to 10 points, until it fits $w mm; else on two lines (at a space, or inside a word wider than the label), the second cut with "…" if
      * it is still too long. $size: the size to start from in, the size used out.
      *

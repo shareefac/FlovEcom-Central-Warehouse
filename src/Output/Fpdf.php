@@ -14,6 +14,7 @@ namespace CW\Output;
 final class Fpdf extends \FPDF
 {
     private readonly string $stamp;
+    private bool $stickers = false;
 
     /** @param string|null $footer UTF-8 footer text (null: CW's own footer) */
     public function __construct(private readonly ?string $footer = null)
@@ -22,8 +23,29 @@ final class Fpdf extends \FPDF
         $this->stamp = gmdate('Y-m-d H:i') . ' UTC';
     }
 
+    /**
+     * The file is a sheet of stickers (CW-1312): no foot line (it would stand on the last stickers), and the print window starts at the actual size, not at
+     * "fit to page", which would print every sticker a little too small and off its place.
+     */
+    public function stickers(): void
+    {
+        $this->stickers = true;
+        $this->PDFVersion = '1.6'; // the first with PrintScaling
+    }
+
+    protected function _putcatalog(): void
+    {
+        parent::_putcatalog();
+        if ($this->stickers) {
+            $this->_put('/ViewerPreferences <</PrintScaling /None>>');
+        }
+    }
+
     public function Footer(): void
     {
+        if ($this->stickers) {
+            return;
+        }
         $this->SetY(-12);
         $this->SetFont('Helvetica', '', 7);
         $this->SetTextColor(110, 110, 110);

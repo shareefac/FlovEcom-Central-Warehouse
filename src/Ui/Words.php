@@ -12090,7 +12090,12 @@ final class Words
         'no_places_text' => 'Add the first bay of places above.',
         'labels' => 'Labels',
         'labels_title' => 'Bond place labels',
-        'labels_per_page' => 'Labels a page',
+        'labels_sheet' => 'Print on',
+        'labels_stickers' => 'Stickers that peel off (A4, 3 across, 9 down)',
+        'labels_paper' => 'Plain paper',
+        'labels_a_page' => '%s a page',
+        'labels_first' => 'Start at sticker',
+        'labels_hint' => 'A new sheet starts at sticker 1. On a part-used sheet, count row by row from the top left to the first sticker still there. In the print window choose "Actual size" or 100%, not "Fit to page".',
         'labels_ticked' => 'Print labels of the ticked places',
         'labels_bay' => 'Labels of this bay',
         'label_for' => 'Label of %s',
@@ -12272,6 +12277,12 @@ final class Words
         'unchanged' => 'Nothing changed.',
     ];
 
+    /** The sheets of stickers a place's label is printed on (Output\PdfWriter::STICKERS): what the pack says. */
+    public const BOND_STICKERS = [
+        '27-63' => '27 stickers, 63.5 x 29.6 mm',
+        '27-70' => '27 stickers, 70 x 32 mm',
+    ];
+
     /** CW-1279: the Bond service's refusals in words (by its error code); a code not here keeps ERROR's words or the service's message. */
     public const BOND_ERROR = [
         'no_bond' => 'There is no bonded warehouse yet.',
@@ -12342,6 +12353,7 @@ final class Words
         'counted_since' => 'The place or the item was counted since: put it right with a move or a count.',
         'unknown_line' => 'There is no such line.',
         'no_labels' => 'Tick at least one place, or take a whole bay.',
+        'bad_first_sticker' => 'Start at sticker: type a number from 1 to 27.',
         'bad_form' => 'That change is not known.',
         'switch_not_ready' => 'The switch comes with the websites\' view of the bond.',
         'changed_meanwhile' => 'Someone changed the switch meanwhile: reload the page.',
