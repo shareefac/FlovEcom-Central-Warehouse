@@ -5995,6 +5995,140 @@
   })();
   // ==== end search-match-ux ==========================================================================================================
 
+  // ==== reorder-list (CW-1303; docs/decisions.md RF6, RF7): Purchasing > Reorder, the list of what to buy ===========================
+  // What is ticked in products, single items and money, in the bar at the bottom, kept right at every tick and amount; "Tick all" and
+  // "Untick all" of a group ("Tick all" leaves the rows a person ticks by hand, data-hand: on a draft, on the way, hidden, bought
+  // elsewhere, and never a shut box or an amount of 0); Enter in an amount goes to the next one, never sends the page (without the
+  // script the form's first button is a shut one, so Enter does nothing). "Supplier has none" and "Show it again now" (data-keep) leave
+  // the page and come back to the same list: the ticks and amounts of the other rows are put back once, each only for the supplier item
+  // and pack it was typed for, and a row that was not there before stays unticked. The words are the page's (Words::REORDER_ROW).
+  each(document.querySelectorAll('form[data-rl]'), function (form) {
+    var ticks = form.querySelectorAll('input[data-rl-tick]');
+    var said = form.querySelector('[data-rl-picked]');
+    var KEEP = 'cw-reorder-kept';
+    var amountOf = function (tick) {
+      var row = tick.closest('tr');
+      return row ? row.querySelector('input[data-rl-amount]') : null;
+    };
+    var whole = function (box) {
+      var v = box ? box.value.trim() : '';
+      return /^[0-9]{1,7}$/.test(v) ? parseInt(v, 10) : 0;
+    };
+    var field = function (name) {
+      var f = form.elements[name];
+      return f ? f.value : '';
+    };
+    var count = function () {
+      if (!said) {
+        return;
+      }
+      var n = 0;
+      var items = 0;
+      var cost = 0;
+      var bare = 0;
+      each(ticks, function (t) {
+        if (!t.checked || t.disabled) {
+          return;
+        }
+        var packs = whole(amountOf(t));
+        n++;
+        items += packs * (parseInt(t.getAttribute('data-upp'), 10) || 1);
+        if (t.getAttribute('data-price') === '') {
+          bare++;
+        } else {
+          cost += packs * parseInt(t.getAttribute('data-price'), 10);
+        }
+      });
+      var word = function (k) { return said.getAttribute('data-' + k) || ''; };
+      var num = function (v) { return v.toLocaleString('en-GB'); };
+      said.textContent = n === 0 ? word('none') : word('text').replace('%s', num(n)).replace('%s', items === 1 ? word('one') : word('many').replace('%s', num(items)))
+        .replace('%s', '\u00a3' + (Math.round(cost / 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+        + (bare > 0 ? ' ' + word('no-price').replace('%s', num(bare)) : '');
+      said.hidden = false;
+    };
+    each(form.querySelectorAll('[data-rl-ticks]'), function (p) {
+      p.hidden = false;
+      each(p.querySelectorAll('button[data-rl-all]'), function (b) {
+        b.addEventListener('click', function () {
+          var on = b.getAttribute('data-rl-all') === '1';
+          each(p.parentNode.querySelectorAll('input[data-rl-tick]'), function (t) {
+            if (!on) {
+              t.checked = false;
+            } else if (!t.disabled && !t.hasAttribute('data-hand') && whole(amountOf(t)) > 0) {
+              t.checked = true;
+            }
+          });
+          form.setAttribute('data-dirty', '1');
+          count();
+        });
+      });
+    });
+    form.addEventListener('change', count);
+    form.addEventListener('input', count);
+    form.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' || !ev.target.hasAttribute || !ev.target.hasAttribute('data-rl-amount')) {
+        return;
+      }
+      ev.preventDefault();
+      var open = Array.prototype.filter.call(form.querySelectorAll('input[data-rl-amount]'), function (a) {
+        var wrap = a.closest('.table-wrap');
+        return a === ev.target || !wrap || !wrap.hidden;
+      });
+      var next = open[open.indexOf(ev.target) + 1];
+      if (next) {
+        next.focus();
+        next.select();
+      }
+    });
+    // Kept over the press of a row's own button, once, for this tab only.
+    each(form.querySelectorAll('button[data-keep]'), function (b) {
+      b.addEventListener('click', function () {
+        var rows = {};
+        each(ticks, function (t) {
+          var id = t.name.slice(5);
+          var a = amountOf(t);
+          rows[id] = [t.checked, a ? a.value : '', field('si_' + id), field('upp_' + id), t.hasAttribute('data-hand')];
+        });
+        try {
+          window.sessionStorage.setItem(KEEP, JSON.stringify({ at: Date.now(), y: window.pageYOffset, dirty: form.hasAttribute('data-dirty'), rows: rows }));
+        } catch (e) {
+          return; // no storage in this browser: the list comes back as it is drawn
+        }
+      });
+    });
+    var kept = null;
+    try {
+      kept = JSON.parse(window.sessionStorage.getItem(KEEP) || 'null');
+      window.sessionStorage.removeItem(KEEP);
+    } catch (e) {
+      kept = null;
+    }
+    if (kept && kept.rows && Date.now() - kept.at < 60000) {
+      each(ticks, function (t) {
+        var id = t.name.slice(5);
+        var k = kept.rows[id];
+        var a = amountOf(t);
+        if (!k || t.disabled) {
+          t.checked = false;
+        } else if (k[2] !== field('si_' + id) || k[3] !== field('upp_' + id)) {
+          t.checked = false;
+          if (!t.closest('tr').querySelector('.inline-alert')) {
+            tell(t.closest('tr').querySelector('th'), form.getAttribute('data-changed') || '');
+          }
+        } else {
+          t.checked = k[0] && (k[4] || !t.hasAttribute('data-hand')); // just hidden, or on a draft since: a person ticks it again
+          if (a) { a.value = k[1]; }
+        }
+      });
+      if (kept.dirty) {
+        form.setAttribute('data-dirty', '1');
+      }
+      window.scrollTo(0, kept.y || 0);
+    }
+    count();
+  });
+  // ==== end reorder-list ===============================================================================================================
+
   // Print (the PurchaseOrder and Reports boards; docs/decisions.md DG6): the button is hidden without the script; with it, the browser's print.
   // A save without leaving the page draws the head again (a draft's paper, docs/decisions.md LP3): its button is shown and wired again.
   var showPrint = function () {

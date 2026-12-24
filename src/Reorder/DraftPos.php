@@ -166,7 +166,7 @@ final class DraftPos
                 };
                 if ($reason === null && ($later[$sku]['hides'] ?? false)) {
                     $skipped[] = ['sku_id' => $sku, 'code' => $code, 'why' => 'later',
-                        'reason' => "hidden until {$later[$sku]['until']} by {$later[$sku]['by']}: {$later[$sku]['supplier']} has none"];
+                        'reason' => 'hidden until ' . Explain::date($later[$sku]['until']) . " by {$later[$sku]['by']}: {$later[$sku]['supplier']} has none"];
                     continue;
                 }
                 if ($reason !== null) {

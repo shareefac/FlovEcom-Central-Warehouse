@@ -887,6 +887,7 @@ final class Kernel
         $r->add('GET', '/ui/purchasing/reorder', 'reorder.view', $reorder->index(...));
         $r->add('GET', '/ui/purchasing/reorder.csv', 'reorder.view', $reorder->csv(...));
         $r->add('POST', '/ui/purchasing/reorder/draft', 'doc.PO.post', $reorder->draft(...));
+        $r->add('POST', '/ui/purchasing/reorder/later', 'reorder.manage', $reorder->later(...)); // CW-1303 (RF5)
         $r->add('POST', '/ui/purchasing/reorder/recalculate', 'reorder.manage', $reorder->recalculate(...));
         $r->add('GET', '/ui/purchasing/reorder/items/{id}', 'reorder.view', $reorder->item(...));
         $r->add('POST', '/ui/purchasing/reorder/items/{id}', 'reorder.manage', $reorder->saveItem(...));

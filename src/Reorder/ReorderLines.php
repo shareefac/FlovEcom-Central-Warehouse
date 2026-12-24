@@ -122,8 +122,7 @@ final class ReorderLines
             $buy = (int) $l['packs'] > 0;
             $s['urgent'] += $l['urgent'] ? 1 : 0;
             $s['buy'] += $buy && !$l['urgent'] ? 1 : 0;
-            $value = (int) ($l['value_e4'] ?? 0);
-            $s['value_e4'] = $s['value_e4'] > ReorderMath::VALUE_MAX_E4 - $value ? ReorderMath::VALUE_MAX_E4 : $s['value_e4'] + $value;
+            $s['value_e4'] = ReorderMath::addCost($s['value_e4'], (int) ($l['value_e4'] ?? 0));
             $s['no_price'] += $buy && $l['pack_price'] === null ? 1 : 0;
             $s['fast'] += (int) $l['d_e6'] >= 1_000_000 ? 1 : 0;
         }

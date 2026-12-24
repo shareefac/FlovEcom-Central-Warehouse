@@ -1459,6 +1459,22 @@ table.list.reorder-list details.why p { margin: 0 0 6px; font: 400 13px/20px var
 section[aria-labelledby="line-h"] > .chip { margin: 0 4px 6px 0; }
 form.record.rl-item > fieldset { align-items: end; } /* the boxes in one line, whatever the length of the words above them */
 @media (pointer: coarse) { table.list.reorder-list details.why > summary { min-height: 44px; } }
+/* CW-1303 (docs/decisions.md RF3-RF7): "Supplier has none" beside "Why this amount?", each opening over the cell's width; why a line cannot be ordered;
+   "Tick all" under a group's heading; what is ticked, in the bar */
+table.list.reorder-list th > details { display: inline-block; vertical-align: top; margin: 0 16px 0 0; }
+table.list.reorder-list th > details[open] { display: block; margin-right: 0; }
+table.list.reorder-list details.rl-later { border: 0; padding: 0; background: none; font-weight: 400; }
+table.list.reorder-list details.rl-later > summary { width: max-content; min-height: 32px; color: var(--ink-muted); font: 600 13px/20px var(--font); }
+table.list.reorder-list details.rl-later > p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 6px; font: 400 13px/20px var(--font); }
+table.list.reorder-list .o-line { white-space: normal; font-weight: 400; }
+table.list.reorder-list .rl-cannot { color: var(--needs-ink); }
+table.list.reorder-list th .inline-alert { display: block; margin: 4px 0 0; font-weight: 400; white-space: normal; }
+.rl-ticks:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.rl-order { margin: 0 0 4px; }
+.rl-note { margin: 8px 0; }
+.rl-picked:not([hidden]) { color: var(--ink); font: 600 14px/20px var(--font); font-variant-numeric: tabular-nums; }
+@media (max-width: 699.98px) { .doc-bar > .rl-picked { flex: 1 1 100%; order: -1; text-align: center; } form.reorder .doc-bar-note:has(+ .rl-picked:not([hidden])) { display: none; } }
+@media (pointer: coarse) { table.list.reorder-list details.rl-later > summary { min-height: 44px; } }
 @container (min-width: 640.02px) and (max-width: 850px) { /* a small laptop window or a tablet: the same columns, closer together */
   table.list.reorder-list th, table.list.reorder-list td { padding-left: 8px; padding-right: 8px; }
   table.board.reorder-list th.c-item { min-width: 8rem; }
@@ -1472,7 +1488,7 @@ form.record.rl-item > fieldset { align-items: end; } /* the boxes in one line, w
   table.stack.reorder-list td[data-label] { display: block; grid-column: auto; min-width: 0; padding: 0; }
   table.stack.reorder-list td[data-label]::before { display: block; }
   table.stack.reorder-list td label.choice { display: inline-flex; min-width: 44px; }
-  table.stack.reorder-list details.why > summary { min-height: 44px; }
+  table.stack.reorder-list details.why > summary, table.stack.reorder-list details.rl-later > summary { min-height: 44px; }
 }
 @container (min-width: 500px) and (max-width: 640px) { table.stack.reorder-list tr { grid-template-columns: repeat(5, minmax(0, 1fr)); } table.reorder-list input.packs { width: 100%; max-width: 6rem; } }
 @container (max-width: 640px) {

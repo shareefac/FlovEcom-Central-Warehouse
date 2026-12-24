@@ -69,8 +69,8 @@ final class ReorderList
      *
      * @param array<string, ?string> $q brand, supplier, q, urgent, show, stock, below (pack G: below the safety stock only, whatever
      *   there is to buy), buy_for ("Buy for N days", docs/decisions.md BF1: a whole number of days 1-999, else the usual order cycles;
-     *   the screens keep it within ReorderSettings::buyFor())
-     * @return array{brand: ?string, supplier: ?int, q: string, urgent: bool, show: string, stock: string, below: bool, buy_for: ?int}
+     *   the screens keep it within ReorderSettings::buyFor()), later (RF5: only the products hidden until later; the page gives their ids)
+     * @return array{brand: ?string, supplier: ?int, q: string, urgent: bool, show: string, stock: string, below: bool, buy_for: ?int, later: bool}
      */
     public static function filters(array $q): array
     {
@@ -86,6 +86,7 @@ final class ReorderList
             'stock' => in_array($q['stock'] ?? null, self::STOCK, true) ? (string) $q['stock'] : 'cw',
             'below' => ($q['below'] ?? null) === '1',
             'buy_for' => is_string($days) && preg_match('/^[1-9][0-9]{0,2}$/D', $days) === 1 ? (int) $days : null,
+            'later' => ($q['later'] ?? null) === '1',
         ];
     }
 
@@ -101,15 +102,35 @@ final class ReorderList
      */
     public static function forDays(array $l, int $days): array
     {
-        $m = ReorderMath::line([
-            'rate_e4' => (int) $l['rate_e4'], 'factor_e2' => (int) $l['factor_e2'], 'lead' => (int) $l['lead'], 'review' => $days, 'safety' => (int) $l['safety'],
+        return array_replace($l, self::worked($l, $days), ['review' => $days, 'usual_review' => (int) ($l['usual_review'] ?? $l['review']), 'buy_for' => $days]);
+    }
+
+    /**
+     * The same line bought in another pack (CW-1303, RF2, E4): what to order from a CHOSEN supplier, with that supplier item's pack, smallest order, steps
+     * and price; the need stays the line's own (its days, its stock), as does "Buy for". The step of 5 is worked out again from the pack in use: singly
+     * from one supplier, whole packs from another.
+     *
+     * @param array<string, mixed> $l a line of lines()
+     * @param array{upp: int, moq: int, mult: int, pack_price: ?string} $pack
+     * @return array<string, mixed>
+     */
+    public static function forPack(array $l, array $pack): array
+    {
+        $l = array_replace($l, ['upp' => $pack['upp'], 'moq' => $pack['moq'], 'mult' => $pack['mult'], 'pack_price' => $pack['pack_price']]);
+        return array_replace($l, self::worked($l, (int) $l['review']));
+    }
+
+    /** ReorderMath with a line's own figures and $review days of order cycle. @param array<string, mixed> $l @return array<string, mixed> */
+    private static function worked(array $l, int $review): array
+    {
+        return ReorderMath::line([
+            'rate_e4' => (int) $l['rate_e4'], 'factor_e2' => (int) $l['factor_e2'], 'lead' => (int) $l['lead'], 'review' => $review, 'safety' => (int) $l['safety'],
             'min_stock' => $l['min_stock'] === null ? null : (int) $l['min_stock'], 'max_stock' => $l['max_stock'] === null ? null : (int) $l['max_stock'],
             'available' => (int) $l['available'], 'on_order' => (int) $l['on_order'], 'in_drafts' => (int) $l['in_drafts'], 'upp' => (int) $l['upp'],
             'moq' => (int) $l['moq'], 'mult' => (int) $l['mult'], 'rounding' => (string) $l['rounding'], 'never' => $l['never'] !== null,
             'pack_price_e4' => $l['pack_price'] === null ? null : PoMath::e4((string) $l['pack_price']),
             'round_to' => (int) ($l['round_to'] ?? 1), // the step the line was worked out with (RF2), as the SQL of "Buy for N days" uses
         ]);
-        return array_replace($l, $m, ['review' => $days, 'usual_review' => (int) ($l['usual_review'] ?? $l['review']), 'buy_for' => $days]);
     }
 
     /**

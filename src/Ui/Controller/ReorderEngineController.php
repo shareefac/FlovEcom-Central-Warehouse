@@ -246,8 +246,8 @@ final class ReorderEngineController
         } catch (CwException $e) {
             return $ctx->error($e->httpStatus, $e->errorCode, ReorderController::plain($e), ['/ui/purchasing/reorder', Words::MENU['reorder']]);
         }
-        $back = $ctx->req->field('back') === 'low-stock' ? '/ui/purchasing/reorder/low-stock' : '/ui/purchasing/reorder';
-        return HtmlResponse::redirect(Html::url($back, ['notice' => $notice]));
+        return HtmlResponse::redirect($ctx->req->field('back') === 'low-stock' ? Html::url('/ui/purchasing/reorder/low-stock', ['notice' => $notice])
+            : (new ReorderController())->backToList($ctx->req, $notice));
     }
 
     // ------------------------------------------------------------------------------------------

@@ -139,6 +139,12 @@ final class ReorderMath
         return $packs * $priceE4;
     }
 
+    /** Two costs (e4) added, held at VALUE_MAX_E4 like each line's (BF13): a list's total never leaves the whole numbers. */
+    public static function addCost(int $a, int $b): int
+    {
+        return $a > self::VALUE_MAX_E4 - $b ? self::VALUE_MAX_E4 : $a + $b;
+    }
+
     /**
      * The list order (CW-1303, docs/decisions.md RF1; spec §7.4 before): urgent first, then the fastest seller (sales a day), then the fewest days
      * left, then the item. No sales: 0 a day, so last by itself. The cost has no say. The same words as ReorderLines::ORDER.
