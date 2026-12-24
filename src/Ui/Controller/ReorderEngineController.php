@@ -8,6 +8,7 @@ use CW\CwException;
 use CW\Db;
 use CW\OpResult;
 use CW\Reorder\LowStockLevels;
+use CW\Reorder\ReorderLater;
 use CW\Reorder\ReorderLines;
 use CW\Reorder\ReorderList;
 use CW\Reorder\ReorderSettings;
@@ -152,7 +153,9 @@ final class ReorderEngineController
             $res = $stored->page($f, $page, ReorderList::PAGE);
         }
         $canManage = $ctx->me()->can('reorder.manage');
+        $later = (new ReorderLater($ctx->db))->now(array_map(static fn (array $l): int => (int) $l['sku_id'], $res['lines'])); // RF5: "Supplier has none" said here too
         $rows = array_map(static fn (array $l): array => $l + [
+            'later_words' => isset($later[(int) $l['sku_id']]) ? ReorderController::laterWords($later[(int) $l['sku_id']]) : null,
             'per_day' => ReorderList::perDay((int) $l['d_e6']),
             'safety_line' => Words::say('REORDER_LOW', 'safety_line', (int) $l['safety'], ReorderList::perDay((int) $l['d_e6'])),
             // The report (docs/decisions.md W9.12): below the safety stock first, then every other product.
