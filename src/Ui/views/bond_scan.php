@@ -6,7 +6,7 @@
 ?>
 <div class="sc-bar" data-bond-scan data-url="<?= $u('/ui/bond/choices/scan') ?>" data-products="<?= $u('/ui/bond/choices/products', ['kind' => 'take_out']) ?>"
   data-looking="<?= $word('BOND_SCAN', 'looking') ?>" data-found="<?= $word('BOND_SCAN', 'found') ?>" data-again="<?= $word('BOND_SCAN', 'again') ?>"
-  data-units="<?= $word('BOND_SCAN', 'units') ?>" data-several="<?= $word('BOND_SCAN', 'several') ?>" data-given="<?= $word('BOND_SCAN', 'given') ?>" data-gone="<?= $word('BOND_SCAN', 'gone') ?>" data-full="<?= $word('BOND_SCAN', 'full') ?>"
+  data-units="<?= $word('BOND_SCAN', 'units') ?>" data-several="<?= $word('BOND_SCAN', 'several') ?>" data-which="<?= $word('BOND_SCAN', 'which') ?>" data-where="<?= $word('BOND_SCAN', 'where') ?>" data-given="<?= $word('BOND_SCAN', 'given') ?>" data-gone="<?= $word('BOND_SCAN', 'gone') ?>" data-full="<?= $word('BOND_SCAN', 'full') ?>"
   data-retype="<?= $word('BOND_SCAN', 'retype') ?>" data-typed="<?= $word('BOND_SCAN', 'typed') ?>" data-refused="<?= $word('BOND_SCAN', 'refused') ?>"
   data-failed="<?= $word('BOND_SCAN', 'failed') ?>" data-out="<?= $word('BOND_SCAN', 'out') ?>" data-wait="<?= $word('BOND_SCAN', 'wait') ?>"<?php if ($start): ?> data-start<?php endif; ?> hidden>
   <div class="sc-box">

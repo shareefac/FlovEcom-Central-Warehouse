@@ -12004,6 +12004,8 @@ final class Words
         'retype' => 'Type the units of line %s again.',
         'typed' => '%s was typed in the scan box. Type how many you took in Units of line %s.',
         'several' => 'Products on %s',
+        'which' => 'More than one product is on %s: choose the one you took.',
+        'where' => '%s is on more than one place: choose the place you took it from.',
         'given' => 'No product was chosen on %s, so it is not on a line. Scan it again if you took some.',
         'gone' => '%s is on no line now. Scan it again if you took some.',
         'full' => 'This form is full, so %s was not added. Save it with Take out, then scan it again on a new one.',

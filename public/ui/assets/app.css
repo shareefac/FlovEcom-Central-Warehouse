@@ -4638,6 +4638,10 @@ html.js details.bond-by-head:not([open]) { display: none; }
 /* Places: the tick box right beside its place, what is on it, its units */
 table.bond-places-table th.c-tick, table.bond-places-table td.c-tick { width: 2.75rem; padding-right: 0; }
 table.bond-places-table th.c-at { width: 13rem; }
+table.bond-places-table th.num { width: 6rem; } /* the same columns in every bay: what is on it takes the rest */
+table.bond-places-table th.c-state { width: 11rem; padding-left: 24px; }
+table.bond-places-table td.c-state { padding-left: 24px; }
+table.bond-places-table th.bond-do { width: 8rem; }
 @media (max-width: 699.98px), (pointer: coarse) { .bond-count-it { display: inline-block; padding: 12px 0; } } /* Count this place: a finger's height */
 .bond-quiet, .bond-ask { margin: 0; }
 /* A narrow column: the search on its own line, From, To and Show together under it; the wide lists with less air between their columns, so they fit */
@@ -4647,6 +4651,9 @@ table.bond-places-table th.c-at { width: 13rem; }
 }
 @container (max-width: 640px) {
   table.stack.bond-form-lines { table-layout: auto; }
+  table.stack.doc-lines.bond-form-lines td { border-bottom: 0; } /* a card of boxes: no rule under each */
+  table.stack:is(.bond-counts, .bond-places-table) td[data-label] > .chip { justify-self: start; }
+  table.stack.bond-places-table td.c-state { padding-left: 0; }
   table.stack.bond-form-lines td.c-field[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; width: auto; padding: 6px 0; text-align: left; }
   table.stack.bond-form-lines td.c-field[data-label] > * { grid-column: 1; }
   table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] { grid-template-columns: 8rem minmax(0, 1fr); gap: 4px 10px; align-items: center; }
@@ -4694,6 +4701,11 @@ table.bond-places-table th.c-at { width: 13rem; }
 .has-scan tr[data-bond-line] { scroll-margin-top: calc(var(--sc-h, 96px) + 12px); }
 .has-scan tr.sc-now > td { background: var(--accent-soft); }
 .has-scan tr.sc-now > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+@container (max-width: 640px) { /* a tablet beside the menu is as narrow as a phone: what to do under the box, not beside it */
+  .sc-bar { grid-template-columns: minmax(0, 1fr); }
+  .sc-hint, .sc-said { grid-column: 1; grid-row: auto; }
+  .sc-hint, .sc-said:not(:empty) { margin-top: 8px; }
+}
 @media (max-width: 699.98px) {
   .sc-bar { grid-template-columns: minmax(0, 1fr); margin: 0 calc(var(--gutter) * -1) 12px; padding: 10px var(--gutter); border-width: 1px 0; border-radius: 0; box-shadow: var(--shadow-up); }
   .sc-hint, .sc-said { grid-column: 1; grid-row: auto; font-size: 13px; line-height: 18px; }

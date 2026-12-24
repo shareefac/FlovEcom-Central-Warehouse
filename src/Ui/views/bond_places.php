@@ -91,7 +91,7 @@ $typedDo = (string) ($typed['do'] ?? '');
         <th scope="col" class="c-at"><?= $word('BOND', 'col_place') ?></th>
         <th scope="col"><?= $word('BOND', 'col_has') ?></th>
         <th scope="col" class="num"><?= $word('BOND', 'col_units') ?></th>
-        <th scope="col"><?= $word('BOND', 'col_state') ?></th>
+        <th scope="col" class="c-state"><?= $word('BOND', 'col_state') ?></th>
 <?php if ($canSetup): ?>
         <th scope="col" class="bond-do"><span class="visually-hidden"><?= $word('BOND', 'change') ?></span></th>
 <?php endif; ?>
@@ -105,7 +105,7 @@ $typedDo = (string) ($typed['do'] ?? '');
         <th scope="row" class="c-at"><?php if (!$level): ?><span class="muted" aria-hidden="true">&#8627; </span><?php endif; ?><code><?= $e($p['code']) ?></code><span class="o-sub"><?= $e($what) ?><?php if ($p['name'] !== $p['code']): ?> &middot; <?= $e($p['name']) ?><?php endif; ?></span></th>
         <td data-label="<?= $word('BOND', 'col_has') ?>"><?php if ($p['has']['items'] !== []): ?><ul class="plain bond-names-list"><?php foreach ($p['has']['items'] as $h): ?><li><?= $e($h['name']) ?><?php if (count($p['has']['items']) + $p['has']['more'] > 1): ?> <span class="muted"><?= $n($h['units']) ?></span><?php endif; ?></li><?php endforeach; ?><?php if ($p['has']['more'] > 0): ?><li class="muted"><?= $say('BOND', 'more_items', $p['has']['more']) ?></li><?php endif; ?></ul><?php elseif ($p['units_all'] === 0): ?><span class="muted"><?= $word('BOND', 'place_empty') ?></span><?php elseif ($p['lines'] > 0): ?><span class="muted"><?= $word('BOND', 'see_lines') ?></span><?php endif; ?></td>
         <td class="num" data-label="<?= $word('BOND', 'col_units') ?>"><?= $n($p['units_all']) ?><?php if ($p['lines'] > 0): ?><span class="o-sub"><?= $say('BOND', 'place_lines_n', $p['lines']) ?></span><?php endif; ?></td>
-        <td data-label="<?= $word('BOND', 'col_state') ?>"><?php if ($p['counting'] !== null): ?><a href="<?= $u('/ui/bond/counts/' . $p['counting']) ?>"><?= $word('BOND', 'being_counted') ?></a><?php elseif ($p['is_active']): ?><?= $word('BOND', 'place_on') ?><?php else: ?><?= $word('BOND', 'place_off') ?><?php endif; ?><?php if ($canRecord && $p['can_count']): ?><span class="o-sub"><a class="bond-count-it" href="<?= $u('/ui/bond/counts', ['place' => $p['code']]) ?>#new"><?= $word('BOND', 'count_place') ?><span class="visually-hidden">: <?= $e($p['code']) ?></span></a></span><?php endif; ?></td>
+        <td class="c-state" data-label="<?= $word('BOND', 'col_state') ?>"><?php if ($p['counting'] !== null): ?><a href="<?= $u('/ui/bond/counts/' . $p['counting']) ?>"><?= $word('BOND', 'being_counted') ?></a><?php elseif ($p['is_active']): ?><?= $word('BOND', 'place_on') ?><?php else: ?><?= $word('BOND', 'place_off') ?><?php endif; ?><?php if ($canRecord && $p['can_count']): ?><span class="o-sub"><a class="bond-count-it" href="<?= $u('/ui/bond/counts', ['place' => $p['code']]) ?>#new"><?= $word('BOND', 'count_place') ?><span class="visually-hidden">: <?= $e($p['code']) ?></span></a></span><?php endif; ?></td>
 <?php if ($canSetup): ?>
         <td class="bond-do">
           <details class="fold drawer bond-fix"<?php if ($mine): ?> open<?php endif; ?>>

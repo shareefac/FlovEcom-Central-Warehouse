@@ -7089,7 +7089,7 @@
           var id = li.getAttribute('data-sku') || '';
           var have = held(id);
           if (have && !pressed) {
-            says.textContent = word('ticked'); // Enter, or its label scanned twice, only ever ticks; a click unticks
+            says.textContent = word('ticked-already'); // Enter, or its label scanned twice, only ever ticks; a click unticks
             find.select();
             return;
           }
@@ -7322,7 +7322,7 @@
         var code = (li.getAttribute('data-one') || '').split(' ')[0];
         var list = { box: box, face: box, kind: 'product', url: (bar.getAttribute('data-products') || '') + '&place=' + encodeURIComponent(code), label: word('several', [code]) };
         list.mine = { input: box, list: on.panel, close: function () { given = { text: now.text, now: true }; on.close(false); }, place: on.place };
-        choose(list, function (one) {
+        choose(list, word('which', [code]), function (one) {
           box.removeAttribute('aria-expanded');
           if (one) {
             fillLine(one, one.getAttribute('data-one') || '', one.getAttribute('data-units'), null);
@@ -7343,10 +7343,11 @@
         var has = function (r) { return on.skuOf(on.inRow(r, 'product')) === li.getAttribute('data-sku'); };
         // The question is this line's while it has this product and no place: changed by hand meanwhile, nothing is asked and nothing written on it (SC15)
         var stands = function () { return has(row) && on.inRow(row, 'from').box.value.trim() === ''; };
-        choose(on.inRow(row, 'from'), function (one) {
+        var name = (li.getAttribute('data-value') || '').replace(/^\S+\s+/, '');
+        choose(on.inRow(row, 'from'), word('where', [name]), function (one) {
           if (!stands()) {
             if (!first(has)) {
-              note(word('gone', [(li.getAttribute('data-value') || '').replace(/^\S+\s+/, '')]), false);
+              note(word('gone', [name]), false);
             }
           } else if (one && fillLine(li, one.getAttribute('data-value') || '', one.getAttribute('data-units'), row) !== row) {
             unitsOf(row).value = ''; // on another line already: this one is empty again, whole
@@ -7363,9 +7364,14 @@
       return pressed || (kbTyping(el) && el !== box && !on.panel.contains(el));
     };
     // The list of a question of the bar, and what to do with its answer (null: shut without one). `stands`: whether its line is still as it was asked for.
-    var choose = function (field, then, stands) {
-      if (on.opened() || busy()) { // the list someone is in is not taken from them (SC13), nor the keys they type, nor their click (SC15)
-        asks = function () { choose(field, then, stands); };
+    // The bar says the question (`words`) while it is open or waits, never "Looking up" still.
+    var choose = function (field, words, then, stands) {
+      var waiting = on.opened() || busy();
+      if (notes.length === 0 && (!stands || stands())) {
+        tell(waiting ? 'note' : 'wait', words);
+      }
+      if (waiting) { // the list someone is in is not taken from them (SC13), nor the keys they type, nor their click (SC15)
+        asks = function () { choose(field, words, then, stands); };
         return;
       }
       if (stands && !stands()) {
