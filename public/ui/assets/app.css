@@ -4504,6 +4504,221 @@ table[data-sortable] th[data-sort]::after { content: " \2195"; color: var(--ink-
   .wf-cells { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label amount" "bar bar"; }
 }
 
+/* ==== bond-easy (CW-1306; docs/decisions.md BE1-BE18): the Bond pages' dropdowns with a search bar (app.js, bond-easy), their lines form, their lists ======
+   A field (.bp-field) stands where the text box stood: it looks like a closed dropdown (its words, an arrow at the right; the choice in full, never cut).
+   Its list is ONE panel at the page's top level (.bp-panel): the search bar at its top, the choices under it with their own scroll, one line of words. On a
+   phone the panel is a sheet at the top of what the keyboard leaves free (app.js sets its place and height). */
+.bp-field { position: relative; display: flex; min-width: 0; }
+.bp-field > .bp-box {
+  flex: 1 1 auto; display: grid; justify-content: stretch; align-content: center; gap: 0; min-width: 0; min-height: 44px; padding: 8px 38px 8px 12px;
+  border: 1px solid var(--field); border-radius: var(--r-10); color: var(--ink); font: 400 14px/20px var(--font); text-align: left; white-space: normal;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-muted) 50%), linear-gradient(135deg, var(--ink-muted) 50%, transparent 50%);
+  background-position: calc(100% - 20px) 50%, calc(100% - 15px) 50%; background-size: 5px 5px; background-repeat: no-repeat;
+}
+.bp-field > .bp-box:hover { background-color: var(--card); border-color: var(--ink-body); }
+.bp-field > .bp-box:focus-visible, .bp-field > .bp-box[aria-expanded="true"] { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
+.bp-field > .bp-box > * { pointer-events: none; min-width: 0; overflow-wrap: anywhere; }
+.bp-field.has-clear > .bp-box { padding-right: 68px; }
+.bp-field .bp-ask { color: var(--ink-muted); }
+.bp-field .bp-name { font-weight: 500; }
+.bp-field > .bp-clear { position: absolute; top: 0; right: 32px; bottom: 0; width: 36px; min-height: 0; margin: auto 0; padding: 0; height: 36px; border: 0; background: none; color: var(--ink-muted); font: 400 18px/1 var(--font); }
+.bp-field > .bp-clear:hover { background: var(--page-alt); color: var(--ink); }
+.bp-name { color: var(--ink); overflow-wrap: anywhere; }
+.bp-own { color: var(--ink-muted); font-weight: 400; }
+.bp-code { color: var(--ink-muted); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
+.bond-bad .bp-field > .bp-box, .bond-bad input.short, .bp-field.is-loose > .bp-box { border-color: var(--st-red); }
+.bp-field.is-loose .bp-code { color: var(--sf-red-ink); } /* words typed and not chosen: they stay and say so (BE21) */
+.bp-panel {
+  position: fixed; z-index: 82; top: 0; left: 0; display: flex; flex-direction: column; width: 36rem; max-width: 100vw; margin: 0; padding: 0; overflow: hidden;
+  background: var(--card); color: var(--ink-body); border: 1px solid var(--hairline); border-radius: var(--r-12); box-shadow: var(--shadow-float);
+}
+.bp-find { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--hairline); background: var(--page-alt); }
+.bp-find > .bp-bar { position: relative; display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+.bp-find > .bp-bar > .ico { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--ink-muted); pointer-events: none; }
+.bp-find input[type="text"] { min-height: 44px; padding-left: 36px; font-size: 16px; }
+.bp-find > .btn { flex: none; }
+.bp-list { flex: 0 1 auto; min-height: 0; margin: 0; padding: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; list-style: none; text-align: left; }
+.bp-list:empty { display: none; }
+.bp-list > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; align-content: center; gap: 0 12px; min-height: 48px; margin: 0; padding: 8px 12px; border-radius: var(--r-8); cursor: pointer;
+}
+.bp-list > li + li { box-shadow: 0 -1px 0 var(--divider); }
+.bp-list > li > .bp-name { grid-column: 1; font: 500 14px/20px var(--font); }
+.bp-list > li > .bp-code { grid-column: 1; }
+.bp-list > li > .bp-right { grid-column: 2; grid-row: 1 / span 2; max-width: 11rem; color: var(--ink); font: 500 13px/18px var(--font); font-variant-numeric: tabular-nums; text-align: right; }
+.bp-list > li:hover { background: var(--row-open); }
+.bp-list > li.is-active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.bp-list > li.is-now > .bp-name { font-weight: 700; }
+.bp-list > li[aria-disabled="true"] { cursor: default; background: none; }
+.bp-list > li[aria-disabled="true"] > * { color: var(--ink-muted); }
+.bp-list.with-ticks > li { grid-template-columns: 18px minmax(0, 1fr) auto; }
+.bp-list.with-ticks > li > .bp-name, .bp-list.with-ticks > li > .bp-code { grid-column: 2; }
+.bp-list.with-ticks > li > .bp-right { grid-column: 3; }
+.bp-list.with-ticks > li::before {
+  content: ""; grid-column: 1; grid-row: 1 / span 2; width: 18px; height: 18px; border: 1.5px solid var(--field); border-radius: var(--r-8); background: var(--card);
+}
+.bp-list.with-ticks > li[aria-selected="true"]::before { content: "\2713"; content: "\2713" / ""; border-color: var(--accent); background: var(--accent); color: var(--on-fill); font: 700 12px/15px var(--font); text-align: center; }
+.bp-list.with-ticks > li[aria-disabled="true"]::before { border-color: transparent; background: none; }
+.bp-says { flex: none; margin: 0; padding: 8px 16px; color: var(--ink-muted); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
+.bp-says:empty { display: none; }
+.bp-list:not(:empty) + .bp-says { border-top: 1px solid var(--divider); }
+
+/* The lines form: the product takes the room there is, the place beside it, the units with "of 3,600 there" right after it; no gap between them. The
+   boxes stand on one line (a chosen product may be two lines high), the units' figure under the box where the table is narrow. */
+table.bond-form-lines { table-layout: fixed; }
+table.bond-form-lines th.c-place { width: 27%; }
+table.bond-form-lines.bond-move-lines th.c-place { width: 20%; }
+table.bond-form-lines th.c-units { width: 10rem; text-align: left; }
+table.bond-form-lines td { vertical-align: top; }
+table.bond-form-lines td.c-no { padding-top: 22px; }
+table.bond-form-lines td.c-field { padding-left: 8px; padding-right: 8px; }
+table.bond-form-lines th.c-product, table.bond-form-lines th.c-place, table.bond-form-lines th.c-units { padding-left: 8px; padding-right: 8px; }
+table.bond-form-lines td.c-units { display: table-cell; text-align: left; white-space: normal; }
+table.bond-form-lines input[type="text"], table.bond-count-table input[type="text"] { min-height: 44px; }
+table.bond-form-lines td.num input.short { width: 7rem; max-width: 100%; margin: 0; text-align: right; }
+.bond-of { display: block; margin-top: 4px; color: var(--ink-muted); font: 400 13px/18px var(--font); font-variant-numeric: tabular-nums; }
+.bond-of:empty, .bond-over:empty { display: none; }
+.bond-over { display: block; margin-top: 4px; color: var(--sf-red-ink); font: 600 13px/18px var(--font); white-space: normal; overflow-wrap: anywhere; }
+@container (min-width: 860px) {
+  table.bond-form-lines:not(.bond-move-lines) th.c-units { width: 16rem; }
+  table.bond-form-lines:not(.bond-move-lines) .bond-of { display: inline-block; margin: 0 0 0 10px; }
+}
+@container (min-width: 1060px) {
+  table.bond-form-lines.bond-move-lines th.c-units { width: 16rem; }
+  table.bond-form-lines.bond-move-lines .bond-of { display: inline-block; margin: 0 0 0 10px; }
+}
+/* A move has two places: where the table is narrow their fields keep the room for the code (another place is chosen over the old one) */
+@container (min-width: 640.02px) and (max-width: 1059.98px) {
+  table.bond-move-lines td.c-field + td.c-field .bp-field.has-clear > .bp-box { padding-right: 34px; }
+  table.bond-move-lines td.c-field + td.c-field .bp-field > .bp-clear { display: none; }
+}
+.bond-form > .table-wrap { margin-bottom: 0; }
+.bond-total { margin: 0; color: var(--ink); font: 600 14px/20px var(--font); font-variant-numeric: tabular-nums; }
+.bond-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
+.bond-form > fieldset.bond-words-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 14px; align-items: start; }
+.bond-form > fieldset.bond-words-two > label { align-content: start; max-width: none; }
+.bond-form > fieldset.bond-words-two > label:only-of-type { grid-column: 1 / -1; } /* the note alone: as wide as the lines above it */
+
+/* The lists: the search, From, To and Show stand on one foot line at one height; the number and its date have their room; names in full, one under
+   the other; what a row offers (Take out, Correct, Change) a small button at its end. */
+.toolbar.bond-find { align-items: flex-end; }
+.bond-find .bond-date { gap: 4px; color: var(--ink-muted); font: 400 12px/16px var(--font); }
+.bond-find .bond-date > input[type="date"], .bond-find .bond-date > select { width: auto; min-width: 10rem; height: 40px; min-height: 40px; }
+.bond-find > .btn { height: 40px; min-height: 40px; }
+.bond-find.bond-labels .bond-date > select { min-width: 6rem; }
+@media (max-width: 699.98px), (pointer: coarse) { .bond-find .tb-search input[type="search"], .bond-find .bond-date > input[type="date"], .bond-find .bond-date > select, .bond-find > .btn, .bond-find > .btn:not(.sm) { height: 44px; min-height: 44px; } }
+@media (max-width: 639.98px) {
+  .bond-find .tb-search { flex: 1 1 100%; }
+  .bond-find .bond-date { flex: 1 1 8rem; min-width: 0; }
+  .bond-find .bond-date > input[type="date"], .bond-find .bond-date > select { width: 100%; min-width: 0; }
+  .bond-find > .btn { flex: 1 1 100%; }
+}
+ul.bond-names-list { margin: 0; padding: 0; list-style: none; }
+ul.bond-names-list > li { margin: 0; padding: 0; overflow-wrap: anywhere; }
+ul.bond-names-list > li + li { margin-top: 2px; }
+.bond-at, table.bond-records th.c-head, table.bond-counts th.c-head .o-sub, table.bond-journal tbody th a, table.bond-take-outs tbody th a { white-space: nowrap; }
+th.bond-do, td.bond-do { width: 1%; white-space: nowrap; text-align: right; }
+details.bond-fix { display: inline-block; margin: 0; padding: 0; border: 0; background: none; white-space: normal; text-align: left; }
+details.bond-fix > summary {
+  display: inline-flex; min-height: 34px; margin: 0; padding: 6px 12px; border: 1px solid var(--hairline); border-radius: var(--r-10); background: var(--card); font: 600 13px/20px var(--font);
+}
+details.bond-fix > summary::before { display: none; }
+details.bond-fix > summary:hover { background: var(--page-alt); border-color: var(--ink-faint); }
+details.bond-fix[open] > summary { margin-bottom: 12px; }
+details.bond-fix[open] { min-width: min(20rem, 100%); }
+details.bond-fix h2 { margin: 0; font: 600 16px/24px var(--font); }
+.bond-fix-what { margin: 0; color: var(--ink); font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
+@media (max-width: 699.98px), (pointer: coarse) { details.bond-fix > summary { min-height: 44px; } }
+@media (min-width: 700px) {
+  html.js details.drawer.bond-fix[open]:not(.is-inline) { display: block; background: var(--card); }
+  html.js details.drawer.bond-fix[open]:not(.is-inline) > summary { display: flex; border-width: 0 0 1px; border-radius: 0; }
+}
+/* The one way in to a new bond count is the head's button: with the script the closed form draws no second bar */
+html.js details.bond-by-head:not([open]) { display: none; }
+/* Places: the tick box right beside its place, what is on it, its units */
+table.bond-places-table th.c-tick, table.bond-places-table td.c-tick { width: 2.75rem; padding-right: 0; }
+table.bond-places-table th.c-at { width: 13rem; }
+@media (max-width: 699.98px), (pointer: coarse) { .bond-count-it { display: inline-block; padding: 12px 0; } } /* Count this place: a finger's height */
+.bond-quiet, .bond-ask { margin: 0; }
+/* A narrow column: the search on its own line, From, To and Show together under it; the wide lists with less air between their columns, so they fit */
+@container (max-width: 740px) { .bond-find .tb-search { flex: 1 1 100%; } }
+@container (min-width: 640.02px) and (max-width: 780px) {
+  :is(table.bond-release, table.bond-journal, table.bond-take-outs, table.bond-lines-table) :is(th, td) { padding-left: 8px; padding-right: 8px; }
+}
+@container (max-width: 640px) {
+  table.stack.bond-form-lines { table-layout: auto; }
+  table.stack.bond-form-lines td.c-field[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; width: auto; padding: 6px 0; text-align: left; }
+  table.stack.bond-form-lines td.c-field[data-label] > * { grid-column: 1; }
+  table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] { grid-template-columns: 8rem minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+  table.stack.doc-lines.bond-form-lines td.num.c-units[data-label]::before, table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] > .bond-over { grid-column: 1 / -1; }
+  table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] > input.short { grid-column: 1; width: 100%; font-size: 16px; }
+  table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] > .bond-of { grid-column: 2; margin: 0; }
+  table.stack.bond-records th.c-head { white-space: normal; }
+  table.stack th.bond-do, table.stack td.bond-do { width: auto; padding-top: 8px; text-align: left; }
+  table.stack td.bond-do:empty { display: none; }
+  table.stack.bond-places-table tr { grid-template-columns: auto minmax(0, 1fr); }
+  table.stack.bond-places-table td.c-tick { grid-column: 1; grid-row: 1; align-self: center; width: auto; }
+  table.stack.bond-places-table th.c-at { grid-column: 2; grid-row: 1; width: auto; }
+  table.stack.bond-form-lines tr.bond-rest:not(.bond-bad):not(:focus-within) { display: none; } /* one empty line is enough: the next comes when it is used */
+}
+@media print { .bp-panel, .bond-do { display: none; } }
+/* ==== end bond-easy ================================================================================================================ */
+
+/* ==== scan-take-out (CW-1308; docs/decisions.md SC1-SC14): the scan bar of New take-out (app.js, scan-take-out) ======================================
+   One card over the lines, as wide as they are, always in sight: the big box with its scan mark (drawn here: four corners and the line of light, 2 px as the
+   icons' stroke), what to do beside it, or the one sentence of the last scan. A phone is the main device: the bar at the top edge, the line just scanned right
+   under it, Take out at the bottom; the app's own two bars make room as they do for a decision page. */
+.sc-bar {
+  position: sticky; top: 0; z-index: 6; display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); align-items: center; column-gap: 20px;
+  margin: 0 0 12px; padding: 12px; background: var(--card); border: 1px solid var(--hairline); border-radius: var(--r-14);
+}
+.sc-box { position: relative; display: flex; align-items: center; min-width: 0; }
+.sc-box > input[type="text"] { min-height: 56px; padding: 8px 16px 8px 54px; border: 1.5px solid var(--accent); font: 600 18px/24px var(--font); }
+.sc-box > input::placeholder { color: var(--ink-muted); font-weight: 500; }
+.sc-mark { position: absolute; left: 16px; width: 24px; height: 24px; color: var(--accent); pointer-events: none; }
+.sc-mark::before {
+  content: ""; position: absolute; inset: 1px; border: 2px solid currentColor; border-radius: 4px;
+  -webkit-mask: linear-gradient(var(--mask), var(--mask)) 0 0 / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 0 / 7px 7px no-repeat,
+    linear-gradient(var(--mask), var(--mask)) 0 100% / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 100% / 7px 7px no-repeat;
+  mask: linear-gradient(var(--mask), var(--mask)) 0 0 / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 0 / 7px 7px no-repeat,
+    linear-gradient(var(--mask), var(--mask)) 0 100% / 7px 7px no-repeat, linear-gradient(var(--mask), var(--mask)) 100% 100% / 7px 7px no-repeat;
+}
+.sc-mark::after { content: ""; position: absolute; left: 5px; right: 5px; top: 11px; height: 2px; background: currentColor; }
+.sc-hint, .sc-said { grid-column: 2; grid-row: 1; margin: 0; font: 400 14px/20px var(--font); overflow-wrap: anywhere; }
+.sc-hint, .sc-said[data-state="wait"] { color: var(--ink-muted); }
+.sc-said[data-state="bad"], .sc-said[data-state="note"] { padding: 8px 12px; border-radius: var(--r-10); font-weight: 600; }
+.sc-said[data-state="bad"] { background: var(--sf-red); color: var(--sf-red-ink); }
+.sc-said[data-state="note"] { background: var(--needs-bg); color: var(--needs-ink); }
+.sc-said:empty { padding: 0; }
+.sc-said[data-state="found"] { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); } /* heard; seen on the marked line */
+.has-scan tr[data-bond-line] { scroll-margin-top: calc(var(--sc-h, 96px) + 12px); }
+.has-scan tr.sc-now > td { background: var(--accent-soft); }
+.has-scan tr.sc-now > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+@media (max-width: 699.98px) {
+  .sc-bar { grid-template-columns: minmax(0, 1fr); margin: 0 calc(var(--gutter) * -1) 12px; padding: 10px var(--gutter); border-width: 1px 0; border-radius: 0; box-shadow: var(--shadow-up); }
+  .sc-hint, .sc-said { grid-column: 1; grid-row: auto; font-size: 13px; line-height: 18px; }
+  .sc-hint, .sc-said:not(:empty) { margin-top: 8px; }
+  .sc-bar.is-used > .sc-hint { display: none; }
+  body:has(.sc-bar:not([hidden])) .appbar { position: relative; }
+  body:has(.sc-bar:not([hidden])) .tabbar { display: none; }
+  body:has(.sc-bar:not([hidden])) { padding-bottom: 0; }
+  body:has(.sc-bar:not([hidden])) .actions.sticky { bottom: 0; margin: 0 calc(var(--gutter) * -1); padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom)); border-radius: 0; }
+  html:has(.sc-bar:not([hidden])) { scroll-padding-bottom: 88px; }
+}
+/* The line as a card: its number at the product's label, the place and the units side by side: the whole line stands over the phone's keypad. Empty lines after
+   the next one wait out of sight. */
+@container (max-width: 640px) {
+  .has-scan table.stack.doc-lines.bond-form-lines tr[data-bond-line] { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 14px; }
+  .has-scan table.stack.doc-lines.bond-form-lines tr.sc-now { border: 2px solid var(--accent); padding: 9px 13px; }
+  .has-scan table.stack.doc-lines.bond-form-lines tr.sc-now > td { background: none; box-shadow: none; }
+  .has-scan table.stack.bond-form-lines td.c-no[data-label] { display: flex; grid-column: 2; grid-row: 1; justify-self: end; align-self: start; gap: 4px; padding: 6px 0; font-size: 12px; line-height: 20px; }
+  .has-scan table.stack.bond-form-lines td.c-field.c-field:nth-child(2) { grid-row: 1; }
+  .has-scan table.stack.bond-form-lines td.c-field.c-field:nth-child(3) { grid-column: 1; }
+  .has-scan table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] { grid-column: 2; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: start; }
+  .has-scan table.stack.doc-lines.bond-form-lines td.num.c-units[data-label] > .bond-of { grid-column: 1; }
+}
+@media print { .sc-bar { display: none; } }
+/* ==== end scan-take-out ============================================================================================================ */
 /* ---------- chat. The staff chat (CW-1271; PLAN 4.1-4.4; docs/decisions.md CH1-CH40): a round bubble at the bottom right with the unread number,
    and above it a panel (380 x 560; on a phone 699 px or less a full-screen sheet). The script lifts the bubble 12 px above the highest bar shown
    at the bottom (--chat-lift: the phone's tab bar, a document's bar, a list's bulk bar, a decide bar) and the toast above the bubble. Under the

@@ -7,7 +7,10 @@
 // and only on the lines whose count differs; a sheet sent back for anything else keeps every typed line and shows no expected figure.
 // The look round (LOOK-5, docs/decisions.md BW65): the house's lines form, as the record forms: as wide as the page, a doc-lines table, the
 // counted boxes short numbers under their right heading, each Reason box the rest of its line (its hint whole, inside the table).
+// CW-1306 (docs/decisions.md BE1, BE9): an item found there is picked from the dropdown with the search bar (the allowed items, NO figure: a blind
+// count); Enter in a counted box goes to the next one and never posts the sheet (data-bond-next).
 $typedLines = $typed['lines'] ?? [];
+$products = \CW\Ui\Html::url('/ui/bond/choices/products', ['kind' => 'count']);
 $reveal = (bool) ($reveal ?? false);
 $held = [];
 foreach ($heldNow as $h) {
@@ -27,6 +30,9 @@ for ($k = 0; $k < $extra; $k++) {
 $differs = static function (string $item, string $counted) use ($held): bool {
     return $item !== '' && preg_match('/^\d{1,7}$/D', $counted) === 1 && (int) $counted !== ($held[$item] ?? 0);
 };
+// CW-1306 (BE23): a fresh sheet starts in its first Counted box; a place that should hold nothing, on the first item found. BE28: a sheet that came back starts
+// where the answer is needed ($focus, the box's name; an item the sheet names itself has no box: its count).
+$start = $typedLines === [] ? 'item_1' : (string) ($focus ?? '');
 $checked = false;
 if ($reveal) {
     foreach ($rows as $n2 => $r) {
@@ -39,6 +45,7 @@ if ($reveal) {
 ?>
 <?php if ($canRecord): ?>
 <section class="doc-lines-box" aria-label="<?= $word('BOND', 'lines') ?>">
+<?= $partial('bond_words') ?>
 <form class="record stock-lines bond-count-sheet" method="post" action="<?= $u('/ui/bond/counts/' . $rec['id'] . '/post') ?>" data-unsaved="1" data-unsaved-text="<?= $word('DOC', 'unsaved') ?>">
   <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
   <input type="hidden" name="version" value="<?= $e($rec['version']) ?>">
@@ -65,12 +72,12 @@ if ($reveal) {
 <?php foreach ($rows as $n2 => $r): ?>
 <?php $t = $typedLines[$n2] ?? ['item' => $r['item'], 'counted' => '', 'reason' => '']; $item = $r['fixed'] ? $r['item'] : (string) $t['item']; $was = $held[$item] ?? 0; $show = $checked && $differs($item, (string) $t['counted']); ?>
       <tr>
-        <th scope="row"><?php if ($r['fixed']): ?><?= $e($item) ?><input type="hidden" name="item_<?= $e($n2) ?>" value="<?= $e($item) ?>"><?php else: ?><input type="text" name="item_<?= $e($n2) ?>" list="bond-items" value="<?= $e($item) ?>" maxlength="160" autocomplete="off" placeholder="<?= $word('BOND', 'found_item') ?>" aria-label="<?= $say('BOND', 'item_line', $n2) ?>"><?php endif; ?></th>
+        <th scope="row"><?php if ($r['fixed']): ?><?= $e($item) ?><input type="hidden" name="item_<?= $e($n2) ?>" value="<?= $e($item) ?>"><?php else: ?><input type="text" name="item_<?= $e($n2) ?>" list="bond-items" value="<?= $e($item) ?>" maxlength="160" autocomplete="off" placeholder="<?= $word('BOND', 'found_item') ?>" aria-label="<?= $say('BOND', 'item_line', $n2) ?>" data-bond-pick="product" data-url="<?= $e($products) ?>"<?php if ($start === 'item_' . $n2): ?> autofocus<?php endif; ?>><?php endif; ?></th>
 <?php if ($checked): ?>
         <td class="num" data-label="<?= $word('BOND', 'col_was') ?>"><?php if ($show): ?><?= $n($was) ?><?php endif; ?></td>
 <?php endif; ?>
-        <td class="num" data-label="<?= $word('BOND', 'col_counted') ?>"><input type="text" name="counted_<?= $e($n2) ?>" value="<?= $e((string) $t['counted']) ?>" class="short" inputmode="numeric" maxlength="7" autocomplete="off" aria-label="<?= $say('BOND', 'counted_line', $n2) ?>"></td>
-        <td data-label="<?= $word('BOND', 'reason') ?>"><input type="text" name="reason_<?= $e($n2) ?>" value="<?= $e((string) $t['reason']) ?>" maxlength="500" autocomplete="off" placeholder="<?= $word('BOND', 'reason_if_different') ?>" aria-label="<?= $say('BOND', 'reason_line', $n2) ?>"></td>
+        <td class="num" data-label="<?= $word('BOND', 'col_counted') ?>"><input type="text" name="counted_<?= $e($n2) ?>" value="<?= $e((string) $t['counted']) ?>" class="short" inputmode="numeric" maxlength="20" autocomplete="off" aria-label="<?= $say('BOND', 'counted_line', $n2) ?>" data-bond-next<?php if ($start === 'counted_' . $n2 || ($r['fixed'] && $start === 'item_' . $n2)): ?> autofocus<?php endif; ?>></td>
+        <td data-label="<?= $word('BOND', 'reason') ?>"><input type="text" name="reason_<?= $e($n2) ?>" value="<?= $e((string) $t['reason']) ?>" maxlength="500" autocomplete="off" placeholder="<?= $word('BOND', 'reason_if_different') ?>" aria-label="<?= $say('BOND', 'reason_line', $n2) ?>"<?php if ($start === 'reason_' . $n2): ?> autofocus<?php endif; ?>></td>
       </tr>
 <?php endforeach; ?>
     </tbody>

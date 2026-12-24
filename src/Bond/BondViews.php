@@ -6,6 +6,7 @@ namespace CW\Bond;
 
 use CW\Clock;
 use CW\Db;
+use CW\Matching\Gtin;
 use CW\Receiving\ReceiptMath;
 use CW\Settings;
 
@@ -27,8 +28,12 @@ final class BondViews
      * duty-liable with no ml or no duty worked out (a device kit with ml: ReceiptMath gives none). A line not liable is "no duty", known.
      */
     public const UNKNOWN_SQL = '(t.duty_liable IS NULL OR (t.duty_liable = 1 AND (t.liquid_ml IS NULL OR t.duty_pence IS NULL)))';
-    /** The admitted items a page of Admitted items lists (#26). */
+    /** The admitted items a page of Allowed items lists (#26; "Admitted items" until CW-1306, BE19). */
     public const ITEMS_PAGE = 100;
+    /** The item names a record's row on its list says (then "and 2 more"). */
+    public const ITEMS_SHOWN = 2;
+    /** By item: the places named in a row (CW-1306, BE26); then "and N more". */
+    public const PLACES_SHOWN = 6;
     /** The kinds of the records' list pages and their paths under /ui/bond. */
     public const KIND_PATH = ['put_in' => 'put-ins', 'take_out' => 'take-outs', 'move' => 'moves', 'count' => 'counts', 'correction' => 'corrections'];
 
@@ -68,6 +73,26 @@ final class BondViews
     }
 
     /**
+     * What is in every place now (CW-1306, BE16): the $each items with the most units of each place, and how many more it holds. ONE statement for the
+     * whole Places page, never one per place.
+     *
+     * @return array<int, array{items: list<array{name: string, units: int}>, more: int}> place id => what it holds (a place that holds nothing is not in it)
+     */
+    public function contents(int $bondId, int $each = 2): array
+    {
+        $out = [];
+        foreach ($this->db->all('SELECT t.place_id, t.name, t.qty, t.n FROM (SELECT s.place_id, k.name, s.qty, COUNT(*) OVER (PARTITION BY s.place_id) AS n, '
+            . 'ROW_NUMBER() OVER (PARTITION BY s.place_id ORDER BY s.qty DESC, k.name, k.id) AS nth FROM bond_stock s JOIN bond_place p ON p.id = s.place_id JOIN sku k ON k.id = s.sku_id '
+            . 'WHERE p.warehouse_id = ? AND s.qty > 0) t WHERE t.nth <= ? ORDER BY t.place_id, t.nth', [$bondId, max(1, $each)]) as $r) {
+            $id = (int) $r['place_id'];
+            $out[$id] ??= ['items' => [], 'more' => 0];
+            $out[$id]['items'][] = ['name' => (string) $r['name'], 'units' => (int) $r['qty']];
+            $out[$id]['more'] = max(0, (int) $r['n'] - count($out[$id]['items']));
+        }
+        return $out;
+    }
+
+    /**
      * Each bay the bond has, with its top level (round 2, Codex M5): its own grouped read of the levels (bond_place.sort_key = bay number x 1000
      * + level x 100 + line), never taken from the places list, so the free bays and each bay's next level are right however long the list.
      *
@@ -100,31 +125,49 @@ final class BondViews
     /**
      * What each place holds now (qty > 0), places in the walking order then the items by name; $q finds a place code or name, an item's code or name.
      *
-     * @return list<array{place_id: int, place: string, place_name: string, sku_id: int, code: string, name: string, barcode: ?string, qty: int, ml: ?string, ml_total: ?string}>
+     * @return list<array{place_id: int, place: string, place_name: string, counting: ?int, sku_id: int, code: string, name: string, barcode: ?string, qty: int, ml: ?string, ml_total: ?string}>
      */
     public function stockByPlace(int $bondId, string $q = '', int $limit = self::PAGE_ROWS, int $offset = 0): array
     {
-        [$where, $args] = self::find($q, ['p.code', 'p.name', 'k.code', 'k.name']);
-        $rows = $this->db->all('SELECT p.id AS place_id, p.code AS place, p.name AS place_name, k.id AS sku_id, k.code, k.name, s.qty, c.liquid_ml, '
+        [$where, $args] = self::find($q, ['p.code', 'p.name', 'k.code', 'k.name'], true);
+        $rows = $this->db->all('SELECT p.id AS place_id, p.code AS place, p.name AS place_name, p.open_count_doc_id, k.id AS sku_id, k.code, k.name, s.qty, c.liquid_ml, '
             . '(SELECT MIN(b.barcode) FROM sku_barcode b WHERE b.sku_id = k.id AND b.is_usable = 1) AS barcode '
             . 'FROM bond_stock s JOIN bond_place p ON p.id = s.place_id JOIN sku k ON k.id = s.sku_id LEFT JOIN item_card c ON c.sku_id = k.id '
             . "WHERE p.warehouse_id = ? AND s.qty > 0{$where} ORDER BY p.sort_key, p.id, k.name, k.id LIMIT " . max(1, $limit) . ' OFFSET ' . max(0, $offset), [$bondId, ...$args]);
         return array_map(static fn (array $r): array => ['place_id' => (int) $r['place_id'], 'place' => (string) $r['place'], 'place_name' => (string) $r['place_name'],
-            'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'], 'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'],
+            'counting' => $r['open_count_doc_id'] === null ? null : (int) $r['open_count_doc_id'], 'sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'], 'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'],
             'qty' => (int) $r['qty'], 'ml' => self::ml($r['liquid_ml']), 'ml_total' => self::mlTotal((int) $r['qty'], $r['liquid_ml'])], $rows);
     }
 
     /**
-     * Each item the bond holds or ever held while admitted: units now in its places, the places, and its ml (today's card: what is there now).
+     * Where one item stands in the bond (CW-1306 BE20: the item page's cell): the codes of the first $show places that hold it now, in the walking order,
+     * how many hold it in all (BE29), and whether the bond may hold it (an open admission).
      *
-     * @return list<array{sku_id: int, code: string, name: string, barcode: ?string, units: int, places: int, ml: ?string, ml_total: ?string, admitted: bool}>
+     * @return array{places: list<string>, count: int, allowed: bool}
+     */
+    public function whereIs(int $bondId, int $skuId, int $show): array
+    {
+        $rows = $this->db->all('SELECT p.code, COUNT(*) OVER () AS n FROM bond_stock s JOIN bond_place p ON p.id = s.place_id '
+            . 'WHERE p.warehouse_id = ? AND s.sku_id = ? AND s.qty > 0 ORDER BY p.sort_key, p.id LIMIT ' . max(1, $show), [$bondId, $skuId]);
+        return ['places' => array_map('strval', array_column($rows, 'code')), 'count' => (int) ($rows[0]['n'] ?? 0),
+            'allowed' => $this->db->value('SELECT 1 FROM bond_item WHERE active_sku_id = ?', [$skuId]) !== null];
+    }
+
+    /**
+     * Each item the bond holds or ever held while admitted: units now in its places, the places (`places` how many, `at` the first PLACES_SHOWN of them in
+     * the walking order: CW-1306, BE26), and its ml (today's card: what is there now). `counting`: the count sheet of its first place when every place that
+     * holds it is being counted (nothing can leave it now: BE29), else null.
+     *
+     * @return list<array{sku_id: int, code: string, name: string, barcode: ?string, units: int, places: int, at: list<array{code: string, units: int}>, counting: ?int, ml: ?string, ml_total: ?string, admitted: bool}>
      */
     public function stockByItem(int $bondId, string $q = ''): array
     {
-        [$where, $args] = self::find($q, ['k.code', 'k.name']);
+        [$where, $args] = self::find($q, ['k.code', 'k.name'], true);
         $rows = $this->db->all('SELECT k.id AS sku_id, k.code, k.name, c.liquid_ml, '
             . '(SELECT MIN(b.barcode) FROM sku_barcode b WHERE b.sku_id = k.id AND b.is_usable = 1) AS barcode, '
             . 'COALESCE(SUM(s.qty), 0) AS units, COUNT(DISTINCT IF(s.qty > 0, s.place_id, NULL)) AS places, '
+            . "GROUP_CONCAT(IF(s.qty > 0, CONCAT(p.code, ' ', s.qty), NULL) ORDER BY p.sort_key, p.id SEPARATOR ',') AS at_places, "
+            . 'IF(SUM(s.qty > 0 AND p.open_count_doc_id IS NULL) = 0, SUBSTRING_INDEX(GROUP_CONCAT(IF(s.qty > 0, p.open_count_doc_id, NULL) ORDER BY p.sort_key, p.id), \',\', 1), NULL) AS counting, '
             . '(SELECT COUNT(*) FROM bond_item i WHERE i.active_sku_id = k.id) AS admitted '
             . 'FROM sku k LEFT JOIN item_card c ON c.sku_id = k.id '
             . 'LEFT JOIN (bond_stock s JOIN bond_place p ON p.id = s.place_id AND p.warehouse_id = ?) ON s.sku_id = k.id '
@@ -132,8 +175,18 @@ final class BondViews
             . "WHERE p2.warehouse_id = ? AND s2.sku_id = k.id AND s2.qty > 0)){$where} GROUP BY k.id, k.code, k.name, c.liquid_ml ORDER BY COALESCE(SUM(s.qty), 0) > 0 DESC, k.name, k.id LIMIT "
             . self::PAGE_ROWS, [$bondId, $bondId, ...$args]);
         return array_map(static fn (array $r): array => ['sku_id' => (int) $r['sku_id'], 'code' => (string) ($r['code'] ?? ''), 'name' => (string) $r['name'],
-            'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'], 'units' => (int) $r['units'], 'places' => (int) $r['places'], 'ml' => self::ml($r['liquid_ml']),
+            'barcode' => $r['barcode'] === null ? null : (string) $r['barcode'], 'units' => (int) $r['units'], 'places' => (int) $r['places'],
+            'at' => self::firstPlaces((string) ($r['at_places'] ?? '')), 'counting' => $r['counting'] === null ? null : (int) $r['counting'], 'ml' => self::ml($r['liquid_ml']),
             'ml_total' => self::mlTotal((int) $r['units'], $r['liquid_ml']), 'admitted' => (int) $r['admitted'] > 0], $rows);
+    }
+
+    /** "A1-2 4500,A2 1000,...": the first PLACES_SHOWN of them (the database may cut the end of a very long list, never these). @return list<array{code: string, units: int}> */
+    private static function firstPlaces(string $list): array
+    {
+        return $list === '' ? [] : array_map(static function (string $one): array {
+            [$code, $units] = explode(' ', $one);
+            return ['code' => $code, 'units' => (int) $units];
+        }, array_slice(explode(',', $list), 0, self::PLACES_SHOWN));
     }
 
     /** @return array{units: int, places: int, items: int} the bond's totals now */
@@ -154,9 +207,9 @@ final class BondViews
     public function admitted(int $bondId, string $q = '', int $page = 0): array
     {
         $page = max(0, $page);
-        [$where, $args] = self::find($q, ['k.code', 'k.name']);
+        [$where, $args] = self::find($q, ['k.code', 'k.name'], true);
         if ($where !== '') {
-            $where = substr($where, 0, -1) . ' OR EXISTS (SELECT 1 FROM sku_barcode b WHERE b.sku_id = k.id AND b.barcode = ?))';
+            $where = substr($where, 0, -1) . ' OR EXISTS (SELECT 1 FROM sku_barcode b WHERE b.sku_id = k.id AND b.barcode = ?))'; // also one no longer in use
             $args[] = trim($q);
         }
         $rows = $this->db->all('SELECT i.id, i.sku_id, k.code, k.name, i.admitted_at, i.admitted_actor, ua.display_name AS admitted_name, i.note, i.withdrawn_at, '
@@ -189,8 +242,43 @@ final class BondViews
             $this->db->all('SELECT i.sku_id, k.code, k.name FROM bond_item i JOIN sku k ON k.id = i.sku_id WHERE i.withdrawn_at IS NULL ORDER BY k.name, k.id LIMIT 2000'));
     }
 
+    /** What a line stands at: its units less what was put right since (CW-1306, BE22: what a correction starts from); 0 for no such line. */
+    public function standing(int $lineId): int
+    {
+        return (int) ($this->db->value("SELECT CAST(l.qty AS SIGNED) - COALESCE((SELECT SUM(cl.qty) FROM bond_line cl JOIN bond_doc cd ON cd.id = cl.doc_id "
+            . "WHERE cd.kind = 'correction' AND cd.status = 'posted' AND cd.corrects_line_id = l.id), 0) FROM bond_line l WHERE l.id = ?", [$lineId]) ?? 0);
+    }
+
     /**
-     * An item named on a form: its CW number (CW-000123, as the form's list writes it, with or without its name after it) or a usable barcode.
+     * The items of $ids the bond may hold (an open admission) or holds now: what a form may name to anyone who opens it (CW-1306, BE24: changing the number
+     * in ?sku= named any CW item to the bond keeper).
+     *
+     * @param list<int> $ids
+     * @return list<int>
+     */
+    public function known(int $bondId, array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $i): bool => $i > 0)));
+        if ($ids === []) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        return array_map('intval', $this->db->column("SELECT i.active_sku_id FROM bond_item i WHERE i.active_sku_id IN ({$in}) UNION SELECT s.sku_id FROM bond_stock s "
+            . "JOIN bond_place p ON p.id = s.place_id WHERE p.warehouse_id = ? AND s.qty > 0 AND s.sku_id IN ({$in})", [...$ids, $bondId, ...$ids]));
+    }
+
+    /**
+     * The item a form's text names by its CW number as CW writes it ("CW-000123", then nothing or a space and any words), or null. The one rule for what is
+     * booked (skuFromText) and for what a form that comes back shows (BondController; app.js, bond-easy's parts(), reads the same): "CW-12",
+     * "CW-12-34" and "CW-000012-34" are no item (BE29).
+     */
+    public static function cwNumber(string $text): ?int
+    {
+        return preg_match('/^CW-(?!000000)(\d{6}|[1-9]\d{6,8})(?=\s|$)/iDu', trim($text), $m) === 1 ? (int) $m[1] : null;
+    }
+
+    /**
+     * An item named on a form: its CW number (cwNumber(): CW-000123, as the form's list writes it, with or without its name after it) or a usable barcode.
      * null when nothing matches.
      */
     public function skuFromText(string $text): ?int
@@ -199,12 +287,14 @@ final class BondViews
         if ($text === '') {
             return null;
         }
-        if (preg_match('/^(CW-\d{6,})\b/i', $text, $m) === 1) {
-            $id = $this->db->value('SELECT id FROM sku WHERE code = ?', [strtoupper($m[1])]);
+        $no = self::cwNumber($text);
+        if ($no !== null) {
+            $id = $this->db->value('SELECT id FROM sku WHERE code = ?', [sprintf('CW-%06d', $no)]);
             return $id === null ? null : (int) $id;
         }
         if (preg_match('/^\d{6,20}$/D', $text) === 1) {
-            $id = $this->db->value('SELECT sku_id FROM sku_barcode WHERE barcode = ? AND is_usable = 1', [$text]);
+            // CW-1306 (BE5): a barcode is kept without the zeros at its front (Gtin::key); a scanner may send them
+            $id = $this->db->value('SELECT sku_id FROM sku_barcode WHERE barcode IN (?, ?) AND is_usable = 1 ORDER BY barcode = ? DESC LIMIT 1', [$text, Gtin::key($text) ?? $text, $text]);
             return $id === null ? null : (int) $id;
         }
         return null;
@@ -217,22 +307,29 @@ final class BondViews
      */
     public function placeFromText(int $bondId, string $text): ?int
     {
+        $named = self::placeNamed($text);
+        $p = $named === null ? null : $this->db->one('SELECT id, name FROM bond_place WHERE warehouse_id = ? AND code = ?', [$bondId, $named['code']]);
+        return $p === null || !self::isPlaceNamed($named, (string) $p['name']) ? null : (int) $p['id'];
+    }
+
+    /** What a text names as a place, by placeFromText's rule: its whole code, and the text after it; null when it is no place's code. @return array{code: string, rest: string}|null */
+    public static function placeNamed(string $text): ?array
+    {
         if (preg_match('/^\s*([A-Za-z]{1,2}[1-9](?:-[1-9]\d?)?)(?:\s+(.*?))?\s*$/sDu', $text, $m) !== 1) {
             return null;
         }
-        $p = $this->db->one('SELECT id, name FROM bond_place WHERE warehouse_id = ? AND code = ?', [$bondId, strtoupper($m[1])]);
-        if ($p === null) {
-            return null;
-        }
-        $rest = trim((string) preg_replace('/\s+/u', ' ', $m[2] ?? ''));
-        if ($rest !== '' && mb_strtolower($rest) !== mb_strtolower(trim((string) $p['name'])) && strtoupper($rest) !== strtoupper($m[1])) {
-            return null;
-        }
-        return (int) $p['id'];
+        return ['code' => strtoupper($m[1]), 'rest' => trim((string) preg_replace('/\s+/u', ' ', $m[2] ?? ''))];
+    }
+
+    /** Whether the text after the code is the place's own name (or its code again, or nothing). @param array{code: string, rest: string} $named */
+    public static function isPlaceNamed(array $named, string $name): bool
+    {
+        return $named['rest'] === '' || mb_strtolower($named['rest']) === mb_strtolower(trim($name)) || strtoupper($named['rest']) === $named['code'];
     }
 
     /**
-     * The records of one kind, newest first, with their lines summed: number, when, who, lines, units, the items (first three names).
+     * The records of one kind, newest first, with their lines summed: number, when, who, lines, units, the items (the first ITEMS_SHOWN names, in
+     * full, one under the other: CW-1306, BE14).
      * $from / $to: UK days (posted, or opened for a count).
      *
      * @return list<array<string, mixed>>
@@ -244,9 +341,9 @@ final class BondViews
         }
         [$where, $args] = self::period('COALESCE(d.posted_at, d.created_at)', $from, $to);
         if ($q !== '') {
-            $where .= ' AND (d.number LIKE ? OR EXISTS (SELECT 1 FROM bond_line l2 JOIN sku k2 ON k2.id = l2.sku_id WHERE l2.doc_id = d.id AND (k2.code LIKE ? OR k2.name LIKE ?)))';
-            $like = '%' . addcslashes($q, '%_\\') . '%';
-            array_push($args, $like, $like, $like);
+            [$items, $of] = self::find($q, ['k.code', 'k.name'], true);
+            $where .= " AND (d.number LIKE ? OR EXISTS (SELECT 1 FROM bond_line l2 JOIN sku k ON k.id = l2.sku_id WHERE l2.doc_id = d.id{$items}))";
+            array_push($args, '%' . addcslashes($q, '%_\\') . '%', ...$of);
         }
         $rows = $this->db->all('SELECT d.id, d.number, d.kind, d.status, d.created_at, d.posted_at, d.release_list, d.reason, d.note, d.place_id, d.corrects_line_id, '
             . 'COALESCE(up.display_name, uc.display_name) AS who_name, COALESCE(d.posted_actor, d.created_actor) AS who_actor, pl.code AS place, '
@@ -260,7 +357,7 @@ final class BondViews
             return ['id' => (int) $r['id'], 'number' => (string) $r['number'], 'kind' => (string) $r['kind'], 'status' => (string) $r['status'],
                 'at' => (string) ($r['posted_at'] ?? $r['created_at']), 'who' => self::who($r['who_name'], $r['who_actor']), 'release_list' => (int) $r['release_list'] === 1,
                 'reason' => $r['reason'], 'note' => $r['note'], 'place' => $r['place'], 'lines' => (int) $r['lines_n'], 'units' => (int) $r['units'],
-                'items' => array_slice($items, 0, 3), 'more_items' => max(0, count($items) - 3), 'differences' => (int) $r['differences']];
+                'items' => array_slice($items, 0, self::ITEMS_SHOWN), 'more_items' => max(0, count($items) - self::ITEMS_SHOWN), 'differences' => (int) $r['differences']];
         }, $rows);
     }
 
@@ -343,11 +440,9 @@ final class BondViews
     private function takeOutSql(?string $from, ?string $to, string $q): array
     {
         [$where, $args] = self::period('d.posted_at', $from, $to);
-        if ($q !== '') {
-            $where .= ' AND (d.number LIKE ? OR k.code LIKE ? OR k.name LIKE ?)';
-            $like = '%' . addcslashes($q, '%_\\') . '%';
-            array_push($args, $like, $like, $like);
-        }
+        [$found, $of] = self::find($q, ['d.number', 'k.code', 'k.name'], true);
+        $where .= $found;
+        array_push($args, ...$of);
         $sql = 'SELECT l.*, d.number, d.kind, d.posted_at, d.posted_actor, d.release_list, u.display_name AS who_name, k.code, k.name, pf.code AS from_code, '
             . 'pt.code AS to_code, od.number AS corrects '
             . 'FROM bond_line l JOIN bond_doc d ON d.id = l.doc_id JOIN sku k ON k.id = l.sku_id LEFT JOIN staff_user u ON u.id = d.posted_by '
@@ -366,11 +461,9 @@ final class BondViews
     public function journal(?string $from, ?string $to, string $q = '', int $limit = self::PAGE_ROWS, int $offset = 0, bool $oldestFirst = false): array
     {
         [$where, $args] = self::period('j.at', $from, $to);
-        if ($q !== '') {
-            $where .= ' AND (d.number LIKE ? OR p.code LIKE ? OR k.code LIKE ? OR k.name LIKE ?)';
-            $like = '%' . addcslashes($q, '%_\\') . '%';
-            array_push($args, $like, $like, $like, $like);
-        }
+        [$found, $of] = self::find($q, ['d.number', 'p.code', 'k.code', 'k.name'], true);
+        $where .= $found;
+        array_push($args, ...$of);
         $rows = $this->db->all('SELECT j.id, j.at, j.delta, j.qty_after, j.ledger_id, j.main_ledger_id, j.actor, u.display_name AS who_name, d.id AS doc_id, d.number, d.kind, '
             . 'l.line_no, l.liquid_ml, l.duty_liable, l.pence_per_ml, l.duty_pence, l.trial, p.code AS place, k.id AS sku_id, k.code, k.name, '
             . '(SELECT MIN(b.barcode) FROM sku_barcode b WHERE b.sku_id = k.id AND b.is_usable = 1) AS barcode '
@@ -518,18 +611,28 @@ final class BondViews
     }
 
     /**
-     * " AND (a LIKE ? OR b LIKE ?)" for a search box; '' when empty.
+     * " AND (a LIKE ? OR b LIKE ?)" for a search box; '' when empty. $items: the statement has the item as `k`, and what the dropdowns find is found here
+     * too (CW-1306, BE26: words in any order, a barcode, a CW number however it is written); it only adds to what the columns find. A place's code ("A1",
+     * "A1-", "E2") is searched as it is written only (BE28): with the spaces of a name taken out "A1" is found in "Banana 10mg".
+     * ("CW1" is a CW number, not the bay CW.)
      *
      * @param list<string> $columns fixed column names
-     * @return array{0: string, 1: list<string>}
+     * @return array{0: string, 1: list<int|string>}
      */
-    private static function find(string $q, array $columns): array
+    private static function find(string $q, array $columns, bool $items = false): array
     {
         $q = trim($q);
         if ($q === '') {
             return ['', []];
         }
         $like = '%' . addcslashes($q, '%_\\') . '%';
-        return [' AND (' . implode(' OR ', array_map(static fn (string $c): string => "{$c} LIKE ?", $columns)) . ')', array_fill(0, count($columns), $like)];
+        $or = array_map(static fn (string $c): string => "{$c} LIKE ?", $columns);
+        $args = array_fill(0, count($columns), $like);
+        $of = $items && preg_match('/^(?!CW)[A-Z]{1,2}\d(-\d{0,2})?$/iD', $q) !== 1 ? BondChoices::matches($q) : null;
+        if ($of !== null) {
+            $or[] = $of[0];
+            array_push($args, ...$of[1]);
+        }
+        return [' AND (' . implode(' OR ', $or) . ')', $args];
     }
 }

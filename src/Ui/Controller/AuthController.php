@@ -30,12 +30,15 @@ final class AuthController
     private const MAX_TYPED_PASSWORD = 1024;
     /** The longest page path carried through the sign-in. */
     private const MAX_BACK = 512;
-    /** Addresses never returned to: the sign-in pages themselves, and downloads (a file, not a page to land on). */
-    private const NO_BACK = '#^/ui/(login|logout|password|enrol|new-code)(/|\?|$)|^/ui/(files|assets)/|(\.(csv|pdf|xlsx|css|js)|/pdf)(\?|$)#';
+    /** Paths never returned to (without their query): the sign-in pages themselves, and downloads (a file, not a page to land on). */
+    private const NO_BACK = '#^/ui/(login|logout|password|enrol|new-code)(/|$)|^/ui/(files|assets)/|(\.(csv|pdf|xlsx|css|js)|/pdf|/file)$#D';
 
     public function loginForm(Context $ctx): HtmlResponse
     {
         $why = $ctx->req->param('why');
+        if ($why === null && $ctx->sessionEnded()) {
+            $why = 'signed_out'; // a link from outside (OL1): only this request brought the cookie of the session that ended
+        }
         return $this->form($ctx, '', null, 200, in_array($why, ['signed_out', 'lost', 'password_changed'], true) ? $why : null, self::safeBack($ctx->req->param('back')));
     }
 
@@ -69,7 +72,7 @@ final class AuthController
         if (preg_match('#^/ui/[A-Za-z0-9._~/-]*(\?[A-Za-z0-9._~%&=+-]*)?$#D', $path) !== 1 || str_contains($path, '//') || str_contains($path, '/.')) {
             return null;
         }
-        if (preg_match('#^/ui/?(\?|$)#', $path) === 1 || preg_match(self::NO_BACK, $path) === 1) {
+        if (preg_match('#^/ui/?(\?|$)#', $path) === 1 || preg_match(self::NO_BACK, explode('?', $path, 2)[0]) === 1) {
             return null;
         }
         return $path;

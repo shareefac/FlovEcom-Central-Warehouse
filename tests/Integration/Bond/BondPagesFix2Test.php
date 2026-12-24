@@ -16,7 +16,7 @@ use CW\Ui\Words;
  * CW-1279 fix round 2 through the real /ui kernel (the Codex final review, review/codex_final2.txt; docs/decisions.md BW43-): a count sheet is
  * blind until a COMPLETE count differs, keeps every typed line and is refused whole when longer than a count takes (#3, #16); a sheet posted
  * meanwhile with other figures is a conflict, the same sheet sent twice its result (#15); a level whose lines are all off is a place to count and
- * to put stock on (#17); the switch's form must say which way and the version it showed (#22); Admitted items has a search and pages (#26).
+ * to put stock on (#17); the switch's form must say which way and the version it showed (#22); Allowed items has a search and pages (#26).
  */
 final class BondPagesFix2Test extends KernelUiTestCase
 {

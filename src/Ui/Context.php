@@ -95,6 +95,16 @@ final class Context
         return $this->sessions ??= new Sessions($this->db);
     }
 
+    /**
+     * Nobody is signed in, but the browser brought the cookie of a session that was (away too long, too old, signed out or switched off
+     * elsewhere): the sign-in page says why (plan F056). A cookie nobody issued is the same as none.
+     */
+    public function sessionEnded(): bool
+    {
+        $id = $this->who === null ? Sessions::idOf($this->req->cookie(Kernel::SESSION_COOKIE)) : null;
+        return $id !== null && $this->db->value('SELECT 1 FROM staff_session WHERE id = ?', [$id]) !== null;
+    }
+
     /** @var array{0: ?string}|null the switch of the code, read once per request (codeOffUntil()) */
     private ?array $codeOff = null;
 

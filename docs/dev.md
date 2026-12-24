@@ -1420,6 +1420,7 @@ ONE layer of keys (one table, one listener) and a panel of them on every page.
 | Ctrl+P | a saved order | its PDF (elsewhere the browser prints) |
 | ? when not typing; Ctrl+/ | every page | the panel "Keyboard shortcuts" |
 | Up / Down, then Enter | the orders' and invoices' lists | mark a row, open it |
+| a letter, a figure or # when not typing | New take-out | the scan box takes it: a label scanned with the cursor in no field (SC4) |
 
 Never taken: Ctrl+N / T / W / Tab, Ctrl+Shift+N / T / Delete, Alt+D / E / F, the F keys, Delete or Backspace alone.
 
@@ -1644,6 +1645,17 @@ The poll of an open draft order and the rule that it keeps no session alive. Not
 | `bin/p2g_pull.php`, `deploy/*/cw-*.cron` | the job and its two cron lines (per account) |
 | `src/Ui/Controller/Parcel2GoController.php`, `views/profit_parcel_{labels,keys}.php` | Profit > Delivery bills > Parcel2Go and its write-only key page |
 | `tests/Unit/P2g{Api,Csv,Invoice}Test.php`, `tests/Integration/Profit/Parcel2GoTest.php`, `tests/Integration/UiKernel/Parcel2GoScreensTest.php`, `Migration0085Test` | the tests (Parcel2Go never called: `tests/Support/{P2gFixtures,FakeP2gHttp,FakePdfText}.php`) |
+
+
+## New take-out's scan bar, driven key by key (CW-1308; docs/decisions.md SC1-SC15)
+
+No PHP test runs `app.js`. **Required after every change of its blocks `bond-easy` or `scan-take-out`, and before they go live:** the run below, all of it, with
+`0 failed`. It types what a scanner types into the page the real kernel drew and reads the cursor, the lines, the units and what was saved.
+
+| Where | What |
+|---|---|
+| `tools/bond/js/BondScanServeTest.php` | the server: the real kernel on a TEST schema, HTTP on 127.0.0.1:18738 (in no suite, run by its path): `CW_SECONDS=420 php vendor/bin/phpunit tools/bond/js/BondScanServeTest.php`. Red when the kernel logged a program error |
+| `tools/bond/js/scan.js`, `client.js` | the run: `CW_JSDOM=<jsdom's folder> node tools/bond/js/scan.js [sections]` (node 18, jsdom 22; `CW_PORT`, `CW_APP` for another port or app.js), on the same machine or through a tunnel to that port; a fresh server for each full run. Then `curl http://127.0.0.1:18738/__stop` |
 
 
 ## The staff chat (CW-1271, 0105; `docs/decisions.md` CH1-CH75)
