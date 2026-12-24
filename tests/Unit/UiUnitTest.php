@@ -1748,7 +1748,7 @@ final class UiUnitTest extends TestCase
         };
         self::assertStringContainsString('display: flex; flex-direction: row; flex-wrap: wrap; align-items: center;', $rule('form.bi-find'));
         self::assertStringContainsString('flex: 1 1 280px;', $rule('form.bi-find > input[type="search"]'));
-        self::assertStringContainsString('flex: none;', $rule('form.bi-find > .bi-filters'));
+        self::assertStringContainsString('flex: 0 1 auto; max-width: 100%;', $rule('form.bi-find > .bi-filters'), 'its own width, never wider than the row (CW-1313)');
         self::assertSame(0, preg_match('/form\.bi-find \{[^}]*flex-direction: column/', $css), 'not stacked');
     }
 

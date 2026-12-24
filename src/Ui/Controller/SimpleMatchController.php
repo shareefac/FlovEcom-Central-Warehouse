@@ -462,9 +462,11 @@ final class SimpleMatchController
             foreach ($stores as $si => $s) {
                 $items = $by[$id][(int) $s['id']] ?? [];
                 if ($s['kind'] === ChannelKind::ORDERS_ONLY) {
-                    $sold = isset($byNumber['shops'][(int) $s['id']]) ? ($byNumber['items'][$id][(int) $s['id']] ?? false) : $items !== [];
+                    $told = isset($byNumber['shops'][(int) $s['id']]);
+                    $asked = $byNumber['items'][$id][(int) $s['id']] ?? null;
+                    $sold = $told ? $asked === true : $items !== [];
                     $out[] = ['store' => (string) $s['name'], 'channel' => (string) $s['code'], 'items' => [], 'said' => null, 'add' => null,
-                        'own' => $sold ? Words::ITEM_PAGE['by_number'] : ucfirst(Words::ITEM_SELLS['not_sold'])];
+                        'own' => $sold ? Words::ITEM_PAGE['by_number'] : ucfirst(Words::ITEM_SELLS[$told && ($asked === false || $items !== []) ? 'gone' : 'not_sold'])];
                     continue;
                 }
                 $here = $said !== null && $said['sku'] === $id && $said['channel'] === (string) $s['code'] ? $said : null;

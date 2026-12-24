@@ -14,7 +14,7 @@ use CW\Ui\Html;
 use CW\Ui\HtmlResponse;
 
 /**
- * "Save the name" on the item page (POST /ui/items/{id}/name, catalogue.edit; docs/decisions.md IR1-IR4): the Name part's form sends the new
+ * Save under the name on the item page (POST /ui/items/{id}/name, catalogue.edit; docs/decisions.md IR1-IR4): the Name part's form sends the new
  * name and the name the page showed (`name_was`); CW\Catalogue\ItemNames renames the item in one transaction (checking the person again) under
  * the form's key (FormOnce: the same form sent twice renames once). A refusal draws the item page again with its words on top, the Name part
  * open, what was typed kept and the same key (a refusal stores nothing); after a 409 the page shows the name the item has now.

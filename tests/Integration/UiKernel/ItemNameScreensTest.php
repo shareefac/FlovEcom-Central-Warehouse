@@ -14,7 +14,7 @@ use CW\Ui\Words;
 /**
  * Changing an item's name on its page through the real /ui kernel as cw_app (docs/decisions.md IR1-IR6): the Name part of Details with
  * "Change the name" for the catalogue team only (catalogue.edit; a buyer, admin and auditor see the name and no form, and are refused 403
- * when they POST anyway); Save the name (one effect per form), its notice and the line in the page's history; every refusal in words with
+ * when they POST anyway); Save (one effect per form), its notice and the line in the page's history; every refusal in words with
  * what was typed kept and the form open (empty, too long, hidden characters; 409 when someone renamed it meanwhile, the page showing the
  * name it has now; an item joined into another); the same name writes nothing; Find by a name it had; markup that fits a 390 px phone.
  */
@@ -226,7 +226,7 @@ final class ItemNameScreensTest extends KernelUiTestCase
         self::assertSame(Words::ITEM_NAME['save'], self::squash($xp->evaluate('string(.//button[@type="submit"])', $form)));
         self::assertSame(0, $xp->query('.//script | .//*[@style]', $form)->length);
         $css = (string) file_get_contents(dirname(__DIR__, 3) . '/public/ui/assets/app.css');
-        self::assertMatchesRegularExpression('/@container \(max-width: 640px\) \{[^}]*form\.item-name-form button \{ width: 100%; \}/s', $css, 'the button is the phone\'s width');
+        self::assertMatchesRegularExpression('/@container \(max-width: 640px\) \{[^@]*form\.item-name-form > p\.actions > \.btn \{ flex: 1 1 0; \}/', $css, 'Save and Cancel share the row under the box on a phone');
         self::assertDoesNotMatchRegularExpression('/\.item-name-form[^{]*\{[^}]*\b(min-)?width: \d{3,}px/', $css, 'nothing wider than a phone');
     }
 

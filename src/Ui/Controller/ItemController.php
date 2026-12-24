@@ -486,7 +486,7 @@ final class ItemController
         $me = $ctx->me();
         $merged = $sku['merged_into_sku_id'] !== null;
         $supply = self::mainSupply($ctx, $id);
-        $sells = self::sells($ctx, $id);
+        $sells = self::sells($ctx, $id, $merged);
         $selling = array_filter($sells, static fn (array $s): bool => in_array($s['state'], ['on_sale', 'matched'], true)) !== [];
         [$tone, $status] = match (true) {
             $merged => ['off', Words::ITEM['st_merged']],
@@ -603,11 +603,12 @@ final class ItemController
      * and on sale (its website state as CW\Mapping\SiteState reads it, not too old), matched but not on sale (the store's word for it), matched
      * with its state not known, on hold (every matched variant there quarantined), waiting for a second OK, suggested, not linked. By Item's
      * own read of an item's cells (Queries::productCells).
-     * CW-1313 (OI3): an orders_only shop is linked by CW's own numbers, so its state is what its own link asks for (byNumber()).
+     * CW-1313 (OI3): an orders_only shop is linked by CW's own numbers, so its state is what its own link asks for (byNumber()); not on the page of an item
+     * joined into another ($merged): the kept item has the note, and this page says "not linked" there as it does for the websites.
      *
      * @return list<array{store: string, own: bool, state: string, text: string, tone: string}>
      */
-    private static function sells(Context $ctx, int $id): array
+    private static function sells(Context $ctx, int $id, bool $merged): array
     {
         $q = $ctx->queries();
         $cells = $q->productCells([$id]);
@@ -621,7 +622,7 @@ final class ItemController
             $matched = $mine($cells['matched']);
             $arg = null;
             $own = $store['kind'] === ChannelKind::ORDERS_ONLY;
-            if ($own && isset($q->askedShops()[$cid])) {
+            if ($own && !$merged && isset($q->askedShops()[$cid])) {
                 $state = self::byNumber($ctx, $id, $asked[$cid] ?? null, $matched !== []);
             } elseif ($matched !== []) {
                 $live = array_values(array_filter($matched, static fn (array $r): bool => $r['status'] !== 'quarantined'));
@@ -803,6 +804,8 @@ final class ItemController
                 'note' => $st['own'] && in_array($st['state'], ['on_sale', 'matched', 'stopped'], true) ? Words::ITEM_PAGE['by_number'] : null,
                 'match' => !$st['own'] && $mine === [] && $decide && isset($codes[$st['store']])
                     ? Html::url('/ui/review/products/' . $id . '/map', ['channel' => $codes[$st['store']]]) : null,
+                // the label is not drawn beside "Match…", so the link says what is there already
+                'match_tip' => in_array($st['state'], ['waiting', 'suggested'], true) ? $st['text'] : null,
             ];
         }
         return $out;

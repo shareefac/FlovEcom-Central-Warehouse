@@ -2981,16 +2981,20 @@ write-once storage), so the way back does not need CW on the day. It is set up w
   options (up to 200 per call) and gets, per code, the figure the three websites are told (on hand + on its way - paid not sent - held, at
   Main), whether it may be sold (`blocked` by its item card / `stopped` = not for sale; `unknown_item` / `own_item` = no figure) and the feed
   head. The link works out the site's figure from it and writes only what changed.
-- CW keeps NO switch for it: channel `hayativapes` stays kind orders_only with its site writer off (invariant OO3); the route only reads
-  (one read-only consistent snapshot: no row lock, no row written, no Idempotency-Key), answers in every mode and only to the orders_only shop (a website gets 403). A website's
+- CW keeps NO switch for it: channel `hayativapes` stays kind orders_only with its site writer off (invariant OO3); the route works its answer
+  out by reading only (one read-only consistent snapshot: no row lock, no Idempotency-Key), then notes which items were asked for (`orders_only_item`, at
+  most once an hour each, `docs/decisions.md` OI2), answers in every mode and only to the orders_only shop (a website gets 403). A website's
   stock is unchanged: the feed's figure SQL is the same text as before.
 - To stop the writes at once: the link's stop file on the SHOP server (`<state_dir>/woo_site_stock.stop`; see the connector's README), not
   anything in CW. The way back for the site's figures is the link's `--restore-before`. CW needs NO rollback for either: nothing in CW changed
   state. A CW code rollback to a release without the route makes the link stop writing (it gets 404 `not_found` and says `cw_route_missing`).
 - The link's heartbeat may carry a small `stock` object (mode, due, errors, oldest_due_sec, last_ok_at): CW keeps it in channel_health.payload
   like the rest of the heartbeat and shows nothing new for it in this release.
-- Looking at one item by hand (read only, the test box or with the shop's key): the answer for a code is the same `available` as GET
-  /v1/availability gives a website's 1-unit listing of the same item; a difference is a bug (the parity test, HS3).
+- Looking at one item by hand: on the test box only (with the shop's key on production the call would note the item as one the shop sells, and the staff
+  pages would say so: OI1). The answer for a code is the same `available` as GET /v1/availability gives a website's 1-unit listing of the same item; a
+  difference is a bug (the parity test, HS3).
+- `[cw] items asked for by shop N not noted` in the error log: the staff pages' note could not be written this time. Nothing to do for the shop's stock (it
+  had its answer); the next minute's call writes it.
 
 ## PayPal rows that need a look (CW-1177; `docs/decisions.md` PPF82)
 

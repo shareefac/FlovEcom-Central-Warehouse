@@ -18095,7 +18095,7 @@ one; the hint says "at most 255 characters" and the server keeps it), a hint tha
 form's key (FormOnce: the same form twice renames once; one key for two different names: 422 in words, a new key). A refusal draws the page
 again: the words on top, the fold open, what was typed kept, the same key. Everyone else reads the name in the page's head as before.
 
-(Since CW-1314 the words "Change the name" are a pencil beside the name, and the box opens in the name's own place: IR7.)
+(Since CW-1314 the words "Change the name" are a pencil beside the name, the box opens in the name's own place and its button is "Save", with Cancel beside it: IR7.)
 
 **IR2. What a name may be (`ItemNames::clean`).** Trimmed, every run of spaces made one (a no-break space and a Unicode line separator are
 spaces); at least one character, at most 255 (`NAME_MAX` = the column's `VARCHAR(255)`, characters not bytes; a test reads the column);
@@ -26803,11 +26803,13 @@ need to only show thee variant name ... also trey clean that section a little bi
 **OI1. What a shop asks for is what it sells (`orders_only_item`, `OrdersOnlyItems`).** An orders_only shop's products carry the CW number, and its own link
 asks CW for the stock of all of them each minute (HS1). CW made a listing of an item there only at its FIRST order (HY4), so an item on sale and not
 sold yet read as not linked: 41 of 188 items of Elux Salt and 795 of 1,090 of Hayati Vapes on 24 Dec 2026. Now each ask leaves a note: shop, item (the
-kept one of a joined item), first and last time. A note, for the staff pages alone: no stock, order, listing, price or money reads it, and a commit links
+kept one of a joined item), first and last time. It asks for its private products too, and for a moment for the items of a paid order CW has not taken
+yet. An item that is some shop's own now counts on no other shop (the answer says `own_item`). A note, for the staff pages alone: no stock, order, listing, price or money reads it, and a commit links
 as before.
 
 **OI2. The note never costs the shop its answer (`note`).** After the answer is worked out and outside its snapshot: one read finds the items with no note or
-one older than an hour (`NOTE_EVERY_MIN`), and only when there are any one INSERT ... ON DUPLICATE KEY UPDATE writes them, waiting 2 seconds at most.
+one older than an hour (`NOTE_EVERY_MIN`), and only when there are any one INSERT ... ON DUPLICATE KEY UPDATE writes them, waiting 2 seconds at most
+for a row.
 Whatever goes wrong is written to the error log and left to the next minute's call. The table has no foreign key, on purpose: a child row's insert takes a
 share lock on its parents, so the shop's question could wait for an item that a count holds.
 
@@ -26815,10 +26817,12 @@ share lock on its parents, so the shop's question could wait for an item that a 
 "Sale stopped" when it does and CW answers that it may not be sold (HS3's `blocked` and `stopped`), both with "Linked by its CW number"; "Not on the site
 now" when it asked for it before, or an order took it, and does not ask now; "Not sold here" otherwise. Now = within 6 hours (`KEPT_HOURS`) of that shop's
 OWN newest ask, never of the clock: while a link stands still its picture stays, while it runs a product taken off its site drops off the same day. A shop
-that never asked goes by its listings, as before ("Matched" or "Not linked"), also without "Match…". "Selling" in the page's head counts it as any store.
+that never asked goes by its listings, as before ("Matched" or "Not linked"), also without "Match…"; so does the page of an item joined into another (the kept one has the note). "Selling" in the page's head counts it as any
+store. "Selling on the stores" lists the websites only: such a shop has no selling mode in CW (HY7), and it said "no website product matched" there.
 
 **OI4. By item and Simple matching say the same.** By item: a green tick without a link, or the plain grey chip; "on N of M stores", the filters (every, missing,
-on a store, on none) and the file count such a shop by what it asks for; the bulk bar's stores leave it out. Simple matching: the words in its cell, no box.
+on a store, on none) and the file count such a shop by what it asks for; the bulk bar's stores leave it out. Simple matching: "Linked by its CW
+number", "Not on the site now" or "Not sold here" in its cell, no box.
 The picker's, the quick match's and Simple matching's addresses answer 404 `linked_by_number` in words for such a shop. No match is lost: such a shop has no
 listing that waits for one. By item's five filters stand in a row again (each was as wide as the page) and a "+ Store" chip is one shape, not a box in a box.
 

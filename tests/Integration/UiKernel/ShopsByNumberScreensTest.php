@@ -115,6 +115,29 @@ final class ShopsByNumberScreensTest extends KernelUiTestCase
         self::assertSame('Elux Salt Sale stopped Linked by its CW number', self::cell($web->get("/ui/items/{$here}"), 'Elux Salt'));
     }
 
+    /** The rest of the item page agrees with the card: "Selling on the stores" is the websites' alone; a joined item's page and another shop's own item. */
+    public function testNoPartOfTheItemPageSaysOtherwise(): void
+    {
+        $here = $this->item('strict', 5, 'On its site');
+        self::asked($this->elux, $here);
+        $web = $this->signIn($this->uiUser('mapper'));
+        $xp = self::xp($web->get("/ui/items/{$here}"));
+        $modes = self::squash($xp->evaluate('string(//*[@id="selling-mode"])'));
+        self::assertStringContainsString('VAPEANDGO test site', $modes);
+        self::assertStringNotContainsString('Elux Salt', $modes, 'no selling mode in CW, so nothing about a match either');
+        self::assertStringNotContainsString('Hayati Vapes', $modes);
+        // Joined into another item: the kept one has the note (the shop's old number leads to it); this page says what it says of the websites
+        $kept = $this->item('strict', 5, 'Kept');
+        self::asked($this->elux, $kept);
+        self::$db->exec('UPDATE sku SET merged_into_sku_id = ? WHERE id = ?', [$kept, $here]);
+        self::assertSame('Elux Salt Not linked', self::cell($web->get("/ui/items/{$here}"), 'Elux Salt'));
+        self::assertSame('Elux Salt On sale Linked by its CW number', self::cell($web->get("/ui/items/{$kept}"), 'Elux Salt'));
+        // Some shop's own item now: CW answers its number to no other shop, whatever the link asked for this morning
+        self::$db->exec('INSERT INTO item_owner (sku_id, channel_id, from_at, add_reason, added_actor, added_at) VALUES (?, ?, UTC_TIMESTAMP(6), ?, ?, UTC_TIMESTAMP(6))', [$kept, $this->vpg->channelId, 'test', 'test']);
+        self::assertSame('Elux Salt Not on the site now', self::cell($web->get("/ui/items/{$kept}"), 'Elux Salt'));
+        self::assertSame([], array_keys(self::board($web->get('/ui/review/products', ['cov' => 'on-eluxsalt']))));
+    }
+
     public function testByItemCountsFiltersAndLinksTheseShopsByWhatTheyAskFor(): void
     {
         $both = $this->item('strict', 5, 'Both');
@@ -156,15 +179,20 @@ final class ShopsByNumberScreensTest extends KernelUiTestCase
     {
         $sku = $this->item('strict', 5, 'Simple');
         $off = $this->item('strict', 5, 'Simple off');
+        $gone = $this->item('strict', 5, 'Simple gone');
+        $sold = $this->item('strict', 5, 'Simple sold once');
         self::asked($this->elux, $sku);
+        self::asked($this->elux, $gone, 700);
+        $this->listing($this->elux, 'CW-SOLD', $sold);
         $web = $this->signIn($this->uiUser('mapper'));
         $page = $web->get('/ui/match');
         self::assertSame(200, $page->status, $page->describe());
         $xp = self::xp($page);
         $cell = static fn (int $id, string $code): string => self::squash($xp->evaluate('string(//tr[@id="m-' . $id . '"]/td[@data-channel="' . $code . '"])'));
         self::assertSame([Words::ITEM_PAGE['by_number'], 'Not sold here', 'Not sold here'], [$cell($sku, 'eluxsalt'), $cell($off, 'eluxsalt'), $cell($sku, 'hayativapes')]);
+        self::assertSame(['Not on the site now', 'Not on the site now'], [$cell($gone, 'eluxsalt'), $cell($sold, 'eluxsalt')], 'as the item page says');
         self::assertSame(0, $xp->query('//td[@data-channel="eluxsalt" or @data-channel="hayativapes"]//form')->length, 'no box');
-        self::assertSame(2, $xp->query('//td[@data-channel="vapeandgo"]//form')->length, 'the website has its box');
+        self::assertSame(4, $xp->query('//td[@data-channel="vapeandgo"]//form')->length, 'the website has its box');
         $words = Words::error('linked_by_number');
         foreach (["/ui/review/products/{$sku}/map", "/ui/review/products/{$sku}/map/options"] as $path) {
             $r = $web->get($path, ['channel' => 'eluxsalt']);

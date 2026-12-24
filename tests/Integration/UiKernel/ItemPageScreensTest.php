@@ -406,6 +406,12 @@ final class ItemPageScreensTest extends KernelUiTestCase
         self::assertSame([$name($big), Words::ITEM_PAGE['match'], 'match'], [array_keys(self::sells($mapper))[1], ...self::sells($mapper)[$name($big)]]);
         self::assertSame('/ui/review/products/' . $plain . '/map?channel=vapebig', (string) self::xp($mapper)->evaluate('string(//section[contains(@class, "item-stores")]//a[normalize-space() = "'
             . Words::ITEM_PAGE['match'] . '"]/@href)'), 'the store\'s picker');
+        // Something waits there already: "Match…" says so as its tip (its label is not drawn beside it)
+        $some = $this->item('strict', 0, 'Suggested pod');
+        $this->queued($ef, 'E9', 'Check', $some);
+        $xp = self::xp($this->signIn($this->uiUser('mapper'))->get("/ui/items/{$some}"));
+        self::assertSame([Words::say('ITEM', 'sells_chip', $name($ef), Words::ITEM_SELLS['suggested'])], array_map(static fn (\DOMNode $n): string => (string) $n->nodeValue,
+            iterator_to_array($xp->query('//section[contains(@class, "item-stores")]//a[normalize-space() = "' . Words::ITEM_PAGE['match'] . '"]/@title') ?: [])));
     }
 
     /** CW-1315 (the owner, 24 Dec 2026: "you need to only show thee variant name"; OI5): the variant's name once, its number, Change; no "1 sale = 1 product". */

@@ -1222,7 +1222,8 @@ final class Queries
         $since = $this->askedShops()[$id] ?? null;
         return $since === null
             ? ["EXISTS (SELECT {$hint}1 FROM channel_listing {$alias} WHERE {$alias}.sku_id = s.id AND {$alias}.channel_id = ?)", [$id]]
-            : ["EXISTS (SELECT 1 FROM orders_only_item {$alias} WHERE {$alias}.sku_id = s.id AND {$alias}.channel_id = ? AND {$alias}.last_asked_at >= ?)", [$id, $since]];
+            : ["EXISTS (SELECT 1 FROM orders_only_item {$alias} WHERE {$alias}.sku_id = s.id AND {$alias}.channel_id = ? AND {$alias}.last_asked_at >= ? AND "
+                . sprintf(OrdersOnlyItems::NOT_OWN, $alias) . ')', [$id, $since]];
     }
 
     /**

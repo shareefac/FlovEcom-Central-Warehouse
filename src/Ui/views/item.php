@@ -79,7 +79,7 @@
 <?php // CW-1315 (the owner, 24 Dec 2026): the variant's own name once, then its number with Change at the right (docs/decisions.md OI5) ?>
 <?php foreach ($storeRows as $st): ?>
   <div class="side-row">
-    <p class="side-line"><span class="side-name"><?= $e($st['store']) ?></span> <?php if ($st['match'] !== null): ?><a class="card-link" href="<?= $e($st['match']) ?>"><?= $word('ITEM_PAGE', 'match') ?></a><?php else: ?><span class="tag <?= $e($st['tone']) ?>"<?php if ($st['title'] !== null): ?> title="<?= $e($st['title']) ?>"<?php endif; ?>><?= $e($st['state']) ?></span><?php endif; ?></p>
+    <p class="side-line"><span class="side-name"><?= $e($st['store']) ?></span> <?php if ($st['match'] !== null): ?><a class="card-link" href="<?= $e($st['match']) ?>"<?php if ($st['match_tip'] !== null): ?> title="<?= $e($st['match_tip']) ?>"<?php endif; ?>><?= $word('ITEM_PAGE', 'match') ?></a><?php else: ?><span class="tag <?= $e($st['tone']) ?>"<?php if ($st['title'] !== null): ?> title="<?= $e($st['title']) ?>"<?php endif; ?>><?= $e($st['state']) ?></span><?php endif; ?></p>
 <?php foreach ($st['listings'] as $l): ?>
     <div class="st-listing">
       <p class="st-name"><?= $e($l['name']) ?></p>

@@ -8,8 +8,9 @@ namespace CW;
  * CW-1313 (0111; docs/decisions.md OI1-OI6): which CW items an orders_only shop (Elux Salt, Hayati Vapes) sells, by its CW numbers.
  *
  * Such a shop is matched to nothing in CW: its products carry the CW number itself, and its own link asks CW for the stock of every one of them each
- * minute (POST /v1/items/stock, HS1). So what it asks for IS what it sells. note() keeps that (orders_only_item), the staff pages read it: an item the shop
- * asks for is linked there, with nothing for a person to match. A channel_listing row says less: CW makes one only at the item's FIRST order (HY4).
+ * minute (POST /v1/items/stock, HS1). So what it asks for IS what it sells (its private products too, and for a moment the items of a paid order CW has not
+ * taken yet). note() keeps that (orders_only_item), the staff pages read it: an item the shop asks for is linked there, with nothing for a person to match.
+ * A channel_listing row says less: CW makes one only at the item's FIRST order (HY4).
  *
  * "Asked for" is measured against the shop's own newest ask, never against the clock (KEPT_HOURS): while a shop's link stands still, its picture stays as
  * it was; while it asks, an item no longer on its site drops off by itself.
@@ -22,6 +23,10 @@ final class OrdersOnlyItems
     public const KEPT_HOURS = 6;
     /** The longest the note waits for a row, in seconds: the shop waits for its answer. */
     private const WAIT_SEC = 2;
+    /**
+     * An item that is some shop's own now is answered to no other shop (own_item, OrdersOnlyCodes), whatever its link asked for before: an SQL condition on `%s.sku_id`
+     * (item_owner.open_sku: the item of an open period, 0083). */
+    public const NOT_OWN = 'NOT EXISTS (SELECT 1 FROM item_owner w WHERE w.open_sku = %s.sku_id)';
 
     /**
      * Notes that shop $channelId asked for the items with these codes (the kept codes of the answer; null: a code that named no item of the shop's).
@@ -37,24 +42,26 @@ final class OrdersOnlyItems
             return;
         }
         $now ??= Clock::now();
+        $due = $now->modify('-' . self::NOTE_EVERY_MIN . ' minutes');
         try {
-            $due = array_map('intval', $db->column(
+            $ids = array_map('intval', $db->column(
                 'SELECT s.id FROM sku s LEFT JOIN orders_only_item o ON o.channel_id = ? AND o.sku_id = s.id WHERE s.code IN (' . self::marks($codes) . ') '
                 . 'AND (o.sku_id IS NULL OR o.last_asked_at < ?) ORDER BY s.id',
-                [$channelId, ...$codes, Clock::db($now->modify('-' . self::NOTE_EVERY_MIN . ' minutes'))],
+                [$channelId, ...$codes, Clock::db($due)],
             ));
-            if ($due === []) {
+            if ($ids === []) {
                 return;
             }
             $at = Clock::db($now);
             $values = [];
-            foreach ($due as $id) {
+            foreach ($ids as $id) {
                 array_push($values, $channelId, $id, $at, $at);
             }
             $db->waitsUntil(microtime(true) + self::WAIT_SEC, static fn (): int => $db->exec(
-                'INSERT INTO orders_only_item (channel_id, sku_id, first_asked_at, last_asked_at) VALUES ' . implode(', ', array_fill(0, count($due), '(?, ?, ?, ?)'))
-                . ' AS new ON DUPLICATE KEY UPDATE last_asked_at = GREATEST(orders_only_item.last_asked_at, new.last_asked_at)',
-                $values,
+                'INSERT INTO orders_only_item (channel_id, sku_id, first_asked_at, last_asked_at) VALUES ' . implode(', ', array_fill(0, count($ids), '(?, ?, ?, ?)'))
+                // (two calls at the same moment: the second finds the first one's time and leaves it)
+                . ' AS new ON DUPLICATE KEY UPDATE last_asked_at = IF(orders_only_item.last_asked_at < ?, new.last_asked_at, orders_only_item.last_asked_at)',
+                [...$values, Clock::db($due)],
             ));
         } catch (\Throwable $e) {
             error_log('[cw] items asked for by shop ' . $channelId . ' not noted: ' . get_class($e) . ': ' . $e->getMessage()); // the next call writes it (OI2)
@@ -90,10 +97,11 @@ final class OrdersOnlyItems
         if ($shops === [] || $skuIds === []) {
             return $out;
         }
-        foreach ($db->all('SELECT channel_id, sku_id, last_asked_at FROM orders_only_item WHERE sku_id IN (' . self::marks($skuIds) . ')', array_values($skuIds)) as $r) {
+        foreach ($db->all('SELECT o.channel_id, o.sku_id, o.last_asked_at, ' . sprintf(self::NOT_OWN, 'o') . ' AS free FROM orders_only_item o WHERE o.sku_id IN (' . self::marks($skuIds) . ')',
+            array_values($skuIds)) as $r) {
             $since = $shops[(int) $r['channel_id']] ?? null;
             if ($since !== null) {
-                $out[(int) $r['sku_id']][(int) $r['channel_id']] = (string) $r['last_asked_at'] >= $since;
+                $out[(int) $r['sku_id']][(int) $r['channel_id']] = (int) $r['free'] === 1 && (string) $r['last_asked_at'] >= $since;
             }
         }
         return $out;
