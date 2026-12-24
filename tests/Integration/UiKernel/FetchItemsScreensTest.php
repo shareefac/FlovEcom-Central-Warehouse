@@ -387,13 +387,14 @@ final class FetchItemsScreensTest extends KernelUiTestCase
             self::$db->all('SELECT packs, suggested_units FROM po_line WHERE document_id = ? ORDER BY line_no', [$id])));
         // The pack changed since the list was read: nothing saved, the line kept and named.
         $n = self::num('SELECT COUNT(*) FROM document');
-        $this->repack($s['buyer'], $a, 30);
-        $r = $post([['si' => $b, 'q' => '1', 'p' => '8.00', 'f' => 10, 's' => 30], ['si' => $a, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 120]]);
+        $z = (int) $this->reorderSupplierItem($s['buyer'], $s1, $this->brandItem('Elux Legend Kiwi', 'Elux'), 24, '45.00')['id']; // on no order yet: its pack may change
+        $this->repack($s['buyer'], $z, 30);
+        $r = $post([['si' => $b, 'q' => '1', 'p' => '8.00', 'f' => 10, 's' => 30], ['si' => $z, 'q' => '4', 'p' => '45.00', 'f' => 24, 's' => 120]]);
         self::assertSame(409, $r->status, $r->describe());
         self::assertSame($n, self::num('SELECT COUNT(*) FROM document'));
-        self::assertSame(1, self::nodes($r, '//tr[@data-kg-new][@data-si="' . $a . '"][@data-kg-fetched="24"][@data-kg-suggested="120"][contains(@class, "kg-bad")]'));
+        self::assertSame(1, self::nodes($r, '//tr[@data-kg-new][@data-si="' . $z . '"][@data-kg-fetched="24"][@data-kg-suggested="120"][contains(@class, "kg-bad")]'));
         self::assertStringContainsString(Words::BUY_ERROR['pack_changed'], $r->text());
-        self::assertSame(303, $post([['si' => $a, 'q' => '4', 'p' => '45.00']])->status, 'a line of the product box as before');
+        self::assertSame(303, $post([['si' => $z, 'q' => '4', 'p' => '45.00']])->status, 'a line of the product box as before');
         // Never more lines than the page can open again: 28 fields and 4 a line, under 1000.
         $many = static fn (int $k, array $more = ['f' => 10, 's' => 0]): array => array_fill(0, $k, ['si' => $b, 'q' => '1', 'p' => '8.00'] + $more);
         $n = self::num('SELECT COUNT(*) FROM document');
