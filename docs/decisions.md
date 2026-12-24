@@ -26360,3 +26360,57 @@ this amount?" went from the last column to under the product, so opening it no l
 amount it belongs to. A line without a price shows "–" in Cost ("No price yet" stays its chip). The table fits its card at every width: closer
 columns from 641 to 850 px of room, cards below it with the figures two by two (five in a row from 500 px). The filters' panel opens to the left
 beside the search, so it never leaves the page; on a phone "Buy for" stands over its choice. Form field names, words and the draft are unchanged. These rules are of the table's own class (`reorder-list`): Low stock, a `reorder` table too, looks as before.
+
+## Reorder: five changes to buying, part A (CW-1303, branch `cw1303-reorder-five`, 24 Dec 2026; RF1-RF9)
+
+The owner, 23 Dec 2026, to five changes put to him (best sellers first; amounts in 5s; who it was last bought from; "Supplier has none"; Fetch items):
+"Yes, all five". This part is the Reorder page; Fetch items on orders and invoices is the next one and uses the look-ups named here.
+
+**RF1. The fastest sellers first.** Will run out first, as before; inside a group the most sold a day, then the fewest days left, then the item's number.
+The cost has no say any more. One order in SQL (`ReorderLines::ORDER`) and in PHP (`ReorderMath::compare()`), checked against each other in a test. The
+page says so above the list.
+
+**RF2. Single items in 5s.** A product bought singly (pack of 1, no smallest order, no steps, no smallest or largest stock of its own) is suggested in
+steps of `reorder.round_to` (5; 1 switches it off): the nearest step, a half up, never below one step when anything is needed. Packs, smallest orders and
+steps are the supplier's and stay as they were. A line stores the CONFIGURED step; whether it applies is worked out again each time from the pack in use
+(`ReorderMath::step()`), so "Buy for N days" in SQL and another supplier's pack (`ReorderList::forPack()`) agree. A person may still type any amount.
+
+**RF3. Last bought from.** Beside each product: the newest delivery that stands, of goods we kept, not of a shop's own goods (`LastBought`). "Last bought
+19 Dec from … at £2.83" only when the price in force at that supplier (CW-1301's rule, `SupplierPrices`) is that delivery's own; else who and when, and
+apart "Price now £2.83 (typed 22 Dec)". That second line is left out when it is the price the Cost column shows already (its main supplier, the same
+pack). `reorder_line.last_supplier_id` keeps the supplier beside the line, so a list can be read by it. The list and its drafts stay the MAIN
+supplier's: with a supplier chosen, a line says how many more products to buy were last bought there. On the website's stock (worked out at every view)
+only the rows shown are asked.
+
+**RF4. On the way, and out for some days: said, never counted.** Goods of ours on a final supplier invoice that have not arrived (`OnTheWay`, read when
+the page is drawn) are a FLAG, as "already on a draft" is: the row says how many, which invoice and its date, and starts unticked; no amount, position,
+"Will run out" or place in the list changes, because part of it may be on an order Reorder counts already. No age limit: an old one shows its date. "It
+covers this" only from the suggested number up. A product that sells and has nothing left says since when (`OutDays`, from CW's nightly stock record, 60
+days at most: "or more"); the line stores the first DAY, so it does not change every night. Nothing is said when the record is not up to yesterday.
+
+**RF5. "Supplier has none".** A row's button hides the product from what to buy for 3, 7 or 14 days (`ReorderLater`, table `reorder_later`; buyers and
+purchasing managers; audited). It is worked out when the list is read, so nothing cleans it and nothing can leave a product hidden: it counts only for the
+main supplier it was said of, until that day (UK), and ends at once when goods of the product are booked in or are on a final invoice since the figures the
+person saw were read (30 seconds are allowed for a list being worked out while a delivery is booked). When ANOTHER supplier we still order from delivered it in the last 90 days it is not hidden: the row stays,
+unticked, and says where to buy it. The page always says how many are hidden, how many of those sell 1 or more a day, and shows them with one press, each
+with who, when and "Show it again now". "Every product", Low-stock warnings and the product's page show them with the words; the download is the list shown.
+The press sends the main supplier and the time of the figures: refused when either changed, the line worked out again. A draft leaves out a line hidden
+after the page was drawn, and orders one the page showed as hidden and the person ticked (`hidden_seen`).
+
+**RF6. The whole list's figures, and what starts ticked.** Will run out, Cost and each group's count are of the whole list, by the same condition as the
+rows, not of the page's 200; products without a price are named under the Cost. A row starts ticked when there is something to buy, it can be ordered, and
+nothing of it is on a draft, on its way or hidden. A row that cannot be ordered has a shut box and says why (no main supplier, not approved, ...), by the
+rule the drafts use (`DraftPos::refusal()`). "Tick all" and "Untick all" for each group (app.js) leave out shut boxes, amounts of 0 and the rows a person ticks
+by hand; the bar says what is ticked in products, items and money.
+
+**RF7. Nothing typed is lost.** Enter in an amount goes to the next amount and never sends the page (without the script too: the form's first button is a
+shut one). Every press on the page comes back to the same filters and page. A refused press comes back with every tick and amount as the person left them:
+nothing is ticked again. "Supplier has none" keeps the other rows' ticks and amounts in the tab for the one page it comes back to, a minute at most. Both ways
+a tick and an amount belong to the supplier item and pack they were typed for: a row that changed since is unticked and says so; a new one starts unticked.
+A row sends four fields at most (200 rows: below PHP's 1,000), so new actions are buttons with a value.
+
+**RF8. "Buy for" says the days of stock.** "2 weeks (21 days of stock)": the days chosen, delivery and spare days; "about" when some products or suppliers have
+days of their own.
+
+**RF9. Going back.** The release before this one works on 0110's database: it does not read the two new columns or the new table, and its own refresh
+leaves them as they are. Hidden products are simply on its list again.

@@ -191,6 +191,10 @@ final class ReorderFiveScreensTest extends KernelUiTestCase
         $by = array_column(array_map(static fn (array $r): array => [$r[1], array_slice($r, 30)], array_slice($rows, 1)), 1, 0);
         self::assertSame([[self::ukDay('-2 days'), 'Elux Wholesale', '46.0000', '24', ''], [self::ukDay('-3 days'), 'Mary Distribution', '', '10', ''], ['', '', '', '', '']],
             [$by['Elux Legend Blue Razz'], $by['Elux Legend Cola'], $by['Lost Mary BM600 Grape']]);
+        // On the website's stock the same (the rows shown are asked, not the whole list).
+        self::assertStringContainsString('Last bought ' . self::short('-2 days') . ' from Elux Wholesale at £46.00 a pack of 24',
+            self::squeeze(self::row($web->get('/ui/purchasing/reorder', ['stock' => 'site', 'show' => 'all']), $s['a'])));
+        self::assertStringContainsString(self::ukDay('-2 days') . '","Elux Wholesale",46.0000,24', $web->get('/ui/purchasing/reorder.csv', ['stock' => 'site', 'show' => 'all'])->body);
         // With Mary chosen: its main products, and how many more were last bought there.
         $mary = $web->get('/ui/purchasing/reorder', ['supplier' => (string) $s2]);
         self::assertSame([$s['c']], self::skus($mary));

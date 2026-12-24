@@ -211,7 +211,8 @@ final class ReorderList
         $inDrafts = $this->pos->inDrafts($ids);
         // The main supplier's price in force (CW-1301; docs/decisions.md SP3), for its own pack, and that of the supplier it was last bought from for the
         // pack that came (RF3): one read of each kind for all of them.
-        $last = (new LastBought($this->db))->of($ids);
+        // On the website's stock the whole list is worked out at every view: only the rows shown ask (lastBought(); 12,000 took 2.7 s more).
+        $last = $f['stock'] === 'site' ? [] : (new LastBought($this->db))->of($ids);
         $ask = [];
         foreach ($rows as $r) {
             if ($r['si_id'] !== null) {
@@ -334,6 +335,20 @@ final class ReorderList
             $out = $this->explain($out);
         }
         return $out;
+    }
+
+    /**
+     * Adds who each line was last bought from (`last_bought`, RF3) to lines worked out on the website's stock (lines() leaves it out there); lines on CW's
+     * own stock have it.
+     *
+     * @param list<array<string, mixed>> $lines
+     * @return list<array<string, mixed>>
+     */
+    public function lastBought(array $lines): array
+    {
+        $of = (new LastBought($this->db))->priced(array_map(static fn (array $l): int => (int) $l['sku_id'], array_filter($lines, static fn (array $l): bool => $l['stock_source'] === 'site')),
+            new SupplierPrices($this->db, $this->clock));
+        return array_map(static fn (array $l): array => isset($of[(int) $l['sku_id']]) ? ['last_bought' => $of[(int) $l['sku_id']]] + $l : $l, $lines);
     }
 
     /**

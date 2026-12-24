@@ -98,7 +98,7 @@ final class ReorderController
         $f = self::withHidden($f, ReorderLater::hidden((new ReorderLater($ctx->db))->now())); // the list shown: hidden products left out (RF5)
         $chunks = $f['stock'] === 'cw' ? array_chunk($stored->ids($f), 1000) : array_chunk(self::keep($list->lines($f), $f), 1000);
         foreach ($chunks as $chunk) {
-            foreach ($list->explain($f['stock'] === 'cw' ? $stored->lines($chunk, $f['buy_for']) : $chunk) as $l) {
+            foreach ($list->explain($f['stock'] === 'cw' ? $stored->lines($chunk, $f['buy_for']) : $list->lastBought($chunk)) as $l) {
                 $csv->add([$l['code'], $l['name'], $l['brand'], $l['supplier'], $l['supplier_code'], DemandMath::e4(DemandMath::halfUpDiv($l['d_e6'], 100)),
                     DemandMath::e4($l['rate_e4']), DemandMath::e4($l['rate_raw_30_e4']), intdiv($l['factor_e2'], 100) . '.' . str_pad((string) ($l['factor_e2'] % 100), 2, '0', STR_PAD_LEFT),
                     $l['lead'], $l['review'], $l['safety'], $l['cover_days'], $l['target'], $l['rop'], $l['stock_source'], $l['available'], $l['on_order'], $l['in_drafts'],
@@ -428,7 +428,7 @@ final class ReorderController
             $at = [];
             $pages = max(1, intdiv($total + ReorderList::PAGE - 1, ReorderList::PAGE));
             $page = min($pages, $page);
-            $lines = $list->explain(array_slice($all, ($page - 1) * ReorderList::PAGE, ReorderList::PAGE));
+            $lines = $list->explain($list->lastBought(array_slice($all, ($page - 1) * ReorderList::PAGE, ReorderList::PAGE)));
             $brands = $list->brands();
         }
         $drafts = self::draftsOf($ctx, array_values(array_filter(array_map(static fn (array $l): ?int => (int) $l['in_drafts'] > 0 ? (int) $l['sku_id'] : null, $lines))));
