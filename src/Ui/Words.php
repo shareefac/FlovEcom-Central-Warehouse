@@ -12095,7 +12095,7 @@ final class Words
         'labels_paper' => 'Plain paper',
         'labels_a_page' => '%s a page',
         'labels_first' => 'Start at sticker',
-        'labels_hint' => 'A new sheet starts at sticker 1. On a part-used sheet, count row by row from the top left to the first sticker still there. In the print window choose "Actual size" or 100%, not "Fit to page".',
+        'labels_hint' => 'Pick the size on the pack. Part-used sheet: count along the rows from the top left and type the number of the first free sticker; the labels go on it and the ones after it. When you print: "Actual size" or 100%, nothing that says "Fit", one side only. Try it on plain paper first.',
         'labels_ticked' => 'Print labels of the ticked places',
         'labels_bay' => 'Labels of this bay',
         'labels_of_bay' => 'Print labels of bay %s',
@@ -12280,8 +12280,8 @@ final class Words
 
     /** The sheets of stickers a place's label is printed on (Output\PdfWriter::STICKERS): what the pack says. */
     public const BOND_STICKERS = [
-        '27-63' => '27 stickers, 63.5 x 29.6 mm',
-        '27-70' => '27 stickers, 70 x 32 mm',
+        '27-63' => '63.5 x 29.6 mm, 27 stickers',
+        '27-70' => '70 x 32 mm, 27 stickers',
     ];
 
     /** CW-1279: the Bond service's refusals in words (by its error code); a code not here keeps ERROR's words or the service's message. */

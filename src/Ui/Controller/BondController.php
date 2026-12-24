@@ -1019,7 +1019,7 @@ final class BondController
         $per = (string) ($ctx->req->param('per') ?? '');
         $per = isset(PdfWriter::STICKERS[$per]) || isset(PdfWriter::LABELS_PER_PAGE[$per]) ? $per : self::LABELS_PER;
         $sticker = PdfWriter::STICKERS[$per] ?? null;
-        $first = trim((string) ($ctx->req->param('first') ?? ''));
+        $first = trim($ctx->req->param('first') ?? '1'); // an address without it (a bookmark): the first sticker; the box emptied is asked again
         $ids = $ctx->req->query['place'] ?? [];
         $ids = is_array($ids) ? array_slice(array_values(array_filter($ids, static fn (mixed $id): bool => is_string($id) && preg_match('/^[1-9]\d{0,9}$/D', $id) === 1)), 0, 2000) : [];
         $bay = strtoupper(trim((string) ($ctx->req->param('bay') ?? '')));
@@ -1037,7 +1037,7 @@ final class BondController
             return $this->places($ctx, new CwException('no_labels', 'no place chosen', 422), $typed);
         }
         $at = 1;
-        if ($sticker !== null && $first !== '') {
+        if ($sticker !== null) {
             // a wrong number is asked again, never read as 1: that would print on places where the stickers are gone
             $at = preg_match('/^\d{1,2}$/D', $first) === 1 ? (int) $first : 0;
             if ($at < 1 || $at > $sticker['cols'] * $sticker['rows']) {

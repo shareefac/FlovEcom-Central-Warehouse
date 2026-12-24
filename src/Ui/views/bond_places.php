@@ -11,7 +11,7 @@
 // CW-1306 (docs/decisions.md BE16): the labels' choice and its button on one line; the tick box right beside its place; each place says what is on it
 // (the two items with the most units, then "and 2 more"); a level split into lines shows the sum of its lines, not its own 0.
 // CW-1306/1308 (BE27): a place that can be counted leads to the new count with it chosen (bond.record).
-// Fix round (BE26): a bay's labels are a button of the labels' form: with the number of labels a page chosen there; whatever is ticked, only the bay.
+// Fix round (BE26): a bay's labels are a button of the labels' form: on the sheet chosen there (CW-1312); whatever is ticked, only the bay.
 $levelWord = static fn (array $p): string => $p['parent_id'] === null
     ? \CW\Ui\Words::say('BOND', $p['level_no'] === 1 ? 'level_floor' : 'level_name', $p['code'])
     : \CW\Ui\Words::say('BOND', 'line_name', $p['code']);

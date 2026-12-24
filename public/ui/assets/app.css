@@ -4683,6 +4683,7 @@ table.bond-form-lines td.num input.short { width: 7rem; max-width: 100%; margin:
 @media (max-width: 639.98px) {
   .bond-find .tb-search { flex: 1 1 100%; }
   .bond-find .bond-date { flex: 1 1 8rem; min-width: 0; }
+  .bond-find .bond-sheet { flex: 1 1 100%; }
   .bond-find .bond-date > input[type="date"], .bond-find .bond-date > select { width: 100%; min-width: 0; }
   .bond-find > .btn { flex: 1 1 100%; }
 }

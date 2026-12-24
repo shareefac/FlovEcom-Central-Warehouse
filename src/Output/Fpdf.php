@@ -25,12 +25,12 @@ final class Fpdf extends \FPDF
 
     /**
      * The file is a sheet of stickers (CW-1312): no foot line (it would stand on the last stickers), and the print window starts at the actual size, not at
-     * "fit to page", which would print every sticker a little too small and off its place.
+     * "fit to page", which would print every sticker a little too small and off its place, and at one side: a second page on the back of the first is lost.
      */
     public function stickers(): void
     {
         $this->stickers = true;
-        $this->PDFVersion = '1.6'; // the first with PrintScaling
+        $this->PDFVersion = '1.7'; // the first with Duplex; PrintScaling is of 1.6
         $this->AliasNbPages(''); // no page numbers here: a place named "{nb}" keeps its name
     }
 
@@ -38,7 +38,7 @@ final class Fpdf extends \FPDF
     {
         parent::_putcatalog();
         if ($this->stickers) {
-            $this->_put('/ViewerPreferences <</PrintScaling /None>>');
+            $this->_put('/ViewerPreferences <</PrintScaling /None /Duplex /Simplex>>');
         }
     }
 
