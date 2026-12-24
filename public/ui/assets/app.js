@@ -9980,7 +9980,7 @@
         }
         return any;
       };
-      var wentWith = []; // the lines as the supplier's whole save took them: what is typed there from then on, for the rows its answer draws ('kg-swapped')
+      var wentWith = []; // the lines as the whole save of another supplier took them, for the rows its answer draws (sinceThen)
       var idle = function () {
         if (wholeAfter && queue.length === 0 && !flying) {
           wholeAfter = false;
@@ -11491,7 +11491,7 @@
         halt(); // the whole save of another supplier is in: its packs and prices are to be seen before Confirm is pressed again (KG30)
         each(before, sinceThen);
       });
-      // A line as the supplier's whole save took it ($tr), and the row its answer drew: what was put in it while that save was out is not saved, and is said;
+      // A line as the supplier's whole save took it (tr), and the row its answer drew: what was put in it while that save was out is not saved, and is said;
       // else what was said of it before is said there still.
       var sinceThen = function (tr) {
         var row = uidOf(tr) ? rowOf(uidOf(tr)) : null;
