@@ -440,6 +440,15 @@ final class ItemPageScreensTest extends KernelUiTestCase
         $page = $this->signIn($this->uiUser('viewer'))->get("/ui/items/{$sku}");
         self::assertSame($want, $cells($page));
         self::assertStringNotContainsString('1 sale = 1 product', self::squash(self::xp($page)->evaluate('string(//section[contains(@class, "item-stores")])')));
+        // "Made from" of Details and Simple matching's cell say it once too
+        self::$db->exec("UPDATE sku SET origin = 'vpg_mint', origin_listing_id = ? WHERE id = ?", [$one, $sku]);
+        $web = $this->signIn($this->uiUser('viewer'));
+        $from = self::xp($web->get("/ui/items/{$sku}"))->query('//section[contains(@class, "item-details")]//a[@href="/ui/review/listing/' . $one . '"]');
+        self::assertSame(1, $from->length);
+        self::assertStringContainsString('product "' . $p . ' | 5mg" (option 42414)', self::squash($from->item(0)?->textContent ?? ''));
+        $match = self::xp($web->get('/ui/match', ['q' => sprintf('CW-%06d', $sku)]));
+        self::assertSame([$p . ' | 5mg', $p], array_map(static fn (\DOMNode $n): string => self::squash($n->textContent),
+            iterator_to_array($match->query('//tr[@id="m-' . $sku . '"]/td[@data-channel="vapeandgo"]//a[@class="sm-title"]'))));
     }
 
     // ------------------------------------------------------------------------------------------
