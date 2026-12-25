@@ -2321,6 +2321,8 @@ table.doc-list td.c-link { position: relative; z-index: 2; }
    there (name, ID and its status on the store, a small label for one waiting for a second OK) and one box with Apply (a plain
    dropdown: the box and its own list, which app.js draws), or "+" for one more. 44 px to tap, 16 px in the box (no zoom on a phone).
    One block at the end of the file. */
+/* its cells' hidden words stay inside the list that scrolls sideways, never beside the page (CW-1315) */
+.table-wrap:has(> table.simple-match) { position: relative; }
 table.simple-match th.c-head { min-width: 12rem; text-align: left; vertical-align: top; }
 table.simple-match .sm-code { display: block; color: var(--ink-muted); font: 500 12px/18px var(--font); }
 table.simple-match .sm-name { font-weight: 600; overflow-wrap: anywhere; }
@@ -3192,10 +3194,10 @@ section.card.mt-compare { padding: 0; overflow: hidden; border-radius: var(--r-1
    name and line at the left, a chip per store at the right (34 px: green with a tick where matched, a dashed "+ Store" to open the match, amber
    while a second OK is awaited); the New tab's rows: the name and its line, the likely match as a small pill, Match. */
 .bi-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.bi-tabs { margin: 0; }
+.bi-tabs { margin: 0 0 16px; }
 .bi-tabs > .tab > .count { background: var(--accent); color: var(--on-fill); }
 /* The search, the match status and its Show button on one row, as the other lists' toolbars; they wrap on a phone (the fix round, RD-F10) */
-form.bi-find { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; }
+form.bi-find { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 16px; }
 form.bi-find > input[type="search"] { flex: 1 1 280px; min-width: 0; height: 44px; border: 1px solid #d9d0e1; border-radius: var(--r-10); padding: 0 14px; font: inherit; font-size: 14px; background: var(--card); }
 form.bi-find > .bi-filters { flex: 0 1 auto; max-width: 100%; }
 .bi-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -3582,7 +3584,7 @@ section.card.item-stores-row { position: relative; margin: 0 0 20px; padding: 0;
 .item-stores-list .st-name { margin: 0; color: var(--ink-body); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
 .item-stores-list .st-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: auto 0 0; min-height: 32px; }
 .item-stores-row > p.side-row { margin: 0; padding: 12px 18px; }
-.item-stores-row .side-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0; color: var(--ink);
+.item-stores-row .side-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; min-height: 32px; margin: 0; color: var(--ink);
   font: 500 14px/20px var(--font); }
 .item-stores-row .side-sub { margin: 0; color: var(--ink-muted); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
 .item-stores-row .tag { margin: 0; }

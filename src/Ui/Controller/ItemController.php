@@ -236,7 +236,7 @@ final class ItemController
             $o = $q->listing((int) $sku['origin_listing_id']);
             if ($o !== null) {
                 $madeFrom = ['id' => (int) $o['id'], 'text' => Words::say('ITEM', 'made_from_line', (string) $o['channel_name'],
-                    trim(((string) $o['product_title']) . ' ' . ((string) $o['variant_title'])), (string) $o['external_variant_id'])];
+                    Html::productName($o['product_title'], $o['variant_title']), (string) $o['external_variant_id'])];
             }
         }
         // Who supplies the item (IM4, I-2): shown to the people who may see suppliers.

@@ -446,7 +446,7 @@ final class SimpleMatchController
                     $notes[] = Words::BY_PRODUCT['on_hold'];
                 }
                 $option = (string) ($r['external_variant_id'] ?? '');
-                $by[(int) $r['sku_id']][(int) $r['channel_id']][] = ['listing_id' => (int) $r['listing_id'], 'name' => self::name($r),
+                $by[(int) $r['sku_id']][(int) $r['channel_id']][] = ['listing_id' => (int) $r['listing_id'], 'name' => Html::productName($r['product_title'] ?? null, $r['variant_title'] ?? null) ?: Words::LISTING['no_title'],
                     'id' => $option === '' ? null : Words::say('SIMPLE_MATCH', 'id', $option), 'site' => $status($r), 'link' => '/ui/review/listing/' . (int) $r['listing_id'],
                     'waiting' => $state === 'waiting', 'notes' => $notes];
             }

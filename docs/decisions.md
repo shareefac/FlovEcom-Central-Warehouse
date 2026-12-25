@@ -26831,6 +26831,9 @@ variant names hold the whole name (27,826 of 30,554 hold the product's word for 
 product's where the variant has none), under it "Variant 42414" with Change at the right. "1 sale = N products" only when N is not 1 (every one of the
 30,996 matches is 1). The label says the state; it has a tip only when that says more (the store's own word for "not on sale").
 
+The same name, once, stands in "Made from" of Details and in Simple matching's matched cells (`Html::productName`): there the product's name goes before the
+variant's where the variant's does not hold it. The choices of a match keep both names (what a person types is compared with them).
+
 **OI6. Going back.** By a rollback build, as after every migration: the release before + 0111's file + `orders_only_item` in its Grants. Its code neither reads
 nor writes the table.
 

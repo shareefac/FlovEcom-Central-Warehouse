@@ -730,6 +730,19 @@ final class UiUnitTest extends TestCase
         self::assertGreaterThan(LoginLimiter::ACCOUNT_MAX, LoginLimiter::IP_MAX, 'an office shares one address');
     }
 
+    /** CW-1315: a store product's name is not said twice. */
+    public function testAStoreProductsNameIsSaidOnce(): void
+    {
+        foreach ([
+            ['Banana Ice by Elux 10ml', 'Banana Ice by Elux 10ml | 5mg', 'Banana Ice by Elux 10ml | 5mg'],
+            ["Banana  Ice\tby Elux", 'BANANA ICE BY ELUX - 5mg ', 'BANANA ICE BY ELUX - 5mg'],
+            ['XROS 3 Kit', 'Black', 'XROS 3 Kit Black'],
+            ['XROS 3 Kit', null, 'XROS 3 Kit'], ['XROS 3 Kit', ' ', 'XROS 3 Kit'], [null, 'Black', 'Black'], ['', '', ''], [null, null, ''],
+        ] as [$product, $variant, $said]) {
+            self::assertSame($said, Html::productName($product, $variant));
+        }
+    }
+
     public function testAssetsAreServedOnlyByNameAndRevalidated(): void
     {
         self::assertFileExists(Assets::dir() . '/app.css');

@@ -209,6 +209,16 @@ final class Html
         return '<details class="help look-only">' . substr($help, strlen($open), -strlen($end)) . '<p>' . self::e($line) . '</p>' . $end;
     }
 
+    /**
+     * A store product's name on one line, without saying it twice (CW-1315): the variant's name alone where it holds the product's
+     * ("Banana Ice ... 10ml | 5mg"), else the product's and the variant's ("XROS 3 Kit Black"). Empty when neither has a word.
+     */
+    public static function productName(?string $product, ?string $variant): string
+    {
+        [$p, $v] = array_map(static fn (?string $s): string => trim((string) preg_replace('/\s+/u', ' ', (string) $s)), [$product, $variant]);
+        return $p === '' || ($v !== '' && mb_stripos($v, $p) !== false) ? $v : trim($p . ' ' . $v);
+    }
+
     /** A person's initials as the mockups draw them ("Bea Smith" BS, "Shareef" SH): the first letters of two names, or a name's first two. */
     public static function initials(?string $name): string
     {
