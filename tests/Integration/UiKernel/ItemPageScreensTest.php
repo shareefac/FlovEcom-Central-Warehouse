@@ -451,6 +451,40 @@ final class ItemPageScreensTest extends KernelUiTestCase
             iterator_to_array($match->query('//tr[@id="m-' . $sku . '"]/td[@data-channel="vapeandgo"]//a[@class="sm-title"]'))));
     }
 
+    /**
+     * CW-1324 (the owner, 28 Dec 2026: "add a hyperlink to the product page the admin panel product page"; "add the hyperlink to where it says variant 26627"; OI7):
+     * the number opens the option's page of that shop's own admin, in a new tab. Not the words after it, not a shop without one.
+     */
+    public function testAStoreProductsNumberOpensItsPageInThatShopsAdmin(): void
+    {
+        $sku = $this->item('strict', 5, 'Blueberry Sour Raspberry 10mg');
+        $sites = ['vapeandgo' => '26627', 'electrofag' => '2387', 'vapebig' => '1234', 'other' => '77'];
+        $callers = [];
+        foreach ($sites as $code => $variant) {
+            $callers[$code] = $this->site($code);
+            $id = $this->profiled($callers[$code], $variant, ['product_title' => 'Elux', 'variant_title' => 'Elux 10mg'], $sku);
+            if ($code === 'vapebig') {
+                self::$db->exec('UPDATE channel_listing SET units_per_item = 10 WHERE id = ?', [$id]);
+            }
+        }
+        $this->profiled($callers['vapeandgo'], 'V-9"><b>', ['product_title' => 'Elux', 'variant_title' => 'Odd'], $sku);
+        $xp = self::xp($this->signIn($this->uiUser('viewer'))->get("/ui/items/{$sku}"));
+        $got = [];
+        foreach ($xp->query('//section[contains(@class, "item-stores")]//p[@class="st-meta"]/span') ?: [] as $span) {
+            $a = $xp->query('a', $span)->item(0);
+            $got[self::squash($span->textContent)] = $a instanceof \DOMElement ? [$a->textContent, ...array_map($a->getAttribute(...), ['href', 'target', 'rel', 'title'])] : null;
+        }
+        ksort($got);
+        $name = static fn (string $code): string => (string) self::$db->value('SELECT name FROM channel WHERE id = ?', [$callers[$code]->channelId]);
+        $link = static fn (string $code, string $host): array => ["Variant {$sites[$code]}", "https://{$host}.floverfy.com/src/index.php#products_edit/{$sites[$code]}", '_blank',
+            'noopener noreferrer', "Open in the {$name($code)} admin"];
+        $want = ['Variant 1234 · 1 sale = 10 products' => $link('vapebig', 'vapebig'), 'Variant 2387' => $link('electrofag', 'alt'),
+            'Variant 26627' => $link('vapeandgo', 'vpg'), 'Variant 77' => null, 'Variant V-9"><b>' => null];
+        ksort($want);
+        self::assertSame($want, $got);
+        self::assertSame(5, $xp->query('//section[contains(@class, "item-stores")]//a[normalize-space() = "' . Words::ITEM_PAGE['listing_change'] . '"]')->length, 'Change stays');
+    }
+
     // ------------------------------------------------------------------------------------------
     // The sections and the folds (no tab row: RD-A4)
     // ------------------------------------------------------------------------------------------
