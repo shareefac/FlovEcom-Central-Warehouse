@@ -26837,12 +26837,6 @@ variant's where the variant's does not hold it. The choices of a match keep both
 **OI6. Going back.** By a rollback build, as after every migration: the release before + 0111's file + `orders_only_item` in its Grants. Its code neither reads
 nor writes the table.
 
-**OI7. The number opens the shop's admin (CW-1324, branch `cw1324-admin-link`, 28 Dec 2026).** The owner: "can you add a hyperlink to the product page the
-admin panel product page"; "add the hyperlink to where it says variant 26627". "Variant 26627" is a link, in a new tab, to that option's page in the admin of
-the shop the listing is of (`ShopAdmin::OPTION_PAGE`: the shops' own route `products_edit`, the same on all three; each asks for its own sign-in). The same
-number is another product in another shop, so the address comes from the listing's shop alone. No link where the shop is not one of the three or the number is
-not digits. CW asks the admin for nothing; the "1 sale = N products" after it is plain text.
-
 **IR7. The name changed in its own place.** A small pencil right after the name in Details (its words, "Change the name", for a screen reader and as its tip).
 Pressed: the name's line is its box, the cursor at the end, with Save and Cancel; Enter saves, Esc and Cancel put the name back and close it with nothing left
 unsaved (app.js, `data-name-edit`). Without the script the pencil opens the same form and Cancel opens the page again. What a name may be, who may change

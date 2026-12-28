@@ -451,43 +451,6 @@ final class ItemPageScreensTest extends KernelUiTestCase
             iterator_to_array($match->query('//tr[@id="m-' . $sku . '"]/td[@data-channel="vapeandgo"]//a[@class="sm-title"]'))));
     }
 
-    /**
-     * CW-1324 (the owner, 28 Dec 2026: "add a hyperlink to the product page the admin panel product page"; "add the hyperlink to where it says variant 26627"; OI7):
-     * the number opens the option's page of that shop's own admin, in a new tab. Not the words after it, not a shop without one.
-     */
-    public function testAStoreProductsNumberOpensItsPageInThatShopsAdmin(): void
-    {
-        $sku = $this->item('strict', 5, 'Blueberry Sour Raspberry 10mg');
-        $sites = ['vapeandgo' => '26627', 'electrofag' => '2387', 'vapebig' => '1234', 'other' => '77'];
-        $callers = [];
-        foreach ($sites as $code => $variant) {
-            $callers[$code] = $this->site($code);
-            $id = $this->profiled($callers[$code], $variant, ['product_title' => 'Elux', 'variant_title' => 'Elux 10mg'], $sku);
-            if ($code === 'vapebig') {
-                self::$db->exec('UPDATE channel_listing SET units_per_item = 10 WHERE id = ?', [$id]);
-            }
-        }
-        $this->profiled($callers['vapeandgo'], 'V-9"><b>', ['product_title' => 'Elux', 'variant_title' => 'Odd'], $sku);
-        $this->profiled($callers['vapebig'], '2387', ['product_title' => 'Elux', 'variant_title' => 'The same number, another shop'], $sku);
-        $xp = self::xp($this->signIn($this->uiUser('viewer'))->get("/ui/items/{$sku}"));
-        $got = [];
-        foreach ($xp->query('//section[contains(@class, "item-stores")]//p[@class="st-meta"]/span') ?: [] as $span) {
-            $a = $xp->query('a', $span)->item(0);
-            $store = (string) $xp->evaluate('string(ancestor::div[@class="side-row"]/p/span[@class="side-name"])', $span);
-            $got[$store . ': ' . self::squash($span->textContent)] = $a instanceof \DOMElement ? [$a->textContent, ...array_map($a->getAttribute(...), ['href', 'target', 'rel', 'title'])] : null;
-        }
-        ksort($got);
-        $name = static fn (string $code): string => (string) self::$db->value('SELECT name FROM channel WHERE id = ?', [$callers[$code]->channelId]);
-        $link = static fn (string $code, string $host, string $variant): array => ["Variant {$variant}", "https://{$host}.floverfy.com/src/index.php#products_edit/{$variant}", '_blank',
-            'noopener noreferrer', "Open in the {$name($code)} admin"];
-        $want = [$name('vapebig') . ': Variant 1234 · 1 sale = 10 products' => $link('vapebig', 'vapebig', '1234'), $name('vapebig') . ': Variant 2387' => $link('vapebig', 'vapebig', '2387'),
-            $name('electrofag') . ': Variant 2387' => $link('electrofag', 'alt', '2387'), $name('vapeandgo') . ': Variant 26627' => $link('vapeandgo', 'vpg', '26627'),
-            $name('vapeandgo') . ': Variant V-9"><b>' => null, $name('other') . ': Variant 77' => null];
-        ksort($want);
-        self::assertSame($want, $got);
-        self::assertSame(6, $xp->query('//section[contains(@class, "item-stores")]//a[normalize-space() = "' . Words::ITEM_PAGE['listing_change'] . '"]')->length, 'Change stays');
-    }
-
     // ------------------------------------------------------------------------------------------
     // The sections and the folds (no tab row: RD-A4)
     // ------------------------------------------------------------------------------------------

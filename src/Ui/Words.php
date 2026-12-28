@@ -2690,8 +2690,6 @@ final class Words
         'listings' => 'Store listings',
         'matching' => 'Matching',
         'listing_variant' => 'Variant %s',
-        // CW-1324 (docs/decisions.md OI7): the tip of the number, which opens the option's page in that shop's own admin
-        'listing_admin' => 'Open in the %s admin',
         'listing_change' => 'Change',
         'listing_change_named' => 'Change the match of %s',
         // CW-1313 (docs/decisions.md OI3): a shop that is linked by CW's own numbers, with nothing to match
