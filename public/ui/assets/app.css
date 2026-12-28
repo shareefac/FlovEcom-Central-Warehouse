@@ -3583,12 +3583,14 @@ section.card.item-stores-row { position: relative; margin: 0 0 20px; padding: 0;
 .item-stores-list .st-listing + .st-listing { margin-top: 6px; padding-top: 8px; border-top: 1px solid #f0eaf3; }
 .item-stores-list .st-name { margin: 0; color: var(--ink-body); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
 .item-stores-list .st-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: auto 0 0; min-height: 32px; }
+/* CW-1324: the number is a link to the option's page in that shop's admin, with the height of the line it stands on */
+.item-stores-list .st-meta .side-sub a { display: inline-flex; align-items: center; min-height: 32px; }
 .item-stores-row > p.side-row { margin: 0; padding: 12px 18px; }
 .item-stores-row .side-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; min-height: 32px; margin: 0; color: var(--ink);
   font: 500 14px/20px var(--font); }
 .item-stores-row .side-sub { margin: 0; color: var(--ink-muted); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
 .item-stores-row .tag { margin: 0; }
-@media (max-width: 699.98px), (pointer: coarse) { .item-stores-row .card-link { min-height: 44px; } }
+@media (max-width: 699.98px), (pointer: coarse) { .item-stores-row .card-link, .item-stores-list .st-meta .side-sub a { min-height: 44px; } }
 @media (max-width: 699.98px) { .item-stores-list { grid-template-columns: minmax(0, 1fr); } }
 .item-stores-row .side-name { min-width: 0; overflow-wrap: anywhere; }
 /* The Name part of Details (docs/decisions.md IR1, IR7; CW-1314): the name with a small pencil right after it (a fold, no script). Pressed, the
