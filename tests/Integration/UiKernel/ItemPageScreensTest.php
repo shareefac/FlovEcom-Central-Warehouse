@@ -468,21 +468,24 @@ final class ItemPageScreensTest extends KernelUiTestCase
             }
         }
         $this->profiled($callers['vapeandgo'], 'V-9"><b>', ['product_title' => 'Elux', 'variant_title' => 'Odd'], $sku);
+        $this->profiled($callers['vapebig'], '2387', ['product_title' => 'Elux', 'variant_title' => 'The same number, another shop'], $sku);
         $xp = self::xp($this->signIn($this->uiUser('viewer'))->get("/ui/items/{$sku}"));
         $got = [];
         foreach ($xp->query('//section[contains(@class, "item-stores")]//p[@class="st-meta"]/span') ?: [] as $span) {
             $a = $xp->query('a', $span)->item(0);
-            $got[self::squash($span->textContent)] = $a instanceof \DOMElement ? [$a->textContent, ...array_map($a->getAttribute(...), ['href', 'target', 'rel', 'title'])] : null;
+            $store = (string) $xp->evaluate('string(ancestor::div[@class="side-row"]/p/span[@class="side-name"])', $span);
+            $got[$store . ': ' . self::squash($span->textContent)] = $a instanceof \DOMElement ? [$a->textContent, ...array_map($a->getAttribute(...), ['href', 'target', 'rel', 'title'])] : null;
         }
         ksort($got);
         $name = static fn (string $code): string => (string) self::$db->value('SELECT name FROM channel WHERE id = ?', [$callers[$code]->channelId]);
-        $link = static fn (string $code, string $host): array => ["Variant {$sites[$code]}", "https://{$host}.floverfy.com/src/index.php#products_edit/{$sites[$code]}", '_blank',
+        $link = static fn (string $code, string $host, string $variant): array => ["Variant {$variant}", "https://{$host}.floverfy.com/src/index.php#products_edit/{$variant}", '_blank',
             'noopener noreferrer', "Open in the {$name($code)} admin"];
-        $want = ['Variant 1234 · 1 sale = 10 products' => $link('vapebig', 'vapebig'), 'Variant 2387' => $link('electrofag', 'alt'),
-            'Variant 26627' => $link('vapeandgo', 'vpg'), 'Variant 77' => null, 'Variant V-9"><b>' => null];
+        $want = [$name('vapebig') . ': Variant 1234 · 1 sale = 10 products' => $link('vapebig', 'vapebig', '1234'), $name('vapebig') . ': Variant 2387' => $link('vapebig', 'vapebig', '2387'),
+            $name('electrofag') . ': Variant 2387' => $link('electrofag', 'alt', '2387'), $name('vapeandgo') . ': Variant 26627' => $link('vapeandgo', 'vpg', '26627'),
+            $name('vapeandgo') . ': Variant V-9"><b>' => null, $name('other') . ': Variant 77' => null];
         ksort($want);
         self::assertSame($want, $got);
-        self::assertSame(5, $xp->query('//section[contains(@class, "item-stores")]//a[normalize-space() = "' . Words::ITEM_PAGE['listing_change'] . '"]')->length, 'Change stays');
+        self::assertSame(6, $xp->query('//section[contains(@class, "item-stores")]//a[normalize-space() = "' . Words::ITEM_PAGE['listing_change'] . '"]')->length, 'Change stays');
     }
 
     // ------------------------------------------------------------------------------------------

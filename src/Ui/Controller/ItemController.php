@@ -121,7 +121,8 @@ final class ItemController
                 ];
             }
             $rows[] = [
-                'id' => $lid, 'channel' => $names[(string) $l['channel_code']] ?? self::s($l['channel_code']), 'variant' => self::s($l['external_variant_id']),
+                'id' => $lid, 'channel' => $names[(string) $l['channel_code']] ?? self::s($l['channel_code']), 'channel_code' => self::s($l['channel_code']),
+                'variant' => self::s($l['external_variant_id']),
                 'title' => self::s($l['product_title']), 'variant_title' => self::s($l['variant_title']), 'status' => self::s($l['status']),
                 'units_per_item' => (int) $l['units_per_item'], 'units_30d' => $l['units_30d'], 'units_365d' => $l['units_365d'],
                 'linked' => $l['sku_id'] !== null && (int) $l['sku_id'] === $id, 'elsewhere' => $l['sku_id'] !== null && (int) $l['sku_id'] !== $id,
@@ -800,7 +801,7 @@ final class ItemController
                 'listings' => array_map(static fn (array $l): array => [
                     'name' => self::variantName($l),
                     'variant' => Words::say('ITEM_PAGE', 'listing_variant', (string) $l['variant']),
-                    'admin' => ShopAdmin::optionPage($codes[$st['store']] ?? null, $l['variant']),
+                    'admin' => ShopAdmin::optionPage($l['channel_code'], $l['variant']),
                     'admin_tip' => Words::say('ITEM_PAGE', 'listing_admin', (string) $st['store']),
                     'uses' => (int) $l['units_per_item'] === 1 ? null : Words::saleUses($l['units_per_item']),
                     'href' => $look ? '/ui/review/listing/' . $l['id'] : null,
