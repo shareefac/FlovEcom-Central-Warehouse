@@ -57,9 +57,10 @@ final class CountReviews
     /**
      * The sources about the time of a count: a dispatch or a reset near an item's count time (Reservations::ship/unship), and (CW-1145, HY10)
      * an orders_only shop's cancelled label CW could not place against a count (`orders_only_return`: count the item) and its dispatch
-     * reported after a count (`orders_only_late`). Accept only.
+     * reported after a count (`orders_only_late`), and (CW-1327, RW1) goods of its sent order that came back around a count
+     * (`orders_only_back`: count the item). Accept only.
      */
-    public const NEAR_SOURCES = ['ship_near_count', 'unship_near_count', 'orders_only_return', 'orders_only_late'];
+    public const NEAR_SOURCES = ['ship_near_count', 'unship_near_count', 'orders_only_return', 'orders_only_late', 'orders_only_back'];
     /** Every source this list shows, in its order. */
     public const LISTED_SOURCES = [...self::ENGINE_SOURCES, ...self::NEAR_SOURCES];
     public const NOTE_MIN = 3;

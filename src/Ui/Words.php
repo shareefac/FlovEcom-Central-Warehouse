@@ -1706,6 +1706,8 @@ final class Words
         // CW-1145 (HY10): Hayati Vapes' parcels (an orders_only shop)
         'orders_only_return' => 'A cancelled Hayati parcel: count the item',
         'orders_only_late' => 'A Hayati parcel reported after a count',
+        // CW-1327 (RW1): Hayati Vapes' and Elux Salt's
+        'orders_only_back' => 'Goods came back: count the item',
     ];
 
     /** One line under each group's title: what it means and what the answers do. */
@@ -1724,6 +1726,8 @@ final class Words
             . 'the item\'s last count, so it changed nothing. Count the item: the parcel then goes back on hold by itself. Accept it with a note once counted.',
         'orders_only_late' => 'A Hayati parcel was reported sent with a time before the item\'s last count, so the count already had it off the shelf and '
             . 'only the hold was taken off. Look at the shelf. Accept it with a note if the figure is right; if not, count the item again.',
+        'orders_only_back' => 'Goods of a sent order came back, and the warehouse system cannot tell whether the shelf figure already has them, so it added '
+            . 'nothing. Count the item: the goods are then marked back by themselves. If the figure already has them, accept it with a note.',
     ];
 
     /** The line filter of an open sheet. */
@@ -2009,6 +2013,10 @@ final class Words
         // CW-1145 (HY10)
         'why_oo_return' => 'Order %s: its label was cancelled %s; the item was last counted %s. Count the item, then the parcel goes back on hold.',
         'why_oo_late' => 'Order %s: a parcel reported sent %s, before the item\'s count time %s: only its hold was taken off.',
+        // CW-1327 (RW1, RW4)
+        'why_oo_back' => 'Order %s: its goods were said to be back %s; the item was last counted %s. Count the item.',
+        'why_oo_back_unclear' => 'Order %s: its goods are back, but the time given cannot be right. Count the item.',
+        'why_oo_back_merged' => 'Order %s: its goods are back, and their item was merged into this one after they were sent. Count this item.',
         'near_taken_off' => 'It was taken off the shelf figure.',
         'near_not_taken_off' => 'It was not taken off: the count had already left it out.',
         'near_added' => 'It was added to the shelf figure.',

@@ -979,6 +979,11 @@ final class CountsController
             // CW-1145 (HY10): an orders_only shop's (Hayati Vapes') parcels
             'orders_only_return' => Words::say('COUNTS', 'why_oo_return', (string) ($r['order'] ?? ''), $when($d['at'] ?? null), $when($d['counted_at'] ?? null)),
             'orders_only_late' => Words::say('COUNTS', 'why_oo_late', (string) ($r['order'] ?? ''), $when($d['dispatched_at'] ?? null), $when($d['counted_at'] ?? null)),
+            'orders_only_back' => match ($d['reason'] ?? '') { // CW-1327 (RW1, RW4)
+                'item_merged' => Words::say('COUNTS', 'why_oo_back_merged', (string) ($r['order'] ?? '')),
+                'time_unclear' => Words::say('COUNTS', 'why_oo_back_unclear', (string) ($r['order'] ?? '')),
+                default => Words::say('COUNTS', 'why_oo_back', (string) ($r['order'] ?? ''), $when($d['at'] ?? null), $when($d['counted_at'] ?? null)),
+            },
             default => Words::say('COUNTS', 'why_near', count((array) ($d['units'] ?? []))),
         };
     }
