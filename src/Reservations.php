@@ -27,7 +27,7 @@ use DateTimeImmutable;
  *             count's counted_at: allocated -u only ("pre_count"); within ±10 min: count review.
  *   unship    shipped -> allocated: allocated +u, on_hand +u; a reset at/before the last
  *             count's counted_at: allocated +u only ("pre_count"); within ±10 min: count review.
- *   return    shipped -> returned: on_hand +u, once per unit.
+ *   return    shipped -> returned: on_hand +u, once per unit (an orders_only shop's: against the item's counts, returnOrdersOnly()).
  *   uncancel  cancelled -> allocated (D46): allocated +u under the unit's snapshot; a unit its last
  *             cancel parked in VERIFY and nobody has touched since comes back with the paired
  *             movement (availability unchanged); one a person already dealt with is allocated and
@@ -116,6 +116,8 @@ final class Reservations
     /** HY10: the count reviews an orders_only shop's dispatches open (the Count differences list shows them, accept only). */
     public const REVIEW_RETURN = 'orders_only_return';
     public const REVIEW_LATE = 'orders_only_late';
+    /** CW-1327 (RW1): goods of a sent order came back and the item's figure may have them already: count the item (accept only). */
+    public const REVIEW_BACK = 'orders_only_back';
     /** HY4: the most count rows the read route lists per item (newest last). */
     public const UNITS_COUNTS_MAX = 100;
 
@@ -1209,30 +1211,8 @@ final class Reservations
      */
     private function unshipOrdersOnly(Caller $caller, string $orderRef, array $unitIds, mixed $at, mixed $earliest, bool $undo, string $idemKey): OpResult
     {
-        $read = static function (mixed $v, string $field): array {
-            if ($v === null) {
-                return [null, null];
-            }
-            try {
-                $t = Clock::parse($v, $field);
-                return [$t, Clock::db($t)];
-            } catch (CwException) {
-                return [false, is_string($v) ? mb_substr($v, 0, 40) : '?'];
-            }
-        };
-        [$atT, $atKey] = $read($at, 'at');
-        [$earlyT, $earlyKey] = $read($earliest, 'earliest');
-        $now = $this->now();
-        $atOk = $atT instanceof DateTimeImmutable;
-        if ($atOk) {
-            try {
-                Clock::checkWindow($atT, 'at', $now, self::EVENT_MAX_AGE_SEC);
-            } catch (CwException) {
-                $atOk = false;
-            }
-        }
-        $atDb = $atOk ? Clock::db($atT) : null;
-        $earlyBad = $earlyT === false || ($earlyT instanceof DateTimeImmutable && $atDb !== null && Clock::db($earlyT) > $atDb);
+        [$atKey, $earlyKey, $atDb, $earlyT, $earlyBad] = $this->reportedTimes($at, $earliest);
+        $atOk = $atDb !== null;
         return $this->unitOperation($caller, 'unship', $orderRef, $unitIds, ['at' => $atKey, 'earliest' => $earlyKey, 'undo' => $undo], $idemKey,
             function (string $orderRef, array $units, array $wanted, string $idemKey) use ($caller, $atOk, $atDb, $earlyT, $earlyBad, $undo): array {
                 $nowDb = Clock::db($this->now());
@@ -1344,6 +1324,42 @@ final class Reservations
     }
 
     /**
+     * HY10: the two times an orders_only shop reports with a unit that is back (`at`, `earliest`), judged and never refused: what the request
+     * hash takes of each, `at` in CW's form (null: missing, unreadable or outside the accepted window), `earliest` as read (null: missing,
+     * false: unreadable), and whether `earliest` cannot be right (unreadable, or after `at`).
+     *
+     * @return array{0: ?string, 1: ?string, 2: ?string, 3: DateTimeImmutable|false|null, 4: bool}
+     */
+    private function reportedTimes(mixed $at, mixed $earliest): array
+    {
+        $read = static function (mixed $v, string $field): array {
+            if ($v === null) {
+                return [null, null];
+            }
+            try {
+                $t = Clock::parse($v, $field);
+                return [$t, Clock::db($t)];
+            } catch (CwException) {
+                return [false, is_string($v) ? mb_substr($v, 0, 40) : '?'];
+            }
+        };
+        [$atT, $atKey] = $read($at, 'at');
+        [$earlyT, $earlyKey] = $read($earliest, 'earliest');
+        $now = $this->now();
+        $atOk = $atT instanceof DateTimeImmutable;
+        if ($atOk) {
+            try {
+                Clock::checkWindow($atT, 'at', $now, self::EVENT_MAX_AGE_SEC);
+            } catch (CwException) {
+                $atOk = false;
+            }
+        }
+        $atDb = $atOk ? Clock::db($atT) : null;
+        $earlyBad = $earlyT === false || ($earlyT instanceof DateTimeImmutable && $atDb !== null && Clock::db($earlyT) > $atDb);
+        return [$atKey, $earlyKey, $atDb, $earlyT, $earlyBad];
+    }
+
+    /**
      * HY10: each unit's newest dispatch (its newest `ship` row of the allocated bucket): [lower-cased unit id => ['id' => that row's id,
      * 'pre_count' => it took no on hand (noted pre_count)]]. One indexed read of the order's ledger rows (ix_stock_ledger_order).
      *
@@ -1439,12 +1455,15 @@ final class Reservations
 
     /**
      * Goods back after dispatch: on_hand +u, once per unit whatever the key (a refund-with-restock
-     * and a return receipt never double-count).
+     * and a return receipt never double-count). $at, $earliest and $note are an orders_only shop's (returnOrdersOnly()).
      *
      * @param list<string|int> $unitIds
      */
-    public function returnUnits(Caller $caller, string $orderRef, array $unitIds, string $idemKey): OpResult
+    public function returnUnits(Caller $caller, string $orderRef, array $unitIds, string $idemKey, mixed $at = null, mixed $earliest = null, ?string $note = null): OpResult
     {
+        if ($this->channel($caller)['kind'] === ChannelKind::ORDERS_ONLY) {
+            return $this->returnOrdersOnly($caller, $orderRef, $unitIds, $at, $earliest, $note, $idemKey);
+        }
         return $this->unitOperation($caller, 'return', $orderRef, $unitIds, [], $idemKey,
             function (string $orderRef, array $units, array $wanted, string $idemKey) use ($caller): array {
                 $pairs = [];
@@ -1475,6 +1494,118 @@ final class Reservations
                 }
                 return $out;
             });
+    }
+
+    /**
+     * CW-1327 (docs/decisions.md RW1, RW4): goods of a sent order of an orders_only shop are back, decided per unit UNDER THE ITEM'S BALANCE
+     * LOCK like unshipOrdersOnly(). `at` = when a person said so, `earliest` = from when they may have been on the shelf (never before the unit's
+     * dispatch; missing = its dispatch). Per shipped unit:
+     *   - CW asked for a count of this dispatch before, and the item was counted since (booked after the ask, taken after the review's event) or
+     *     a person accepted the question ("the figure already has them"): nothing added -> `returned_pre_count`, the review closed;
+     *   - the item was merged into another since (its own count and the kept item's cannot say where the goods were counted: always asked, on the
+     *     kept item), a time that cannot be right, or the item's last count between `earliest` and ten minutes after `at`: NOTHING changes, a
+     *     count review `orders_only_back` (one per unit and dispatch) -> `needs_count`;
+     *   - the last count is later than that: it has them -> `returned_pre_count`;
+     *   - otherwise on hand +u at `at` -> `returned`.
+     * `returned_pre_count` books a ZERO on-hand row (note pre_count), so the unit's history shows the return. $note (the shop's parcel) is kept as
+     * ship()'s. A new try after `needs_count` needs a new key.
+     *
+     * @param list<string|int> $unitIds
+     */
+    private function returnOrdersOnly(Caller $caller, string $orderRef, array $unitIds, mixed $at, mixed $earliest, ?string $note, string $idemKey): OpResult
+    {
+        if ($note !== null && preg_match('/^[\x21-\x7e]{1,64}$/D', $note) !== 1) {
+            throw new CwException('bad_request', 'note must be 1-64 printable characters', 400, ['field' => 'note']);
+        }
+        [$atKey, $earlyKey, $atDb, $earlyT, $earlyBad] = $this->reportedTimes($at, $earliest);
+        return $this->unitOperation($caller, 'return', $orderRef, $unitIds, ['at' => $atKey, 'earliest' => $earlyKey] + ($note === null ? [] : ['note' => $note]), $idemKey,
+            function (string $orderRef, array $units, array $wanted, string $idemKey) use ($caller, $atDb, $earlyT, $earlyBad, $note): array {
+                $nowDb = Clock::db($this->now());
+                $shipped = array_filter($units, static fn (array $u): bool => $u['state'] === 'shipped');
+                $kept = $this->keptItems(array_column($shipped, 'sku_id'));
+                $item = static fn (array $u): int => $kept[(int) $u['sku_id']]
+                    ?? throw new \LogicException("orders_only unit {$u['unit_id']} has no item"); // never recorded (HY4, invariant HY12)
+                $this->stock->lock(array_map(static fn (array $u): array => [$u['warehouse_id'], $item($u)], $shipped));
+                $ships = $this->lastShips($shipped, $orderRef);
+                $out = [];
+                foreach ($wanted as $id) {
+                    $u = $units[$id] ?? null;
+                    if ($u === null || $u['state'] !== 'shipped') {
+                        $out[] = ['unit_id' => $id, 'result' => $u === null ? 'unknown_unit' : ($u['state'] === 'returned' ? 'already_returned' : 'not_shipped')];
+                        continue;
+                    }
+                    [$wh, $sku, $sent] = [$u['warehouse_id'], $item($u), $u['dispatched_at']];
+                    $countedAt = $this->stock->row($wh, $sku)['counted_at'];
+                    $when = $atDb !== null && $atDb > $sent ? $atDb : null;
+                    $early = $earlyT instanceof DateTimeImmutable ? max(Clock::db($earlyT), $sent) : $sent;
+                    $near = $when === null ? null : Clock::db(Clock::fromDb($when)->modify('+' . Stock::NEAR_COUNT_SEC . ' seconds'));
+                    $shipId = $ships[strtolower($id)]['id'] ?? 0;
+                    $reviewKey = mb_strcut(self::REVIEW_BACK . ":{$u['channel_id']}:{$id}:{$shipId}", 0, 191, 'UTF-8');
+                    $review = $this->db->one('SELECT id, sku_id, status, resolution, CAST(detail AS CHAR) AS detail FROM count_review WHERE dedupe_key = ? FOR UPDATE', [$reviewKey]);
+                    $asked = $review === null ? [] : json_decode((string) $review['detail'], true, 512, JSON_THROW_ON_ERROR);
+                    $answered = $review !== null && ($review['resolution'] === 'accepted' || ((int) $review['sku_id'] === $sku
+                        && $this->db->value("SELECT id FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ? AND id > ? AND bucket = 'on_hand' AND movement_type = 'count' "
+                            . 'AND effective_at > ? LIMIT 1', [$wh, $sku, (int) $asked['ledger_id'], (string) $asked['event_at']]) !== null));
+                    $why = match (true) {
+                        $answered => null,
+                        $sku !== $u['sku_id'] => 'item_merged',
+                        $when === null || $earlyBad => 'time_unclear',
+                        $countedAt !== null && $early <= $countedAt && $countedAt <= $near => 'count_between',
+                        default => null,
+                    };
+                    if ($why !== null) {
+                        $detail = ['unit_id' => $id, 'reason' => $why, 'at' => $atDb, 'earliest' => $early, 'dispatched_at' => $sent, 'counted_at' => $countedAt,
+                            'ship_ledger_id' => $shipId, 'event_at' => $when ?? $nowDb,
+                            'ledger_id' => (int) ($this->db->value('SELECT MAX(id) FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ?', [$wh, $sku]) ?? 0)];
+                        if ($review === null) {
+                            $this->stock->openCountReview($wh, $sku, self::REVIEW_BACK, null, "{$u['channel_id']}:{$orderRef}:{$id}", $detail, $reviewKey);
+                        } elseif ((int) $review['sku_id'] !== $sku) {
+                            // merged after CW asked: the question goes along, to a count of the kept item from now on
+                            $this->db->exec('UPDATE count_review SET sku_id = ?, detail = ? WHERE id = ?', [$sku, Idempotency::json($detail), (int) $review['id']]);
+                        }
+                        $out[] = ['unit_id' => $id, 'result' => 'needs_count'];
+                        continue;
+                    }
+                    $preCount = $answered || ($countedAt !== null && $countedAt > $near);
+                    // a zero row carries the earlier of the two times: never "stock moved after the count"
+                    $effective = $countedAt !== null && $preCount && ($when === null || $countedAt < $when) ? $countedAt : $when ?? $nowDb;
+                    $this->stock->apply($wh, $sku, 'on_hand', $preCount ? 0 : $u['u'], $this->move('return', $caller, $orderRef, $id, $idemKey, $preCount ? 'pre_count' : null)
+                        + ['effective_at' => $effective] + ($note === null ? [] : ['doc_ref' => $note]), true);
+                    if ($review !== null && $review['status'] === 'open') {
+                        $this->db->exec("UPDATE count_review SET status = 'resolved', resolution = 'counted', resolved_at = ?, note = ? WHERE id = ?",
+                            [$nowDb, mb_strcut("the item was counted after CW asked; unit {$id} of {$orderRef} is back, nothing added (key {$idemKey})", 0, 500, 'UTF-8'), (int) $review['id']]);
+                    }
+                    $this->setUnitState($u['channel_id'], $id, 'returned');
+                    $out[] = ['unit_id' => $id, 'result' => $preCount ? 'returned_pre_count' : 'returned'];
+                }
+                return $out;
+            });
+    }
+
+    /**
+     * RW4: the item each of these is sold as now: itself, or the one it was merged into (followed to the end). Read FOR SHARE before any balance,
+     * the lock order of the commit (OrdersOnlyCodes::resolve): a merge under way is waited for.
+     *
+     * @param list<?int> $skuIds
+     * @return array<int, int> item => the kept item
+     */
+    private function keptItems(array $skuIds): array
+    {
+        $ids = array_unique(array_filter($skuIds, is_int(...)));
+        sort($ids);
+        $out = [];
+        foreach ($ids as $id) {
+            $kept = $id;
+            for ($hop = 0; $hop < OrdersOnlyCodes::MAX_HOPS; $hop++) {
+                $into = $this->db->value('SELECT merged_into_sku_id FROM sku WHERE id = ? FOR SHARE', [$kept]);
+                if ($into === null) {
+                    break;
+                }
+                $kept = (int) $into;
+            }
+            $out[$id] = $kept;
+        }
+        return $out;
     }
 
     /**
@@ -1762,7 +1893,7 @@ final class Reservations
     private function unitOperation(Caller $caller, string $op, string $orderRef, array $unitIds, array $extra, string $idemKey, callable $fn): OpResult
     {
         $ch = $this->channel($caller);
-        if ($ch['kind'] === ChannelKind::ORDERS_ONLY && !in_array($op, ['cancel', 'ship', 'unship'], true)) {
+        if ($ch['kind'] === ChannelKind::ORDERS_ONLY && !in_array($op, ['cancel', 'ship', 'unship', 'return'], true)) {
             self::refuseOrdersOnly($ch, $op);
         }
         $orderRef = self::ref($orderRef);
@@ -2593,7 +2724,7 @@ final class Reservations
         return (int) floor($centralAvailable / max(1, $u));
     }
 
-    /** HY2 in the service (the kernel refuses first): an orders_only channel never reserves, releases, returns, uncancels or opens. @param array{kind: string} $ch */
+    /** HY2 in the service (the kernel refuses first): an orders_only channel never reserves, releases, uncancels or opens. @param array{kind: string} $ch */
     private static function refuseOrdersOnly(array $ch, string $what): void
     {
         if ($ch['kind'] === ChannelKind::ORDERS_ONLY) {

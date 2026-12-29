@@ -171,15 +171,19 @@ final class ReservationsController
         return Response::ok($this->res($c)->units($c->caller(), $c->param('ref')));
     }
 
-    /** {unit_ids} */
+    /** {unit_ids}; an orders_only shop's (CW-1327, RW1) also {at, earliest?, note?}: its times are CW's to judge per unit (needs_count), not a 400 */
     public function returnUnits(Context $c): Response
     {
         $b = $c->json();
+        $oo = $c->channel->ordersOnly();
         return Response::fromOpResult($this->res($c)->returnUnits(
             $c->caller(),
             $c->param('ref'),
             Input::list($b['unit_ids'] ?? null, 'unit_ids', 'bad_unit_ids'),
             $c->idemKey(),
+            $oo ? $b['at'] ?? null : null,
+            $oo ? $b['earliest'] ?? null : null,
+            $oo ? Input::optString($b['note'] ?? null, 'note') : null,
         ));
     }
 

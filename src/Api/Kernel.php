@@ -57,8 +57,9 @@ final class Kernel
     /**
      * CW-1145 (0089, docs/decisions.md HY2): the ONLY routes an orders_only channel (Hayati Vapes) may call, as "METHOD pattern". Every
      * other route answers it 403 not_for_this_channel, before the off gate and before any controller: no hold at checkout (reserve,
-     * release, uncancel), no return, no listings, store choices, snapshots, order snapshots, movements, relay, feed, availability,
+     * release, uncancel), no listings, store choices, snapshots, order snapshots, movements, relay, feed, availability,
      * purchasing or item suggestions. The kind is the server's, never a picker hidden on a page (PLAN 4.2, Codex #13).
+     * CW-1327 (docs/decisions.md RW1): the return (goods of a sent order are back) is one of its routes.
      * CW-1224 (docs/decisions.md HS2): its item stock read (POST /v1/items/stock) is one of its routes; the feed, availability, snapshot, peek
      * and purchasing stay refused (its figures are asked per CW item code, never through listings).
      */
@@ -69,6 +70,7 @@ final class Kernel
         'POST /v1/reservations/{ref}/ship',
         'POST /v1/reservations/{ref}/unship',
         'POST /v1/reservations/{ref}/cancel',
+        'POST /v1/reservations/{ref}/return',
         self::UNITS_ROUTE,
         self::ITEM_STOCK_ROUTE,
     ];

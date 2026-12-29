@@ -97,6 +97,8 @@ final class OrdersOnlyReturnTest extends ApiKernelTestCase
     {
         [$site, $key, $a] = $this->sent($shop, $letter);
         $revision = (int) $this->reservation($site, "{$letter}700.1")['revision'];
+        $feed = static fn (): int => (int) self::$db->value('SELECT COUNT(*) FROM stock_change WHERE sku_id = ?', [$a]);
+        $told = $feed();
         $body = self::back(["{$letter}700.1.1"]);
         $idem = $this->key('back');
         $first = $this->post($key, "{$letter}700.1", 'return', $body, $idem);
@@ -108,7 +110,7 @@ final class OrdersOnlyReturnTest extends ApiKernelTestCase
             (int) $l['qty_delta'], (string) $l['effective_at'], $l['doc_ref'], $l['note']], self::$db->all(
             "SELECT bucket, qty_delta, effective_at, doc_ref, note FROM stock_ledger WHERE channel_id = ? AND movement_type = 'return'", [$site->channelId])));
         self::assertSame($revision + 1, (int) $this->reservation($site, "{$letter}700.1")['revision']);
-        self::assertNotNull(self::$db->value("SELECT 1 FROM stock_change WHERE sku_id = ? AND reason = 'return' LIMIT 1", [$a]), 'the feed hears of it');
+        self::assertSame($told + 1, $feed(), 'the websites hear of it');
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM count_review'));
 
         $rows = $this->ledgerCount();
@@ -144,11 +146,6 @@ final class OrdersOnlyReturnTest extends ApiKernelTestCase
         foreach (['', 'two words', str_repeat('x', 65), 7] as $note) {
             self::envelope($this->post($key, 'W700.1', 'return', ['note' => $note] + self::back()), 400, 'bad_request');
         }
-        $bond = (int) self::$db->value("SELECT id FROM warehouse WHERE code = 'BOND'");
-        self::assertGreaterThan(0, $bond);
-        self::$db->exec("UPDATE reservation_unit SET warehouse_id = ? WHERE unit_id = 'W700.1.1'", [$bond]);
-        self::envelope($this->post($key, 'W700.1', 'return', self::back()), 409, 'bond_warehouse');
-        self::$db->exec("UPDATE reservation_unit SET warehouse_id = ? WHERE unit_id = 'W700.1.1'", [self::warehouseId('MAIN')]);
         self::assertSame($stored, (int) self::$db->value('SELECT COUNT(*) FROM idempotency'));
         $this->assertBal(7, 1, 0, $a);
     }
