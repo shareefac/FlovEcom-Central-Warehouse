@@ -10,7 +10,8 @@
 // first in the kind's tint), the note under them, then "Next: …" at the left of the answers, More and the main answer at the right; the kind
 // shown on the list travels with the answer (inbox_show). Enter in a field sends the main answer: the form's first submit button is its
 // hidden twin (More's buttons stand before the main one; docs/decisions.md RD-F1). A record answered only on its own page (a store's choice
-// set aside, SC9) has no form: its main action is the link there.
+// set aside, SC9) has no form: its main action is the link there. A record with a second answer worth a button of its own (a store's choice
+// that is nearly the same as an item, SX9) has it, plain, beside the main one (on a phone, under it).
 ?>
 <section class="ap-record <?= $e($record['tone']) ?>" aria-labelledby="ap-h">
 <div class="card ap-card">
@@ -120,6 +121,9 @@
 <?php endforeach; ?>
       </div>
     </details>
+<?php endif; ?>
+<?php if ($record['second'] !== null): ?>
+    <button type="submit" form="ap-answer" class="btn ap-second" name="<?= $e($record['second']['name']) ?>" value="<?= $e($record['second']['value']) ?>"><?= $e($record['second']['label']) ?></button>
 <?php endif; ?>
 <?php if ($record['action'] !== ''): ?>
     <button type="submit" form="ap-answer" class="btn primary"<?php if ($record['mainName'] !== null): ?> name="<?= $e($record['mainName']) ?>" value="<?= $e($record['mainValue']) ?>"<?php endif; ?>><?= $e($record['main']) ?></button>

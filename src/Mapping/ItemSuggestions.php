@@ -24,8 +24,11 @@ use CW\Matching\Text;
  * it is now):
  *   barcode       a barcode of the variant (any form one scan may take, Gtin::forms) on an item, or on a store variant linked to
  *                 one (the indexes of sku_barcode and listing_profile.barcodes; never a scan);
- *   same_details  the same brand family, flavour, strength, size and kind (sameDetails(): strict, every known field agrees);
- *   similar_name  most of the name's words in the item's name (a Dice score of the words, at least MIN_SIMILAR).
+ *   same_details  the same brand family, flavour, strength, size and kind (sameDetails(): strict, every known field agrees), and names that
+ *                 say the same product (SameItem, CW-1333 SX9: `same`);
+ *   similar_name  first the items with the same details whose names are nearly the same (SameItem `near`: a word, a size or an ohm on one
+ *                 side only), then those with most of the name's words in the item's name (a Dice score of the words, at least MIN_SIMILAR).
+ * An item whose name proves another product (SameItem `other`: 1.2ohm | 0.8ohm, "Finebar" | "Liora") is not a same-details item at all.
  * `strong`: the first one is a barcode or the same details (the store then shows "CW already has this").
  */
 final class ItemSuggestions
@@ -71,9 +74,16 @@ final class ItemSuggestions
         }
         $hasText = trim(($in['title'] ?? '') . ($in['option'] ?? '')) !== '';
         if ($hasText && count($found) < $limit) {
-            $card = self::card(self::profile($in));
-            foreach ($this->sameDetailsItems($card, $limit) as $id) {
-                $found[$id] ??= ['why' => 'same_details'];
+            $p = self::profile($in);
+            $card = self::card($p);
+            $alike = $this->sameDetailsItems($p, $card);
+            // the same product first, then the nearly same ones ahead of the other similar names (SX9)
+            foreach ([SameItem::SAME => 'same_details', SameItem::NEAR => 'similar_name'] as $look => $why) {
+                foreach ($alike as $a) {
+                    if ($a['look'] === $look) {
+                        $found[$a['id']] ??= ['why' => $why];
+                    }
+                }
             }
             if (count($found) < $limit) {
                 foreach ($this->similarNames($card, $limit + count($found)) as $id) {
@@ -184,13 +194,15 @@ final class ItemSuggestions
     // ------------------------------------------------------------------------------------------
 
     /**
-     * Items (not joined into another) with the same details as $card (sameDetails()), the closest name first, at most $limit.
+     * Items (not joined into another) with the same details as the variant (sameDetails()) whose names do not prove another product
+     * (SameItem, SX9): the same product (`same`) first, then the nearly same ones (`near`), the closest name first in each (hits()).
      * Reads only items of the same strength and kind that hold its longest flavour word: one pass over the items' cards.
      *
-     * @param array<string, mixed> $card card()
-     * @return list<int>
+     * @param array<string, mixed> $p the variant's profile row (product_title, variant_title, brand, attributes as JSON text)
+     * @param array<string, mixed> $card card($p)
+     * @return list<array{id: int, code: string, name: string, look: string, diff: array<string, mixed>}>
      */
-    public function sameDetailsItems(array $card, int $limit = 1): array
+    public function sameDetailsItems(array $p, array $card): array
     {
         $flavour = self::flavourSet($card['flavour'] ?? null);
         $class = Form::classOf(is_string($card['form'] ?? null) ? $card['form'] : null);
@@ -221,20 +233,41 @@ final class ItemSuggestions
             $sql .= 'strength_mg = ?';
             $params[] = number_format((float) $card['strength_mg'], 2, '.', '');
         }
+        return self::hits($p, $card, $this->db->all($sql . ' ORDER BY id LIMIT ' . self::DETAIL_POOL, $params));
+    }
+
+    /**
+     * Of these items (sku rows), those with the variant's details that are the same product or nearly (SameItem): `same` before `near`, the
+     * closest name first (a Dice score of the words), then the oldest item. Pure.
+     *
+     * @param array<string, mixed> $p
+     * @param array<string, mixed> $card card($p)
+     * @param list<array<string, mixed>> $items id, code, name, brand, strength_mg, nic_type, line, form, flavour, volume_ml, puffs, pack_units
+     * @return list<array{id: int, code: string, name: string, look: string, diff: array<string, mixed>}>
+     */
+    public static function hits(array $p, array $card, array $items): array
+    {
+        $option = null;
         $hits = [];
-        foreach ($this->db->all($sql . ' ORDER BY id LIMIT ' . self::DETAIL_POOL, $params) as $s) {
-            if (self::sameDetails($card, $s)) {
-                $hits[(int) $s['id']] = self::dice($card['words'], self::words((string) $s['name']));
+        foreach ($items as $s) {
+            if (!self::sameDetails($card, $s)) {
+                continue;
             }
+            $option ??= SameItem::option($p, $card);
+            $r = SameItem::compare($option, SameItem::item($s));
+            if ($r['look'] === SameItem::OTHER) {
+                continue;
+            }
+            $hits[] = ['order' => [$r['look'] === SameItem::SAME ? 0 : 1, -self::dice($card['words'], self::words((string) $s['name'])), (int) $s['id']],
+                'hit' => ['id' => (int) $s['id'], 'code' => (string) $s['code'], 'name' => (string) $s['name'], 'look' => $r['look'], 'diff' => SameItem::diff($r)]];
         }
-        // the closest name first, then the oldest item
-        uksort($hits, static fn (int $a, int $b): int => [$hits[$b], $a] <=> [$hits[$a], $b]);
-        return array_slice(array_keys($hits), 0, max(1, $limit));
+        usort($hits, static fn (array $a, array $b): int => $a['order'] <=> $b['order']);
+        return array_column($hits, 'hit');
     }
 
     /**
      * Whether an item's card has the same details as a new variant's (strict: a wrong "same" sends a store's variant to a person,
-     * never links it): the same flavour words (both known), the same kind of product (form class; both known), the same strength
+     * never links it; the names are compared after it, SameItem): the same flavour words (both known), the same kind of product (form class; both known), the same strength
      * (both unknown counts as the same), a brand family word in common (brand or range), the same nicotine type, size and puffs
      * when both say one, the same pack size (unknown = 1), and the same range numbers and modifiers ("Legend 3500" is not
      * "Legend 8000", "Pro" is not plain).

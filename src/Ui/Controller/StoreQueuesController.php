@@ -6,6 +6,7 @@ namespace CW\Ui\Controller;
 
 use CW\Auth\Csrf;
 use CW\CwException;
+use CW\Mapping\SameItem;
 use CW\Mapping\StoreChoices;
 use CW\Matching\Gtin;
 use CW\Queues\Corrections;
@@ -745,7 +746,8 @@ final class StoreQueuesController
      * A store's choice in words (docs/decisions.md SC9; the drawing "CW asks first"): the variant's title, why it waits (the chip, amber; a
      * choice the warehouse could not follow red), whose choice it was, the variant's barcodes beside the item the warehouse found (the
      * barcode they share, its stock), the other store's variant of the same barcode, the main answer's words and what each answer does (a
-     * variant set aside: none, its own page only); a done one, how it ended, by whom.
+     * variant set aside: none, its own page only); a done one, how it ended, by whom. An item that is only nearly the same (SX9) is said so
+     * with what differs, and the main answer is then a new item: `near` and `diff`.
      *
      * @param array<string, mixed> $r a StoreChoices::list() row
      * @return array<string, mixed>
@@ -757,8 +759,9 @@ final class StoreQueuesController
         $outcome = (string) $r['outcome'];
         $code = $r['found'] === null ? null : (string) $r['found']['code'];
         $done = $r['state'] === 'done';
+        $near = !$done && $code !== null && ($r['look'] ?? null) === SameItem::NEAR;
         $why = $done ? Words::of('NEW_PRODUCT_DONE', $outcome)
-            : (Words::has('NEW_PRODUCT_WHY', $outcome) ? Words::NEW_PRODUCT_WHY[$outcome] : Words::say('NEW_PRODUCTS', 'why_other', $outcome));
+            : ($near ? Words::say('NEW_PRODUCTS', 'near', $code) : (Words::has('NEW_PRODUCT_WHY', $outcome) ? Words::NEW_PRODUCT_WHY[$outcome] : Words::say('NEW_PRODUCTS', 'why_other', $outcome)));
         $what = match ((string) $r['choice']) {
             'pack' => Words::say('NEW_PRODUCTS', 'choice_pack', (int) $r['units'], (string) $r['pack_of_code']),
             'existing' => Words::say('NEW_PRODUCTS', 'choice_existing', (string) $r['pack_of_code']),
@@ -784,7 +787,9 @@ final class StoreQueuesController
             'link' => '/ui/review/listing/' . (int) $r['listing_id'],
             // Set aside or in a spot check: decided on its own page only (DG2; StoreChoices::answer() refuses it, 409 one_at_a_time).
             'held' => !$done && $outcome === 'held',
-            'same' => $code === null ? null : Words::say('NEW_PRODUCTS', 'same', $code),
+            'near' => $near,
+            'diff' => $near ? self::difference(is_array($r['diff'] ?? null) ? $r['diff'] : [], $code) : null,
+            'same' => $code === null ? null : Words::say('NEW_PRODUCTS', $near ? 'near_same' : 'same', $code),
             'does' => [...($code === null ? [] : [Words::say('NEW_PRODUCTS', 'line_same', $code)]), Words::NEW_PRODUCTS['line_new'], Words::NEW_PRODUCTS['line_none'],
                 Words::NEW_PRODUCTS['line_pack']],
             'closed' => !$done ? null : ($r['settled_by'] === null ? Words::say('NEW_PRODUCTS', 'closed_cw', $why)
@@ -794,6 +799,44 @@ final class StoreQueuesController
                 ? Words::say('NEW_PRODUCTS', 'item_line', $d['sku']) : null,
             'note_line' => is_string($d['note'] ?? null) ? Words::say('NEW_PRODUCTS', 'note_line', $d['note']) : null,
         ];
+    }
+
+    /**
+     * What the names of a store's variant and of the item it is nearly the same as say differently, in plain words (SX9; SameItem::diff()):
+     * "Different: this one says Black Edition, CW-002039 does not." Null when the names say nothing different.
+     *
+     * @param array<string, mixed> $d here, there, twice_here, twice_there (words) and values ([here, there], null: not said)
+     */
+    private static function difference(array $d, string $code): ?string
+    {
+        $words = static fn (string $k): array => array_values(array_filter(is_array($d[$k] ?? null) ? $d[$k] : [], is_string(...)));
+        $here = $words('here');
+        $there = $words('there');
+        $out = [];
+        foreach (is_array($d['values'] ?? null) ? $d['values'] : [] as $v) {
+            $a = is_array($v) && is_string($v[0] ?? null) ? $v[0] : null;
+            $b = is_array($v) && is_string($v[1] ?? null) ? $v[1] : null;
+            if ($a !== null && $b !== null) {
+                $out[] = Words::say('NEW_PRODUCTS', 'diff_values', $a, $b);
+            } elseif ($a !== null) {
+                $here[] = $a;
+            } elseif ($b !== null) {
+                $there[] = $b;
+            }
+        }
+        if ($here !== [] && $there !== []) {
+            $out[] = Words::say('NEW_PRODUCTS', 'diff_both', implode(', ', $here), implode(', ', $there), $code);
+        } elseif ($here !== []) {
+            $out[] = Words::say('NEW_PRODUCTS', 'diff_here', implode(', ', $here), $code);
+        } elseif ($there !== []) {
+            $out[] = Words::say('NEW_PRODUCTS', 'diff_there', implode(', ', $there), $code);
+        }
+        foreach (['twice_here', 'twice_there'] as $k) {
+            if ($words($k) !== []) {
+                $out[] = Words::say('NEW_PRODUCTS', 'diff_' . $k, implode(', ', $words($k)), $code);
+            }
+        }
+        return $out === [] ? null : Words::say('NEW_PRODUCTS', 'diff', implode('; ', $out));
     }
 
     /** "Done on 7 Oct 2026, 10:26 by Hari: booked on the right item." for a settled row. @param array<string, mixed> $r */

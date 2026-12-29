@@ -18697,6 +18697,26 @@ until no `existing` choice is waiting (docs/ops.md); a connector rollback first 
 the store gave is not an item" (a pack's or an existing item's). Done rows: "Linked to the existing item the store named"; `waiting_second`
 reads "The link waits for a matching lead's second OK" (a pack's or an existing item's).
 
+**SX9. The same details are not enough: the names decide (29 Dec 2026, tracker CW-1333).** On 24 Dec six new options waited beside an item
+that was not theirs (a 1.2ohm pod beside the 0.8ohm one, "PNP X" beside "TPP X", "Pod Tank" beside "RTA Pod Tank"); the owner made a new
+item of all six. A pair that passes SX5 is now read by its two names, word by word (`Mapping\SameItem`, pure), with three answers:
+`other`, proven two products: both names say an ohm, size, strength, puffs, pack or VG/PG mix and they differ, or each has a telling word
+the other lacks (a model, a range, a flavour); it holds nothing. `same`: the names agree but for words that say nothing (kind, form,
+order, punctuation, plurals, spellings, 10ml of a nic salt). `near`: anything else, mostly a word on one side only (RTA, Koko, Intense, Clearance
+stock, Expired). No product is named in the code: a word is telling unless it is in the short lists of `SameItem`; what a page says of all its
+options (its "Flavour Profile", the other choices) lends quantities only, never words. Normalizer, Veto and the nightly matching are not touched.
+The job: `same` first, else the closest `near`; the outcome stays `same_features`, `look` and `diff` are in the row's detail (a row without
+them is worked out when shown, so going back or forward needs nothing). THE PAGE'S OTHER OPTIONS: a `near` item another option of the same
+product page at the same store sells one for one is that option's, and holds nothing, when that option is on sale by the website's word (SiteState,
+not older than `mapping.arrival_state_max_days`) and the two options' names differ. It never overrules `same`: 46 of today's own links would be
+hit, 43 because the OTHER option (a 10mg) stands on the wrong item (the 20mg), and a new item there would be a double.
+Approvals > New products: a `near` row says "Nearly the same as CW-..." and what differs ("Different: CW-002039 says RTA, this one does not."),
+its filled button is "Make a new item", its plain one "It is the same: use CW-..."; a `same` row is as in SX8. GET /v1/item-suggestions keeps its
+shape: `same_details` and `strong` only for `same`; `near` comes first of the `similar_name`s; `other` only if the name search finds it.
+Measured on the export of 29 Dec (30,585 linked options, one for one): own item found 22,086 before and after (21,469 `same`, 617 `near`, none
+lost); own item taken away, something still called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link
+is wrong, 34 a clearance or renamed twin, 4 a likely double), 672 `near`, 1,241 made at once.
+
 Reviews (Codex, read only; reports in /root/cw_work/existing_20261119/codex/): round 1, three focused runs at once (a correctness, b security,
 c UX and the three shops): 1 HIGH (a CW rollback would read a waiting `existing` choice as New item: the undo steps now wait until none is
 waiting, or take the job off the timer), 8 MEDIUM, 1 LOW, all fixed: a pack's barcode (an outer case, a barcode found on two items, a variant
