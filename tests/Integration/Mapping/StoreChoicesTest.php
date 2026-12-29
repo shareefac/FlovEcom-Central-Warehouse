@@ -760,7 +760,10 @@ final class StoreChoicesTest extends MappingTestCase
         $this->tankVariant('9008', 'Silver');
         $this->svc()->run(true);
         self::assertSame(['to_check', 'same_features', 'near'], [$this->row('9008')['state'], $this->row('9008')['outcome'], $this->row('9008')['detail']['look']]);
-        self::assertSame(['near', ['there' => ['Expired 2025']], true], $this->lookNow('9008'));
+        self::assertSame(['near', ['there' => ['Expired 2025']], false], $this->lookNow('9008'), 'the item is the expired stock, the variant is not');
+        self::$db->exec("UPDATE sku SET name = 'VooPoo PnP Pod Tank - Silver' WHERE name = 'VooPoo PnP Pod Tank - Silver (Expired 2025)'");
+        self::$db->exec("UPDATE listing_profile SET variant_title = CONCAT(variant_title, ' (Expired 2025)') WHERE listing_id = ?", [(int) $this->row('9008')['listing_id']]);
+        self::assertSame(['near', ['here' => ['Expired 2025']], true], $this->lookNow('9008'), 'the variant is the expired stock of the item');
     }
 
     public function testTheOlderChecksStillComeFirstAndDetailsAreNeverReadOfAnItemWithoutACard(): void

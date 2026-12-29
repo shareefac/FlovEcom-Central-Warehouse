@@ -325,9 +325,12 @@ final class SameItemTest extends TestCase
             $r = self::compare($p, self::item([trim("{$name} {$there}"), 'SKE Crystal Bar', null, 'ske crystal 1 4', 'pod_kit', null, 'blue', null, null, null]));
             return [$r['look'], $r['condition']];
         };
-        foreach ([['(Expired)', ''], ['', '(Expired)'], ['', '(Expired 2025)'], ['(Expired April 2023)', ''], ['(Expiring Aug 2025)', ''], ['', '(Clearance stock)'], ['(Expired 2-2025 )', ''],
-            ['EXP 2025', ''], ['(Expired)', '(Clearance)']] as [$here, $there]) {
+        foreach ([['(Expired)', ''], ['(Expired April 2023)', ''], ['(Expiring Aug 2025)', ''], ['(Clearance stock)', ''], ['(Expired 2-2025 )', ''], ['EXP 2025', '']] as [$here, $there]) {
             self::assertSame([SameItem::NEAR, true], $look($here, $there), "{$here} | {$there}");
+        }
+        // The ITEM says it (alone, or too): a new option of fresh stock is not the expired stock's.
+        foreach ([['', '(Expired)'], ['', '(Expired 2025)'], ['', '(Clearance stock)'], ['(Expired)', '(Clearance)']] as [$here, $there]) {
+            self::assertSame([SameItem::NEAR, false], $look($here, $there), "{$here} | {$there}");
         }
         foreach ([['(Expired) RTA', ''], ['', 'RTA'], ['', '(Limited Edition)'], ['', 'April'], ['(Clearance April)', ''], ['(Expired)', 'Mini'], ['(Expired) 5ml', '']] as [$here, $there]) {
             self::assertSame([SameItem::NEAR, false], $look($here, $there), "{$here} | {$there}");
@@ -384,6 +387,12 @@ final class SameItemTest extends TestCase
             // two brands of empty words
             [false, 'Banana Ice Nic Salt E-Liquid by Bar Vape 10ml', 'Banana Ice Nic Salt E-Liquid by Bar Vape 10ml | 10mg', 'Bar Vape', [['Nicotine Strength', '10mg', 1]],
                 ['Banana Ice Nic Salt E-Liquid by Bar Salts 10ml - 10mg', 'Bar Salts', 10, 'bar', 'nic_salt', 'salt', 'banana ice', 10, null, null]],
+            // as the shop sends it: the brand field holds the other brand's words too, the name does not
+            [false, 'Banana Ice Nic Salt E-Liquid by Bar Vape 10ml', 'Banana Ice Nic Salt E-Liquid by Bar Vape 10ml | 10mg', 'Bar Vape Salts', [['Nicotine Strength', '10mg', 1]],
+                ['Banana Ice Nic Salt E-Liquid by Bar Salts 10ml - 10mg', 'Bar Salts', 10, 'bar', 'nic_salt', 'salt', 'banana ice', 10, null, null]],
+            // one maker under two brand fields, each the other's name
+            [true, 'Banana Ice Nic Salt E-Liquid by My Salts 10ml', 'Banana Ice Nic Salt E-Liquid by My Salts 10ml | 10mg', 'MY E-Liquids', [['Nicotine Strength', '10mg', 1]],
+                ['Banana Ice Nic Salt E-Liquid by My E Liquids 10ml - 10mg', 'My Salts', 10, 'my', 'nic_salt', 'salt', 'banana ice', 10, null, null]],
             // nearly the same is not the name
             [false, 'VooPoo PnP Pod Tank', 'VooPoo PnP Pod Tank - Silver', 'VooPoo', [['Colour', 'Silver', 1]],
                 ['VooPoo PnP RTA Pod Tank - Silver', 'VooPoo', null, 'voopoo pnp rta tank', 'prefilled_pod', null, 'silver', null, null, null]],

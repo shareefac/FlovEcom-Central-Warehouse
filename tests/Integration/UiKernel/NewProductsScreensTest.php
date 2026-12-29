@@ -424,25 +424,31 @@ final class NewProductsScreensTest extends KernelUiTestCase
         $shop = $this->site('vapeandgo');
         $who = ['choice' => 'new', 'staff' => ['id' => '17', 'name' => 'Aswin'], 'chosen_at' => '2026-12-24T10:42:00Z'];
         $code = static fn (int $id): string => (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$id]);
-        $expired = $this->item('legacy', 6, 'VooPoo PnP Pod Tank - Silver (Expired)');
+        $expired = $this->item('legacy', 6, 'VooPoo PnP Pod Tank - Silver');
         self::$db->exec("UPDATE sku SET brand = 'VooPoo', flavour = 'silver', form = 'prefilled_pod', line = 'voopoo pnp tank' WHERE id = ?", [$expired]);
+        $old = $this->item('legacy', 8, 'VooPoo PnP Pod Tank - Blue (Expired)');
+        self::$db->exec("UPDATE sku SET brand = 'VooPoo', flavour = 'blue', form = 'prefilled_pod', line = 'voopoo pnp tank' WHERE id = ?", [$old]);
         $named = $this->item('legacy', 7, 'Uwell Caliburn A3 Pod Kit - Black');
         self::$db->exec("UPDATE sku SET brand = 'Uwell', flavour = 'black', form = 'pod_kit', line = 'caliburn a3' WHERE id = ?", [$named]);
-        $lids = ['4001' => $this->profiled($shop, '4001', ['product_title' => 'VooPoo PnP Pod Tank', 'variant_title' => 'VooPoo PnP Pod Tank - Silver', 'brand' => 'VooPoo']),
+        $lids = ['4001' => $this->profiled($shop, '4001', ['product_title' => 'VooPoo PnP Pod Tank', 'variant_title' => 'VooPoo PnP Pod Tank - Silver (Expired)', 'brand' => 'VooPoo']),
+            '4004' => $this->profiled($shop, '4004', ['product_title' => 'VooPoo PnP Pod Tank', 'variant_title' => 'VooPoo PnP Pod Tank - Blue', 'brand' => 'VooPoo']),
             '4002' => $this->profiled($shop, '4002', ['product_title' => 'Uwell Caliburn A3 Vape Pod Kit', 'variant_title' => 'Uwell Caliburn A3 Vape Pod Kit - Black', 'brand' => 'Uwell'])];
         $svc = new StoreChoices(self::$db, $this->ds);
-        $svc->receive($shop, [['variant_id' => '4001'] + $who, ['variant_id' => '4002'] + $who]);
+        $svc->receive($shop, [['variant_id' => '4001'] + $who, ['variant_id' => '4002'] + $who, ['variant_id' => '4004'] + $who]);
         $svc->run(true);
         $ids = [];
-        foreach (['4001', '4002'] as $v) {
+        foreach (['4001', '4002', '4004'] as $v) {
             $ids[$v] = (int) self::$db->value('SELECT id FROM store_choice WHERE channel_id = ? AND external_variant_id = ?', [$shop->channelId, $v]);
         }
         $web = $this->signIn($this->uiUser('mapper'));
         $page = $web->get(self::PATH);
         self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
 
-        // Expired: what differs is said, the item found is the main answer, a new item the plain button beside it, on both pages.
-        self::assertStringContainsString("Different: {$code($expired)} says Expired, this one does not.", $page->text());
+        // The item found is the expired stock, the option is not: a new item is the main answer, as for any other difference.
+        self::assertStringContainsString("Different: {$code($old)} says Expired, this one does not.", $page->text());
+        self::assertSame([['new', 'Make a new item', true], ['same', "It is the same: use {$code($old)}", false]], array_slice(self::buttons($page, $ids['4004']), 0, 2));
+        // The option is the expired stock: what differs is said, the item found is the main answer, a new item the plain button beside it, on both pages.
+        self::assertStringContainsString("Different: this one says Expired, {$code($expired)} does not.", $page->text());
         self::assertSame([['same', "It is the same: use {$code($expired)}", true], ['new', 'Make a new item', false]], array_slice(self::buttons($page, $ids['4001']), 0, 2));
         $inbox = $web->get(InboxController::PATH, ['open' => 'new_products-' . $ids['4001']]);
         self::assertSame(['main' => "It is the same: use {$code($expired)}", 'value' => 'same'], array_slice(self::open($inbox), 2));
