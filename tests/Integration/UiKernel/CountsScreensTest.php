@@ -703,6 +703,9 @@ final class CountsScreensTest extends KernelUiTestCase
             self::$db->exec("INSERT INTO count_review (warehouse_id, sku_id, source, ref, detail) VALUES (1, ?, 'orders_only_back', ?, ?)", [$a, "3:W77.1:{$reason}",
                 json_encode(['reason' => $reason, 'at' => $said, 'counted_at' => $said])]);
         }
+        foreach (\CW\Counts\CountReviews::NEAR_SOURCES as $source) { // every kind the list shows has its colour (a missing one = a PHP warning)
+            self::$db->exec("INSERT INTO count_review (warehouse_id, sku_id, source, ref, detail) VALUES (1, ?, ?, '3:W78.1:x', '{}')", [$a, $source]);
+        }
         $page = $web->get(self::PATH . '/differences');
         self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
         self::assertStringContainsString('Goods came back: count the item', $page->text());

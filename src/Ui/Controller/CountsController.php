@@ -293,7 +293,7 @@ final class CountsController
             'show' => self::views('differences', $warehouse),
             'bar' => ['links' => [['label' => Words::INV_LIST['rules_link'], 'href' => '/ui/reference/approvals']]],
             'groups' => $open['groups'],
-            'tones' => ['line' => 'needs', 'count_after_movements' => 'blocked', 'count_near_ship' => 'review', 'ship_near_count' => 'review', 'unship_near_count' => 'review'],
+            'tones' => ['line' => 'needs', 'count_after_movements' => 'blocked', 'count_near_ship' => 'review'] + array_fill_keys(CountReviews::NEAR_SOURCES, 'review'),
             'rows_n' => $open['n'],
             'more' => $open['more'],
             'page_size' => CountReviews::PAGE,
