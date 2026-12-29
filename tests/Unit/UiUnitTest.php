@@ -2137,11 +2137,14 @@ final class UiUnitTest extends TestCase
         $js = (string) file_get_contents($root . '/public/ui/assets/app.js');
         self::assertSame(1, preg_match('/\/\/ ==== bond-labels .*?\/\/ ==== end bond-labels/s', $js, $m), 'one block');
         $block = $m[0];
-        // on sending only, from the form's own data: the boxes stay as they are (still ticked after the download); a bay's button sends neither
+        // on sending only, from the form's own data: the boxes stay as they are (still ticked after the download); whatever button is pressed, so that a
+        // bay's labels refused (a wrong first sticker) come back with the ticks too
         self::assertStringContainsString("form.addEventListener('formdata', function (ev) {", $block);
         self::assertStringContainsString("ev.formData.delete('place[]');", $block);
-        self::assertStringContainsString("if (ids.length > 0 && !ev.formData.has('bay')) {\n        ev.formData.append('places', ranges(ids));", $block);
+        self::assertStringContainsString("if (ids.length > 0) {\n        ev.formData.append('places', ranges(ids));", $block);
         self::assertStringNotContainsString('preventDefault', $block, 'the form is sent by the browser, as without the script');
+        // a browser that does not know that event (it would send every tick as place[]): the page as it is without the script, no box that ticks hundreds
+        self::assertStringContainsString("if (!print || !window.FormDataEvent) {\n      return;", $block);
         // rising numbers (10 after 9), and only neighbours are joined
         self::assertStringContainsString(".map(Number).sort(function (a, b) { return a - b; })", $block);
         self::assertStringContainsString('if (last && id === last[1] + 1) {', $block);

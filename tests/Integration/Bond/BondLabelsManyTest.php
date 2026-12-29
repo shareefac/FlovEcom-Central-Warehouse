@@ -160,9 +160,9 @@ final class BondLabelsManyTest extends KernelUiTestCase
         $p = $this->twoBays();
         $web = $this->signIn($this->uiUser('stock_controller'));
         $id = (string) $p['A2'];
-        $long = str_repeat('0,', 2495) . str_pad($id, 10, '0', STR_PAD_LEFT);
-        self::assertSame(5000, strlen($long));
-        self::assertSame(['A2'], self::printed(self::get($web, ['places' => $long])), '5,000 characters are read');
+        $long = str_repeat('0,', 3995) . str_pad($id, 10, '0', STR_PAD_LEFT);
+        self::assertSame(8000, strlen($long));
+        self::assertSame(['A2'], self::printed(self::get($web, ['places' => $long])), '8,000 characters are read');
         $bad = ['', ',', $id . ',', ',' . $id, $id . ',,' . $id, $id . '-', '-' . $id, $p['A3'] . '-' . $p['A2'], "{$id}-{$id}-{$id}", $id . ';' . $id, $id . ' ', ' ' . $id,
             $id . ', ' . $id, $id . "\n", $id . 'x', $id . '.0', '+' . $id, 'all', '0x1-0xffff', '12345678901', '1-12345678901', "{$id},9-1", '0' . $long];
         foreach ($bad as $v) {
@@ -188,6 +188,13 @@ final class BondLabelsManyTest extends KernelUiTestCase
         // sent again with a right number, by the script or without it: the same labels
         self::assertSame(['A1', 'A1-2', 'A3', 'B1'], self::printed(self::get($web, ['per' => '27-63', 'first' => '27', 'places' => self::ranges(self::ticked($r))])));
         self::assertSame(['A1', 'A1-2', 'A3', 'B1'], self::printed(self::get($web, ['per' => '27-63', 'first' => '27', 'place' => array_map(strval(...), self::ticked($r))])));
+        // a bay's button refused: that bay again, and the ticks beside it (the script sends them with it, as the page without it does)
+        foreach (['28', ''] as $first) {
+            $r = self::get($web, ['per' => '27-63', 'first' => $first, 'bay' => 'B', 'places' => self::ranges($ids)]);
+            self::assertSame([422, 'bad_first_sticker', $ids], [$r->status, $r->errorCode(), self::ticked($r)], $first);
+            self::assertSame(['B', ''], self::attributes($r, '//form[@id="labels-form"]//button', 'value'), 'its button first');
+        }
+        self::assertSame(['B1', 'B2'], self::printed(self::get($web, ['per' => '27-63', 'first' => '5', 'bay' => 'B', 'places' => self::ranges(self::ticked($r))])));
     }
 
     /**
@@ -246,21 +253,26 @@ final class BondLabelsManyTest extends KernelUiTestCase
         self::assertSame(array_map(static fn (int $id): string => $codes[$id], $second), self::printed($half));
     }
 
-    /** 2,000 places, all or every second one, numbers of four figures: one address, and no longer than the server reads. */
+    /**
+     * 2,000 places, their numbers of four figures: one address, and no longer than the server reads. The longest list there is has two ticked and one not
+     * ("1001-1002,": in an address 12 characters for 3 places; one and one 7 for 2, three and one 12 for 4): what "Tick all places" makes of levels split
+     * into two lines.
+     */
     public function testTwoThousandPlacesFitToo(): void
     {
-        $rest = ['per' => '27-63', 'first' => '27'];
+        $rest = ['per' => '27-63', 'first' => '27', 'bay' => 'ZZ'];
         $all = range(1001, 3000);
         self::assertSame('1001-3000', self::ranges($all));
-        $second = array_values(array_filter($all, static fn (int $id): bool => $id % 2 === 1));
-        self::assertCount(1000, $second);
-        self::assertSame(4999, strlen(self::ranges($second)), 'nothing to join: the longest there is');
-        self::assertLessThan(self::LINE_MAX, strlen(self::requestLine($rest + ['places' => self::ranges($second)])));
-        // read in full: its first number and its last
         $this->svc->addBay(self::sys(), 'A', 2, 0, 'the first bay');
-        self::$db->exec("UPDATE bond_place SET id = 1001 WHERE code = 'A1'");
-        self::$db->exec("UPDATE bond_place SET id = 2999 WHERE code = 'A2'");
         $web = $this->signIn($this->uiUser('stock_controller'));
-        self::assertSame(['A1', 'A2'], self::printed(self::get($web, $rest + ['places' => self::ranges($second)])));
+        foreach ([[2, 1000, 4999], [3, 1334, 6669], [4, 1500, 4999]] as [$gap, $count, $length]) { // every second, third, fourth place is not ticked
+            $ids = array_values(array_filter($all, static fn (int $id): bool => ($id - 1000) % $gap !== 0));
+            self::assertSame([$count, $length], [count($ids), strlen(self::ranges($ids))], "gap {$gap}");
+            self::assertLessThan(self::LINE_MAX, strlen(self::requestLine($rest + ['places' => self::ranges($ids)])), "gap {$gap}");
+            // read in full: its first number and its last
+            self::$db->exec("UPDATE bond_place SET id = ? WHERE code = 'A1'", [$ids[0]]);
+            self::$db->exec("UPDATE bond_place SET id = ? WHERE code = 'A2'", [$ids[$count - 1]]);
+            self::assertSame(['A1', 'A2'], self::printed(self::get($web, ['per' => '27-63', 'first' => '27', 'places' => self::ranges($ids)])), "gap {$gap}");
+        }
     }
 }
