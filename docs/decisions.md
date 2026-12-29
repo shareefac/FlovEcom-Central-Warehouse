@@ -18715,7 +18715,7 @@ its filled button is "Make a new item", its plain one "It is the same: use CW-..
 shape: `same_details` and `strong` only for `same`; `near` comes first of the `similar_name`s; `other` only if the name search finds it.
 Measured on the export of 29 Dec (30,585 linked options, one for one): own item found 22,086 before and after (21,469 `same`, 617 `near`, none
 lost); own item taken away, something still called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link
-is wrong, 34 a clearance or renamed twin, 4 a likely double), 672 `near`, 1,241 made at once.
+is wrong, 34 a clearance or renamed twin, 4 a likely double), 672 `near`, 1,241 no longer held by this check.
 
 Reviews (Codex, read only; reports in /root/cw_work/existing_20261119/codex/): round 1, three focused runs at once (a correctness, b security,
 c UX and the three shops): 1 HIGH (a CW rollback would read a waiting `existing` choice as New item: the undo steps now wait until none is
