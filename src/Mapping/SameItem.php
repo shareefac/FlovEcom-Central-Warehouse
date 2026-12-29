@@ -137,7 +137,7 @@ final class SameItem
 
     /**
      * The words that tell which product a side's name says, each once, for a search of the items' names (ItemSuggestions::sameNameItems()): no
-     * empty words, no numbers ("10K" is 10000 here).
+     * empty words, no numbers ("10K" is 10000 here), no word that is spelled in two ways (SPELLING).
      *
      * @param array<string, mixed> $side option() or item()
      * @return list<string>
@@ -146,7 +146,7 @@ final class SameItem
     {
         $out = [];
         foreach ($side['words'] as $w) {
-            if (!$w['empty'] && preg_match('/\d/', $w['t']) !== 1 && mb_strlen($w['t']) >= 2) {
+            if (!$w['empty'] && preg_match('/\d/', $w['t']) !== 1 && mb_strlen($w['t']) >= 2 && !in_array($w['t'], self::SPELLING, true)) {
                 $out[$w['t']] = true;
             }
         }

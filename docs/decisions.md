@@ -18725,8 +18725,8 @@ Measured on the export of 29 Dec (30,585 linked options, one for one). By the de
 617 `near`); own item taken away, something still called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link
 is wrong, 34 a clearance or renamed twin, 4 a likely double), 672 `near`, 1,241 no longer held by this check. By the job's whole look (every check but
 barcodes, which the export has not got), as if each option came today with its own item there: made at once, so a second item, 5,612 before; the names
-alone would have made it 5,650 (38 had waited only beside a wrong item); with the name in other words 2,139 (22 of the 38 among them). The name in
-other words finds the own item of 3,476 options and another item of 42. The price: 61 options are newly held when their own item is taken away: 24
+alone would have made it 5,650 (38 had waited only beside a wrong item); with the name in other words 2,130 (22 of the 38 among them). The name in
+other words finds the own item of 3,485 options and another item of 42. The price: 61 options are newly held when their own item is taken away: 24
 beside the item their name says (today's link is another range), 27 beside a twin, a double, or a kit where the option does not say kit or pods, 10
 "Bar Vape" beside "Bar Salts".
 

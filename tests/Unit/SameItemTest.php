@@ -402,6 +402,7 @@ final class SameItemTest extends TestCase
         };
         self::assertSame(['calibu', 'bla', 'uwe'], $words('Uwell Caliburn A3 Vape Pod Kit', 'Uwell Caliburn A3 Vape Pod Kit - Black', 'Uwell', [['Colour', 'Black', 1]]),
             'the longest first, without their last letters; no empty word, no number');
+        self::assertSame(['voop', 'spa', 'tan'], $words('VooPoo Tank', 'VooPoo Tank - Space Gray Edition', 'VooPoo'), 'a word people spell in two ways (gray, EDTN) is not asked for');
         self::assertSame([], $words('Vape Pod Kit 10ml', 'Vape Pod Kit 10ml - 20mg', ''), 'nothing to look for');
         self::assertCount(12, $words('', 'Alphaaa Bravooo Charlie Deltaaa Echoooo Foxtrot Golfooo Hotelll Indiaaa Juliett Kiloooo Limaaaa Mikeeee Novembe', ''));
     }
