@@ -2016,7 +2016,7 @@ final class Words
         // CW-1327 (RW1, RW4)
         'why_oo_back' => 'Order %s: its goods were said to be back %s; the item was last counted %s. Count the item.',
         'why_oo_back_unclear' => 'Order %s: its goods are back, but the time given cannot be right. Count the item.',
-        'why_oo_back_merged' => 'Order %s: its goods are back, and their item was merged into this one after they were sent. Count this item.',
+        'why_oo_back_merged' => 'Order %s: its goods are back, and this item was merged with another one, or taken apart again, after they were sent. Count this item.',
         'near_taken_off' => 'It was taken off the shelf figure.',
         'near_not_taken_off' => 'It was not taken off: the count had already left it out.',
         'near_added' => 'It was added to the shelf figure.',

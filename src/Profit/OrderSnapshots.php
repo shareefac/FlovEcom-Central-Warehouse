@@ -1294,7 +1294,9 @@ final class OrderSnapshots
             }
             $l = $x['l'];
             $id = (string) $l['line_id'];
-            $m = ProfitMath::line($l, $x['upi'], $x['restocked'], $vatBp);
+            // RW2: a money channel's row keeps its sale when its goods come back. The shop's refunds add up over the order (a row refunded above
+            // what it was sold for takes its multibuy share off here), so PR145's "never below 0" would count money that was given back
+            $m = ProfitMath::line($l, $x['upi'], $x['restocked'] && $money === null, $vatBp);
             if ($body['parent_ref'] !== null) {
                 // A clone (a re-send, a replacement): the price staff left on it is never money in; its units and cost count as before (the
                 // owner, 21 Nov 2026, PR129).

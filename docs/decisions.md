@@ -26975,12 +26975,16 @@ the goods: a zero return row, noted pre_count -> `returned_pre_count`; else on h
 after the ask, taken after `at`) or a person accepted the question ("the figure already has them"): `returned_pre_count`, nothing added. The rest of the answers:
 `already_returned` (whatever the key), `not_shipped`, `unknown_unit`. A new try after `needs_count` needs a new Idempotency-Key and the SAME two times. Ten
 minutes only AFTER `at`: a count shortly before `earliest` cannot have the goods. A website's call, its answers and its stored request stay byte for byte: `at`,
-`earliest` and `note` of its body are not read.
+`earliest` and `note` of its body are not read. A question ends with the dispatch it is about: a unit marked back closes both (this one, and the
+`orders_only_return` of a label cancel that waits), as `counted`, or as `returned` when no count was needed after all; a label cancel or an undo that goes
+through closes this one (`unshipped`). So nobody is asked to count for goods that will never be marked back.
 
 **RW2. What came back costs its order nothing (`Profit\MoneyReturns`; MC5 narrowed).** Read from CW's own units, never sent by the shop. A money row's number is its
 position in the line and a unit's is not (cancelled and paid again, it passes the quantity), so they are paired by COUNT per shop order line: as many rows as units
 came back, the highest first (a refund stands on the last rows), and never more than the line's rows that are not cancelled less its units still allocated or
-shipped: a line that was packed again keeps the cost of the goods the customer has. The sale does not move: money back is the refund's.
+shipped: a line that was packed again keeps the cost of the goods the customer has. The sale does not move: money back is the refund's. So PR145's "a unit back
+in stock and refunded never sells below 0" is the websites' only: such a shop's refunds add up over the ORDER (two items at 10.00, 2.00 off, one refunded at
+10.00: its row is -1.00 and the order keeps 8.00). The same clamp in PayPal's own refund check never meets these shops: no PayPal account may name one (HY7).
 
 **RW3. Whichever comes first, by state (HY8, MC6 narrowed).** A snapshot that arrives after the return reads it itself. One that came before is worked out again by the
 cost job: every run asks each money channel which stored orders do not say what its units say, and works those out again. No mark is kept, so a busy order, a run
@@ -26988,7 +26992,11 @@ that died or a release put back is caught by the next run. Per run with none bac
 
 **RW4. A merged item is never added by itself.** The item was merged into another after the goods were sent: the merge joined two shelf figures, and neither item's
 count says whether the goods were in one. So always `needs_count` on the KEPT item (`item_merged`), also when the old one was counted since; after that count the
-unit is back and nothing is added. An open question moves along with a merge. (A website's return still books on the item it was sold as.)
+unit is back and nothing is added. An open question moves along with a merge, and a count of the kept item taken after the merge answers it, before or after the
+question moved: one count is enough. The other ways round are never added to either: a question that stands on another item than today's (the merge was undone)
+moves back and asks again, and stock of another item that came onto this one since `earliest` (a merge into it, or a merge undone back to it) asks when the unit
+would have been added: that item's last count may have the goods. When items were joined is read from the applied decisions (`match_decision`), not from the
+ledger: a merge with nothing to move books no row. (A website's return still books on the item it was sold as.)
 
 **RW5. No taking back.** CW has no "un-return": a wrong press is a count of the item. The unit stays `returned`; the parcel sent again is a new commit with new units.
 

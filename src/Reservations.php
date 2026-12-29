@@ -1319,8 +1319,22 @@ final class Reservations
                     $this->db->exec("UPDATE reservation_unit SET state = 'allocated', dispatched_at = NULL WHERE channel_id = ? AND unit_id = ?", [$u['channel_id'], $id]);
                     $out[] = ['unit_id' => $id, 'result' => $preCount ? 'unshipped_pre_count' : 'unshipped'];
                 }
+                foreach ($out as ['unit_id' => $id, 'result' => $result]) {
+                    if (in_array($result, ['unshipped', 'unshipped_pre_count', 'cancelled'], true)) {
+                        // CW-1327 (RW1): it is not sent any more, so it will never be marked back: nobody has to count for that
+                        $this->closeQuestion(self::REVIEW_BACK, $units[$id]['channel_id'], $id, $ships[strtolower($id)]['id'] ?? 0, 'unshipped',
+                            "the dispatch of unit {$id} of {$orderRef} was taken back (key {$idemKey})");
+                    }
+                }
                 return $out;
             });
+    }
+
+    /** The open question ($source: REVIEW_RETURN or REVIEW_BACK) about this unit's dispatch, if there is one, is over. */
+    private function closeQuestion(string $source, int $channelId, string $unitId, int $shipId, string $resolution, string $note): void
+    {
+        $this->db->exec("UPDATE count_review SET status = 'resolved', resolution = ?, resolved_at = ?, note = ? WHERE dedupe_key = ? AND status = 'open'",
+            [$resolution, Clock::db($this->now()), mb_strcut($note, 0, 500, 'UTF-8'), mb_strcut("{$source}:{$channelId}:{$unitId}:{$shipId}", 0, 191, 'UTF-8')]);
     }
 
     /**
@@ -1500,13 +1514,17 @@ final class Reservations
      * CW-1327 (docs/decisions.md RW1, RW4): goods of a sent order of an orders_only shop are back, decided per unit UNDER THE ITEM'S BALANCE
      * LOCK like unshipOrdersOnly(). `at` = when a person said so, `earliest` = from when they may have been on the shelf (never before the unit's
      * dispatch; missing = its dispatch). Per shipped unit:
-     *   - CW asked for a count of this dispatch before, and the item was counted since (booked after the ask, taken after the review's event) or
-     *     a person accepted the question ("the figure already has them"): nothing added -> `returned_pre_count`, the review closed;
+     *   - CW asked for a count of this dispatch before, and the item was counted since (booked after the ask, taken after the review's event; when
+     *     a merge made another item the one to count, after that merge) or a person accepted the question ("the figure already has them"):
+     *     nothing added -> `returned_pre_count`;
      *   - the item was merged into another since (its own count and the kept item's cannot say where the goods were counted: always asked, on the
-     *     kept item), a time that cannot be right, or the item's last count between `earliest` and ten minutes after `at`: NOTHING changes, a
-     *     count review `orders_only_back` (one per unit and dispatch) -> `needs_count`;
+     *     kept item), or CW asked about another item than today's (a merge, or its undo, since), a time that cannot be right, or the item's last
+     *     count between `earliest` and ten minutes after `at`: NOTHING changes, a count review `orders_only_back` (one per unit and dispatch)
+     *     -> `needs_count`;
      *   - the last count is later than that: it has them -> `returned_pre_count`;
+     *   - another item's stock came onto this one after `earliest` (lastJoined(): that item's count may have the goods) -> `needs_count` too;
      *   - otherwise on hand +u at `at` -> `returned`.
+     * A unit marked back closes what CW still asked about its dispatch.
      * `returned_pre_count` books a ZERO on-hand row (note pre_count), so the unit's history shows the return. $note (the shop's parcel) is kept as
      * ship()'s. A new try after `needs_count` needs a new key.
      *
@@ -1543,14 +1561,20 @@ final class Reservations
                     $reviewKey = mb_strcut(self::REVIEW_BACK . ":{$u['channel_id']}:{$id}:{$shipId}", 0, 191, 'UTF-8');
                     $review = $this->db->one('SELECT id, sku_id, status, resolution, CAST(detail AS CHAR) AS detail FROM count_review WHERE dedupe_key = ? FOR UPDATE', [$reviewKey]);
                     $asked = $review === null ? [] : json_decode((string) $review['detail'], true, 512, JSON_THROW_ON_ERROR);
-                    $answered = $review !== null && ($review['resolution'] === 'accepted' || ((int) $review['sku_id'] === $sku
+                    $moved = $review !== null && (int) $review['sku_id'] !== $sku;
+                    $joined = $this->lastJoined($sku);
+                    // a count that answers the question was taken after this; null: none can (which merge made this the item to count is not known)
+                    $after = $review === null || ($moved && $joined === null) ? null : max((string) $asked['event_at'], $moved ? $joined : '');
+                    $answered = $review !== null && ($review['resolution'] === 'accepted' || ($after !== null
                         && $this->db->value("SELECT id FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ? AND id > ? AND bucket = 'on_hand' AND movement_type = 'count' "
-                            . 'AND effective_at > ? LIMIT 1', [$wh, $sku, (int) $asked['ledger_id'], (string) $asked['event_at']]) !== null));
+                            . 'AND effective_at > ? LIMIT 1', [$wh, $sku, (int) $asked['ledger_id'], $after]) !== null));
                     $why = match (true) {
                         $answered => null,
-                        $sku !== $u['sku_id'] => 'item_merged',
+                        $moved || $sku !== $u['sku_id'] => 'item_merged',
                         $when === null || $earlyBad => 'time_unclear',
-                        $countedAt !== null && $early <= $countedAt && $countedAt <= $near => 'count_between',
+                        $countedAt !== null && $countedAt > $near => null,
+                        $countedAt !== null && $early <= $countedAt => 'count_between',
+                        $joined !== null && $early <= $joined => 'item_merged',
                         default => null,
                     };
                     if ($why !== null) {
@@ -1559,8 +1583,8 @@ final class Reservations
                             'ledger_id' => (int) ($this->db->value('SELECT MAX(id) FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ?', [$wh, $sku]) ?? 0)];
                         if ($review === null) {
                             $this->stock->openCountReview($wh, $sku, self::REVIEW_BACK, null, "{$u['channel_id']}:{$orderRef}:{$id}", $detail, $reviewKey);
-                        } elseif ((int) $review['sku_id'] !== $sku) {
-                            // merged after CW asked: the question goes along, to a count of the kept item from now on
+                        } elseif ($moved) {
+                            // merged, or a merge undone, after CW asked: the question goes along, to a count of today's item from now on
                             $this->db->exec('UPDATE count_review SET sku_id = ?, detail = ? WHERE id = ?', [$sku, Idempotency::json($detail), (int) $review['id']]);
                         }
                         $out[] = ['unit_id' => $id, 'result' => 'needs_count'];
@@ -1571,15 +1595,25 @@ final class Reservations
                     $effective = $countedAt !== null && $preCount && ($when === null || $countedAt < $when) ? $countedAt : $when ?? $nowDb;
                     $this->stock->apply($wh, $sku, 'on_hand', $preCount ? 0 : $u['u'], $this->move('return', $caller, $orderRef, $id, $idemKey, $preCount ? 'pre_count' : null)
                         + ['effective_at' => $effective] + ($note === null ? [] : ['doc_ref' => $note]), true);
-                    if ($review !== null && $review['status'] === 'open') {
-                        $this->db->exec("UPDATE count_review SET status = 'resolved', resolution = 'counted', resolved_at = ?, note = ? WHERE id = ?",
-                            [$nowDb, mb_strcut("the item was counted after CW asked; unit {$id} of {$orderRef} is back, nothing added (key {$idemKey})", 0, 500, 'UTF-8'), (int) $review['id']]);
-                    }
+                    $this->closeQuestion(self::REVIEW_BACK, $u['channel_id'], $id, $shipId, $preCount ? 'counted' : 'returned', $preCount
+                        ? "the item was counted since; unit {$id} of {$orderRef} is back, nothing added (key {$idemKey})"
+                        : "no count needed after all; unit {$id} of {$orderRef} is back and on the shelf figure again (key {$idemKey})");
+                    $this->closeQuestion(self::REVIEW_RETURN, $u['channel_id'], $id, $shipId, 'returned', "unit {$id} of {$orderRef} was marked back as goods (key {$idemKey})");
                     $this->setUnitState($u['channel_id'], $id, 'returned');
                     $out[] = ['unit_id' => $id, 'result' => $preCount ? 'returned_pre_count' : 'returned'];
                 }
                 return $out;
             });
+    }
+
+    /**
+     * RW4: when another item's stock last came onto this one: a merge into it, or a merge undone back to it; null: never. From the decisions, not
+     * the ledger: a merge with nothing to move books no row.
+     */
+    private function lastJoined(int $skuId): ?string
+    {
+        $at = $this->db->value("SELECT MAX(applied_at) FROM match_decision WHERE sku_id = ? AND action IN ('merge_skus', 'split') AND state = 'applied'", [$skuId]);
+        return $at === null ? null : (string) $at;
     }
 
     /**
