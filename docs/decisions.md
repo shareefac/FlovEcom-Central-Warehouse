@@ -18681,7 +18681,8 @@ DecisionService::cardFrom), afresh from its profile (stored features are cleared
 **SX6. A new item waits when an item has the same details.** After the older checks, in their order (the check on arrival's suggestion, a
 barcode, the same or a close name), the job also looks for an item with the same details; one found: nothing is made, the row waits for a
 person (to_check `same_features`, with the item, its name): "Yes, the same" links it one for one, as for the other doubts (SC9). Looked at
-again after the name's guard row, like the others (SC6). Items without a card (no flavour or kind) never stop a new item.
+again after the name's guard row, like the others (SC6). Items without a card (no flavour or kind) never stop a new item by their details; since
+CW-1333 one whose name is the variant's in other words does (SX9).
 
 **SX7. The connector (0.4.16).** The store's admin shows Existing item second (New item / Existing item / A pack of an item / Not stock) on
 Add product (simple and every row of a variable product) and Add variant: a CW number box, what CW says it is (name and free to sell),
@@ -18702,20 +18703,32 @@ that was not theirs (a 1.2ohm pod beside the 0.8ohm one, "PNP X" beside "TPP X",
 item of all six. A pair that passes SX5 is now read by its two names, word by word (`Mapping\SameItem`, pure), with three answers:
 `other`, proven two products: both names say an ohm, size, strength, puffs, pack or VG/PG mix and they differ, or each has a telling word
 the other lacks (a model, a range, a flavour); it holds nothing. `same`: the names agree but for words that say nothing (kind, form,
-order, punctuation, plurals, spellings, 10ml of a nic salt). `near`: anything else, mostly a word on one side only (RTA, Koko, Intense, Clearance
-stock, Expired). No product is named in the code: a word is telling unless it is in the short lists of `SameItem`; what a page says of all its
+order, punctuation, accents, plurals, spellings, 10ml of a nic salt). `near`: anything else, mostly a word on one side only (RTA, Koko, Intense,
+Clearance stock, Expired). No product is named in the code: a word is telling unless it is in the short lists of `SameItem`; what a page says of all its
 options (its "Flavour Profile", the other choices) lends quantities only, never words. Normalizer, Veto and the nightly matching are not touched.
-The job: `same` first, else the closest `near`; the outcome stays `same_features`, `look` and `diff` are in the row's detail (a row without
-them is worked out when shown, so going back or forward needs nothing). THE PAGE'S OTHER OPTIONS: a `near` item another option of the same
+The job: `same` first; else THE NAME IN OTHER WORDS (`ItemSuggestions::sameNameItems()`): an item whose name is `same` though its card leaves
+out, or reads otherwise, what SX5 needs (no card yet, a strength only one side knows, a range read otherwise), unless what both sides know says two
+products (kind, strength, size, puffs, pack, nicotine type, no flavour in common, "tobacco" on one side, two brands of empty words); else the
+closest `near`. Outcomes: `same_features`, and for the name in other words the older `close_name`, so a release back reads every row. `look` and
+`diff` in the row's detail are what the job saw; the pages always work them out from the two names as they are now (a name put right while the row
+waits), with no extra read; an option that lost its title shows as `near` with nothing to say. THE PAGE'S OTHER OPTIONS: a `near` item another option of the same
 product page at the same store sells one for one is that option's, and holds nothing, when that option is on sale by the website's word (SiteState,
 not older than `mapping.arrival_state_max_days`) and the two options' names differ. It never overrules `same`: 46 of today's own links would be
 hit, 43 because the OTHER option (a 10mg) stands on the wrong item (the 20mg), and a new item there would be a double.
 Approvals > New products: a `near` row says "Nearly the same as CW-..." and what differs ("Different: CW-002039 says RTA, this one does not."),
-its filled button is "Make a new item", its plain one "It is the same: use CW-..."; a `same` row is as in SX8. GET /v1/item-suggestions keeps its
-shape: `same_details` and `strong` only for `same`; `near` comes first of the `similar_name`s; `other` only if the name search finds it.
-Measured on the export of 29 Dec (30,585 linked options, one for one): own item found 22,086 before and after (21,469 `same`, 617 `near`, none
-lost); own item taken away, something still called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link
-is wrong, 34 a clearance or renamed twin, 4 a likely double), 672 `near`, 1,241 no longer held by this check.
+its filled button is "Make a new item", its plain one "It is the same: use CW-..."; a `same` row is as in SX8. When all that differs is the state of
+the stock (Expired, Clearance stock, a date beside "Expired") the two buttons change places: 251 of today's own links differ only so, against 24
+options where that item is not theirs. Whether expired stock is an item of its own is the owner's to say. GET /v1/item-suggestions keeps its shape:
+`same_details` and `strong` only for `same`; of the `similar_name`s an item with the very words of the variant's name comes first, then the `near`
+ones, then the rest; `other` only if the name search finds it.
+Measured on the export of 29 Dec (30,585 linked options, one for one). By the details (SX5): own item found 22,086 before and after (21,469 `same`,
+617 `near`); own item taken away, something still called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link
+is wrong, 34 a clearance or renamed twin, 4 a likely double), 672 `near`, 1,241 no longer held by this check. By the job's whole look (every check but
+barcodes, which the export has not got), as if each option came today with its own item there: made at once, so a second item, 5,612 before; the names
+alone would have made it 5,650 (38 had waited only beside a wrong item); with the name in other words 2,139 (22 of the 38 among them). The name in
+other words finds the own item of 3,476 options and another item of 42. The price: 61 options are newly held when their own item is taken away: 24
+beside the item their name says (today's link is another range), 27 beside a twin, a double, or a kit where the option does not say kit or pods, 10
+"Bar Vape" beside "Bar Salts".
 
 Reviews (Codex, read only; reports in /root/cw_work/existing_20261119/codex/): round 1, three focused runs at once (a correctness, b security,
 c UX and the three shops): 1 HIGH (a CW rollback would read a waiting `existing` choice as New item: the undo steps now wait until none is

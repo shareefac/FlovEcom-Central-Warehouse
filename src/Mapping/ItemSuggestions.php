@@ -26,10 +26,14 @@ use CW\Matching\Text;
  *                 one (the indexes of sku_barcode and listing_profile.barcodes; never a scan);
  *   same_details  the same brand family, flavour, strength, size and kind (sameDetails(): strict, every known field agrees), and names that
  *                 say the same product (SameItem, CW-1333 SX9: `same`);
- *   similar_name  first the items with the same details whose names are nearly the same (SameItem `near`: a word, a size or an ohm on one
- *                 side only), then those with most of the name's words in the item's name (a Dice score of the words, at least MIN_SIMILAR).
+ *   similar_name  first the items whose names have the very words of the variant's, then those with the same details whose names are nearly the
+ *                 same (SameItem `near`: a word, a size or an ohm on one side only), then those with most of the name's words in the item's name
+ *                 (a Dice score of the words, at least MIN_SIMILAR).
  * An item whose name proves another product (SameItem `other`: 1.2ohm | 0.8ohm, "Finebar" | "Liora") is not a same-details item at all.
  * `strong`: the first one is a barcode or the same details (the store then shows "CW already has this").
+ *
+ * The job has one more look before it makes an item (sameNameItems(), SX9): an item whose name says the same product though its card leaves out,
+ * or reads differently, what sameDetails() needs.
  */
 final class ItemSuggestions
 {
@@ -37,6 +41,8 @@ final class ItemSuggestions
     public const WHY = ['code', 'barcode', 'same_details', 'similar_name'];
     /** The candidates a same-details look reads (the kind, strength, brand and a flavour word narrow it to a handful in practice). */
     private const DETAIL_POOL = 500;
+    /** The most words of a name a look by name asks for (the longest; the names are then compared whole). */
+    private const LOOK_WORDS = 12;
     /** The best name matches the database finds (by words found) before they are scored here. */
     private const NAME_POOL = 80;
     /** The fewest words a name candidate shares, and the lowest score shown. */
@@ -76,17 +82,20 @@ final class ItemSuggestions
         if ($hasText && count($found) < $limit) {
             $p = self::profile($in);
             $card = self::card($p);
-            $alike = $this->sameDetailsItems($p, $card);
-            // the same product first, then the nearly same ones ahead of the other similar names (SX9)
-            foreach ([SameItem::SAME => 'same_details', SameItem::NEAR => 'similar_name'] as $look => $why) {
-                foreach ($alike as $a) {
-                    if ($a['look'] === $look) {
-                        $found[$a['id']] ??= ['why' => $why];
-                    }
+            // The same product first; then the similar names: one with the very words of the variant's before a nearly the same one, which is
+            // before the rest (SX9).
+            $near = [];
+            foreach ($this->sameDetailsItems($p, $card) as $a) {
+                if ($a['look'] === SameItem::SAME) {
+                    $found[$a['id']] ??= ['why' => 'same_details'];
+                } else {
+                    $near[] = $a['id'];
                 }
             }
             if (count($found) < $limit) {
-                foreach ($this->similarNames($card, $limit + count($found)) as $id) {
+                $names = $this->similarNames($card, $limit + count($found) + count($near));
+                $words = array_keys(array_filter($names, static fn (float $dice): bool => $dice >= 1.0));
+                foreach ([...$words, ...$near, ...array_keys($names)] as $id) {
                     $found[$id] ??= ['why' => 'similar_name'];
                 }
             }
@@ -237,6 +246,120 @@ final class ItemSuggestions
     }
 
     /**
+     * Items (not joined into another) whose NAME is the variant's, written another way (SameItem: `same`), and of which nothing known says
+     * another product (against()): what sameDetailsItems() cannot find because a card leaves something out or reads it differently (no card at
+     * all, a strength only one side knows, a range word taken for a flavour). The closest name first. One pass over the items' names: those that
+     * hold every telling word of the variant's name, there or on their card (brand, range, flavour), the nearest in length first.
+     *
+     * @param array<string, mixed> $p the variant's profile row (product_title, variant_title, brand, attributes as JSON text)
+     * @param array<string, mixed> $card card($p)
+     * @return list<array{id: int, code: string, name: string}>
+     */
+    public function sameNameItems(array $p, array $card): array
+    {
+        $words = self::lookWords($p, $card);
+        if ($words === []) {
+            return [];
+        }
+        return self::named($p, $card, $this->db->all('SELECT id, code, name, brand, strength_mg, nic_type, line, form, flavour, volume_ml, puffs, pack_units FROM sku '
+            . 'WHERE merged_into_sku_id IS NULL' . str_repeat(" AND CONCAT_WS(' ', name, brand, line, flavour) LIKE ?", count($words))
+            . ' ORDER BY ABS(CHAR_LENGTH(name) - ?), id LIMIT ' . self::DETAIL_POOL,
+            [...array_map(static fn (string $w): string => '%' . self::like($w) . '%', $words), mb_strlen((string) $card['name'])]));
+    }
+
+    /**
+     * What sameNameItems() asks an item's name and card for: the telling words of the variant's name, the longest first, each without its last
+     * letters (a plural, "iced").
+     *
+     * @param array<string, mixed> $p
+     * @param array<string, mixed> $card card($p)
+     * @return list<string>
+     */
+    public static function lookWords(array $p, array $card): array
+    {
+        $words = SameItem::telling(SameItem::option($p, $card));
+        usort($words, static fn (string $a, string $b): int => [-mb_strlen($a), $a] <=> [-mb_strlen($b), $b]);
+        return array_values(array_unique(array_map(static fn (string $w): string => mb_substr($w, 0, max(3, mb_strlen($w) - 2)), array_slice($words, 0, self::LOOK_WORDS))));
+    }
+
+    /**
+     * Of these items (sku rows), those whose name is the variant's (SameItem: `same`) and of which nothing known says another product
+     * (against()): the closest name first (a Dice score of the words), then the oldest item. Pure.
+     *
+     * @param array<string, mixed> $p
+     * @param array<string, mixed> $card card($p)
+     * @param list<array<string, mixed>> $items id, code, name, brand, strength_mg, nic_type, line, form, flavour, volume_ml, puffs, pack_units
+     * @return list<array{id: int, code: string, name: string}>
+     */
+    public static function named(array $p, array $card, array $items): array
+    {
+        $option = SameItem::option($p, $card);
+        $hits = [];
+        foreach ($items as $s) {
+            if (SameItem::compare($option, SameItem::item($s))['look'] !== SameItem::SAME || self::against($card, $s)) {
+                continue;
+            }
+            $hits[] = ['order' => [-self::dice($card['words'], self::words((string) $s['name'])), (int) $s['id']],
+                'hit' => ['id' => (int) $s['id'], 'code' => (string) $s['code'], 'name' => (string) $s['name']]];
+        }
+        usort($hits, static fn (array $a, array $b): int => $a['order'] <=> $b['order']);
+        return array_column($hits, 'hit');
+    }
+
+    /**
+     * Whether what is known of a variant and of an item whose names say the same product says two after all: what a name leaves out ("Prefilled
+     * Pods" and "Prefilled Pod Kit" are one name to SameItem). Only what BOTH sides know counts: the kind, the strength, size, puffs, pack and
+     * nicotine type, the flavour (nothing in common; or "tobacco", a kind of product and a flavour, on one side only), and two brands of
+     * weak words alone ("Bar Vape", "Bar Salts"). An item without a card is read from its name, as a new variant is.
+     *
+     * @param array<string, mixed> $c card()
+     * @param array<string, mixed> $s an sku row
+     */
+    private static function against(array $c, array $s): bool
+    {
+        if (($s['form'] ?? null) === null && ($s['flavour'] ?? null) === null) {
+            $read = self::card(['product_title' => (string) $s['name'], 'brand' => (string) ($s['brand'] ?? '')]);
+            foreach (['strength_mg', 'nic_type', 'form', 'flavour', 'volume_ml', 'puffs', 'pack_units'] as $k) {
+                $s[$k] ??= $read[$k] ?? null;
+            }
+        }
+        $kind = [self::kind($c['form'] ?? null, (string) $c['name']), self::kind($s['form'] ?? null, (string) $s['name'])];
+        if ($kind[0] !== null && $kind[1] !== null && $kind[0] !== $kind[1]) {
+            return true;
+        }
+        foreach (['strength_mg', 'volume_ml', 'puffs', 'pack_units'] as $k) {
+            [$a, $b] = [$c[$k] ?? null, $s[$k] ?? null];
+            if ($a !== null && $b !== null && Text::num((string) $a) !== Text::num((string) $b)) {
+                return true;
+            }
+        }
+        if (is_string($c['nic_type'] ?? null) && is_string($s['nic_type'] ?? null) && $c['nic_type'] !== $s['nic_type']) {
+            return true;
+        }
+        [$a, $b] = [self::flavourSet($c['flavour'] ?? null), self::flavourSet($s['flavour'] ?? null)];
+        if ($a !== [] && $b !== [] && (array_intersect($a, $b) === [] || in_array('tobacco', $a, true) !== in_array('tobacco', $b, true))) {
+            return true;
+        }
+        [$a, $b] = [(string) ($c['brand'] ?? ''), (string) ($s['brand'] ?? '')];
+        if ($a === '' || $b === '' || self::family($a, '') !== [] || self::family($b, '') !== []) {
+            return false;
+        }
+        [$a, $b] = [array_map(Text::stem(...), Text::tokens($a)), array_map(Text::stem(...), Text::tokens($b))];
+        return array_diff($a, $b) !== [] && array_diff($b, $a) !== [];
+    }
+
+    /** The kind of product (form class), as its card knows it, or else as its name says it (a kit, or pods for one). */
+    private static function kind(mixed $form, string $name): ?string
+    {
+        $t = Text::tokens($name);
+        return Form::classOf(is_string($form) ? $form : null) ?? match (true) {
+            array_intersect($t, ['kit', 'kits', 'device', 'disposable', 'disposables']) !== [] => Form::CLASS_OF['kit'],
+            array_intersect($t, ['pod', 'pods', 'refill', 'refills']) !== [] => Form::CLASS_OF['prefilled_pod'],
+            default => null,
+        };
+    }
+
+    /**
      * Of these items (sku rows), those with the variant's details that are the same product or nearly (SameItem): `same` before `near`, the
      * closest name first (a Dice score of the words), then the oldest item. Pure.
      *
@@ -368,7 +491,7 @@ final class ItemSuggestions
      * the strength, the size and the kind agree), those at MIN_SIMILAR or above are kept.
      *
      * @param array<string, mixed> $card card()
-     * @return list<int>
+     * @return array<int, float> item id => the Dice score of the words alone (1.0: the very words of the variant's name)
      */
     private function similarNames(array $card, int $limit): array
     {
@@ -385,9 +508,9 @@ final class ItemSuggestions
         $rows = $this->db->all("SELECT id, name, strength_mg, volume_ml, form, ({$hit}) AS hits FROM sku WHERE merged_into_sku_id IS NULL "
             . "HAVING hits >= {$need} ORDER BY hits DESC, id DESC LIMIT " . self::NAME_POOL, array_map(static fn (string $w): string => '%' . self::like($w) . '%', $pick));
         $num = static fn (mixed $v): ?string => $v === null || $v === '' ? null : Text::num((string) $v);
-        $scored = [];
+        $scored = $dice = [];
         foreach ($rows as $r) {
-            $score = self::dice($words, self::words((string) $r['name']));
+            $score = $dice[(int) $r['id']] = self::dice($words, self::words((string) $r['name']));
             foreach (['strength_mg', 'volume_ml'] as $k) {
                 if ($num($card[$k] ?? null) !== null && $num($card[$k] ?? null) === $num($r[$k])) {
                     $score += 0.05;
@@ -402,7 +525,11 @@ final class ItemSuggestions
             }
         }
         uksort($scored, static fn (int $a, int $b): int => [$scored[$b], $a] <=> [$scored[$a], $b]);
-        return array_slice(array_keys($scored), 0, $limit);
+        $out = [];
+        foreach (array_slice(array_keys($scored), 0, $limit) as $id) {
+            $out[$id] = $dice[$id];
+        }
+        return $out;
     }
 
     /**

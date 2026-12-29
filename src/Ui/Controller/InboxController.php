@@ -619,18 +619,21 @@ final class InboxController
                 }
                 $r['lines'] = [$w['why'] . '.', ...($w['differs'] !== null ? [$w['differs']] : []), $w['chosen'], ...($w['other'] !== null ? [$w['other']] : []), ...$w['does']];
                 $r['action'] = $route;
-                // Nearly the same only (SX9): a new item is the main answer, "It is the same" the plain button beside it.
-                $asNew = $found === null || $w['near'];
-                $r['main'] = $asNew ? Words::NEW_PRODUCTS['make_new'] : (string) $w['same'];
+                // Nearly the same only (SX9): both answers are buttons, the main one a new item (as_new), or the item found when only the state
+                // of the stock differs.
+                $asNew = $w['as_new'];
+                $answers = ['new' => Words::NEW_PRODUCTS['make_new'], 'same' => (string) $w['same']];
                 $r['mainName'] = 'answer';
                 $r['mainValue'] = $asNew ? 'new' : 'same';
-                if ($found !== null && $asNew) {
-                    $r['second'] = ['label' => (string) $w['same'], 'name' => 'answer', 'value' => 'same'];
+                $r['main'] = $answers[$r['mainValue']];
+                if ($w['near']) {
+                    $second = $asNew ? 'same' : 'new';
+                    $r['second'] = ['label' => $answers[$second], 'name' => 'answer', 'value' => $second];
                 }
                 $r['hidden'] = ['version' => (string) (int) $d['map_version'], 'proposal' => $d['proposal_id'] === null ? '' : (string) (int) $d['proposal_id'],
                     'seen' => (string) ($d['seen'] ?? '')];
                 $r['note'] = $note(Words::NEW_PRODUCTS['note'], false);
-                if (!$asNew) {
+                if ($found !== null && !$w['near']) {
                     $r['more'][] = ['label' => Words::NEW_PRODUCTS['different'], 'formaction' => $route, 'name' => 'answer', 'value' => 'new'];
                 }
                 $r['more'][] = ['label' => Words::NEW_PRODUCTS['none'], 'formaction' => $route, 'name' => 'answer', 'value' => 'none'];

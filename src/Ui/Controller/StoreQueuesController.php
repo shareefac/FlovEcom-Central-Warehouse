@@ -747,7 +747,8 @@ final class StoreQueuesController
      * choice the warehouse could not follow red), whose choice it was, the variant's barcodes beside the item the warehouse found (the
      * barcode they share, its stock), the other store's variant of the same barcode, the main answer's words and what each answer does (a
      * variant set aside: none, its own page only); a done one, how it ended, by whom. An item that is only nearly the same (SX9) is said so
-     * with what differs, and the main answer is then a new item: `near` and `differs` (`diff` is the row's own, as the job kept it).
+     * with what differs (`near`, `differs`; `diff` is the row's own), and the main answer is then a new item (`as_new`), unless all that differs
+     * is the state of the stock ("Expired", "Clearance stock"): that is nearly always the same product.
      *
      * @param array<string, mixed> $r a StoreChoices::list() row
      * @return array<string, mixed>
@@ -788,6 +789,7 @@ final class StoreQueuesController
             // Set aside or in a spot check: decided on its own page only (DG2; StoreChoices::answer() refuses it, 409 one_at_a_time).
             'held' => !$done && $outcome === 'held',
             'near' => $near,
+            'as_new' => $code === null || ($near && !($r['condition'] ?? false)),
             'differs' => $near ? self::difference(is_array($r['diff'] ?? null) ? $r['diff'] : [], $code) : null,
             'same' => $code === null ? null : Words::say('NEW_PRODUCTS', $near ? 'near_same' : 'same', $code),
             'does' => [...($code === null ? [] : [Words::say('NEW_PRODUCTS', 'line_same', $code)]), Words::NEW_PRODUCTS['line_new'], Words::NEW_PRODUCTS['line_none'],

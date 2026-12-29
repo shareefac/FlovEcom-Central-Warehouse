@@ -26,7 +26,8 @@ use CW\Queues\QueueRules;
  *          another store's variant, an item with the same name or with a name that differs only in letter case, spaces and punctuation
  *          (StoreChoices::key()), then (SX6, after CW-1138) an item with the same details: brand family, flavour, strength, size and kind
  *          (ItemSuggestions::sameDetails()) whose name is the same or nearly (SX9, after CW-1333: SameItem; an item whose name proves another
- *          product stops nothing). Any of them: nothing is made, the row waits for a person (to_check, with what was found).
+ *          product stops nothing), or an item whose name is the variant's in other words, whatever its card leaves out (sameNameItems()).
+ *          Any of them: nothing is made, the row waits for a person (to_check, with what was found).
  *          None: a new item is made from the variant (DecisionService `new_item`, the item's card from the variant's own details, as the
  *          single "Create a new product" makes it).
  *  - existing  a link to the item its CW number names (followed to the item it was joined into), one sale one item (DecisionService
@@ -66,7 +67,7 @@ final class StoreChoices
      *   done      made (a new item), linked (a pack's link), linked_existing (an existing item's link, SX4), waiting_second (a link waits
      *             for a matching lead), not_stock (marked), already_decided (someone decided the variant first: nothing done), and a
      *             person's answers: joined, made_by_person, not_stock_by_person, decided_elsewhere (on the variant's own page).
-     *   to_check  suggested_match, conflict, barcode_on_item, barcode_on_listing, same_name, close_name, same_features (SX6, SX9), said_real,
+     *   to_check  suggested_match, conflict, barcode_on_item, barcode_on_listing, same_name, close_name (SX9), same_features (SX6, SX9), said_real,
      *             held, has_history.
      *   refused   no_such_item, no_name, and any other refusal of DecisionService (its code).
      */
@@ -435,10 +436,11 @@ final class StoreChoices
                     return $check($same['outcome'], $same['detail'] + ['name' => $name]);
                 }
                 // SX6 (CW-1138): an item with the same details (brand family, flavour, strength, size, kind), read afresh from the
-                // variant's profile, unless its name proves another product (SX9): nothing is made, a person decides.
-                $alike = $this->sameFeatures($lid);
+                // variant's profile, unless its name proves another product (SX9), or one with the variant's name in other words: nothing is
+                // made, a person decides.
+                $alike = $this->alike($lid);
                 if ($alike !== null) {
-                    return $check('same_features', $alike + ['name' => $name]);
+                    return $check($alike['outcome'], $alike['detail'] + ['name' => $name]);
                 }
                 return $done('made', ['name' => $name]) + ['request' => ['action' => 'new_item'] + $request];
         }
@@ -500,15 +502,17 @@ final class StoreChoices
     }
 
     /**
-     * An item (not joined into another) with the same details as the variant (SX6; ItemSuggestions::sameDetails(): brand family, flavour,
-     * strength, size and kind, read afresh from the variant's profile) whose name does not prove another product (SX9; SameItem): what
-     * to_check's same_features found (the item, its name; `look`: the same, or nearly the same with `diff`, what the names say
-     * differently), or null. The same product first; else the closest nearly the same one that no other live option of the variant's own
-     * page is linked to (onItsPage()). Read fresh each time, like the names.
+     * An item (not joined into another) that may be the variant by its details or its name (SX6, SX9), read afresh from the variant's profile
+     * each time, as to_check's outcome and what it found (the item, its name; `look`: the same, or nearly the same with `diff`, what the names
+     * say differently), or null. In this order:
+     *   same_features  the same details (ItemSuggestions::sameDetails()) and the same name (SameItem);
+     *   close_name     the same name in other words, whatever the item's card leaves out (ItemSuggestions::sameNameItems());
+     *   same_features  the same details and nearly the same name: the closest one that no other live option of the variant's own page is linked
+     *                  to (onItsPage()).
      *
-     * @return array{sku_id: int, sku: string, item_name: string, look: string, diff?: array<string, mixed>}|null
+     * @return array{outcome: string, detail: array{sku_id: int, sku: string, item_name: string, look: string, diff?: array<string, mixed>}}|null
      */
-    private function sameFeatures(int $listingId): ?array
+    private function alike(int $listingId): ?array
     {
         $p = $this->db->one('SELECT lp.product_title, lp.variant_title, lp.brand, CAST(lp.attributes AS CHAR) AS attributes, CAST(lp.barcodes AS CHAR) AS barcodes, '
             . 'lp.site_product_id, cl.channel_id FROM listing_profile lp JOIN channel_listing cl ON cl.id = lp.listing_id WHERE lp.listing_id = ?', [$listingId]);
@@ -516,16 +520,24 @@ final class StoreChoices
             return null;
         }
         $card = ItemSuggestions::card($p);
-        $hits = (new ItemSuggestions($this->db))->sameDetailsItems($p, $card);
-        if ($hits !== [] && $hits[0]['look'] === SameItem::NEAR) {
-            $taken = $this->onItsPage($listingId, $p, $card, array_column($hits, 'id'));
-            $hits = array_values(array_filter($hits, static fn (array $h): bool => !isset($taken[$h['id']])));
+        $items = new ItemSuggestions($this->db);
+        $found = static fn (string $outcome, array $h, string $look, array $diff = []): array => ['outcome' => $outcome,
+            'detail' => ['sku_id' => $h['id'], 'sku' => $h['code'], 'item_name' => $h['name'], 'look' => $look] + ($diff === [] ? [] : ['diff' => $diff])];
+        $hits = $items->sameDetailsItems($p, $card);
+        if ($hits !== [] && $hits[0]['look'] === SameItem::SAME) {
+            return $found('same_features', $hits[0], SameItem::SAME);
         }
-        if ($hits === []) {
-            return null;
+        $named = $items->sameNameItems($p, $card);
+        if ($named !== []) {
+            return $found('close_name', $named[0], SameItem::SAME);
         }
-        return ['sku_id' => $hits[0]['id'], 'sku' => $hits[0]['code'], 'item_name' => $hits[0]['name'], 'look' => $hits[0]['look']]
-            + ($hits[0]['diff'] === [] ? [] : ['diff' => $hits[0]['diff']]);
+        $taken = $this->onItsPage($listingId, $p, $card, array_column($hits, 'id'));
+        foreach ($hits as $h) {
+            if (!isset($taken[$h['id']])) {
+                return $found('same_features', $h, SameItem::NEAR, $h['diff']);
+            }
+        }
+        return null;
     }
 
     /**
@@ -563,7 +575,8 @@ final class StoreChoices
             if (isset($out[(int) $r['sku_id']]) || SiteState::notOnSale($state) !== null || SiteState::tooOld($state['as_of'], $maxDays, $now)) {
                 continue;
             }
-            if (SameItem::apart($mine, SameItem::option($r, ItemSuggestions::card($r)))) {
+            $other = self::sideOf($r);
+            if ($other !== null && SameItem::apart($mine, $other)) {
                 $out[(int) $r['sku_id']] = true;
             }
         }
@@ -571,26 +584,33 @@ final class StoreChoices
     }
 
     /**
-     * How an open same_features row looks now (SX9): `look` (the same, or nearly the same) and `diff` (what the names say differently), as
-     * the job kept them in its detail; worked out here for a row made before they were kept, and for one whose item was joined into another
-     * since. A row whose names prove two products (an old one: today the job makes the new item) shows as nearly the same.
+     * How an open row that waits by its details or its name looks now (SX9): `look` (the same, or nearly the same), `diff` (what the names say
+     * differently) and `condition` (only the state of the stock: expired, clearance). Always worked out from the two names as they are: the shop
+     * or CW may have put one right while the row waited (the row's detail keeps what the job saw). A row whose names prove two products by now
+     * shows as nearly the same; so does one that cannot be told (the variant has no title any more), with nothing to say.
      *
-     * @param array<string, mixed> $detail
-     * @return array{look: string, diff: array<string, mixed>}
+     * @param array<string, mixed> $p the variant's product_title, variant_title, brand, attributes (JSON text)
+     * @param array<string, mixed> $s the item's sku row
+     * @return array{look: string, diff: array<string, mixed>, condition: bool}
      */
-    private function lookOf(array $detail, int $listingId, int $skuId): array
+    private static function lookOf(array $p, array $s): array
     {
-        if (in_array($detail['look'] ?? null, [SameItem::SAME, SameItem::NEAR], true) && $skuId === ($detail['sku_id'] ?? null)) {
-            return ['look' => $detail['look'], 'diff' => is_array($detail['diff'] ?? null) ? $detail['diff'] : []];
+        $mine = self::sideOf($p);
+        if ($mine === null) {
+            return ['look' => SameItem::NEAR, 'diff' => [], 'condition' => false];
         }
-        $p = $this->db->one('SELECT product_title, variant_title, brand, CAST(attributes AS CHAR) AS attributes, CAST(barcodes AS CHAR) AS barcodes FROM listing_profile '
-            . 'WHERE listing_id = ?', [$listingId]);
-        $s = $this->db->one('SELECT name, brand, strength_mg, line, flavour, volume_ml, puffs, pack_units FROM sku WHERE id = ?', [$skuId]);
-        if ($p === null || $s === null) {
-            return ['look' => SameItem::SAME, 'diff' => []];
+        $r = SameItem::compare($mine, SameItem::item($s));
+        return ['look' => $r['look'] === SameItem::SAME ? SameItem::SAME : SameItem::NEAR, 'diff' => SameItem::diff($r), 'condition' => $r['condition']];
+    }
+
+    /** An option as SameItem compares it, or null when it has no title to read (any more). @param array<string, mixed> $p @return array<string, mixed>|null */
+    private static function sideOf(array $p): ?array
+    {
+        try {
+            return SameItem::option($p, ItemSuggestions::card($p));
+        } catch (CwException) {
+            return null;
         }
-        $r = SameItem::compare(SameItem::option($p, ItemSuggestions::card($p)), SameItem::item($s));
-        return ['look' => $r['look'] === SameItem::SAME ? SameItem::SAME : SameItem::NEAR, 'diff' => SameItem::diff($r)];
     }
 
     /**
@@ -630,8 +650,8 @@ final class StoreChoices
     /**
      * The rows a person answers, oldest first (a page and one more), each with its store, the variant's titles, barcodes and version, the
      * open suggestion it would be decided against, and the item it found (detail's sku_id, followed to the item it is now), with how alike
-     * the two are when their details agree (`look`, `diff`: lookOf()); or, with $state 'done', the latest answered and followed ones, newest
-     * first.
+     * the two are when their details or names agree (`look`, `diff`, `condition`: lookOf()); or, with $state 'done', the latest answered and
+     * followed ones, newest first.
      *
      * @return list<array<string, mixed>>
      */
@@ -641,7 +661,8 @@ final class StoreChoices
         $rows = $this->db->all(
             'SELECT sc.id, sc.channel_id, sc.external_variant_id, CAST(sc.choice AS CHAR) AS choice, sc.pack_of_code, sc.units, sc.staff_name, sc.chosen_at, '
             . 'CAST(sc.state AS CHAR) AS state, sc.outcome, CAST(sc.detail AS CHAR) AS detail, sc.listing_id, sc.decision_id, sc.settled_by, sc.settled_at, sc.received_at, sc.looked_at, '
-            . 'CAST(cl.status AS CHAR) AS listing_status, cl.map_version, cl.sku_id, lp.product_title, lp.variant_title, CAST(lp.barcodes AS CHAR) AS barcodes, '
+            . 'CAST(cl.status AS CHAR) AS listing_status, cl.map_version, cl.sku_id, lp.product_title, lp.variant_title, lp.brand, CAST(lp.attributes AS CHAR) AS attributes, '
+            . 'CAST(lp.barcodes AS CHAR) AS barcodes, '
             . '(SELECT p.id FROM match_proposal p WHERE p.open_listing_id = cl.id) AS proposal_id '
             . 'FROM store_choice sc JOIN channel_listing cl ON cl.id = sc.listing_id LEFT JOIN listing_profile lp ON lp.listing_id = sc.listing_id '
             . ($open ? "WHERE sc.state IN ('to_check', 'refused') AND cl.status IN ('unmapped', 'suggested') "
@@ -661,11 +682,13 @@ final class StoreChoices
             $r['found'] = null;
             if (is_int($r['detail']['sku_id'] ?? null)) {
                 $root = $this->ds->rootOf((int) $r['detail']['sku_id']);
-                $r['found'] = $this->db->one('SELECT s.id, s.code, s.name, COALESCE((SELECT SUM(b.on_hand) FROM stock_balance b WHERE b.sku_id = s.id), 0) AS on_hand '
+                $r['found'] = $this->db->one('SELECT s.id, s.code, s.name, s.brand, s.strength_mg, s.line, s.flavour, s.volume_ml, s.puffs, s.pack_units, '
+                    . 'COALESCE((SELECT SUM(b.on_hand) FROM stock_balance b WHERE b.sku_id = s.id), 0) AS on_hand '
                     . 'FROM sku s WHERE s.id = ?', [$root]);
             }
-            $r += $open && $r['outcome'] === 'same_features' && $r['found'] !== null
-                ? $this->lookOf($r['detail'], (int) $r['listing_id'], (int) $r['found']['id']) : ['look' => null, 'diff' => []];
+            $r += $open && in_array($r['outcome'], ['same_features', 'close_name'], true) && $r['found'] !== null
+                ? self::lookOf($r, $r['found']) : ['look' => null, 'diff' => [], 'condition' => false];
+            unset($r['brand'], $r['attributes']);
         }
         unset($r);
         return $rows;

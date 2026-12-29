@@ -17,7 +17,8 @@ use CW\Matching\Veto;
  *          or each name has a telling word the other lacks ("Finebar" | "Liora", "TPP" | "PnP", "F1" | "F2");
  *   same   the names agree but for words that say nothing about which product it is, their order and punctuation;
  *   near   everything else: a telling word, a size or an ohm on ONE side only ("RTA", "Mood", "Black Edition", "Expired"), or words that
- *          differ on both sides but prove nothing (SOFT, words in brackets).
+ *          differ on both sides but prove nothing (SOFT, words in brackets). `condition`: only the state of the stock differs ("Expired",
+ *          "Clearance stock"), which is nearly always one product.
  *
  * How a name is read (read()): the quantities are taken out of it first (values()), then its words, lower case. A word is there on the
  * other side when that side's name, or what is known of it besides (its brand, its card, the option's attributes), has it: the same word,
@@ -38,15 +39,24 @@ final class SameItem
         // the kind of product (its form class is compared by the details)
         'disposable', 'vape', 'vaping', 'vaper', 'pod', 'kit', 'device', 'liquid', 'eliquid', 'ejuice', 'shortfill', 'longfill', 'nic', 'salt', 'nicsalt', 'nicotine',
         'pouch', 'stick', 'tobacco', 'coil', 'cartridge', 'cart', 'system', 'starter', 'bottle', 'prefilled', 'pre', 'filled', 'refill', 'refillable', 'refilled',
-        'replacement', 'replaceable', 'reusable', 'rechargeable', 'puffs', 'pack', 'flavour', 'flavor', 'flavoured', 'flavored', 'colour', 'color', 'ohm', 'resistance',
+        'replacement', 'replaceable', 'reusable', 'rechargeable', 'puffs', 'pack', 'flavour', 'flavor', 'flavoured', 'flavored', 'colour', 'color', 'ohm', 'resistance', 'strength',
         // a shop's and a maker's words
-        'new', 'uk', 'tpd', 'version', 'range', 'series', 'co', 'company', 'ltd', 'brand', 'official', 'genuine',
+        'new', 'uk', 'tpd', 'compliant', 'version', 'range', 'series', 'co', 'company', 'ltd', 'brand', 'official', 'genuine',
         // small words
         'and', 'n', 'the', 'by', 'of', 'for', 'with', 'in', 'on', 'from', 'to',
     ];
 
+    /** Words that say the state the stock is in, not which product it is (with a date beside them: "Expired April 2023"). */
+    private const CONDITION = ['expired', 'expiry', 'expiring', 'expires', 'exp', 'clearance', 'stock'];
+    private const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'january', 'february', 'march', 'april', 'june', 'july',
+        'august', 'september', 'october', 'november', 'december'];
+
+    /** Letters with an accent, by the plain letters they are read as. */
+    private const ACCENTS = ['a' => 'àáâãäåāăą', 'c' => 'çćč', 'd' => 'ďđ', 'e' => 'èéêëēęě', 'g' => 'ğ', 'i' => 'ìíîïīı', 'l' => 'ł', 'n' => 'ñńň', 'o' => 'òóôõöøōő',
+        'r' => 'ř', 's' => 'śšşș', 't' => 'ťţț', 'u' => 'ùúûüūůű', 'y' => 'ýÿ', 'z' => 'źżž', 'ss' => 'ß', 'ae' => 'æ', 'oe' => 'œ'];
+
     /** Words that make a pair doubtful when one side has them, but never prove two products (they describe, or are read two ways). */
-    private const SOFT = ['a', 'x', 'edition', 'limited', 'special', 'only', 'empty', 'expired', 'expiry', 'clearance', 'stock', 'sale', 'offer', 'deal', 'bundle', 'old', 'free', 'juice', 'option', 'puff'];
+    private const SOFT = ['a', 'x', 'edition', 'limited', 'special', 'only', 'empty', ...self::CONDITION, 'sale', 'offer', 'deal', 'bundle', 'old', 'free', 'juice', 'option', 'puff'];
 
     /** Spellings of one word (as Veto::LINE_DESCRIPTORS and the shops write them). */
     private const SPELLING = ['edtn' => 'edition', 'edt' => 'edition', 'gray' => 'grey', 'liquids' => 'liquid', 'flavours' => 'flavour'];
@@ -65,9 +75,10 @@ final class SameItem
      *
      * @param array<string, mixed> $a
      * @param array<string, mixed> $b
-     * @return array{look: string, here: list<string>, there: list<string>, twice_here: list<string>, twice_there: list<string>, values: list<array{0: string, 1: ?string, 2: ?string}>, telling: bool}
+     * @return array{look: string, here: list<string>, there: list<string>, twice_here: list<string>, twice_there: list<string>, values: list<array{0: string, 1: ?string, 2: ?string}>, telling: bool, condition: bool}
      *   here / there: the words only the option / only the item says, as written; twice_*: words one side says once more; values: [kind, here, there] as
-     *   people write them (null: that side does not say it); telling: a word or a value that says which product it is differs (not only SOFT ones)
+     *   people write them (null: that side does not say it); telling: a word or a value that says which product it is differs (not only SOFT ones);
+     *   condition: nearly the same, and all that differs is the state of the stock (CONDITION)
      */
     public static function compare(array $a, array $b): array
     {
@@ -108,7 +119,38 @@ final class SameItem
             default => self::NEAR,
         };
         return ['look' => $look, 'here' => self::said($onlyA), 'there' => self::said($onlyB), 'twice_here' => self::said($twiceA), 'twice_there' => self::said($twiceB),
-            'values' => $values, 'telling' => $telling];
+            'values' => $values, 'telling' => $telling,
+            'condition' => $look === self::NEAR && $values === [] && $twiceA === [] && $twiceB === [] && self::isCondition([...$onlyA, ...$onlyB])];
+    }
+
+    /** Whether words say only the state of the stock: "Expired", "Clearance stock", "Expired April 2023". @param list<array<string, mixed>> $words */
+    private static function isCondition(array $words): bool
+    {
+        $rest = array_values(array_diff(array_column($words, 't'), self::CONDITION));
+        if (count($rest) === count($words)) {
+            return false;
+        }
+        // a date, only beside a word of an expiry
+        $dated = array_filter($words, static fn (array $w): bool => str_starts_with($w['t'], 'exp')) !== [];
+        return array_filter($rest, static fn (string $t): bool => !$dated || (!in_array($t, self::MONTHS, true) && preg_match('/^(?:\d{1,2}|20\d\d)$/', $t) !== 1)) === [];
+    }
+
+    /**
+     * The words that tell which product a side's name says, each once, for a search of the items' names (ItemSuggestions::sameNameItems()): no
+     * empty words, no numbers ("10K" is 10000 here).
+     *
+     * @param array<string, mixed> $side option() or item()
+     * @return list<string>
+     */
+    public static function telling(array $side): array
+    {
+        $out = [];
+        foreach ($side['words'] as $w) {
+            if (!$w['empty'] && preg_match('/\d/', $w['t']) !== 1 && mb_strlen($w['t']) >= 2) {
+                $out[$w['t']] = true;
+            }
+        }
+        return array_map('strval', array_keys($out));
     }
 
     /**
@@ -183,7 +225,7 @@ final class SameItem
     /** Whether an option's title names its product by itself: it holds the page's name, or a word of its brand. @param list<string> $brand */
     private static function whole(string $variant, string $product, array $brand): bool
     {
-        $squash = static fn (string $s): string => (string) preg_replace('/[^a-z0-9]+/', '', Text::lower($s));
+        $squash = static fn (string $s): string => (string) preg_replace('/[^\p{L}0-9]+/u', '', self::plain($s));
         if (str_contains($squash($variant), $squash($product))) {
             return true;
         }
@@ -244,7 +286,7 @@ final class SameItem
             }
         }
         return ['values' => $values, 'known_values' => $kv, 'words' => $words, 'seq' => $seq, 'known' => $besides, 'numbers' => $numbers,
-            'flavour' => Text::tokens((string) ($card['flavour'] ?? '')), 'strength' => (float) ($card['strength_mg'] ?? 0), 'family' => $family];
+            'flavour' => Text::tokens(self::plain((string) ($card['flavour'] ?? ''))), 'strength' => (float) ($card['strength_mg'] ?? 0), 'family' => $family];
     }
 
     /**
@@ -301,13 +343,14 @@ final class SameItem
     }
 
     /**
-     * The words of a text (without its quantities), in order: t = the word as compared, w = as written, soft = it proves nothing (SOFT, or in
-     * brackets). EMPTY words are left out.
+     * The words of a text (without its quantities), in order: t = the word as compared (lower case, accents aside), w = as written, soft = it
+     * proves nothing (SOFT, or in brackets), empty = it says nothing (EMPTY). A word in other letters than ours is a word like any other.
      *
      * @return list<array{t: string, w: string, soft: bool, empty: bool}>
      */
     private static function words(string $s): array
     {
+        $s = mb_scrub($s, 'UTF-8');
         $s = preg_replace('/\b([a-z]+\d*)\+(?=\s|$)/iu', '$1 plus', $s) ?? $s;
         // an "x" that is a model's letter ("PnP X Replacement", "Luxe X Pro", "Uforce-X"), not "times" or "together with"
         $s = preg_replace('/(?<=[a-z])([\s-])x(?=\s*(?:[-|(,\/]|$))/iu', '$1xmodel', rtrim($s)) ?? $s;
@@ -322,11 +365,11 @@ final class SameItem
                 $depth = max(0, $depth - 1);
                 continue;
             }
-            // decimals stay one word ("2.0"), as Text::tokens() reads them
-            $part = preg_replace('/(?<=\d)[.,](?=\d)/u', '#', str_replace('&', ' and ', $part)) ?? $part;
-            foreach (preg_split('/[^a-z0-9#]+/i', $part, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $raw) {
-                $raw = str_replace('#', '.', $raw);
-                $t = Text::tokens($raw)[0] ?? '';
+            // decimals stay one word ("2.0"), as Text::tokens() reads them; "#2" is the word 2
+            foreach (preg_split('/(?:[^\p{L}\p{M}0-9.,]|(?<![0-9])[.,]|[.,](?![0-9]))+/u', str_replace('&', ' and ', $part), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $raw) {
+                $raw = str_replace(',', '.', $raw);
+                $t = self::plain($raw);
+                $t = preg_match('/^[a-z0-9.]+$/', $t) === 1 ? (Text::tokens($t)[0] ?? '') : $t;
                 if ($t === '') {
                     continue;
                 }
@@ -345,6 +388,18 @@ final class SameItem
             }
         }
         return $out;
+    }
+
+    /** Lower case, accents aside ("Crème Brûlée" -> "creme brulee"); letters that have no plain one stay. */
+    private static function plain(string $s): string
+    {
+        static $map = [];
+        if ($map === []) {
+            foreach (self::ACCENTS as $plain => $letters) {
+                $map += array_fill_keys(mb_str_split($letters), $plain);
+            }
+        }
+        return strtr(preg_replace('/\p{Mn}+/u', '', Text::lower($s)) ?? Text::lower($s), $map);
     }
 
     private static function isEmpty(string $t): bool
@@ -409,10 +464,11 @@ final class SameItem
             if ($leftX !== [] && $leftY !== []) {
                 $proof = $proof || !in_array($kind, self::LOOSE, true);
                 $out[] = [$kind, $say($leftX), $say($leftY)];
-            } elseif (array_diff($leftX, $y) !== []) {
-                $out[] = [$kind, $say($leftX), null];
-            } elseif (array_diff($leftY, $x) !== []) {
-                $out[] = [$kind, null, $say($leftY)];
+            } elseif (($more = array_values(array_diff($leftX, $y))) !== []) {
+                // (a value both say, said once more, is not what differs: "0.8ohm/1.2ohm - 0.8ohm" | "0.8ohm" lacks the 1.2ohm)
+                $out[] = [$kind, $say($more), null];
+            } elseif (($more = array_values(array_diff($leftY, $x))) !== []) {
+                $out[] = [$kind, null, $say($more)];
             }
         }
         return [$out, $proof];

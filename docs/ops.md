@@ -1976,7 +1976,7 @@ page (undo the match, or "it is a real product" for a landing mark), as for any 
 Since 0073 (tracker CW-1138, `docs/decisions.md` SX1-SX8) a store may also send `existing` (the variant is the item its CW number names,
 one for one; outcome `linked_existing`, or `waiting_second` for a protected item, or `no_such_item` on New products), and a new item now
 also waits when an item has the same details (`same_features`: brand family, flavour, strength, size, kind; since CW-1333 only when the
-names do not prove two products, SX9). The stores' Existing item
+names do not prove two products, SX9, and `close_name` also stands for an item with the same name in other words). The stores' Existing item
 box asks `GET /v1/item-suggestions` (read only, the store's key; at most 5 items: barcode, same details, similar name). Deploy order: CW
 first (0073 applied by `install_cron.sh --migrate`), then the connector 0.4.16 on the stores; a connector sends its `existing` choices in a
 call of their own, so a CW without 0073 only holds those back (retried, never parked). Undo (Codex review r1, a1): the release before

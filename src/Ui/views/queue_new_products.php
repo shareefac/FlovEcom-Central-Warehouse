@@ -3,7 +3,8 @@
 // at Add product that waits for a person, as a card: the variant's title (a link to its own page for who reads the matching), why it waits
 // (the chip), whose choice it was, the variant beside the item the warehouse found (the same barcode, its stock). For the people who may
 // (mapping.decide) "Is it the same product?" and its answers: the item found (the main one, only when one was found), a new item, not stock,
-// a note if they like; an item only nearly the same says what differs, and its main answer is a new item (SX9); a pack is said on the
+// a note if they like; an item only nearly the same says what differs, and its main answer is a new item, unless only the state of the stock
+// differs (SX9); a pack is said on the
 // variant's own page. A variant set aside or in a spot check has no answers here: its own page decides it (DG2). Done: how each one ended, and who answered it.
 ?>
 <?= $head(\CW\Ui\Words::NEW_PRODUCTS['heading'], intro: 'queue_new_products', look: $lookOnly) ?>
@@ -73,9 +74,12 @@
         <legend><?php if ($r['same'] !== null): ?><?= $word('NEW_PRODUCTS', 'ask_same') ?><?php else: ?><?= $word('NEW_PRODUCTS', 'ask_what') ?><?php endif; ?></legend>
         <label><?= $word('NEW_PRODUCTS', 'note') ?> <input type="text" name="note" maxlength="<?= $e($noteMax) ?>" value="<?= $e($r['typed_note'] ?? '') ?>"></label>
         <p class="actions">
-<?php if ($r['near']): ?>
+<?php if ($r['near'] && $r['as_new']): ?>
           <button class="btn primary" type="submit" name="answer" value="new"><?= $word('NEW_PRODUCTS', 'make_new') ?></button>
           <button class="btn" type="submit" name="answer" value="same"><?= $e($r['same']) ?></button>
+<?php elseif ($r['near']): ?>
+          <button class="btn primary" type="submit" name="answer" value="same"><?= $e($r['same']) ?></button>
+          <button class="btn" type="submit" name="answer" value="new"><?= $word('NEW_PRODUCTS', 'make_new') ?></button>
 <?php elseif ($r['same'] !== null): ?>
           <button class="btn primary" type="submit" name="answer" value="same"><?= $e($r['same']) ?></button>
           <button class="btn" type="submit" name="answer" value="new"><?= $word('NEW_PRODUCTS', 'different') ?></button>
