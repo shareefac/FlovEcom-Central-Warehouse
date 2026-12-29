@@ -142,6 +142,20 @@ final class OrdersOnlyReturnEdgeTest extends MappingTestCase
         $this->assertBal(7, 0, 0, $a);
     }
 
+    public function testAKeyIsForOneBodyOnly(): void
+    {
+        [$site, $a] = $this->sent();
+        $call = fn (string $unit, string $at, ?string $early, ?string $note): array => (static fn ($r): array => [$r->status, $r->body['error'] ?? $r->body['units'][0]['result']])(
+            $this->res->returnUnits($site, 'W700.1', [$unit], 'K1', $at, $early, $note));
+        self::assertSame([200, 'returned'], $call('W700.1.1', self::AT, self::EARLY, 'wp:9'));
+        self::assertSame([200, 'returned'], $call('W700.1.1', self::AT, self::EARLY, 'wp:9'), 'the stored answer');
+        foreach ([['W700.1.2', self::AT, self::EARLY, 'wp:9'], ['W700.1.1', '2026-09-26T17:00:01Z', self::EARLY, 'wp:9'], ['W700.1.1', self::AT, null, 'wp:9'],
+            ['W700.1.1', self::AT, self::EARLY, null], ['W700.1.1', self::AT, self::EARLY, 'wp:10']] as $other) {
+            self::assertSame([422, 'idempotency_key_reused'], $call(...$other), json_encode($other));
+        }
+        $this->assertBal(8, 0, 0, $a);
+    }
+
     // ---- a question that is over ------------------------------------------------------------------------------------------------------
 
     public function testALabelCancelledAfterCwAskedLeavesNoQuestionOpen(): void
@@ -314,6 +328,31 @@ final class OrdersOnlyReturnEdgeTest extends MappingTestCase
         self::assertSame($back ? 1 : 0, count(array_keys([$got[0], $got[2]], 'returned', true)), json_encode($got));
         self::assertSame($back ? 'returned' : 'unshipped', $got[1], json_encode($got));
         $this->assertBal(8, $back ? 0 : 1, 0, $a);
+    }
+
+    public function testSixQuestionsAtTheSameMomentAreAllAsked(): void
+    {
+        $site = $this->shop();
+        $hold = self::session();
+        $items = [];
+        for ($i = 0; $i < 6; $i++) {
+            $items[] = $a = $this->item('strict', 10);
+            $this->ok($this->commit($site, "W71{$i}.1", [self::line(self::code($a), "W71{$i}.1.1")], 'unreserved'));
+            $this->ok($this->ship($site, "W71{$i}.1", ["W71{$i}.1.1"]));
+            $this->book('count', $a, 9, 'MAIN', '2026-09-26T14:00:00Z');
+        }
+        $hold->all('SELECT sku_id FROM stock_balance WHERE warehouse_id = ? AND sku_id IN (' . implode(',', $items) . ') FOR UPDATE', [self::warehouseId('MAIN')]);
+        $w = [];
+        for ($i = 0; $i < 6; $i++) {
+            $w[] = $this->spawn([self::op($site, 'return', ['order_ref' => "W71{$i}.1", 'unit_ids' => ["W71{$i}.1.1"], 'key' => "q-{$i}", 'at' => self::AT, 'earliest' => self::EARLY])]);
+        }
+        $this->waiting('stock_balance', 6);
+        $hold->pdo()->commit();
+        foreach ($w as $i) {
+            $r = $this->collect($i);
+            self::assertSame('needs_count', $r['results'][0]['body']['units'][0]['result'] ?? null, json_encode($r));
+        }
+        self::assertCount(6, self::questions());
     }
 
     public function testAReturnBeforeAMergeOfTheSameMomentGoesAlongWithTheStock(): void
