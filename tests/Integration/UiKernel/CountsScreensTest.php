@@ -693,6 +693,31 @@ final class CountsScreensTest extends KernelUiTestCase
         self::assertSame('resolved', self::$db->value('SELECT status FROM count_review WHERE id = ?', [$review]));
     }
 
+    /** CW-1327 (RW1, RW4): goods that came back and wait for a count: their own group, why in words, accept only. */
+    public function testGoodsThatCameBackAndWaitForACountAreListedWithWhy(): void
+    {
+        $a = $this->item('strict', 10, 'Alpha pod 2ml');
+        $web = $this->signIn($this->uiUser('stock_controller'));
+        $at = Clock::db(Clock::now()->modify('-2 hours'));
+        foreach (['count_between' => $at, 'time_unclear' => null, 'item_merged' => $at] as $reason => $said) {
+            self::$db->exec("INSERT INTO count_review (warehouse_id, sku_id, source, ref, detail) VALUES (1, ?, 'orders_only_back', ?, ?)", [$a, "3:W77.1:{$reason}",
+                json_encode(['reason' => $reason, 'at' => $said, 'counted_at' => $said])]);
+        }
+        $page = $web->get(self::PATH . '/differences');
+        self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+        self::assertStringContainsString('Goods came back: count the item', $page->text());
+        self::assertStringContainsString(Words::COUNT_REVIEW_HELP['orders_only_back'], $page->text());
+        $xp = new \DOMXPath($page->dom());
+        $when = \CW\Ui\Html::when($at);
+        foreach (['count_between' => Words::say('COUNTS', 'why_oo_back', 'W77.1', $when, $when), 'time_unclear' => Words::say('COUNTS', 'why_oo_back_unclear', 'W77.1'),
+            'item_merged' => Words::say('COUNTS', 'why_oo_back_merged', 'W77.1')] as $reason => $text) {
+            $action = self::PATH . '/differences/review/' . self::$db->value('SELECT id FROM count_review WHERE ref = ?', ["3:W77.1:{$reason}"]);
+            self::assertStringContainsString($text, (string) $xp->evaluate('string(//form[@action="' . $action . '"]/ancestor::tr)'), $reason);
+            self::assertSame([1, 0], [$xp->query('//form[@action="' . $action . '"]//button[@value="accept"]')->length,
+                $xp->query('//form[@action="' . $action . '"]//button[@value="reject"]')->length]);
+        }
+    }
+
     public function testTooManyCountTimesMarksTheLinesToCountAgainAndOneButtonEmptiesThem(): void
     {
         // Review M-2 (14 Oct 2026): "too many count times" pointed at "the lines marked below", and none were. Now the lines of the

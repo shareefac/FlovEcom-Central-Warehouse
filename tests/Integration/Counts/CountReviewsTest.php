@@ -206,6 +206,29 @@ final class CountReviewsTest extends CountsTestCase
         self::refusedWith('role_not_allowed', fn () => $this->reviews->acceptEngine($this->staffUser('buyer'), $engine[0]['id'], 'not my job'));
     }
 
+    /** CW-1327 (RW1): goods of a WooCommerce shop's sent order came back around a count: accepting the question = the figure already has them. */
+    public function testGoodsThatCameBackAroundACountAreAcceptedOnlyAndThenBackWithNothingAdded(): void
+    {
+        $site = $this->site('hayativapes', 'shadow');
+        self::$db->exec("UPDATE channel SET kind = 'orders_only' WHERE id = ?", [$site->channelId]);
+        $a = $this->item('strict', 10);
+        $this->commit($site, 'W800.1', [self::line((string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$a]), 'W800.1.1')], 'unreserved');
+        $this->ship($site, 'W800.1', ['W800.1.1']);
+        $this->book('count', $a, 10, 'MAIN', '2026-09-26T16:00:00Z');
+        $back = fn (): string => (string) $this->ok($this->res->returnUnits($site, 'W800.1', ['W800.1.1'], $this->key('back'), '2026-09-26T17:00:00Z', '2026-09-26T13:00:00Z'))
+            ->body['units'][0]['result'];
+        self::assertSame('needs_count', $back());
+        $engine = $this->reviews->open()['engine'];
+        self::assertSame([['orders_only_back', $a, 'W800.1']], array_map(static fn (array $r): array => [$r['source'], $r['sku_id'], $r['order']], $engine));
+        $sc = $this->staffUser('stock_controller');
+        self::refusedWith('accept_only', fn () => $this->reviews->rejectEngine($sc, $engine[0]['id'], 'there is no count to put back'));
+        $this->reviews->acceptEngine($sc, $engine[0]['id'], 'they were on the shelf when I counted');
+        self::assertSame('returned_pre_count', $back());
+        self::assertSame(10, $this->onHand($a), 'nothing added');
+        self::assertSame(['resolved', 'accepted', 'they were on the shelf when I counted'], array_values((array) self::$db->one(
+            'SELECT status, resolution, note FROM count_review WHERE id = ?', [$engine[0]['id']])), 'the person\'s answer stays as it was given');
+    }
+
     public function testADifferenceIsNotPutBackAfterTheItemWasCountedAgainAndTheRowSaysAcceptIt(): void
     {
         // Review C-1, probe P1 (14 Oct 2026). A put back is relative (minus what the count changed); a later count is absolute (it set
