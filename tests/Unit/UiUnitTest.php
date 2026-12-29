@@ -2126,4 +2126,41 @@ final class UiUnitTest extends TestCase
             self::assertSame([], array_values(array_intersect($m[1], $looked)), $view);
         }
     }
+
+    /**
+     * The labels of many places (CW-1329; docs/decisions.md BW74): the block "bond-labels" of the script sends the ticks as the one short field `places`
+     * (tests/Integration/Bond/BondLabelsManyTest.php writes the same rule and reads the answers), and ticks many boxes with one update at the end.
+     */
+    public function testTheTicksOfManyLabelsTravelAsOneShortField(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $js = (string) file_get_contents($root . '/public/ui/assets/app.js');
+        self::assertSame(1, preg_match('/\/\/ ==== bond-labels .*?\/\/ ==== end bond-labels/s', $js, $m), 'one block');
+        $block = $m[0];
+        // on sending only, from the form's own data: the boxes stay as they are (still ticked after the download); a bay's button sends neither
+        self::assertStringContainsString("form.addEventListener('formdata', function (ev) {", $block);
+        self::assertStringContainsString("ev.formData.delete('place[]');", $block);
+        self::assertStringContainsString("if (ids.length > 0 && !ev.formData.has('bay')) {\n        ev.formData.append('places', ranges(ids));", $block);
+        self::assertStringNotContainsString('preventDefault', $block, 'the form is sent by the browser, as without the script');
+        // rising numbers (10 after 9), and only neighbours are joined
+        self::assertStringContainsString(".map(Number).sort(function (a, b) { return a - b; })", $block);
+        self::assertStringContainsString('if (last && id === last[1] + 1) {', $block);
+        // many at once: a split level is left to a hand, the count once after the last box; asked for again when the browser puts ticks back (Back, a reload)
+        self::assertSame(1, preg_match("/var set = function \\(list, on\\) \\{\\n      each\\(list, function \\(b\\) \\{([^\\n]*)\\}\\);\\n      update\\(\\);\\n    \\};/", $block, $set));
+        self::assertSame("if (!on || !b.hasAttribute('data-hand')) { b.checked = on; }", trim($set[1]));
+        self::assertStringContainsString("window.addEventListener('pageshow', update);", $block);
+        self::assertStringContainsString('.indeterminate = ', $block);
+        // its words are the page's, under names no other block looks for ("[data-ticked]" is the count sheet's)
+        $view = (string) file_get_contents($root . '/src/Ui/views/bond_places.php');
+        preg_match_all("/querySelector(?:All)?\\('\\[(data-[a-z-]+)\\]/", str_replace($block, '', $js), $looked);
+        foreach (['data-tick-all', 'data-untick-all', 'data-ticked-n', 'data-tick-bay', 'data-hand'] as $name) {
+            self::assertMatchesRegularExpression('/\s' . $name . '(?=[=<\s])/', $view, $name);
+            self::assertStringContainsString("'" . $name . "'", $block, $name);
+            self::assertNotContains($name, $looked[1], $name);
+        }
+        // a finger's height on a phone and a touch screen; on the cards the bay's box has its words in sight
+        $css = (string) file_get_contents($root . '/public/ui/assets/app.css');
+        self::assertStringContainsString('@media (max-width: 699.98px), (pointer: coarse) { table.bond-places-table .bond-tick-bay { min-height: 44px; } }', $css);
+        self::assertStringContainsString('table.stack.bond-places-table .bond-tick-bay > span { position: static;', $css);
+    }
 }
