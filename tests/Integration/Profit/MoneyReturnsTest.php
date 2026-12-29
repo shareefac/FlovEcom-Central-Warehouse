@@ -155,6 +155,27 @@ final class MoneyReturnsTest extends StockTestCase
         self::assertRebuilds($site);
     }
 
+    /** RW2: more was given back than the row was sold for (its share of a multibuy not taken back): the money kept is the same before and after. */
+    public function testTheSaleDoesNotMoveWhenARowWasRefundedAboveWhatItWasSoldFor(): void
+    {
+        [$site, $codes] = $this->shop();
+        $this->send($site, 'W5001.1', $codes['CW-000101'], ['W5001.101.1']);
+        $row = ['line_id' => '101001', 'variant_id' => 'CW-000101', 'qty' => 1, 'price_inc' => 1000, 'discount_inc' => 100, 'cancelled' => false, 'refund_inc' => 1000, 'free' => false];
+        self::store($site, self::body($codes, ['lines' => [$row, ['line_id' => '102001', 'variant_id' => 'CW-000102', 'refund_inc' => 0] + $row], 'grand_inc' => 1800,
+            'delivery' => ['method_id' => null, 'method' => 'Royal Mail Tracked 48', 'charged_inc' => 0, 'refund_inc' => 0]]));
+        $sale = static fn (): array => [array_map('intval', self::$db->column('SELECT sale_inc FROM sale_line WHERE channel_id = ? ORDER BY line_id', [$site->channelId])),
+            (int) self::$db->value('SELECT sale_ex FROM sale_order WHERE channel_id = ?', [$site->channelId]),
+            (int) self::$db->value("SELECT sale_ex FROM profit_day WHERE channel_id = ? AND day = '2026-11-09'", [$site->channelId])];
+        $before = $sale();
+        self::assertSame([-100, 900], $before[0], 'paid 18.00, 10.00 given back: 8.00 kept');
+        $this->back($site, 'W5001.1', 'W5001.101.1');
+        self::assertSame([1, 0], self::sweep());
+        self::assertSame(['101001'], self::marked($site));
+        self::assertSame($before, $sale());
+        self::assertSame(150, self::cost($site));
+        self::assertRebuilds($site);
+    }
+
     public function testAReturnBeforeTheSnapshotIsReadWhenItComesAndOnlyOnItsOwnOrder(): void
     {
         [$site, $codes] = $this->shop();
