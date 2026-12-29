@@ -4741,6 +4741,13 @@ table.bond-places-table th.c-state { width: 11rem; padding-left: 24px; }
 table.bond-places-table td.c-state { padding-left: 24px; }
 table.bond-places-table th.bond-do { width: 8rem; }
 @media (max-width: 699.98px), (pointer: coarse) { .bond-count-it { display: inline-block; padding: 12px 0; } } /* Count this place: a finger's height */
+/* Many labels at once (CW-1329, made by app.js): the box of a bay stands in the table's head, in line with the boxes under it, its words for a screen
+   reader; on the cards the head is a slim card over the bay's places, the words in sight. "Tick all places" and "Untick all" share a line on a phone. */
+html.js table.bond-places-table th[data-tick-bay] { height: auto; padding: 0; vertical-align: middle; }
+table.bond-places-table .bond-tick-bay { width: 2.75rem; min-height: 40px; padding-left: 16px; cursor: pointer; }
+table.bond-places-table .bond-tick-bay > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 699.98px), (pointer: coarse) { table.bond-places-table .bond-tick-bay { min-height: 44px; } }
+@media (max-width: 639.98px) { .bond-find > .btn.bond-tick-all { flex: 1 1 40%; } }
 .bond-quiet, .bond-ask { margin: 0; }
 /* A narrow column: the search on its own line, From, To and Show together under it; the wide lists with less air between their columns, so they fit */
 @container (max-width: 740px) { .bond-find .tb-search { flex: 1 1 100%; } }
@@ -4764,6 +4771,12 @@ table.bond-places-table th.bond-do { width: 8rem; }
   table.stack.bond-places-table tr { grid-template-columns: auto minmax(0, 1fr); }
   table.stack.bond-places-table td.c-tick { grid-column: 1; grid-row: 1; align-self: center; width: auto; }
   table.stack.bond-places-table th.c-at { grid-column: 2; grid-row: 1; width: auto; }
+  html.js table.stack.bond-places-table thead { position: static; display: block; width: auto; height: auto; margin: 0 0 10px; overflow: visible; clip: auto; }
+  html.js table.stack.bond-places-table thead tr { padding: 0 16px; }
+  html.js table.stack.bond-places-table thead th { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); }
+  html.js table.stack.bond-places-table thead th[data-tick-bay] { position: static; grid-column: 1 / -1; width: auto; height: auto; overflow: visible; clip: auto; }
+  table.stack.bond-places-table .bond-tick-bay { width: auto; padding-left: 0; color: var(--ink); font-weight: 500; }
+  table.stack.bond-places-table .bond-tick-bay > span { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; }
   table.stack.bond-form-lines tr.bond-rest:not(.bond-bad):not(:focus-within) { display: none; } /* one empty line is enough: the next comes when it is used */
 }
 @media print { .bp-panel, .bond-do { display: none; } }

@@ -146,6 +146,8 @@ final class BondLabelsManyTest extends KernelUiTestCase
             $r = self::get($web, ['places' => $none]);
             self::assertSame([422, 'no_labels', []], [$r->status, $r->errorCode(), self::ticked($r)], $none);
         }
+        self::$db->exec('DELETE FROM bond_place WHERE id = ?', [$other]); // a bond never has one: the nightly check would say so (BI3)
+
         // the widest range there is: every place of the bond, and it is never counted out (ten thousand million numbers)
         $from = hrtime(true);
         self::assertSame(array_keys($p), self::printed(self::get($web, ['places' => '1-9999999999'])));

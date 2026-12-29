@@ -1004,10 +1004,48 @@ final class BondController
         return HtmlResponse::redirect($back($notice));
     }
 
+    /** The most characters of `places` that are read: every second one of 2,000 places, their numbers of four figures (4,999). */
+    private const RANGES_MAX = 5000;
+
     /**
-     * The places' labels: the places ticked (`place[]`), or a whole bay (`bay` = its letters, any case; CW-1283), in the walking order. `per` = the sheet
-     * they are printed on: one of PdfWriter::STICKERS (27 stickers that peel off, CW-1312; `first` = the sticker the first label goes on, for a sheet
-     * some were taken from), or a number of labels a page on plain paper (LABELS_PER_PAGE). Each label: the code, big, the place's name, the barcode.
+     * Which of $ids are in $ranges, the ticks as the page's script sends them (CW-1329, docs/decisions.md BW74): "16-19,21,30-35". Not written so (broken,
+     * reversed, too long): none. A range is never counted out: "1-9999999999" costs what "1" costs.
+     *
+     * @param list<int> $ids
+     * @return list<int>
+     */
+    private static function inRanges(string $ranges, array $ids): array
+    {
+        if (strlen($ranges) > self::RANGES_MAX) {
+            return [];
+        }
+        $spans = [];
+        foreach (explode(',', $ranges) as $part) {
+            if (preg_match('/^(\d{1,10})(?:-(\d{1,10}))?$/D', $part, $m) !== 1 || (int) ($m[2] ?? $m[1]) < (int) $m[1]) {
+                return [];
+            }
+            $spans[] = [(int) $m[1], (int) ($m[2] ?? $m[1])];
+        }
+        sort($spans);
+        sort($ids);
+        $in = [];
+        $at = 0;
+        foreach ($ids as $id) { // both rising: one walk along the two
+            while (isset($spans[$at]) && $spans[$at][1] < $id) {
+                $at++;
+            }
+            if (isset($spans[$at]) && $spans[$at][0] <= $id) {
+                $in[] = $id;
+            }
+        }
+        return $in;
+    }
+
+    /**
+     * The places' labels: the places ticked (`place[]`, or `places`, their ids as number ranges: what app.js sends, CW-1329), or a whole bay (`bay` = its
+     * letters, any case; CW-1283), in the walking order. `per` = the sheet they are printed on: one of PdfWriter::STICKERS (27 stickers that peel off,
+     * CW-1312; `first` = the sticker the first label goes on, for a sheet some were taken from), or a number of labels a page on plain paper
+     * (LABELS_PER_PAGE). Each label: the code, big, the place's name, the barcode.
      */
     public function labels(Context $ctx): HtmlResponse
     {
@@ -1026,13 +1064,14 @@ final class BondController
         $bay = PlaceCode::bayNumber($bay) === null ? '' : $bay;
         $all = $v->places($bond['id']);
         $chosen = [];
-        $want = $bay !== '' ? [] : array_flip($v->placeIds($bond['id'], $ids)); // a bay is that bay only: its button sends the ticks of the page too (BE16)
+        $ranged = self::inRanges($ctx->req->param('places') ?? '', array_column($all, 'id'));
+        $want = $bay !== '' ? [] : array_flip([...$v->placeIds($bond['id'], $ids), ...$ranged]); // a bay is that bay only: its button sends the ticks of the page too (BE16)
         foreach ($all as $p) {
             if (isset($want[$p['id']]) || ($bay !== '' && (PlaceCode::parse($p['code'])['bay'] ?? null) === $bay)) {
                 $chosen[] = ['code' => $p['code'], 'name' => $p['name']];
             }
         }
-        $typed = ['labels' => ['per' => $per, 'first' => $first, 'bay' => $bay, 'ticked' => array_map(intval(...), $ids)]];
+        $typed = ['labels' => ['per' => $per, 'first' => $first, 'bay' => $bay, 'ticked' => [...array_map(intval(...), $ids), ...$ranged]]];
         if ($chosen === []) {
             return $this->places($ctx, new CwException('no_labels', 'no place chosen', 422), $typed);
         }

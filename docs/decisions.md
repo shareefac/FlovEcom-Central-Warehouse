@@ -25904,6 +25904,17 @@ without a gap; a number that is none of the 27, or the box emptied, is asked aga
 `per`, or with one CW does not know, prints on the stickers (before: 4 a page on plain paper), one without `first` from sticker 1; a
 bookmark with `per=4` prints as before. The sheets for plain paper (1 to 8 a page) are as they were.
 
+**BW74. The labels of many places at once (CW-1329, 29 Dec 2026).** Staff ticked 135, 123 and 453 of the 702 places one by one; each tick was a part of the
+labels' address, and above 8,190 characters (about 515 ticks) Apache answers 414 before CW runs: a bare error page, every tick lost. The form stays GET
+(nothing is changed by it, and a POST's button would stay dead after a download). app.js sends the ticks as one field, `places`: the ticked ids as number ranges,
+`16-19,21,30-35`, never a number that is not ticked; the boxes are not touched, so they are still ticked after the download. `labels()` reads it beside
+`place[]` (the page without the script): at most 5,000 characters, anything not written so as if it were not sent, a range compared with the places there
+are and never counted out. That is enough for 2,000 places with every second one ticked (4,999 characters, 6,997 in the address, where a comma takes three).
+A bay's button sends no ticks: "Labels of this bay" is that bay whatever is ticked (BE16), so a wrong first sticker asked again there comes back without them.
+Many at once, so that nobody ticks hundreds (each tick costs the browser 0.15 to 2 seconds on this page): a box in each bay's head, "Tick all places" and
+"Untick all"; they tick the single places and leave a level that is split into lines to a hand, its lines have labels of their own. The print button says how
+many are ticked.
+
 **BW30. Counts are blind until they differ.** The open sheet lists the items the place holds (and lines for an admitted item found there) without
 what the place should hold; a line that differs comes back (nothing booked) with what was there and a box for its reason; then it posts. Every
 held item must be counted (0 if gone). Abandon with a reason. One place per sheet (R3-7); opening it freezes the place.
