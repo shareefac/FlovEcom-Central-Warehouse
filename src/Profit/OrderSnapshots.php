@@ -1190,7 +1190,8 @@ final class OrderSnapshots
         $day = $paid === null ? null : ReportRefresh::ukDay((string) $paid);
 
         // The CW item of each line: the unit's own at the sale, else the listing's link now (an item fixed with its cost stays). CW-1230 (MC5): a
-        // money channel's line names its CW item code; its unit ids (W<woo id>.<line>.<n>) are never its line ids: no unit is read
+        // money channel's line names its CW item code; its unit ids (W<woo id>.<line>.<n>) are never its line ids: its units are read only for what
+        // came back (CW-1327, RW2)
         $units = [];
         foreach ($money !== null ? [] : array_chunk($ids, 500) as $chunk) {
             foreach ($db->all('SELECT u.unit_id, u.listing_id, u.sku_id, u.units_per_item, u.state, r.order_ref FROM reservation_unit u JOIN reservation r ON r.id = u.reservation_id '
@@ -1215,6 +1216,7 @@ final class OrderSnapshots
                 $listings[strtolower((string) $r['external_variant_id'])] = $r;
             }
         }
+        $back = $money === null ? [] : MoneyReturns::lines($db, $channelId, $ref, $body['lines']);
         $lines = [];
         $toCost = [];
         foreach ($body['lines'] as $l) {
@@ -1252,7 +1254,7 @@ final class OrderSnapshots
                 $upi = $li === null ? 1 : (int) $li['units_per_item'];
                 $listing = $li === null ? null : (int) $li['id'];
             }
-            $restocked = $u !== null && (string) $u['state'] === 'returned';
+            $restocked = $u !== null ? (string) $u['state'] === 'returned' : isset($back[$id]);
             $lines[strtolower($id)] = ['l' => $l, 'prev' => $prev, 'fixed' => $fixed, 'sku' => $sku, 'upi' => max(1, $upi), 'listing' => $listing, 'restocked' => $restocked];
             if ($paid !== null && !$fixed && !isset($override[strtolower($id)]) && $sku !== null) {
                 $toCost[] = $sku;
