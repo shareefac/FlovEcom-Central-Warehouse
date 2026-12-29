@@ -236,4 +236,19 @@ final class ItemSuggestionsTest extends MappingTestCase
         self::assertSame(['suggestions' => [], 'strong' => false], $s->suggest($site->channelId, []));
         self::assertSame(['suggestions' => [], 'strong' => false], $s->suggest($site->channelId, ['title' => '%', 'option' => '_']), 'LIKE signs are words, not patterns');
     }
+
+    public function testCw1333AnItemWithTheVeryWordsComesBeforeANearlyTheSameOne(): void
+    {
+        // the first item's strength is on its card only, so the details leave it out; the second has the details and nearly the name
+        $site = $this->site('electrofag');
+        $cl = $this->carded('Cherry Ice SKE Crystal CL6000 Prefilled Pods', ['brand' => 'SKE Crystal Bar', 'strength_mg' => '20.00', 'line' => 'ske crystal 6000', 'form' => 'prefilled_pod',
+            'flavour' => 'cherry ice', 'volume_ml' => '2.00', 'puffs' => 6000], 30);
+        $bar = $this->carded('Cherry Ice SKE Bar 6k Prefilled Pod', ['brand' => 'SKE Crystal Bar', 'line' => 'ske bar 6000', 'form' => 'prefilled_pod', 'flavour' => 'cherry ice', 'puffs' => 6000]);
+        $ask = ['title' => 'SKE Crystal CL6000 Prefilled Pod', 'option' => 'Cherry Ice', 'brand' => 'Crystal Bar', 'attrs' => [['name' => 'Flavour', 'value' => 'Cherry Ice']]];
+        $r = (new ItemSuggestions(self::$db))->suggest($site->channelId, $ask);
+        self::assertFalse($r['strong'], 'a similar name is not "CW already has this"');
+        self::assertSame([[$this->code($cl), 30, 'similar_name'], [$this->code($bar), 0, 'similar_name']],
+            array_map(static fn (array $s): array => [$s['code'], $s['free'], $s['why']], array_slice($r['suggestions'], 0, 2)));
+        self::assertSame([$this->code($cl)], array_column((new ItemSuggestions(self::$db))->suggest($site->channelId, $ask, null, 1)['suggestions'], 'code'), 'the limit keeps the first');
+    }
 }

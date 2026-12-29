@@ -298,4 +298,111 @@ final class SameItemTest extends TestCase
         self::assertFalse(SameItem::apart($o('VooPoo PnP Pod Tank - Silver'), $o('PnP Pod Tank by VooPoo Silver')), 'one name written twice');
         self::assertFalse(SameItem::apart($o('VooPoo PnP Pod Tank - Silver'), $o('VooPoo PnP Pod Tank - Silver (Clearance stock)')), 'an option made again as clearance is not proof');
     }
+
+    public function testAValueOneSideSaysTwiceAndAValueOnlyOneSideSaysAreNotMixedUp(): void
+    {
+        // the page's name lists its two ohms, the option says its own; the item has the option's: what differs is the 1.2ohm, not the 0.8ohm
+        $novo = self::option('Smok Novo Replacements Pod 0.8ohm/1.2ohm', 'Smok Novo Replacements Pod 0.8ohm/1.2ohm - 0.8ohm - Meshed', 'Smok', [['Type', '0.8ohm - Meshed', 1]]);
+        $item = self::item(['Smok Novo Replacements Pod - 0.8ohm - Meshed', 'Smok', null, 'smok novo replacements', 'refill_pod_cartridge', null, 'meshed', 2, null, null]);
+        $r = self::compare($novo, $item);
+        self::assertSame([SameItem::NEAR, ['values' => [['1.2ohm', null]]]], [$r['look'], SameItem::diff($r)]);
+        $one = self::option('Smok Novo Replacements Pod', 'Smok Novo Replacements Pod - 0.8ohm - Meshed', 'Smok', [['Type', '0.8ohm - Meshed', 1]]);
+        $r = self::compare($one, ['name' => 'Smok Novo Replacements Pod 0.8ohm/1.2ohm - 0.8ohm - Meshed'] + $item);
+        self::assertSame([SameItem::NEAR, ['values' => [[null, '1.2ohm']]]], [$r['look'], SameItem::diff($r)]);
+    }
+
+    public function testStrengthAndCompliantSayNothing(): void
+    {
+        $p = self::option('Elux Legend Mr Blue Nic Salt 10ml', 'Elux Legend Mr Blue Nic Salt 10ml - Strength 20mg - TPD Compliant', 'Elux', [['Nicotine Strength', '20mg', 1]]);
+        self::assertSame(SameItem::SAME, self::compare($p, self::item(['Elux Legend Mr Blue Nic Salt 10ml 20mg', 'Elux', 20, 'elux legend', 'nic_salt', 'salt', 'mr blue', 10, null, null]))['look']);
+    }
+
+    public function testOnlyTheStateOfTheStockIsSaidApart(): void
+    {
+        $name = 'SKE Crystal 4-in-1 Prefilled Pod Kit - Blue Edition(4 in 1)';
+        $look = static function (string $here, string $there) use ($name): array {
+            $p = self::option('SKE Crystal 4-in-1 Prefilled Pod Kit', trim("{$name} {$here}"), 'SKE Crystal Bar', [['Flavour', 'Blue Edition(4 in 1)', 1]]);
+            $r = self::compare($p, self::item([trim("{$name} {$there}"), 'SKE Crystal Bar', null, 'ske crystal 1 4', 'pod_kit', null, 'blue', null, null, null]));
+            return [$r['look'], $r['condition']];
+        };
+        foreach ([['(Expired)', ''], ['', '(Expired)'], ['', '(Expired 2025)'], ['(Expired April 2023)', ''], ['(Expiring Aug 2025)', ''], ['', '(Clearance stock)'], ['(Expired 2-2025 )', ''],
+            ['EXP 2025', ''], ['(Expired)', '(Clearance)']] as [$here, $there]) {
+            self::assertSame([SameItem::NEAR, true], $look($here, $there), "{$here} | {$there}");
+        }
+        foreach ([['(Expired) RTA', ''], ['', 'RTA'], ['', '(Limited Edition)'], ['', 'April'], ['(Clearance April)', ''], ['(Expired)', 'Mini'], ['(Expired) 5ml', '']] as [$here, $there]) {
+            self::assertSame([SameItem::NEAR, false], $look($here, $there), "{$here} | {$there}");
+        }
+        self::assertSame([SameItem::SAME, false], $look('', ''), 'nothing differs');
+        self::assertSame([SameItem::SAME, false], $look('(Expired)', '(Expired)'), 'both are the expired stock');
+    }
+
+    public function testAnAccentIsNotAnotherWordAndIsSaidAsWritten(): void
+    {
+        $silver = self::option('VooPoo PnP Pod Tank', 'VooPoo PnP Pod Tank - Silver', 'VooPoo', [['Colour', 'Silver', 1]]);
+        $there = static fn (string $name): array => SameItem::diff(self::compare($silver, self::item([$name, 'VooPoo', null, 'voopoo pnp tank', 'prefilled_pod', null, 'silver', null, null, null])));
+        self::assertSame(['there' => ['Crème Brûlée']], $there('VooPoo PnP Pod Tank Crème Brûlée - Silver'));
+        self::assertSame(['there' => ["Cre\u{0300}me"]], $there("VooPoo PnP Pod Tank Cre\u{0300}me - Silver"), 'an accent sent as a sign of its own');
+        self::assertSame(['there' => ['Вишня']], $there('VooPoo PnP Pod Tank Вишня - Silver'), 'a word in other letters is a word');
+        self::assertSame(['there' => ['2']], $there('VooPoo PnP Pod Tank #2 - Silver'), 'a # is no decimal point');
+        $salt = static fn (string $name): array => self::option($name, $name, 'Elux', [['Nicotine Strength', '20mg', 1]]);
+        $item = static fn (string $name): array => self::item([$name, 'Elux', 20, 'elux legend', 'nic_salt', 'salt', null, 10, null, null]);
+        foreach ([['Crème Brûlée', 'Creme Brulee'], ['Creme Brulee', "Cre\u{0300}me Bru\u{0302}le\u{0301}e"], ['Käse Weiß', 'KASE WEISS'], ['Вишня', 'вишня']] as [$a, $b]) {
+            self::assertSame(SameItem::SAME, self::compare($salt("Elux Legend {$a} Nic Salt 10ml 20mg"), $item("{$b} Nic Salt by Elux Legend 10ml - 20mg"))['look'], "{$a} | {$b}");
+        }
+        self::assertSame(SameItem::OTHER, self::compare($salt('Elux Legend Вишня Nic Salt 10ml 20mg'), $item('Elux Legend Дыня Nic Salt 10ml 20mg'))['look'], 'two words in other letters');
+    }
+
+    /** Real options and items of 24 and 29 Dec 2026: an item whose name is the option's in other words, though its details do not say so, and pairs a name alone would mix up. */
+    public function testAnItemIsFoundByTheNameInOtherWordsUnlessWhatIsKnownSaysAnotherProduct(): void
+    {
+        $lost = static fn (string $name, ?float $mg = null): array => [$name, 'Lost Mary', $mg, null, null, null, null, null, null, null];
+        $prince = static fn (string $name, string $flavour): array => [$name, 'Smok', null, 'smok prince coils rba mesh strip light tank 10 12 2 4 6', 'coil', null, $flavour, null, null, null];
+        $page = 'SMOK TFV12 Prince Coils - Q4 | M4 | X6 | T10 | RBA | MESH | STRIP | T10 Light | X2 | P-Tank Mesh';
+        foreach ([
+            // the item's range and kind are read otherwise on its card
+            [true, 'Uwell Caliburn A3 Vape Pod Kit', 'Uwell Caliburn A3 Vape Pod Kit - Black', 'Uwell', [['Colour', 'Black', 1], ['Tank Capacity', '2ml', 0]],
+                ['Uwell Caliburn A3 Pod Kit - Black', 'Uwell', null, 'caliburn a3', 'pod_kit', null, 'black', 2, null, null]],
+            // the strength is on the item's card only
+            [true, 'Al Fakher 30k Hypermax Prefilled Pods', 'Al Fakher 30k Hypermax Prefilled Pods - Berry Blue', 'Al Fakher', [['Flavour', 'Berry Blue', 1]],
+                ['Berry Blue Al Fakher 30k Hypermax Prefilled Pods', 'Al Fakher', 20, 'al fakher hypermax 30000', 'prefilled_pod', null, 'berry blue', 2, 30000, null]],
+            // the item has no kind, and one has no card at all
+            [true, 'Elf Bar 4 in 1 Prefilled Pod Kit', 'Elf Bar 4 in 1 Prefilled Pod Kit - Berry Edition', 'Elf Bar', [['Flavour', 'Berry Edition', 1]],
+                ['Berry Edition Elf Bar 4 in 1', 'Elf Bar', null, 'elf bar', null, null, 'berry', 2, null, null]],
+            [true, 'Pablo Nicotine Pouches 6mg', 'Tropical Punch Pablo Nicotine Pouches 6mg', 'Pablo Nicotine Pouches', [['Pouch Flavours', 'Tropical Punch', 1]],
+                ['Pablo Nicotine Pouches 6mg - Tropical Punch', 'Pablo Nicotine Pouches', null, null, null, null, null, null, null, null]],
+            // a kit and its refills have one name but for "Kit" and "Refill"
+            [false, 'Lost Mary BM6000 Pod Kit', 'Lost Mary BM6000 Pod Kit - H Bubba | 20mg', 'Lost Mary', [['Nicotine Strength', '20mg', 1], ['Flavour', 'H Bubba', 1]],
+                $lost('H Bubba Lost Mary BM6000 Refill - 20mg', 20)],
+            [true, 'Lost Mary BM6000 Pod Kit', 'Lost Mary BM6000 Pod Kit - H Bubba | 20mg', 'Lost Mary', [['Nicotine Strength', '20mg', 1], ['Flavour', 'H Bubba', 1]],
+                $lost('H Bubba Lost Mary BM6000 Kit - 20mg')],
+            // "Tobacco" is an empty word of a name, and a flavour
+            [false, 'Hayati Pro Max Plus 6000', 'Hayati Pro Max Plus 6000 - 20mg | Choco', 'Hayati', [['Nicotine Strength', '20mg', 1], ['Flavour', 'Choco', 1]],
+                ['Hayati Pro Max Plus 6K Prefilled Kit - Choco Tobacco - 20mg', 'Hayati', null, null, null, null, null, null, null, null]],
+            // the items' ranges hold their page's whole list
+            [false, $page, 'SMOK TFV12 Prince Coils - Mesh 0.15 ohm', 'Smok', [['Resistance', 'Mesh 0.15 ohm', 1]], $prince('SMOK TFV12 Prince Coils - Strip 0.15 ohm', 'strip')],
+            [true, $page, 'SMOK TFV12 Prince Coils - Mesh 0.15 ohm', 'Smok', [['Resistance', 'Mesh 0.15 ohm', 1]], $prince('SMOK TFV12 Prince Coils 0.15 ohm Mesh', 'mesh')],
+            // two brands of empty words
+            [false, 'Banana Ice Nic Salt E-Liquid by Bar Vape 10ml', 'Banana Ice Nic Salt E-Liquid by Bar Vape 10ml | 10mg', 'Bar Vape', [['Nicotine Strength', '10mg', 1]],
+                ['Banana Ice Nic Salt E-Liquid by Bar Salts 10ml - 10mg', 'Bar Salts', 10, 'bar', 'nic_salt', 'salt', 'banana ice', 10, null, null]],
+            // nearly the same is not the name
+            [false, 'VooPoo PnP Pod Tank', 'VooPoo PnP Pod Tank - Silver', 'VooPoo', [['Colour', 'Silver', 1]],
+                ['VooPoo PnP RTA Pod Tank - Silver', 'VooPoo', null, 'voopoo pnp rta tank', 'prefilled_pod', null, 'silver', null, null, null]],
+        ] as [$found, $product, $variant, $brand, $attrs, $item]) {
+            $p = self::option($product, $variant, $brand, $attrs);
+            $card = ItemSuggestions::card($p);
+            self::assertSame($found ? [['id' => 7, 'code' => 'CW-000007', 'name' => $item[0]]] : [], ItemSuggestions::named($p, $card, [self::item($item, 7)]), "{$variant} | {$item[0]}");
+        }
+    }
+
+    public function testWhatAPairOfNamesIsAskedFor(): void
+    {
+        $words = static function (string $product, string $variant, string $brand, array $attrs = []): array {
+            $p = self::option($product, $variant, $brand, $attrs);
+            return ItemSuggestions::lookWords($p, ItemSuggestions::card($p));
+        };
+        self::assertSame(['calibu', 'bla', 'uwe'], $words('Uwell Caliburn A3 Vape Pod Kit', 'Uwell Caliburn A3 Vape Pod Kit - Black', 'Uwell', [['Colour', 'Black', 1]]),
+            'the longest first, without their last letters; no empty word, no number');
+        self::assertSame([], $words('Vape Pod Kit 10ml', 'Vape Pod Kit 10ml - 20mg', ''), 'nothing to look for');
+        self::assertCount(12, $words('', 'Alphaaa Bravooo Charlie Deltaaa Echoooo Foxtrot Golfooo Hotelll Indiaaa Juliett Kiloooo Limaaaa Mikeeee Novembe', ''));
+    }
 }

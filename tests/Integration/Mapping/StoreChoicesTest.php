@@ -663,7 +663,107 @@ final class StoreChoicesTest extends MappingTestCase
         self::assertSame(['to_check', 'same_features', $ten, 'same'], [$row['state'], $row['outcome'], $row['detail']['sku_id'], $row['detail']['look']]);
     }
 
-    public function testTheOlderChecksStillComeFirstAndItemsWithoutACardNeverStopANewItem(): void
+    public function testCw1333AnItemWithTheVariantsNameInOtherWordsWaitsThoughItsDetailsDoNotSaySo(): void
+    {
+        // 29 Dec 2026: the item is there, but its card reads the range and the kind otherwise; before, only another item (the G3) stopped the
+        // job, so without that wrong guess a second "Caliburn A3" would be made.
+        $a3 = $this->carded('Uwell Caliburn A3 Pod Kit - Black', ['brand' => 'Uwell', 'line' => 'caliburn a3', 'form' => 'pod_kit', 'flavour' => 'black', 'volume_ml' => '2.00'], 'legacy', 7);
+        $this->carded('Uwell Caliburn G3 Vape Kit - Black', ['brand' => 'Uwell', 'line' => 'uwell caliburn 3', 'form' => 'kit', 'flavour' => 'black', 'volume_ml' => '2.00']);
+        $this->storeVariant('26791', 'Uwell Caliburn A3 Vape Pod Kit', 'Uwell Caliburn A3 Vape Pod Kit - Black', 'Uwell', [['name' => 'Colour', 'value' => 'Black']]);
+        // the item with the very words (its strength is on its card only) comes before one that is nearly the same by its details
+        $cl = $this->carded('Cherry Ice SKE Crystal CL6000 Prefilled Pods', ['brand' => 'SKE Crystal Bar', 'strength_mg' => '20.00', 'line' => 'ske crystal 6000', 'form' => 'prefilled_pod',
+            'flavour' => 'cherry ice', 'volume_ml' => '2.00', 'puffs' => 6000], 'legacy', 30);
+        $this->carded('Cherry Ice SKE Bar 6k Prefilled Pod', ['brand' => 'SKE Crystal Bar', 'line' => 'ske bar 6000', 'form' => 'prefilled_pod', 'flavour' => 'cherry ice', 'puffs' => 6000]);
+        $this->storeVariant('7423', 'SKE Crystal CL6000 Prefilled Pod', 'SKE Crystal CL6000 Prefilled Pod - Cherry Ice', 'Crystal Bar', [['name' => 'Flavour', 'value' => 'Cherry Ice']]);
+        // an item without a card: its name is all there is
+        $bare = $this->item('legacy', 0, 'Pablo Nicotine Pouches 6mg - Tropical Punch');
+        self::$db->exec("UPDATE sku SET brand = 'Pablo Nicotine Pouches' WHERE id = ?", [$bare]);
+        $this->storeVariant('47924', 'Pablo Nicotine Pouches 6mg', 'Tropical Punch Pablo Nicotine Pouches 6mg', 'Pablo Nicotine Pouches', [['name' => 'Pouch Flavours', 'value' => 'Tropical Punch']]);
+        // an item joined into another is not looked at: the item it is now has another name
+        $old = $this->item('legacy', 0, 'Purple Smok Vape Pen 22 Kit');
+        self::$db->exec("UPDATE sku SET brand = 'Smok', merged_into_sku_id = ? WHERE id = ?", [$a3, $old]);
+        $this->storeVariant('901', 'Smok Vape Pen 22 Kit', 'Smok Vape Pen 22 Kit - Purple', 'Smok', [['name' => 'Colour', 'value' => 'Purple']]);
+        // the refill of a kit, the same words but for "Refill": another product
+        $refill = $this->item('legacy', 0, 'H Bubba Lost Mary BM6000 Refill - 20mg');
+        self::$db->exec("UPDATE sku SET brand = 'Lost Mary', strength_mg = 20 WHERE id = ?", [$refill]);
+        $this->storeVariant('47734', 'Lost Mary BM6000 Pod Kit', 'Lost Mary BM6000 Pod Kit - H Bubba | 20mg', 'Lost Mary', [['name' => 'Nicotine Strength', 'value' => '20mg'], ['name' => 'Flavour', 'value' => 'H Bubba']]);
+        $this->svc()->receive($this->shop, array_map(self::choice(...), ['26791', '7423', '47924', '901', '47734']));
+        $this->svc()->run(true);
+        foreach (['26791' => $a3, '7423' => $cl, '47924' => $bare] as $v => $item) {
+            $row = $this->row((string) $v);
+            self::assertSame(['to_check', 'close_name', $item, 'same'], [$row['state'], $row['outcome'], $row['detail']['sku_id'] ?? null, $row['detail']['look'] ?? null], (string) $v);
+        }
+        foreach (['901', '47734'] as $v) {
+            self::assertSame(['done', 'made'], [$this->row($v)['state'], $this->row($v)['outcome']], $v);
+        }
+        $listed = array_column($this->svc()->list(), null, 'external_variant_id');
+        self::assertSame(['same', [], false], [$listed['26791']['look'], $listed['26791']['diff'], $listed['26791']['condition']]);
+    }
+
+    /** What the list says of a waiting row now. @return array{0: ?string, 1: array<string, mixed>, 2: bool} */
+    private function lookNow(string $variant): array
+    {
+        $r = array_column($this->svc()->list(), null, 'external_variant_id')[$variant];
+        self::assertArrayNotHasKey('attributes', $r);
+        return [$r['look'], $r['diff'], $r['condition']];
+    }
+
+    public function testCw1333ARowSaysHowTheNamesAreNowNotWhenItWasMade(): void
+    {
+        // the item's name put right in CW, the option's name put right in the shop, and a value of one: all while the row waits
+        $rta = $this->carded('VooPoo PnP RTA Pod Tank - Silver', self::tank('Silver'));
+        $this->tankVariant('9001', 'Silver');
+        $this->carded('VooPoo PnP RTA Pod Tank - Gold', self::tank('Gold'));
+        $gold = $this->tankVariant('9002', 'Gold');
+        $this->carded('Smok Novo Replacements Pod - 0.8ohm - Meshed', ['brand' => 'Smok', 'flavour' => 'meshed', 'volume_ml' => '2.00', 'form' => 'refill_pod_cartridge',
+            'line' => 'smok novo replacements']);
+        $novo = $this->storeVariant('9003', 'Smok Novo Replacement Pods', 'Smok Novo Replacement Pods - Meshed 0.8ohm', 'Smok', [['name' => 'Type', 'value' => 'Meshed 0.8ohm']]);
+        $this->svc()->receive($this->shop, [self::choice('9003')]);
+        $this->svc()->run(true);
+        $near = ['near', ['there' => ['RTA']], false];
+        self::assertSame([$near, $near, ['same', [], false]], [$this->lookNow('9001'), $this->lookNow('9002'), $this->lookNow('9003')]);
+
+        self::$db->exec("UPDATE sku SET name = 'VooPoo PnP Pod Tank Silver' WHERE id = ?", [$rta]);
+        self::$db->exec("UPDATE listing_profile SET product_title = 'VooPoo PnP RTA Pod Tank', variant_title = 'VooPoo PnP RTA Pod Tank - Gold' WHERE listing_id = ?", [$gold]);
+        self::$db->exec("UPDATE listing_profile SET variant_title = 'Smok Novo Replacement Pods - Meshed 1.2ohm', attributes = ? WHERE listing_id = ?",
+            [json_encode(['items' => [['name' => 'Type', 'value' => 'Meshed 1.2ohm', 'is_variable' => 1]]]), $novo]);
+        self::assertSame(['same', [], false], $this->lookNow('9001'), 'CW does not say RTA any more');
+        self::assertSame(['same', [], false], $this->lookNow('9002'), 'the shop says RTA too now');
+        self::assertSame(['near', ['values' => [['1.2ohm', '0.8ohm']]], false], $this->lookNow('9003'), 'a 1.2ohm option is never offered the 0.8ohm item as the same');
+        self::assertSame('near', $this->row('9001')['detail']['look'], 'the row keeps what the job saw');
+    }
+
+    public function testCw1333AnOptionWithoutATitleStopsNeitherTheListNorTheJob(): void
+    {
+        $this->carded('VooPoo PnP RTA Pod Tank - Silver', self::tank('Silver'));
+        $silver = $this->tankVariant('9004', 'Silver');
+        $this->carded('VooPoo PnP RTA Pod Tank - Gold', self::tank('Gold'));
+        $this->tankVariant('9005', 'Gold');
+        $this->svc()->run(true);
+        self::$db->exec('UPDATE listing_profile SET product_title = NULL, variant_title = NULL WHERE listing_id = ?', [$silver]);
+        self::assertSame(['near', [], false], $this->lookNow('9004'), 'it cannot be told: nearly the same, with nothing to say');
+        self::assertSame(['near', ['there' => ['RTA']], false], $this->lookNow('9005'), 'the other rows are as they were');
+
+        // another option of the page, linked to the item found, has no title: the page says nothing of the new one
+        $item = $this->carded('VooPoo PnP RTA Pod Tank - Blue', self::tank('Blue'));
+        self::siteState($this->tankVariant('9006', 'Blue'), ['site_product_id' => 'p-1']);
+        $other = $this->listing($this->shop, '9007', $item);
+        self::$db->exec("INSERT INTO listing_profile (listing_id, product_title, variant_title, brand, barcodes) VALUES (?, NULL, NULL, 'VooPoo', '[]')", [$other]);
+        self::siteState($other, ['site_product_id' => 'p-1']);
+        $this->svc()->run(true);
+        self::assertSame(['to_check', 'same_features'], [$this->row('9006')['state'], $this->row('9006')['outcome']]);
+    }
+
+    public function testCw1333OnlyTheStateOfTheStockDiffers(): void
+    {
+        $this->carded('VooPoo PnP Pod Tank - Silver (Expired 2025)', self::tank('Silver', 'voopoo pnp tank'));
+        $this->tankVariant('9008', 'Silver');
+        $this->svc()->run(true);
+        self::assertSame(['to_check', 'same_features', 'near'], [$this->row('9008')['state'], $this->row('9008')['outcome'], $this->row('9008')['detail']['look']]);
+        self::assertSame(['near', ['there' => ['Expired 2025']], true], $this->lookNow('9008'));
+    }
+
+    public function testTheOlderChecksStillComeFirstAndDetailsAreNeverReadOfAnItemWithoutACard(): void
     {
         // A barcode found is said as before (barcode_on_item), even with an item of the same details there too.
         $byCode = $this->carded('Old name 5mg', self::legendCard());
@@ -671,8 +771,8 @@ final class StoreChoicesTest extends MappingTestCase
         $this->carded('Elux Legend Nic Salt - Lemon & Lime - 10ml - 5mg (copy)', self::legendCard());
         $this->storeVariant('4201', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml - 5mg', 'Elux Legend',
             [['name' => 'Nicotine Strength', 'value' => '5mg']], ['5061026755072']);
-        // An item with only a name (no card) is never "the same details".
-        $this->item('legacy', 0, 'Peach Mango Elux Legend 10ml 5mg');
+        // An item with only a name (no card) is never "the same details"; it stops a new item by its name alone (SX9; here it is another product's).
+        $this->item('legacy', 0, 'Peach Mango Ice Elux Legend 10ml 5mg');
         $peach = $this->storeVariant('4202', 'Elux Legend Peach Mango Nic Salt E-liquid 10ml', 'Elux Legend Peach Mango Nic Salt E-liquid 10ml - 5mg', 'Elux Legend',
             [['name' => 'Nicotine Strength', 'value' => '5mg']]);
         $this->svc()->receive($this->shop, [self::choice('4201'), self::choice('4202')]);

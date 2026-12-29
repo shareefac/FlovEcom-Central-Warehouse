@@ -411,4 +411,73 @@ final class NewProductsScreensTest extends KernelUiTestCase
         self::assertNull($say([]));
         self::assertNull($say(['here' => 'broken', 'values' => ['broken', [1, 2]]]), 'a detail that is not ours is not said');
     }
+
+    /** The buttons of a row on the page: value, text, filled. @return list<array{0: string, 1: string, 2: bool}> */
+    private static function buttons(UiResponse $page, int $id): array
+    {
+        return array_map(static fn (\DOMElement $b): array => [$b->getAttribute('value'), trim($b->textContent), str_contains($b->getAttribute('class'), 'primary')],
+            iterator_to_array((new \DOMXPath($page->dom()))->query('//article[@id="new-products-' . $id . '"]//form//button')));
+    }
+
+    public function testCw1333TheFilledButtonIsTheItemWhenOnlyTheStateOfTheStockDiffersOrItsNameSaysTheSame(): void
+    {
+        $shop = $this->site('vapeandgo');
+        $who = ['choice' => 'new', 'staff' => ['id' => '17', 'name' => 'Aswin'], 'chosen_at' => '2026-12-24T10:42:00Z'];
+        $code = static fn (int $id): string => (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$id]);
+        $expired = $this->item('legacy', 6, 'VooPoo PnP Pod Tank - Silver (Expired)');
+        self::$db->exec("UPDATE sku SET brand = 'VooPoo', flavour = 'silver', form = 'prefilled_pod', line = 'voopoo pnp tank' WHERE id = ?", [$expired]);
+        $named = $this->item('legacy', 7, 'Uwell Caliburn A3 Pod Kit - Black');
+        self::$db->exec("UPDATE sku SET brand = 'Uwell', flavour = 'black', form = 'pod_kit', line = 'caliburn a3' WHERE id = ?", [$named]);
+        $lids = ['4001' => $this->profiled($shop, '4001', ['product_title' => 'VooPoo PnP Pod Tank', 'variant_title' => 'VooPoo PnP Pod Tank - Silver', 'brand' => 'VooPoo']),
+            '4002' => $this->profiled($shop, '4002', ['product_title' => 'Uwell Caliburn A3 Vape Pod Kit', 'variant_title' => 'Uwell Caliburn A3 Vape Pod Kit - Black', 'brand' => 'Uwell'])];
+        $svc = new StoreChoices(self::$db, $this->ds);
+        $svc->receive($shop, [['variant_id' => '4001'] + $who, ['variant_id' => '4002'] + $who]);
+        $svc->run(true);
+        $ids = [];
+        foreach (['4001', '4002'] as $v) {
+            $ids[$v] = (int) self::$db->value('SELECT id FROM store_choice WHERE channel_id = ? AND external_variant_id = ?', [$shop->channelId, $v]);
+        }
+        $web = $this->signIn($this->uiUser('mapper'));
+        $page = $web->get(self::PATH);
+        self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+
+        // Expired: what differs is said, the item found is the main answer, a new item the plain button beside it, on both pages.
+        self::assertStringContainsString("Different: {$code($expired)} says Expired, this one does not.", $page->text());
+        self::assertSame([['same', "It is the same: use {$code($expired)}", true], ['new', 'Make a new item', false]], array_slice(self::buttons($page, $ids['4001']), 0, 2));
+        $inbox = $web->get(InboxController::PATH, ['open' => 'new_products-' . $ids['4001']]);
+        self::assertSame(['main' => "It is the same: use {$code($expired)}", 'value' => 'same'], array_slice(self::open($inbox), 2));
+        $second = (new \DOMXPath($inbox->dom()))->query('//div[@class="ap-actions"]/button[not(contains(@class, "primary"))]');
+        self::assertSame([1, 'new', 'Make a new item'], [$second->length, $second->item(0)?->getAttribute('value'), trim((string) $second->item(0)?->textContent)]);
+        $route = self::PATH . '/' . $ids['4001'] . '/answer';
+        $r = $web->post($route, ['answer' => 'same'] + $inbox->form($route));
+        self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
+        self::assertSame($expired, $this->link($lids['4001'])['sku_id']);
+
+        // The name in other words: said as a very close name, the item found is the main answer.
+        self::assertStringContainsString(Words::NEW_PRODUCT_WHY['close_name'], $page->text());
+        self::assertSame(['same', Words::say('NEW_PRODUCTS', 'same', $code($named)), true], self::buttons($page, $ids['4002'])[0]);
+        self::assertSame(['main' => Words::say('NEW_PRODUCTS', 'same', $code($named)), 'value' => 'same'],
+            array_slice(self::open($web->get(InboxController::PATH, ['open' => 'new_products-' . $ids['4002']])), 2));
+    }
+
+    public function testCw1333AWaitingOptionThatLostItsTitleDoesNotTakeThePagesDown(): void
+    {
+        $shop = $this->site('vapeandgo');
+        $item = $this->item('legacy', 6, 'VooPoo PnP RTA Pod Tank - Silver');
+        self::$db->exec("UPDATE sku SET brand = 'VooPoo', flavour = 'silver', form = 'prefilled_pod', line = 'voopoo pnp rta tank' WHERE id = ?", [$item]);
+        $lid = $this->profiled($shop, '4003', ['product_title' => 'VooPoo PnP Pod Tank', 'variant_title' => 'VooPoo PnP Pod Tank - Silver', 'brand' => 'VooPoo']);
+        $svc = new StoreChoices(self::$db, $this->ds);
+        $svc->receive($shop, [['variant_id' => '4003', 'choice' => 'new', 'staff' => ['id' => '17', 'name' => 'Aswin'], 'chosen_at' => '2026-12-24T10:42:00Z']]);
+        $svc->run(true);
+        // a row of the version before (no look kept with it), and the shop sent the option again without a title
+        self::$db->exec("UPDATE store_choice SET detail = JSON_REMOVE(detail, '$.look', '$.diff')");
+        self::$db->exec('UPDATE listing_profile SET product_title = NULL, variant_title = NULL WHERE listing_id = ?', [$lid]);
+        $id = (int) self::$db->value('SELECT id FROM store_choice');
+        $web = $this->signIn($this->uiUser('mapper'));
+        foreach ([$web->get(self::PATH), $web->get(InboxController::PATH), $web->get(InboxController::PATH, ['open' => 'new_products-' . $id])] as $page) {
+            self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+            self::assertStringContainsString(Words::LISTING['no_title'], $page->text());
+            self::assertStringNotContainsString('Different:', $page->text());
+        }
+    }
 }
