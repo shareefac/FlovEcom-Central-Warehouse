@@ -585,7 +585,7 @@ final class StoreChoices
 
     /**
      * How an open row that waits by its details or its name looks now (SX9): `look` (the same, or nearly the same), `diff` (what the names say
-     * differently) and `condition` (only the state of the stock: expired, clearance). Always worked out from the two names as they are: the shop
+     * differently) and `condition` (only the state of the stock, which the variant says: expired, clearance). Always worked out from the two names as they are: the shop
      * or CW may have put one right while the row waited (the row's detail keeps what the job saw). A row whose names prove two products by now
      * shows as nearly the same; so does one that cannot be told (the variant has no title any more), with nothing to say.
      *

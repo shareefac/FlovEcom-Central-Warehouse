@@ -17,8 +17,8 @@ use CW\Matching\Veto;
  *          or each name has a telling word the other lacks ("Finebar" | "Liora", "TPP" | "PnP", "F1" | "F2");
  *   same   the names agree but for words that say nothing about which product it is, their order and punctuation;
  *   near   everything else: a telling word, a size or an ohm on ONE side only ("RTA", "Mood", "Black Edition", "Expired"), or words that
- *          differ on both sides but prove nothing (SOFT, words in brackets). `condition`: only the state of the stock differs ("Expired",
- *          "Clearance stock"), which is nearly always one product.
+ *          differ on both sides but prove nothing (SOFT, words in brackets). `condition`: all that differs is the state of the stock ("Expired",
+ *          "Clearance stock") and only the option says it, which is nearly always one product.
  *
  * How a name is read (read()): the quantities are taken out of it first (values()), then its words, lower case. A word is there on the
  * other side when that side's name, or what is known of it besides (its brand, its card, the option's attributes), has it: the same word,
@@ -78,7 +78,7 @@ final class SameItem
      * @return array{look: string, here: list<string>, there: list<string>, twice_here: list<string>, twice_there: list<string>, values: list<array{0: string, 1: ?string, 2: ?string}>, telling: bool, condition: bool}
      *   here / there: the words only the option / only the item says, as written; twice_*: words one side says once more; values: [kind, here, there] as
      *   people write them (null: that side does not say it); telling: a word or a value that says which product it is differs (not only SOFT ones);
-     *   condition: nearly the same, and all that differs is the state of the stock (CONDITION)
+     *   condition: nearly the same, and all that differs is the state of the stock (CONDITION), which only the option says
      */
     public static function compare(array $a, array $b): array
     {
@@ -120,7 +120,7 @@ final class SameItem
         };
         return ['look' => $look, 'here' => self::said($onlyA), 'there' => self::said($onlyB), 'twice_here' => self::said($twiceA), 'twice_there' => self::said($twiceB),
             'values' => $values, 'telling' => $telling,
-            'condition' => $look === self::NEAR && $values === [] && $twiceA === [] && $twiceB === [] && self::isCondition([...$onlyA, ...$onlyB])];
+            'condition' => $look === self::NEAR && $values === [] && $twiceA === [] && $twiceB === [] && $onlyB === [] && self::isCondition($onlyA)];
     }
 
     /** Whether words say only the state of the stock: "Expired", "Clearance stock", "Expired April 2023". @param list<array<string, mixed>> $words */

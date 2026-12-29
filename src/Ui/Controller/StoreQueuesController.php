@@ -748,7 +748,7 @@ final class StoreQueuesController
      * barcode they share, its stock), the other store's variant of the same barcode, the main answer's words and what each answer does (a
      * variant set aside: none, its own page only); a done one, how it ended, by whom. An item that is only nearly the same (SX9) is said so
      * with what differs (`near`, `differs`; `diff` is the row's own), and the main answer is then a new item (`as_new`), unless all that differs
-     * is the state of the stock ("Expired", "Clearance stock"): that is nearly always the same product.
+     * is the state of the stock ("Expired", "Clearance stock") and the variant says it: that is nearly always the same product.
      *
      * @param array<string, mixed> $r a StoreChoices::list() row
      * @return array<string, mixed>

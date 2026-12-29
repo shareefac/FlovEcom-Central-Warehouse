@@ -620,7 +620,7 @@ final class InboxController
                 $r['lines'] = [$w['why'] . '.', ...($w['differs'] !== null ? [$w['differs']] : []), $w['chosen'], ...($w['other'] !== null ? [$w['other']] : []), ...$w['does']];
                 $r['action'] = $route;
                 // Nearly the same only (SX9): both answers are buttons, the main one a new item (as_new), or the item found when only the state
-                // of the stock differs.
+                // of the stock differs (the variant is the expired or clearance one).
                 $asNew = $w['as_new'];
                 $answers = ['new' => Words::NEW_PRODUCTS['make_new'], 'same' => (string) $w['same']];
                 $r['mainName'] = 'answer';

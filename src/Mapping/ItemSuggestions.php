@@ -310,7 +310,8 @@ final class ItemSuggestions
      * Whether what is known of a variant and of an item whose names say the same product says two after all: what a name leaves out ("Prefilled
      * Pods" and "Prefilled Pod Kit" are one name to SameItem). Only what BOTH sides know counts: the kind, the strength, size, puffs, pack and
      * nicotine type, the flavour (nothing in common; or "tobacco", a kind of product and a flavour, on one side only), and two brands of
-     * weak words alone ("Bar Vape", "Bar Salts"). An item without a card is read from its name, as a new variant is.
+     * weak words alone that the names tell apart too ("by Bar Vape" of the brand "Bar Vape Salts", "by Bar Salts" of "Bar Salts"; not "by My
+     * Salts" and "by My E Liquids", whose brand fields are the other way round). An item without a card is read from its name, as a new variant is.
      *
      * @param array<string, mixed> $c card()
      * @param array<string, mixed> $s an sku row
@@ -344,8 +345,10 @@ final class ItemSuggestions
         if ($a === '' || $b === '' || self::family($a, '') !== [] || self::family($b, '') !== []) {
             return false;
         }
-        [$a, $b] = [array_map(Text::stem(...), Text::tokens($a)), array_map(Text::stem(...), Text::tokens($b))];
-        return array_diff($a, $b) !== [] && array_diff($b, $a) !== [];
+        $words = static fn (string $t): array => array_map(Text::stem(...), Text::tokens($t));
+        [$a, $b, $nameA, $nameB] = [$words($a), $words($b), $words((string) $c['name']), $words((string) $s['name'])];
+        // a word only one of the two brands has, which that side's own name says and the other name does not
+        return array_diff(array_intersect(array_diff($a, $b), $nameA), $nameB) !== [] || array_diff(array_intersect(array_diff($b, $a), $nameB), $nameA) !== [];
     }
 
     /** The kind of product (form class), as its card knows it, or else as its name says it (a kit, or pods for one). */

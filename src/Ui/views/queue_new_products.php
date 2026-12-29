@@ -4,8 +4,7 @@
 // (the chip), whose choice it was, the variant beside the item the warehouse found (the same barcode, its stock). For the people who may
 // (mapping.decide) "Is it the same product?" and its answers: the item found (the main one, only when one was found), a new item, not stock,
 // a note if they like; an item only nearly the same says what differs, and its main answer is a new item, unless only the state of the stock
-// differs (SX9); a pack is said on the
-// variant's own page. A variant set aside or in a spot check has no answers here: its own page decides it (DG2). Done: how each one ended, and who answered it.
+// differs and the variant says it (SX9); a pack is said on the variant's own page. A variant set aside or in a spot check has no answers here: its own page decides it (DG2). Done: how each one ended, and who answered it.
 ?>
 <?= $head(\CW\Ui\Words::NEW_PRODUCTS['heading'], intro: 'queue_new_products', look: $lookOnly) ?>
 <?php if ($error !== null): ?>
