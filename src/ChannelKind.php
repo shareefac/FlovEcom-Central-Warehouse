@@ -15,7 +15,7 @@ namespace CW;
  *                CW's own (one per CW item code, 1 unit each, linked by CW at the commit, HY4) and its kind is enforced on the SERVER:
  *                the API answers 403 not_for_this_channel to every route but its own (Api\Kernel::ORDERS_ONLY_ROUTES, HY2), and each
  *                service that would treat it as a website refuses it (refuse(), HY7); the pages that list websites leave it out (HY8);
- *                the invariants check it has none of a website's rows (HY12).
+ *                the invariants check it has none of a website's rows (HY12). Its sent goods come back through the return route (CW-1327, RW1).
  *
  * The reads tolerate a schema before 0089 (no column: every channel is a site), so a release that runs a moment before its migration (or
  * a rollback's code on the new schema) never fails a website's call on the missing column.
