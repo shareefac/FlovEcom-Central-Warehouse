@@ -8481,14 +8481,16 @@
   // ==== bond-labels (CW-1329; docs/decisions.md BW74): Bond set-up > Places, the labels of many places at once ======================
   // Staff ticked up to 453 places one by one, and each tick was a part of the address: from about 515 on the web server refused it and every tick was lost.
   // So the ticks travel as ONE short field, `places`: the ticked numbers rising, neighbours joined ("16-19,21,30-35"), never a number that is not
-  // ticked. Only what is sent changes (formdata): the boxes stay ticked after the download. A bay's button is that bay only: no ticks go with it. And
-  // many are ticked at once: a box in each bay's head, "Tick all places" and "Untick all" beside the print button, which says how many are ticked. A
-  // level that is split into lines is left to a hand (data-hand: its lines have labels of their own). Each tick makes the browser style this long page
-  // again, so many boxes are set first and what follows them once. The words are the page's.
+  // ticked. Only what is sent changes (formdata): the boxes stay ticked after the download. They go with a bay's button too: it prints that bay only,
+  // but a wrong first sticker asked again there comes back with them. And many are ticked at once: a box in each bay's head, "Tick all places" and
+  // "Untick all" beside the print button, which says how many are ticked. A level that is split into lines is left to a hand (data-hand: its lines have
+  // labels of their own). Each tick makes the browser style this long page again, so many boxes are set first and what follows them once. The words are
+  // the page's. A browser that does not know formdata (Safari before 15) keeps the page as it is without this block: with "Tick all places" there two
+  // presses would make the address too long again.
   (function () {
     var form = document.getElementById('labels-form');
     var print = form ? form.querySelector('button[data-ticked-n]') : null;
-    if (!print) {
+    if (!print || !window.FormDataEvent) {
       return;
     }
     var none = print.textContent;
@@ -8553,7 +8555,7 @@
     form.addEventListener('formdata', function (ev) {
       var ids = ev.formData.getAll('place[]').map(Number).sort(function (a, b) { return a - b; });
       ev.formData.delete('place[]');
-      if (ids.length > 0 && !ev.formData.has('bay')) {
+      if (ids.length > 0) {
         ev.formData.append('places', ranges(ids));
       }
     });

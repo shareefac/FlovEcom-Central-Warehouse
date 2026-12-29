@@ -1004,8 +1004,11 @@ final class BondController
         return HtmlResponse::redirect($back($notice));
     }
 
-    /** The most characters of `places` that are read: every second one of 2,000 places, their numbers of four figures (4,999). */
-    private const RANGES_MAX = 5000;
+    /**
+     * The most characters of `places` that are read. The page never sends more: such a list has 363 commas or more (one after 21 characters at most), three
+     * characters each in an address, and that is over the 8,190 Apache takes. The longest of 2,000 places with numbers of four figures has 6,669.
+     */
+    private const RANGES_MAX = 8000;
 
     /**
      * Which of $ids are in $ranges, the ticks as the page's script sends them (CW-1329, docs/decisions.md BW74): "16-19,21,30-35". Not written so (broken,

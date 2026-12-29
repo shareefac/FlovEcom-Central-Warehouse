@@ -25908,9 +25908,12 @@ bookmark with `per=4` prints as before. The sheets for plain paper (1 to 8 a pag
 labels' address, and above 8,190 characters (about 515 ticks) Apache answers 414 before CW runs: a bare error page, every tick lost. The form stays GET
 (nothing is changed by it, and a POST's button would stay dead after a download). app.js sends the ticks as one field, `places`: the ticked ids as number ranges,
 `16-19,21,30-35`, never a number that is not ticked; the boxes are not touched, so they are still ticked after the download. `labels()` reads it beside
-`place[]` (the page without the script): at most 5,000 characters, anything not written so as if it were not sent, a range compared with the places there
-are and never counted out. That is enough for 2,000 places with every second one ticked (4,999 characters, 6,997 in the address, where a comma takes three).
-A bay's button sends no ticks: "Labels of this bay" is that bay whatever is ticked (BE16), so a wrong first sticker asked again there comes back without them.
+`place[]` (the page without the script): at most 8,000 characters, anything not written so as if it were not sent, a range compared with the places there
+are and never counted out. The longest list there is has two places ticked and one not (`1001-1002,1004-1005`), what "Tick all places" makes of levels split
+into two lines; of 2,000 places with numbers of four figures it takes 6,669 characters, 8,074 with the rest of the request line (a comma takes three), and
+fits. With numbers of five figures the first that does not fit is a bond of 1,741 places so ticked. The ticks go with a bay's button too, as they do without
+the script: "Labels of this bay" is that bay whatever is ticked (BE16), and a wrong first sticker asked again there comes back with them. A browser that does
+not know the `formdata` event (Safari before 15) keeps the page as it is without the script: no box that ticks hundreds, whose address would be too long.
 Many at once, so that nobody ticks hundreds (each tick costs the browser 0.15 to 2 seconds on this page): a box in each bay's head, "Tick all places" and
 "Untick all"; they tick the single places and leave a level that is split into lines to a hand, its lines have labels of their own. The print button says how
 many are ticked.
