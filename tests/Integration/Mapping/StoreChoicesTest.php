@@ -536,6 +536,133 @@ final class StoreChoicesTest extends MappingTestCase
         self::assertSame([$item, 'mapped', 1], [$this->link($lid)['sku_id'], $this->link($lid)['status'], $this->link($lid)['units_per_item']]);
     }
 
+    /** A Voopoo pod tank's card as CW has it. @return array<string, mixed> */
+    private static function tank(string $colour, string $line = 'voopoo pnp rta tank'): array
+    {
+        return ['brand' => 'VooPoo', 'flavour' => strtolower($colour), 'form' => 'prefilled_pod', 'line' => $line];
+    }
+
+    /** "VooPoo PnP Pod Tank" in a colour, as Vape and Go sends it, and the store's choice of a new item. */
+    private function tankVariant(string $id, string $colour, ?Caller $site = null): int
+    {
+        $lid = $this->storeVariant($id, 'VooPoo PnP Pod Tank', "VooPoo PnP Pod Tank - {$colour}", 'VooPoo', [['name' => 'Colour', 'value' => $colour]], [], $site);
+        $this->svc()->receive($site ?? $this->shop, [self::choice($id)]);
+        return $lid;
+    }
+
+    public function testCw1333AnItemWhoseNameProvesAnotherProductDoesNotStopANewItem(): void
+    {
+        // 24 Dec 2026: six new options waited beside an item that is not theirs. An ohm or a model of its own in both names: the item is made at once.
+        $this->carded('Smok Novo Replacements Pod - 0.8ohm - Meshed', ['brand' => 'Smok', 'flavour' => 'meshed', 'volume_ml' => '2.00', 'form' => 'refill_pod_cartridge',
+            'line' => 'smok novo replacements']);
+        $this->carded('Voopoo TPP X Pod Tank - Blue', self::tank('Blue', 'voopoo tpp tank'));
+        $novo = $this->storeVariant('48190', 'Smok Novo Replacements Pod', 'Smok Novo Replacements Pod - 1.2ohm - Meshed', 'Smok', [['name' => 'Type', 'value' => '1.2ohm - Meshed']]);
+        $pnp = $this->storeVariant('48214', 'Voopoo PNP X Replacement Pod', 'Voopoo PNP X Replacement Pod - Blue - 5ml', 'VooPoo', [['name' => 'Colour', 'value' => 'Blue - 5ml']]);
+        $this->svc()->receive($this->shop, [self::choice('48190'), self::choice('48214')]);
+        $this->svc()->run(true);
+        foreach (['48190' => $novo, '48214' => $pnp] as $v => $lid) {
+            self::assertSame(['done', 'made'], [$this->row((string) $v)['state'], $this->row((string) $v)['outcome']], (string) $v);
+            self::assertSame('mapped', $this->link($lid)['status'], (string) $v);
+        }
+        self::assertSame(0, $this->svc()->openCount());
+    }
+
+    public function testCw1333ANearlyTheSameItemWaitsWithWhatDiffersAndTheSameItemComesBeforeIt(): void
+    {
+        $rta = $this->carded('VooPoo PnP RTA Pod Tank - Silver', self::tank('Silver'), 'legacy', 4);
+        $near = $this->tankVariant('48216', 'Silver');
+        $this->carded('VooPoo PnP RTA Pod Tank - Gold', self::tank('Gold'));
+        $gold = $this->carded('Voopoo PnP Pod Tank Gold', self::tank('Gold', 'voopoo pnp tank'));
+        $same = $this->tankVariant('48217', 'Gold');
+        $this->svc()->run(true);
+
+        $row = $this->row('48216');
+        self::assertSame(['to_check', 'same_features'], [$row['state'], $row['outcome']], 'the outcome is the old one: a release back still reads the row');
+        self::assertSame([$rta, 'near', ['there' => ['RTA']]], [$row['detail']['sku_id'], $row['detail']['look'], $row['detail']['diff']]);
+        $row = $this->row('48217');
+        self::assertSame(['to_check', 'same_features'], [$row['state'], $row['outcome']]);
+        self::assertSame([$gold, 'same'], [$row['detail']['sku_id'], $row['detail']['look']], 'the same product comes before the older, nearly the same one');
+        self::assertArrayNotHasKey('diff', $row['detail']);
+        self::assertSame(['unmapped', 'unmapped'], [$this->link($near)['status'], $this->link($same)['status']]);
+
+        // The list says it; a row made before this was kept is worked out; an item joined into another since is compared as the one it is now.
+        $look = fn (): array => array_column(array_map(static fn (array $r): array => [$r['external_variant_id'], $r['look'], $r['diff']], $this->svc()->list()), null, 0);
+        $now = [['48216', 'near', ['there' => ['RTA']]], ['48217', 'same', []]];
+        self::assertSame($now, array_values($look()));
+        self::$db->exec("UPDATE store_choice SET detail = JSON_REMOVE(detail, '$.look', '$.diff')");
+        self::assertSame($now, array_values($look()), 'a row from before');
+        self::$db->exec("UPDATE store_choice SET detail = JSON_SET(detail, '$.look', 'broken', '$.diff', 'broken')");
+        self::assertSame($now, array_values($look()), 'a detail that is not ours is not believed');
+        $kept = $this->carded('VooPoo PnP Pod Tank - Silver', self::tank('Silver', 'voopoo pnp tank'));
+        self::$db->exec("UPDATE store_choice SET detail = JSON_SET(detail, '$.look', 'near', '$.diff', JSON_OBJECT('there', JSON_ARRAY('RTA'))) WHERE external_variant_id = '48216'");
+        self::$db->exec('UPDATE sku SET merged_into_sku_id = ? WHERE id = ?', [$kept, $rta]);
+        self::assertSame(['48216', 'same', []], $look()['48216'], 'the item it is now has the variant\'s name');
+        self::assertSame([['48216', null, []]], array_values(array_map(static fn (array $r): array => [$r['external_variant_id'], $r['look'], $r['diff']],
+            $this->settledAs('48216', $near))), 'a done row has no look');
+    }
+
+    /** Answers a choice "the same" and gives the done list. @return list<array<string, mixed>> */
+    private function settledAs(string $variant, int $lid): array
+    {
+        self::assertSame('joined', $this->svc()->answer($this->staffUser('mapping_lead'), $this->idOf($variant), 'same', $this->version($lid), null)['outcome']);
+        return $this->svc()->list('done');
+    }
+
+    public function testCw1333AnItemAnotherLiveOptionOfThePageSellsIsNotNearlyThisOne(): void
+    {
+        // The page has "Pod Tank" and "RTA Pod Tank": the RTA's item is the RTA option's, so the new "Pod Tank" option is a new product. Only a
+        // live option of the same page of the same store, linked one for one, says so.
+        $ef = $this->site('electrofag');
+        $old = \CW\Clock::db(\CW\Clock::now()->modify('-60 days'));
+        $cases = [
+            // colour => [site of the other option, its page, units, its state, its name; the outcome]
+            'Silver' => [$this->shop, 'same', 1, [], 'VooPoo PnP RTA Pod Tank - Silver', 'made'],
+            'Blue' => [$this->shop, 'same', 1, ['site_variant_status' => 'Bin'], 'VooPoo PnP RTA Pod Tank - Blue', 'same_features'],
+            'Red' => [$ef, 'same', 1, [], 'VooPoo PnP RTA Pod Tank - Red', 'same_features'],
+            'Black' => [$this->shop, 'same', 2, [], 'VooPoo PnP RTA Pod Tank - Black', 'same_features'],
+            'Green' => [$this->shop, 'other', 1, [], 'VooPoo PnP RTA Pod Tank - Green', 'same_features'],
+            'Gold' => [$this->shop, 'same', 1, ['site_state_at' => $old], 'VooPoo PnP RTA Pod Tank - Gold', 'same_features'],
+            'White' => [$this->shop, 'same', 1, ['site_product_status' => 'Draft'], 'VooPoo PnP RTA Pod Tank - White', 'same_features'],
+            'Pink' => [$this->shop, 'none', 1, [], 'VooPoo PnP RTA Pod Tank - Pink', 'same_features'],
+            // the option made again under the same words: the names do not tell the two apart
+            'Rainbow' => [$this->shop, 'same', 1, [], 'VooPoo PnP Pod Tank - Rainbow (Clearance stock)', 'same_features'],
+        ];
+        $n = 500;
+        foreach ($cases as $colour => [$site, $page, $units, $state, $name]) {
+            $item = $this->carded("VooPoo PnP RTA Pod Tank - {$colour}", self::tank($colour));
+            $new = $this->tankVariant((string) ++$n, $colour);
+            $ids[$colour] = (string) $n;
+            if ($page !== 'none') {
+                self::siteState($new, ['site_product_id' => "p-{$colour}"]);
+            }
+            $other = $this->listing($site, (string) (1000 + $n), $item, $units);
+            self::$db->exec("INSERT INTO listing_profile (listing_id, product_title, variant_title, brand, barcodes) VALUES (?, 'VooPoo PnP Pod Tank', ?, 'VooPoo', '[]')", [$other, $name]);
+            self::siteState($other, $state + ['site_product_id' => $page === 'other' ? 'p-elsewhere' : "p-{$colour}"]);
+        }
+        $this->svc()->run(true);
+        foreach ($cases as $colour => $c) {
+            self::assertSame($c[5], $this->row($ids[$colour])['outcome'], $colour);
+        }
+    }
+
+    public function testCw1333AnItemWithTheVariantsOwnNameWaitsWhateverIsLinkedToIt(): void
+    {
+        // The 20mg option of the page stands on the 10mg item by mistake: the new 10mg option is still that item, so a person decides (a new
+        // item would be its second).
+        $ten = $this->carded('Elux Legend Nic Salt - Lemon & Lime - 10ml - 10mg', self::legendCard('10.00'));
+        $lid = $this->storeVariant('601', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml - 10mg', 'Elux Legend',
+            [['name' => 'Nicotine Strength', 'value' => '10mg']]);
+        self::siteState($lid, ['site_product_id' => 'p-ll']);
+        $twenty = $this->storeVariant('602', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml - 20mg', 'Elux Legend',
+            [['name' => 'Nicotine Strength', 'value' => '20mg']]);
+        self::siteState($twenty, ['site_product_id' => 'p-ll']);
+        self::$db->exec("UPDATE channel_listing SET sku_id = ?, status = 'mapped' WHERE id = ?", [$ten, $twenty]);
+        $this->svc()->receive($this->shop, [self::choice('601')]);
+        $this->svc()->run(true);
+        $row = $this->row('601');
+        self::assertSame(['to_check', 'same_features', $ten, 'same'], [$row['state'], $row['outcome'], $row['detail']['sku_id'], $row['detail']['look']]);
+    }
+
     public function testTheOlderChecksStillComeFirstAndItemsWithoutACardNeverStopANewItem(): void
     {
         // A barcode found is said as before (barcode_on_item), even with an item of the same details there too.

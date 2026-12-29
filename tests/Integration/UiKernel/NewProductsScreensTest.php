@@ -327,4 +327,88 @@ final class NewProductsScreensTest extends KernelUiTestCase
         self::assertSame('12', trim((string) $xp->evaluate('string(//article[@id="new-products-' . $ids['2001'] . '"]//dt[.="' . Words::NEW_PRODUCTS['on_hand']
             . '"]/following-sibling::dd[1])')));
     }
+
+    public function testCw1333ANearlyTheSameItemSaysWhatDiffersAndANewItemIsTheMainAnswer(): void
+    {
+        $shop = $this->site('vapeandgo');
+        $who = ['choice' => 'new', 'staff' => ['id' => '17', 'name' => 'Aswin'], 'chosen_at' => '2026-12-24T10:42:00Z'];
+        $items = $codes = $lids = $ids = [];
+        foreach (['Silver', 'Blue', 'Red'] as $i => $colour) {
+            $items[$colour] = $this->item('legacy', 6 + $i, "VooPoo PnP RTA Pod Tank - {$colour}");
+            self::$db->exec("UPDATE sku SET brand = 'VooPoo', flavour = ?, form = 'prefilled_pod', line = 'voopoo pnp rta tank' WHERE id = ?", [strtolower($colour), $items[$colour]]);
+            $codes[$colour] = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$items[$colour]]);
+            $lids[$colour] = $this->profiled($shop, (string) (3001 + $i), ['product_title' => 'VooPoo PnP Pod Tank', 'variant_title' => "VooPoo PnP Pod Tank - {$colour}", 'brand' => 'VooPoo']);
+        }
+        $svc = new StoreChoices(self::$db, $this->ds);
+        $svc->receive($shop, array_map(static fn (string $v): array => ['variant_id' => $v] + $who, ['3001', '3002', '3003']));
+        $svc->run(true);
+        foreach (array_keys($lids) as $i => $colour) {
+            $ids[$colour] = (int) self::$db->value('SELECT id FROM store_choice WHERE channel_id = ? AND external_variant_id = ?', [$shop->channelId, (string) (3001 + $i)]);
+            self::assertSame(['to_check', 'same_features'], array_slice(array_values(self::row($ids[$colour])), 0, 2), $colour);
+        }
+        // the last one as a row of the version before: no look and no difference kept with it
+        self::$db->exec("UPDATE store_choice SET detail = JSON_REMOVE(detail, '$.look', '$.diff') WHERE id = ?", [$ids['Red']]);
+
+        $user = $this->uiUser('mapper');
+        $web = $this->signIn($user);
+        $page = $web->get(self::PATH);
+        self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+        $xp = new \DOMXPath($page->dom());
+        self::assertStringNotContainsString(Words::NEW_PRODUCT_WHY['same_features'], $page->text());
+        foreach ($ids as $colour => $id) {
+            $card = '//article[@id="new-products-' . $id . '"]';
+            $text = (string) preg_replace('/\s+/', ' ', (string) $xp->evaluate('string(' . $card . ')'));
+            self::assertStringContainsString("Nearly the same as {$codes[$colour]}", $text, $colour);
+            self::assertStringContainsString("Different: {$codes[$colour]} says RTA, this one does not.", $text, $colour);
+            $buttons = array_map(static fn (\DOMElement $b): array => [$b->getAttribute('value'), trim($b->textContent), str_contains($b->getAttribute('class'), 'primary')],
+                iterator_to_array($xp->query($card . '//form//button')));
+            self::assertSame([['new', 'Make a new item', true], ['same', "It is the same: use {$codes[$colour]}", false]], array_slice($buttons, 0, 2), $colour);
+            self::assertSame('none', $buttons[2][0], $colour);
+        }
+
+        // Waiting for you: the list's line, what differs, the filled button makes a new item, the plain one beside it uses the item found.
+        $route = self::PATH . '/' . $ids['Silver'] . '/answer';
+        $inbox = $web->get(InboxController::PATH, ['open' => 'new_products-' . $ids['Silver']]);
+        self::assertSame(['main' => 'Make a new item', 'value' => 'new'], array_slice(self::open($inbox), 2));
+        $xp = new \DOMXPath($inbox->dom());
+        self::assertStringContainsString("Nearly the same as {$codes['Silver']}", (string) $xp->evaluate('string(//section[contains(@class, "ap-list")]//a[@aria-current="true"])'));
+        self::assertStringContainsString("Different: {$codes['Silver']} says RTA, this one does not.", $inbox->text());
+        $second = $xp->query('//div[@class="ap-actions"]/button[not(contains(@class, "primary"))]');
+        self::assertSame(1, $second->length);
+        self::assertSame(['answer', 'same', "It is the same: use {$codes['Silver']}"],
+            [$second->item(0)->getAttribute('name'), $second->item(0)->getAttribute('value'), trim((string) $second->item(0)->textContent)]);
+        self::assertSame('new', (string) $xp->evaluate('string(//form[@id="ap-answer"]/button[1]/@value)'), 'Enter sends the main answer');
+        self::assertSame(['none'], array_map(static fn (\DOMElement $b): string => $b->getAttribute('value'),
+            iterator_to_array($xp->query('//details[contains(@class, "more")]//button[@form="ap-answer"]'))), 'under More: not stock');
+
+        // "It is the same": linked to the item found. "Make a new item": its own item.
+        $r = $web->post($route, ['answer' => 'same'] + $inbox->form($route));
+        self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
+        self::assertSame([$items['Silver'], 'mapped', 1], [$this->link($lids['Silver'])['sku_id'], $this->link($lids['Silver'])['status'], $this->link($lids['Silver'])['units_per_item']]);
+        self::assertSame(['done', 'joined', $user['id']], array_slice(array_values(self::row($ids['Silver'])), 0, 3));
+        foreach (['Blue', 'Red'] as $colour) {
+            $route = self::PATH . '/' . $ids[$colour] . '/answer';
+            $r = $web->post($route, ['answer' => 'new'] + $web->get(self::PATH)->form($route));
+            self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
+            self::assertSame(['done', 'made_by_person'], array_slice(array_values(self::row($ids[$colour])), 0, 2), $colour);
+            self::assertNotSame($items[$colour], $this->link($lids[$colour])['sku_id'], $colour);
+        }
+        self::assertStringNotContainsString('Nearly the same', $web->get(self::PATH, ['status' => 'resolved'])->text(), 'a done row says how it ended');
+    }
+
+    public function testCw1333TheWordsOfADifferenceSayWhichSideSaysWhat(): void
+    {
+        $say = static function (array $diff): ?string {
+            $m = new \ReflectionMethod(\CW\Ui\Controller\StoreQueuesController::class, 'difference');
+            return $m->invoke(null, $diff, 'CW-002039');
+        };
+        self::assertSame('Different: 1.2ohm here, 0.8ohm there.', $say(['values' => [['1.2ohm', '0.8ohm']]]));
+        self::assertSame('Different: this one says Black Edition, CW-002039 does not.', $say(['here' => ['Black Edition']]));
+        self::assertSame('Different: CW-002039 says RTA, pack of 2, this one does not.', $say(['there' => ['RTA'], 'values' => [[null, 'pack of 2']]]));
+        self::assertSame('Different: this one says X, CW-002039 says Tank.', $say(['here' => ['X'], 'there' => ['Tank']]));
+        self::assertSame('Different: this one says Strawberry Ice once more than CW-002039.', $say(['twice_here' => ['Strawberry Ice']]));
+        self::assertSame('Different: CW-002039 says Black once more than this one.', $say(['twice_there' => ['Black']]));
+        self::assertNull($say([]));
+        self::assertNull($say(['here' => 'broken', 'values' => ['broken', [1, 2]]]), 'a detail that is not ours is not said');
+    }
 }
