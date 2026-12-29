@@ -226,6 +226,7 @@ final class BondLabelsManyTest extends KernelUiTestCase
         $form = '//form[@id="labels-form"]';
         self::assertSame([[Words::BOND['labels_tick_all']], [Words::BOND['labels_untick_all']]],
             [self::attributes($page, $form, 'data-tick-all'), self::attributes($page, $form, 'data-untick-all')]);
+        self::assertSame([Words::BOND['labels_tick_note']], self::attributes($page, $form, 'data-tick-note'), 'what "tick all" leaves out is said');
         self::assertSame([Words::BOND['labels_ticked_n']], self::attributes($page, $form . '//button', 'data-ticked-n'), 'one button in the form, as before');
         // without the script: the ticks and nothing more
         self::assertSame(['get'], self::attributes($page, $form, 'method'));

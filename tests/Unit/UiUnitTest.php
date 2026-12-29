@@ -2156,7 +2156,7 @@ final class UiUnitTest extends TestCase
         // its words are the page's, under names no other block looks for ("[data-ticked]" is the count sheet's)
         $view = (string) file_get_contents($root . '/src/Ui/views/bond_places.php');
         preg_match_all("/querySelector(?:All)?\\('\\[(data-[a-z-]+)\\]/", str_replace($block, '', $js), $looked);
-        foreach (['data-tick-all', 'data-untick-all', 'data-ticked-n', 'data-tick-bay', 'data-hand'] as $name) {
+        foreach (['data-tick-all', 'data-untick-all', 'data-ticked-n', 'data-tick-bay', 'data-hand', 'data-tick-note'] as $name) {
             self::assertMatchesRegularExpression('/\s' . $name . '(?=[=<\s])/', $view, $name);
             self::assertStringContainsString("'" . $name . "'", $block, $name);
             self::assertNotContains($name, $looked[1], $name);

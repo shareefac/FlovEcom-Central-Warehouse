@@ -12113,6 +12113,7 @@ final class Words
         'labels_tick_all' => 'Tick all places',
         'labels_untick_all' => 'Untick all',
         'labels_tick_bay' => 'Tick every place of bay %s',
+        'labels_tick_note' => 'A level that has lines is left out: its lines have their own labels.',
         'labels_bay' => 'Labels of this bay',
         'labels_of_bay' => 'Print labels of bay %s',
         'label_for' => 'Label of %s',

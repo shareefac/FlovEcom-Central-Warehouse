@@ -8522,6 +8522,7 @@
     each(document.querySelectorAll('.bond-bay th[data-tick-bay]'), function (head) {
       var bay = { box: document.createElement('input'), places: head.closest('table').querySelectorAll('input[name="place[]"]') };
       bay.box.type = 'checkbox';
+      bay.box.title = form.getAttribute('data-tick-note');
       bay.box.addEventListener('change', function () { set(bay.places, bay.box.checked); });
       var label = document.createElement('label');
       var words = document.createElement('span');
@@ -8537,6 +8538,9 @@
       b.type = 'button';
       b.className = 'btn ghost bond-tick-all';
       b.textContent = form.getAttribute(name);
+      if (name === 'data-tick-all') {
+        b.title = form.getAttribute('data-tick-note');
+      }
       b.addEventListener('click', function () { set(places, name === 'data-tick-all'); });
       print.insertAdjacentElement('afterend', b);
     });

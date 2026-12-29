@@ -71,7 +71,7 @@ $typedDo = (string) ($typed['do'] ?? '');
 <?php if ($places === []): ?>
 <?= $empty(\CW\Ui\Words::BOND['no_places'], $canSetup ? \CW\Ui\Words::BOND['no_places_text'] : '') ?>
 <?php else: ?>
-<form class="toolbar bond-find bond-labels" id="labels-form" method="get" action="<?= $u('/ui/bond/places/labels.pdf') ?>" aria-label="<?= $word('BOND', 'labels') ?>" data-tick-all="<?= $word('BOND', 'labels_tick_all') ?>" data-untick-all="<?= $word('BOND', 'labels_untick_all') ?>">
+<form class="toolbar bond-find bond-labels" id="labels-form" method="get" action="<?= $u('/ui/bond/places/labels.pdf') ?>" aria-label="<?= $word('BOND', 'labels') ?>" data-tick-all="<?= $word('BOND', 'labels_tick_all') ?>" data-untick-all="<?= $word('BOND', 'labels_untick_all') ?>" data-tick-note="<?= $word('BOND', 'labels_tick_note') ?>">
   <label class="bond-date bond-sheet"><?= $word('BOND', 'labels_sheet') ?>
     <select name="per">
       <optgroup label="<?= $word('BOND', 'labels_stickers') ?>">

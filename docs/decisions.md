@@ -25915,8 +25915,8 @@ fits. With numbers of five figures the first that does not fit is a bond of 1,74
 the script: "Labels of this bay" is that bay whatever is ticked (BE16), and a wrong first sticker asked again there comes back with them. A browser that does
 not know the `formdata` event (Safari before 15) keeps the page as it is without the script: no box that ticks hundreds, whose address would be too long.
 Many at once, so that nobody ticks hundreds (each tick costs the browser 0.15 to 2 seconds on this page): a box in each bay's head, "Tick all places" and
-"Untick all"; they tick the single places and leave a level that is split into lines to a hand, its lines have labels of their own. The print button says how
-many are ticked.
+"Untick all"; they tick the single places and leave a level that is split into lines to a hand, its lines have labels of their own (their tip says so).
+The print button says how many are ticked.
 
 **BW30. Counts are blind until they differ.** The open sheet lists the items the place holds (and lines for an admitted item found there) without
 what the place should hold; a line that differs comes back (nothing booked) with what was there and a box for its reason; then it posts. Every
