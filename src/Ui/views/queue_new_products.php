@@ -51,8 +51,8 @@
 <?php endif; ?>
       </section>
     </div>
-<?php if ($r['diff'] !== null): ?>
-    <p><?= $e($r['diff']) ?></p>
+<?php if ($r['differs'] !== null): ?>
+    <p><?= $e($r['differs']) ?></p>
 <?php endif; ?>
     <p class="hint"><?= $e($r['received']) ?></p>
 <?php if ($r['closed'] !== null): ?>

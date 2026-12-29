@@ -617,7 +617,7 @@ final class InboxController
                     $r['mainHref'] = $canOpen ? $w['link'] : null;
                     break;
                 }
-                $r['lines'] = [$w['why'] . '.', ...($w['diff'] !== null ? [$w['diff']] : []), $w['chosen'], ...($w['other'] !== null ? [$w['other']] : []), ...$w['does']];
+                $r['lines'] = [$w['why'] . '.', ...($w['differs'] !== null ? [$w['differs']] : []), $w['chosen'], ...($w['other'] !== null ? [$w['other']] : []), ...$w['does']];
                 $r['action'] = $route;
                 // Nearly the same only (SX9): a new item is the main answer, "It is the same" the plain button beside it.
                 $asNew = $found === null || $w['near'];

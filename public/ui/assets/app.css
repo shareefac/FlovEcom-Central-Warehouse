@@ -2817,7 +2817,7 @@ table.gi-lines .gi-why:empty { display: none; }
   .ap-answer input[type="text"], .ap-answer input[type="number"], .ap-answer select { font-size: 16px; }
   .ap-actions > .btn.primary { flex: 2 1 0; min-width: 0; }
   .ap-actions > details.more { flex: 1 1 0; min-width: 0; }
-  .ap-actions > .btn.ap-second { flex: 1 1 100%; order: 1; }
+  .ap-actions > button.ap-second { flex: 1 1 100%; order: 1; }
   .ap-actions > details.more > summary { width: 100%; }
   .ap-actions > details.more[open] { flex: 1 1 100%; }
   .ap-next { flex: 1 1 100%; text-align: left; }

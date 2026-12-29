@@ -572,7 +572,7 @@ final class StoreChoicesTest extends MappingTestCase
         $rta = $this->carded('VooPoo PnP RTA Pod Tank - Silver', self::tank('Silver'), 'legacy', 4);
         $near = $this->tankVariant('48216', 'Silver');
         $this->carded('VooPoo PnP RTA Pod Tank - Gold', self::tank('Gold'));
-        $gold = $this->carded('Voopoo PnP Pod Tank Gold', self::tank('Gold', 'voopoo pnp tank'));
+        $gold = $this->carded('Gold Voopoo PnP Pod Tank', self::tank('Gold', 'voopoo pnp tank'));
         $same = $this->tankVariant('48217', 'Gold');
         $this->svc()->run(true);
 
