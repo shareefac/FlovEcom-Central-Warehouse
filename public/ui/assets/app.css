@@ -4747,7 +4747,7 @@ html.js table.bond-places-table th[data-tick-bay] { height: auto; padding: 0; ve
 table.bond-places-table .bond-tick-bay { width: 2.75rem; min-height: 40px; padding-left: 16px; cursor: pointer; }
 table.bond-places-table .bond-tick-bay > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 699.98px), (pointer: coarse) { table.bond-places-table .bond-tick-bay { min-height: 44px; } }
-@media (max-width: 639.98px) { .bond-find > .btn.bond-tick-all { flex: 1 1 40%; } }
+@media (max-width: 639.98px) { .bond-labels > .bond-tick-all { flex: 1 1 40%; } }
 .bond-quiet, .bond-ask { margin: 0; }
 /* A narrow column: the search on its own line, From, To and Show together under it; the wide lists with less air between their columns, so they fit */
 @container (max-width: 740px) { .bond-find .tb-search { flex: 1 1 100%; } }
