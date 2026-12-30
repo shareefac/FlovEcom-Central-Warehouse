@@ -354,8 +354,9 @@ final class ItemSuggestions
         }
         [$a, $b] = [self::flavourSet($c['flavour'] ?? null), self::flavourSet($s['flavour'] ?? null)];
         [$la, $lb] = [SameItem::lacks($item, $a), SameItem::lacks($option, $b)];
-        if ($a !== [] && $b !== [] && (($la !== [] && $lb !== []) || in_array('tobacco', $la, true) || in_array('tobacco', $lb, true)
-            || !SameItem::share((string) $c['flavour'], (string) $s['flavour']))) {
+        // (a word that stands only in the other side's range names the page's products, not its flavour: "cherry ice" | "peach ice" of the range "cherry peach")
+        if ($a !== [] && $b !== [] && ((SameItem::lacks($item, $a, false) !== [] && SameItem::lacks($option, $b, false) !== [])
+            || in_array('tobacco', $la, true) || in_array('tobacco', $lb, true) || !SameItem::share((string) $c['flavour'], (string) $s['flavour']))) {
             $out[] = ['flavour', (string) $c['flavour'], (string) $s['flavour']];
         }
         if (self::twoBrands($c, $s, $option, $item)) {
@@ -417,7 +418,9 @@ final class ItemSuggestions
                 && array_filter($range, static fn (string $w): bool => !in_array(Text::stem($w), $flavours, true)) === [];
         }
         if ($fa !== [] || $fb !== []) {
-            return false;
+            // one brand of weak words alone ("Bar Juice 5000"): two brands, unless a side says the other's (all of the weak one's words)
+            $lacks = static fn (array $side, array $f, string $brand): bool => $f === [] ? SameItem::lacks($side, Text::tokens($brand)) !== [] : SameItem::lacks($side, $f) === $f;
+            return $lacks($item, $fa, $a) && $lacks($option, $fb, $b);
         }
         $words = static fn (string $t): array => array_map(Text::stem(...), Text::tokens($t));
         [$a, $b, $nameA, $nameB] = [$words($a), $words($b), $words((string) $c['name']), $words((string) $s['name'])];
@@ -425,14 +428,21 @@ final class ItemSuggestions
         return array_diff(array_intersect(array_diff($a, $b), $nameA), $nameB) !== [] || array_diff(array_intersect(array_diff($b, $a), $nameB), $nameA) !== [];
     }
 
-    /** The kind of product (form class), as its card knows it, or else as its name says it (a kit, a bottle of liquid, or pods). */
+    /**
+     * The kind of product (form class), as its card knows it, or else as its name says it (a kit, a bottle of liquid, a coil, or pods; pods "with coil" or
+     * "no coil" are pods, a coil "for" pods is a coil, a name that says both otherwise is not known).
+     */
     private static function kind(mixed $form, string $name): ?string
     {
+        $name = (string) preg_replace(['/\b(?:with(?:out)?|no|w\/o)\s+(?:\d+\s+)?coils?\b/iu', '/(\bcoils?)\s+for\b.*$/iu'], ['', '$1'], $name);
         $t = Text::tokens($name);
+        $coil = array_intersect($t, ['coil', 'coils']) !== [];
+        $pods = array_intersect($t, ['pod', 'pods', 'refill', 'refills']) !== [];
         return Form::classOf(is_string($form) ? $form : null) ?? match (true) {
             array_intersect($t, ['kit', 'kits', 'device', 'disposable', 'disposables']) !== [] => Form::CLASS_OF['kit'],
             SameItem::isBottle($name) => Form::CLASS_OF['nic_salt'],
-            array_intersect($t, ['pod', 'pods', 'refill', 'refills']) !== [] => Form::CLASS_OF['prefilled_pod'],
+            $coil && !$pods => Form::CLASS_OF['coil'],
+            $pods && !$coil => Form::CLASS_OF['prefilled_pod'],
             default => null,
         };
     }
@@ -445,7 +455,34 @@ final class ItemSuggestions
     }
 
     /**
-     * Of these items (sku rows), those with the variant's details that are the same product or nearly (SameItem): `same` before `near`, the
+     * How a variant and an item look, by their names and by what else is known of the two (SX9): the same only when neither says otherwise. One
+     * place for the job, both pages and the shops' question.
+     *
+     * @param array<string, mixed> $r SameItem::compare()'s answer
+     * @param list<array{0: string, 1: ?string, 2: ?string}> $differs differs()'s answer for the two
+     * @return array{look: string, diff: array<string, mixed>, condition: bool} diff: what differs (SameItem::diff()), and under `cards` what only differs() says
+     */
+    public static function look(array $r, array $differs): array
+    {
+        $diff = SameItem::diff($r);
+        $said = array_column($r['values'], 0);
+        $names = isset($diff['here'], $diff['there']);
+        foreach ($differs as $d) {
+            // (what the names say already is not said again)
+            if (in_array($d[0], $said, true) || ($d[0] === 'kind' && in_array('sort', $said, true)) || ($names && in_array($d[0], ['flavour', 'brand'], true))) {
+                continue;
+            }
+            if (in_array($d[0], ['mg', 'ml', 'puffs', 'pack'], true)) {
+                $diff['values'][] = [$d[1], $d[2]];
+            } else {
+                $diff['cards'][] = $d;
+            }
+        }
+        return ['look' => $r['look'] === SameItem::SAME && $differs !== [] ? SameItem::NEAR : $r['look'], 'diff' => $diff, 'condition' => $r['condition'] && $differs === []];
+    }
+
+    /**
+     * Of these items (sku rows), those with the variant's details that are the same product or nearly (look()): `same` before `near`, the
      * closest name first (a Dice score of the words), then the oldest item. Pure.
      *
      * @param array<string, mixed> $p
@@ -462,12 +499,14 @@ final class ItemSuggestions
                 continue;
             }
             $option ??= SameItem::option($p, $card);
-            $r = SameItem::compare($option, SameItem::item($s));
+            $item = SameItem::item($s);
+            $r = SameItem::compare($option, $item);
             if ($r['look'] === SameItem::OTHER) {
                 continue;
             }
+            $r = self::look($r, self::differs($card, $s, $option, $item)); // (two brands under one set of details are nearly the same, not the same)
             $hits[] = ['order' => [$r['look'] === SameItem::SAME ? 0 : 1, -self::dice($card['words'], self::words((string) $s['name'])), (int) $s['id']],
-                'hit' => ['id' => (int) $s['id'], 'code' => (string) $s['code'], 'name' => (string) $s['name'], 'look' => $r['look'], 'diff' => SameItem::diff($r)]];
+                'hit' => ['id' => (int) $s['id'], 'code' => (string) $s['code'], 'name' => (string) $s['name'], 'look' => $r['look'], 'diff' => $r['diff']]];
         }
         usort($hits, static fn (array $a, array $b): int => $a['order'] <=> $b['order']);
         return array_column($hits, 'hit');

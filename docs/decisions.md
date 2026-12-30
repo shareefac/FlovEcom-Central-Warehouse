@@ -18721,28 +18721,41 @@ pods: `near`. (5) 70VG/30PG and 30VG/70PG are two mixes, also written "70/30 VG/
 as before. (6) mg/g beside mg/pouch: `near`. (7) A word over 40 characters is only the same or not (no letter-by-letter comparing: two names of 512
 characters took 56 MB, now 2). (8) "Bottles" and "Stick" are flavour words: "Fizzy Cola" is not "Fizzy Cola Bottles". Only after "refill" or a size
 ("10ml bottle") does the word say nothing, and mean a liquid. (9) A word typed as one with the range ("Pink EditionAngel 1200") is still that word.
+After the second outside review (30 Dec): (10) numbers before one unit they share are a list of it ("1.6/1.8/2.1 ohm"), and "|" between two values of
+one unit makes a list as "/" does ("10mg | 20mg", not "10ml | 20mg"). (11) A model the option chose of its page's list ("F1" of "F1/F2/F3/M1/M2") is its
+own though only the choice says so: the six Falcon coils CW-000172 to CW-000177 are each the same as their own option only. (12) Capitals glued behind a
+word ("ArmourGS", "PockeX") are a model: no plural, no letter typed wrong ("PockeX" | "Pocke X" is still one). (13) A size behind a "|" in the page's
+title does not take the page's model with it ("XLIM Pro 2 Pod Kit | 2ml"). (14) "Prefilled Disposable" is a disposable; a bottle is neither that nor pods.
+(15) What a field's NAME says of its number: "PG/VG" = "70/30" is 30VG, "Strength (mg/g)" = "16" is per gram, "Resistance" = "1.2" an ohm. A mix only the
+field labels is a doubt (`near`), never a proof, and tells no two options apart: of 2,131 items whose options say their mix 222 have it in two ways, 50 of
+them the same mix in both orders. (16) Words both names say as they stand are paired first; only what is left is compared letter by letter, at most 40
+words for each (the most in the export: 32).
 Known limit, as before this change: watts on ONE side only say nothing ("Smok Nord Pod Kit" | "Smok Nord 50W Pod Kit" = `same`), so staff compare the
 watts when a Nord 50W is offered (CW-001874 to CW-001877). As a doubt it would lose 64 right finds of today (55 `near`, 9 made a second time).
 The job: `same` first; else THE NAME IN OTHER WORDS (`ItemSuggestions::sameNameItems()`): an item whose name is `same` though its card leaves
 out, or reads otherwise, what SX5 needs (no card yet, a strength only one side knows, a range read otherwise), unless what both sides know says two
-products (`ItemSuggestions::differs()`: kind, strength, size, puffs, pack, nicotine type, two flavours that each have a word the other side has
-nowhere, "tobacco" on one side, two brands that have no word in common with the other side, two brands of empty words that the names tell apart too:
+products (`ItemSuggestions::differs()`: kind (a coil is not a pod), strength, size, puffs, pack, nicotine type, two flavours that each have a word the
+other side has nowhere but perhaps in its card's range, "tobacco" on one side, two brands that have no word in common with the other side (a brand of
+empty words, "Bar Juice 5000", unless a side says the other's), two brands of empty words that the names tell apart too:
 "by Bar Vape" | "by Bar Salts", or a model the page's title says and neither the option's title nor the item does: "Pro 2"); a "Refill Bottle 10ml" is
 a liquid there, not a pod. THE VERY NAME: when the two names are one but for their signs (`StoreChoices::key()`), what the option's own name says is
 never such a difference: the item's name says it too, so its card is wrong ("... Original E-Liquid by IVG 10ml | 3mg" on CW-011176, whose card says nic
 salt; "Make a new item" would make a double). What only the page, the choice or the brand field says still counts: 10mg chosen, 20mg on the card, no
-strength in the name. Else the closest `near`. Outcomes: `same_features`, and for the name in other words the older `close_name`, so a release
+strength in the name. Else the closest `near`. ONE PLACE says how a pair looks (`ItemSuggestions::look()`: the names, then `differs()`): the job, both
+pages and GET /v1/item-suggestions; so an item of the same details under another brand is `near`, not `strong`. Outcomes: `same_features`, and for the name in other words the older `close_name`, so a release
 back reads every row. `look` and `diff` in the row's detail are what the job saw; the pages always work them out from the option and the item as they
 are now (a name or a card put right while the row waits), with no extra read, and ask the cards too (`differs()`): the item's card now says 20mg and
 the option is 10mg = `near`, "Different: 10mg here, 20mg there.", or "this one is pods, CW-002039 is a kit."; an option that lost its title shows as
 `near` with nothing to say. THE PAGE'S OTHER OPTIONS: a `near` item another option of the same product page at the same store sells one for one is
 that option's, and holds nothing, when that option AND its product are said to be Published by the website (SiteState, not older than
 `mapping.arrival_state_max_days`; not known is not proof), the two options' names differ, and that option itself agrees with the item (its name does
-not prove another product, `differs()` says nothing: a 20mg option on the 10mg item is a wrong link and proves nothing). It never overrules `same`. 64
+not prove another product, `differs()` says nothing: a 20mg option on the 10mg item, or a disposable on a kit, is a wrong link and proves nothing). It never overrules `same`. 64
 of today's own links have such another option on their item; in all 64 that other option does not agree with the item, so none could be lost by the
 rule.
 Approvals > New products: a `near` row says "Nearly the same as CW-..." and what differs ("Different: CW-002039 says RTA, this one does not."),
-its filled button is "Make a new item", its plain one "It is the same: use CW-..."; a `same` row is as in SX8. When all that differs is the state of
+its filled button is "Make a new item", its plain one "It is the same: use CW-..."; a `same` row is as in SX8. A row that waits by the item's EXACT
+name (`same_name`) is read the same way: 7 of 17,374 such pairs are `near` today, all seven a strength of shop 3 that its item contradicts (a data slip);
+rows by a barcode or a proposal are not read. When all that differs is the state of
 the stock (Expired, Clearance stock, a date beside "Expired") and the VARIANT says it, the two buttons change places: 213 of today's own links differ
 only so, against 10 options where that item is not theirs. When the ITEM says it a fresh product would go to expired stock (8 right, 10 not): a new
 item stays the filled button. Whether expired stock is an item of its own is the owner's to say. GET /v1/item-suggestions keeps its shape:
@@ -18758,7 +18771,9 @@ beside a wrong item); with the name in other words 2,086 (22 of the 44 among the
 another item of 42. The price: 51 options are newly held when their own item is taken away: 24
 beside the item their name says (today's link is another range), 27 beside a twin, a double, or a kit where the option does not say kit or pods. The
 very name: all 404 options whose name differs from their item's only by signs are `same` on the pages (3 were `near` by a wrong card), and so is every one
-of 9,346 items beside its own name with other signs (70 were `near`).
+of 9,346 items beside its own name with other signs (70 were `near`). The rules (10) to (16), the coils, the flavours, the brands of empty words and the
+one place for `look()` change none of these figures (the replay of 30 Dec on the same export): they are for what a shop may send next. Two names of 24
+words of 8 letters take 4 to 5 ms to compare instead of 32 to 41, the longest pair of names in the export under 0.1 ms instead of 0.2 to 0.3.
 Tried on the same data and left out: a lone "x" as an empty word (8 of the 22, but "Cold Mint" and "Cold X Mint" pouches are two products), and a
 search that lets one word of the name miss (40 more own items, but "Vanilla" and "Banilla Fudge Sweets" are two products, for 8 times the items read).
 Also left out: "disposable" from the item's CARD (322 more own items `near`, 2,175 made at once: the cards of many kits say disposable), a word that

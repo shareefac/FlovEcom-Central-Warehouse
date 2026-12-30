@@ -764,7 +764,8 @@ final class SameItemTest extends TestCase
             // the choice is one of the list, the item says the other one after it
             ['other', 'SMOK Novo Pods 1.2/0.8ohm Meshed', 'SMOK Novo Pods 1.2/0.8ohm Meshed', 'Smok', [['Resistance', '1.2', 1]], $novo('SMOK Novo Pods 1.2/0.8ohm 0.8ohm Meshed'), false],
             ['same', 'SMOK Novo Pods 1.2/0.8ohm Meshed', 'SMOK Novo Pods 1.2/0.8ohm Meshed', 'Smok', [['Resistance', '0.8', 1]], $novo('SMOK Novo Pods 1.2/0.8ohm 0.8ohm Meshed'), true],
-            // a range's number beside a size is no list of sizes
+            // a range's number beside a size or a strength is no list of them
+            ['same', 'Elf Bar 600 / 20mg Mango', 'Elf Bar 600 / 20mg Mango', 'Elf Bar', [], ['Elf Bar 600 20mg Mango', 'Elf Bar', 20, 'elf bar 600', 'disposable', null, 'mango', null, null, null], true],
             ['same', 'Lost Mary BM6000 / 10ml Mango', 'Lost Mary BM6000 / 10ml Mango', 'Lost Mary', [], ['Lost Mary BM6000 10ml Mango', 'Lost Mary', null, 'lost mary 6000', 'nic_salt', null, 'mango', 10, null, null], true],
         ]);
     }
@@ -902,6 +903,13 @@ final class SameItemTest extends TestCase
             ['same', ...$killa('Strength (mg/g)', '16'), $pouch('16mg/g'), true],
             ['other', ...$killa('Strength (mg/g)', '16'), $pouch('8mg/g'), false],
         ]);
+        // two options of one page whose field has the two orders are not told apart by it; two whose names say the letters are
+        $side = static function (array $row): array {
+            $o = self::option(...$row);
+            return SameItem::option($o, ItemSuggestions::card($o));
+        };
+        self::assertFalse(SameItem::apart($side($p('PG/VG', '70/30')), $side($p('PG/VG', '30/70'))));
+        self::assertTrue(SameItem::apart($side($p('PG/VG', '30/70', '70VG/30PG')), $side($p('PG/VG', '30/70', '30VG/70PG'))));
     }
 
     public function testARefillBottleIsNotSaidToBePods(): void

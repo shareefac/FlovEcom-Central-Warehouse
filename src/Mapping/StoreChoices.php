@@ -546,8 +546,8 @@ final class StoreChoices
      * Of these items, those another option of the variant's own page sells one for one: the same product page of the same store (the
      * website's product number), an option that is on sale there by the website's own word (SiteState: it and its product both said to be Published,
      * and not too old; not known is not proof), linked to the item, told apart from this variant by its name (SameItem::apart()), and one that
-     * may well be that item (its name does not prove another product, nothing known of the two does: a 20mg option on the 10mg item is a wrong link, and
-     * proves nothing). Such an item is that option's, so a nearly the same name does not make it this variant's (SX9). An item whose name IS the
+     * may well be that item (its name does not prove another product, nothing known of the two does: a 20mg option on the 10mg item, or a disposable on a kit,
+     * is a wrong link, and proves nothing). Such an item is that option's, so a nearly the same name does not make it this variant's (SX9). An item whose name IS the
      * variant's is never asked about here: the other option's link is then the doubtful one, and a person decides.
      *
      * @param array<string, mixed> $p the variant's profile row, with site_product_id and channel_id
@@ -585,7 +585,8 @@ final class StoreChoices
             }
             $s = array_combine(self::ITEM, array_map(static fn (string $k): mixed => $r["item_{$k}"], self::ITEM));
             $item = SameItem::item($s);
-            if (SameItem::compare($other['side'], $item)['look'] !== SameItem::OTHER && ItemSuggestions::differs($other['card'], $s, $other['side'], $item) === []) {
+            $c = SameItem::compare($other['side'], $item);
+            if ($c['look'] !== SameItem::OTHER && !in_array('sort', array_column($c['values'], 0), true) && ItemSuggestions::differs($other['card'], $s, $other['side'], $item) === []) {
                 $out[(int) $r['sku_id']] = true;
             }
         }
@@ -593,7 +594,7 @@ final class StoreChoices
     }
 
     /**
-     * How an open row that waits by its details or its name looks now (SX9): `look` (the same, or nearly the same), `diff` (what the names say
+     * How an open row that waits by its details or its name (the exact one too) looks now (SX9): `look` (the same, or nearly the same), `diff` (what the names say
      * differently, and under `cards` what is known of the two besides: ItemSuggestions::differs(), as the job asks it) and `condition` (only the
      * state of the stock, which the variant says: expired, clearance). Always worked out from the variant and the item as they are: the shop
      * or CW may have put a name or a card right while the row waited (the row's detail keeps what the job saw). It is the same only when neither the
@@ -611,24 +612,8 @@ final class StoreChoices
             return ['look' => SameItem::NEAR, 'diff' => [], 'condition' => false];
         }
         $item = SameItem::item($s);
-        $r = SameItem::compare($mine['side'], $item);
-        $diff = SameItem::diff($r);
-        $said = array_column($r['values'], 0);
-        $names = isset($diff['here'], $diff['there']);
-        $differs = ItemSuggestions::differs($mine['card'], $s, $mine['side'], $item);
-        foreach ($differs as $d) {
-            // (what the names say already is not said again)
-            if (in_array($d[0], $said, true) || ($d[0] === 'kind' && in_array('sort', $said, true)) || ($names && in_array($d[0], ['flavour', 'brand'], true))) {
-                continue;
-            }
-            if (in_array($d[0], ['mg', 'ml', 'puffs', 'pack'], true)) {
-                $diff['values'][] = [$d[1], $d[2]];
-            } else {
-                $diff['cards'][] = $d;
-            }
-        }
-        $same = $r['look'] === SameItem::SAME && $differs === [];
-        return ['look' => $same ? SameItem::SAME : SameItem::NEAR, 'diff' => $diff, 'condition' => $r['condition'] && $differs === []];
+        $r = ItemSuggestions::look(SameItem::compare($mine['side'], $item), ItemSuggestions::differs($mine['card'], $s, $mine['side'], $item));
+        return ['look' => $r['look'] === SameItem::SAME ? SameItem::SAME : SameItem::NEAR] + $r;
     }
 
     /**
@@ -684,7 +669,7 @@ final class StoreChoices
     /**
      * The rows a person answers, oldest first (a page and one more), each with its store, the variant's titles, barcodes and version, the
      * open suggestion it would be decided against, and the item it found (detail's sku_id, followed to the item it is now), with how alike
-     * the two are when their details or names agree (`look`, `diff`, `condition`: lookOf()); or, with $state 'done', the latest answered and
+     * the two are when it was found by its name or its details (`look`, `diff`, `condition`: lookOf()); or, with $state 'done', the latest answered and
      * followed ones, newest first.
      *
      * @return list<array<string, mixed>>
@@ -720,7 +705,7 @@ final class StoreChoices
                     . 'COALESCE((SELECT SUM(b.on_hand) FROM stock_balance b WHERE b.sku_id = s.id), 0) AS on_hand '
                     . 'FROM sku s WHERE s.id = ?', [$root]);
             }
-            $r += $open && in_array($r['outcome'], ['same_features', 'close_name'], true) && $r['found'] !== null
+            $r += $open && in_array($r['outcome'], ['same_name', 'close_name', 'same_features'], true) && $r['found'] !== null
                 ? self::lookOf($r, $r['found']) : ['look' => null, 'diff' => [], 'condition' => false];
             unset($r['brand'], $r['attributes']);
         }
