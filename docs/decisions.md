@@ -18721,9 +18721,10 @@ pods: `near`. (5) 70VG/30PG and 30VG/70PG are two mixes, also written "70/30 VG/
 as before. (6) mg/g beside mg/pouch: `near`. (7) A word over 40 characters is only the same or not (no letter-by-letter comparing: two names of 512
 characters took 56 MB, now 2). (8) "Bottles" and "Stick" are flavour words: "Fizzy Cola" is not "Fizzy Cola Bottles". Only after "refill" or a size
 ("10ml bottle") does the word say nothing, and mean a liquid. (9) A word typed as one with the range ("Pink EditionAngel 1200") is still that word.
-After the second outside review (30 Dec): (10) numbers before one unit they share are a list of it ("1.6/1.8/2.1 ohm"), and "|" between two values of
-one unit makes a list as "/" does ("10mg | 20mg", not "10ml | 20mg"). (11) A model the option chose of its page's list ("F1" of "F1/F2/F3/M1/M2") is its
-own though only the choice says so: the six Falcon coils CW-000172 to CW-000177 are each the same as their own option only. (12) Capitals glued behind a
+After the second outside review (30 Dec): (10) numbers with a decimal point before one unit they share are a list of it ("1.6/1.8/2.1 ohm"; a whole
+number there may be a model, a pack or a mix: "XROS 4 / 0.6ohm", "Pack of 20 / 28mg"), and "|" between two values of one unit makes a list as "/" does
+("10mg | 20mg", not "10ml | 20mg"). (11) A model the option chose of its page's list ("F1" of "F1/F2/F3/M1/M2") is its own though only the choice says
+so, against an item that says another one of the list: the six Falcon coils CW-000172 to CW-000177 are each the same as their own option only. (12) Capitals glued behind a
 word ("ArmourGS", "PockeX") are a model: no plural, no letter typed wrong ("PockeX" | "Pocke X" is still one). (13) A size behind a "|" in the page's
 title does not take the page's model with it ("XLIM Pro 2 Pod Kit | 2ml"). (14) "Prefilled Disposable" is a disposable; a bottle is neither that nor pods.
 (15) What a field's NAME says of its number: "PG/VG" = "70/30" is 30VG, "Strength (mg/g)" = "16" is per gram, "Resistance" = "1.2" an ohm. A mix only the

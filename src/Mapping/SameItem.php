@@ -138,7 +138,12 @@ final class SameItem
         $telling = $telling || $ha !== [] || $hb !== [];
 
         // a word both say, said once more on one side: the option's own choice of a page's list, or a mix of two flavours
-        [$moreA, $moreB] = self::more([...$a['words'], ...$a['picked']], [...$b['words'], ...$b['picked']], array_merge($a['family'], $b['family']));
+        $family = array_merge($a['family'], $b['family']);
+        [$moreA, $moreB] = self::more([...$a['words'], ...$a['picked']], [...$b['words'], ...$b['picked']], $family);
+        if (($moreA === []) !== ($moreB === [])) {
+            // one side alone says more: the other says no other one of the list, so "Button / Round / Black" may be the parts of one name (picked())
+            [$moreA, $moreB] = self::more($a['words'], $b['words'], $family);
+        }
         if ($moreA !== [] && $moreB !== []) {
             $proof = true;
             $telling = true;
@@ -520,8 +525,9 @@ final class SameItem
         $w = preg_replace('/\b(?:e[\s-]*liquids?|e[\s-]*juice|vape\s*juice|(?:type|usb)[\s-]*c)\b/iu', ' ', $w) ?? $w;
         $w = preg_replace("/'(?=s\\b)/iu", '', $w) ?? $w;
         $w = self::mixLetters(preg_replace(self::BOTTLE, '$1', $w) ?? $w);
-        // numbers before one unit they share are a list of it: "1.6/1.8/2.1 ohm", "0.13 & 0.15 Ohm" (not a range's: "Elf Bar 600 / 20mg")
-        $w = $whole = preg_replace_callback('~(?<![\w.])((?:\d\d?(?:\.\d+)?\s*[/&]\s*)+\d+(?:\.\d+)?)\s*(ohm|mg|ml)(?=s?\b)~iu',
+        // numbers before one unit they share are a list of it: "1.6/1.8/2.1 ohm", "0.13 & 0.15 Ohm". With a decimal point only: a whole number before the
+        // sign may be a model, a pack, a mix or a range ("XROS 4 / 0.6ohm", "Pack of 20 / 28mg", "50/50 / 100ml", "Elf Bar 600 / 20mg")
+        $w = $whole = preg_replace_callback('~(?<![\w.])((?:\d\d?\.\d+\s*[/&]\s*)+\d+(?:\.\d+)?)\s*(ohm|mg|ml)(?=s?\b)~iu',
             static fn (array $m): string => (string) preg_replace('~\d+(?:\.\d+)?~', '$0' . $m[2], $m[1]), $w) ?? $w;
         $v = [];
         $more = ['listed' => []];
