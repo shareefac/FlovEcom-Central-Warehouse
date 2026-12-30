@@ -18728,8 +18728,8 @@ word ("ArmourGS", "PockeX") are a model: no plural, no letter typed wrong ("Pock
 title does not take the page's model with it ("XLIM Pro 2 Pod Kit | 2ml"). (14) "Prefilled Disposable" is a disposable; a bottle is neither that nor pods.
 (15) What a field's NAME says of its number: "PG/VG" = "70/30" is 30VG, "Strength (mg/g)" = "16" is per gram, "Resistance" = "1.2" an ohm. A mix only the
 field labels is a doubt (`near`), never a proof, and tells no two options apart: of 2,131 items whose options say their mix 222 have it in two ways, 50 of
-them the same mix in both orders. (16) Words both names say as they stand are paired first; only what is left is compared letter by letter, at most 40
-words for each (the most in the export: 32).
+them the same mix in both orders. (16) Words both names say as they stand are paired first, as often as both say them; only what is left is
+compared letter by letter, at most 40 words for each (the most in the export: 32).
 Known limit, as before this change: watts on ONE side only say nothing ("Smok Nord Pod Kit" | "Smok Nord 50W Pod Kit" = `same`), so staff compare the
 watts when a Nord 50W is offered (CW-001874 to CW-001877). As a doubt it would lose 64 right finds of today (55 `near`, 9 made a second time).
 The job: `same` first; else THE NAME IN OTHER WORDS (`ItemSuggestions::sameNameItems()`): an item whose name is `same` though its card leaves
@@ -18773,7 +18773,7 @@ beside the item their name says (today's link is another range), 27 beside a twi
 very name: all 404 options whose name differs from their item's only by signs are `same` on the pages (3 were `near` by a wrong card), and so is every one
 of 9,346 items beside its own name with other signs (70 were `near`). The rules (10) to (16), the coils, the flavours, the brands of empty words and the
 one place for `look()` change none of these figures (the replay of 30 Dec on the same export): they are for what a shop may send next. Two names of 24
-words of 8 letters take 4 to 5 ms to compare instead of 32 to 41, the longest pair of names in the export under 0.1 ms instead of 0.2 to 0.3.
+words of 8 letters take 4 to 7 ms to compare instead of 32 to 41, the longest pair of names in the export under 0.1 ms instead of 0.2 to 0.3.
 Tried on the same data and left out: a lone "x" as an empty word (8 of the 22, but "Cold Mint" and "Cold X Mint" pouches are two products), and a
 search that lets one word of the name miss (40 more own items, but "Vanilla" and "Banilla Fudge Sweets" are two products, for 8 times the items read).
 Also left out: "disposable" from the item's CARD (322 more own items `near`, 2,175 made at once: the cards of many kits say disposable), a word that

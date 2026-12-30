@@ -815,12 +815,13 @@ final class SameItem
     {
         $out = $range = [];
         $n = count($words);
-        // the words both sides say as they stand are each other's: only what is left is compared letter by letter
-        $mine = array_fill_keys(array_column($words, 't'), true);
+        // the words both sides say as they stand are each other's, as often as both say them: only what is left is compared letter by letter
+        $theirs = array_count_values($other['seq']);
+        $paired = array_filter(array_count_values(array_column($words, 't')), static fn (int $times, int|string $t): bool => ($theirs[$t] ?? 0) <= $times, ARRAY_FILTER_USE_BOTH);
         // words of the other side's range that this side says too
         $both = array_values(array_filter(array_intersect($other['range'], array_column($words, 't')), static fn (string $t): bool => strlen($t) >= 3));
         foreach ($words as $i => $w) {
-            if ($w['empty'] || isset($out[$w['t']]) || isset($range[$w['t']]) || self::has($w['t'], $other, false, $w['exact'], $mine)) {
+            if ($w['empty'] || isset($out[$w['t']]) || isset($range[$w['t']]) || self::has($w['t'], $other, false, $w['exact'], $paired)) {
                 continue;
             }
             // two words here, one there ("gun metal" | "gunmetal")
@@ -835,7 +836,7 @@ final class SameItem
                     continue 2;
                 }
             }
-            if (self::has($w['t'], $other, true, $w['exact'], $mine) || self::joined($next, $other, ['range']) || self::joined($last, $other, ['range'])) {
+            if (self::has($w['t'], $other, true, $w['exact'], $paired) || self::joined($next, $other, ['range']) || self::joined($last, $other, ['range'])) {
                 $range[$w['t']] = $w + ['at' => $i];
             } else {
                 $out[$w['t']] = $w + ['at' => $i];
@@ -859,7 +860,7 @@ final class SameItem
      * Whether a side has a word: in its name, or in what is known of it besides (its brand, its own choice, its flavour; with $range, its card's range too).
      * The word as it stands first; only then, and not for an exact one, letter by letter with what is left of that side.
      *
-     * @param array<string, true> $paired the words the asking side says itself: the same words here are theirs
+     * @param array<string, int> $paired the words that are the asking side's own already (only())
      */
     private static function has(string $t, array $side, bool $range = false, bool $exact = false, array $paired = []): bool
     {

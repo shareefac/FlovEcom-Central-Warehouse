@@ -946,7 +946,9 @@ final class SameItemTest extends TestCase
         self::assertSame(SameItem::OTHER, $look);
         self::assertLessThan(80.0, $best / 1e6, 'milliseconds');
         self::assertLooks([
-            // a slip beside words both say as they stand is still found, and a word one side has already is not spent twice
+            // a slip beside words both say as they stand is still found, also in a word that both say once more as it stands; a word is not spent twice
+            ['same', 'Firreose 5000 salts - Bubblegum Airways Nic Salt by Firerose 5000 Salts 10ml', 'Firreose 5000 salts - Bubblegum Airways Nic Salt by Firerose 5000 Salts 10ml - 10mg', 'Firerose',
+                [['Strength', '10mg', 1]], ['Firerose 5000 salts - Bubblegum Airways Nic Salt by Firerose 5000 Salts 10ml - 10mg', 'Firerose', 10, 'firerose 5000', 'nic_salt', 'salt', 'bubblegum airways', 10, null, null], true],
             ['same', 'Bubblegum Ice Nic Salt by Riot Squad 10ml', 'Bubblegum Ice Nic Salt by Riot Squad 10ml - 10mg', 'Riot Squad', [['Strength', '10mg', 1]],
                 ['Bubblegun Ice Nic Salt by Riot Squad 10ml - 10mg', 'Riot Squad', 10, 'riot squad', 'nic_salt', 'salt', 'bubblegun ice', 10, null, null], true],
             ['near', 'Banana Bananna Nic Salt by Riot Squad 10ml', 'Banana Cherry Nic Salt by Riot Squad 10ml - 10mg', 'Riot Squad', [['Strength', '10mg', 1]],
