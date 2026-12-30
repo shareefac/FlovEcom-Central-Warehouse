@@ -117,7 +117,9 @@ final class RelayIntakeTest extends StockTestCase
         $this->grant($site, 'erp_reconciliation');
         $sku = $this->item('strict', 20);
         $this->listing($site, 'V1', $sku, 2);
-        $req = ['doc_ref' => 'MAT-RECO-2026-00012', 'posted_at' => '2026-09-26T17:00:00Z', 'lines' => [
+        // (three days ago, whatever the day: CW takes none older than 90 days)
+        $day = Clock::now()->modify('-3 days')->format('Y-m-d');
+        $req = ['doc_ref' => 'MAT-RECO-2026-00012', 'posted_at' => "{$day}T17:00:00Z", 'lines' => [
             ['variant_id' => 'V1', 'qty' => 7, 'line_index' => 0], ['variant_id' => 'NOPE', 'qty' => 3, 'line_index' => 1, 'description' => 'Unknown 10ml']]];
         $r = $this->ok($this->relay->reconciliations($site, $req, 'reco-1'));
         self::assertSame(['queued', 'suspense'], array_column($r->body['lines'], 'result'));
@@ -126,7 +128,7 @@ final class RelayIntakeTest extends StockTestCase
         self::assertSame([self::warehouseId('MAIN'), $sku, 'erp_reconciliation', 14, 'MAT-RECO-2026-00012', 'open'],
             [$review['warehouse_id'], $review['sku_id'], $review['source'], $review['proposed_qty'], $review['ref'], $review['status']]);
         $detail = json_decode((string) $review['detail'], true);
-        self::assertSame(['2026-09-26 17:00:00.000000', 7, 2, 'V1'], [$detail['posted_at'], $detail['qty'], $detail['u'], $detail['variant_id']]);
+        self::assertSame(["{$day} 17:00:00.000000", 7, 2, 'V1'], [$detail['posted_at'], $detail['qty'], $detail['u'], $detail['variant_id']]);
         self::assertSame(['erp_reconciliation', 'stock_reconciliation', 3, 'unknown_listing', 'erp_reconciliation:MAT-RECO-2026-00012#1'],
             array_values(self::$db->one('SELECT movement_type, doc_type, qty, reason, dedupe_key FROM goods_in_suspense')));
         $this->assertBal(20, 0, 0, $sku);

@@ -87,7 +87,9 @@ final class StoreQueuesTest extends StockTestCase
     public function testARelayedCorrectionWithoutAnItemOpensACorrectionWhenItsItemIsPicked(): void
     {
         $sku = $this->item('strict', 9);
-        $this->ok((new RelayIntake(self::$db))->reconciliations($this->site, ['doc_ref' => 'MAT-RECO-3', 'posted_at' => '2026-09-26T17:30:00Z',
+        // (three days ago, whatever the day: CW takes none older than 90 days)
+        $day = Clock::now()->modify('-3 days')->format('Y-m-d');
+        $this->ok((new RelayIntake(self::$db))->reconciliations($this->site, ['doc_ref' => 'MAT-RECO-3', 'posted_at' => "{$day}T17:30:00Z",
             'lines' => [['variant_id' => 'NOPE', 'qty' => 4]]], 'reco-3'));
         $id = (int) self::$db->value('SELECT id FROM goods_in_suspense');
         $code = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$sku]);
@@ -95,7 +97,7 @@ final class StoreQueuesTest extends StockTestCase
         self::assertSame('queued', $r['result']);
         $review = self::$db->one("SELECT sku_id, proposed_qty, ref, CAST(detail AS CHAR) AS detail FROM count_review WHERE source = 'erp_reconciliation'");
         self::assertSame([$sku, 4, 'MAT-RECO-3'], [$review['sku_id'], $review['proposed_qty'], $review['ref']]);
-        self::assertSame('2026-09-26 17:30:00.000000', json_decode((string) $review['detail'], true)['posted_at']);
+        self::assertSame("{$day} 17:30:00.000000", json_decode((string) $review['detail'], true)['posted_at']);
         $this->assertBal(9, 0, 0, $sku);
         self::assertSame(1, (new Corrections(self::$db))->openCount());
     }
