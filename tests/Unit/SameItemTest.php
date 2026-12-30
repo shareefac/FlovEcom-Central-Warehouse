@@ -768,6 +768,20 @@ final class SameItemTest extends TestCase
             ['same', 'Elf Bar 600 / 20mg Mango', 'Elf Bar 600 / 20mg Mango', 'Elf Bar', [], ['Elf Bar 600 20mg Mango', 'Elf Bar', 20, 'elf bar 600', 'disposable', null, 'mango', null, null, null], true],
             ['same', 'Lost Mary BM6000 / 10ml Mango', 'Lost Mary BM6000 / 10ml Mango', 'Lost Mary', [], ['Lost Mary BM6000 10ml Mango', 'Lost Mary', null, 'lost mary 6000', 'nic_salt', null, 'mango', 10, null, null], true],
         ]);
+        // nor is a model's number, a pack or a mix: only numbers with a decimal point are read as a list (all of the stores' and CW's own are)
+        $novo2 = static fn (string $n): array => ["Smok Novo {$n} / 2ml Replacement Pod - 2ml Transparent", 'Smok', null, 'smok novo', 'refill_pod_cartridge', null, null, 2, null, null];
+        $xros = static fn (string $n): array => ["Vaporesso XROS {$n} / 0.6ohm Pod - 0.6ohm", 'Vaporesso', null, 'vaporesso xros', 'refill_pod_cartridge', null, null, null, null, null];
+        $mix = static fn (string $m): array => ["Riot Mango Shortfill {$m} / 100ml - 100ml", 'Riot', 0, 'riot', 'shortfill', null, 'mango', 100, null, null];
+        $gum = 'Bubblegum Ice Nicotine Pouches by Kingston | Pack of 20';
+        self::assertLooks([
+            ['other', 'Smok Novo 4 / 2ml Replacement Pod', 'Smok Novo 4 / 2ml Replacement Pod - 2ml Transparent', 'Smok', [['Colour', 'Transparent', 1]], $novo2('5'), false],
+            ['same', 'Smok Novo 4 / 2ml Replacement Pod', 'Smok Novo 4 / 2ml Replacement Pod - 2ml Transparent', 'Smok', [['Colour', 'Transparent', 1]], $novo2('4'), true],
+            ['other', 'Vaporesso XROS 4 / 0.6ohm Pod', 'Vaporesso XROS 4 / 0.6ohm Pod - 0.6ohm', 'Vaporesso', [['Resistance', '0.6ohm', 1]], $xros('5'), false],
+            ['same', 'Vaporesso XROS 4 / 0.6ohm Pod', 'Vaporesso XROS 4 / 0.6ohm Pod - 0.6ohm', 'Vaporesso', [['Resistance', '0.6ohm', 1]], $xros('4'), true],
+            ['other', 'Riot Mango Shortfill 50/50 / 100ml', 'Riot Mango Shortfill 50/50 / 100ml - 100ml', 'Riot', [['Size', '100ml', 1]], $mix('70/30'), false],
+            ['same', 'Riot Mango Shortfill 50/50 / 100ml', 'Riot Mango Shortfill 50/50 / 100ml - 100ml', 'Riot', [['Size', '100ml', 1]], $mix('50/50'), true],
+            ['same', $gum, "{$gum} / 28mg", 'Kingston', [['Nicotine Strength', '28mg', 1]], ["{$gum} | 28mg", 'Kingston', 28, 'kingston', 'nicotine_pouch', null, 'bubblegum ice', null, null, 20], true],
+        ]);
     }
 
     public function testAStrokeBetweenTwoValuesOfOneKindIsAListAndBetweenTwoKindsIsNot(): void
@@ -806,6 +820,10 @@ final class SameItemTest extends TestCase
             // real: "/" and "|" in one name make no list
             ['same', 'Bloody Bar Ultra Twist 20K Prefilled Vape Kit', 'Fresh Mint / Spearmint | Bloody Bar Ultra Twist 20K Prefilled Vape Kit', 'Bloody Bar', [['Flavour', 'Fresh Mint / Spearmint', 1]],
                 ['Fresh Mint / Spearmint | Bloody Bar Ultra Twist 20K Prefilled Vape Kit', 'Bloody Bar', null, 'bloody bar ultra twist 20000', 'pod_kit', null, 'fresh mint spearmint', null, 20000, null], true],
+            // three parts of one name behind the same sign are no list either: the item says none of the others
+            ['same', 'Suicide Mods X Dovpo Abyss Button', 'Suicide Mods X Dovpo Abyss Button / Round / Matte Black', 'Suicide Mods', [['Shape', 'Round', 1], ['Colour', 'Matte Black', 1]],
+                ['Suicide Mods X Dovpo Abyss Button - Round - Matte Black', 'Suicide Mods', null, null, 'accessory', null, null, null, null, null], true],
+            ['same', 'Killa Dry', 'Killa / Dry / Mint / 16mg', 'Killa', [['Flavour', 'Mint', 1]], ['Killa Dry 16mg - Mint', 'Killa', 16, 'killa dry', 'nicotine_pouch', null, 'mint', null, null, null], true],
         ]);
     }
 
