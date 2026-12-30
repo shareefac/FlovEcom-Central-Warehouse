@@ -790,6 +790,33 @@ final class StoreChoicesTest extends MappingTestCase
         self::assertSame(['near', ['here' => ['Expired']], true], $this->lookNow('9011'), 'put right again: only the state of the stock differs');
     }
 
+    public function testCw1333ARowOfTheItemsVeryNameIsTheSameThoughTheItemsCardIsWrong(): void
+    {
+        // Real (shop 3's option 9331, CW-011176): only a sign differs; the name says e-liquid, the item's card nic salt. The page showed "freebase here, nic
+        // salt there" with "Make a new item" filled: a second item of one product.
+        $ivg = $this->carded('Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml - 3mg', ['brand' => 'IVG Nic Salts', 'flavour' => 'strawberry sensation original', 'strength_mg' => '3.00',
+            'volume_ml' => '10.00', 'form' => 'e_liquid', 'nic_type' => 'salt', 'line' => 'ivg']);
+        $this->storeVariant('9331', 'Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml', 'Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml | 3mg', 'IVG',
+            [['name' => 'Nicotine Strength', 'value' => '3mg']]);
+        // the very name says no strength and no kind: the option chose 10mg, and its page says pods
+        $peach = $this->carded('Elux Legend Peach Nic Salt - 10ml', ['flavour' => 'peach'] + self::legendCard('10.00'));
+        $this->storeVariant('9332', 'Elux Legend Peach Nic Salt', 'Elux Legend Peach Nic Salt | 10ml', 'Elux Legend', [['name' => 'Nicotine Strength', 'value' => '10mg']]);
+        $mango = $this->carded('Lost Mary BM6000 - Triple Mango', ['brand' => 'Lost Mary', 'flavour' => 'triple mango', 'form' => 'prefilled_pod', 'line' => 'lost mary 6000']);
+        $this->storeVariant('9333', 'Lost Mary BM6000 Prefilled Pods', 'Lost Mary BM6000 | Triple Mango', 'Lost Mary', [['name' => 'Flavour', 'value' => 'Triple Mango']]);
+        $this->svc()->receive($this->shop, [self::choice('9331'), self::choice('9332'), self::choice('9333')]);
+        $this->svc()->run(true);
+        foreach (['9331' => $ivg, '9332' => $peach, '9333' => $mango] as $v => $item) {
+            self::assertSame(['to_check', 'close_name', $item], [$this->row((string) $v)['state'], $this->row((string) $v)['outcome'], $this->row((string) $v)['detail']['sku_id']], (string) $v);
+            self::assertSame(['same', [], false], $this->lookNow((string) $v), (string) $v);
+        }
+        self::$db->exec("UPDATE sku SET flavour = 'tobacco', form = 'pod_kit', strength_mg = 6 WHERE id = ?", [$ivg]);
+        self::assertSame(['same', [], false], $this->lookNow('9331'), 'whatever else its card has wrong: both names say it is the 3mg e-liquid');
+        self::$db->exec('UPDATE sku SET strength_mg = 20 WHERE id = ?', [$peach]);
+        self::assertSame(['near', ['values' => [['10mg', '20mg']]], false], $this->lookNow('9332'), 'neither name says the strength: the choice and the card do');
+        self::$db->exec("UPDATE sku SET form = 'pod_kit' WHERE id = ?", [$mango]);
+        self::assertSame(['near', ['cards' => [['kind', 'pod_refill', 'kit']]], false], $this->lookNow('9333'), 'neither name says the kind: the shop\'s page and the card do');
+    }
+
     public function testCw1333AnOptionWithoutATitleStopsNeitherTheListNorTheJob(): void
     {
         $this->carded('VooPoo PnP RTA Pod Tank - Silver', self::tank('Silver'));

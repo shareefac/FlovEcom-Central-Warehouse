@@ -463,6 +463,29 @@ final class SameItemTest extends TestCase
         ]);
     }
 
+    public function testTheLastValueOfAnItemsNameIsItsOwnUnlessItOnlyEndsAList(): void
+    {
+        $salt = ['Blueberry Nic Salt by Elux 10ml', 'Blueberry Nic Salt by Elux 10ml - 10mg', 'Elux', [['Nicotine Strength', '10mg', 1]]];
+        $elux = static fn (string $name): array => [$name, 'Elux', 10, 'elux', 'nic_salt', 'salt', 'blueberry', 10, null, null];
+        $novo = ['Smok Novo 2 Pods', 'Smok Novo 2 Pods - 0.8ohm', 'Smok', [['Resistance', '0.8ohm', 1]]];
+        $smok = static fn (string $name): array => [$name, 'Smok', null, 'smok novo 2', 'refill_pod_cartridge', null, null, null, null, null];
+        $rgc = ['Smok Fetch Pro Pod (2ml/4ml)', 'Smok Fetch Pro Pod (2ml/4ml) - RGC Pod (4ml)', 'Smok', [['Type', 'RGC Pod (4ml)', 1], ['Type', 'RGC Pod (2ml)', 0]]];
+        $fetch = static fn (string $name): array => [$name, 'Smok', null, 'smok fetch pro', 'prefilled_pod', null, 'rgc', null, null, null];
+        self::assertLooks([
+            // its own value first, the page's list after it: nobody knows which is its own, a person looks (it was "10mg here, 20mg there", another product)
+            ['near', ...$salt, $elux('10mg Blueberry Nic Salt by Elux 10ml (10mg/20mg)'), false],
+            ['near', ...$novo, $smok('0.8ohm Smok Novo 2 Pods (0.8ohm/1.0ohm)'), false],
+            ['near', ...$novo, $smok('0.8ohm Smok Novo 2 Pods 0.8 & 1.0 ohm'), false],
+            // the list first, its own value last (that only the item lists a 20mg is a doubt, as before)
+            ['near', ...$salt, $elux('Blueberry Nic Salt by Elux 10ml (10mg/20mg) - 10mg'), false],
+            ['other', ...$salt, $elux('Blueberry Nic Salt by Elux 10ml (10mg/20mg) - 20mg'), false],
+            ['other', ...$novo, $smok('Smok Novo 2 Pods 0.8ohm/1.0ohm - 1.0ohm'), false],
+            // real: its own value last, in brackets
+            ['same', ...$rgc, $fetch('Smok Fetch Pro Pod (2ml/4ml) - RGC Pod (4ml)'), true],
+            ['other', ...$rgc, $fetch('Smok Fetch Pro Pod (2ml/4ml) - RGC Pod (2ml)'), false],
+        ]);
+    }
+
     public function testAWordThatStandsOnlyInTheCardsRangeIsNotAgreementWhenEachNameHasItsOwn(): void
     {
         $cl = ['SKE Crystal CL6000 Prefilled Pod', 'SKE Crystal CL6000 Prefilled Pod - Cherry Ice', 'Crystal Bar', [['Flavour', 'Cherry Ice', 1]]];
@@ -535,6 +558,14 @@ final class SameItemTest extends TestCase
             ['same', ...$p('70VG/30PG'), $e('70/30'), true],
             ['same', ...$p('30/70'), $e('70/30'), true],
             ['other', ...$p('70VG/30PG'), $e('50/50'), false],
+            // the letters after the two numbers, or before each: a number gets its own letters (30VG was read in the first one)
+            ['same', ...$p('70/30 VG/PG'), $e('70VG/30PG'), true],
+            ['same', ...$p('70VG/30PG'), $e('30/70 PG/VG'), true],
+            ['same', ...$p('VG 70 PG 30'), $e('70VG/30PG'), true],
+            ['same', ...$p('VG: 70% PG: 30%'), $e('70/30 (VG/PG)'), true],
+            ['same', ...$p('PG/VG: 30/70'), $e('70/30'), true],
+            ['other', ...$p('70/30 PG/VG'), $e('70VG/30PG'), false],
+            ['other', ...$p('VG 70 PG 30'), $e('PG 70 VG 30'), false],
             // real
             ['same', 'Nic Nic Nicotine Shots - 15mg/ml - 70VG/30PG', 'Nic Nic Nicotine Shots - 15mg/ml - 70VG/30PG', 'Nic Nic', [['Bottle Size', '10ml', 0]],
                 ['Nic Nic Nicotine Shots - 15mg/ml - 70VG/30PG', 'Nic Nic', 15, null, 'nic_shot', 'nic_shot', null, null, null, null], true],
@@ -599,6 +630,65 @@ final class SameItemTest extends TestCase
             ['same', 'Kingston Sweets 100ml', 'Fizzy Cola Bottles by Kingston Sweets 100ml E-Liquid Shortfill', 'Kingston Nic Salts',
                 [['E-Liquid Flavour', 'Fizzy Cola Bottles', 1], ['Bottle Size', '120ml', 0], ['PG/VG', '30/70', 0]],
                 ['Fizzy Cola Bottles Sweets 70/30 Shortfill E-liquid by Kingston 100ml', 'Kingston E-Liquids', 0, 'kingston', 'shortfill', 'shortfill', 'fizzy cola bottles sweets', 100, null, null], true],
+        ]);
+    }
+
+    public function testBottlesAreAFlavourAndABottleIsLiquidOnlyBesideItsSizeOrRefill(): void
+    {
+        $ivg = static fn (string $name, string $flavour): array => [$name, 'IVG', null, 'ivg pro 12', 'prefilled_pod', null, $flavour, null, null, null];
+        $pro = static fn (string $flavour): array => ['IVG Pro 12 Prefilled Pod', "IVG Pro 12 Prefilled Pod - {$flavour}", 'IVG', [['Flavour', $flavour, 1]]];
+        $pick = static fn (string $flavour): array => ["Pick iT Mix iT E liquid - {$flavour} - 100ml", "Pick iT Mix iT E liquid - {$flavour} - 100ml", 'Pick iT Mix iT', [['Bottle Size', '120ml', 0], ['PG/VG', '40/60', 0]]];
+        $cola = ['Pick iT Mix iT E liquid - Fizzy Cola Bottles - 100ml', 'Pick iT Mix iT', 0, 'pick it mix', 'shortfill', 'shortfill', 'fizzy cola bottles', 100, null, null];
+        self::assertLooks([
+            // real item: a new "Fizzy Cola" is not its "Fizzy Cola Bottles"; its own option still is
+            ['near', ...$pick('Fizzy Cola'), $cola, false],
+            ['same', ...$pick('Fizzy Cola Bottles'), $cola, true],
+            ['near', ...$pro('Cola Bottles'), $ivg('IVG Pro 12 Prefilled Pod - Cola', 'cola'), false],
+            ['near', ...$pro('Cola'), $ivg('IVG Pro 12 Prefilled Pod - Cola Bottle', 'cola bottle'), false],
+            // a "Candy Stick" is not "Candy", and sticks are still sticks
+            ['near', ...$pro('Candy Stick'), $ivg('IVG Pro 12 Prefilled Pod - Candy', 'candy'), false],
+            ['same', 'Terea Tobacco by IQOS', 'Terea Tobacco Amber - Pack Of 20 Sticks By IQOS', 'IQOS', [['Pack Size', '20 Sticks', 0]],
+                ['Terea Tobacco Amber - Pack Of 20 Sticks By IQOS', 'IQOS', null, 'iqos terea tobacco sticks', 'other', null, 'amber', null, null, null], true],
+            // the flavour in the name of a pod whose card has no kind does not make it a bottle of liquid
+            ['same', 'IVG Pro 12', 'IVG Pro 12 - Cola Bottle', 'IVG', [['Flavour', 'Cola Bottle', 1]], $ivg('IVG Pro 12 Prefilled Pod - Cola Bottle', 'cola bottle'), true],
+            // a bottle beside its size is one: not the item of pods
+            ['same', 'Lost Mary BM6000', 'Lost Mary BM6000 10ml Bottle - Triple Mango 20mg', 'Lost Mary', [['Flavour', 'Triple Mango', 1]],
+                ['Triple Mango Lost Mary BM6000 10ml Bottle 20mg', 'Lost Mary', 20, 'lost mary 6000', 'prefilled_pod', null, 'triple mango', null, null, null], false],
+        ]);
+    }
+
+    public function testAWordTypedTogetherWithTheRangesIsStillThatWord(): void
+    {
+        $angel = static fn (string $flavour): array => ['Angel 1200 Prefilled Pod Kit', "Angel 1200 Prefilled Pod Kit - {$flavour}", 'Vapes Bars', [['Flavour', $flavour, 1]]];
+        $item = static fn (string $name, string $flavour): array => [$name, 'Vapes Bars', null, 'angel 1200', 'pod_kit', null, $flavour, null, 1200, null];
+        $fakher = ['Berry Blue Al Fakher 30K Hypermax Prefilled Pod Kit', 'Berry Blue Al Fakher 30K Hypermax Prefilled Pod Kit', 'Al Fakher', [['Flavour', 'Berry Blue', 1]]];
+        self::assertLooks([
+            // real (CW-007890, CW-007892): a space missing in the item's name
+            ['same', ...$angel('Pink Edition'), $item('Pink EditionAngel 1200 Kit', 'pink'), true],
+            ['other', ...$angel('Pink Edition'), $item('Yellow EditionAngel 1200 Kit', 'yellow'), false],
+            // two words of a flavour the other way round are not the one word: "Berry Blue" is not "Blueberry"
+            ['near', ...$fakher, ['Blueberry Al Fakher 30K Hypermax Prefilled Pod Kit', 'Al Fakher', null, 'al fakher hypermax 30000', 'pod_kit', null, 'blueberry', null, 30000, null], false],
+        ]);
+    }
+
+    public function testACardThatContradictsItsItemsOwnNameDoesNotStopAnOptionOfThatVeryName(): void
+    {
+        $ivg = static fn (string $name, ?int $mg = 3, ?string $flavour = 'strawberry sensation original'): array => [$name, 'IVG Nic Salts', $mg, 'ivg', 'e_liquid', 'salt', $flavour, 10, null, null];
+        $berry = ['Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml', 'Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml | 3mg', 'IVG', [['Nicotine Strength', '3mg', 1]]];
+        $elux = static fn (string $name, int $mg, string $flavour): array => [$name, 'Elux', $mg, 'elux legend', 'nic_salt', null, $flavour, 10, null, null];
+        self::assertLooks([
+            // real (CW-011176): the name says e-liquid, the card nic salt; the same with a card's wrong strength, and its wrong flavour
+            ['same', ...$berry, $ivg('Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml - 3mg'), true],
+            ['same', ...$berry, $ivg('Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml - 3mg', 6), true],
+            ['same', ...$berry, $ivg('Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml - 3mg', 3, 'tobacco'), true],
+            // the same words in another order: the cards are asked, as before
+            ['same', ...$berry, $ivg('IVG Strawberry Sensation Original 50/50 E-Liquid 10ml 3mg'), false],
+            // what the very name does not say, the cards may still tell apart: the strength and the flavour the option chose, the kind its page says, the brand
+            ['same', 'Elux Legend 10ml', 'Elux Legend 10ml | Mr Blue', 'Elux', [['Nicotine Strength', '10mg', 1]], $elux('Elux Legend 10ml - Mr Blue', 20, 'mr blue'), false],
+            ['same', 'Elux Legend Nic Salt', 'Elux Legend 10ml | 10mg', 'Elux', [['Flavour', 'Cherry Ice', 1]], $elux('Elux Legend 10ml - 10mg', 10, 'peach ice'), false],
+            ['same', 'Lost Mary BM6000 Prefilled Pods', 'Lost Mary BM6000 | Triple Mango', 'Lost Mary', [['Flavour', 'Triple Mango', 1]],
+                ['Lost Mary BM6000 - Triple Mango', 'Lost Mary', null, 'lost mary 6000', 'pod_kit', null, 'triple mango', null, 6000, null], false],
+            ['same', 'Blue Raspberry Nic Salt 10ml', 'Blue Raspberry Nic Salt 10ml - 20mg', 'Elux', [], ['Blue Raspberry Nic Salt 10ml | 20mg', 'IVG', 20, 'ivg', 'nic_salt', 'salt', 'blue raspberry', 10, null, null], false],
         ]);
     }
 

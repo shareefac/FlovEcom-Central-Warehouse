@@ -488,11 +488,16 @@ final class NewProductsScreensTest extends KernelUiTestCase
         $lids = ['4001' => $this->profiled($shop, '4001', ['product_title' => 'VooPoo PnP Pod Tank', 'variant_title' => 'VooPoo PnP Pod Tank - Silver (Expired)', 'brand' => 'VooPoo']),
             '4004' => $this->profiled($shop, '4004', ['product_title' => 'VooPoo PnP Pod Tank', 'variant_title' => 'VooPoo PnP Pod Tank - Blue', 'brand' => 'VooPoo']),
             '4002' => $this->profiled($shop, '4002', ['product_title' => 'Uwell Caliburn A3 Vape Pod Kit', 'variant_title' => 'Uwell Caliburn A3 Vape Pod Kit - Black', 'brand' => 'Uwell'])];
+        // (the item's very name but for a sign; its card is wrong: the name says e-liquid)
+        $ivg = $this->item('legacy', 9, 'Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml - 3mg');
+        self::$db->exec("UPDATE sku SET brand = 'IVG Nic Salts', flavour = 'strawberry sensation original', strength_mg = 3, volume_ml = 10, form = 'e_liquid', nic_type = 'salt', line = 'ivg' WHERE id = ?", [$ivg]);
+        $this->profiled($shop, '4005', ['product_title' => 'Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml', 'variant_title' => 'Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml | 3mg',
+            'brand' => 'IVG']);
         $svc = new StoreChoices(self::$db, $this->ds);
-        $svc->receive($shop, [['variant_id' => '4001'] + $who, ['variant_id' => '4002'] + $who, ['variant_id' => '4004'] + $who]);
+        $svc->receive($shop, [['variant_id' => '4001'] + $who, ['variant_id' => '4002'] + $who, ['variant_id' => '4004'] + $who, ['variant_id' => '4005'] + $who]);
         $svc->run(true);
         $ids = [];
-        foreach (['4001', '4002', '4004'] as $v) {
+        foreach (['4001', '4002', '4004', '4005'] as $v) {
             $ids[$v] = (int) self::$db->value('SELECT id FROM store_choice WHERE channel_id = ? AND external_variant_id = ?', [$shop->channelId, $v]);
         }
         $web = $this->signIn($this->uiUser('mapper'));
@@ -519,6 +524,9 @@ final class NewProductsScreensTest extends KernelUiTestCase
         self::assertSame(['same', Words::say('NEW_PRODUCTS', 'same', $code($named)), true], self::buttons($page, $ids['4002'])[0]);
         self::assertSame(['main' => Words::say('NEW_PRODUCTS', 'same', $code($named)), 'value' => 'same'],
             array_slice(self::open($web->get(InboxController::PATH, ['open' => 'new_products-' . $ids['4002']])), 2));
+        self::assertSame(['same', Words::say('NEW_PRODUCTS', 'same', $code($ivg)), true], self::buttons($page, $ids['4005'])[0], 'the item\'s very name: its wrong card does not turn the answer');
+        self::assertSame(['main' => Words::say('NEW_PRODUCTS', 'same', $code($ivg)), 'value' => 'same'],
+            array_slice(self::open($web->get(InboxController::PATH, ['open' => 'new_products-' . $ids['4005']])), 2));
     }
 
     public function testCw1333AWaitingOptionThatLostItsTitleDoesNotTakeThePagesDown(): void
