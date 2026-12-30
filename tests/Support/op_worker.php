@@ -10,7 +10,7 @@ declare(strict_types=1);
  * listing pushes, staff movements, and can wait for a row lock to appear (orchestration).
  *
  * job = {now?: CW's clock (default StockTestCase::NOW), ops: [{op, channel_id?, channel_code?, key?, ...}]}
- * op  = reserve | commit | release | ship | return, unship (at, earliest: an orders_only shop's) | opening | listings | move | decide (staff_id, request) | wait_lock
+ * op  = reserve | commit | release | ship | opening | listings | move | decide (staff_id, request) | wait_lock
  *       | check_arrivals (opts: CW\Mapping\ArrivalCheck::run, the check on arrival as bin/check_arrivals.php runs it)
  *       | bulk (staff_id, action, rows, context: CW\Mapping\BulkDecisions::run, a ticked batch as a list page sends it)
  */
@@ -67,8 +67,6 @@ foreach ($job['ops'] as $op) {
             'commit' => $res->commit($caller, (string) $op['order_ref'], $op['lines'], (string) ($op['origin'] ?? 'reserved'), (string) $op['key']),
             'release' => $res->release($caller, (string) $op['order_ref'], $op['attempt'] ?? null, (string) $op['key']),
             'ship' => $res->ship($caller, (string) $op['order_ref'], $op['unit_ids'], (string) $op['dispatched_at'], (string) $op['key']),
-            'return' => $res->returnUnits($caller, (string) $op['order_ref'], $op['unit_ids'], (string) $op['key'], $op['at'] ?? null, $op['earliest'] ?? null),
-            'unship' => $res->unship($caller, (string) $op['order_ref'], $op['unit_ids'], $op['at'], (string) $op['key'], $op['earliest'] ?? null),
             'opening' => $res->openingOrders($caller, $op['orders'], (bool) $op['final'], (string) $op['key'], $op['t0'] ?? null),
             'listings' => (new ListingIngestService($db))->push($caller, $op['listings']),
             'decide' => (new DecisionService($db, null, $res))->decide(Caller::staff((int) $op['staff_id']), $op['request']),

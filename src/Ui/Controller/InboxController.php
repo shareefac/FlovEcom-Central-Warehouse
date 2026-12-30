@@ -535,7 +535,7 @@ final class InboxController
                     $r['links'][] = ['label' => Words::INBOX['open_sheet'], 'href' => (string) $d['href']];
                 }
                 $r['action'] = (string) $d['action'];
-                $r['main'] = (string) $d['accept'];
+                $r['main'] = Words::COUNTS['accept'];
                 $r['mainName'] = 'answer';
                 $r['mainValue'] = 'accept';
                 $r['note'] = $note(Words::COUNTS['answer_note'], true, '', CountReviews::NOTE_MIN, CountReviews::NOTE_MAX);

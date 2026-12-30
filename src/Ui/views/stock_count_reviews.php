@@ -38,7 +38,7 @@
     <tbody>
 <?php foreach ($list as $r): ?>
       <tr>
-        <th scope="row" class="c-head c-item"><a class="o-name" href="<?= $u('/ui/items/' . $r['sku_id']) ?>"><?= $e($r['name']) ?></a><span class="o-sub"><?= $e($r['code']) ?> · <?= $e($r['warehouse']) ?></span><span class="o-sub"><?php if ($r['href'] !== null): ?><a href="<?= $u($r['href']) ?>"><?= $e($r['number']) ?></a><?php elseif ($r['number'] !== null): ?><?= $e($r['number']) ?><?php elseif ($r['of_sheet'] ?? true): ?><?= $word('COUNTS', 'no_sheet') ?><?php endif; ?></span></th>
+        <th scope="row" class="c-head c-item"><a class="o-name" href="<?= $u('/ui/items/' . $r['sku_id']) ?>"><?= $e($r['name']) ?></a><span class="o-sub"><?= $e($r['code']) ?> · <?= $e($r['warehouse']) ?></span><span class="o-sub"><?php if ($r['href'] !== null): ?><a href="<?= $u($r['href']) ?>"><?= $e($r['number']) ?></a><?php elseif ($r['number'] !== null): ?><?= $e($r['number']) ?><?php else: ?><?= $word('COUNTS', 'no_sheet') ?><?php endif; ?></span></th>
         <td class="num" data-label="<?= $word('INV_LIST', 'col_difference') ?>"><?php if ($r['delta'] !== null): ?><?= $say('COUNTS', $r['delta'] > 0 ? 'plus' : 'minus', abs($r['delta'])) ?><?php endif; ?><?php if ($r['held'] !== null && $r['counted'] !== null): ?><span class="o-sub"><?= $say('INV_LIST', 'held_counted', $r['held'], $r['counted']) ?></span><?php endif; ?></td>
         <td data-label="<?= $word('INV_LIST', 'col_counted_by') ?>"><?= $e($r['counted_by_name']) ?></td>
         <td class="c-wide" data-label="<?= $word('INV_LIST', 'col_why') ?>"><?= $e($r['why']) ?></td>
@@ -49,7 +49,7 @@
           <form class="inline count-answer" method="post" action="<?= $u($r['action']) ?>">
             <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
             <label><?= $word('COUNTS', 'answer_note') ?> <input type="text" name="note" minlength="<?= $e($noteMin) ?>" maxlength="<?= $e($noteMax) ?>" required></label>
-            <button class="btn" type="submit" name="answer" value="accept"><?= $e($r['accept']) ?></button>
+            <button class="btn" type="submit" name="answer" value="accept"><?= $word('COUNTS', 'accept') ?></button>
 <?php if ($r['canReject']): ?>
             <button type="submit" name="answer" value="reject" class="btn risky"><?= $word('COUNTS', 'reject') ?></button>
 <?php endif; ?>

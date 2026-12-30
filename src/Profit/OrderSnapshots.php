@@ -1190,8 +1190,7 @@ final class OrderSnapshots
         $day = $paid === null ? null : ReportRefresh::ukDay((string) $paid);
 
         // The CW item of each line: the unit's own at the sale, else the listing's link now (an item fixed with its cost stays). CW-1230 (MC5): a
-        // money channel's line names its CW item code; its unit ids (W<woo id>.<line>.<n>) are never its line ids: its units are read only for what
-        // came back (CW-1327, RW2)
+        // money channel's line names its CW item code; its unit ids (W<woo id>.<line>.<n>) are never its line ids: no unit is read
         $units = [];
         foreach ($money !== null ? [] : array_chunk($ids, 500) as $chunk) {
             foreach ($db->all('SELECT u.unit_id, u.listing_id, u.sku_id, u.units_per_item, u.state, r.order_ref FROM reservation_unit u JOIN reservation r ON r.id = u.reservation_id '
@@ -1216,7 +1215,6 @@ final class OrderSnapshots
                 $listings[strtolower((string) $r['external_variant_id'])] = $r;
             }
         }
-        $back = $money === null ? [] : MoneyReturns::lines($db, $channelId, $ref, $body['lines']);
         $lines = [];
         $toCost = [];
         foreach ($body['lines'] as $l) {
@@ -1254,7 +1252,7 @@ final class OrderSnapshots
                 $upi = $li === null ? 1 : (int) $li['units_per_item'];
                 $listing = $li === null ? null : (int) $li['id'];
             }
-            $restocked = $u !== null ? (string) $u['state'] === 'returned' : isset($back[$id]);
+            $restocked = $u !== null && (string) $u['state'] === 'returned';
             $lines[strtolower($id)] = ['l' => $l, 'prev' => $prev, 'fixed' => $fixed, 'sku' => $sku, 'upi' => max(1, $upi), 'listing' => $listing, 'restocked' => $restocked];
             if ($paid !== null && !$fixed && !isset($override[strtolower($id)]) && $sku !== null) {
                 $toCost[] = $sku;
@@ -1294,9 +1292,7 @@ final class OrderSnapshots
             }
             $l = $x['l'];
             $id = (string) $l['line_id'];
-            // RW2: a money channel's row keeps its sale when its goods come back. The shop's refunds add up over the order (a row refunded above
-            // what it was sold for takes its multibuy share off here), so PR145's "never below 0" would count money that was given back
-            $m = ProfitMath::line($l, $x['upi'], $x['restocked'] && $money === null, $vatBp);
+            $m = ProfitMath::line($l, $x['upi'], $x['restocked'], $vatBp);
             if ($body['parent_ref'] !== null) {
                 // A clone (a re-send, a replacement): the price staff left on it is never money in; its units and cost count as before (the
                 // owner, 21 Nov 2026, PR129).

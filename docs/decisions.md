@@ -23858,8 +23858,7 @@ gone, or a row whose value moved, is a difference).
 Design: `cw_work/cw1145_hayati/PLAN.md` v3 (two Codex rounds of the plan; the owner, 1 Dec 2026 ~10:17 UK: "yes" to the build; his answers
 `OWNER_ANSWERS.md`: Q1 "No count", Q2 "Earlier if ready", Q3 "same as others": holds stay until packed or cancelled and old ones show on the
 existing Dispatch "paid, not sent" list). This is the CW release (PLAN section 4); the connector 0.4.19 (VPG's App, its own cron, tables and
-config) is a separate build against the API below. No money, no profit, no returns (since CW-1230 their money: MC1; since CW-1327 their returns:
-RW1), no writing to the Hayati shop.
+config) is a separate build against the API below. No money, no profit, no returns, no writing to the Hayati shop.
 
 **HY1. A channel KIND.** `channel.kind` ENUM('site','orders_only') NOT NULL DEFAULT 'site' (0089, INSTANT): every channel before is a site.
 `orders_only` = a shop whose PAID orders only hold, take off and give back stock (Hayati Vapes, code `hayativapes`, name "Hayati Vapes",
@@ -23867,9 +23866,9 @@ warehouse 1, mode shadow). `CW\ChannelKind` reads it (a schema before 0089 reads
 migration never fails a website's call). `bin/create_channel.php --kind=orders_only` makes one (no relay grants); no seed: the go-live kit
 makes the channel and reads its id back. The code is `hayativapes`, never `hayati` (HY11).
 **HY2. The kind is enforced on the SERVER: the route allow-list.** An orders_only channel may call only GET /v1/health, POST /v1/heartbeat,
-POST /v1/reservations/{ref}/commit|ship|unship|cancel|return (`return` since CW-1327, RW1) and GET /v1/reservations/{ref}/units
-(`Api\Kernel::ORDERS_ONLY_ROUTES`); every other route answers 403 `not_for_this_channel`, after authentication (the mode header is on it) and before the off gate, the Idempotency-Key and any
-controller (nothing stored). A website is refused the units read the same way. `Reservations` refuses reserve, release, uncancel and
+POST /v1/reservations/{ref}/commit|ship|unship|cancel and GET /v1/reservations/{ref}/units (`Api\Kernel::ORDERS_ONLY_ROUTES`); every other
+route answers 403 `not_for_this_channel`, after authentication (the mode header is on it) and before the off gate, the Idempotency-Key and any
+controller (nothing stored). A website is refused the units read the same way. `Reservations` refuses reserve, release, return, uncancel and
 opening orders of the kind too (the kernel answers first).
 **HY3. The commit of an orders_only shop.** Lines name CW ITEM CODES (`variant_id` = sku.code), one unit each; origin must be `unreserved`
 (400 `bad_origin` otherwise: there is no hold). Every recorded unit is allocated without a hold (`no_hold`). The answer is a commit's plus
@@ -23900,8 +23899,7 @@ exception rows are written after the balances in both the commit and the cancel 
 channel with the units, the oldest's age and the codes (`ChannelHealth` problem `hayati_item`, any mode; `AlertDispatch`).
 **HY6. The read route** GET /v1/reservations/{ref}/units (orders_only only, any mode, read only, no locks): per unit its state, sku_code,
 units_per_item, dispatched_at, its ship / unship rows (`ledger`: type, key, at, pre_count, undo, note) and the item's counts at its warehouse
-since the unit's first dispatch (`counts`: [{counted_at}], at most 100 per item). 404 `unknown_order` for a ref CW does not have. A unit that came
-back (RW1) has the state `returned`; its return row is not in `ledger` (the connector has the answer of its own call).
+since the unit's first dispatch (`counts`: [{counted_at}], at most 100 per item). 404 `unknown_order` for a ref CW does not have.
 **HY7. The services refuse the kind** (422 `orders_only_channel`, each with a negative test): a delivery bill account's shop
 (`DeliveryBills::accountShop`; the bills page's shop picker leaves it out); the selling-mode switch (`*` = websites only; by name refused) and
 a receipt's mode sites; the card fees (`GpFees::readConfig` never resolves it as an account's shop or first shop); a PayPal shop list
@@ -23911,8 +23909,8 @@ settings that name shops (receipt mode sites, PayPal and card shops, the own-ite
 sales-history import; the own-items shop (`ItemOwners::shop`: such a setting names no shop). No code links a delivery party to a channel
 (only migrations seed them): the party `hayativapes` stays channel NULL, held by invariant OO6 and the finance gate (HY11).
 **HY8. The pages.** The Websites page says the feed is "not used" for the kind (no lag); the health check never says `feed_lag` for it (it
-keeps `stale`, its heartbeat); Stock by Store, Low Stock's "matched on a store", the Profit pages' shop list and the Royal Mail check's shop names
-leave it out, and so does the returns sweep of the websites' (a money channel's returns: by state, RW3). Item history, balances, the oversell list and Dispatch name it by its channel name ("Hayati Vapes").
+keeps `stale`, its heartbeat); Stock by Store, Low Stock's "matched on a store", the Profit pages' shop list, the Royal Mail check's shop names
+and the returns sweep leave it out. Item history, balances, the oversell list and Dispatch name it by its channel name ("Hayati Vapes").
 **HY9. `paid_import`.** A short strict/stopped item on a commit of the kind is oversell kind `paid_import` ("a paid Hayati order took more
 than was free"), never `outage_order`. oversell_event.kind is a VARCHAR(32) with no list in the schema: no migration change (PLAN 4.1: "ENUM
 or CHECK, as the column is defined": neither).
@@ -23922,8 +23920,7 @@ plan's "in a note field"); a website's ship with a note is refused 400. A `shipp
 `orders_only_late`. Unship takes `at`, `earliest` (missing: the unit's own dispatch time) and `undo`, and is decided per unit UNDER THE ITEM'S
 BALANCE LOCK (the lock a count posts under): (1) CW asked for a count of this dispatch before (`orders_only_return`, one per unit and
 dispatch, its detail holds the balance's last ledger id then and the review's EVENT time: the label's cancel time `at` when it is a real time
-after the dispatch, else the moment CW asked) and the count the figure stands on was booked since AND taken after that event (R1 / Codex #2; since CW-1327 by the item's own
-time and never one that was put back: RW1 (2) and (3), here and in (2) and (3) below: a count
+after the dispatch, else the moment CW asked) and a count was booked since AND taken after that event (its counted_at, R1 / Codex #2: a count
 taken at 10:08 and posted at 10:20 does not clear a review of a 10:10 return; it stays open): only the hold returns (allocated +u, noted
 pre_count) -> `unshipped_pre_count`, the review resolved `counted`; (2) `at` missing / unreadable / outside the window / not after the
 dispatch, `earliest` after `at`, or the item's LAST count between `earliest` and `at`: nothing changes, review `orders_only_return` ->
@@ -23933,8 +23930,7 @@ time at or after the dispatch) or a `shipped_pre_count` dispatch -> nothing chan
 allocated +u) AT THE DISPATCH TIME (never left: a later count's ships_after must not add it again; found by the green run) and a cancel row
 (allocated -u) of the same key, noted `undo`, the unit `cancelled` -> `cancelled`. CW asks the connector for flagged units in its heartbeat
 (`flagged_units`, `flagged_oldest_age_sec`, PLAN 6.6): older than 60 minutes = health problem `hayati_flagged`, an alert each run. A website's unship with
-`earliest` or `undo` is refused 400. The two review sources are on the Count differences list, accept only (`CountReviews::NEAR_SOURCES`; a third,
-`orders_only_back`, with RW1).
+`earliest` or `undo` is refused 400. The two review sources are on the Count differences list, accept only (`CountReviews::NEAR_SOURCES`).
 **HY11. PayPal and profit are provably unchanged.** `ChannelAdmin::create` refuses (409 `paypal_shop_code`) a code a
 `profit.paypal_shops_*` list names while no channel has it: a channel `hayati` would give the outside shop an id and change the account's
 formsSig (shown by a test), `hayativapes` does not. `bin/hayati_check.php --finance [--from --to]` prints the fingerprint the kit compares
@@ -23956,16 +23952,15 @@ run's time (`--pinned-at=<UTC>`, else the manifest's `pinned_at`) and the connec
 `--events=<file>`): per order `woo_order_id`, `woo_paid_at` and its `lines` [{line_id, item, units}]; per parcel its ship `note`,
 `woo_order_id`, `label_at` and `rows` [{line_id, item}]. What a post-pin event EXPLAINS - at most the units it names, per line and item, of its
 order - is listed under `after_pin`, not a difference; a manifest order is compared as it stood at the pin (allocated now + its units an
-explained post-pin parcel took off). A unit that came back (RW1) still counts as taken off by its parcel. Everything else stays a difference: an order or parcel the manifest misses with no event, an event at or
+explained post-pin parcel took off). Everything else stays a difference: an order or parcel the manifest misses with no event, an event at or
 before the pin, units beyond what an event names. `--totals` still counts every unit. F2: both directions, `seen`, the cutoff and `needs_look`: HY23.
 **HY14. Dispatch, the owner's Q3.** Hayati's paid orders are on the EXISTING Dispatch "paid, not sent" list like the other shops' (the list
 reads every channel's allocated units; nothing was needed but linked units): late after `sales.late_hours`, never released by CW (holds stay
 until packed or cancelled). No separate 7-day list.
-**HY15. What CW never does for the kind:** hold at checkout, write a website, take money, import ERP data, give it a selling mode (profit and
-order snapshots: a money channel's, MC1; its returns: RW1). Its channel is never set `off` as a stop (CW would refuse unship and cancel; PLAN 6.10).
+**HY15. What CW never does for the kind:** hold at checkout, take a return, write a website, take money, take part in profit, import ERP or
+snapshot data, give it a selling mode. Its channel is never set `off` as a stop (CW would refuse unship and cancel; PLAN 6.10).
 **HY16. Count reviews, not guesses.** Every case where CW cannot tell which side of a count a parcel lies opens a review and changes nothing
-(HY10, RW1); "after the count, only the hold returns" (goods of a sent order: they are marked back and nothing is added) is the only automatic
-follow-up, and only after a count booked since CW asked. An undo
+(HY10); "after the count, only the hold returns" is the only automatic follow-up, and only after a count booked since CW asked. An undo
 racing a count needs no concurrent test (the lead, 1 Dec 2026: "sequential is accepted"): the unship takes the item's balance row FOR UPDATE
 before it reads the count history, and a count posts under the same lock (Movements::count via Stock::lock), so one of them waits for the
 other; whichever runs second sees the first (the sequential test covers both orders' outcomes).
@@ -23976,8 +23971,7 @@ new key for a new try (PLAN 6.4). Not stored: 401/403/404 route answers, 409 cha
 any stop). It goes on top of CW-1198's 0088 (`salman-dash`), live since 1 Dec 2026; `hayati-stock` is rebased on GitHub main 04953cc7 (CW-1198
 plus its Dashboard look fix, the live release that day).
 **HY20. Contract with the connector 0.4.19:** the routes, request fields and per-unit answers above; unit ids `W<woo id>.<line id>.<n>` and refs
-`W<woo id>.<seq>` (PLAN 6.4; the check tool reads them; Elux Salt's start with `E`); the ship `note` = the manifest parcel's `note`. The return call
-and its answers: RW1.
+`W<woo id>.<seq>` (PLAN 6.4; the check tool reads them); the ship `note` = the manifest parcel's `note`.
 **HY21. A dispatch older than 90 days is refused, also for an orders_only shop** (the lead, 1 Dec 2026: keep CW's rule): ship's
 `dispatched_at` must be within Reservations::EVENT_MAX_AGE_SEC (90 days) of CW's clock, else 400 `bad_time`, not stored (Clock::checkWindow,
 src/Reservations.php ship()). After a connector stop longer than 90 days such units therefore stay ALLOCATED in CW (held from the 3 shops)
@@ -24620,19 +24614,19 @@ base 059e5310 printed).
 bin/import_order_snapshots.php) is the money day's UK start in UTC (`ChannelKind::dayStartUtc`); a website's: its first reservation, as before
 (the same tool output). `DeliveryBills::startDay` of a money channel is its money day (MC9).
 **MC5. A line's item is its code's item, read by its code** (`OrderSnapshots::itemsByCode`, uq_sku_code, no lock): never a reservation unit (its
-unit ids `W<woo id>.<line>.<n>` are never its line ids; they are read only for what came back, RW2) and never a listing (`listing_id` NULL, `units_per_item` 1: one CW unit a
+unit ids `W<woo id>.<line>.<n>` are never its line ids: none is read) and never a listing (`listing_id` NULL, `units_per_item` 1: one CW unit a
 line). A code that is no CW item, or an item merged into another (its code is not the item sold now), leaves the line with no item: `none`, as a
 website's unlinked listing (the commit's own rule follows a merge for the STOCK; the money keeps what the code was). A shop's own item resolves
 to the item (its owner by the periods at the paid time, VB9, as for any line).
 **MC6. The re-cost by code** (RecostSales): a money channel's line with no item takes the item its code names now (never a merged one); a
 website's line: its listing's link, the same statement as before. PendingCosts, ItemOwnerRefresh and the re-own work through `recompute` /
-`reown` unchanged (they now allow a money channel). The websites' returns sweep leaves the kind out as before (HY8): its line ids are never unit
-ids, so no return row can name one of its lines; a money channel's returned units are found by state (RW3).
+`reown` unchanged (they now allow a money channel). The returns sweep leaves the kind out as before (HY8): an orders_only shop takes no return
+(HY15) and its line ids are never unit ids, so no return row can name one of its lines.
 **MC7. The pages (D6, HY8 narrowed).** ProfitViews::stores (every Profit page fed by it: summary, periods, breakdown, orders, swaps, no cost)
 lists a money channel; Real profit, the Dashboard (its shops side by side) and "Delivery not billed yet" list `ExpenseViews::realShops()` = the
 three shops and the money channels, each from its own `profit.real_from_<code>` (MC16); the expense shops stay the three (`shops()`,
 SHOP_CODES, EX44: knownShops() keeps them apart). The Royal Mail check names a money channel's orders and shop. Stock by Store, Low Stock,
-and the Websites page still leave the kind out.
+the Websites page and the returns sweep still leave the kind out.
 **MC8. A delivery party linked to a money channel, by a guarded tool only** (`Profit\PartyLink`, `bin/link_delivery_party.php`; HY7 / HY11
 narrowed: until now only migrations linked a party). A dry run by default; `--apply` only while the Royal Mail writes are held
 (`delivery.rm_writes_held`, the kit's run), with 0095 applied, under the party's row lock (every check again), audited
@@ -24690,8 +24684,7 @@ money sender switched off (connector side) and fixing forward. No tool takes a m
 while CW holds any order or waiting snapshot of the shop (MC1, MC38). The Royal Mail link alone can be taken back (unlink + cutover replan, MC22).
 **MC20. What does not change** (D7): every body, hash and figure of the three shops (the VPG body pinned, MC3; their allocations through the link
 and the replan compared row for row, MoneyChannelsRoyalMailTest; their snapshot, re-cost, pins and GP2 statements byte for byte while no money
-channel is on); the orders_only stock routes, Reservations, the Woo stock module; CW's PayPal reading. (CW-1327 later gave the kind its return
-route, RW1; the three shops' stays as pinned there.)
+channel is on); the orders_only stock routes, Reservations, the Woo stock module; CW's PayPal reading.
 
 ### CW-1230 round 2 (the Codex review 1 of 5c2ca3fe, review1/codex_review1.txt; the lead's decisions of 6 Dec 2026): MC21-MC30
 
@@ -26962,61 +26955,3 @@ not digits. CW asks the admin for nothing; the "1 sale = N products" after it is
 Pressed: the name's line is its box, the cursor at the end, with Save and Cancel; Enter saves, Esc and Cancel put the name back and close it with nothing left
 unsaved (app.js, `data-name-edit`). Without the script the pencil opens the same form and Cancel opens the page again. What a name may be, who may change
 it, the form's key and a refusal (the box open, what was typed kept) are as they were (IR1-IR6).
-
-## Hayati Vapes' and Elux Salt's goods come back (CW-1327, branch `cw1327-returns`, 29 Dec 2026; RW1-RW6; no migration)
-
-Design: `cw_work/cw1327_woo_returns/PLAN_BUILD.md` v3 and `design/A_cw.md`. The Returns page of the shops' admin sends what a person marked as back; until now CW
-answered these two shops 403 and the goods stayed "sent": off the shelf figure and in the order's cost for good.
-
-**RW1. The return route takes them (HY2, HY15 narrowed).** POST /v1/reservations/{ref}/return with `at` (when a person said "they are back"), `earliest` (from when
-they may have been on the shelf; never before the unit's dispatch) and `note` (the shop's parcel, kept as the ship's: `doc_ref`), decided per sent unit under the
-item's balance lock like the unship of HY10, whose reading of the two times it shares: the item's last count between `earliest` and ten minutes after `at`
-(NEAR_COUNT_SEC), or a time that cannot be right: NOTHING changes, review `orders_only_back` (one per unit, dispatch and figure: RW4) -> `needs_count`; a later last count has
-the goods: a zero return row, noted pre_count -> `returned_pre_count`; else on hand +u at `at` -> `returned`. Asked before, and the item was counted since (booked
-after the ask, taken after `at`) or a person accepted the question ("the figure already has them"): `returned_pre_count`, nothing added. The rest of the answers:
-`already_returned` (whatever the key), `not_shipped`, `unknown_unit`. A new try after `needs_count` needs a new Idempotency-Key and the SAME two times. Ten
-minutes only AFTER `at`: a count shortly before `earliest` cannot have the goods. A website's call, its answers and its stored request stay byte for byte: `at`,
-`earliest` and `note` of its body are not read. A question ends with the dispatch it is about: a unit marked back closes both (this one, and the
-`orders_only_return` of a label cancel that waits), as `counted`, or as `returned` when no count was needed after all; a label cancel or an undo that goes
-through closes both (`unshipped`). So nobody is asked to count for goods that will never be marked back.
-Made exact after the outside review of 30 Dec 2026: (1) a `note` that names another parcel ("wp:<id>") than the unit's newest dispatch does is `not_shipped`:
-nothing changes and a person looks (the shop's links were lost: that parcel's goods are not what the customer has now). A dispatch or a return with no such note is
-not compared. (2) The last count is judged by when the item ITSELF was counted: a sheet may book a line up to ten minutes before its own time (CT3), so a count at
-00:04 can stand under 23:58, the day before the goods were back; the ten minutes, and the count CW asked for, are judged the same way. (3) Only the count the figure
-STANDS ON is looked at (`standingCount()`): the last one booked that was not put back (CT7: one line, or its whole sheet, whose cancellation books a copy of it). Never an
-older one that another replaced; and when the last one was put back the figure is that of before it, so the count before it is judged, or none. (4) The dispatch itself was
-booked against another count than that one: told late, with nothing taken off because a count had it out already, and that count was put back since; or taken off although the count,
-by (2), had it out. The figure is wrong by the unit then: `count_between`, never added. A label cancel (HY10)
-reads its last count and its answer by (2), (3) and (4); it has no ten minutes and compares no parcel. A count put back AFTER the unit was marked back asks nobody again here: the page of the sheet says so to the person who puts it back ("count the item again").
-
-**RW2. What came back costs its order nothing (`Profit\MoneyReturns`; MC5 narrowed).** Read from CW's own units, never sent by the shop; one order's by the start of
-its unit ids, for every letter, so a snapshot reads the same however much came back in the shop. A money row's number is its
-position in the line and a unit's is not (cancelled and paid again, it passes the quantity), so they are paired by COUNT per shop order line: as many rows as units
-came back, the highest first (a refund stands on the last rows), and never more than the line's rows that are not cancelled less its units still allocated or
-shipped: a line that was packed again keeps the cost of the goods the customer has. The sale does not move: money back is the refund's. So PR145's "a unit back
-in stock and refunded never sells below 0" is the websites' only: such a shop's refunds add up over the ORDER (two items at 10.00, 2.00 off, one refunded at
-10.00: its row is -1.00 and the order keeps 8.00). The same clamp in PayPal's own refund check never meets these shops: no PayPal account may name one (HY7).
-
-**RW3. Whichever comes first, by state (HY8, MC6 narrowed).** A snapshot that arrives after the return reads it itself. One that came before is worked out again by the
-cost job: every run asks each money channel which stored orders do not say what its units say, and works those out again. No mark is kept, so a busy order, a run
-that died or a release put back is caught by the next run. Per run with none back: one read of the money settings and one index read a shop.
-
-**RW4. A merged item is never added by itself.** The item was merged into another after the goods were sent: the merge joined two shelf figures, and neither item's
-count says whether the goods were in one. So always `needs_count` on the KEPT item (`item_merged`), also when the old one was counted since; after that count the
-unit is back and nothing is added. A question is about one FIGURE: the item's since the last time another item's stock came onto it. After a merge, or its undo, the
-unit stands on another figure: at the shop's next try the old question is closed (`moved`) and a new one asks on today's item, with a number of its own, so what a person
-still answers to the old one is about the old figure only. A count of the kept item taken after the merge, more than ten minutes after `at`, answers without being asked
-for: one count is enough. The other ways round are never added
-to either: stock of another item that came onto this one since `earliest` (a merge into it, or a merge undone back to it) asks when the unit
-would have been added: that item's last count may have the goods. No count from before the last merge has the goods for sure, also when CW asked before
-that merge (it has one of the two items only). A person's "the figure already has them" is about the figure it was said of, and of the count that one stood on (kept
-with the question: `accepted_count_id`): counted since, or that count put back, or the items joined or taken apart: it says nothing any more, and CW judges, or asks, again. The button says exactly that ("The figure already has them", on Differences
-and on Approvals: there is no count to accept, and pressing it adds nothing). Accepting is refused (409 `count_put_back`) once
-the count CW asked about was put back: the person may still have the figure of before on the screen.
-Known and left: a combined figure accepted, then the merge undone before the shop's next try: the kept item's answer stands (its count was taken with both). A merge undone to a NEW item (not back to the one that was sent) asks on the kept item, so the new one stays short until it is counted. When items were joined is read from the applied decisions (`match_decision`), not from the
-ledger: a merge with nothing to move books no row. (A website's return still books on the item it was sold as.)
-
-**RW5. No taking back.** CW has no "un-return": a wrong press is a count of the item. The unit stays `returned`; the parcel sent again is a new commit with new units.
-
-**RW6. Broken goods never come to CW.** The shop sends only what a person marked as fit to sell. A damaged or missing unit stays sent, and its cost stays in the
-order's profit: it is a loss.

@@ -21,7 +21,6 @@ use CW\Tests\Support\ApiKernelTestCase;
  * The kernel's Reservations reads the REAL clock, so the stock tests' clock is moved to now and every reported time is relative to it.
  * CW-1224 (docs/decisions.md HS2), changed on purpose: the item stock read POST /v1/items/stock is one of its routes now (open in mode off,
  * refused to a website like the units read); peek and order-discounts are named among the routes it is still refused.
- * CW-1327 (docs/decisions.md RW1), changed on purpose: the return is one of its routes now (OrdersOnlyReturnTest).
  */
 final class OrdersOnlyApiTest extends ApiKernelTestCase
 {
@@ -85,6 +84,7 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
             'reserve' => ['POST', '/v1/reservations'],
             'release' => ['POST', '/v1/reservations/W1.1/release'],
             'uncancel' => ['POST', '/v1/reservations/W1.1/uncancel'],
+            'return' => ['POST', '/v1/reservations/W1.1/return'],
             'opening_orders' => ['POST', '/v1/opening_orders'],
             'movements' => ['POST', '/v1/movements'],
             'relay reconciliations' => ['POST', '/v1/relay/reconciliations'],
@@ -121,7 +121,7 @@ final class OrdersOnlyApiTest extends ApiKernelTestCase
         // its read route answers in any mode: an unknown ref is 404, never channel_off or a refusal
         self::envelope($this->call('GET', '/v1/reservations/W9.1/units', $key), 404, 'unknown_order');
         // its stock routes follow the off gate like any site's (409), never 403
-        foreach (['commit', 'ship', 'unship', 'cancel', 'return'] as $op) {
+        foreach (['commit', 'ship', 'unship', 'cancel'] as $op) {
             self::envelope($this->post($key, 'W9.1', $op, ['unit_ids' => ['W9.1.1'], 'lines' => [], 'restockable' => true, 'at' => self::ago(10)]), 409, 'channel_off');
         }
         $hb = $this->call('POST', '/v1/heartbeat', $key, ['outbox_depth' => 0]);

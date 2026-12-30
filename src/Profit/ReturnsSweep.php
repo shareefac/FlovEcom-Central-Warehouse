@@ -13,10 +13,6 @@ use CW\Db;
  * (its content did not change), so this sweep (run with the cost job, bin/refresh_item_cost.php) finds the returns booked since its mark
  * (the ledger's `return` rows, read again OVERLAP_SECONDS back) and works their orders out again from the stored snapshot
  * (OrderSnapshots::recompute). An order already showing the unit back in stock is left alone.
- *
- * CW-1327 (docs/decisions.md RW3): a money channel's orders (a WooCommerce shop's) are found by STATE instead, at every run: those whose stored
- * rows are not what CW's units say (MoneyReturns::due). No mark: an order that was busy, a run that died or a release put back is caught by the
- * next one, so the nightly check has nothing to add for them.
  */
 final class ReturnsSweep
 {
@@ -49,7 +45,7 @@ final class ReturnsSweep
     {
         $snapshots = new OrderSnapshots($this->db, $this->clock);
         $out = ['orders' => 0, 'failed' => 0, 'errors' => []];
-        // CW-1145 (HY8), CW-1327 (RW3): the websites'; a money channel's are looked at whole by every run()
+        // CW-1145 (HY8): an orders_only shop has no returns and no snapshots (its return route is refused): left out
         foreach (array_map('intval', $this->db->column('SELECT id FROM channel WHERE ' . \CW\ChannelKind::siteSql($this->db) . ' ORDER BY id')) as $ch) {
             $orders = [];
             $after = [0, ''];
@@ -121,15 +117,6 @@ final class ReturnsSweep
                 PendingCosts::failed($out, $ch, $ref, $e);
                 if (OrderSnapshots::isBusy($e)) {
                     $newMark = min($newMark, $first[$k]);
-                }
-            }
-        }
-        foreach (\CW\ChannelKind::moneyIds($this->db) as $ch) {
-            foreach (array_slice(MoneyReturns::due($this->db, $ch), 0, max(1, $maxOrders)) as $ref) {
-                try {
-                    $out['orders'] += $snapshots->recompute($ch, $ref) ? 1 : 0;
-                } catch (\Throwable $e) {
-                    PendingCosts::failed($out, $ch, $ref, $e);
                 }
             }
         }

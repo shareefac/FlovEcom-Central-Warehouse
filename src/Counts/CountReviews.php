@@ -12,7 +12,6 @@ use CW\CwException;
 use CW\Db;
 use CW\Documents\Document;
 use CW\Documents\Documents;
-use CW\Reservations;
 use CW\Staff\StaffRoles;
 use DateTimeImmutable;
 
@@ -58,10 +57,9 @@ final class CountReviews
     /**
      * The sources about the time of a count: a dispatch or a reset near an item's count time (Reservations::ship/unship), and (CW-1145, HY10)
      * an orders_only shop's cancelled label CW could not place against a count (`orders_only_return`: count the item) and its dispatch
-     * reported after a count (`orders_only_late`), and (CW-1327, RW1) goods of its sent order that came back around a count
-     * (`orders_only_back`: count the item). Accept only.
+     * reported after a count (`orders_only_late`). Accept only.
      */
-    public const NEAR_SOURCES = ['ship_near_count', 'unship_near_count', 'orders_only_return', 'orders_only_late', 'orders_only_back'];
+    public const NEAR_SOURCES = ['ship_near_count', 'unship_near_count', 'orders_only_return', 'orders_only_late'];
     /** Every source this list shows, in its order. */
     public const LISTED_SOURCES = [...self::ENGINE_SOURCES, ...self::NEAR_SOURCES];
     public const NOTE_MIN = 3;
@@ -245,32 +243,18 @@ final class CountReviews
         });
     }
 
-    /**
-     * Accepts an open review of the count engine: it is resolved, the count stays. 404 unknown_review, 409 not_open, 409 count_put_back (goods that came
-     * back: the count CW asked about does not stand any more). Audit count.accept. Returns the review's source.
-     */
-    public function acceptEngine(Caller $caller, int $reviewId, string $note): string
+    /** Accepts an open review of the count engine: it is resolved, the count stays. 404 unknown_review, 409 not_open. Audit count.accept. */
+    public function acceptEngine(Caller $caller, int $reviewId, string $note): void
     {
         $note = self::note($note);
-        return $this->db->transaction(function (Db $db) use ($caller, $reviewId, $note): string {
+        $this->db->transaction(function (Db $db) use ($caller, $reviewId, $note): void {
             $me = $this->me($caller);
             [$review, $doc, $line] = $this->lockEngine($reviewId);
             if ($doc !== null && $line !== null) {
                 $this->checkMay($me, $doc, $line);
             }
-            if ($review['source'] === Reservations::REVIEW_BACK) {
-                // RW4: "the figure already has them" is said of the figure as it is now: of the count it stands on. The count CW asked about was put
-                // back since: that person may have the figure of before on the screen
-                $count = Reservations::standingCount($db, (int) $review['warehouse_id'], (int) $review['sku_id']);
-                $asked = json_decode((string) $db->value('SELECT CAST(detail AS CHAR) FROM count_review WHERE id = ?', [(int) $review['id']]), true, 512, JSON_THROW_ON_ERROR);
-                if (($asked['counted_at'] ?? null) !== null && ($count === null || ($count['id'] !== (int) ($asked['count_id'] ?? 0) && $count['own_at'] <= $asked['counted_at']))) {
-                    throw new CwException('count_put_back', 'the count this question is about was put back since: count the item', 409);
-                }
-                $db->exec("UPDATE count_review SET detail = JSON_SET(detail, '$.accepted_count_id', ?) WHERE id = ?", [$count['id'] ?? 0, (int) $review['id']]);
-            }
             $this->settle((int) $review['id'], 'accepted', $me['id'], $note);
             Audit::write($db, $caller, 'count.accept', 'count_review', (string) $reviewId, null, ['source' => $review['source'], 'ref' => $review['ref'], 'note' => $note]);
-            return (string) $review['source'];
         });
     }
 

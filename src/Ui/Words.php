@@ -1706,8 +1706,6 @@ final class Words
         // CW-1145 (HY10): Hayati Vapes' parcels (an orders_only shop)
         'orders_only_return' => 'A cancelled Hayati parcel: count the item',
         'orders_only_late' => 'A Hayati parcel reported after a count',
-        // CW-1327 (RW1): Hayati Vapes' and Elux Salt's
-        'orders_only_back' => 'Goods came back: count the item',
     ];
 
     /** One line under each group's title: what it means and what the answers do. */
@@ -1726,8 +1724,6 @@ final class Words
             . 'the item\'s last count, so it changed nothing. Count the item: the parcel then goes back on hold by itself. Accept it with a note once counted.',
         'orders_only_late' => 'A Hayati parcel was reported sent with a time before the item\'s last count, so the count already had it off the shelf and '
             . 'only the hold was taken off. Look at the shelf. Accept it with a note if the figure is right; if not, count the item again.',
-        'orders_only_back' => 'Goods of a sent order came back, and the warehouse system cannot tell whether the shelf figure already has them, so it added '
-            . 'nothing. Count the item: the goods are then marked back by themselves. Only if the shelf figure already has them: say so with a note, and nothing is added.',
     ];
 
     /** The line filter of an open sheet. */
@@ -1989,9 +1985,9 @@ final class Words
         'make_final_blocked' => 'Answer the marked lines first: count each again, or keep your count.',
         // Differences
         'rules_link' => 'Approval rules',
-        'second_none' => 'Anyone who counts stock may answer, also for their own count. Whether a second person is needed is set under More, Approval rules.',
-        'second_over' => 'A difference of more than %s units needs a second person: not the one who counted it. The rule is under More, Approval rules.',
-        'second_all' => 'Every difference needs a second person: not the one who counted it. The rule is under More, Approval rules.',
+        'second_none' => 'Anyone who counts stock may answer, also for their own count. Whether a second person is needed is set on',
+        'second_over' => 'A difference of more than %s units needs a second person: not the one who counted it. The rule is on',
+        'second_all' => 'Every difference needs a second person: not the one who counted it. The rule is on',
         'no_differences' => 'No count difference is waiting.',
         'no_differences_text' => 'A difference above the limits shows here when its sheet is made final.',
         'differences_board' => 'Differences by kind',
@@ -2002,11 +1998,9 @@ final class Words
         'why' => 'Why it waits',
         'why_after' => 'The count overwrote %s units that were booked after it (%s movements).',
         'why_near' => '%s parcels left within ten minutes of the count.',
-        'why_near_one' => '1 parcel left within ten minutes of the count.',
         'answer' => 'Your answer',
         'answer_note' => 'Why (3 words or more help the next person)',
         'accept' => 'Accept the count',
-        'accept_back' => 'The figure already has them', // CW-1327 (RW4): goods that came back: there is no count to accept, nothing is added
         'reject' => 'Reject: put it back',
         'no_sheet' => 'not counted on a sheet',
         'counted_again' => 'Counted again since: accept it. The newer count already set the shelf figure, so this one cannot be put back.',
@@ -2015,10 +2009,6 @@ final class Words
         // CW-1145 (HY10)
         'why_oo_return' => 'Order %s: its label was cancelled %s; the item was last counted %s. Count the item, then the parcel goes back on hold.',
         'why_oo_late' => 'Order %s: a parcel reported sent %s, before the item\'s count time %s: only its hold was taken off.',
-        // CW-1327 (RW1, RW4)
-        'why_oo_back' => 'Order %s: its goods were said to be back %s; the item was last counted %s. Count the item.',
-        'why_oo_back_unclear' => 'Order %s: its goods are back, but the time given cannot be right. Count the item.',
-        'why_oo_back_merged' => 'Order %s: its goods are back, and this item was merged with another one, or taken apart again, after they were sent. Count this item.',
         'near_taken_off' => 'It was taken off the shelf figure.',
         'near_not_taken_off' => 'It was not taken off: the count had already left it out.',
         'near_added' => 'It was added to the shelf figure.',
@@ -2038,7 +2028,6 @@ final class Words
         'cancelled' => 'Done: %s cancels the sheet, and every figure is put back.',
         'cancel_waits' => 'The cancellation waits for a reviewer\'s OK: it puts back more than the limit. Nothing is put back until they say OK.',
         'accepted' => 'Accepted: the count stays.',
-        'accepted_back' => 'Noted: the shelf figure already has them, so it stays as it is. The goods are marked back by themselves.', // CW-1327 (RW4)
         'rejected' => 'Rejected: %s puts that count back. Count the item again on a new sheet.',
         'rejected_already' => 'Rejected. That count had been put back already, so nothing more was booked.',
         'recount' => 'The line is empty again. Go back to the sheet and enter the new count.',
@@ -2057,8 +2046,6 @@ final class Words
         'bad_next' => 'How many is a whole number from 1 to %s. Nothing was opened.',
         'counted_again' => 'This item was counted again after this count, and the newer count already set the shelf figure. Nothing was put back. '
             . 'Accept this difference with a note instead.',
-        'count_put_back' => 'The count this question is about was cancelled since, so the figure is another one now. Nothing was changed. Count the item: the goods '
-            . 'are then marked back by themselves.',
         'line_counted_again' => 'The item of line %s was counted again after this sheet, and the newer count already set its shelf figure. Nothing was '
             . 'changed. Answer the sheet\'s differences one by one instead.',
         'cancel_waiting' => 'A cancellation of this whole sheet waits for a reviewer\'s OK. Nothing was changed. Answer this difference once the reviewer '
