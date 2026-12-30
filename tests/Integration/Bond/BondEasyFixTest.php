@@ -194,9 +194,8 @@ final class BondEasyFixTest extends KernelUiTestCase
         $this->makeBond();
         $this->svc->addBay(self::sys(), 'AA', 2, 12, 'the second row');
         $web = $this->signIn($this->uiUser('stock_controller'));
-        $ice = $this->allowed('Banana Ice 20mg', 900);
-        foreach (['A1-1' => 10, 'A1-2' => 20, 'AA1-1' => 30, 'AA1-12' => 40, 'AA2-1' => 50] as $code => $n) {
-            $this->putIn($ice, $code, $n);
+        foreach (['A1-1' => 'Ice', 'A1-2' => 'Split', 'AA1-1' => 'Milk', 'AA1-12' => 'Bread', 'AA2-1' => 'Toffee'] as $code => $word) {
+            $this->putIn($this->allowed("Banana {$word} 20mg", 100), $code, 10);
         }
         $places = static fn (string $path, string $q): array => array_values(array_unique(preg_match_all('/\bA{1,2}\d(?:-\d{1,2})?\b/',
             implode(' ', self::texts($web->get($path, ['q' => $q]), '//main//table/tbody')), $m) > 0 ? $m[0] : []));
