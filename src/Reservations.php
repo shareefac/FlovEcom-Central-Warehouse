@@ -1329,9 +1329,12 @@ final class Reservations
                 }
                 foreach ($out as ['unit_id' => $id, 'result' => $result]) {
                     if (in_array($result, ['unshipped', 'unshipped_pre_count', 'cancelled'], true)) {
-                        // CW-1327 (RW1): it is not sent any more, so it will never be marked back: nobody has to count for that
-                        $this->closeQuestion(self::REVIEW_BACK, $units[$id]['channel_id'], $id, $ships[strtolower($id)]['id'] ?? 0, 'unshipped',
-                            "the dispatch of unit {$id} of {$orderRef} was taken back (key {$idemKey})");
+                        // CW-1327 (RW1): it is not sent any more, so nobody has to count for that: not for its goods marked back, not for this cancel (the
+                        // count that was in the way was put back since)
+                        foreach ([self::REVIEW_BACK, self::REVIEW_RETURN] as $source) {
+                            $this->closeQuestion($source, $units[$id]['channel_id'], $id, $ships[strtolower($id)]['id'] ?? 0, 'unshipped',
+                                "the dispatch of unit {$id} of {$orderRef} was taken back (key {$idemKey})");
+                        }
                     }
                 }
                 return $out;

@@ -211,6 +211,19 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
         self::assertSame(['unshipped_pre_count', 8], [$this->cancel($site), $this->onHand($a)]);
     }
 
+    /** CW asked because of a count between the two times; that count is put back: no count is needed any more, so nobody is asked for one. */
+    public function testALabelCancelThatNeedsNoCountAfterAllLeavesNoQuestion(): void
+    {
+        [$site, $a] = $this->sent();
+        $sc = $this->staffUser('stock_controller');
+        $sheet = $this->counted($sc, $a, 8, '2026-09-26T16:55:00Z');
+        $open = fn (): array => self::$db->all("SELECT status, resolution FROM count_review WHERE source = 'orders_only_return'");
+        self::assertSame(['needs_count', [['status' => 'open', 'resolution' => null]]], [$this->cancel($site), $open()]);
+        $this->reviews->rejectLine($sc, $sheet, 1, 'counted the wrong shelf');
+        self::assertSame(['unshipped', 8], [$this->cancel($site), $this->onHand($a)]);
+        self::assertSame([['status' => 'resolved', 'resolution' => 'unshipped']], $open());
+    }
+
     /** "The figure already has them" was said of a figure of 8; then the count that made it 8 is put back. */
     public function testAnAcceptedAnswerEndsWithTheCountItWasSaidOf(): void
     {

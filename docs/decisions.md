@@ -26978,7 +26978,7 @@ after the ask, taken after `at`) or a person accepted the question ("the figure 
 minutes only AFTER `at`: a count shortly before `earliest` cannot have the goods. A website's call, its answers and its stored request stay byte for byte: `at`,
 `earliest` and `note` of its body are not read. A question ends with the dispatch it is about: a unit marked back closes both (this one, and the
 `orders_only_return` of a label cancel that waits), as `counted`, or as `returned` when no count was needed after all; a label cancel or an undo that goes
-through closes this one (`unshipped`). So nobody is asked to count for goods that will never be marked back.
+through closes both (`unshipped`). So nobody is asked to count for goods that will never be marked back.
 Made exact after the outside review of 30 Dec 2026: (1) a `note` that names another parcel ("wp:<id>") than the unit's newest dispatch does is `not_shipped`:
 nothing changes and a person looks (the shop's links were lost: that parcel's goods are not what the customer has now). A dispatch or a return with no such note is
 not compared. (2) The last count is judged by when the item ITSELF was counted: a sheet may book a line up to ten minutes before its own time (CT3), so a count at
