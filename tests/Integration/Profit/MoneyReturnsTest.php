@@ -6,6 +6,7 @@ namespace CW\Tests\Integration\Profit;
 
 use CW\Caller;
 use CW\Clock;
+use CW\Profit\MoneyReturns;
 use CW\Profit\OrderSnapshots;
 use CW\Profit\ProfitDays;
 use CW\Profit\Replacements;
@@ -248,6 +249,37 @@ final class MoneyReturnsTest extends StockTestCase
         self::assertSame(['102001'], self::marked($site));
         self::assertSame([0, 0], self::sweep());
         self::assertRebuilds($site);
+    }
+
+    /** An order's units are read by their ids, whatever the shop's letter is: what came back of OTHER orders is not read for it. */
+    public function testASnapshotDoesNotReadWhatCameBackOfOtherOrders(): void
+    {
+        [$site, $codes] = $this->shop();
+        $many = array_map(static fn (int $n): string => "W6001.101.{$n}", range(1, 45));
+        $this->send($site, 'W6001.1', $codes['CW-000101'], $many);
+        $this->back($site, 'W6001.1', ...$many);
+        $this->send($site, 'q5001.1', $codes['CW-000101'], ['q5001.101.1', 'q5001.101.2', 'q5001.101.3']); // a shop of a letter nobody told CW about
+        $this->back($site, 'q5001.1', 'q5001.101.2');
+        $rows = array_map(static fn (string $id): array => ['line_id' => $id, 'cancelled' => false], ['101001', '101002', '101003']);
+        $read = static fn (): int => (int) self::$db->one("SHOW SESSION STATUS LIKE 'Handler_read_next'")['Value'];
+        $before = $read();
+        self::assertSame(['101003'], array_map('strval', array_keys(MoneyReturns::lines(self::$db, (int) $site->channelId, '5001', $rows))));
+        self::assertSame([], MoneyReturns::lines(self::$db, (int) $site->channelId, '500', $rows), 'order 500 is not order 5001');
+        self::assertLessThan(45, $read() - $before, 'index rows read');
+    }
+
+    public function testTheSweepStopsAtItsLimitAndTheNextRunGoesOn(): void
+    {
+        [$site, $codes] = $this->shop();
+        $rows = array_slice(self::body($codes)['lines'], 3);
+        foreach (['5001' => 111, '5002' => 112, '5003' => 113] as $no => $line) {
+            $this->send($site, "W{$no}.1", $codes['CW-000102'], ["W{$no}.{$line}.1", "W{$no}.{$line}.2"]);
+            self::store($site, self::body($codes, ['order_no' => (string) $no, 'lines' => [['line_id' => "{$line}001"] + $rows[0], ['line_id' => "{$line}002"] + $rows[1]]]), (string) $no);
+            $this->back($site, "W{$no}.1", "W{$no}.{$line}.1");
+        }
+        $run = static fn (): int => (new ReturnsSweep(self::$db, static fn (): \DateTimeImmutable => Clock::now()->modify('+3 hours')))->run(2)['orders'];
+        self::assertSame([2, 1, 0], [$run(), $run(), $run()]);
+        self::assertSame([['111002'], ['112002'], ['113002']], array_map(static fn (string $no): array => self::marked($site, $no), ['5001', '5002', '5003']));
     }
 
     public function testAUnitThatWaitsForACountKeepsItsCostUntilItIsBack(): void

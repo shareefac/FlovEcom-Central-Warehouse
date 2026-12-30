@@ -134,6 +134,30 @@ final class OrdersOnlyReturnEdgeTest extends MappingTestCase
         $this->assertBal(7, 0, 0, $a);
     }
 
+    public function testAReturnOfAnotherParcelThanTheOneTheUnitWasLastSentInChangesNothing(): void
+    {
+        $site = $this->shop();
+        $a = $this->item('strict', 10);
+        $units = ['W700.1.1', 'W700.1.2', 'W700.1.3'];
+        $this->ok($this->commit($site, 'W700.1', [self::line(self::code($a), ...$units)], 'unreserved'));
+        $send = fn (array $u, string $at, ?string $note): \CW\OpResult => $this->ok($this->res->ship($site, 'W700.1', $u, $at, $this->key('ship'), $note));
+        $back = fn (string $unit, ?string $note): string => (string) $this->ok($this->res->returnUnits($site, 'W700.1', [$unit], $this->key('back'), self::AT, self::EARLY, $note))
+            ->body['units'][0]['result'];
+        $send(['W700.1.1', 'W700.1.2'], '2026-09-26T12:00:00Z', 'wp:10');
+        $send(['W700.1.3'], '2026-09-26T12:00:00Z', null);
+        self::assertSame('unshipped', $this->unlabel($site, '2026-09-26T12:30:00Z', '2026-09-26T12:20:00Z'));
+        $send(['W700.1.1'], '2026-09-26T16:00:00Z', 'wp:20');
+        $this->assertBal(7, 0, 0, $a);
+
+        self::assertSame('not_shipped', $back('W700.1.1', 'wp:10'), 'the goods of parcel 10 never left; the customer has parcel 20');
+        self::assertSame(['shipped', []], [$this->unitState($site, 'W700.1.1'), self::questions()], 'a person looks: nothing is asked or changed');
+        $this->assertBal(7, 0, 0, $a);
+        self::assertSame('returned', $back('W700.1.1', 'wp:20'));
+        self::assertSame('returned', $back('W700.1.2', null), 'a return that names no parcel is judged as before');
+        self::assertSame('returned', $back('W700.1.3', 'wp:30'), 'so is a dispatch that CW has no parcel of');
+        $this->assertBal(10, 0, 0, $a);
+    }
+
     public function testAnotherShopCannotTouchTheUnit(): void
     {
         [, $a] = $this->sent();
@@ -197,21 +221,6 @@ final class OrdersOnlyReturnEdgeTest extends MappingTestCase
 
     // ---- items merged, for real -------------------------------------------------------------------------------------------------------
 
-    /** A merge, or its undo (split), decided by two mapping leads at $at (DecisionService reads the time from the database). */
-    private function decideAt(string $at, string $action, int $listing, array $req = []): void
-    {
-        self::$db->exec('SET timestamp = ' . (new \DateTimeImmutable($at))->getTimestamp());
-        try {
-            $d = $this->decide($this->staffUser('mapping_lead'), $action, $listing, $req);
-            if ($d['state'] === 'pending_second') {
-                $d = $this->ds->approve($this->staffUser('mapping_lead'), $d['decision_id']);
-            }
-        } finally {
-            self::$db->exec('SET timestamp = DEFAULT');
-        }
-        self::assertSame('applied', $d['state'], json_encode($d));
-    }
-
     /** @return array{0: Caller, 1: int, 2: int, 3: int, 4: int} sent() of an item that can be merged; a second item, 20 on hand; a website's listing of each */
     private function two(): array
     {
@@ -257,6 +266,20 @@ final class OrdersOnlyReturnEdgeTest extends MappingTestCase
         self::assertSame('needs_count', $this->back($site));
         self::assertSame([[$b, 'open', null, 'item_merged']], self::questions());
         $this->assertBal(27, 0, 0, $b);
+    }
+
+    public function testACountOfTheKeptItemFromBeforeTheMergeDoesNotAnswerAQuestionAskedAfterIt(): void
+    {
+        [$site, $a, $b, $la] = $this->two();
+        $this->decideAt('2026-09-26T17:20:00Z', 'merge_skus', $la, ['sku_id' => $b, 'merge_from_sku_id' => $a]); // the goods are back since 17:00
+        self::assertSame('needs_count', $this->back($site));
+        self::assertSame([[$b, 'open', null, 'item_merged']], self::questions());
+        $this->book('count', $b, 20, 'MAIN', '2026-09-26T17:10:00Z'); // counted when the two were two items, made final after CW asked
+        self::assertSame('needs_count', $this->back($site), 'that count cannot have the other item\'s goods');
+        self::assertSame([[$b, 'open', null, 'item_merged']], self::questions());
+        $this->book('count', $b, 28, 'MAIN', '2026-09-26T17:59:00Z');
+        self::assertSame('returned_pre_count', $this->back($site));
+        $this->assertBal(28, 0, 0, $b);
     }
 
     public function testAMergeUndoneAfterTheCountThatWasAskedForIsNeverAddedTo(): void

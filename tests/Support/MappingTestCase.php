@@ -54,6 +54,21 @@ abstract class MappingTestCase extends StockTestCase
             'expected_map_version' => $req['expected_map_version'] ?? $this->version($listingId)] + $req);
     }
 
+    /** A merge, or its undo (split), decided by two mapping leads at $at (DecisionService reads the time from the database). */
+    protected function decideAt(string $at, string $action, int $listing, array $req = []): void
+    {
+        self::$db->exec('SET timestamp = ' . (new \DateTimeImmutable($at))->getTimestamp());
+        try {
+            $d = $this->decide($this->staffUser('mapping_lead'), $action, $listing, $req);
+            if ($d['state'] === 'pending_second') {
+                $d = $this->ds->approve($this->staffUser('mapping_lead'), $d['decision_id']);
+            }
+        } finally {
+            self::$db->exec('SET timestamp = DEFAULT');
+        }
+        self::assertSame('applied', $d['state'], json_encode($d));
+    }
+
     protected function version(int $listingId): int
     {
         return (int) self::$db->value('SELECT map_version FROM channel_listing WHERE id = ?', [$listingId]);
