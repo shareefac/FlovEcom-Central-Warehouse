@@ -465,7 +465,7 @@ final class InboxController
             'place' => Words::say('INBOX', 'of', $pos + 1, $total), 'title' => (string) $row['title'], 'href' => null, 'sub' => null,
             'facts' => [], 'lines' => [], 'list' => [], 'links' => [],
             'error' => $refused['error'] ?? null, 'errorCode' => $refused['code'] ?? null,
-            'action' => '', 'main' => '', 'mainName' => null, 'mainValue' => null, 'mainHref' => null, 'second' => null, 'hidden' => [],
+            'action' => '', 'main' => '', 'mainName' => null, 'mainValue' => null, 'mainHref' => null, 'hidden' => [],
             'note' => null, 'resolution' => null, 'item' => null, 'more' => [], 'moreOpen' => false,
             'pos' => $pos, 'nextKey' => $next['key'] ?? null, 'next' => $next === null ? null : Words::say('INBOX', 'next', (string) $next['title']),
         ];
@@ -595,7 +595,7 @@ final class InboxController
                 $r['note'] = $note(Words::INBOX['note'], true, Words::INBOX['note_hint']);
                 break;
             case 'new_products':
-                // A store's choice (docs/decisions.md SC9, SX9): the item found is the main answer when there is one, else a new item; the other
+                // A store's choice (docs/decisions.md SC9): the item found is the main answer when there is one, else a new item; the other
                 // answers under More (the same form, the same route, another `answer`), and a pack on the variant's own page.
                 $w = StoreQueuesController::newProductRow($d);
                 $found = $d['found'];
@@ -617,23 +617,15 @@ final class InboxController
                     $r['mainHref'] = $canOpen ? $w['link'] : null;
                     break;
                 }
-                $r['lines'] = [$w['why'] . '.', ...($w['differs'] !== null ? [$w['differs']] : []), $w['chosen'], ...($w['other'] !== null ? [$w['other']] : []), ...$w['does']];
+                $r['lines'] = [$w['why'] . '.', $w['chosen'], ...($w['other'] !== null ? [$w['other']] : []), ...$w['does']];
                 $r['action'] = $route;
-                // Nearly the same only (SX9): both answers are buttons, the main one a new item (as_new), or the item found when only the state
-                // of the stock differs (the variant is the expired or clearance one).
-                $asNew = $w['as_new'];
-                $answers = ['new' => Words::NEW_PRODUCTS['make_new'], 'same' => (string) $w['same']];
+                $r['main'] = $w['same'] ?? Words::NEW_PRODUCTS['make_new'];
                 $r['mainName'] = 'answer';
-                $r['mainValue'] = $asNew ? 'new' : 'same';
-                $r['main'] = $answers[$r['mainValue']];
-                if ($w['near']) {
-                    $second = $asNew ? 'same' : 'new';
-                    $r['second'] = ['label' => $answers[$second], 'name' => 'answer', 'value' => $second];
-                }
+                $r['mainValue'] = $found !== null ? 'same' : 'new';
                 $r['hidden'] = ['version' => (string) (int) $d['map_version'], 'proposal' => $d['proposal_id'] === null ? '' : (string) (int) $d['proposal_id'],
                     'seen' => (string) ($d['seen'] ?? '')];
                 $r['note'] = $note(Words::NEW_PRODUCTS['note'], false);
-                if ($found !== null && !$w['near']) {
+                if ($found !== null) {
                     $r['more'][] = ['label' => Words::NEW_PRODUCTS['different'], 'formaction' => $route, 'name' => 'answer', 'value' => 'new'];
                 }
                 $r['more'][] = ['label' => Words::NEW_PRODUCTS['none'], 'formaction' => $route, 'name' => 'answer', 'value' => 'none'];

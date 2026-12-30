@@ -26,7 +26,7 @@ MAILTO=""
 # The check on arrival (docs/decisions.md M64): a rules-only suggestion for a newly arrived variant whose barcode, or whose web
 # address copied from the main store, points at an item. It does nothing ("switched off", exit 0) until a store is named in the
 # setting mapping.arrival_stores; it takes only the variants the listing intake marked, never the ones that were there before.
-1-59/10 * * * *  root  cd /opt/cw-prod && php bin/check_arrivals.php --db=cw_prod --apply >> /var/log/cw/check_arrivals.log 2>&1
+*/10 * * * *  root  cd /opt/cw-prod && php bin/check_arrivals.php --db=cw_prod --apply >> /var/log/cw/check_arrivals.log 2>&1
 # The stores' choices at Add product (docs/decisions.md SC1-SC12, CW-217): followed once the variant has arrived; a doubt waits on Approvals > New products.
 * * * * *  root  cd /opt/cw-prod && php bin/apply_store_choices.php --db=cw_prod --apply >> /var/log/cw/apply_store_choices.log 2>&1
 # The barcodes the stores hold for linked variants, onto their items, nightly (SC11; I106-I108): a barcode on another item opens a review.
@@ -53,12 +53,12 @@ MAILTO=""
 # Pack E (docs/decisions.md PE12): the reports' own tables (report_item, report_sales_day) brought up to date from the value sequence,
 # the paid orders and the ledger's sends, cancels and returns. It reads at most the settings' bounds a run and writes nothing else;
 # while the setting reports.refresh_on is off it does nothing (exit 0).
-13-59/15 * * * *  root  cd /opt/cw-prod && nice -n 10 php bin/refresh_reports.php --db=cw_prod >> /var/log/cw/refresh_reports.log 2>&1
+*/15 * * * *  root  cd /opt/cw-prod && php bin/refresh_reports.php --db=cw_prod >> /var/log/cw/refresh_reports.log 2>&1
 
 # --- Pack G: the reorder engine (docs/decisions.md PG4). Every 5 minutes it does what is due and nothing else: CW's own record of each
 # store's sales folded from the stock ledger (the days not folded yet, the last days once more a day), the sales worked out once a UK
 # day from the setting reorder.demand_hour, the reorder list worked out every reorder.refresh_minutes. It writes only the reorder tables.
-4-59/5 * * * *  root  cd /opt/cw-prod && nice -n 10 php bin/reorder_refresh.php --db=cw_prod >> /var/log/cw/reorder_refresh.log 2>&1
+*/5 * * * *  root  cd /opt/cw-prod && php bin/reorder_refresh.php --db=cw_prod >> /var/log/cw/reorder_refresh.log 2>&1
 
 # ---- Pack J (docs/decisions.md PJ10, PJ11) ----
 # Supplier invoices made final at the time a person set on each (no fixed time): as that person, once; a failure is kept on the
@@ -77,7 +77,7 @@ MAILTO=""
 # invoices submitted in ERPNext (company erp_copy.company, posted from erp_copy.from_date) read with CW's own read-only ERPNext user
 # (GET only; app.env erp_read_url / erp_read_key / erp_read_secret) and kept as copies; a copy never adds stock and never feeds the cost.
 # Waiting ones are listed on Purchases > Supplier invoices > From ERPNext (never in Approvals). Never run by the installer (it writes).
-8-59/30 * * * *  root  cd /opt/cw-prod && php bin/copy_erp_invoices.php --db=cw_prod --apply >> /var/log/cw/copy_erp_invoices.log 2>&1
+*/30 * * * *  root  cd /opt/cw-prod && php bin/copy_erp_invoices.php --db=cw_prod --apply >> /var/log/cw/copy_erp_invoices.log 2>&1
 
 # ---- Profit on every order, step 1 (docs/decisions.md PR1-PR129) ----
 # The shops' order snapshots that PUT /v1/orders/{ref}/snapshot stored, worked out into the orders' money and the day summaries (PR95): every
@@ -86,7 +86,7 @@ MAILTO=""
 # The buying price: the deliveries, supplier invoices and credit notes since its last run, then the sales that waited for it and the units
 # back in stock (PR15); nothing before bin/seed_item_cost.php wrote the start, nothing while profit.cost_refresh_on is off. At night it also
 # reads every document since the start not read yet (it waits for a run of every ten minutes that holds the lock).
-6-59/10 * * * *  root  cd /opt/cw-prod && nice -n 10 php bin/refresh_item_cost.php --db=cw_prod >> /var/log/cw/refresh_item_cost.log 2>&1
+*/10 * * * *  root  cd /opt/cw-prod && php bin/refresh_item_cost.php --db=cw_prod >> /var/log/cw/refresh_item_cost.log 2>&1
 25 3 * * *  root  cd /opt/cw-prod && php bin/refresh_item_cost.php --db=cw_prod --reconcile >> /var/log/cw/refresh_item_cost.log 2>&1
 # The lines of the live delivery bills not matched yet tried again (a parcel that reached CW after its bill: DL10), before the profit days
 # are checked: a line put on a parcel or an order moves its cost in the same transaction; Royal Mail's bills planned again (DL66).

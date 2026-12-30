@@ -68,30 +68,4 @@ final class ItemSuggestionsRouteTest extends ApiKernelTestCase
         self::envelope($this->call('POST', '/v1/item-suggestions', $key, (object) []), 405, 'method_not_allowed');
         self::assertSame(0, (int) self::$db->value('SELECT COUNT(*) FROM store_choice'), 'nothing written');
     }
-
-    public function testCw1333StrongIsOnlyForTheSameNameTheAnswersShapeIsAsBefore(): void
-    {
-        [$site, $key] = $this->apiSite('vapebig', 'live');
-        $tank = function (string $name, string $line): string {
-            $id = $this->item('legacy', 2, $name);
-            self::$db->exec("UPDATE sku SET brand = 'VooPoo', flavour = 'silver', form = 'prefilled_pod', line = ? WHERE id = ?", [$line, $id]);
-            return (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$id]);
-        };
-        $rta = $tank('VooPoo PnP RTA Pod Tank - Silver', 'voopoo pnp rta tank');
-        $q = '/v1/item-suggestions?' . http_build_query(['title' => 'VooPoo PnP Pod Tank', 'option' => 'Silver', 'brand' => 'VooPoo',
-            'attrs' => [['name' => 'Colour', 'value' => 'Silver']]], '', '&', PHP_QUERY_RFC3986);
-        $d = self::data($this->call('GET', $q, $key));
-        self::assertFalse($d['strong'], 'nearly the same is not "CW already has this"');
-        self::assertEquals(['code' => $rta, 'name' => 'VooPoo PnP RTA Pod Tank - Silver', 'free' => 2, 'why' => 'similar_name'], $d['suggestions'][0]);
-
-        $pnp = $tank('Voopoo PnP Pod Tank Silver', 'voopoo pnp tank');
-        $d = self::data($this->call('GET', $q, $key));
-        self::assertTrue($d['strong']);
-        self::assertSame([[$pnp, 'same_details'], [$rta, 'similar_name']], array_map(static fn (array $s): array => [$s['code'], $s['why']], array_slice($d['suggestions'], 0, 2)));
-        foreach ($d['suggestions'] as $s) {
-            $keys = array_keys($s);
-            sort($keys);
-            self::assertSame(['code', 'free', 'name', 'why'], $keys, 'no new field: the shops\' connector is not changed');
-        }
-    }
 }

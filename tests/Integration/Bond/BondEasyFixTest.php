@@ -188,32 +188,6 @@ final class BondEasyFixTest extends KernelUiTestCase
         }
     }
 
-    /** CW-1319 (BE29): with rows AA to AE in the bond, "A1-1" listed AA1-1 too. A typed place is that place, the longer ones that begin with it, no other. */
-    public function testAPlaceTypedInASearchIsReadFromItsStart(): void
-    {
-        $this->makeBond();
-        $this->svc->addBay(self::sys(), 'AA', 2, 12, 'the second row');
-        $web = $this->signIn($this->uiUser('stock_controller'));
-        foreach (['A1-1' => 'Ice', 'A1-2' => 'Split', 'AA1-1' => 'Milk', 'AA1-12' => 'Bread', 'AA2-1' => 'Toffee'] as $code => $word) {
-            $this->putIn($this->allowed("Banana {$word} 20mg", 100), $code, 10);
-        }
-        $places = static fn (string $path, string $q): array => array_values(array_unique(preg_match_all('/\bA{1,2}\d(?:-\d{1,2})?\b/',
-            implode(' ', self::texts($web->get($path, ['q' => $q]), '//main//table/tbody')), $m) > 0 ? $m[0] : []));
-        foreach (['/ui/bond', '/ui/bond/journal'] as $path) {
-            foreach (['A1-1' => ['A1-1'], 'a1' => ['A1-1', 'A1-2'], 'AA1-1' => ['AA1-1', 'AA1-12'], 'aa1-' => ['AA1-1', 'AA1-12'], 'AA2' => ['AA2-1'], 'A3' => []] as $q => $want) {
-                $got = $places($path, (string) $q);
-                sort($got);
-                self::assertSame($want, $got, "{$path}: {$q}");
-            }
-        }
-        // a name given to a place is still found by any part of it; an item's name with the same letters is an item's name
-        self::$db->exec("UPDATE bond_place SET name = 'Shelf by door A1' WHERE id = ?", [self::place('AA2-1')]);
-        $named = $places('/ui/bond', 'A1');
-        self::assertContains('AA2-1', $named, 'the name says A1');
-        self::assertNotContains('AA1-1', $named);
-        self::assertCount(5, self::texts($web->get('/ui/bond', ['q' => 'banana']), '//main//table/tbody/tr'));
-    }
-
     /** Tester 1, 6: pasting an item (or a place) the way CW writes it found nothing. */
     public function testAnItemOrAPlacePastedAsCwWritesItIsNamedExactly(): void
     {

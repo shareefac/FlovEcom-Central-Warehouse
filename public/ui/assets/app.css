@@ -2784,10 +2784,6 @@ table.gi-lines .gi-why:empty { display: none; }
 .ap-m { color: var(--ink-muted); font: 400 12px/16px var(--font); overflow-wrap: anywhere; }
 .ap-more { margin: 6px 16px 0; color: var(--ink-muted); font: 400 12px/16px var(--font); }
 .ap-record { flex: 999 1 460px; min-width: 0; }
-@media (max-width: 1023.98px) {
-  .ap-list { flex-basis: 100%; }
-  .ap-record { flex-basis: 100%; order: -1; }
-}
 .ap-card { display: grid; gap: 16px; border-top: 6px solid var(--t-fill, var(--st-grey)); }
 @media (min-width: 1024px) { .ap-card { padding: 24px 28px; } }
 .ap-rhead { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -2810,7 +2806,6 @@ table.gi-lines .gi-why:empty { display: none; }
 .ap-item > label { color: var(--ink); font: 500 13px/20px var(--font); }
 .ap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ap-next { flex: 1 1 auto; margin: 0; color: var(--ink-muted); font: 400 13px/20px var(--font); text-align: right; }
-.ap-second { margin-left: auto; }
 @media (max-width: 699.98px) {
   .ap-list { flex-basis: 100%; max-width: none; }
   .ap-record { flex-basis: 100%; order: -1; }
@@ -2822,7 +2817,6 @@ table.gi-lines .gi-why:empty { display: none; }
   .ap-answer input[type="text"], .ap-answer input[type="number"], .ap-answer select { font-size: 16px; }
   .ap-actions > .btn.primary { flex: 2 1 0; min-width: 0; }
   .ap-actions > details.more { flex: 1 1 0; min-width: 0; }
-  .ap-actions > button.ap-second { flex: 1 1 100%; order: 1; }
   .ap-actions > details.more > summary { width: 100%; }
   .ap-actions > details.more[open] { flex: 1 1 100%; }
   .ap-next { flex: 1 1 100%; text-align: left; }
@@ -3346,7 +3340,6 @@ form.ap-show .btn { min-height: 40px; }
 .rd-inbox .ap-next { flex: 1 1 12rem; text-align: left; }
 @media (max-width: 699.98px) {
   .rd-inbox .ap-list { max-width: none; }
-  .rd-inbox .ap-next { flex-basis: 100%; }
   .rd-inbox .ap-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   form.ap-show select { height: 44px; }
 }

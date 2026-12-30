@@ -185,46 +185,8 @@ final class ItemSuggestionsTest extends MappingTestCase
         $card = ItemSuggestions::card(ItemSuggestions::profile($in));
         self::assertSame(['randm'], $card['family']);
         self::assertTrue(ItemSuggestions::sameDetails($card, self::$db->one('SELECT * FROM sku WHERE id = ?', [$rm])), 'the same details');
-        self::assertSame([$rm], array_column($s->sameDetailsItems(ItemSuggestions::profile($in), $card), 'id'), 'and the database finds it');
+        self::assertSame([$rm], $s->sameDetailsItems($card, 5), 'and the database finds it');
         self::assertSame([$this->code($rm), 'same_details'], [$s->suggest($site->channelId, $in)['suggestions'][0]['code'], $s->suggest($site->channelId, $in)['suggestions'][0]['why']]);
-    }
-
-    public function testCw1333OnlyTheSameNameIsTheSameDetailsANearlyTheSameOneIsASimilarName(): void
-    {
-        $site = $this->site('vapebig');
-        $tank = static fn (string $line, string $colour = 'silver'): array => ['brand' => 'VooPoo', 'flavour' => $colour, 'form' => 'prefilled_pod', 'line' => $line];
-        $rta = $this->carded('VooPoo PnP RTA Pod Tank - Silver', $tank('voopoo pnp rta tank'), 3);
-        $tpp = $this->carded('Voopoo TPP Pod Tank - Silver', $tank('voopoo tpp tank'));
-        $ask = ['title' => 'VooPoo PnP Pod Tank', 'option' => 'Silver', 'brand' => 'VooPoo', 'attrs' => [['name' => 'Colour', 'value' => 'Silver']], 'barcodes' => []];
-        $s = new ItemSuggestions(self::$db);
-
-        // Nearly the same only: said as a similar name, first of them, and not strong ("CW already has this" is not said).
-        $r = $s->suggest($site->channelId, $ask);
-        self::assertFalse($r['strong']);
-        self::assertSame(['code' => $this->code($rta), 'name' => 'VooPoo PnP RTA Pod Tank - Silver', 'free' => 3, 'why' => 'similar_name'], $r['suggestions'][0], 'the four fields as ever');
-        self::assertNotContains('same_details', array_column($r['suggestions'], 'why'));
-        // Another product by its name (TPP | PnP) is there only if the name search finds it by itself, as a similar name, after the nearly the same one.
-        $codes = array_column($r['suggestions'], 'code');
-        if (in_array($this->code($tpp), $codes, true)) {
-            self::assertGreaterThan(0, array_search($this->code($tpp), $codes, true));
-        }
-
-        // The same product there too: the same details, strong, before the older nearly the same one.
-        $pnp = $this->carded('Voopoo PnP Pod Tank Silver', $tank('voopoo pnp tank'));
-        $r = $s->suggest($site->channelId, $ask);
-        self::assertTrue($r['strong']);
-        self::assertSame([[$this->code($pnp), 'same_details'], [$this->code($rta), 'similar_name']],
-            array_map(static fn (array $x): array => [$x['code'], $x['why']], array_slice($r['suggestions'], 0, 2)));
-        self::assertSame([[$this->code($pnp), 'same_details']], array_map(static fn (array $x): array => [$x['code'], $x['why']], $s->suggest($site->channelId, $ask, null, 1)['suggestions']),
-            'the limit keeps the first');
-
-        // An ohm of its own in each name: never the same details.
-        $this->carded('Smok Novo Replacements Pod - 0.8ohm - Meshed', ['brand' => 'Smok', 'flavour' => 'meshed', 'volume_ml' => '2.00', 'form' => 'refill_pod_cartridge',
-            'line' => 'smok novo replacements']);
-        $r = $s->suggest($site->channelId, ['title' => 'Smok Novo Replacements Pod', 'option' => '1.2ohm - Meshed', 'brand' => 'Smok',
-            'attrs' => [['name' => 'Type', 'value' => '1.2ohm - Meshed']]]);
-        self::assertFalse($r['strong']);
-        self::assertNotContains('same_details', array_column($r['suggestions'], 'why'));
     }
 
     public function testNothingToGoOnFindsNothing(): void
@@ -235,64 +197,5 @@ final class ItemSuggestionsTest extends MappingTestCase
         self::assertSame(['suggestions' => [], 'strong' => false], $s->suggest($site->channelId, ['title' => 'Something Unheard Of 30ml', 'brand' => 'Nobody']));
         self::assertSame(['suggestions' => [], 'strong' => false], $s->suggest($site->channelId, []));
         self::assertSame(['suggestions' => [], 'strong' => false], $s->suggest($site->channelId, ['title' => '%', 'option' => '_']), 'LIKE signs are words, not patterns');
-    }
-
-    public function testCw1333AnItemWithTheVeryWordsComesBeforeANearlyTheSameOne(): void
-    {
-        // the first item's strength is on its card only, so the details leave it out; the second has the details and nearly the name
-        $site = $this->site('electrofag');
-        $cl = $this->carded('Cherry Ice SKE Crystal CL6000 Prefilled Pods', ['brand' => 'SKE Crystal Bar', 'strength_mg' => '20.00', 'line' => 'ske crystal 6000', 'form' => 'prefilled_pod',
-            'flavour' => 'cherry ice', 'volume_ml' => '2.00', 'puffs' => 6000], 30);
-        $bar = $this->carded('Cherry Ice SKE Bar 6k Prefilled Pod', ['brand' => 'SKE Crystal Bar', 'line' => 'ske bar 6000', 'form' => 'prefilled_pod', 'flavour' => 'cherry ice', 'puffs' => 6000]);
-        $ask = ['title' => 'SKE Crystal CL6000 Prefilled Pod', 'option' => 'Cherry Ice', 'brand' => 'Crystal Bar', 'attrs' => [['name' => 'Flavour', 'value' => 'Cherry Ice']]];
-        $r = (new ItemSuggestions(self::$db))->suggest($site->channelId, $ask);
-        self::assertFalse($r['strong'], 'a similar name is not "CW already has this"');
-        self::assertSame([[$this->code($cl), 30, 'similar_name'], [$this->code($bar), 0, 'similar_name']],
-            array_map(static fn (array $s): array => [$s['code'], $s['free'], $s['why']], array_slice($r['suggestions'], 0, 2)));
-        self::assertSame([$this->code($cl)], array_column((new ItemSuggestions(self::$db))->suggest($site->channelId, $ask, null, 1)['suggestions'], 'code'), 'the limit keeps the first');
-    }
-
-    public function testCw1333TheVeryWordsOfANameAreToldWithTheirSingleLetters(): void
-    {
-        // "Drag S" and "Drag X" have the same words but for one letter, which a score of the words leaves out: the Drag X is another product, so it comes
-        // after the nearly the same Drag S, and the Drag S whose name is the variant's comes first of all (its card says no colour, so it is no "same details").
-        $site = $this->site('electrofag');
-        $drag = static fn (?string $colour): array => ['brand' => 'VooPoo', 'line' => 'voopoo drag', 'form' => 'kit', 'flavour' => $colour];
-        $near = $this->carded('VooPoo Drag S Mod Vape Kit - Black Marsala', ['flavour' => 'black'] + $drag(null));
-        $s = $this->carded('Black VooPoo Drag S Mod Kit', $drag(null), 5);
-        $x = $this->carded('VooPoo Drag X Mod Kit - Black', $drag(null));
-        $ask = ['title' => 'VooPoo Drag S Mod Kit', 'option' => 'Black', 'brand' => 'VooPoo', 'attrs' => [['name' => 'Colour', 'value' => 'Black']]];
-        $r = (new ItemSuggestions(self::$db))->suggest($site->channelId, $ask);
-        self::assertSame([$this->code($s), $this->code($near), $this->code($x)], array_slice(array_column($r['suggestions'], 'code'), 0, 3));
-        self::assertSame(['similar_name'], array_values(array_unique(array_column($r['suggestions'], 'why'))));
-        self::assertFalse($r['strong']);
-        self::assertSame([$this->code($s)], array_column((new ItemSuggestions(self::$db))->suggest($site->channelId, $ask, null, 1)['suggestions'], 'code'), 'the limit keeps the first');
-    }
-
-    public function testCw1333AnItemOfAnotherBrandWithTheSameDetailsIsNotTheSame(): void
-    {
-        // The names say no brand, and both ranges are read "blue raspberry", so the details agree; the brands do not. A person looks.
-        $site = $this->site('electrofag');
-        $item = fn (string $brand, int $onHand = 0): int => $this->carded('Blue Raspberry 20mg Nic Salt 10ml', ['brand' => $brand, 'flavour' => 'blue raspberry ice', 'strength_mg' => '20.00',
-            'volume_ml' => '10.00', 'form' => 'nic_salt', 'nic_type' => 'salt', 'line' => 'blue raspberry'], $onHand);
-        $ask = ['title' => 'Blue Raspberry Nic Salt 10ml', 'option' => '20mg', 'brand' => 'Elux', 'attrs' => [['name' => 'Flavour', 'value' => 'Blue Raspberry Ice'], ['name' => 'Nicotine Strength', 'value' => '20mg']]];
-        $s = new ItemSuggestions(self::$db);
-        $p = ItemSuggestions::profile($ask);
-        $looks = static fn (): array => array_map(static fn (array $h): array => [$h['id'], $h['look'], $h['diff']], $s->sameDetailsItems($p, ItemSuggestions::card($p)));
-        $why = static fn (array $r): array => array_map(static fn (array $x): array => [$x['code'], $x['why']], $r['suggestions']);
-
-        $ivg = $item('IVG');
-        self::assertSame([[$ivg, 'near', ['cards' => [['brand', 'Elux', 'IVG']]]]], $looks(), 'another brand');
-        $r = $s->suggest($site->channelId, $ask);
-        self::assertSame([[[$this->code($ivg), 'similar_name']], false], [$why($r), $r['strong']], '"CW already has this" is not said of another brand\'s item');
-
-        $weak = $item('Bar Juice 5000');
-        self::assertSame([[$ivg, 'near'], [$weak, 'near']], array_map(static fn (array $h): array => [$h[0], $h[1]], $looks()), 'nor of a brand of common words');
-        self::assertFalse($s->suggest($site->channelId, $ask)['strong']);
-
-        $own = $item('Elux', 4);
-        self::assertSame([[$own, 'same', []]], array_slice($looks(), 0, 1), 'the brand\'s own item comes first');
-        $r = $s->suggest($site->channelId, $ask);
-        self::assertSame([[[$this->code($own), 'same_details'], [$this->code($ivg), 'similar_name'], [$this->code($weak), 'similar_name']], true], [$why($r), $r['strong']]);
     }
 }

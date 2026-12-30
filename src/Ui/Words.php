@@ -90,7 +90,7 @@ final class Words
         // CW-1145 (HY5): Store listings > Shop items not linked
         'SHOP_ITEMS', 'SHOP_ITEM_WHY',
         // 0058: a store's choice at Add product that waits for a person (docs/decisions.md SC9)
-        'NEW_PRODUCTS', 'NEW_PRODUCT_KIND', 'NEW_PRODUCT_WHY', 'NEW_PRODUCT_DONE',
+        'NEW_PRODUCTS', 'NEW_PRODUCT_WHY', 'NEW_PRODUCT_DONE',
         'ROLES_EDIT', 'ROLES_ERROR', 'REPORTS', // Pack E
         // --- Pack G (the reorder engine)
         'REORDER_ROW', 'FETCH', 'REORDER_ENGINE', 'REORDER_BUY_FOR', 'REORDER_ENGINE_ERROR', 'REORDER_ENGINE_NOTICE', 'REORDER_SUPPLIERS', 'REORDER_LOW', 'REORDER_LOW_SKIP',
@@ -15518,21 +15518,6 @@ final class Words
         'same' => 'Yes, the same: use %s',
         'different' => 'No, different: make a new item',
         'make_new' => 'Make a new item',
-        // SX9 (CW-1333): the details agree but the names say something different: the chip and the list's line, what differs, the second button.
-        'near' => 'Nearly the same as %s',
-        'near_same' => 'It is the same: use %s',
-        'diff' => 'Different: %s.',
-        'diff_here' => 'this one says %1$s, %2$s does not',
-        'diff_there' => '%2$s says %1$s, this one does not',
-        'diff_both' => 'this one says %1$s, %3$s says %2$s',
-        'diff_twice_here' => 'this one says %1$s once more than %2$s',
-        'diff_twice_there' => '%2$s says %1$s once more than this one',
-        'diff_values' => '%1$s here, %2$s there',
-        // What the two cards say, or the page, where the names say nothing of it.
-        'diff_kind' => 'this one is %1$s, %3$s is %2$s',
-        'diff_flavour' => 'the flavour is %1$s here, %2$s there',
-        'diff_brand' => 'the brand is %1$s here, %2$s there',
-        'diff_page' => 'this one\'s page says %1$s, %2$s does not',
         'none' => 'Not stock',
         'pack' => 'It is a pack: open the variant\'s page',
         'line_same' => 'The same: the variant sells the stock of %s, one for one.',
@@ -15549,20 +15534,6 @@ final class Words
         'note_line' => 'Note: %s',
         'not_yours' => 'Your jobs neither look at the stores\' lists nor answer these. Nothing was changed.',
         'none_open_text' => 'A product waits here when a store adds one that may already be in the warehouse, or one the warehouse cannot follow.',
-    ];
-
-    /** The kinds of product the sentence "this one is pods, CW-000123 is a kit" says (ItemSuggestions::differs()). */
-    public const NEW_PRODUCT_KIND = [
-        'disposable' => 'a disposable',
-        'kit' => 'a kit',
-        'pod_refill' => 'pods',
-        'liquid' => 'a liquid',
-        'nic_shot' => 'a nic shot',
-        'coil' => 'a coil',
-        'tank' => 'a tank',
-        'battery' => 'a battery',
-        'accessory' => 'an accessory',
-        'other' => 'another kind of product',
     ];
 
     /** Why a store's choice waits for a person (StoreChoices::OUTCOMES_CHECK, and its refusals): the card's chip. */

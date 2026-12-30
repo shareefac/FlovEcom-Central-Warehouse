@@ -147,28 +147,6 @@ final class RedesignCTemplatesTest extends TestCase
             array_values(array_intersect_key(Words::RD_REPORTS, array_flip(['stock_value', 'stock_by_store', 'slow_stock', 'low_stock', 'sales_by_store', 'duty', 'reorder']))));
     }
 
-    /** On a phone "Next: ..." has a line of its own (CW-1333, seen on 30 Dec 2026): beside it the main answer was 58 px wide and three lines high. */
-    public function testOnAPhoneNextStandsOverTheAnswers(): void
-    {
-        $css = (string) file_get_contents(__DIR__ . '/../../public/ui/assets/app.css');
-        $wide = strpos($css, '.rd-inbox .ap-next { flex: 1 1 12rem;');
-        self::assertNotFalse($wide);
-        $phone = strpos($css, "@media (max-width: 699.98px) {\n", $wide);
-        self::assertNotFalse($phone);
-        $block = substr($css, $phone, (int) strpos($css, "\n}\n", $phone) - $phone);
-        self::assertStringContainsString('.rd-inbox .ap-next { flex-basis: 100%; }', $block, 'the phone rule stands after the wide one');
-    }
-
-    /** Where the list and the record do not fit side by side (a window under 1,024 px) the record stands over the list, not under its last row (CW-1333, 30 Dec 2026). */
-    public function testInANarrowWindowTheRecordStandsOverTheList(): void
-    {
-        $css = (string) file_get_contents(__DIR__ . '/../../public/ui/assets/app.css');
-        $side = strpos($css, '.ap-record { flex: 999 1 460px;');
-        self::assertNotFalse($side);
-        $narrow = strpos($css, "@media (max-width: 1023.98px) {\n  .ap-list { flex-basis: 100%; }\n  .ap-record { flex-basis: 100%; order: -1; }\n}\n", $side);
-        self::assertNotFalse($narrow, 'the narrow rule stands after the wide one');
-    }
-
     /** RD-C13: Approvals' Show = kind, kept through an answer; Next at the left of the answers. */
     public function testApprovalsShowsOneKindAndKeepsItThroughAnAnswer(): void
     {

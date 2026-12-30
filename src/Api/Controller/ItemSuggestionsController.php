@@ -10,7 +10,7 @@ use CW\CwException;
 use CW\Mapping\ItemSuggestions;
 
 /**
- * GET /v1/item-suggestions (docs/decisions.md SX2, SX3, SX9; tracker CW-1138, CW-1333) — which items a store's new variant may be, for the store's
+ * GET /v1/item-suggestions (docs/decisions.md SX2, SX3; tracker CW-1138) — which items a store's new variant may be, for the store's
  * Existing item box, and (with `code`) what a typed CW number is. Read only, any channel mode (it moves nothing).
  *
  * Query (every field checked; an unknown field is ignored):
@@ -19,7 +19,7 @@ use CW\Mapping\ItemSuggestions;
  *   barcodes  a comma list (or barcodes[]=), at most 20 printable codes of at most 64
  *   code      a CW number: CW-011468, cw-11468, 11468  limit    1-5 (5)
  * At least one of title, option, barcodes and code. Answer: {suggestions: [{code, name, free, why, barcode?}], strong, item?}:
- * why = barcode | same_details (only when the names say the same product too: SX9) | similar_name; free = free to sell for this store; item (only with code) = {code, name, free,
+ * why = barcode | same_details | similar_name; free = free to sell for this store; item (only with code) = {code, name, free,
  * why: code, named?} or null (no such item; `named` = the number asked, when it was joined into the item shown).
  */
 final class ItemSuggestionsController

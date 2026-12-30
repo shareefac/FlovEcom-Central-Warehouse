@@ -99,7 +99,7 @@ final class ErpCopyUnitTest extends TestCase
         self::assertSame('From ERPNext', Words::SEGMENT['from_erpnext']);
         foreach (['staging/cw-staging.cron' => ['cw-staging', 'cw_staging'], 'production/cw-prod.cron' => ['cw-prod', 'cw_prod']] as $file => [$dir, $schema]) {
             $cron = (string) file_get_contents(self::ROOT . '/deploy/' . $file);
-            self::assertMatchesRegularExpression('#^8-59/30 \* \* \* \*  root  cd /opt/' . $dir . ' && php bin/copy_erp_invoices\.php --db=' . $schema
+            self::assertMatchesRegularExpression('#^\*/30 \* \* \* \*  root  cd /opt/' . $dir . ' && php bin/copy_erp_invoices\.php --db=' . $schema
                 . ' --apply >> /var/log/cw/copy_erp_invoices\.log 2>&1$#m', $cron, $file);
             self::assertSame(1, preg_match_all('#^[^\#\n]*copy_erp_invoices\.php#m', $cron), "{$file}: one line");
             $install = (string) file_get_contents(self::ROOT . '/deploy/' . dirname($file) . '/install_cron.sh');

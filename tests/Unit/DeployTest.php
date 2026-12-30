@@ -100,48 +100,13 @@ final class DeployTest extends TestCase
     }
 
     /**
-     * CW-1342 (docs/decisions.md PF16): the jobs that run several times an hour do not start in one minute. At every ten-minute mark about ten started
-     * together on two processors, and a store's hold waited too long for its answer. On both servers: no minute starts more than two of them besides
-     * the jobs of every minute, and never two of the heavy ones; the heavy ones step aside for the web workers (nice).
-     */
-    public function testTheJobsOfEveryFewMinutesDoNotStartTogether(): void
-    {
-        $heavy = ['refresh_reports.php', 'reorder_refresh.php', 'refresh_item_cost.php'];
-        foreach (['staging/cw-staging.cron', 'production/cw-prod.cron'] as $file) {
-            $cron = (string) file_get_contents(dirname(self::DIR) . '/' . $file);
-            $at = array_fill(0, 60, []);
-            foreach (explode("\n", $cron) as $line) {
-                if (preg_match('#^(\S+) \* \* \* \*  root  .*?bin/([a-z0-9_]+\.php)#', $line, $m) !== 1 || $m[1] === '*') {
-                    continue;
-                }
-                self::assertSame(1, preg_match('#^(?:(\*)|(\d+)(?:-59)?)(?:/(\d+))?$#', $m[1], $t), "{$file}: {$line}");
-                $from = $t[1] === '*' ? 0 : (int) $t[2];
-                for ($i = $from; $i < 60; $i += (int) ($t[3] ?? 60)) {
-                    $at[$i][] = $m[2];
-                }
-                if (in_array($m[2], $heavy, true)) {
-                    self::assertStringContainsString(' nice -n 10 php ', $line, $file);
-                }
-            }
-            foreach ($at as $minute => $jobs) {
-                $jobs = array_values(array_diff($jobs, ['health_alert.php']));
-                self::assertLessThanOrEqual(2, count($jobs), "{$file}, minute {$minute}: " . implode(', ', $jobs));
-                self::assertLessThanOrEqual(1, count(array_intersect($jobs, $heavy)), "{$file}, minute {$minute}: " . implode(', ', $jobs));
-            }
-            foreach ($heavy as $job) {
-                self::assertNotSame([], array_filter($at, static fn (array $jobs): bool => in_array($job, $jobs, true)), "{$file}: {$job} still has its line");
-            }
-        }
-    }
-
-    /**
      * The check on arrival (docs/decisions.md M64) has ONE cron line, every ten minutes, in its writing form; the installer's smoke
      * list runs it in its dry-run form (no --apply: it writes nothing), and nothing else schedules or runs it.
      */
     public function testTheCheckOnArrivalIsScheduledOnceAndSmokeTestedDry(): void
     {
         $cron = (string) file_get_contents(self::DIR . '/cw-staging.cron');
-        self::assertMatchesRegularExpression('#^1-59/10 \* \* \* \*  root  cd /opt/cw-staging && php bin/check_arrivals\.php --db=cw_staging --apply >> /var/log/cw/check_arrivals\.log 2>&1$#m', $cron);
+        self::assertMatchesRegularExpression('#^\*/10 \* \* \* \*  root  cd /opt/cw-staging && php bin/check_arrivals\.php --db=cw_staging --apply >> /var/log/cw/check_arrivals\.log 2>&1$#m', $cron);
         self::assertSame(1, preg_match_all('#^[^\#\n]*check_arrivals\.php#m', $cron), 'one line');
         self::assertDoesNotMatchRegularExpression('#^[^\#\n]*check_arrivals\.php[^\n]*--(backfill|channel|score)#m', $cron, 'the timer takes the queue only: a backfill is a hand run');
         $install = (string) file_get_contents(self::DIR . '/install_cron.sh');

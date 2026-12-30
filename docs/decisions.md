@@ -9643,12 +9643,6 @@ testItemOnlyChangesOfTwoStoresStayApart}`, `AlertsTest::{testABackToNormalThatFa
 testTheWebAddressIsNeverShownOrKeptInHistory}`, `StoreQueuesScreensTest::testTheSettingsPagesNeverShowTheWebAddressWhole`,
 `GoLiveQueuesUnitTest::testTheWebAddressMustLeadToAPublicServer`, `HousekeepingTest::testTheTimeLimitIsCheckedBeforeEveryChunk`.
 
-**PF16. Not all in one minute (CW-1342, 30 Dec 2026).** Of 68,712 holds Vape and Go asked for from 15 to 29 Dec, 58 got no answer in the 3 seconds the shop waits (it
-takes the order all the same and holds a moment later); 42 of the 58 fell in the first seconds of a ten-minute mark, when about ten jobs started together on two
-processors. The jobs that run several times an hour have their own minutes now, on both servers: check_arrivals 1-59/10, refresh_reports 13-59/15, reorder_refresh
-4-59/5, refresh_item_cost 6-59/10, copy_erp_invoices 8-59/30 (as gp_fees and p2g_pull had before), as often as they ran. The three that work longest (reports 20-30 s,
-the reorder list about 30 s, the buying price) run with nice 10. DeployTest: at most two of them in one minute besides the jobs of every minute, never two of the heavy ones.
-
 
 
 <!-- ==== Pack E (worktree cw-packe, branch pack-e; migration 0034, may be renumbered at merge) ==== -->
@@ -18687,8 +18681,7 @@ DecisionService::cardFrom), afresh from its profile (stored features are cleared
 **SX6. A new item waits when an item has the same details.** After the older checks, in their order (the check on arrival's suggestion, a
 barcode, the same or a close name), the job also looks for an item with the same details; one found: nothing is made, the row waits for a
 person (to_check `same_features`, with the item, its name): "Yes, the same" links it one for one, as for the other doubts (SC9). Looked at
-again after the name's guard row, like the others (SC6). Items without a card (no flavour or kind) never stop a new item by their details; since
-CW-1333 one whose name is the variant's in other words does (SX9).
+again after the name's guard row, like the others (SC6). Items without a card (no flavour or kind) never stop a new item.
 
 **SX7. The connector (0.4.16).** The store's admin shows Existing item second (New item / Existing item / A pack of an item / Not stock) on
 Add product (simple and every row of a variable product) and Add variant: a CW number box, what CW says it is (name and free to sell),
@@ -18703,90 +18696,6 @@ until no `existing` choice is waiting (docs/ops.md); a connector rollback first 
 "Yes, the same: use CW-..." as the main answer; an existing choice reads "the existing item CW-..."; `no_such_item` now reads "The CW number
 the store gave is not an item" (a pack's or an existing item's). Done rows: "Linked to the existing item the store named"; `waiting_second`
 reads "The link waits for a matching lead's second OK" (a pack's or an existing item's).
-
-**SX9. The same details are not enough: the names decide (29 Dec 2026, tracker CW-1333).** On 24 Dec six new options waited beside an item
-that was not theirs (a 1.2ohm pod beside the 0.8ohm one, "PNP X" beside "TPP X", "Pod Tank" beside "RTA Pod Tank"); the owner made a new
-item of all six. A pair that passes SX5 is now read by its two names, word by word (`Mapping\SameItem`, pure), with three answers:
-`other`, proven two products: both names say an ohm, size, strength, puffs, pack or VG/PG mix and they differ, or each has a telling word
-the other lacks (a model, a range, a flavour); it holds nothing. `same`: the names agree but for words that say nothing (kind, form,
-order, punctuation, accents, plurals, spellings, 10ml of a nic salt). `near`: anything else, mostly a word on one side only (RTA, Koko, Intense,
-Clearance stock, Expired). No product is named in the code: a word is telling unless it is in the short lists of `SameItem`; what a page says of all its
-options (its "Flavour Profile", the other choices) lends quantities only, never words. Normalizer, Veto and the nightly matching are not touched.
-Read closely (after the outside review and two testers, 29-30 Dec): (1) what the option CHOSE is its value: "Resistance 1.2ohm" on a page or in a name
-that lists 0.8 and 1.2 is 1.2 (an item: the last one its name says, unless that only ends a list: "10mg Blueberry (10mg/20mg)" does not say which);
-where both have such a value, the other values of the two lists prove nothing. (2) A word of one
-name that stands on the other side only in the card's range ("Standard & Nord") does not make the two agree when each has such a word. (3) Model
-numbers and letters are compared as they stand (RPM2S is not RPM2, LuxeXR not LuxeX). (4) A NAME that says disposable and one that says pod kit or
-pods: `near`. (5) 70VG/30PG and 30VG/70PG are two mixes, also written "70/30 VG/PG" or "VG 70 PG 30"; without the letters the larger half is compared,
-as before. (6) mg/g beside mg/pouch: `near`. (7) A word over 40 characters is only the same or not (no letter-by-letter comparing: two names of 512
-characters took 56 MB, now 2). (8) "Bottles" and "Stick" are flavour words: "Fizzy Cola" is not "Fizzy Cola Bottles". Only after "refill" or a size
-("10ml bottle") does the word say nothing, and mean a liquid. (9) A word typed as one with the range ("Pink EditionAngel 1200") is still that word.
-After the second outside review (30 Dec): (10) numbers with a decimal point before one unit they share are a list of it ("1.6/1.8/2.1 ohm"; a whole
-number there may be a model, a pack or a mix: "XROS 4 / 0.6ohm", "Pack of 20 / 28mg"), and "|" between two values of one unit makes a list as "/" does
-("10mg | 20mg", not "10ml | 20mg"). (11) A model the option chose of its page's list ("F1" of "F1/F2/F3/M1/M2") is its own though only the choice says
-so, against an item that says another one of the list: the six Falcon coils CW-000172 to CW-000177 are each the same as their own option only. (12) Capitals glued behind a
-word ("ArmourGS", "PockeX") are a model: no plural, no letter typed wrong ("PockeX" | "Pocke X" is still one). (13) A size behind a "|" in the page's
-title does not take the page's model with it ("XLIM Pro 2 Pod Kit | 2ml"). (14) "Prefilled Disposable" is a disposable; a bottle is neither that nor pods.
-(15) What a field's NAME says of its number: "PG/VG" = "70/30" is 30VG, "Strength (mg/g)" = "16" is per gram, "Resistance" = "1.2" an ohm. A mix only the
-field labels is a doubt (`near`), never a proof, and tells no two options apart: of 2,131 items whose options say their mix 222 have it in two ways, 50 of
-them the same mix in both orders. (16) Words both names say as they stand are paired first, as often as both say them; only what is left is
-compared letter by letter, at most 40 words for each (the most in the export: 32).
-After the third (30 Dec): (17) the page's list counts for what the option chose, and two models make a list ("F1/F2"); two words do not ("Fruit
-Bomb/Cola"). (18) A decimal comma before ohm, mg or ml is a point ("1,2/0,8ohm", "9,6mg"). (19) A field "Strength (mg/g)" = "16mg" is per gram. (20) A pod kit
-sold with a bottle is a pod kit. (21) A name that says prefilled and one that says refillable: `near` ("Refill Pods" say nothing). Electrofag calls prefilled BM6000
-pods "Refillable Pod": 24 of the 30,585 options lose the filled button, none its item. (22) Pods "with coils" are pods whatever the card's kind says, as that is read from
-the name too; pods "for" a kit are pods. (23) Two brands of common words alone ("Bar Series" | "Bar Juice 5000") are two when neither name says one. (24) When a name lists the option's value beside
-others the page says the whole list: "0.8ohm here, 0.8ohm/1.2ohm there"; that and (21) tell no two options of one page apart.
-Known limit, as before this change: watts on ONE side only say nothing ("Smok Nord Pod Kit" | "Smok Nord 50W Pod Kit" = `same`), so staff compare the
-watts when a Nord 50W is offered (CW-001874 to CW-001877). As a doubt it would lose 64 right finds of today (55 `near`, 9 made a second time).
-The job: `same` first; else THE NAME IN OTHER WORDS (`ItemSuggestions::sameNameItems()`): an item whose name is `same` though its card leaves
-out, or reads otherwise, what SX5 needs (no card yet, a strength only one side knows, a range read otherwise), unless what both sides know says two
-products (`ItemSuggestions::differs()`: kind (a coil is not a pod), strength, size, puffs, pack, nicotine type, two flavours that each have a word the
-other side has nowhere but perhaps in its card's range, "tobacco" on one side, two brands that have no word in common with the other side (a brand of
-empty words, "Bar Juice 5000", unless a side says the other's), two brands of empty words that the names tell apart too:
-"by Bar Vape" | "by Bar Salts", or a model the page's title says and neither the option's title nor the item does: "Pro 2"); a "Refill Bottle 10ml" is
-a liquid there, not a pod. THE VERY NAME: when the two names are one but for their signs (`StoreChoices::key()`), what the option's own name says is
-never such a difference: the item's name says it too, so its card is wrong ("... Original E-Liquid by IVG 10ml | 3mg" on CW-011176, whose card says nic
-salt; "Make a new item" would make a double). What only the page, the choice or the brand field says still counts: 10mg chosen, 20mg on the card, no
-strength in the name. Else the closest `near`. ONE PLACE says how a pair looks (`ItemSuggestions::look()`: the names, then `differs()`): the job, both
-pages and GET /v1/item-suggestions; so an item of the same details under another brand is `near`, not `strong`. Outcomes: `same_features`, and for the name in other words the older `close_name`, so a release
-back reads every row. `look` and `diff` in the row's detail are what the job saw; the pages always work them out from the option and the item as they
-are now (a name or a card put right while the row waits), with no extra read, and ask the cards too (`differs()`): the item's card now says 20mg and
-the option is 10mg = `near`, "Different: 10mg here, 20mg there.", or "this one is pods, CW-002039 is a kit."; an option that lost its title shows as
-`near` with nothing to say. THE PAGE'S OTHER OPTIONS: a `near` item another option of the same product page at the same store sells one for one is
-that option's, and holds nothing, when that option AND its product are said to be Published by the website (SiteState, not older than
-`mapping.arrival_state_max_days`; not known is not proof), the two options' names differ, and that option itself agrees with the item (its name does
-not prove another product, `differs()` says nothing: a 20mg option on the 10mg item, or a disposable on a kit, is a wrong link and proves nothing). It never overrules `same`. 64
-of today's own links have such another option on their item; in all 64 that other option does not agree with the item, so none could be lost by the
-rule.
-Approvals > New products: a `near` row says "Nearly the same as CW-..." and what differs ("Different: CW-002039 says RTA, this one does not."),
-its filled button is "Make a new item", its plain one "It is the same: use CW-..."; a `same` row is as in SX8. A row that waits by the item's EXACT
-name (`same_name`) is read the same way: 7 of 17,374 such pairs are `near` today, all seven a strength of shop 3 that its item contradicts (a data slip);
-rows by a barcode or a proposal are not read. When all that differs is the state of
-the stock (Expired, Clearance stock, a date beside "Expired") and the VARIANT says it, the two buttons change places: 213 of today's own links differ
-only so, against 10 options where that item is not theirs. When the ITEM says it a fresh product would go to expired stock (8 right, 10 not): a new
-item stays the filled button. Whether expired stock is an item of its own is the owner's to say. GET /v1/item-suggestions keeps its shape:
-`same_details` and `strong` only for `same`; of the `similar_name`s an item whose name is the variant's in other words comes first (SameItem's `same`:
-"Drag S" is not "Drag X"), then the `near`
-ones, then the rest; `other` only if the name search finds it.
-Measured on the export of 29 Dec (30,585 linked options, one for one). By the details (SX5): own item found 22,086 before and after (21,458 `same`,
-628 `near`; 16 of these are "Lost Mary BM600 Prefilled Pod Kit" options on items named "BM600 Disposable Vape"); own item taken away, something still
-called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link is wrong, 34 a clearance or renamed twin, 4 a likely
-double), 665 `near`, 1,248 no longer held by this check. By the job's whole look (every check but barcodes, which the export has not got), as if each
-option came today with its own item there: made at once, so a second item, 5,612 before; the names alone would have made it 5,656 (44 had waited only
-beside a wrong item); with the name in other words 2,086 (22 of the 44 among them). The name in other words finds the own item of 3,529 options and
-another item of 42. The price: 51 options are newly held when their own item is taken away: 24
-beside the item their name says (today's link is another range), 27 beside a twin, a double, or a kit where the option does not say kit or pods. The
-very name: all 404 options whose name differs from their item's only by signs are `same` on the pages (3 were `near` by a wrong card), and so is every one
-of 9,346 items beside its own name with other signs (70 were `near`). The rules (10) to (16), the coils, the flavours, the brands of empty words and the
-one place for `look()` change none of these figures (the replay of 30 Dec on the same export): they are for what a shop may send next. Two names of 24
-words of 8 letters take 4 to 7 ms to compare instead of 32 to 41, the longest pair of names in the export under 0.1 ms instead of 0.2 to 0.3.
-Tried on the same data and left out: a lone "x" as an empty word (8 of the 22, but "Cold Mint" and "Cold X Mint" pouches are two products), and a
-search that lets one word of the name miss (40 more own items, but "Vanilla" and "Banilla Fudge Sweets" are two products, for 8 times the items read).
-Also left out: "disposable" from the item's CARD (322 more own items `near`, 2,175 made at once: the cards of many kits say disposable), a word that
-only ONE side has in the card's range as `near` (47 more own items `near`, 35 more second items), two flavours where only one side has a word of its
-own ("Cherry" | "Cherry Ice", 31 more second items: "Passionfruit" | "Passion Fruit", for 4 finds of another item), and `near` where the option's
-choice says another value than its own name (2 own items, no wrong one found by it).
 
 Reviews (Codex, read only; reports in /root/cw_work/existing_20261119/codex/): round 1, three focused runs at once (a correctness, b security,
 c UX and the three shops): 1 HIGH (a CW rollback would read a waiting `existing` choice as New item: the undo steps now wait until none is
@@ -26566,9 +26475,6 @@ next press booked the first lines a second time. It keeps its key, is refused ea
 More than BondService::MAX_QTY units on one line, or counted, is said as that (form_many; it was "A line is not complete"). The Units and Counted boxes take 20 characters: a barcode
 read into them was cut to 7 figures by the box, and those could pass for a number of units.
 A count sheet that came back has the cursor on the reason, the count or the item that is asked for, and the number it says is the sheet's own line, also with an empty one before it.
-
-**BE29. A typed place is read from its start (CW-1319, 30 Dec 2026).** Since the rows AA to AE exist, "D1-1" on Bond stock and in the journal listed AD1-1 too. A search
-that is a place's code finds the places whose code begins with it (A1: A1, A1-1, A1-12; never AA1), and a name a person gave a place by any part of it.
 
 **BE29. What was scanned is what is saved: the lists and the server (the outside review, 23 Dec 2026; the scan bar's half: SC15).**
 - A whole place code ("A1-1", "a1") or a barcode (eight figures or more) with Enter takes its own row or none, in every Bond list: with C1-10 the only place left, the label C1-1 took
