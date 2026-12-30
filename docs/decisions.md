@@ -9643,6 +9643,12 @@ testItemOnlyChangesOfTwoStoresStayApart}`, `AlertsTest::{testABackToNormalThatFa
 testTheWebAddressIsNeverShownOrKeptInHistory}`, `StoreQueuesScreensTest::testTheSettingsPagesNeverShowTheWebAddressWhole`,
 `GoLiveQueuesUnitTest::testTheWebAddressMustLeadToAPublicServer`, `HousekeepingTest::testTheTimeLimitIsCheckedBeforeEveryChunk`.
 
+**PF16. Not all in one minute (CW-1342, 30 Dec 2026).** Of 68,712 holds Vape and Go asked for from 15 to 29 Dec, 58 got no answer in the 3 seconds the shop waits (it
+takes the order all the same and holds a moment later); 42 of the 58 fell in the first seconds of a ten-minute mark, when about ten jobs started together on two
+processors. The jobs that run several times an hour have their own minutes now, on both servers: check_arrivals 1-59/10, refresh_reports 13-59/15, reorder_refresh
+4-59/5, refresh_item_cost 6-59/10, copy_erp_invoices 8-59/30 (as gp_fees and p2g_pull had before), as often as they ran. The three that work longest (reports 20-30 s,
+the reorder list about 30 s, the buying price) run with nice 10. DeployTest: at most two of them in one minute besides the jobs of every minute, never two of the heavy ones.
+
 
 
 <!-- ==== Pack E (worktree cw-packe, branch pack-e; migration 0034, may be renumbered at merge) ==== -->
@@ -26538,6 +26544,9 @@ next press booked the first lines a second time. It keeps its key, is refused ea
 More than BondService::MAX_QTY units on one line, or counted, is said as that (form_many; it was "A line is not complete"). The Units and Counted boxes take 20 characters: a barcode
 read into them was cut to 7 figures by the box, and those could pass for a number of units.
 A count sheet that came back has the cursor on the reason, the count or the item that is asked for, and the number it says is the sheet's own line, also with an empty one before it.
+
+**BE29. A typed place is read from its start (CW-1319, 30 Dec 2026).** Since the rows AA to AE exist, "D1-1" on Bond stock and in the journal listed AD1-1 too. A search
+that is a place's code finds the places whose code begins with it (A1: A1, A1-1, A1-12; never AA1), and a name a person gave a place by any part of it.
 
 **BE29. What was scanned is what is saved: the lists and the server (the outside review, 23 Dec 2026; the scan bar's half: SC15).**
 - A whole place code ("A1-1", "a1") or a barcode (eight figures or more) with Enter takes its own row or none, in every Bond list: with C1-10 the only place left, the label C1-1 took

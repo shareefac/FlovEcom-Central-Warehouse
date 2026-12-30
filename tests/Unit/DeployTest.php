@@ -100,7 +100,7 @@ final class DeployTest extends TestCase
     }
 
     /**
-     * CW-1342 (docs/decisions.md PF13): the jobs that run several times an hour do not start in one minute. At every ten-minute mark about ten started
+     * CW-1342 (docs/decisions.md PF16): the jobs that run several times an hour do not start in one minute. At every ten-minute mark about ten started
      * together on two processors, and a store's hold waited too long for its answer. On both servers: no minute starts more than two of them besides
      * the jobs of every minute, and never two of the heavy ones; the heavy ones step aside for the web workers (nice).
      */
