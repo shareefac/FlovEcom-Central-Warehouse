@@ -434,11 +434,11 @@ final class ItemSuggestions
 
     /**
      * The kind of product (form class), as its card knows it, or else as its name says it (a kit, a bottle of liquid, a coil, or pods; pods "with coil" or
-     * "no coil" are pods, a coil "for" pods is a coil, a name that says both otherwise is not known).
+     * "no coil" are pods, a coil "for" pods is a coil, pods "for" a kit are pods, a name that says both otherwise is not known).
      */
     private static function kind(mixed $form, string $name): ?string
     {
-        $bare = (string) preg_replace(['/\b(?:with(?:out)?|no|w\/o)\s+(?:\d+\s+)?coils?\b/iu', '/(\bcoils?)\s+for\b.*$/iu'], ['', '$1'], $name);
+        $bare = (string) preg_replace(['/\b(?:with(?:out)?|no|w\/o)\s+(?:\d+\s+)?coils?\b/iu', '/(\b(?:coils?|pods?))\s+for\b.*$/iu'], ['', '$1'], $name);
         $t = Text::tokens($bare);
         $coil = array_intersect($t, ['coil', 'coils']) !== [];
         $pods = array_intersect($t, ['pod', 'pods', 'refill', 'refills']) !== [];

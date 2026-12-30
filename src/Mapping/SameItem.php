@@ -112,8 +112,8 @@ final class SameItem
         [$values, $proof] = self::compareValues($a, $b);
         $telling = $proof;
         foreach ($values as $v) {
-            // (a mix that is no proof is a shop's field written the other way round: compareValues())
-            $telling = $telling || ($v[0] !== 'mix' && $v[1] !== null && $v[2] !== null);
+            // (a mix that is no proof is a shop's field written the other way round; a doubt (4th) is a list that holds the other's value too: compareValues())
+            $telling = $telling || ($v[0] !== 'mix' && $v[1] !== null && $v[2] !== null && !isset($v[3]));
         }
 
         [$onlyA, $rangeA] = self::only($a['words'], $b);
@@ -538,11 +538,12 @@ final class SameItem
         $w = preg_replace('/\b(?:e[\s-]*liquids?|e[\s-]*juice|vape\s*juice|(?:type|usb)[\s-]*c)\b/iu', ' ', $w) ?? $w;
         $w = preg_replace("/'(?=s\\b)/iu", '', $w) ?? $w;
         $w = self::mixLetters(preg_replace(self::BOTTLE, '$1', $w) ?? $w);
-        // "0,8ohm", "0,15ohm", "1,2/0,8ohm", "9,6mg": a decimal comma ("10,20mg" is a list)
-        $w = preg_replace('~(?<![\d.,])(\d{1,2}),(\d|(?<=\b0,)\d\d)(?=\s*(?:[/&|]\s*\d{1,2},\d{1,2}\s*)*(?:ohm|mg|ml)s?\b)~iu', '$1.$2', $w) ?? $w;
+        // "0,8ohm", "0,15ohm", "1,2/0,8ohm", "9,6mg": a decimal comma ("10,20mg" is a list, "G2,2ml" a model and a size)
+        $w = preg_replace('~(?<![\w.,])(\d{1,2}),(\d|(?<=\b0,)\d\d)(?=\s*(?:[/&|]\s*\d{1,2},\d{1,2}\s*)*(?:ohm|mg|ml)s?\b)~iu', '$1.$2', $w) ?? $w;
         // numbers before one unit they share are a list of it: "1.6/1.8/2.1 ohm", "0.13 & 0.15 Ohm". With a decimal point only: a whole number before the
         // sign may be a model, a pack, a mix or a range ("XROS 4 / 0.6ohm", "Pack of 20 / 28mg", "50/50 / 100ml", "Elf Bar 600 / 20mg")
-        $w = $whole = preg_replace_callback('~(?<![\w.])((?:\d\d?\.\d+\s*[/&|]\s*)+\d+(?:\.\d+)?)\s*(ohm|mg|ml)(?=s?\b)~iu',
+        // ("|" stands between the parts of a name too: only two ohms with a point are a list there; "Version 1.0" is no quantity)
+        $w = $whole = preg_replace_callback('~(?<![\w.])(?<!\bversion )((?:\d\d?\.\d+\s*[/&]\s*)+\d+(?:\.\d+)?(?=\s*(?:ohm|mg|ml))|(?:\d\.\d+\s*\|\s*)+\d\.\d+(?=\s*ohm))\s*(ohm|mg|ml)(?=s?\b)~iu',
             static fn (array $m): string => (string) preg_replace('~\d+(?:\.\d+)?~', '$0' . $m[2], $m[1]), $w) ?? $w;
         $v = [];
         $more = ['listed' => []];
@@ -755,7 +756,7 @@ final class SameItem
             }
             $x = $ox !== null && $x !== [] ? [$ox] : $x;
             $say = static fn (array $v): string => sprintf($write, $kind === 'mix' ? end($v) . '/' . (100 - (int) end($v)) : (string) end($v));
-            $all = static fn (array $v): string => implode(' or ', array_map(static fn (string $one): string => $say([$one]), array_values(array_unique($v))));
+            $all = static fn (array $v): string => implode('/', array_map(static fn (string $one): string => $say([$one]), array_values(array_unique($v))));
             if ($x === [] || $y === []) {
                 // One name does not say it: what is known of that side besides answers (the option's attributes, the item's card).
                 $said = $x === [] ? $y : $x;
@@ -772,7 +773,7 @@ final class SameItem
                 }
                 if (array_diff($known, $said) === []) {
                     // the other name lists it beside others ("10mg" | "20mg/10mg"): a doubt, and the whole list is said
-                    $out[] = [$kind, $all($x === [] ? $known : $x), $all($y === [] ? $known : $y)];
+                    $out[] = [$kind, $all($x === [] ? $known : $x), $all($y === [] ? $known : $y), true];
                     continue;
                 }
                 // (a pod's or a kit's size besides its name is often its page's: it proves nothing)
@@ -791,7 +792,7 @@ final class SameItem
                 $out[] = [$kind, $say($more), null];
             } elseif (($more = array_values(array_diff($leftY, $x))) !== []) {
                 // (the option's own value is known: its name may list the others too)
-                $out[] = $ox !== null ? [$kind, $say([$ox]), $all($y)] : [$kind, null, $say($more)];
+                $out[] = $ox !== null ? [$kind, $say([$ox]), $all($y), true] : [$kind, null, $say($more)];
             }
         }
         // one strength per gram and per pouch is not one strength; a disposable is not a kit, nor pods for one
@@ -802,7 +803,7 @@ final class SameItem
         if ($a['sort'] !== null && $b['sort'] !== null && $a['sort'][0] !== $b['sort'][0]) {
             $out[] = ['sort', $a['sort'][1], $b['sort'][1]];
         } elseif ($a['fill'] !== null && $b['fill'] !== null && $a['fill'] !== $b['fill']) {
-            $out[] = ['sort', $a['fill'], $b['fill']];
+            $out[] = ['sort', $a['fill'], $b['fill'], true];
         }
         return [$out, $proof];
     }

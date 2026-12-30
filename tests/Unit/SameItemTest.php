@@ -980,7 +980,10 @@ final class SameItemTest extends TestCase
             ['same', ...$killa('Strength (mg/pouch)', '9,6'), $pouch('9.6mg/pouch'), true],
             ['other', ...$smok('0,15ohm', '0,15ohm'), $novo('0,2ohm'), false],
             ['same', ...$smok('0,15ohm', '0,15ohm'), $novo('0.15ohm'), true],
-            // "10,20mg" is a list, "10,000" is a thousand
+            // "10,20mg" is a list, "10,000" is a thousand, "G2,2ml" a model and a size, "Version 1.0" no size
+            ['same', 'Uwell Caliburn G2 Pods', 'Uwell Caliburn G2,2ml Pods', 'Uwell', [], ['Uwell Caliburn G2 Pods 2ml', 'Uwell', null, 'uwell caliburn 2', 'prefilled_pod', null, null, 2, null, null], true],
+            ['other', 'Vaporesso XROS Pods Version 1.0 | 2ml', 'Vaporesso XROS Pods Version 1.0 | 2ml', 'Vaporesso', [['Size', '2ml', 1]],
+                ['Vaporesso XROS Pods Version 2.0 | 2ml', 'Vaporesso', null, 'vaporesso xros', 'prefilled_pod', null, null, 2, null, null], false],
             ['other', ...$killa('Strength', '10.2mg'), $pouch('10,20mg'), false],
             ['same', 'Hayati Pro Max 10,000 Mango', 'Hayati Pro Max 10,000 Mango 20mg', 'Hayati', [], ['Hayati Pro Max 10,000 Mango 20mg', 'Hayati', 20, 'hayati pro max', 'prefilled_pod', null, 'mango', null, 10000, null], true],
             // the field's name says per gram though its value says mg
@@ -1012,10 +1015,21 @@ final class SameItemTest extends TestCase
                 ['same', 'SMOK Nord Mesh Coils', 'SMOK Nord Mesh Coils 0.6ohm', 'Smok', [['Resistance', '0.6ohm', 1]], $nord('SMOK Nord Mesh Pods With Coils 0.6ohm', $form), false],
             ]);
         }
+        // pods "for" a kit are pods, also with coils
+        self::assertLooks([
+            ['same', 'Uwell Caliburn G2 Kit', 'Uwell Caliburn G2 Kit', 'Uwell', [], ['Uwell Replacement Pods with Coils for Caliburn G2 Kit', 'Uwell', null, 'uwell caliburn 2', 'coil', null, null, null, null, null], false],
+        ]);
+        // a sibling that lists the chosen value too is not proven another product
+        $side = static function (array $row): array {
+            $o = self::option(...$row);
+            return SameItem::option($o, ItemSuggestions::card($o));
+        };
+        self::assertFalse(SameItem::apart($side($smok('0.8ohm', '0.8ohm')), $side(['SMOK Novo Pods', 'SMOK Novo Pods 0.8ohm/1.2ohm', 'Smok', []])));
+        self::assertTrue(SameItem::apart($side($smok('0.8ohm', '0.8ohm')), $side($smok('1.2ohm', '1.2ohm'))));
         // the sentence says the whole list of the other name, not a value the option has too
         $said = static fn (array $p, array $s): array => SameItem::diff(self::compare(self::option(...$p), self::item($s)));
-        self::assertSame(['values' => [['0.8ohm', '0.8ohm or 1.2ohm']]], $said($smok('0.8ohm | 1.2ohm', '0.8ohm'), $novo('0.8ohm | 1.2ohm')));
-        self::assertSame(['values' => [['10mg', '10mg or 20mg']]], $said(['Elux Legend Nic Salt 10ml', 'Elux Legend Nic Salt 10ml - 10mg', 'Elux', [['Nicotine Strength', '10mg', 1]]],
+        self::assertSame(['values' => [['0.8ohm', '0.8ohm/1.2ohm']]], $said($smok('0.8ohm | 1.2ohm', '0.8ohm'), $novo('0.8ohm | 1.2ohm')));
+        self::assertSame(['values' => [['10mg', '10mg/20mg']]], $said(['Elux Legend Nic Salt 10ml', 'Elux Legend Nic Salt 10ml - 10mg', 'Elux', [['Nicotine Strength', '10mg', 1]]],
             ['10mg Elux Legend Nic Salt 10ml (20mg | 10mg)', 'Elux', 20, 'elux legend', 'nic_salt', null, null, 10, null, null]));
     }
 

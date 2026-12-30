@@ -18735,8 +18735,8 @@ After the third (30 Dec): (17) the page's list counts for what the option chose,
 Bomb/Cola"). (18) A decimal comma before ohm, mg or ml is a point ("1,2/0,8ohm", "9,6mg"). (19) A field "Strength (mg/g)" = "16mg" is per gram. (20) A pod kit
 sold with a bottle is a pod kit. (21) A name that says prefilled and one that says refillable: `near` ("Refill Pods" say nothing). Electrofag calls prefilled BM6000
 pods "Refillable Pod": 24 of the 30,585 options lose the filled button, none its item. (22) Pods "with coils" are pods whatever the card's kind says, as that is read from
-the name too. (23) Two brands of common words alone ("Bar Series" | "Bar Juice 5000") are two when neither name says one. (24) When a name lists the option's value beside
-others the page says the whole list: "0.8ohm here, 0.8ohm or 1.2ohm there".
+the name too; pods "for" a kit are pods. (23) Two brands of common words alone ("Bar Series" | "Bar Juice 5000") are two when neither name says one. (24) When a name lists the option's value beside
+others the page says the whole list: "0.8ohm here, 0.8ohm/1.2ohm there"; that and (21) tell no two options of one page apart.
 Known limit, as before this change: watts on ONE side only say nothing ("Smok Nord Pod Kit" | "Smok Nord 50W Pod Kit" = `same`), so staff compare the
 watts when a Nord 50W is offered (CW-001874 to CW-001877). As a doubt it would lose 64 right finds of today (55 `near`, 9 made a second time).
 The job: `same` first; else THE NAME IN OTHER WORDS (`ItemSuggestions::sameNameItems()`): an item whose name is `same` though its card leaves
