@@ -2806,6 +2806,7 @@ table.gi-lines .gi-why:empty { display: none; }
 .ap-item > label { color: var(--ink); font: 500 13px/20px var(--font); }
 .ap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ap-next { flex: 1 1 auto; margin: 0; color: var(--ink-muted); font: 400 13px/20px var(--font); text-align: right; }
+.ap-second { margin-left: auto; }
 @media (max-width: 699.98px) {
   .ap-list { flex-basis: 100%; max-width: none; }
   .ap-record { flex-basis: 100%; order: -1; }
