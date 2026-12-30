@@ -268,4 +268,31 @@ final class ItemSuggestionsTest extends MappingTestCase
         self::assertFalse($r['strong']);
         self::assertSame([$this->code($s)], array_column((new ItemSuggestions(self::$db))->suggest($site->channelId, $ask, null, 1)['suggestions'], 'code'), 'the limit keeps the first');
     }
+
+    public function testCw1333AnItemOfAnotherBrandWithTheSameDetailsIsNotTheSame(): void
+    {
+        // The names say no brand, and both ranges are read "blue raspberry", so the details agree; the brands do not. A person looks.
+        $site = $this->site('electrofag');
+        $item = fn (string $brand, int $onHand = 0): int => $this->carded('Blue Raspberry 20mg Nic Salt 10ml', ['brand' => $brand, 'flavour' => 'blue raspberry ice', 'strength_mg' => '20.00',
+            'volume_ml' => '10.00', 'form' => 'nic_salt', 'nic_type' => 'salt', 'line' => 'blue raspberry'], $onHand);
+        $ask = ['title' => 'Blue Raspberry Nic Salt 10ml', 'option' => '20mg', 'brand' => 'Elux', 'attrs' => [['name' => 'Flavour', 'value' => 'Blue Raspberry Ice'], ['name' => 'Nicotine Strength', 'value' => '20mg']]];
+        $s = new ItemSuggestions(self::$db);
+        $p = ItemSuggestions::profile($ask);
+        $looks = static fn (): array => array_map(static fn (array $h): array => [$h['id'], $h['look'], $h['diff']], $s->sameDetailsItems($p, ItemSuggestions::card($p)));
+        $why = static fn (array $r): array => array_map(static fn (array $x): array => [$x['code'], $x['why']], $r['suggestions']);
+
+        $ivg = $item('IVG');
+        self::assertSame([[$ivg, 'near', ['cards' => [['brand', 'Elux', 'IVG']]]]], $looks(), 'another brand');
+        $r = $s->suggest($site->channelId, $ask);
+        self::assertSame([[[$this->code($ivg), 'similar_name']], false], [$why($r), $r['strong']], '"CW already has this" is not said of another brand\'s item');
+
+        $weak = $item('Bar Juice 5000');
+        self::assertSame([[$ivg, 'near'], [$weak, 'near']], array_map(static fn (array $h): array => [$h[0], $h[1]], $looks()), 'nor of a brand of common words');
+        self::assertFalse($s->suggest($site->channelId, $ask)['strong']);
+
+        $own = $item('Elux', 4);
+        self::assertSame([[$own, 'same', []]], array_slice($looks(), 0, 1), 'the brand\'s own item comes first');
+        $r = $s->suggest($site->channelId, $ask);
+        self::assertSame([[[$this->code($own), 'same_details'], [$this->code($ivg), 'similar_name'], [$this->code($weak), 'similar_name']], true], [$why($r), $r['strong']]);
+    }
 }

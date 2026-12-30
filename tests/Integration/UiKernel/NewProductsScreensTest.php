@@ -549,4 +549,55 @@ final class NewProductsScreensTest extends KernelUiTestCase
             self::assertStringNotContainsString('Different:', $page->text());
         }
     }
+
+    public function testCw1333AnOptionOfTheItemsExactNameThatChoseAnotherStrengthIsNotOfferedAsTheSame(): void
+    {
+        // Real (shop 3's options 11969 to 11974): the item's exact name, which says no strength; the option chose 10mg, the item's card says 20mg. Beside it one
+        // whose card agrees.
+        $shop = $this->site('vapeandgo');
+        $who = ['choice' => 'new', 'staff' => ['id' => '17', 'name' => 'Aswin'], 'chosen_at' => '2026-12-30T10:42:00Z'];
+        $rows = ['6001' => ['Cherry Berry', 20], '6002' => ['Fruit Punch', 10]];
+        foreach ($rows as $v => [$flavour, $mg]) {
+            $name = "{$flavour} SKE Bar 15K Prefilled Pods";
+            $item = $this->item('legacy', 5, $name);
+            self::$db->exec("UPDATE sku SET brand = 'SKE Crystal Bar', flavour = ?, strength_mg = ?, form = 'prefilled_pod', puffs = 15000 WHERE id = ?", [strtolower($flavour), $mg, $item]);
+            $codes[$v] = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$item]);
+            $lids[$v] = $this->profiled($shop, (string) $v, ['product_title' => 'SKE Bar 15k Prefilled Pods', 'variant_title' => $name, 'brand' => 'SKE Crystal Bar']);
+            self::$db->exec('UPDATE listing_profile SET attributes = ? WHERE listing_id = ?',
+                [json_encode(['items' => [['name' => 'Nicotine Strength', 'value' => '10mg', 'is_variable' => 1]]], JSON_THROW_ON_ERROR), $lids[$v]]);
+        }
+        $svc = new StoreChoices(self::$db, $this->ds);
+        $svc->receive($shop, [['variant_id' => '6001'] + $who, ['variant_id' => '6002'] + $who]);
+        $svc->run(true);
+        foreach (array_keys($rows) as $v) {
+            $ids[$v] = (int) self::$db->value("SELECT id FROM store_choice WHERE channel_id = ? AND external_variant_id = ? AND outcome = 'same_name'", [$shop->channelId, (string) $v]);
+            self::assertGreaterThan(0, $ids[$v], "{$v} waits by its exact name");
+        }
+        $web = $this->signIn($this->uiUser('mapper'));
+        $page = $web->get(self::PATH);
+        self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+        $inbox = $web->get(InboxController::PATH, ['open' => 'new_products-' . $ids['6001']]);
+        self::assertSame(200, $inbox->status, $inbox->describe() . ' ' . implode(' | ', self::$log));
+
+        $text = (string) preg_replace('/\s+/', ' ', (string) (new \DOMXPath($page->dom()))->evaluate('string(//article[@id="new-products-' . $ids['6001'] . '"])'));
+        foreach ([$text, $inbox->text()] as $said) {
+            self::assertStringContainsString("Nearly the same as {$codes['6001']}", $said);
+            self::assertStringContainsString('Different: 10mg here, 20mg there.', $said);
+        }
+        self::assertSame([['new', 'Make a new item', true], ['same', "It is the same: use {$codes['6001']}", false]], array_slice(self::buttons($page, $ids['6001']), 0, 2));
+        self::assertSame(['main' => 'Make a new item', 'value' => 'new'], array_slice(self::open($inbox), 2));
+
+        // the card agrees: the exact name is the main answer, as before
+        self::assertSame(['same', Words::say('NEW_PRODUCTS', 'same', $codes['6002']), true], self::buttons($page, $ids['6002'])[0]);
+        self::assertSame(['main' => Words::say('NEW_PRODUCTS', 'same', $codes['6002']), 'value' => 'same'],
+            array_slice(self::open($web->get(InboxController::PATH, ['open' => 'new_products-' . $ids['6002']])), 2));
+
+        // the filled answer, sent from the inbox, makes the 10mg item
+        $items = (int) self::$db->value('SELECT COUNT(*) FROM sku');
+        $route = self::PATH . '/' . $ids['6001'] . '/answer';
+        $r = $web->post($route, ['answer' => self::open($inbox)['value']] + $inbox->form($route));
+        self::assertSame(303, $r->status, $r->describe() . ' ' . implode(' | ', self::$log));
+        self::assertSame($items + 1, (int) self::$db->value('SELECT COUNT(*) FROM sku'));
+        self::assertNotSame($codes['6001'], (string) self::$db->value('SELECT s.code FROM channel_listing cl JOIN sku s ON s.id = cl.sku_id WHERE cl.id = ?', [$lids['6001']]));
+    }
 }

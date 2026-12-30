@@ -727,7 +727,7 @@ final class StoreChoicesTest extends MappingTestCase
     {
         $r = array_column($this->svc()->list(), null, 'external_variant_id')[$variant];
         self::assertArrayNotHasKey('attributes', $r);
-        return [$r['look'], $r['diff'], $r['condition']];
+        return [$r['look'] ?? null, $r['diff'] ?? null, $r['condition'] ?? null];
     }
 
     public function testCw1333ARowSaysHowTheNamesAreNowNotWhenItWasMade(): void
@@ -880,5 +880,65 @@ final class StoreChoicesTest extends MappingTestCase
         fclose($pipes[1]);
         fclose($pipes[2]);
         return ['code' => proc_close($p), 'out' => $out, 'err' => $err];
+    }
+
+    public function testCw1333ARowOfTheItemsExactNameIsNotTheSameWhenTheOptionChoseAnotherStrength(): void
+    {
+        // Real (shop 3's options 11969 to 11974, CW-013230 to CW-013235): one name, which says no strength; the option chose 10mg, the item's card says 20mg.
+        $pods = $this->carded('Cherry Berry SKE Bar 15K Prefilled Pods', ['brand' => 'SKE Crystal Bar', 'flavour' => 'cherry berry', 'strength_mg' => '20.00', 'form' => 'prefilled_pod', 'puffs' => 15000]);
+        $this->storeVariant('9401', 'SKE Bar 15k Prefilled Pods', 'Cherry Berry SKE Bar 15K Prefilled Pods', 'SKE Crystal Bar', [['name' => 'Nicotine Strength', 'value' => '10mg']]);
+        // the item's very name with another kind on its card: the name is right (as in the test above)
+        $ivg = $this->carded('Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml - 3mg', ['brand' => 'IVG Nic Salts', 'flavour' => 'strawberry sensation original', 'strength_mg' => '3.00',
+            'volume_ml' => '10.00', 'form' => 'nic_salt', 'nic_type' => 'salt', 'line' => 'ivg']);
+        $this->storeVariant('9402', 'Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml', 'Strawberry Sensation 50/50 Original E-Liquid by IVG 10ml - 3mg', 'IVG',
+            [['name' => 'Nicotine Strength', 'value' => '3mg']]);
+        $this->svc()->receive($this->shop, [self::choice('9401'), self::choice('9402')]);
+        $this->svc()->run(true);
+        foreach (['9401' => $pods, '9402' => $ivg] as $v => $item) {
+            self::assertSame(['to_check', 'same_name', $item], [$this->row((string) $v)['state'], $this->row((string) $v)['outcome'], $this->row((string) $v)['detail']['sku_id']], (string) $v);
+        }
+        self::assertSame(['near', ['values' => [['10mg', '20mg']]], false], $this->lookNow('9401'), 'the choice and the card say two strengths');
+        self::assertSame(['same', [], false], $this->lookNow('9402'), 'a wrong kind on the card does not turn it');
+        self::$db->exec('UPDATE sku SET strength_mg = 10 WHERE id = ?', [$pods]);
+        self::assertSame(['same', [], false], $this->lookNow('9401'), 'the card put right');
+    }
+
+    public function testCw1333AnItemOfAnotherBrandWithTheSameDetailsWaitsAsNearlyTheSame(): void
+    {
+        // Neither name says a brand and both ranges are read "blue raspberry": the details agree, the brands do not.
+        $card = ['flavour' => 'blue raspberry ice', 'strength_mg' => '20.00', 'volume_ml' => '10.00', 'form' => 'nic_salt', 'nic_type' => 'salt', 'line' => 'blue raspberry'];
+        $ivg = $this->carded('Blue Raspberry 20mg Nic Salt 10ml', ['brand' => 'IVG'] + $card);
+        $attrs = [['name' => 'Flavour', 'value' => 'Blue Raspberry Ice'], ['name' => 'Nicotine Strength', 'value' => '20mg']];
+        $this->storeVariant('9411', 'Blue Raspberry Nic Salt 10ml', 'Blue Raspberry Nic Salt 10ml - 20mg', 'Elux', $attrs);
+        $this->svc()->receive($this->shop, [self::choice('9411')]);
+        $this->svc()->run(true);
+        $row = $this->row('9411');
+        self::assertSame(['to_check', 'same_features', $ivg, 'near', ['cards' => [['brand', 'Elux', 'IVG']]]],
+            [$row['state'], $row['outcome'], $row['detail']['sku_id'], $row['detail']['look'], $row['detail']['diff']], 'the job says it as the page does');
+        self::assertSame(['near', ['cards' => [['brand', 'Elux', 'IVG']]], false], $this->lookNow('9411'));
+        // the brand's own item is there too: that one is the same, though it is the newer one
+        $own = $this->carded('Blue Raspberry 20mg Nic Salt 10ml', ['brand' => 'Elux'] + $card);
+        $this->storeVariant('9412', 'Blue Raspberry Nic Salt 10ml', 'Blue Raspberry Nic Salt 10ml - 20mg', 'Elux', $attrs);
+        $this->svc()->receive($this->shop, [self::choice('9412')]);
+        $this->svc()->run(true);
+        self::assertSame([$own, 'same'], [$this->row('9412')['detail']['sku_id'], $this->row('9412')['detail']['look']]);
+    }
+
+    public function testCw1333ADisposableOfThePageDoesNotTakeAKitAway(): void
+    {
+        // The item is nearly the new option's ("Twist"). The page's other option on it says the Twist too: where that one is a disposable and the item a kit, the
+        // link is a wrong one and proves nothing, so a person looks; where it is a kit, the item is that option's and the new one is made.
+        foreach (['Cherry Ice' => ['Disposable Vape', '9421', ['to_check', 'same_features']], 'Blue Razz' => ['Pod Kit', '9423', ['done', 'made']]] as $flavour => [$kind, $v, $want]) {
+            $attrs = [['name' => 'Flavour', 'value' => $flavour]];
+            $item = $this->carded("Lost Mary BM600 Twist Pod Kit - {$flavour}", ['brand' => 'Lost Mary', 'flavour' => strtolower($flavour), 'form' => 'pod_kit', 'line' => 'lost mary 600']);
+            self::siteState($this->storeVariant($v, 'Lost Mary BM600 Pod Kit', "Lost Mary BM600 Pod Kit - {$flavour}", 'Lost Mary', $attrs), ['site_product_id' => "p-{$v}"]);
+            $other = $this->storeVariant((string) ((int) $v + 1), 'Lost Mary BM600 Pod Kit', "Lost Mary BM600 Twist {$kind} - {$flavour}", 'Lost Mary', $attrs);
+            self::siteState($other, ['site_product_id' => "p-{$v}"]);
+            self::$db->exec("UPDATE channel_listing SET sku_id = ?, status = 'mapped' WHERE id = ?", [$item, $other]);
+            $this->svc()->receive($this->shop, [self::choice($v)]);
+            $this->svc()->run(true);
+            self::assertSame($want, [$this->row($v)['state'], $this->row($v)['outcome']], $flavour);
+        }
+        self::assertSame(['near', ['there' => ['Twist']]], [$this->row('9421')['detail']['look'], $this->row('9421')['detail']['diff']]);
     }
 }
