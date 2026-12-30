@@ -556,18 +556,24 @@ final class OrdersOnlyReturnModelTest extends CountsTestCase
 
     private function accept(array $w): array
     {
+        $stays = [];
         foreach ($this->reviews->open()['engine'] as $r) {
             if (in_array($r['source'], ['orders_only_back', 'orders_only_return'], true)
                 && str_starts_with((string) $r['ref'], "{$this->rows['site']->channelId}:{$this->rows['ref']}:")) {
-                $this->reviews->acceptEngine($this->counter, $r['id'], 'the figure has them already');
+                try {
+                    $this->reviews->acceptEngine($this->counter, $r['id'], 'the figure has them already');
+                } catch (\CW\CwException $e) {
+                    self::assertSame('count_put_back', $e->errorCode); // the count it is about does not stand any more: the question stays, somebody counts
+                    $stays[(int) substr((string) strrchr((string) $r['ref'], '.'), 1)] = true;
+                }
             }
         }
-        foreach ($w['question'] as $u => $q) {
+        foreach (array_diff_key($w['question'], $stays) as $u => $q) {
             // said of the figure the question was asked about: when items were joined or taken apart since, CW asks again (RW4)
             $w['accepted'][$u] = $q === "asked after {$w['joined']}" ? count($w['seq']) : $w['accepted'][$u];
         }
-        $w['question'] = array_fill_keys(array_keys($w['question']), false);
-        $w['trace'][] = 'accepted';
+        $w['question'] = array_replace($w['question'], array_fill_keys(array_keys(array_diff_key($w['question'], $stays)), false));
+        $w['trace'][] = 'accepted' . ($stays === [] ? '' : ' (refused: the count was put back)');
         return $w;
     }
 

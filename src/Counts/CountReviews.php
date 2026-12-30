@@ -245,7 +245,10 @@ final class CountReviews
         });
     }
 
-    /** Accepts an open review of the count engine: it is resolved, the count stays. 404 unknown_review, 409 not_open. Audit count.accept. */
+    /**
+     * Accepts an open review of the count engine: it is resolved, the count stays. 404 unknown_review, 409 not_open, 409 count_put_back (goods that came
+     * back: the count CW asked about does not stand any more). Audit count.accept.
+     */
     public function acceptEngine(Caller $caller, int $reviewId, string $note): void
     {
         $note = self::note($note);
@@ -256,9 +259,14 @@ final class CountReviews
                 $this->checkMay($me, $doc, $line);
             }
             if ($review['source'] === Reservations::REVIEW_BACK) {
-                // RW4: "the figure already has them" is said of the figure as it is now: of the count it stands on
-                $db->exec("UPDATE count_review SET detail = JSON_SET(detail, '$.accepted_count_id', ?) WHERE id = ?",
-                    [Reservations::standingCount($db, (int) $review['warehouse_id'], (int) $review['sku_id'])['id'] ?? 0, (int) $review['id']]);
+                // RW4: "the figure already has them" is said of the figure as it is now: of the count it stands on. The count CW asked about was put
+                // back since: that person may have the figure of before on the screen
+                $count = Reservations::standingCount($db, (int) $review['warehouse_id'], (int) $review['sku_id']);
+                $asked = $db->value("SELECT JSON_UNQUOTE(JSON_EXTRACT(detail, '$.counted_at')) FROM count_review WHERE id = ? AND JSON_TYPE(JSON_EXTRACT(detail, '$.counted_at')) = 'STRING'", [(int) $review['id']]);
+                if ($asked !== null && ($count === null || $count['own_at'] < $asked)) {
+                    throw new CwException('count_put_back', 'the count this question is about was put back since: count the item', 409);
+                }
+                $db->exec("UPDATE count_review SET detail = JSON_SET(detail, '$.accepted_count_id', ?) WHERE id = ?", [$count['id'] ?? 0, (int) $review['id']]);
             }
             $this->settle((int) $review['id'], 'accepted', $me['id'], $note);
             Audit::write($db, $caller, 'count.accept', 'count_review', (string) $reviewId, null, ['source' => $review['source'], 'ref' => $review['ref'], 'note' => $note]);

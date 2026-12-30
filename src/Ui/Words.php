@@ -2054,6 +2054,8 @@ final class Words
         'bad_next' => 'How many is a whole number from 1 to %s. Nothing was opened.',
         'counted_again' => 'This item was counted again after this count, and the newer count already set the shelf figure. Nothing was put back. '
             . 'Accept this difference with a note instead.',
+        'count_put_back' => 'The count this question is about was cancelled since, so the figure is another one now. Nothing was changed. Count the item: the goods '
+            . 'are then marked back by themselves.',
         'line_counted_again' => 'The item of line %s was counted again after this sheet, and the newer count already set its shelf figure. Nothing was '
             . 'changed. Answer the sheet\'s differences one by one instead.',
         'cancel_waiting' => 'A cancellation of this whole sheet waits for a reviewer\'s OK. Nothing was changed. Answer this difference once the reviewer '

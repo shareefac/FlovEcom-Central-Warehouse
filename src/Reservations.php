@@ -1306,6 +1306,7 @@ final class Reservations
                     }
                     $early = $earlyT instanceof DateTimeImmutable ? Clock::db($earlyT) : $u['dispatched_at'];
                     $unclear = !$atOk || $earlyBad || ($u['dispatched_at'] !== null && $atDb <= $u['dispatched_at'])
+                        || self::otherCount($ship, $count, $u['dispatched_at']) // CW-1327 (RW1)
                         || ($ownAt !== null && $early !== null && $early <= $ownAt && $ownAt <= $atDb);
                     if ($unclear) {
                         $ask(!$atOk || $earlyBad || ($u['dispatched_at'] !== null && $atDb <= $u['dispatched_at']) ? 'time_unclear' : 'count_between');
@@ -1535,8 +1536,8 @@ final class Reservations
      *     asked, and no other item's stock came onto this one since (lastJoined()). Or a person accepted the question about this same figure and count
      *     ("it already has them"): nothing added -> `returned_pre_count`;
      *   - else NOTHING changes and CW asks for a count, review `orders_only_back` (one per unit, dispatch and figure) -> `needs_count`, when the item was
-     *     merged into another since (asked on the kept item), a time cannot be right, that count is not older than `earliest`, or another item's
-     *     stock came onto this one after `earliest`;
+     *     merged into another since (asked on the kept item), a time cannot be right, that count is not older than `earliest`, the dispatch was booked
+     *     against another count (otherCount()), or another item's stock came onto this one after `earliest`;
      *   - otherwise on hand +u at `at` -> `returned`.
      * A unit marked back closes what CW still asked about its dispatch.
      * `returned_pre_count` books a ZERO on-hand row (note pre_count), so the unit's history shows the return. $note (the shop's parcel) is kept as
@@ -1566,7 +1567,7 @@ final class Reservations
                         $out[] = ['unit_id' => $id, 'result' => $u === null ? 'unknown_unit' : ($u['state'] === 'returned' ? 'already_returned' : 'not_shipped')];
                         continue;
                     }
-                    $ship = $ships[strtolower($id)] ?? ['id' => 0, 'parcel' => null];
+                    $ship = $ships[strtolower($id)] ?? ['id' => 0, 'pre_count' => false, 'parcel' => null];
                     if ($note !== $ship['parcel'] && preg_match(self::PARCEL_NOTE, (string) $note) === 1 && preg_match(self::PARCEL_NOTE, (string) $ship['parcel']) === 1) {
                         // another parcel's goods (a shop whose links were lost): the ones sent last are with the customer
                         $out[] = ['unit_id' => $id, 'result' => 'not_shipped'];
@@ -1600,7 +1601,7 @@ final class Reservations
                         $answered || $has => null,
                         $merged => 'item_merged',
                         $when === null || $earlyBad => 'time_unclear',
-                        $ownAt !== null && $early <= $ownAt => 'count_between',
+                        $ownAt !== null && $early <= $ownAt, self::otherCount($ship, $count, $sent) => 'count_between',
                         $joined !== null && $early <= $joined => 'item_merged',
                         default => null,
                     };
@@ -1647,6 +1648,20 @@ final class Reservations
             . "WHERE b.warehouse_id = ? AND b.sku_id = ? AND l.movement_type = 'count' AND NOT " . self::COUNT_PUT_BACK . ' ORDER BY l.effective_at DESC, l.id DESC LIMIT 1',
             [$warehouseId, $skuId]);
         return $r === null ? null : ['id' => (int) $r['id'], 'at' => (string) $r['effective_at'], 'own_at' => max((string) $r['effective_at'], (string) ($r['counted_at'] ?? ''))];
+    }
+
+    /**
+     * RW1: this dispatch was booked against another count than the one the figure stands on now: it took nothing off because a count had it out
+     * already, and that count was put back since; or it was told late and taken off although the count, by the item's own time, had it out. The figure
+     * is wrong by this unit then: nothing is added or left alone on it, the item is counted.
+     *
+     * @param array{id: int, pre_count: bool} $ship
+     * @param ?array{id: int, own_at: string} $count standingCount()
+     */
+    private static function otherCount(array $ship, ?array $count, ?string $sent): bool
+    {
+        $out = $count !== null && $sent !== null && $count['own_at'] >= $sent; // that count was taken after the goods had left
+        return $ship['pre_count'] ? !$out : $out && $ship['id'] > $count['id'];
     }
 
     /**

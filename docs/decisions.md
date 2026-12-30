@@ -26984,8 +26984,10 @@ nothing changes and a person looks (the shop's links were lost: that parcel's go
 not compared. (2) The last count is judged by when the item ITSELF was counted: a sheet may book a line up to ten minutes before its own time (CT3), so a count at
 00:04 can stand under 23:58, the day before the goods were back; the ten minutes, and the count CW asked for, are judged the same way. (3) Only the count the figure
 STANDS ON is looked at (`standingCount()`): the last one booked that was not put back (CT7: one line, or its whole sheet, whose cancellation books a copy of it). Never an
-older one that another replaced; and when the last one was put back the figure is that of before it, so the count before it is judged, or none. A label cancel (HY10)
-reads its last count and its answer by (2) and (3); it has no ten minutes and compares no parcel. A count put back AFTER the unit was marked back asks nobody again here: the page of the sheet says so to the person who puts it back ("count the item again").
+older one that another replaced; and when the last one was put back the figure is that of before it, so the count before it is judged, or none. (4) The dispatch itself was
+booked against another count than that one: told late, with nothing taken off because a count had it out already, and that count was put back since; or taken off although the count,
+by (2), had it out. The figure is wrong by the unit then: `count_between`, never added. A label cancel (HY10)
+reads its last count and its answer by (2), (3) and (4); it has no ten minutes and compares no parcel. A count put back AFTER the unit was marked back asks nobody again here: the page of the sheet says so to the person who puts it back ("count the item again").
 
 **RW2. What came back costs its order nothing (`Profit\MoneyReturns`; MC5 narrowed).** Read from CW's own units, never sent by the shop; one order's by the start of
 its unit ids, for every letter, so a snapshot reads the same however much came back in the shop. A money row's number is its
@@ -27008,8 +27010,9 @@ for: one count is enough. The other ways round are never added
 to either: stock of another item that came onto this one since `earliest` (a merge into it, or a merge undone back to it) asks when the unit
 would have been added: that item's last count may have the goods. No count from before the last merge has the goods for sure, also when CW asked before
 that merge (it has one of the two items only). A person's "the figure already has them" is about the figure it was said of, and of the count that one stood on (kept
-with the question: `accepted_count_id`): counted since, or that count put back, or the items joined or taken apart: it says nothing any more, and CW judges, or asks, again.
-Known and left: a merge undone to a NEW item (not back to the one that was sent) asks on the kept item, so the new one stays short until it is counted. When items were joined is read from the applied decisions (`match_decision`), not from the
+with the question: `accepted_count_id`): counted since, or that count put back, or the items joined or taken apart: it says nothing any more, and CW judges, or asks, again. Accepting is refused (409 `count_put_back`) once
+the count CW asked about was put back: the person may still have the figure of before on the screen.
+Known and left: a combined figure accepted, then the merge undone before the shop's next try: the kept item's answer stands (its count was taken with both). A merge undone to a NEW item (not back to the one that was sent) asks on the kept item, so the new one stays short until it is counted. When items were joined is read from the applied decisions (`match_decision`), not from the
 ledger: a merge with nothing to move books no row. (A website's return still books on the item it was sold as.)
 
 **RW5. No taking back.** CW has no "un-return": a wrong press is a count of the item. The unit stays `returned`; the parcel sent again is a new commit with new units.

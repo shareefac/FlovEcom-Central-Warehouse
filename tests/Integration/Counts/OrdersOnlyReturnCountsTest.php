@@ -351,4 +351,74 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
         $this->countedUnder($a, 8, '2026-09-26T16:58:00Z', '2026-09-26T17:05:00Z');
         self::assertSame(['unshipped_pre_count', 8], [$this->cancel($site, '2026-09-26T16:59:00Z'), $this->onHand($a)], 'counted after the cancel: only the hold returns');
     }
+
+    /** Order W701.1: one unit that left at 12:00 and is only told of later (CW was away, or the shop's run was late); 5 on the shelf before. */
+    private function late(callable $meanwhile): array
+    {
+        $site = $this->site('hayativapes', 'shadow');
+        self::$db->exec("UPDATE channel SET kind = 'orders_only' WHERE id = ?", [$site->channelId]);
+        $a = $this->item('strict', 5);
+        $this->ok($this->commit($site, 'W701.1', [self::line((string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$a]), 'W701.1.1')], 'unreserved'));
+        $undo = $meanwhile($a);
+        $this->ok($this->res->ship($site, 'W701.1', ['W701.1.1'], '2026-09-26T12:00:00Z', $this->key('ship'), 'wp:9'));
+        return [$site, $a, $undo];
+    }
+
+    private function lateBack(Caller $site): string
+    {
+        return (string) $this->ok($this->res->returnUnits($site, 'W701.1', ['W701.1.1'], $this->key('back'), self::AT, self::EARLY, 'wp:9'))->body['units'][0]['result'];
+    }
+
+    private function lateCancel(Caller $site, string $at, string $early): string
+    {
+        return (string) $this->ok($this->res->unship($site, 'W701.1', ['W701.1.1'], $at, $this->key('unship'), $early))->body['units'][0]['result'];
+    }
+
+    /** The count of 4 had the parcel out already, so telling of it took nothing off; then that count is put back: 5, and one of them is not there. */
+    public function testADispatchWhoseCountWasPutBackIsNotAddedOnTop(): void
+    {
+        $sc = $this->staffUser('stock_controller');
+        foreach (['back', 'cancel'] as $way) {
+            [$site, $a, $sheet] = $this->late(fn (int $a): int => $this->counted($sc, $a, 4, '2026-09-26T12:30:00Z'));
+            self::assertSame(4, $this->onHand($a));
+            $this->reviews->rejectLine($sc, $sheet, 1, 'counted the wrong shelf');
+            self::assertSame(5, $this->onHand($a));
+            $again = fn (): string => $way === 'back' ? $this->lateBack($site) : $this->lateCancel($site, self::AT, self::EARLY);
+            $this->now = new \DateTimeImmutable('2026-09-26T17:01:00Z');
+            self::assertSame(['needs_count', 5], [$again(), $this->onHand($a)], "{$way}: 6 would be one too many");
+            $this->counted($sc, $a, 5, '2026-09-26T18:00:00Z');
+            self::assertSame([$way === 'back' ? 'returned_pre_count' : 'unshipped_pre_count', 5], [$again(), $this->onHand($a)], $way);
+            $this->tearDown();
+            $this->setUp();
+            $sc = $this->staffUser('stock_controller');
+        }
+    }
+
+    /** Sent 12:00, its label cancelled 12:02, counted 12:04 with the unit on the shelf (booked under 11:58); all of it told to CW afterwards. */
+    public function testALateDispatchAndItsCancelRoundACountUnderAnEarlierTime(): void
+    {
+        [$site, $a] = $this->late(function (int $a): void {
+            $this->countedUnder($a, 5, '2026-09-26T11:58:00Z', '2026-09-26T12:04:00Z');
+        });
+        self::assertSame(4, $this->onHand($a), 'the dispatch is judged by the booked time, as ever');
+        self::assertSame(['needs_count', 4], [$this->lateCancel($site, '2026-09-26T12:02:00Z', '2026-09-26T12:01:00Z'), $this->onHand($a)], '5 are there, so 4 may not stay unseen');
+        $this->counted($this->staffUser('stock_controller'), $a, 5, '2026-09-26T13:00:00Z');
+        self::assertSame(['unshipped_pre_count', 5], [$this->lateCancel($site, '2026-09-26T12:02:00Z', '2026-09-26T12:01:00Z'), $this->onHand($a)]);
+    }
+
+    /** A person has the question of a figure of 8 open; somebody else puts that count back. "It already has them" is refused: nobody said it of 7. */
+    public function testAnAnswerAboutACountThatWasPutBackIsRefused(): void
+    {
+        [$site, $a] = $this->sent();
+        $sc = $this->staffUser('stock_controller');
+        $this->counted($sc, $a, 7, '2026-09-26T14:00:00Z');
+        $sheet = $this->counted($sc, $a, 8, '2026-09-26T17:05:00Z');
+        self::assertSame('needs_count', $this->back($site));
+        $open = (int) $this->reviews->open()['engine'][0]['id'];
+        $this->reviews->rejectLine($sc, $sheet, 1, 'counted the wrong shelf');
+        self::refusedWith('count_put_back', fn () => $this->reviews->acceptEngine($sc, $open, 'the 8 have it'));
+        self::assertSame(['needs_count', 7], [$this->back($site), $this->onHand($a)]);
+        $this->counted($sc, $a, 8, '2026-09-26T18:30:00Z');
+        self::assertSame(['returned_pre_count', 8], [$this->back($site), $this->onHand($a)]);
+    }
 }
