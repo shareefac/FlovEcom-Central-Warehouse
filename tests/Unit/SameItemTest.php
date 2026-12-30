@@ -948,6 +948,65 @@ final class SameItemTest extends TestCase
         self::assertSame([[], []], $said($bottle, $lost('Lost Mary BM6000 Refill Bottle 10ml - Cherry Ice 20mg', 'nic_salt')), 'the same bottle');
     }
 
+    /** The third outside review (30 Dec 2026): each of these was a filled "Yes" for another product, or a sentence that was not true. */
+    public function testWhatTheThirdReviewFound(): void
+    {
+        $falcon = static fn (string $list, string $mine, string $variant = ''): array => ["HorizonTech Falcon Coils {$list}", $variant === '' ? "HorizonTech Falcon Coils {$list}" : $variant, 'HorizonTech', [['Type', $mine, 1]]];
+        $coil = static fn (string $list, string $its): array => ["HorizonTech Falcon Coils {$list} - {$its}", 'HorizonTech', null, 'horizontech falcon', 'coil', null, null, null, null, null];
+        $smok = static fn (string $list, string $mine): array => ["SMOK Novo Pods {$list}", "SMOK Novo Pods {$list}", 'Smok', [['Resistance', $mine, 1]]];
+        $novo = static fn (string $name): array => ["SMOK Novo Pods {$name}", 'Smok', null, 'smok novo', 'refill_pod_cartridge', null, null, null, null, null];
+        $killa = static fn (string $name, string $value): array => ['Killa Nicotine Pouches', 'Killa Banana Ice Nicotine Pouches', 'Killa', [['Flavour', 'Banana Ice', 1], [$name, $value, 1]]];
+        $pouch = static fn (string $mg): array => ["Killa Banana Ice Nicotine Pouches {$mg}", 'Killa', null, 'killa', 'other', null, 'banana ice', null, null, null];
+        $berry = static fn (string $mix): array => ['Strawberry E-liquid 10ml by Vampire Vape', 'Strawberry E-liquid 10ml by Vampire Vape 6mg', 'Vampire Vape', [['Flavour', 'Strawberry', 1], ['PG/VG', $mix, 0]]];
+        $vampire = static fn (string $mix): array => ["Strawberry E-liquid 10ml by Vampire Vape {$mix} 6mg", 'Vampire Vape', 6, 'vampire', 'e_liquid', 'freebase', 'strawberry', 10, null, null];
+        $xlim = static fn (string $name, string $line): array => [$name, 'OXVA', null, $line, 'pod_kit', null, 'black', 2, null, null];
+        $caps = static fn (string $model): array => ["UWELL {$model} POD KIT", "UWELL {$model} POD KIT BLACK", 'Uwell', [['Colour', 'BLACK', 1]]];
+        $kit = static fn (string $name): array => [$name, 'Uwell', null, 'uwell', 'pod_kit', null, 'black', null, null, null];
+        self::assertLooks([
+            // a page's list of two models, and a list only the page has
+            ['other', ...$falcon('F1/F2', 'F1 0.2ohm'), $coil('F1/F2', 'F2 0.2ohm'), false],
+            ['same', ...$falcon('F1/F2', 'F1 0.2ohm'), $coil('F1/F2', 'F1 0.2ohm'), true],
+            ['other', ...$falcon('F1/F2/F3', 'F1 0.2ohm', '0.2ohm'), $coil('F1/F2/F3', 'F2 0.2ohm'), false],
+            // a decimal comma
+            ['other', ...$smok('1,2/0,8ohm', '1,2'), $novo('1,2/0,8ohm - 0,8ohm'), false],
+            ['same', ...$smok('1,2/0,8ohm', '0,8'), $novo('1.2/0.8ohm - 0.8ohm'), true],
+            ['other', ...$killa('Strength (mg/pouch)', '9,6'), $pouch('6mg/pouch'), false],
+            ['same', ...$killa('Strength (mg/pouch)', '9,6'), $pouch('9.6mg/pouch'), true],
+            // "10,000 puffs" and "25,000" are no decimal commas
+            ['same', 'Hayati Pro Max 10,000 Mango', 'Hayati Pro Max 10,000 Mango 20mg', 'Hayati', [], ['Hayati Pro Max 10000 Mango 20mg', 'Hayati', 20, 'hayati pro max', 'prefilled_pod', null, 'mango', null, 10000, null], true],
+            // the field's name says per gram though its value says mg
+            ['near', ...$killa('Strength (mg/g)', '16mg'), $pouch('16mg/pouch'), false],
+            ['same', ...$killa('Strength (mg/g)', '16mg'), $pouch('16mg/g'), true],
+            // a mix written with another sign
+            ['near', ...$berry('70-30'), $vampire('70VG/30PG'), false],
+            ['same', ...$berry('30-70'), $vampire('70VG/30PG'), true],
+            // the 2 of "2ml" is not the page's "Pro 2"
+            ['same', 'OXVA XLIM Pro 2 Pod Kit | 2ml', 'OXVA XLIM Pro Pod Kit 2ml - Black', 'OXVA', [['Colour', 'Black', 1]], $xlim('Black OXVA XLIM Pro Pod Kit 2ml', 'oxva xlim pro'), false],
+            ['same', 'OXVA XLIM Pro Pod Kit | 2ml', 'OXVA XLIM Pro Pod Kit 2ml - Black', 'OXVA', [['Colour', 'Black', 1]], $xlim('Black OXVA XLIM Pro Pod Kit 2ml', 'oxva xlim pro'), true],
+            // a pod kit sold with a bottle is a pod kit
+            ['near', 'Lost Mary BM6000 Prefilled Pod Kit with 10ml Refill Bottle', 'Lost Mary BM6000 Prefilled Pod Kit with 10ml Refill Bottle', 'Lost Mary', [['Flavour', 'Cherry Ice', 1]],
+                ['Cherry Ice Lost Mary BM6000 Disposable Vape 10ml', 'Lost Mary', null, 'lost mary bm6000', 'disposable', null, null, null, null, null], false],
+            // comes filled | people fill it ("Refill Pods" say nothing: the stores call prefilled ones so)
+            ['near', 'Elf Bar ELFA Prefilled Pods', 'Elf Bar ELFA Prefilled Pods', 'Elf Bar', [['Colour', 'Black', 1]], ['Elf Bar ELFA Refillable Pods', 'Elf Bar', null, 'elf bar elfa', 'refill_pod_cartridge', null, null, null, null, null], false],
+            ['same', 'IVG Pro 12 Refill Pods', 'IVG Pro 12 Classic Menthol Refill Pods | 0mg', 'IVG', [['Flavour', 'Classic Menthol', 1]],
+                ['IVG Pro 12 Prefilled Pod - Classic Menthol | 0mg', 'IVG', 0, 'ivg pro 12', 'prefilled_pod', null, 'classic menthol', null, null, null], true],
+        ]);
+        // pods sold with coils are pods whatever word of the name the card's kind was read from
+        $nord = static fn (string $name, ?string $form): array => [$name, 'Smok', null, 'smok nord', $form, null, null, null, null, null];
+        foreach ([null, 'coil', 'refill_pod_cartridge'] as $form) {
+            self::assertLooks([
+                ['same', 'SMOK Nord Mesh Pods With Coils', 'SMOK Nord Mesh Pods With Coils 0.6ohm', 'Smok', [['Resistance', '0.6ohm', 1]], $nord('SMOK Nord Mesh Coils 0.6ohm', $form === null ? null : 'coil'), false],
+                ['same', 'SMOK Nord Mesh Pods', 'SMOK Nord Mesh Pods 0.6ohm', 'Smok', [['Resistance', '0.6ohm', 1]], $nord('SMOK Nord Mesh Pods With Coils 0.6ohm', $form), true],
+                ['same', 'SMOK Nord Mesh Coils', 'SMOK Nord Mesh Coils 0.6ohm', 'Smok', [['Resistance', '0.6ohm', 1]], $nord('SMOK Nord Mesh Pods With Coils 0.6ohm', $form), false],
+            ]);
+        }
+        // the sentence says the whole list of the other name, not a value the option has too
+        $said = static fn (array $p, array $s): array => SameItem::diff(self::compare(self::option(...$p), self::item($s)));
+        self::assertSame(['values' => [['0.8ohm', '0.8ohm or 1.2ohm']]], $said($smok('0.8ohm | 1.2ohm', '0.8ohm'), $novo('0.8ohm | 1.2ohm')));
+        self::assertSame(['values' => [['10mg', '10mg or 20mg']]], $said(['Elux Legend Nic Salt 10ml', 'Elux Legend Nic Salt 10ml - 10mg', 'Elux', [['Nicotine Strength', '10mg', 1]]],
+            ['10mg Elux Legend Nic Salt 10ml (20mg | 10mg)', 'Elux', 20, 'elux legend', 'nic_salt', null, null, 10, null, null]));
+    }
+
     public function testWordsBothSidesSayAreNotComparedLetterByLetter(): void
     {
         // Sixty words of eight letters, all alike but for two: never every word against every other one. (The fastest of five: a busy machine is not the code.)
