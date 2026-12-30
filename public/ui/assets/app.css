@@ -3341,6 +3341,7 @@ form.ap-show .btn { min-height: 40px; }
 .rd-inbox .ap-next { flex: 1 1 12rem; text-align: left; }
 @media (max-width: 699.98px) {
   .rd-inbox .ap-list { max-width: none; }
+  .rd-inbox .ap-next { flex-basis: 100%; }
   .rd-inbox .ap-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   form.ap-show select { height: 44px; }
 }
