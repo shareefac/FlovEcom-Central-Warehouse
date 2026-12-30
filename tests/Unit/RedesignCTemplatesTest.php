@@ -159,6 +159,16 @@ final class RedesignCTemplatesTest extends TestCase
         self::assertStringContainsString('.rd-inbox .ap-next { flex-basis: 100%; }', $block, 'the phone rule stands after the wide one');
     }
 
+    /** Where the list and the record do not fit side by side (a window under 1,024 px) the record stands over the list, not under its last row (CW-1333, 30 Dec 2026). */
+    public function testInANarrowWindowTheRecordStandsOverTheList(): void
+    {
+        $css = (string) file_get_contents(__DIR__ . '/../../public/ui/assets/app.css');
+        $side = strpos($css, '.ap-record { flex: 999 1 460px;');
+        self::assertNotFalse($side);
+        $narrow = strpos($css, "@media (max-width: 1023.98px) {\n  .ap-list { flex-basis: 100%; }\n  .ap-record { flex-basis: 100%; order: -1; }\n}\n", $side);
+        self::assertNotFalse($narrow, 'the narrow rule stands after the wide one');
+    }
+
     /** RD-C13: Approvals' Show = kind, kept through an answer; Next at the left of the answers. */
     public function testApprovalsShowsOneKindAndKeepsItThroughAnAnswer(): void
     {
