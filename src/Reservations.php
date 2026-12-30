@@ -1596,18 +1596,19 @@ final class Reservations
                     // the count was taken with every item's stock on the figure
                     $whole = $count !== null && ($joined === null || $ownAt > $joined);
                     $answered = $review !== null && ($review['resolution'] === 'accepted' || ($whole && $count['id'] > (int) $asked['ledger_id'] && $ownAt > (string) $asked['event_at']));
-                    $has = $whole && $near !== null && !$earlyBad && $ownAt > $near && (!$merged || $joined !== null); // merged without a decision: nobody knows when
+                    $other = self::otherCount($ship, $count, $sent);
+                    $has = $whole && $near !== null && !$earlyBad && !$other && $ownAt > $near && (!$merged || $joined !== null); // merged without a decision: nobody knows when
                     $why = match (true) {
                         $answered || $has => null,
                         $merged => 'item_merged',
                         $when === null || $earlyBad => 'time_unclear',
-                        $ownAt !== null && $early <= $ownAt, self::otherCount($ship, $count, $sent) => 'count_between',
+                        $other, $ownAt !== null && $early <= $ownAt => 'count_between',
                         $joined !== null && $early <= $joined => 'item_merged',
                         default => null,
                     };
                     if ($why !== null) {
                         $detail = ['unit_id' => $id, 'reason' => $why, 'at' => $atDb, 'earliest' => $early, 'dispatched_at' => $sent, 'counted_at' => $ownAt,
-                            'ship_ledger_id' => $shipId, 'event_at' => $when ?? $nowDb,
+                            'count_id' => $count['id'] ?? 0, 'ship_ledger_id' => $shipId, 'event_at' => $when ?? $nowDb,
                             'ledger_id' => (int) ($this->db->value('SELECT MAX(id) FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ?', [$wh, $sku]) ?? 0)];
                         if ($review === null) {
                             $this->closeQuestion(self::REVIEW_BACK, $u['channel_id'], $id, $shipId, 'moved', "items were joined or taken apart since: asked again on today's item (key {$idemKey})");

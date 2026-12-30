@@ -406,6 +406,34 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
         self::assertSame(['unshipped_pre_count', 5], [$this->lateCancel($site, '2026-09-26T12:02:00Z', '2026-09-26T12:01:00Z'), $this->onHand($a)]);
     }
 
+    /** The same with goods marked back: out 12:00, back 12:02, counted 12:14 with them (booked under 11:58: a sheet of many times may reach further back), the dispatch told last. */
+    public function testALateDispatchIsAskedAboutAlsoWhenTheCountIsWellAfterTheGoods(): void
+    {
+        [$site, $a] = $this->late(function (int $a): void {
+            $this->countedUnder($a, 5, '2026-09-26T11:58:00Z', '2026-09-26T12:04:00Z');
+            self::assertSame(1, self::$db->exec("UPDATE count_sheet_line SET counted_at = '2026-09-26 12:14:00.000000' WHERE sku_id = ?", [$a]));
+        });
+        $back = fn (): string => (string) $this->ok($this->res->returnUnits($site, 'W701.1', ['W701.1.1'], $this->key('back'), '2026-09-26T12:02:00Z', '2026-09-26T12:00:00Z', 'wp:9'))->body['units'][0]['result'];
+        self::assertSame(['needs_count', 4], [$back(), $this->onHand($a)], '5 are there');
+        $this->counted($this->staffUser('stock_controller'), $a, 5, '2026-09-26T13:00:00Z');
+        self::assertSame(['returned_pre_count', 5], [$back(), $this->onHand($a)]);
+    }
+
+    /** Two sheets say the same time for the item: the answer is about the one CW asked about, not about its time. */
+    public function testAnAnswerAboutACountThatWasPutBackIsRefusedAlsoAtTheSameTime(): void
+    {
+        [$site, $a] = $this->sent();
+        $sc = $this->staffUser('stock_controller');
+        $this->counted($sc, $a, 7, '2026-09-26T14:05:00Z');
+        $sheet = $this->counted($sc, $a, 8, '2026-09-26T14:05:00Z');
+        $this->now = new \DateTimeImmutable('2026-09-26T17:01:00Z');
+        self::assertSame(['needs_count', 8], [$this->back($site), $this->onHand($a)]);
+        $open = (int) $this->reviews->open()['engine'][0]['id'];
+        $this->reviews->rejectLine($sc, $sheet, 1, 'counted the wrong shelf');
+        self::refusedWith('count_put_back', fn () => $this->reviews->acceptEngine($sc, $open, 'the 8 have it'));
+        self::assertSame(7, $this->onHand($a));
+    }
+
     /** A person has the question of a figure of 8 open; somebody else puts that count back. "It already has them" is refused: nobody said it of 7. */
     public function testAnAnswerAboutACountThatWasPutBackIsRefused(): void
     {
