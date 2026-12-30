@@ -147,6 +147,18 @@ final class RedesignCTemplatesTest extends TestCase
             array_values(array_intersect_key(Words::RD_REPORTS, array_flip(['stock_value', 'stock_by_store', 'slow_stock', 'low_stock', 'sales_by_store', 'duty', 'reorder']))));
     }
 
+    /** On a phone "Next: ..." has a line of its own (CW-1333, seen on 30 Dec 2026): beside it the main answer was 58 px wide and three lines high. */
+    public function testOnAPhoneNextStandsOverTheAnswers(): void
+    {
+        $css = (string) file_get_contents(__DIR__ . '/../../public/ui/assets/app.css');
+        $wide = strpos($css, '.rd-inbox .ap-next { flex: 1 1 12rem;');
+        self::assertNotFalse($wide);
+        $phone = strpos($css, "@media (max-width: 699.98px) {\n", $wide);
+        self::assertNotFalse($phone);
+        $block = substr($css, $phone, (int) strpos($css, "\n}\n", $phone) - $phone);
+        self::assertStringContainsString('.rd-inbox .ap-next { flex-basis: 100%; }', $block, 'the phone rule stands after the wide one');
+    }
+
     /** RD-C13: Approvals' Show = kind, kept through an answer; Next at the left of the answers. */
     public function testApprovalsShowsOneKindAndKeepsItThroughAnAnswer(): void
     {
