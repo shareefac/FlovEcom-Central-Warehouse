@@ -26978,8 +26978,14 @@ minutes only AFTER `at`: a count shortly before `earliest` cannot have the goods
 `earliest` and `note` of its body are not read. A question ends with the dispatch it is about: a unit marked back closes both (this one, and the
 `orders_only_return` of a label cancel that waits), as `counted`, or as `returned` when no count was needed after all; a label cancel or an undo that goes
 through closes this one (`unshipped`). So nobody is asked to count for goods that will never be marked back.
+Made exact after the outside review of 30 Dec 2026: (1) a `note` that names another parcel ("wp:<id>") than the unit's newest dispatch does is `not_shipped`:
+nothing changes and a person looks (the shop's links were lost: that parcel's goods are not what the customer has now). A dispatch or a return with no such note is
+not compared. (2) The last count is judged by when the item ITSELF was counted: a sheet may book a line up to ten minutes before its own time (CT3), so a count at
+00:04 can stand under 23:58, the day before the goods were back. (3) A count that was put back (CT7: one line, or its whole sheet, whose cancellation books a copy
+of it) answers no question and has no goods: `needs_count`, until the item is counted again.
 
-**RW2. What came back costs its order nothing (`Profit\MoneyReturns`; MC5 narrowed).** Read from CW's own units, never sent by the shop. A money row's number is its
+**RW2. What came back costs its order nothing (`Profit\MoneyReturns`; MC5 narrowed).** Read from CW's own units, never sent by the shop; one order's by the start of
+its unit ids, for every letter, so a snapshot reads the same however much came back in the shop. A money row's number is its
 position in the line and a unit's is not (cancelled and paid again, it passes the quantity), so they are paired by COUNT per shop order line: as many rows as units
 came back, the highest first (a refund stands on the last rows), and never more than the line's rows that are not cancelled less its units still allocated or
 shipped: a line that was packed again keeps the cost of the goods the customer has. The sale does not move: money back is the refund's. So PR145's "a unit back
@@ -26995,7 +27001,9 @@ count says whether the goods were in one. So always `needs_count` on the KEPT it
 unit is back and nothing is added. An open question moves along with a merge, and a count of the kept item taken after the merge answers it, before or after the
 question moved: one count is enough. The other ways round are never added to either: a question that stands on another item than today's (the merge was undone)
 moves back and asks again, and stock of another item that came onto this one since `earliest` (a merge into it, or a merge undone back to it) asks when the unit
-would have been added: that item's last count may have the goods. When items were joined is read from the applied decisions (`match_decision`), not from the
+would have been added: that item's last count may have the goods. A count answers only when it was taken after the last merge into the item, also when CW asked after
+that merge (a count from before it, made final late, has one of the two items only). A person's "the figure already has them" is about the item it was said of: when
+the unit stands on another item since, the question opens again. When items were joined is read from the applied decisions (`match_decision`), not from the
 ledger: a merge with nothing to move books no row. (A website's return still books on the item it was sold as.)
 
 **RW5. No taking back.** CW has no "un-return": a wrong press is a count of the item. The unit stays `returned`; the parcel sent again is a new commit with new units.

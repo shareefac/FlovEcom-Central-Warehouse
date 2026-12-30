@@ -118,6 +118,8 @@ final class Reservations
     public const REVIEW_LATE = 'orders_only_late';
     /** CW-1327 (RW1): goods of a sent order came back and the item's figure may have them already: count the item (accept only). */
     public const REVIEW_BACK = 'orders_only_back';
+    /** The note of these shops' dispatches and returns that names the parcel; another one is not compared (returnOrdersOnly()). */
+    private const PARCEL_NOTE = '/^wp:[0-9]{1,10}$/D';
     /** RW1: this `count` row (alias l) was taken back: its sheet line, or its whole sheet; or it is the copy that a cancelled sheet booked. */
     private const COUNT_PUT_BACK = 'EXISTS (SELECT 1 FROM document d LEFT JOIN count_sheet_line c ON c.document_id = d.id AND c.sku_id = l.sku_id '
         . "WHERE d.id = l.document_id AND (d.status = 'reversed' OR d.reverses_id IS NOT NULL OR c.reversal_document_id IS NOT NULL))";
@@ -1518,7 +1520,7 @@ final class Reservations
      * CW-1327 (docs/decisions.md RW1, RW4): goods of a sent order of an orders_only shop are back, decided per unit UNDER THE ITEM'S BALANCE
      * LOCK like unshipOrdersOnly(). `at` = when a person said so, `earliest` = from when they may have been on the shelf (never before the unit's
      * dispatch; missing = its dispatch). A count that was put back (one line, or its whole sheet) is no count here. Per shipped unit:
-     *   - $note names another parcel than the one it was last sent in: NOTHING changes -> `not_shipped` (a person looks);
+     *   - $note names another parcel (PARCEL_NOTE) than the one it was last sent in: NOTHING changes -> `not_shipped` (a person looks);
      *   - CW asked for a count of this dispatch before, and the item was counted since (booked after the ask, taken after the review's event and
      *     after the last merge into the item) or a person accepted the question ("the figure already has them") about this same item: nothing
      *     added -> `returned_pre_count`;
@@ -1558,7 +1560,7 @@ final class Reservations
                         continue;
                     }
                     $ship = $ships[strtolower($id)] ?? ['id' => 0, 'parcel' => null];
-                    if ($note !== null && $ship['parcel'] !== null && $ship['parcel'] !== $note) {
+                    if ($note !== $ship['parcel'] && preg_match(self::PARCEL_NOTE, (string) $note) === 1 && preg_match(self::PARCEL_NOTE, (string) $ship['parcel']) === 1) {
                         // another parcel's goods (a shop whose links were lost): the ones sent last are with the customer
                         $out[] = ['unit_id' => $id, 'result' => 'not_shipped'];
                         continue;
@@ -1599,7 +1601,7 @@ final class Reservations
                         } elseif ($moved) {
                             // merged, or a merge undone, after CW asked: the question goes along, to a count of today's item from now on; one that a
                             // person had accepted is open again
-                            $this->db->exec("UPDATE count_review SET sku_id = ?, detail = ?, status = 'open', resolution = NULL, resolved_by = NULL, resolved_at = NULL WHERE id = ?",
+                            $this->db->exec("UPDATE count_review SET sku_id = ?, detail = ?, status = 'open', resolution = NULL, resolved_by = NULL, resolved_at = NULL, note = NULL WHERE id = ?",
                                 [$sku, Idempotency::json($detail), (int) $review['id']]);
                         }
                         $out[] = ['unit_id' => $id, 'result' => 'needs_count'];

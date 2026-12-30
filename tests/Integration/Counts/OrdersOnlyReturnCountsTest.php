@@ -142,6 +142,7 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
         self::assertSame('needs_count', $this->back($site), 'that answer was about the other item\'s figure');
         self::assertSame([[$a, 'open', null, 'item_merged']], self::questions());
         self::assertContains($a, array_column($this->reviews->open()['engine'], 'sku_id'), 'and staff see it on the list');
+        self::assertNull(self::$db->value("SELECT note FROM count_review WHERE source = 'orders_only_back'"), 'without the words of the old answer (the audit has them)');
         self::assertSame([7, 'shipped'], [$this->onHand($a), $this->unitState($site, 'W700.1.1')]);
         $this->book('count', $a, 8, 'MAIN', '2026-09-26T17:59:00Z');
         self::assertSame('returned_pre_count', $this->back($site));
