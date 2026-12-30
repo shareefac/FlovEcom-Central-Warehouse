@@ -278,9 +278,10 @@ final class SameItem
         $side = self::read($variant === '' ? $product : $variant, $page, $known, $facts, $card, $family);
         $side['own'] = self::chosen($choices, $side['values']);
         // The page's name is left out: what it says of the model, for ItemSuggestions::differs().
-        $side['page'] = $page !== '' || $variant === '' || $product === '' ? [] : self::pageModel($product, array_merge($side['seq'], ...array_values($side['values'])));
+        $side['page'] = $page !== '' || $variant === '' || $product === '' ? [] : self::pageModel($product, array_merge($side['seq'], array_filter(array_merge(...array_values($side['values'])), static fn (string $x): bool => strlen($x) > 1)));
         $side['sort'] = self::sort($variant, $product, $card['form'] ?? null);
-        $side['picked'] = self::picked($variant === '' ? $product : $variant, implode(' | ', $choices));
+        $side['fill'] = self::fill($variant) ?? self::fill($product);
+        $side['picked'] = self::picked(($page === '' ? '' : $page . ' - ') . ($variant === '' ? $product : $variant), implode(' | ', $choices));
         return $side;
     }
 
@@ -294,7 +295,8 @@ final class SameItem
     {
         $chosen = array_column(self::words(self::values($choice)[1]), 't');
         $rest = self::values($name)[1];
-        if ($chosen === [] || preg_match_all('~[\w.+-]+(?:(?:\s*/\s*[\w.+-]+){2,}|(?:\s*\|\s*[\w.+-]+){2,})~u', $rest, $m) < 1) {
+        // (three or more of any words, or models of a letter and a number: "F1/F2"; two words may be one name: "Fruit Bomb/Cola")
+        if ($chosen === [] || preg_match_all('~[\w.+-]+(?:(?:\s*/\s*[\w.+-]+){2,}|(?:\s*\|\s*[\w.+-]+){2,})|\b[a-z]{1,3}\d{1,2}\s*[/|]\s*[a-z]{1,3}\d{1,2}\b~iu', $rest, $m) < 1) {
             return [];
         }
         $said = array_count_values(array_column(self::words($rest), 't'));
@@ -305,19 +307,22 @@ final class SameItem
     }
 
     /**
-     * An attribute's value with what only its name says of the number: "PG/VG" = "70/30" is 30VG, "Strength (mg/g)" = "16" is 16mg/g, "Resistance" =
-     * "1.2" is 1.2ohm.
+     * An attribute's value with what only its name says of the number: "PG/VG" = "70/30" (or "70-30") is 30VG, "Strength (mg/g)" = "16" (or "16mg") is
+     * 16mg/g, "Resistance" = "1.2" is 1.2ohm.
      */
     private static function withUnit(string $name, string $value): string
     {
-        if (preg_match('~^\d\d\s*/\s*\d\d$~', $value) === 1 && preg_match('~\b[vp]g\s*/\s*[vp]g\b~i', $name, $m) === 1) {
+        if (preg_match('~^\d\d\s*%?\s*[/:-]\s*\d\d\s*%?$~', $value) === 1 && preg_match('~\b[vp]g\s*/\s*[vp]g\b~i', $name, $m) === 1) {
             return $m[0] . ' ' . $value;
         }
-        if (preg_match('/^\d+(?:[.,]\d+)?$/', $value) !== 1) {
+        if (preg_match('/^(\d+(?:[.,]\d+)?)\s*(mg)?$/i', $value, $n) !== 1) {
             return $value;
         }
         if (preg_match('~\bmg\s*/\s*(?:g|ml|gram|pouch|portion)\b~i', $name, $m) === 1) {
-            return $value . $m[0];
+            return $n[1] . $m[0];
+        }
+        if (isset($n[2])) {
+            return $value;
         }
         return $value . (preg_match('/resist|ohm/i', $name) === 1 ? 'ohm' : '');
     }
@@ -366,28 +371,29 @@ final class SameItem
         $side['own'] = array_map(static fn (array $v): string => (string) end($v), array_diff_key(array_intersect_key($side['values'], array_flip(self::OWN)), $side['listed']));
         $side['page'] = $side['picked'] = [];
         $side['sort'] = self::sort($name, '', $s['form'] ?? null);
+        $side['fill'] = self::fill($name);
         return $side;
     }
 
     /**
-     * Whether a thing is a disposable or a kit / pods for one, with how its name says it; null when its name says both or nothing, or a bottle. The card's word
-     * is taken for a kit or pods only: "disposable" stands on many cards of kits.
+     * Whether a thing is a disposable or a kit / pods for one, with how its name says it; null when its name says both or nothing, or only a bottle ("Pod Kit with
+     * 10ml Refill Bottle" is a kit). The card's word is taken for a kit or pods only: "disposable" stands on many cards of kits.
      *
      * @return array{0: string, 1: string}|null
      */
     private static function sort(string $name, string $page, mixed $form): ?array
     {
         foreach ([$name, $page] as $text) {
-            if (self::isBottle($text)) {
-                return null; // a liquid is neither
-            }
-            $t = Text::tokens($text);
+            $t = Text::tokens(preg_replace(self::BOTTLE, ' ', $text) ?? $text);
             $once = array_intersect($t, ['disposable', 'disposables']) !== [];
             $kit = array_intersect($t, ['kit', 'kits']) !== [];
             // ("Prefilled Disposable" is a disposable)
             $pods = array_intersect($t, ['pod', 'pods', 'refill', 'refills', 'refillable', 'cartridge', 'cartridges']) !== [] || (!$once && in_array('prefilled', $t, true));
             if ($once || $kit || $pods) {
                 return $once === ($kit || $pods) ? null : ($once ? ['once', 'disposable'] : ['kit', $kit ? ($pods ? 'pod kit' : 'kit') : 'pods']);
+            }
+            if (self::isBottle($text)) {
+                return null; // a liquid is neither
             }
         }
         return match ($form) {
@@ -397,11 +403,18 @@ final class SameItem
         };
     }
 
+    /** Whether a name says that the thing comes filled or that people fill it; null when it says neither, or both. ("Refill Pods" say nothing: the stores call prefilled ones so.) */
+    private static function fill(string $name): ?string
+    {
+        $full = preg_match('/\bpre[\s-]?filled\b/iu', $name) === 1;
+        return $full === (preg_match('/\brefillable\b/iu', $name) === 1) ? null : ($full ? 'prefilled' : 'refillable');
+    }
+
     /**
      * The model numbers and modifiers ("Pro", "2") a page's name says and the option's own name leaves out. A part of it that is a list ("Q4 | M4 | X6",
      * "F1/F2/F3") names the other options' models: not read. A sign with nothing but quantities or empty words beside it makes no list ("Pro 2 Pod Kit | 2ml").
      *
-     * @param list<string> $said the option's own words and quantities ("Range 100" of a 100ml bottle)
+     * @param list<string> $said the option's own words and quantities ("Range 100" of a 100ml bottle; of one digit none: "Pro 2" is not the 2 of 2ml)
      * @return list<array<string, mixed>>
      */
     private static function pageModel(string $page, array $said): array
@@ -525,9 +538,11 @@ final class SameItem
         $w = preg_replace('/\b(?:e[\s-]*liquids?|e[\s-]*juice|vape\s*juice|(?:type|usb)[\s-]*c)\b/iu', ' ', $w) ?? $w;
         $w = preg_replace("/'(?=s\\b)/iu", '', $w) ?? $w;
         $w = self::mixLetters(preg_replace(self::BOTTLE, '$1', $w) ?? $w);
+        // "0,8ohm", "1,2/0,8ohm", "9,6mg": a decimal comma
+        $w = preg_replace('~(?<![\d.,])(\d{1,2}),(\d{1,2})(?=\s*(?:[/&|]\s*\d{1,2},\d{1,2}\s*)*(?:ohm|mg|ml)s?\b)~iu', '$1.$2', $w) ?? $w;
         // numbers before one unit they share are a list of it: "1.6/1.8/2.1 ohm", "0.13 & 0.15 Ohm". With a decimal point only: a whole number before the
         // sign may be a model, a pack, a mix or a range ("XROS 4 / 0.6ohm", "Pack of 20 / 28mg", "50/50 / 100ml", "Elf Bar 600 / 20mg")
-        $w = $whole = preg_replace_callback('~(?<![\w.])((?:\d\d?\.\d+\s*[/&]\s*)+\d+(?:\.\d+)?)\s*(ohm|mg|ml)(?=s?\b)~iu',
+        $w = $whole = preg_replace_callback('~(?<![\w.])((?:\d\d?\.\d+\s*[/&|]\s*)+\d+(?:\.\d+)?)\s*(ohm|mg|ml)(?=s?\b)~iu',
             static fn (array $m): string => (string) preg_replace('~\d+(?:\.\d+)?~', '$0' . $m[2], $m[1]), $w) ?? $w;
         $v = [];
         $more = ['listed' => []];
@@ -740,6 +755,7 @@ final class SameItem
             }
             $x = $ox !== null && $x !== [] ? [$ox] : $x;
             $say = static fn (array $v): string => sprintf($write, $kind === 'mix' ? end($v) . '/' . (100 - (int) end($v)) : (string) end($v));
+            $all = static fn (array $v): string => implode(' or ', array_map(static fn (string $one): string => $say([$one]), array_values(array_unique($v))));
             if ($x === [] || $y === []) {
                 // One name does not say it: what is known of that side besides answers (the option's attributes, the item's card).
                 $said = $x === [] ? $y : $x;
@@ -752,6 +768,11 @@ final class SameItem
                         continue;
                     }
                     $out[] = [$kind, $x === [] ? null : $say($x), $y === [] ? null : $say($y)];
+                    continue;
+                }
+                if (array_diff($known, $said) === []) {
+                    // the other name lists it beside others ("10mg" | "20mg/10mg"): a doubt, and the whole list is said
+                    $out[] = [$kind, $all($x === [] ? $known : $x), $all($y === [] ? $known : $y)];
                     continue;
                 }
                 // (a pod's or a kit's size besides its name is often its page's: it proves nothing)
@@ -769,7 +790,8 @@ final class SameItem
                 // (a value both say, said once more, is not what differs: "0.8ohm/1.2ohm - 0.8ohm" | "0.8ohm" lacks the 1.2ohm)
                 $out[] = [$kind, $say($more), null];
             } elseif (($more = array_values(array_diff($leftY, $x))) !== []) {
-                $out[] = [$kind, null, $say($more)];
+                // (the option's own value is known: its name may list the others too)
+                $out[] = $ox !== null ? [$kind, $say([$ox]), $all($y)] : [$kind, null, $say($more)];
             }
         }
         // one strength per gram and per pouch is not one strength; a disposable is not a kit, nor pods for one
@@ -779,6 +801,8 @@ final class SameItem
         }
         if ($a['sort'] !== null && $b['sort'] !== null && $a['sort'][0] !== $b['sort'][0]) {
             $out[] = ['sort', $a['sort'][1], $b['sort'][1]];
+        } elseif ($a['fill'] !== null && $b['fill'] !== null && $a['fill'] !== $b['fill']) {
+            $out[] = ['sort', $a['fill'], $b['fill']];
         }
         return [$out, $proof];
     }

@@ -737,6 +737,9 @@ final class SameItemTest extends TestCase
             ['same', ...$p('Bar Juice 5000'), $razz('Elux'), false],
             ['same', ...$p('Bar Juice 5000'), $razz('Bar Juice 5000'), true],
             ['same', ...$p('Elux'), $razz(''), true],
+            // both of common words only
+            ['same', ...$p('Bar Series'), $razz('Bar Juice 5000'), false],
+            ['same', ...$p('Bar Juice'), $razz('Bar Juice 5000'), true],
             // the range or the name of one side says the other's brand
             ['same', ...$p('Elux'), $razz('Bar Juice 5000', 'elux'), true],
             ['same', ...$p('Bar Juice 5000'), $razz('Elux', 'bar juice 5000'), true],
@@ -967,13 +970,16 @@ final class SameItemTest extends TestCase
             ['other', ...$falcon('F1/F2', 'F1 0.2ohm'), $coil('F1/F2', 'F2 0.2ohm'), false],
             ['same', ...$falcon('F1/F2', 'F1 0.2ohm'), $coil('F1/F2', 'F1 0.2ohm'), true],
             ['other', ...$falcon('F1/F2/F3', 'F1 0.2ohm', '0.2ohm'), $coil('F1/F2/F3', 'F2 0.2ohm'), false],
+            // one unit for two numbers with "|" between them
+            ['other', ...$smok('1.2 | 0.8ohm', '1.2'), $novo('1.2 | 0.8ohm - 0.8ohm'), false],
+            ['same', ...$smok('1.2 | 0.8ohm', '0.8'), $novo('1.2 | 0.8ohm - 0.8ohm'), true],
             // a decimal comma
             ['other', ...$smok('1,2/0,8ohm', '1,2'), $novo('1,2/0,8ohm - 0,8ohm'), false],
             ['same', ...$smok('1,2/0,8ohm', '0,8'), $novo('1.2/0.8ohm - 0.8ohm'), true],
             ['other', ...$killa('Strength (mg/pouch)', '9,6'), $pouch('6mg/pouch'), false],
             ['same', ...$killa('Strength (mg/pouch)', '9,6'), $pouch('9.6mg/pouch'), true],
-            // "10,000 puffs" and "25,000" are no decimal commas
-            ['same', 'Hayati Pro Max 10,000 Mango', 'Hayati Pro Max 10,000 Mango 20mg', 'Hayati', [], ['Hayati Pro Max 10000 Mango 20mg', 'Hayati', 20, 'hayati pro max', 'prefilled_pod', null, 'mango', null, 10000, null], true],
+            // "10,000" is no decimal comma
+            ['same', 'Hayati Pro Max 10,000 Mango', 'Hayati Pro Max 10,000 Mango 20mg', 'Hayati', [], ['Hayati Pro Max 10,000 Mango 20mg', 'Hayati', 20, 'hayati pro max', 'prefilled_pod', null, 'mango', null, 10000, null], true],
             // the field's name says per gram though its value says mg
             ['near', ...$killa('Strength (mg/g)', '16mg'), $pouch('16mg/pouch'), false],
             ['same', ...$killa('Strength (mg/g)', '16mg'), $pouch('16mg/g'), true],
@@ -986,6 +992,9 @@ final class SameItemTest extends TestCase
             // a pod kit sold with a bottle is a pod kit
             ['near', 'Lost Mary BM6000 Prefilled Pod Kit with 10ml Refill Bottle', 'Lost Mary BM6000 Prefilled Pod Kit with 10ml Refill Bottle', 'Lost Mary', [['Flavour', 'Cherry Ice', 1]],
                 ['Cherry Ice Lost Mary BM6000 Disposable Vape 10ml', 'Lost Mary', null, 'lost mary bm6000', 'disposable', null, null, null, null, null], false],
+            // capitals at the end are a model
+            ['same', ...$caps('CALIBURNG'), $kit('Uwell CaliburnG Pod Kit Black'), true],
+            ['other', 'OXVA NeXlim Pod Kit', 'OXVA NeXlim Pod Kit - Black', 'OXVA', [['Colour', 'Black', 1]], ['OXVA NexliQ Pod Kit - Black', 'OXVA', null, 'oxva', 'pod_kit', null, 'black', null, null, null], false],
             // comes filled | people fill it ("Refill Pods" say nothing: the stores call prefilled ones so)
             ['near', 'Elf Bar ELFA Prefilled Pods', 'Elf Bar ELFA Prefilled Pods', 'Elf Bar', [['Colour', 'Black', 1]], ['Elf Bar ELFA Refillable Pods', 'Elf Bar', null, 'elf bar elfa', 'refill_pod_cartridge', null, null, null, null, null], false],
             ['same', 'IVG Pro 12 Refill Pods', 'IVG Pro 12 Classic Menthol Refill Pods | 0mg', 'IVG', [['Flavour', 'Classic Menthol', 1]],

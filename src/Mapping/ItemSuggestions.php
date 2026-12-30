@@ -424,6 +424,10 @@ final class ItemSuggestions
         }
         $words = static fn (string $t): array => array_map(Text::stem(...), Text::tokens($t));
         [$a, $b, $nameA, $nameB] = [$words($a), $words($b), $words((string) $c['name']), $words((string) $s['name'])];
+        // neither name says a word of its brand: then the brands are all there is ("Bar Series" | "Bar Juice 5000")
+        if (array_intersect($a, $nameA) === [] && array_intersect($b, $nameB) === [] && array_diff($a, $b) !== [] && array_diff($b, $a) !== []) {
+            return true;
+        }
         // a word only one of the two brands has, which that side's own name says and the other name does not
         return array_diff(array_intersect(array_diff($a, $b), $nameA), $nameB) !== [] || array_diff(array_intersect(array_diff($b, $a), $nameB), $nameA) !== [];
     }
@@ -434,11 +438,16 @@ final class ItemSuggestions
      */
     private static function kind(mixed $form, string $name): ?string
     {
-        $name = (string) preg_replace(['/\b(?:with(?:out)?|no|w\/o)\s+(?:\d+\s+)?coils?\b/iu', '/(\bcoils?)\s+for\b.*$/iu'], ['', '$1'], $name);
-        $t = Text::tokens($name);
+        $bare = (string) preg_replace(['/\b(?:with(?:out)?|no|w\/o)\s+(?:\d+\s+)?coils?\b/iu', '/(\bcoils?)\s+for\b.*$/iu'], ['', '$1'], $name);
+        $t = Text::tokens($bare);
         $coil = array_intersect($t, ['coil', 'coils']) !== [];
         $pods = array_intersect($t, ['pod', 'pods', 'refill', 'refills']) !== [];
-        return Form::classOf(is_string($form) ? $form : null) ?? match (true) {
+        $class = Form::classOf(is_string($form) ? $form : null);
+        if ($bare !== $name && $coil !== $pods && in_array($class, [Form::CLASS_OF['coil'], Form::CLASS_OF['prefilled_pod']], true)) {
+            $class = null; // the card's word is read from the name too, by either word: the phrase says which it is
+        }
+        $name = $bare;
+        return $class ?? match (true) {
             array_intersect($t, ['kit', 'kits', 'device', 'disposable', 'disposables']) !== [] => Form::CLASS_OF['kit'],
             SameItem::isBottle($name) => Form::CLASS_OF['nic_salt'],
             $coil && !$pods => Form::CLASS_OF['coil'],
