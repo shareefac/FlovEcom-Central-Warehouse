@@ -42,7 +42,7 @@ final class SameItem
     private const EMPTY = [
         // the kind of product (its form class is compared by the details)
         'disposable', 'vape', 'vaping', 'vaper', 'pod', 'kit', 'device', 'liquid', 'eliquid', 'ejuice', 'shortfill', 'longfill', 'nic', 'salt', 'nicsalt', 'nicotine',
-        'pouch', 'stick', 'tobacco', 'coil', 'cartridge', 'cart', 'system', 'starter', 'bottle', 'prefilled', 'pre', 'filled', 'refill', 'refillable', 'refilled',
+        'pouch', 'tobacco', 'coil', 'cartridge', 'cart', 'system', 'starter', 'prefilled', 'pre', 'filled', 'refill', 'refillable', 'refilled',
         'replacement', 'replaceable', 'reusable', 'rechargeable', 'puffs', 'pack', 'flavour', 'flavor', 'flavoured', 'flavored', 'colour', 'color', 'ohm', 'resistance', 'strength',
         // a shop's and a maker's words
         'new', 'uk', 'tpd', 'compliant', 'version', 'range', 'series', 'co', 'company', 'ltd', 'brand', 'official', 'genuine',
@@ -73,6 +73,12 @@ final class SameItem
 
     /** The quantities an option's own choice, or the last word of an item's name, settles: a list of others beside it says nothing. */
     private const OWN = ['mg', 'ohm', 'ml', 'puffs', 'pack'];
+
+    /** How a list writes a value just before another of its kind ("10mg/20mg", "0.8 / 0.4 Ohm"): the number's unit, by kind. */
+    private const UNIT = ['mg' => 'mg|%', 'ohm' => 'ohms?', 'ml' => 'ml', 'puffs' => 'k|puffs?', 'pack' => 'packs?|pk|pcs|pieces|pouches'];
+
+    /** A bottle that holds liquid ("Refill Bottle", "10ml bottle"), not a flavour ("Cola Bottles"): there the word says nothing. */
+    private const BOTTLE = '/\b(refill|\d+\s*ml)\s+bottles?\b/iu';
 
     /** What a strength is per, by how it is written. */
     private const PER = ['ml' => 'ml', 'g' => 'g', 'gram' => 'g', 'pouch' => 'pouch', 'portion' => 'pouch'];
@@ -298,6 +304,8 @@ final class SameItem
 
     /**
      * An item as compare() reads it: an sku row (name, brand, line, flavour, strength_mg, volume_ml, puffs, pack_units).
+     * Of several values its name says, the last one is its own ("0.8ohm/1.2ohm - 0.8ohm", "2ml/4ml - RGC Pod (4ml)"), unless it only ends a list
+     * ("10mg Blueberry Nic Salt (10mg/20mg)"): then nobody knows, and the lists are compared.
      *
      * @param array<string, mixed> $s
      * @return array<string, mixed> read()'s side
@@ -306,8 +314,7 @@ final class SameItem
     {
         $name = Text::clean((string) ($s['name'] ?? ''));
         $side = self::read($name, '', [(string) ($s['brand'] ?? '')], [], $s, self::brand((string) ($s['brand'] ?? '')));
-        // of several values its name says, the last one is its own ("0.8ohm/1.2ohm - 0.8ohm")
-        $side['own'] = array_map(static fn (array $v): string => (string) end($v), array_intersect_key($side['values'], array_flip(self::OWN)));
+        $side['own'] = array_map(static fn (array $v): string => (string) end($v), array_diff_key(array_intersect_key($side['values'], array_flip(self::OWN)), $side['listed']));
         $side['page'] = [];
         $side['sort'] = self::sort($name, '', $s['form'] ?? null);
         return $side;
@@ -386,9 +393,9 @@ final class SameItem
 
     /**
      * One side, read: values (the quantities its name says), known_values (those known of it besides), vg (its VG share, where VG or PG is written
-     * beside the number), per (what its strength is per), words (its name's, in order), seq (their texts), known (the words known of it besides:
-     * its brand, its own choice, its flavour), range (those of its card's range), numbers (of its range), flavour (its card's flavour words),
-     * strength, liquid (whether it is one; null: not known), family.
+     * beside the number), per (what its strength is per), listed (the quantities whose last value in the name ends a list), words (its name's, in
+     * order), seq (their texts), known (the words known of it besides: its brand, its own choice, its flavour), range (those of its card's range),
+     * numbers (of its range), flavour (its card's flavour words), strength, liquid (whether it is one; null: not known), family.
      *
      * @param list<string> $known texts about the thing itself (its brand, the option's own choice)
      * @param list<string> $facts texts of its page, read for their quantities only
@@ -399,6 +406,7 @@ final class SameItem
     private static function read(string $name, string $page, array $known, array $facts, array $card, array $family): array
     {
         [$values, $rest, $more] = self::values($name);
+        $listed = $more['listed'];
         $words = self::words($rest);
         if ($page !== '') {
             [$pv, $pr, $pm] = self::values($page);
@@ -430,24 +438,33 @@ final class SameItem
             }
         }
         $class = Form::classOf(is_string($card['form'] ?? null) ? $card['form'] : null);
-        return ['values' => $values, 'known_values' => $kv, 'vg' => $more['vg'] ?? null, 'per' => $more['per'] ?? null, 'words' => $words, 'seq' => $seq, 'known' => $besides,
+        return ['values' => $values, 'known_values' => $kv, 'vg' => $more['vg'] ?? null, 'per' => $more['per'] ?? null, 'listed' => $listed, 'words' => $words, 'seq' => $seq, 'known' => $besides,
             'range' => $range, 'numbers' => $numbers, 'flavour' => Text::tokens(self::plain((string) ($card['flavour'] ?? ''))), 'strength' => (float) ($card['strength_mg'] ?? 0),
-            'liquid' => $class !== null ? in_array($class, ['liquid', 'nic_shot'], true) : (preg_match('/\b(?:e?-?liquids?|e?-?juice|nic-?salts?|salts?|bottle)\b/iu', $name) === 1 ? true : null),
+            'liquid' => $class !== null ? in_array($class, ['liquid', 'nic_shot'], true) : (preg_match('/\b(?:e?-?liquids?|e?-?juice|nic-?salts?|salts?)\b/iu', $name) === 1 || self::isBottle($name) ? true : null),
             'family' => $family];
+    }
+
+    /** Whether a name says a bottle of liquid (BOTTLE). */
+    public static function isBottle(string $name): bool
+    {
+        return preg_match(self::BOTTLE, $name) === 1;
     }
 
     /**
      * The quantities a text says, by kind (every value, in the order the text says them), the text without them, and what it says of two of them
-     * besides: vg = the VG share, where VG or PG is written beside the number ("70VG/30PG"); per = what its strength is per (g, pouch, ml).
+     * besides: vg = the VG share, where VG or PG is written beside the number ("70VG/30PG"); per = what its strength is per (g, pouch, ml);
+     * listed = the kinds whose last value ends a list of them ("10mg/20mg").
      *
-     * @return array{0: array<string, list<string>>, 1: string, 2: array{vg?: int, per?: string}}
+     * @return array{0: array<string, list<string>>, 1: string, 2: array{vg?: int, per?: string, listed: array<string, true>}}
      */
     private static function values(string $s): array
     {
         $w = ' ' . (preg_replace('/\br\s*(?:and|&|n)\s*m\b/iu', 'RandM', $s) ?? $s) . ' ';
         $w = preg_replace('/\b(?:e[\s-]*liquids?|e[\s-]*juice|vape\s*juice|(?:type|usb)[\s-]*c)\b/iu', ' ', $w) ?? $w;
         $w = preg_replace("/'(?=s\\b)/iu", '', $w) ?? $w;
-        $v = $more = [];
+        $w = $whole = self::mixLetters(preg_replace(self::BOTTLE, '$1', $w) ?? $w);
+        $v = [];
+        $more = ['listed' => []];
         $pg = null;
         $take = static function (string $re, string $kind, ?callable $f = null) use (&$w, &$v): void {
             $w = preg_replace_callback($re, static function (array $at) use (&$v, $kind, $f): string {
@@ -503,8 +520,26 @@ final class SameItem
         foreach ($v as $kind => $xs) {
             ksort($xs);
             $v[$kind] = array_values($xs);
+            if (isset(self::UNIT[$kind]) && preg_match('~\d\s*(?:' . self::UNIT[$kind] . ')?\s*(?:[/,&+]|\band\b|\bor\b)\s*$~iu', substr($whole, 0, (int) array_key_last($xs))) === 1) {
+                $more['listed'][$kind] = true;
+            }
         }
         return [$v, $w, $more];
+    }
+
+    /** A VG/PG mix whose letters stand apart from its numbers ("70/30 VG/PG", "PG/VG: 30/70", "VG 70 PG 30") as "70VG/30PG", so that a number gets its own letters. */
+    private static function mixLetters(string $s): string
+    {
+        foreach (['~\b(?<a>\d\d)\s*%?\s*[/:-]\s*(?<b>\d\d)\s*%?\s*(?<open>\()?\s*(?<x>[vp])g\s*[/:&-]?\s*(?<y>[vp])g\b(?(open)\s*\))~iu',
+            '~\b(?<x>[vp])g\s*[/:&-]?\s*(?<y>[vp])g\s*:?\s*(?<a>\d\d)\s*%?\s*[/:-]\s*(?<b>\d\d)\b(?:\s*%)?~iu',
+            '~(?<![\d%])(?<![\d%]\s)\b(?<x>[vp])g\s*[:-]?\s*(?<a>\d\d)\s*%?\s*[/,&-]?\s*(?<y>[vp])g\s*[:-]?\s*(?<b>\d\d)\b(?:\s*%)?~iu'] as $re) {
+            $s = preg_replace_callback($re, static function (array $m): string {
+                [$a, $b] = [(int) $m['a'], (int) $m['b']];
+                $vg = strcasecmp($m['x'], 'v') === 0 ? $a : $b;
+                return $a + $b !== 100 || strcasecmp($m['x'], $m['y']) === 0 ? $m[0] : sprintf(' %dVG/%dPG ', $vg, 100 - $vg);
+            }, $s) ?? $s;
+        }
+        return $s;
     }
 
     /** A VG/PG mix by its larger half: "30/70" and "70/30" are written for one mix. */
@@ -715,6 +750,8 @@ final class SameItem
     {
         $out = $range = [];
         $n = count($words);
+        // words of the other side's range that this side says too
+        $both = array_values(array_filter(array_intersect($other['range'], array_column($words, 't')), static fn (string $t): bool => strlen($t) >= 3));
         foreach ($words as $i => $w) {
             if ($w['empty'] || isset($out[$w['t']]) || isset($range[$w['t']]) || self::has($w['t'], $other)) {
                 continue;
@@ -724,6 +761,12 @@ final class SameItem
             $last = $i > 0 ? $words[$i - 1]['t'] . $w['t'] : null;
             if (self::joined($next, $other, ['seq', 'known']) || self::joined($last, $other, ['seq', 'known'])) {
                 continue;
+            }
+            // typed there as one with a word of the range ("Pink EditionAngel 1200" | "Angel 1200 - Pink Edition")
+            foreach ($both as $r) {
+                if (self::joined($w['t'] . $r, $other, ['seq']) || self::joined($r . $w['t'], $other, ['seq'])) {
+                    continue 2;
+                }
             }
             if (self::has($w['t'], $other, true) || self::joined($next, $other, ['range']) || self::joined($last, $other, ['range'])) {
                 $range[$w['t']] = $w + ['at' => $i];

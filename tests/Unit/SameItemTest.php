@@ -651,7 +651,10 @@ final class SameItemTest extends TestCase
                 ['Terea Tobacco Amber - Pack Of 20 Sticks By IQOS', 'IQOS', null, 'iqos terea tobacco sticks', 'other', null, 'amber', null, null, null], true],
             // the flavour in the name of a pod whose card has no kind does not make it a bottle of liquid
             ['same', 'IVG Pro 12', 'IVG Pro 12 - Cola Bottle', 'IVG', [['Flavour', 'Cola Bottle', 1]], $ivg('IVG Pro 12 Prefilled Pod - Cola Bottle', 'cola bottle'), true],
-            // a bottle beside its size is one: not the item of pods
+            // a bottle beside its size, or "refill", is one: the word says nothing, and it is not the item of pods
+            ['same', ...$pick('Fizzy Cola Bottles 100ml Bottle'), $cola, true],
+            ['same', 'Triple Mango Nic Salt', 'Triple Mango Nic Salt 10ml Bottle - 20mg', 'Lost Mary', [['Nicotine Strength', '20mg', 1]],
+                ['Triple Mango Nic Salt 10ml by Lost Mary 20mg', 'Lost Mary', 20, 'lost mary', 'nic_salt', 'salt', 'triple mango', 10, null, null], true],
             ['same', 'Lost Mary BM6000', 'Lost Mary BM6000 10ml Bottle - Triple Mango 20mg', 'Lost Mary', [['Flavour', 'Triple Mango', 1]],
                 ['Triple Mango Lost Mary BM6000 10ml Bottle 20mg', 'Lost Mary', 20, 'lost mary 6000', 'prefilled_pod', null, 'triple mango', null, null, null], false],
         ]);

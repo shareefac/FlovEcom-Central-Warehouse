@@ -18706,18 +18706,26 @@ the other lacks (a model, a range, a flavour); it holds nothing. `same`: the nam
 order, punctuation, accents, plurals, spellings, 10ml of a nic salt). `near`: anything else, mostly a word on one side only (RTA, Koko, Intense,
 Clearance stock, Expired). No product is named in the code: a word is telling unless it is in the short lists of `SameItem`; what a page says of all its
 options (its "Flavour Profile", the other choices) lends quantities only, never words. Normalizer, Veto and the nightly matching are not touched.
-Read closely (after the outside review, 29 Dec): (1) what the option CHOSE is its value: "Resistance 1.2ohm" on a page or in a name that lists 0.8 and
-1.2 is 1.2 (an item: the last one its name says); where both have such a value, the other values of the two lists prove nothing. (2) A word of one
+Read closely (after the outside review and two testers, 29-30 Dec): (1) what the option CHOSE is its value: "Resistance 1.2ohm" on a page or in a name
+that lists 0.8 and 1.2 is 1.2 (an item: the last one its name says, unless that only ends a list: "10mg Blueberry (10mg/20mg)" does not say which);
+where both have such a value, the other values of the two lists prove nothing. (2) A word of one
 name that stands on the other side only in the card's range ("Standard & Nord") does not make the two agree when each has such a word. (3) Model
 numbers and letters are compared as they stand (RPM2S is not RPM2, LuxeXR not LuxeX). (4) A NAME that says disposable and one that says pod kit or
-pods: `near`. (5) 70VG/30PG and 30VG/70PG are two mixes; without the letters the larger half is compared, as before. (6) mg/g beside mg/pouch: `near`.
-(7) A word over 40 characters is only the same or not (no letter-by-letter comparing: two names of 512 characters took 56 MB, now 2).
+pods: `near`. (5) 70VG/30PG and 30VG/70PG are two mixes, also written "70/30 VG/PG" or "VG 70 PG 30"; without the letters the larger half is compared,
+as before. (6) mg/g beside mg/pouch: `near`. (7) A word over 40 characters is only the same or not (no letter-by-letter comparing: two names of 512
+characters took 56 MB, now 2). (8) "Bottles" and "Stick" are flavour words: "Fizzy Cola" is not "Fizzy Cola Bottles". Only after "refill" or a size
+("10ml bottle") does the word say nothing, and mean a liquid. (9) A word typed as one with the range ("Pink EditionAngel 1200") is still that word.
+Known limit, as before this change: watts on ONE side only say nothing ("Smok Nord Pod Kit" | "Smok Nord 50W Pod Kit" = `same`), so staff compare the
+watts when a Nord 50W is offered (CW-001874 to CW-001877). As a doubt it would lose 64 right finds of today (55 `near`, 9 made a second time).
 The job: `same` first; else THE NAME IN OTHER WORDS (`ItemSuggestions::sameNameItems()`): an item whose name is `same` though its card leaves
 out, or reads otherwise, what SX5 needs (no card yet, a strength only one side knows, a range read otherwise), unless what both sides know says two
 products (`ItemSuggestions::differs()`: kind, strength, size, puffs, pack, nicotine type, two flavours that each have a word the other side has
 nowhere, "tobacco" on one side, two brands that have no word in common with the other side, two brands of empty words that the names tell apart too:
 "by Bar Vape" | "by Bar Salts", or a model the page's title says and neither the option's title nor the item does: "Pro 2"); a "Refill Bottle 10ml" is
-a liquid there, not a pod; else the closest `near`. Outcomes: `same_features`, and for the name in other words the older `close_name`, so a release
+a liquid there, not a pod. THE VERY NAME: when the two names are one but for their signs (`StoreChoices::key()`), what the option's own name says is
+never such a difference: the item's name says it too, so its card is wrong ("... Original E-Liquid by IVG 10ml | 3mg" on CW-011176, whose card says nic
+salt; "Make a new item" would make a double). What only the page, the choice or the brand field says still counts: 10mg chosen, 20mg on the card, no
+strength in the name. Else the closest `near`. Outcomes: `same_features`, and for the name in other words the older `close_name`, so a release
 back reads every row. `look` and `diff` in the row's detail are what the job saw; the pages always work them out from the option and the item as they
 are now (a name or a card put right while the row waits), with no extra read, and ask the cards too (`differs()`): the item's card now says 20mg and
 the option is 10mg = `near`, "Different: 10mg here, 20mg there.", or "this one is pods, CW-002039 is a kit."; an option that lost its title shows as
@@ -18735,14 +18743,16 @@ item stays the filled button. Whether expired stock is an item of its own is the
 `same_details` and `strong` only for `same`; of the `similar_name`s an item whose name is the variant's in other words comes first (SameItem's `same`:
 "Drag S" is not "Drag X"), then the `near`
 ones, then the rest; `other` only if the name search finds it.
-Measured on the export of 29 Dec (30,585 linked options, one for one). By the details (SX5): own item found 22,086 before and after (21,453 `same`,
-633 `near`; 16 of these are "Lost Mary BM600 Prefilled Pod Kit" options on items named "BM600 Disposable Vape"); own item taken away, something still
+Measured on the export of 29 Dec (30,585 linked options, one for one). By the details (SX5): own item found 22,086 before and after (21,458 `same`,
+628 `near`; 16 of these are "Lost Mary BM600 Prefilled Pod Kit" options on items named "BM600 Disposable Vape"); own item taken away, something still
 called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link is wrong, 34 a clearance or renamed twin, 4 a likely
 double), 665 `near`, 1,248 no longer held by this check. By the job's whole look (every check but barcodes, which the export has not got), as if each
 option came today with its own item there: made at once, so a second item, 5,612 before; the names alone would have made it 5,656 (44 had waited only
 beside a wrong item); with the name in other words 2,086 (22 of the 44 among them). The name in other words finds the own item of 3,529 options and
 another item of 42. The price: 51 options are newly held when their own item is taken away: 24
-beside the item their name says (today's link is another range), 27 beside a twin, a double, or a kit where the option does not say kit or pods.
+beside the item their name says (today's link is another range), 27 beside a twin, a double, or a kit where the option does not say kit or pods. The
+very name: all 404 options whose name differs from their item's only by signs are `same` on the pages (3 were `near` by a wrong card), and so is every one
+of 9,346 items beside its own name with other signs (70 were `near`).
 Tried on the same data and left out: a lone "x" as an empty word (8 of the 22, but "Cold Mint" and "Cold X Mint" pouches are two products), and a
 search that lets one word of the name miss (40 more own items, but "Vanilla" and "Banilla Fudge Sweets" are two products, for 8 times the items read).
 Also left out: "disposable" from the item's CARD (322 more own items `near`, 2,175 made at once: the cards of many kits say disposable), a word that

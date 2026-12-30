@@ -319,7 +319,8 @@ final class ItemSuggestions
      *            brand "Bar Vape Salts", "by Bar Salts" of "Bar Salts"; not "by My Salts" and "by My E Liquids", whose brand fields are the other
      *            way round);
      *   page     a model number or modifier of the variant's page ("Pro 2") that its own name leaves out and the item has nowhere.
-     * An item without a card is read from its name, as a new variant is.
+     * An item without a card is read from its name, as a new variant is. When the two names are one but for their signs (StoreChoices::key()), what the
+     * variant is known by and its own name says too is no difference: the item's name says it as well, so its card is wrong (ofItsName()).
      *
      * @param array<string, mixed> $c card()
      * @param array<string, mixed> $s an sku row
@@ -366,6 +367,37 @@ final class ItemSuggestions
         if ($page !== []) {
             $out[] = ['page', implode(' ', array_slice($page, 0, 4)), null];
         }
+        if ($out === [] || StoreChoices::key((string) $c['name']) !== StoreChoices::key((string) $s['name'])) {
+            return $out;
+        }
+        $said = self::ofItsName($c);
+        return array_values(array_filter($out, static fn (array $d): bool => !in_array($d[0], $said, true)));
+    }
+
+    /**
+     * What a variant's own name, read alone, says as its card has it, of the kinds of differs(): not what only its page, its choice or its brand
+     * field says ("Peach" of "Elux Nic Salt 10ml").
+     *
+     * @param array<string, mixed> $c card()
+     * @return list<string>
+     */
+    private static function ofItsName(array $c): array
+    {
+        $name = (string) $c['name'];
+        $read = self::card(['product_title' => $name, 'brand' => (string) ($c['brand'] ?? '')]);
+        $num = static fn (mixed $v): ?string => $v === null ? null : Text::num((string) $v);
+        $out = [];
+        foreach (['strength_mg' => 'mg', 'volume_ml' => 'ml', 'puffs' => 'puffs', 'pack_units' => 'pack', 'nic_type' => 'nic'] as $k => $what) {
+            if ($k === 'nic_type' ? ($read[$k] ?? null) === ($c[$k] ?? null) : $num($read[$k] ?? null) === $num($c[$k] ?? null)) {
+                $out[] = $what;
+            }
+        }
+        if (self::kind($read['form'] ?? null, $name) === self::kind($c['form'] ?? null, $name)) {
+            $out[] = 'kind';
+        }
+        if (array_diff(self::flavourSet($c['flavour'] ?? null), array_map(Text::stem(...), Text::tokens($name))) === []) {
+            $out[] = 'flavour';
+        }
         return $out;
     }
 
@@ -399,7 +431,7 @@ final class ItemSuggestions
         $t = Text::tokens($name);
         return Form::classOf(is_string($form) ? $form : null) ?? match (true) {
             array_intersect($t, ['kit', 'kits', 'device', 'disposable', 'disposables']) !== [] => Form::CLASS_OF['kit'],
-            in_array('bottle', $t, true) => Form::CLASS_OF['nic_salt'],
+            SameItem::isBottle($name) => Form::CLASS_OF['nic_salt'],
             array_intersect($t, ['pod', 'pods', 'refill', 'refills']) !== [] => Form::CLASS_OF['prefilled_pod'],
             default => null,
         };
