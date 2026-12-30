@@ -973,6 +973,8 @@ final class SameItemTest extends TestCase
             // one unit for two numbers with "|" between them
             ['other', ...$smok('1.2 | 0.8ohm', '1.2'), $novo('1.2 | 0.8ohm - 0.8ohm'), false],
             ['same', ...$smok('1.2 | 0.8ohm', '0.8'), $novo('1.2 | 0.8ohm - 0.8ohm'), true],
+            ['other', ...$smok('1.2 | 1ohm', '1.2ohm'), $novo('1.2 | 1ohm - 1ohm'), false],
+            ['same', ...$smok('1.2 | 1ohm', '1.2ohm'), $novo('1.2 | 1ohm - 1.2ohm'), true],
             // a decimal comma
             ['other', ...$smok('1,2/0,8ohm', '1,2'), $novo('1,2/0,8ohm - 0,8ohm'), false],
             ['same', ...$smok('1,2/0,8ohm', '0,8'), $novo('1.2/0.8ohm - 0.8ohm'), true],

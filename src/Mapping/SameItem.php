@@ -542,8 +542,8 @@ final class SameItem
         $w = preg_replace('~(?<![\w.,])(\d{1,2}),(\d|(?<=\b0,)\d\d)(?=\s*(?:[/&|]\s*\d{1,2},\d{1,2}\s*)*(?:ohm|mg|ml)s?\b)~iu', '$1.$2', $w) ?? $w;
         // numbers before one unit they share are a list of it: "1.6/1.8/2.1 ohm", "0.13 & 0.15 Ohm". With a decimal point only: a whole number before the
         // sign may be a model, a pack, a mix or a range ("XROS 4 / 0.6ohm", "Pack of 20 / 28mg", "50/50 / 100ml", "Elf Bar 600 / 20mg")
-        // ("|" stands between the parts of a name too: only two ohms with a point are a list there; "Version 1.0" is no quantity)
-        $w = $whole = preg_replace_callback('~(?<![\w.])(?<!\bversion )((?:\d\d?\.\d+\s*[/&]\s*)+\d+(?:\.\d+)?(?=\s*(?:ohm|mg|ml))|(?:\d\.\d+\s*\|\s*)+\d\.\d+(?=\s*ohm))\s*(ohm|mg|ml)(?=s?\b)~iu',
+        // ("|" stands between the parts of a name too: only ohms behind a number with a point are a list there; "Version 1.0" is no quantity)
+        $w = $whole = preg_replace_callback('~(?<![\w.])(?<!\bversion )((?:\d\d?\.\d+\s*[/&]\s*)+\d+(?:\.\d+)?(?=\s*(?:ohm|mg|ml))|(?:\d\.\d+\s*\|\s*)+\d(?:\.\d+)?(?=\s*ohm))\s*(ohm|mg|ml)(?=s?\b)~iu',
             static fn (array $m): string => (string) preg_replace('~\d+(?:\.\d+)?~', '$0' . $m[2], $m[1]), $w) ?? $w;
         $v = [];
         $more = ['listed' => []];
