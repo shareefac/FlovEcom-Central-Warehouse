@@ -706,11 +706,13 @@ final class DispatchRefundMarkTest extends KernelUiTestCase
      * The statement budget per job and page: the base page's, measured on 85b90ab3 at this size (the red run, 2 Dec 2026: warehouse 39 / 30 /
      * 30 / 39 / 39 / 38 / 38 / 37, manager 35 / 26 / 26 / 35 / 35 / 34 / 34 / 33), + 3 at most (siteStores, refundsHeld, the untied orders'
      * read), never one a row. CW-1271 (docs/decisions.md CH24): + 1 on every page, the page frame's ONE statement for the staff chat's bubble (the
-     * chat's settings and the person's own row, by key; read whether the chat is on or off).
+     * chat's settings and the person's own row, by key; read whether the chat is on or off). CW-1327 (docs/decisions.md RW1): + 1 on the warehouse
+     * person's pages, the menu's count of the count differences: one short COUNT per kind of question it lists (CountReviews::LISTED_SOURCES, the open
+     * ones by their index), and "goods came back" (orders_only_back) is a new kind. The manager's menu has no such count: as before.
      */
     private const BUDGET = [
-        'warehouse' => ['all stores' => 43, 'Vape and Go' => 34, 'Hayati' => 34, 'refunded only' => 43, 'refunded, next page' => 43, 'sent today' => 42,
-            'sent this week' => 42, 'undone' => 41],
+        'warehouse' => ['all stores' => 44, 'Vape and Go' => 35, 'Hayati' => 35, 'refunded only' => 44, 'refunded, next page' => 44, 'sent today' => 43,
+            'sent this week' => 43, 'undone' => 42],
         'manager' => ['all stores' => 39, 'Vape and Go' => 30, 'Hayati' => 30, 'refunded only' => 39, 'refunded, next page' => 39, 'sent today' => 38,
             'sent this week' => 38, 'undone' => 37],
     ];
