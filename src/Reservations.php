@@ -118,6 +118,9 @@ final class Reservations
     public const REVIEW_LATE = 'orders_only_late';
     /** CW-1327 (RW1): goods of a sent order came back and the item's figure may have them already: count the item (accept only). */
     public const REVIEW_BACK = 'orders_only_back';
+    /** RW1: this `count` row (alias l) was taken back: its sheet line, or its whole sheet; or it is the copy that a cancelled sheet booked. */
+    private const COUNT_PUT_BACK = 'EXISTS (SELECT 1 FROM document d LEFT JOIN count_sheet_line c ON c.document_id = d.id AND c.sku_id = l.sku_id '
+        . "WHERE d.id = l.document_id AND (d.status = 'reversed' OR d.reverses_id IS NOT NULL OR c.reversal_document_id IS NOT NULL))";
     /** HY4: the most count rows the read route lists per item (newest last). */
     public const UNITS_COUNTS_MAX = 100;
 
@@ -1375,10 +1378,11 @@ final class Reservations
 
     /**
      * HY10: each unit's newest dispatch (its newest `ship` row of the allocated bucket): [lower-cased unit id => ['id' => that row's id,
-     * 'pre_count' => it took no on hand (noted pre_count)]]. One indexed read of the order's ledger rows (ix_stock_ledger_order).
+     * 'pre_count' => it took no on hand (noted pre_count), 'parcel' => the shop's note of it (ship()); null: none]]. One indexed read of the
+     * order's ledger rows (ix_stock_ledger_order).
      *
      * @param array<string, array<string, mixed>> $units
-     * @return array<string, array{id: int, pre_count: bool}>
+     * @return array<string, array{id: int, pre_count: bool, parcel: ?string}>
      */
     private function lastShips(array $units, string $orderRef): array
     {
@@ -1391,9 +1395,9 @@ final class Reservations
             return [];
         }
         $out = [];
-        foreach ($this->db->all("SELECT id, unit_id, note FROM stock_ledger WHERE channel_id = ? AND order_ref = ? AND movement_type = 'ship' AND bucket = 'allocated' ORDER BY id",
+        foreach ($this->db->all("SELECT id, unit_id, note, doc_ref FROM stock_ledger WHERE channel_id = ? AND order_ref = ? AND movement_type = 'ship' AND bucket = 'allocated' ORDER BY id",
             [$ch, $orderRef]) as $r) {
-            $out[strtolower((string) $r['unit_id'])] = ['id' => (int) $r['id'], 'pre_count' => $r['note'] === 'pre_count'];
+            $out[strtolower((string) $r['unit_id'])] = ['id' => (int) $r['id'], 'pre_count' => $r['note'] === 'pre_count', 'parcel' => $r['doc_ref'] === null ? null : (string) $r['doc_ref']];
         }
         return $out;
     }
@@ -1513,14 +1517,15 @@ final class Reservations
     /**
      * CW-1327 (docs/decisions.md RW1, RW4): goods of a sent order of an orders_only shop are back, decided per unit UNDER THE ITEM'S BALANCE
      * LOCK like unshipOrdersOnly(). `at` = when a person said so, `earliest` = from when they may have been on the shelf (never before the unit's
-     * dispatch; missing = its dispatch). Per shipped unit:
-     *   - CW asked for a count of this dispatch before, and the item was counted since (booked after the ask, taken after the review's event; when
-     *     a merge made another item the one to count, after that merge) or a person accepted the question ("the figure already has them"):
-     *     nothing added -> `returned_pre_count`;
+     * dispatch; missing = its dispatch). A count that was put back (one line, or its whole sheet) is no count here. Per shipped unit:
+     *   - $note names another parcel than the one it was last sent in: NOTHING changes -> `not_shipped` (a person looks);
+     *   - CW asked for a count of this dispatch before, and the item was counted since (booked after the ask, taken after the review's event and
+     *     after the last merge into the item) or a person accepted the question ("the figure already has them") about this same item: nothing
+     *     added -> `returned_pre_count`;
      *   - the item was merged into another since (its own count and the kept item's cannot say where the goods were counted: always asked, on the
-     *     kept item), or CW asked about another item than today's (a merge, or its undo, since), a time that cannot be right, or the item's last
-     *     count between `earliest` and ten minutes after `at`: NOTHING changes, a count review `orders_only_back` (one per unit and dispatch)
-     *     -> `needs_count`;
+     *     kept item), or CW asked about another item than today's (a merge, or its undo, since: also an accepted question opens again), a time that
+     *     cannot be right, or the item's last count between `earliest` and ten minutes after `at` (or later, but put back): NOTHING changes, a
+     *     count review `orders_only_back` (one per unit and dispatch) -> `needs_count`;
      *   - the last count is later than that: it has them -> `returned_pre_count`;
      *   - another item's stock came onto this one after `earliest` (lastJoined(): that item's count may have the goods) -> `needs_count` too;
      *   - otherwise on hand +u at `at` -> `returned`.
@@ -1552,40 +1557,50 @@ final class Reservations
                         $out[] = ['unit_id' => $id, 'result' => $u === null ? 'unknown_unit' : ($u['state'] === 'returned' ? 'already_returned' : 'not_shipped')];
                         continue;
                     }
+                    $ship = $ships[strtolower($id)] ?? ['id' => 0, 'parcel' => null];
+                    if ($note !== null && $ship['parcel'] !== null && $ship['parcel'] !== $note) {
+                        // another parcel's goods (a shop whose links were lost): the ones sent last are with the customer
+                        $out[] = ['unit_id' => $id, 'result' => 'not_shipped'];
+                        continue;
+                    }
                     [$wh, $sku, $sent] = [$u['warehouse_id'], $item($u), $u['dispatched_at']];
                     $countedAt = $this->stock->row($wh, $sku)['counted_at'];
+                    [$ownAt, $stands] = $countedAt === null ? [null, true] : $this->lastCount($wh, $sku, $countedAt);
                     $when = $atDb !== null && $atDb > $sent ? $atDb : null;
                     $early = $earlyT instanceof DateTimeImmutable ? max(Clock::db($earlyT), $sent) : $sent;
                     $near = $when === null ? null : Clock::db(Clock::fromDb($when)->modify('+' . Stock::NEAR_COUNT_SEC . ' seconds'));
-                    $shipId = $ships[strtolower($id)]['id'] ?? 0;
+                    $shipId = $ship['id'];
                     $reviewKey = mb_strcut(self::REVIEW_BACK . ":{$u['channel_id']}:{$id}:{$shipId}", 0, 191, 'UTF-8');
                     $review = $this->db->one('SELECT id, sku_id, status, resolution, CAST(detail AS CHAR) AS detail FROM count_review WHERE dedupe_key = ? FOR UPDATE', [$reviewKey]);
                     $asked = $review === null ? [] : json_decode((string) $review['detail'], true, 512, JSON_THROW_ON_ERROR);
                     $moved = $review !== null && (int) $review['sku_id'] !== $sku;
                     $joined = $this->lastJoined($sku);
-                    // a count that answers the question was taken after this; null: none can (which merge made this the item to count is not known)
-                    $after = $review === null || ($moved && $joined === null) ? null : max((string) $asked['event_at'], $moved ? $joined : '');
-                    $answered = $review !== null && ($review['resolution'] === 'accepted' || ($after !== null
-                        && $this->db->value("SELECT id FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ? AND id > ? AND bucket = 'on_hand' AND movement_type = 'count' "
-                            . 'AND effective_at > ? LIMIT 1', [$wh, $sku, (int) $asked['ledger_id'], $after]) !== null));
+                    // a count that answers the question was taken after this (one from before a merge has only one of the two items); null: none can
+                    // (which merge made this the item to count is not known). A person's word is about the item it was asked for
+                    $after = $review === null || ($moved && $joined === null) ? null : max((string) $asked['event_at'], $joined ?? '');
+                    $answered = $review !== null && (($review['resolution'] === 'accepted' && !$moved) || ($after !== null
+                        && $this->db->value("SELECT l.id FROM stock_ledger l WHERE l.warehouse_id = ? AND l.sku_id = ? AND l.id > ? AND l.bucket = 'on_hand' AND l.movement_type = 'count' "
+                            . 'AND l.effective_at > ? AND NOT ' . self::COUNT_PUT_BACK . ' LIMIT 1', [$wh, $sku, (int) $asked['ledger_id'], $after]) !== null));
                     $why = match (true) {
                         $answered => null,
                         $moved || $sku !== $u['sku_id'] => 'item_merged',
                         $when === null || $earlyBad => 'time_unclear',
-                        $countedAt !== null && $countedAt > $near => null,
-                        $countedAt !== null && $early <= $countedAt => 'count_between',
+                        $countedAt !== null && $countedAt > $near && $stands => null,
+                        $ownAt !== null && $early <= $ownAt => 'count_between',
                         $joined !== null && $early <= $joined => 'item_merged',
                         default => null,
                     };
                     if ($why !== null) {
-                        $detail = ['unit_id' => $id, 'reason' => $why, 'at' => $atDb, 'earliest' => $early, 'dispatched_at' => $sent, 'counted_at' => $countedAt,
+                        $detail = ['unit_id' => $id, 'reason' => $why, 'at' => $atDb, 'earliest' => $early, 'dispatched_at' => $sent, 'counted_at' => $ownAt,
                             'ship_ledger_id' => $shipId, 'event_at' => $when ?? $nowDb,
                             'ledger_id' => (int) ($this->db->value('SELECT MAX(id) FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ?', [$wh, $sku]) ?? 0)];
                         if ($review === null) {
                             $this->stock->openCountReview($wh, $sku, self::REVIEW_BACK, null, "{$u['channel_id']}:{$orderRef}:{$id}", $detail, $reviewKey);
                         } elseif ($moved) {
-                            // merged, or a merge undone, after CW asked: the question goes along, to a count of today's item from now on
-                            $this->db->exec('UPDATE count_review SET sku_id = ?, detail = ? WHERE id = ?', [$sku, Idempotency::json($detail), (int) $review['id']]);
+                            // merged, or a merge undone, after CW asked: the question goes along, to a count of today's item from now on; one that a
+                            // person had accepted is open again
+                            $this->db->exec("UPDATE count_review SET sku_id = ?, detail = ?, status = 'open', resolution = NULL, resolved_by = NULL, resolved_at = NULL WHERE id = ?",
+                                [$sku, Idempotency::json($detail), (int) $review['id']]);
                         }
                         $out[] = ['unit_id' => $id, 'result' => 'needs_count'];
                         continue;
@@ -1604,6 +1619,21 @@ final class Reservations
                 }
                 return $out;
             });
+    }
+
+    /**
+     * RW1: the count behind a balance's count time $countedAt: when the item itself was counted (a sheet books a line under an earlier line's time,
+     * at most counts.time_window_max_minutes before its own: CT3), and whether that count still stands.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    private function lastCount(int $warehouseId, int $skuId, string $countedAt): array
+    {
+        $r = $this->db->one('SELECT s.counted_at, ' . self::COUNT_PUT_BACK . ' AS put_back FROM stock_ledger l FORCE INDEX (ix_stock_ledger_effective) '
+            . 'LEFT JOIN count_sheet_line s ON s.document_id = l.document_id AND s.sku_id = l.sku_id '
+            . "WHERE l.warehouse_id = ? AND l.sku_id = ? AND l.bucket = 'on_hand' AND l.effective_at = ? AND l.movement_type = 'count' ORDER BY l.id DESC LIMIT 1",
+            [$warehouseId, $skuId, $countedAt]);
+        return [max($countedAt, (string) ($r['counted_at'] ?? '')), (int) ($r['put_back'] ?? 0) === 0];
     }
 
     /**
