@@ -80,7 +80,7 @@ final class OrdersOnlyReturnTest extends ApiKernelTestCase
     private static function review(Caller $site, string $unit = 'W700.1.1'): ?array
     {
         $r = self::$db->one("SELECT sku_id, status, resolution, JSON_UNQUOTE(JSON_EXTRACT(detail, '$.reason')) AS reason FROM count_review WHERE source = 'orders_only_back' "
-            . 'AND ref = ?', ["{$site->channelId}:W700.1:{$unit}"]);
+            . 'AND ref = ? ORDER BY id DESC LIMIT 1', ["{$site->channelId}:W700.1:{$unit}"]);
         return $r === null ? null : [(int) $r['sku_id'], (string) $r['status'], $r['resolution'], $r['reason']];
     }
 
@@ -287,7 +287,8 @@ final class OrdersOnlyReturnTest extends ApiKernelTestCase
         $this->merge($b, $c);
         self::assertSame(['W700.1.1' => 'needs_count'], self::results($this->post($key, 'W700.1', 'return', $body)));
         self::assertSame([$c, 'open', null, 'item_merged'], self::review($site));
-        self::assertSame(1, (int) self::$db->value("SELECT COUNT(*) FROM count_review WHERE source = 'orders_only_back'"), 'no question left on an item nobody can count');
+        self::assertSame([[$a, 'resolved', 'moved'], [$c, 'open', null]], array_map(static fn (array $r): array => [(int) $r['sku_id'], (string) $r['status'], $r['resolution']],
+            self::$db->all("SELECT sku_id, status, resolution FROM count_review WHERE source = 'orders_only_back' ORDER BY id")), 'no question left on an item nobody can count');
         $this->assertBal(28, 0, 0, $c);
         $this->book('count', $c, 27, 'MAIN', self::ago(60));
         self::assertSame(['W700.1.1' => 'returned_pre_count'], self::results($this->post($key, 'W700.1', 'return', $body)));

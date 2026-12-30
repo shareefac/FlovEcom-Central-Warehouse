@@ -195,12 +195,83 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
         $this->decideAt('2026-09-26T17:40:00Z', 'split', $la);
 
         self::assertSame('needs_count', $this->back($site), 'that answer was about the other item\'s figure');
-        self::assertSame([[$a, 'open', null, 'item_merged']], self::questions());
+        self::assertSame([[$b, 'resolved', 'accepted', 'item_merged'], [$a, 'open', null, 'item_merged']], self::questions());
         self::assertContains($a, array_column($this->reviews->open()['engine'], 'sku_id'), 'and staff see it on the list');
-        self::assertNull(self::$db->value("SELECT note FROM count_review WHERE source = 'orders_only_back'"), 'without the words of the old answer (the audit has them)');
         self::assertSame([7, 'shipped'], [$this->onHand($a), $this->unitState($site, 'W700.1.1')]);
         $this->book('count', $a, 8, 'MAIN', '2026-09-26T17:59:00Z');
         self::assertSame('returned_pre_count', $this->back($site));
-        self::assertSame([8, [[$a, 'resolved', 'counted', 'item_merged']]], [$this->onHand($a), self::questions()]);
+        self::assertSame([8, [[$b, 'resolved', 'accepted', 'item_merged'], [$a, 'resolved', 'counted', 'item_merged']]], [$this->onHand($a), self::questions()]);
+    }
+
+    /** Two people have the question of one item on their screens; the item is merged and asked about again. The old screen cannot answer for the new item. */
+    public function testAnOldScreenCannotAcceptTheQuestionOfAnotherItem(): void
+    {
+        [$site, $a] = $this->sent('legacy');
+        $b = $this->item('legacy', 20);
+        $vpg = $this->site('vapeandgo', 'shadow');
+        [$la] = [$this->listing($vpg, '1', $a), $this->listing($vpg, '2', $b)];
+        $this->book('count', $a, 7, 'MAIN', '2026-09-26T14:00:00Z');
+        self::assertSame('needs_count', $this->back($site));
+        $old = (int) $this->reviews->open()['engine'][0]['id'];
+        $this->decideAt('2026-09-26T17:30:00Z', 'merge_skus', $la, ['sku_id' => $b, 'merge_from_sku_id' => $a]);
+        self::assertSame('needs_count', $this->back($site));
+        try {
+            $this->reviews->acceptEngine($this->staffUser('stock_controller'), $old, 'the 7 have it already');
+            self::fail('accepted');
+        } catch (\CW\CwException $e) {
+            self::assertSame('not_open', $e->errorCode);
+        }
+        self::assertSame('needs_count', $this->back($site));
+        self::assertSame(27, $this->onHand($b));
+    }
+
+    /** One sheet, a first line at $first and the item itself at $own: the item's count time is the first line's (CT3). */
+    private function countedUnder(int $a, int $qty, string $first, string $own): void
+    {
+        $other = $this->item('strict', 5);
+        $sc = $this->staffUser('stock_controller');
+        $this->now = new \DateTimeImmutable($first);
+        $sheet = $this->sheet($sc, [$other, $a]);
+        $this->enter($sc, $sheet, $other, 5);
+        $this->now = new \DateTimeImmutable($own);
+        $this->enter($sc, $sheet, $a, $qty);
+        $this->post($sc, $sheet);
+        self::assertSame(\CW\Clock::db(new \DateTimeImmutable($first)), $this->countedAt($a));
+    }
+
+    public function testACountTakenWellAfterTheGoodsWereBackHasThemAlsoUnderAnEarlierTime(): void
+    {
+        [$site, $a] = $this->sent();
+        $this->countedUnder($a, 8, '2026-09-26T17:05:00Z', '2026-09-26T17:12:00Z'); // back at 17:00
+        $this->now = new \DateTimeImmutable('2026-09-26T18:00:00Z');
+        self::assertSame('returned_pre_count', $this->back($site), 'nobody has to count again');
+        self::assertSame([8, []], [$this->onHand($a), self::questions()]);
+    }
+
+    public function testACountThatAnotherOneReplacedDoesNotAnswer(): void
+    {
+        [$site, $a] = $this->sent();
+        $this->book('count', $a, 7, 'MAIN', '2026-09-26T14:00:00Z');
+        $this->now = new \DateTimeImmutable('2026-09-26T17:01:00Z');
+        self::assertSame('needs_count', $this->back($site));
+        $this->countedUnder($a, 8, '2026-09-26T16:58:00Z', '2026-09-26T17:05:00Z');
+        $this->book('count', $a, 7, 'MAIN', '2026-09-26T16:59:00Z'); // another sheet's, from before the goods were back, made final last
+        self::assertSame(7, $this->onHand($a), 'the figure stands on the older look now');
+        self::assertSame('needs_count', $this->back($site));
+        self::assertSame(7, $this->onHand($a));
+        $this->counted($this->staffUser('stock_controller'), $a, 8, '2026-09-26T18:30:00Z');
+        self::assertSame('returned_pre_count', $this->back($site));
+        self::assertSame(8, $this->onHand($a));
+    }
+
+    /** A label cancelled at 17:00 (begun 16:59), the item counted at 17:05 with the unit on the shelf and booked under 16:58. */
+    public function testALabelCancelIsNotAddedToACountThatHasTheUnit(): void
+    {
+        [$site, $a] = $this->sent();
+        $this->countedUnder($a, 8, '2026-09-26T16:58:00Z', '2026-09-26T17:05:00Z');
+        $cancel = fn (): string => (string) $this->ok($this->res->unship($site, 'W700.1', ['W700.1.1'], self::AT, $this->key('unship'), '2026-09-26T16:59:00Z'))->body['units'][0]['result'];
+        self::assertSame(['needs_count', 8], [$cancel(), $this->onHand($a)]);
+        $this->counted($this->staffUser('stock_controller'), $a, 8, '2026-09-26T18:30:00Z');
+        self::assertSame(['unshipped_pre_count', 8], [$cancel(), $this->onHand($a)]);
     }
 }

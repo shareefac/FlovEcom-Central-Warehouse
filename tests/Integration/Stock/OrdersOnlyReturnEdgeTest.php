@@ -264,7 +264,7 @@ final class OrdersOnlyReturnEdgeTest extends MappingTestCase
         $this->book('count', $b, 20, 'MAIN', '2026-09-26T17:20:00Z');
         $this->decideAt('2026-09-26T17:30:00Z', 'merge_skus', $la, ['sku_id' => $b, 'merge_from_sku_id' => $a]);
         self::assertSame('needs_count', $this->back($site));
-        self::assertSame([[$b, 'open', null, 'item_merged']], self::questions());
+        self::assertSame([[$a, 'resolved', 'moved', 'count_between'], [$b, 'open', null, 'item_merged']], self::questions());
         $this->assertBal(27, 0, 0, $b);
     }
 
@@ -282,6 +282,22 @@ final class OrdersOnlyReturnEdgeTest extends MappingTestCase
         $this->assertBal(28, 0, 0, $b);
     }
 
+    /** Asked and counted, then another item's stock came onto it before the next try: whose count has the goods? One more count says it. */
+    public function testACountOfTheSameItemFromBeforeAMergeIntoItDoesNotAnswer(): void
+    {
+        [$site, $a, $b, , $lb] = $this->two();
+        $this->book('count', $a, 7, 'MAIN', '2026-09-26T14:00:00Z');
+        self::assertSame('needs_count', $this->back($site));
+        $this->book('count', $a, 7, 'MAIN', '2026-09-26T17:20:00Z'); // the goods were not found here
+        $this->decideAt('2026-09-26T17:30:00Z', 'merge_skus', $lb, ['sku_id' => $a, 'merge_from_sku_id' => $b]);
+        $this->assertBal(27, 0, 0, $a);
+        self::assertSame('needs_count', $this->back($site));
+        self::assertSame([[$a, 'resolved', 'moved', 'count_between'], [$a, 'open', null, 'count_between']], self::questions(), 'another figure, another question');
+        $this->book('count', $a, 28, 'MAIN', '2026-09-26T17:59:00Z');
+        self::assertSame('returned_pre_count', $this->back($site));
+        $this->assertBal(28, 0, 0, $a);
+    }
+
     public function testAMergeUndoneAfterTheCountThatWasAskedForIsNeverAddedTo(): void
     {
         [$site, $a, $b, $la] = $this->two();
@@ -292,7 +308,7 @@ final class OrdersOnlyReturnEdgeTest extends MappingTestCase
         $this->assertBal(7, 0, 0, $a);
         self::assertSame('needs_count', $this->back($site), '28 are in the building and 28 are on hand');
         self::assertSame(28, $this->bal($a)['on_hand'] + $this->bal($b)['on_hand']);
-        self::assertSame([[$a, 'open', null, 'item_merged']], self::questions(), 'the question stands on the item that lives again');
+        self::assertSame([[$b, 'resolved', 'moved', 'item_merged'], [$a, 'open', null, 'item_merged']], self::questions(), 'the question stands on the item that lives again');
         $this->book('count', $a, 8, 'MAIN', '2026-09-26T17:59:00Z');
         self::assertSame('returned_pre_count', $this->back($site));
         $this->assertBal(8, 0, 0, $a);

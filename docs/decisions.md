@@ -26981,8 +26981,9 @@ through closes this one (`unshipped`). So nobody is asked to count for goods tha
 Made exact after the outside review of 30 Dec 2026: (1) a `note` that names another parcel ("wp:<id>") than the unit's newest dispatch does is `not_shipped`:
 nothing changes and a person looks (the shop's links were lost: that parcel's goods are not what the customer has now). A dispatch or a return with no such note is
 not compared. (2) The last count is judged by when the item ITSELF was counted: a sheet may book a line up to ten minutes before its own time (CT3), so a count at
-00:04 can stand under 23:58, the day before the goods were back; the count CW asked for is judged the same way. (3) A count that was put back (CT7: one line, or its whole sheet, whose cancellation books a copy
-of it) answers no question and has no goods: `needs_count`, until the item is counted again. A label cancel's question (HY10) is not answered by it either. A count
+00:04 can stand under 23:58, the day before the goods were back; the ten minutes, and the count CW asked for, are judged the same way. Only the count the figure stands on
+is looked at, never an older one that another replaced. (3) A count that was put back (CT7: one line, or its whole sheet, whose cancellation books a copy
+of it) answers no question and has no goods: `needs_count`, until the item is counted again. A label cancel (HY10) reads its last count and its answer by the same three rules. A count
 put back AFTER the unit was marked back asks nobody again here: the page of the sheet says so to the person who puts it back ("count the item again").
 
 **RW2. What came back costs its order nothing (`Profit\MoneyReturns`; MC5 narrowed).** Read from CW's own units, never sent by the shop; one order's by the start of
@@ -26999,12 +27000,13 @@ that died or a release put back is caught by the next run. Per run with none bac
 
 **RW4. A merged item is never added by itself.** The item was merged into another after the goods were sent: the merge joined two shelf figures, and neither item's
 count says whether the goods were in one. So always `needs_count` on the KEPT item (`item_merged`), also when the old one was counted since; after that count the
-unit is back and nothing is added. An open question moves along with a merge, and a count of the kept item taken after the merge answers it, before or after the
-question moved: one count is enough. The other ways round are never added to either: a question that stands on another item than today's (the merge was undone)
-moves back and asks again, and stock of another item that came onto this one since `earliest` (a merge into it, or a merge undone back to it) asks when the unit
-would have been added: that item's last count may have the goods. A count answers only when it was taken after the last merge into the item, also when CW asked after
-that merge (a count from before it, made final late, has one of the two items only). A person's "the figure already has them" is about the item it was said of: when
-the unit stands on another item since, the question opens again. When items were joined is read from the applied decisions (`match_decision`), not from the
+unit is back and nothing is added. A question is about one FIGURE: the item's since the last time another item's stock came onto it. After a merge, or its undo, the
+unit stands on another figure: the old question is closed (`moved`) and a new one asks on today's item, with a number of its own, so a screen that still shows the
+old one can answer nothing. A count of the kept item taken after the merge answers without being asked for: one count is enough. The other ways round are never added
+to either: stock of another item that came onto this one since `earliest` (a merge into it, or a merge undone back to it) asks when the unit
+would have been added: that item's last count may have the goods. No count from before the last merge has the goods for sure, also when CW asked before
+that merge (it has one of the two items only). A person's "the figure already has them" is about the figure it was said of: when
+the unit stands on another one since, CW asks again. When items were joined is read from the applied decisions (`match_decision`), not from the
 ledger: a merge with nothing to move books no row. (A website's return still books on the item it was sold as.)
 
 **RW5. No taking back.** CW has no "un-return": a wrong press is a count of the item. The unit stays `returned`; the parcel sent again is a new commit with new units.
