@@ -427,14 +427,16 @@ final class SameItemTest extends TestCase
     private static function assertLooks(array $rows): void
     {
         $said = $want = [];
-        foreach ($rows as $row) {
+        foreach ($rows as $i => $row) {
             [$look, $product, $variant, $brand, $attrs, $item] = $row;
             $p = self::option($product, $variant, $brand, $attrs);
             $s = self::item($item, 7);
-            $label = "{$variant} | {$item[0]}";
+            // (numbered: two items of one name are two cases)
+            $label = ($i + 1) . ". {$variant} | {$item[0]}";
             $want[$label] = [$look] + (isset($row[6]) ? [1 => $row[6]] : []);
             $said[$label] = [self::compare($p, $s)['look']] + (isset($row[6]) ? [1 => ItemSuggestions::named($p, ItemSuggestions::card($p), [$s]) !== []] : []);
         }
+        self::assertCount(count($rows), $said);
         self::assertSame($want, $said);
     }
 
