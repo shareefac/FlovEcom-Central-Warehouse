@@ -408,8 +408,63 @@ final class NewProductsScreensTest extends KernelUiTestCase
         self::assertSame('Different: this one says X, CW-002039 says Tank.', $say(['here' => ['X'], 'there' => ['Tank']]));
         self::assertSame('Different: this one says Strawberry Ice once more than CW-002039.', $say(['twice_here' => ['Strawberry Ice']]));
         self::assertSame('Different: CW-002039 says Black once more than this one.', $say(['twice_there' => ['Black']]));
+        // the cards and the page, where the names say nothing of it
+        self::assertSame('Different: this one is pods, CW-002039 is a kit.', $say(['cards' => [['kind', 'pod_refill', 'kit']]]));
+        self::assertSame('Different: 10mg here, 20mg there; nic salt here, freebase there.', $say(['values' => [['10mg', '20mg']], 'cards' => [['nic', 'salt', 'freebase']]]));
+        self::assertSame('Different: the flavour is cherry ice here, peach ice there.', $say(['cards' => [['flavour', 'cherry ice', 'peach ice']]]));
+        self::assertSame('Different: the brand is Elux here, IVG there.', $say(['cards' => [['brand', 'Elux', 'IVG']]]));
+        self::assertSame('Different: this one\'s page says Pro 2, CW-002039 does not.', $say(['cards' => [['page', 'Pro 2', null]]]));
+        self::assertSame('Different: this one is a disposable, CW-002039 is pods; this one says X, CW-002039 does not.', $say(['here' => ['X'], 'cards' => [['kind', 'disposable', 'pod_refill']]]));
         self::assertNull($say([]));
         self::assertNull($say(['here' => 'broken', 'values' => ['broken', [1, 2]]]), 'a detail that is not ours is not said');
+    }
+
+    public function testCw1333WhatTheCardsTellApartIsSaidAndANewItemIsTheMainAnswerOnBothPages(): void
+    {
+        // A 10mg option waits beside the 10mg item, an option of pods beside the pods; then the items' cards are put right in CW (20mg, a kit) and neither
+        // name says so: "Yes, the same" was still the filled answer.
+        $shop = $this->site('vapeandgo');
+        $who = ['choice' => 'new', 'staff' => ['id' => '17', 'name' => 'Aswin'], 'chosen_at' => '2026-12-29T10:42:00Z'];
+        $legend = $this->item('legacy', 12, 'Elux Legend Nic Salt - Lemon & Lime - 10ml');
+        self::$db->exec("UPDATE sku SET brand = 'Elux Nic Salt (Legend Salts) E-Liquids', flavour = 'lemon lime', strength_mg = 10, volume_ml = 10, form = 'nic_salt', nic_type = 'salt', "
+            . "line = 'elux legend' WHERE id = ?", [$legend]);
+        $mango = $this->item('legacy', 3, 'Triple Mango Lost Mary BM6000 20mg');
+        self::$db->exec("UPDATE sku SET brand = 'Lost Mary', flavour = 'triple mango', strength_mg = 20, form = 'prefilled_pod', line = 'lost mary 6000' WHERE id = ?", [$mango]);
+        foreach ([['5001', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml', 'Elux Legend', 'Nicotine Strength', '10mg'],
+            ['5002', 'Lost Mary BM6000 Pods', 'Lost Mary BM6000 Pods - Triple Mango 20mg', 'Lost Mary', 'Flavour', 'Triple Mango']] as [$v, $product, $title, $brand, $name, $value]) {
+            self::$db->exec('UPDATE listing_profile SET attributes = ? WHERE listing_id = ?', [json_encode(['items' => [['name' => $name, 'value' => $value, 'is_variable' => 1]]], JSON_THROW_ON_ERROR),
+                $this->profiled($shop, $v, ['product_title' => $product, 'variant_title' => $title, 'brand' => $brand])]);
+        }
+        $svc = new StoreChoices(self::$db, $this->ds);
+        $svc->receive($shop, [['variant_id' => '5001'] + $who, ['variant_id' => '5002'] + $who]);
+        $svc->run(true);
+        $ids = $codes = [];
+        foreach (['5001' => $legend, '5002' => $mango] as $v => $item) {
+            $ids[$v] = (int) self::$db->value('SELECT id FROM store_choice WHERE channel_id = ? AND external_variant_id = ?', [$shop->channelId, (string) $v]);
+            $codes[$v] = (string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$item]);
+        }
+        $web = $this->signIn($this->uiUser('mapper'));
+        $page = $web->get(self::PATH);
+        self::assertSame(200, $page->status, $page->describe() . ' ' . implode(' | ', self::$log));
+        foreach ($ids as $v => $id) {
+            self::assertSame(['same', Words::say('NEW_PRODUCTS', 'same', $codes[$v]), true], self::buttons($page, $id)[0], "{$v}: the same, as long as the cards say so");
+        }
+
+        self::$db->exec('UPDATE sku SET strength_mg = 20 WHERE id = ?', [$legend]);
+        self::$db->exec("UPDATE sku SET form = 'pod_kit' WHERE id = ?", [$mango]);
+        $page = $web->get(self::PATH);
+        $said = ['5001' => 'Different: 10mg here, 20mg there.', '5002' => "Different: this one is pods, {$codes['5002']} is a kit."];
+        foreach ($ids as $v => $id) {
+            $text = (string) preg_replace('/\s+/', ' ', (string) (new \DOMXPath($page->dom()))->evaluate('string(//article[@id="new-products-' . $id . '"])'));
+            self::assertStringContainsString("Nearly the same as {$codes[$v]}", $text, (string) $v);
+            self::assertStringContainsString($said[$v], $text, (string) $v);
+            self::assertSame([['new', 'Make a new item', true], ['same', "It is the same: use {$codes[$v]}", false]], array_slice(self::buttons($page, $id), 0, 2), (string) $v);
+
+            $inbox = $web->get(InboxController::PATH, ['open' => 'new_products-' . $id]);
+            self::assertSame(200, $inbox->status, $inbox->describe() . ' ' . implode(' | ', self::$log));
+            self::assertSame(['main' => 'Make a new item', 'value' => 'new'], array_slice(self::open($inbox), 2), (string) $v);
+            self::assertStringContainsString($said[$v], $inbox->text(), (string) $v);
+        }
     }
 
     /** The buttons of a row on the page: value, text, filled. @return list<array{0: string, 1: string, 2: bool}> */

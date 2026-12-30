@@ -122,6 +122,8 @@ final class WordsTest extends TestCase
             // 0058 (docs/decisions.md SC9): why a store's choice waits for a person (and the two refusals it names), how one ended
             'NEW_PRODUCT_WHY' => [...\CW\Mapping\StoreChoices::OUTCOMES_CHECK, 'no_such_item', 'no_name'],
             'NEW_PRODUCT_DONE' => \CW\Mapping\StoreChoices::OUTCOMES_DONE,
+            // SX9: a kind of product in the sentence of what differs (a device is said as a disposable or a kit)
+            'NEW_PRODUCT_KIND' => ['disposable', 'kit', ...array_values(array_diff(array_unique(array_values(\CW\Matching\Form::CLASS_OF)), ['device']))],
             // 0066 (docs/decisions.md DS1): why an item is doubtful, where it stands
             'DOUBT_WHY' => \CW\Counts\StockDoubt::REASONS,
             'DOUBT_STATE' => \CW\Counts\StockDoubt::STATUSES,

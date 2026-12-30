@@ -251,4 +251,21 @@ final class ItemSuggestionsTest extends MappingTestCase
             array_map(static fn (array $s): array => [$s['code'], $s['free'], $s['why']], array_slice($r['suggestions'], 0, 2)));
         self::assertSame([$this->code($cl)], array_column((new ItemSuggestions(self::$db))->suggest($site->channelId, $ask, null, 1)['suggestions'], 'code'), 'the limit keeps the first');
     }
+
+    public function testCw1333TheVeryWordsOfANameAreToldWithTheirSingleLetters(): void
+    {
+        // "Drag S" and "Drag X" have the same words but for one letter, which a score of the words leaves out: the Drag X is another product, so it comes
+        // after the nearly the same Drag S, and the Drag S whose name is the variant's comes first of all (its card says no colour, so it is no "same details").
+        $site = $this->site('electrofag');
+        $drag = static fn (?string $colour): array => ['brand' => 'VooPoo', 'line' => 'voopoo drag', 'form' => 'kit', 'flavour' => $colour];
+        $near = $this->carded('VooPoo Drag S Mod Vape Kit - Black Marsala', ['flavour' => 'black'] + $drag(null));
+        $s = $this->carded('Black VooPoo Drag S Mod Kit', $drag(null), 5);
+        $x = $this->carded('VooPoo Drag X Mod Kit - Black', $drag(null));
+        $ask = ['title' => 'VooPoo Drag S Mod Kit', 'option' => 'Black', 'brand' => 'VooPoo', 'attrs' => [['name' => 'Colour', 'value' => 'Black']]];
+        $r = (new ItemSuggestions(self::$db))->suggest($site->channelId, $ask);
+        self::assertSame([$this->code($s), $this->code($near), $this->code($x)], array_slice(array_column($r['suggestions'], 'code'), 0, 3));
+        self::assertSame(['similar_name'], array_values(array_unique(array_column($r['suggestions'], 'why'))));
+        self::assertFalse($r['strong']);
+        self::assertSame([$this->code($s)], array_column((new ItemSuggestions(self::$db))->suggest($site->channelId, $ask, null, 1)['suggestions'], 'code'), 'the limit keeps the first');
+    }
 }

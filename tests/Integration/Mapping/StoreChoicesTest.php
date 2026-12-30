@@ -623,6 +623,10 @@ final class StoreChoicesTest extends MappingTestCase
             'Green' => [$this->shop, 'other', 1, [], 'VooPoo PnP RTA Pod Tank - Green', 'same_features'],
             'Gold' => [$this->shop, 'same', 1, ['site_state_at' => $old], 'VooPoo PnP RTA Pod Tank - Gold', 'same_features'],
             'White' => [$this->shop, 'same', 1, ['site_product_status' => 'Draft'], 'VooPoo PnP RTA Pod Tank - White', 'same_features'],
+            // the website never said the product's own status: not known is not "on sale"
+            'Purple' => [$this->shop, 'same', 1, ['site_product_status' => null], 'VooPoo PnP RTA Pod Tank - Purple', 'same_features'],
+            // the other option stands on the item by mistake: it is a TPP tank, the item is not, so the item is not its own
+            'Grey' => [$this->shop, 'same', 1, [], 'VooPoo TPP Pod Tank - Grey', 'same_features'],
             'Pink' => [$this->shop, 'none', 1, [], 'VooPoo PnP RTA Pod Tank - Pink', 'same_features'],
             // the option made again under the same words: the names do not tell the two apart
             'Rainbow' => [$this->shop, 'same', 1, [], 'VooPoo PnP Pod Tank - Rainbow (Clearance stock)', 'same_features'],
@@ -643,6 +647,24 @@ final class StoreChoicesTest extends MappingTestCase
         foreach ($cases as $colour => $c) {
             self::assertSame($c[5], $this->row($ids[$colour])['outcome'], $colour);
         }
+    }
+
+    public function testCw1333AnOptionOfThePageOnTheWrongItemIsNoReasonToDropTheItem(): void
+    {
+        // The item is a 10mg one by its card (its name says no strength) and nearly the new 10mg option's. The page's other option of it says 20mg: a wrong
+        // link, so the item may still be the new option's and a person looks. Where the other option says 10mg too, the item is that option's.
+        foreach (['Lemon & Lime' => ['20mg', '611', ['to_check', 'same_features']], 'Blue Razz' => ['10mg', '613', ['done', 'made']]] as $flavour => [$mg, $v, $want]) {
+            $item = $this->carded("Elux Legend Nic Salt - {$flavour} Prime - 10ml", ['flavour' => $flavour === 'Blue Razz' ? 'blue razz' : 'lemon lime'] + self::legendCard('10.00'));
+            $name = "Elux Legend {$flavour} Nic Salt E-liquid 10ml";
+            self::siteState($this->storeVariant($v, $name, $name, 'Elux Legend', [['name' => 'Nicotine Strength', 'value' => '10mg']]), ['site_product_id' => "p-{$v}"]);
+            $other = $this->storeVariant((string) ((int) $v + 1), $name, "Elux Legend {$flavour} Prime Nic Salt E-liquid 10ml - {$mg}", 'Elux Legend', [['name' => 'Nicotine Strength', 'value' => $mg]]);
+            self::siteState($other, ['site_product_id' => "p-{$v}"]);
+            self::$db->exec("UPDATE channel_listing SET sku_id = ?, status = 'mapped' WHERE id = ?", [$item, $other]);
+            $this->svc()->receive($this->shop, [self::choice($v)]);
+            $this->svc()->run(true);
+            self::assertSame($want, [$this->row($v)['state'], $this->row($v)['outcome']], $flavour);
+        }
+        self::assertSame(['near', ['there' => ['Prime']]], [$this->row('611')['detail']['look'], $this->row('611')['detail']['diff']]);
     }
 
     public function testCw1333AnItemWithTheVariantsOwnNameWaitsWhateverIsLinkedToIt(): void
@@ -731,6 +753,41 @@ final class StoreChoicesTest extends MappingTestCase
         self::assertSame(['same', [], false], $this->lookNow('9002'), 'the shop says RTA too now');
         self::assertSame(['near', ['values' => [['1.2ohm', '0.8ohm']]], false], $this->lookNow('9003'), 'a 1.2ohm option is never offered the 0.8ohm item as the same');
         self::assertSame('near', $this->row('9001')['detail']['look'], 'the row keeps what the job saw');
+    }
+
+    public function testCw1333ARowSaysWhatTheCardsTellApartWhereTheNamesSayNothing(): void
+    {
+        // Three rows wait, each beside an item that is the same by its name and its card. Then the item's card is put right in CW: neither name says it, the
+        // page does (as the job would, were it to look again).
+        $ten = $this->carded('Elux Legend Nic Salt - Lemon & Lime - 10ml', self::legendCard('10.00'));
+        $this->storeVariant('9011', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml', 'Elux Legend Lemon & Lime Nic Salt E-liquid 10ml', 'Elux Legend',
+            [['name' => 'Nicotine Strength', 'value' => '10mg']]);
+        $pods = $this->carded('Triple Mango Lost Mary BM6000 20mg', ['brand' => 'Lost Mary', 'flavour' => 'triple mango', 'strength_mg' => '20.00', 'form' => 'prefilled_pod', 'line' => 'lost mary 6000']);
+        $this->storeVariant('9012', 'Lost Mary BM6000 Pods', 'Lost Mary BM6000 Pods - Triple Mango 20mg', 'Lost Mary', [['name' => 'Flavour', 'value' => 'Triple Mango']]);
+        $xlim = $this->carded('Black OXVA XLIM Pod Kit', ['brand' => 'OXVA', 'flavour' => 'black', 'form' => 'pod_kit', 'line' => 'oxva xlim']);
+        $page = $this->storeVariant('9013', 'OXVA XLIM Pod Kit', 'OXVA XLIM - Black', 'OXVA', [['name' => 'Colour', 'value' => 'Black']]);
+        $this->svc()->receive($this->shop, [self::choice('9011'), self::choice('9012'), self::choice('9013')]);
+        $this->svc()->run(true);
+        foreach (['9011' => $ten, '9012' => $pods, '9013' => $xlim] as $v => $item) {
+            self::assertSame(['to_check', $item, 'same'], [$this->row((string) $v)['state'], $this->row((string) $v)['detail']['sku_id'], $this->row((string) $v)['detail']['look']], (string) $v);
+            self::assertSame(['same', [], false], $this->lookNow((string) $v), (string) $v);
+        }
+
+        self::$db->exec("UPDATE sku SET strength_mg = 20, nic_type = 'freebase' WHERE id = ?", [$ten]);
+        self::assertSame(['near', ['values' => [['10mg', '20mg']], 'cards' => [['nic', 'salt', 'freebase']]], false], $this->lookNow('9011'), 'a 10mg option is never offered the 20mg item as the same');
+        self::$db->exec("UPDATE sku SET form = 'pod_kit' WHERE id = ?", [$pods]);
+        self::assertSame(['near', ['cards' => [['kind', 'pod_refill', 'kit']]], false], $this->lookNow('9012'), 'pods and a kit');
+        self::$db->exec("UPDATE listing_profile SET product_title = 'OXVA XLIM Pro 2 Pod Kit' WHERE listing_id = ?", [$page]);
+        self::assertSame(['near', ['cards' => [['page', 'Pro 2', null]]], false], $this->lookNow('9013'), 'the shop\'s page says another model');
+
+        // said once: what the names say already is not said again from the cards; and with both, a row is never "only the state of the stock"
+        self::$db->exec("UPDATE sku SET name = 'Elux Legend Nic Salt - Lemon & Lime - 10ml - 20mg', nic_type = 'salt' WHERE id = ?", [$ten]);
+        self::assertSame(['near', ['values' => [['10mg', '20mg']]], false], $this->lookNow('9011'));
+        self::$db->exec("UPDATE sku SET name = 'Elux Legend Nic Salt - Lemon & Lime - 10ml' WHERE id = ?", [$ten]);
+        self::$db->exec("UPDATE listing_profile SET variant_title = CONCAT(variant_title, ' (Expired)') WHERE listing_id = ?", [(int) $this->row('9011')['listing_id']]);
+        self::assertSame(['near', ['here' => ['Expired'], 'values' => [['10mg', '20mg']]], false], $this->lookNow('9011'), 'the expired 10mg stock is not the 20mg item');
+        self::$db->exec('UPDATE sku SET strength_mg = 10 WHERE id = ?', [$ten]);
+        self::assertSame(['near', ['here' => ['Expired']], true], $this->lookNow('9011'), 'put right again: only the state of the stock differs');
     }
 
     public function testCw1333AnOptionWithoutATitleStopsNeitherTheListNorTheJob(): void
