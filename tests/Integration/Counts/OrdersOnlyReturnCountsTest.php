@@ -16,15 +16,15 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
     private const EARLY = '2026-09-26T13:00:00Z';
 
     /** @return array{0: Caller, 1: int} the shop and the item of its order W700.1: 3 units sent at 12:00, 7 of 10 left */
-    private function sent(string $policy = 'strict'): array
+    private function sent(string $policy = 'strict', int $had = 10): array
     {
         $site = $this->site('hayativapes', 'shadow');
         self::$db->exec("UPDATE channel SET kind = 'orders_only' WHERE id = ?", [$site->channelId]);
-        $a = $this->item($policy, 10);
+        $a = $this->item($policy, $had);
         $units = ['W700.1.1', 'W700.1.2', 'W700.1.3'];
         $this->ok($this->commit($site, 'W700.1', [self::line((string) self::$db->value('SELECT code FROM sku WHERE id = ?', [$a]), ...$units)], 'unreserved'));
         $this->ok($this->ship($site, 'W700.1', $units));
-        self::assertSame(7, $this->onHand($a));
+        self::assertSame($had - 3, $this->onHand($a));
         return [$site, $a];
     }
 
@@ -111,6 +111,61 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
         self::assertSame('needs_count', $this->back($site));
         self::assertSame([[$a, 'open', null, 'count_between']], self::questions());
         self::assertSame(7, $this->onHand($a));
+    }
+
+    /** The difference is below both limits: the line has no check of its own, only the sheet's paper says that it was taken back. */
+    public function testACancelledSheetWhoseLineHadNoCheckAnswersNothing(): void
+    {
+        [$site, $a] = $this->sent('strict', 100);
+        $this->book('count', $a, 97, 'MAIN', '2026-09-26T14:00:00Z');
+        self::assertSame('needs_count', $this->back($site));
+        $sc = $this->staffUser('stock_controller');
+        $sheet = $this->counted($sc, $a, 98, '2026-09-26T18:10:00Z');
+        self::assertSame(['none', null], [$this->sheetLine($sheet, $a)['review'], $this->sheetLine($sheet, $a)['reversal_document_id']]);
+        $this->later('5 minutes');
+        $this->sheets->reverse($sc, $sheet, 'entered_in_error', 'the wrong warehouse');
+        self::assertSame(97, $this->onHand($a));
+        self::assertSame('needs_count', $this->back($site));
+        self::assertSame(97, $this->onHand($a));
+    }
+
+    public function testTheCountCwAskedForAnswersAlsoUnderAnEarlierLinesTime(): void
+    {
+        [$site, $a] = $this->sent();
+        $this->book('count', $a, 7, 'MAIN', '2026-09-26T14:00:00Z');
+        $first = $this->item('strict', 5);
+        $sc = $this->staffUser('stock_controller');
+        $this->now = new \DateTimeImmutable('2026-09-26T16:55:00Z');
+        $sheet = $this->sheet($sc, [$first, $a]);
+        $this->now = new \DateTimeImmutable('2026-09-26T16:58:00Z');
+        $this->enter($sc, $sheet, $first, 5);
+        $this->now = new \DateTimeImmutable('2026-09-26T17:01:00Z');
+        self::assertSame('needs_count', $this->back($site));
+        $this->now = new \DateTimeImmutable('2026-09-26T17:05:00Z');
+        $this->enter($sc, $sheet, $a, 8);
+        $this->now = new \DateTimeImmutable('2026-09-26T17:06:00Z');
+        $this->post($sc, $sheet);
+        self::assertSame('2026-09-26 16:58:00.000000', $this->countedAt($a), 'booked under the first line\'s time');
+        $this->now = new \DateTimeImmutable('2026-09-26T18:01:00Z');
+        self::assertSame('returned_pre_count', $this->back($site), 'this is the count CW asked for');
+        self::assertSame(8, $this->onHand($a));
+    }
+
+    /** The label cancel asks the same question (HY10): a count that was put back does not answer it either. */
+    public function testACountThatWasPutBackDoesNotAnswerALabelCancel(): void
+    {
+        [$site, $a] = $this->sent();
+        $this->book('count', $a, 7, 'MAIN', '2026-09-26T14:00:00Z');
+        $cancel = fn (): string => (string) $this->ok($this->res->unship($site, 'W700.1', ['W700.1.1'], self::AT, $this->key('unship'), self::EARLY))->body['units'][0]['result'];
+        self::assertSame('needs_count', $cancel());
+        $sc = $this->staffUser('stock_controller');
+        $sheet = $this->counted($sc, $a, 8, '2026-09-26T18:10:00Z');
+        $this->reviews->rejectLine($sc, $sheet, 1, 'counted the wrong shelf');
+        self::assertSame('needs_count', $cancel());
+        self::assertSame(7, $this->onHand($a));
+        $this->counted($sc, $a, 8, '2026-09-26T18:30:00Z');
+        self::assertSame('unshipped_pre_count', $cancel());
+        self::assertSame(8, $this->onHand($a));
     }
 
     public function testALaterCountThatWasPutBackIsNotTheOneThatHasTheGoods(): void

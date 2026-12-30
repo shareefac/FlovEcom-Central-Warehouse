@@ -123,6 +123,9 @@ final class Reservations
     /** RW1: this `count` row (alias l) was taken back: its sheet line, or its whole sheet; or it is the copy that a cancelled sheet booked. */
     private const COUNT_PUT_BACK = 'EXISTS (SELECT 1 FROM document d LEFT JOIN count_sheet_line c ON c.document_id = d.id AND c.sku_id = l.sku_id '
         . "WHERE d.id = l.document_id AND (d.status = 'reversed' OR d.reverses_id IS NOT NULL OR c.reversal_document_id IS NOT NULL))";
+    /** RW1: when the item of this `count` row (alias l) was counted itself: a sheet may book a line under an earlier line's time (CT3). */
+    private const COUNT_OWN_AT = 'GREATEST(l.effective_at, COALESCE((SELECT MAX(o.counted_at) FROM count_sheet_line o WHERE o.document_id = l.document_id '
+        . 'AND o.sku_id = l.sku_id), l.effective_at))';
     /** HY4: the most count rows the read route lists per item (newest last). */
     public const UNITS_COUNTS_MAX = 100;
 
@@ -1288,8 +1291,10 @@ final class Reservations
                     // (its counted_at, the count row's effective_at, later than event_at): a count taken before the goods came back but posted later
                     // does not have them, so it leaves the review open and the next try is judged on the item's last count as before
                     $event = is_array($asked) ? (string) ($asked['event_at'] ?? $asked['at'] ?? $review['created_at']) : null;
-                    $countedAfterAsk = is_array($asked) && $this->db->value("SELECT id FROM stock_ledger WHERE warehouse_id = ? AND sku_id = ? AND id > ? AND bucket = 'on_hand' "
-                        . "AND movement_type = 'count' AND effective_at > ? LIMIT 1", [$wh, $sku, (int) ($asked['ledger_id'] ?? PHP_INT_MAX), $event]) !== null;
+                    // CW-1327: nor does one that was put back
+                    $countedAfterAsk = is_array($asked) && $this->db->value("SELECT l.id FROM stock_ledger l WHERE l.warehouse_id = ? AND l.sku_id = ? AND l.id > ? AND l.bucket = 'on_hand' "
+                        . "AND l.movement_type = 'count' AND l.effective_at > ? AND NOT " . self::COUNT_PUT_BACK . ' LIMIT 1',
+                        [$wh, $sku, (int) ($asked['ledger_id'] ?? PHP_INT_MAX), $event]) !== null;
                     if ($countedAfterAsk) {
                         // counted after CW asked and after the event: the goods were back before that count, which has them: only the hold returns
                         $this->stock->apply($wh, $sku, 'allocated', $u['u'], $this->move('unship', $caller, $orderRef, $id, $idemKey, 'pre_count') + ['effective_at' => $nowDb]);
@@ -1303,7 +1308,8 @@ final class Reservations
                     }
                     $early = $earlyT instanceof DateTimeImmutable ? Clock::db($earlyT) : $u['dispatched_at'];
                     $unclear = !$atOk || $earlyBad || ($u['dispatched_at'] !== null && $atDb <= $u['dispatched_at'])
-                        || ($countedAt !== null && $early !== null && $early <= $countedAt && $countedAt <= $atDb);
+                        || ($countedAt !== null && $early !== null && $early <= $countedAt && $countedAt <= $atDb)
+                        || ($countedAt !== null && $countedAt > $atDb && !$this->lastCount($wh, $sku, $countedAt)[1]); // CW-1327: a later count that was put back has no goods
                     if ($unclear) {
                         $ask(!$atOk || $earlyBad || ($u['dispatched_at'] !== null && $atDb <= $u['dispatched_at']) ? 'time_unclear' : 'count_between');
                         $out[] = ['unit_id' => $id, 'result' => 'needs_count'];
@@ -1582,7 +1588,8 @@ final class Reservations
                     $after = $review === null || ($moved && $joined === null) ? null : max((string) $asked['event_at'], $joined ?? '');
                     $answered = $review !== null && (($review['resolution'] === 'accepted' && !$moved) || ($after !== null
                         && $this->db->value("SELECT l.id FROM stock_ledger l WHERE l.warehouse_id = ? AND l.sku_id = ? AND l.id > ? AND l.bucket = 'on_hand' AND l.movement_type = 'count' "
-                            . 'AND l.effective_at > ? AND NOT ' . self::COUNT_PUT_BACK . ' LIMIT 1', [$wh, $sku, (int) $asked['ledger_id'], $after]) !== null));
+                            . 'AND l.effective_at > ? - INTERVAL 1 HOUR AND ' . self::COUNT_OWN_AT . ' > ? AND NOT ' . self::COUNT_PUT_BACK . ' LIMIT 1',
+                            [$wh, $sku, (int) $asked['ledger_id'], $after, $after]) !== null)); // an hour: the most a line can be booked before its own time
                     $why = match (true) {
                         $answered => null,
                         $moved || $sku !== $u['sku_id'] => 'item_merged',

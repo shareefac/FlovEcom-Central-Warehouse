@@ -26981,8 +26981,9 @@ through closes this one (`unshipped`). So nobody is asked to count for goods tha
 Made exact after the outside review of 30 Dec 2026: (1) a `note` that names another parcel ("wp:<id>") than the unit's newest dispatch does is `not_shipped`:
 nothing changes and a person looks (the shop's links were lost: that parcel's goods are not what the customer has now). A dispatch or a return with no such note is
 not compared. (2) The last count is judged by when the item ITSELF was counted: a sheet may book a line up to ten minutes before its own time (CT3), so a count at
-00:04 can stand under 23:58, the day before the goods were back. (3) A count that was put back (CT7: one line, or its whole sheet, whose cancellation books a copy
-of it) answers no question and has no goods: `needs_count`, until the item is counted again.
+00:04 can stand under 23:58, the day before the goods were back; the count CW asked for is judged the same way. (3) A count that was put back (CT7: one line, or its whole sheet, whose cancellation books a copy
+of it) answers no question and has no goods: `needs_count`, until the item is counted again. A label cancel's question (HY10) is not answered by it either. A count
+put back AFTER the unit was marked back asks nobody again here: the page of the sheet says so to the person who puts it back ("count the item again").
 
 **RW2. What came back costs its order nothing (`Profit\MoneyReturns`; MC5 narrowed).** Read from CW's own units, never sent by the shop; one order's by the start of
 its unit ids, for every letter, so a snapshot reads the same however much came back in the shop. A money row's number is its
