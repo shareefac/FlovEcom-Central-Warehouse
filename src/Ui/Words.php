@@ -1727,7 +1727,7 @@ final class Words
         'orders_only_late' => 'A Hayati parcel was reported sent with a time before the item\'s last count, so the count already had it off the shelf and '
             . 'only the hold was taken off. Look at the shelf. Accept it with a note if the figure is right; if not, count the item again.',
         'orders_only_back' => 'Goods of a sent order came back, and the warehouse system cannot tell whether the shelf figure already has them, so it added '
-            . 'nothing. Count the item: the goods are then marked back by themselves. If the figure already has them, accept it with a note.',
+            . 'nothing. Count the item: the goods are then marked back by themselves. Only if the shelf figure already has them: say so with a note, and nothing is added.',
     ];
 
     /** The line filter of an open sheet. */
@@ -1989,9 +1989,9 @@ final class Words
         'make_final_blocked' => 'Answer the marked lines first: count each again, or keep your count.',
         // Differences
         'rules_link' => 'Approval rules',
-        'second_none' => 'Anyone who counts stock may answer, also for their own count. Whether a second person is needed is set on',
-        'second_over' => 'A difference of more than %s units needs a second person: not the one who counted it. The rule is on',
-        'second_all' => 'Every difference needs a second person: not the one who counted it. The rule is on',
+        'second_none' => 'Anyone who counts stock may answer, also for their own count. Whether a second person is needed is set under More, Approval rules.',
+        'second_over' => 'A difference of more than %s units needs a second person: not the one who counted it. The rule is under More, Approval rules.',
+        'second_all' => 'Every difference needs a second person: not the one who counted it. The rule is under More, Approval rules.',
         'no_differences' => 'No count difference is waiting.',
         'no_differences_text' => 'A difference above the limits shows here when its sheet is made final.',
         'differences_board' => 'Differences by kind',
@@ -2002,9 +2002,11 @@ final class Words
         'why' => 'Why it waits',
         'why_after' => 'The count overwrote %s units that were booked after it (%s movements).',
         'why_near' => '%s parcels left within ten minutes of the count.',
+        'why_near_one' => '1 parcel left within ten minutes of the count.',
         'answer' => 'Your answer',
         'answer_note' => 'Why (3 words or more help the next person)',
         'accept' => 'Accept the count',
+        'accept_back' => 'The figure already has them', // CW-1327 (RW4): goods that came back: there is no count to accept, nothing is added
         'reject' => 'Reject: put it back',
         'no_sheet' => 'not counted on a sheet',
         'counted_again' => 'Counted again since: accept it. The newer count already set the shelf figure, so this one cannot be put back.',
@@ -2036,6 +2038,7 @@ final class Words
         'cancelled' => 'Done: %s cancels the sheet, and every figure is put back.',
         'cancel_waits' => 'The cancellation waits for a reviewer\'s OK: it puts back more than the limit. Nothing is put back until they say OK.',
         'accepted' => 'Accepted: the count stays.',
+        'accepted_back' => 'Noted: the shelf figure already has them, so it stays as it is. The goods are marked back by themselves.', // CW-1327 (RW4)
         'rejected' => 'Rejected: %s puts that count back. Count the item again on a new sheet.',
         'rejected_already' => 'Rejected. That count had been put back already, so nothing more was booked.',
         'recount' => 'The line is empty again. Go back to the sheet and enter the new count.',

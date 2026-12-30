@@ -719,6 +719,38 @@ final class CountsScreensTest extends KernelUiTestCase
             self::assertSame([1, 0], [$xp->query('//form[@action="' . $action . '"]//button[@value="accept"]')->length,
                 $xp->query('//form[@action="' . $action . '"]//button[@value="reject"]')->length]);
         }
+        // the look on the practice site (30 Dec 2026): there is no count to accept here. The button says what pressing it means (nothing is added), and a question
+        // about a parcel says nothing of a sheet; the other questions keep their button
+        $row = fn (string $ref): string => (string) $xp->evaluate('string(//form[@action="' . self::PATH . '/differences/review/'
+            . self::$db->value('SELECT MIN(id) FROM count_review WHERE ref = ?', [$ref]) . '"]/ancestor::tr)');
+        foreach ([$row('3:W77.1:count_between'), $row('3:W77.1:item_merged')] as $text) {
+            self::assertStringContainsString('The figure already has them', $text);
+            self::assertStringNotContainsString('Accept the count', $text);
+            self::assertStringNotContainsString(Words::COUNTS['no_sheet'], $text);
+        }
+        self::assertStringContainsString('Accept the count', $row('3:W78.1:x'));
+        self::assertStringNotContainsString(Words::COUNTS['no_sheet'], $row('3:W78.1:x'));
+        foreach (['second_none', 'second_over', 'second_all'] as $k) {
+            self::assertMatchesRegularExpression('/\.$/D', Words::COUNTS[$k], 'a whole sentence: its link stands under More');
+        }
+        $review = (int) self::$db->value("SELECT id FROM count_review WHERE ref = '3:W77.1:time_unclear'");
+        $r = $this->submit($web, self::PATH . '/differences', self::PATH . '/differences/review/' . $review, ['answer' => 'accept', 'note' => 'they were on the shelf']);
+        self::assertSame(303, $r->status, $r->describe());
+        $after = $web->follow($r)->text();
+        self::assertStringContainsString(Words::COUNT_NOTICE['accepted_back'], $after);
+        self::assertStringNotContainsString(Words::COUNT_NOTICE['accepted'], $after);
+        self::assertSame('accepted', self::$db->value('SELECT resolution FROM count_review WHERE id = ?', [$review]));
+        // the same words on Approvals
+        $inbox = $web->get('/ui/approvals', ['open' => 'counts-r' . self::$db->value("SELECT id FROM count_review WHERE ref = '3:W77.1:count_between'")]);
+        self::assertSame(200, $inbox->status, $inbox->describe());
+        self::assertStringContainsString('The figure already has them', $inbox->text());
+    }
+
+    public function testOneParcelNearACountIsSaidAsOne(): void
+    {
+        self::assertSame(['1 parcel left within ten minutes of the count.', '3 parcels left within ten minutes of the count.'],
+            array_map(static fn (int $n): string => (new \ReflectionMethod(\CW\Ui\Controller\CountsController::class, 'engineWhy'))->invoke(null,
+                ['source' => 'count_near_ship', 'order' => null, 'detail' => ['units' => range(1, $n)]]), [1, 3]));
     }
 
     public function testTooManyCountTimesMarksTheLinesToCountAgainAndOneButtonEmptiesThem(): void

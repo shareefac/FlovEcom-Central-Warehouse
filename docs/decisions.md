@@ -27010,7 +27010,8 @@ for: one count is enough. The other ways round are never added
 to either: stock of another item that came onto this one since `earliest` (a merge into it, or a merge undone back to it) asks when the unit
 would have been added: that item's last count may have the goods. No count from before the last merge has the goods for sure, also when CW asked before
 that merge (it has one of the two items only). A person's "the figure already has them" is about the figure it was said of, and of the count that one stood on (kept
-with the question: `accepted_count_id`): counted since, or that count put back, or the items joined or taken apart: it says nothing any more, and CW judges, or asks, again. Accepting is refused (409 `count_put_back`) once
+with the question: `accepted_count_id`): counted since, or that count put back, or the items joined or taken apart: it says nothing any more, and CW judges, or asks, again. The button says exactly that ("The figure already has them", on Differences
+and on Approvals: there is no count to accept, and pressing it adds nothing). Accepting is refused (409 `count_put_back`) once
 the count CW asked about was put back: the person may still have the figure of before on the screen.
 Known and left: a combined figure accepted, then the merge undone before the shop's next try: the kept item's answer stands (its count was taken with both). A merge undone to a NEW item (not back to the one that was sent) asks on the kept item, so the new one stays short until it is counted. When items were joined is read from the applied decisions (`match_decision`), not from the
 ledger: a merge with nothing to move books no row. (A website's return still books on the item it was sold as.)

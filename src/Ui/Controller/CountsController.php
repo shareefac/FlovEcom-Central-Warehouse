@@ -17,6 +17,7 @@ use CW\Movements;
 use CW\OpResult;
 use CW\Output\CsvWriter;
 use CW\Receiving\SellingModes;
+use CW\Reservations;
 use CW\Settings;
 use CW\Ui\Context;
 use CW\Ui\FormOnce;
@@ -328,13 +329,13 @@ final class CountsController
         foreach ($open['lines'] as $r) {
             $no = $reviews->refusal($me->id, $me->roles, $r);
             $groups['line'][] = $r + ['href' => self::PATH . '/' . $r['document_id'], 'action' => self::PATH . '/differences/line/' . $r['document_id'] . '/' . $r['line_no'],
-                'why' => self::overWords($r['over'], $r['review_units'], $r['review_percent']), 'refusal' => $no === null ? null : self::refusalWords($no['code'])];
+                'accept' => Words::COUNTS['accept'], 'why' => self::overWords($r['over'], $r['review_units'], $r['review_percent']), 'refusal' => $no === null ? null : self::refusalWords($no['code'])];
         }
         foreach ($open['engine'] as $r) {
             $no = $reviews->refusal($me->id, $me->roles, $r);
             $near = in_array($r['source'], CountReviews::NEAR_SOURCES, true);
             $groups[$r['source']][] = $r + ['href' => $r['document_id'] === null ? null : self::PATH . '/' . $r['document_id'], 'action' => self::PATH . '/differences/review/' . $r['id'],
-                'why' => self::engineWhy($r), 'refusal' => $no === null ? null : self::refusalWords($no['code']),
+                'accept' => Words::COUNTS[$r['source'] === Reservations::REVIEW_BACK ? 'accept_back' : 'accept'], 'of_sheet' => !$near, 'why' => self::engineWhy($r), 'refusal' => $no === null ? null : self::refusalWords($no['code']),
                 'number' => $near ? null : $r['ref'], 'held' => null, 'counted' => $r['proposed_qty'], 'counted_by_name' => null];
         }
         return ['groups' => array_filter($groups), 'n' => count($open['lines']) + count($open['engine']), 'more' => $open['more']];
@@ -355,16 +356,15 @@ final class CountsController
     /** POST differences/review/{id}: `answer` accept | reject, with a note (a review the count engine opened). */
     public function decideEngine(Context $ctx): HtmlResponse
     {
-        return $this->decide($ctx, function (string $answer, string $note) use ($ctx): ?Document {
+        return $this->decide($ctx, function (string $answer, string $note) use ($ctx): Document|string|null {
             if ($answer === 'accept') {
-                $ctx->countReviews()->acceptEngine($ctx->caller(), $ctx->id(), $note);
-                return null;
+                return $ctx->countReviews()->acceptEngine($ctx->caller(), $ctx->id(), $note) === Reservations::REVIEW_BACK ? 'accepted_back' : null;
             }
             return $ctx->countReviews()->rejectEngine($ctx->caller(), $ctx->id(), $note);
         });
     }
 
-    /** @param \Closure(string, string): ?Document $fn returns the record that put a count back, when one was made */
+    /** @param \Closure(string, string): (Document|string|null) $fn returns the record that put a count back, when one was made; an accepted one's own notice, when it has one */
     private function decide(Context $ctx, \Closure $fn): HtmlResponse
     {
         $answer = (string) ($ctx->req->field('answer') ?? '');
@@ -380,7 +380,7 @@ final class CountsController
             }
             return $this->reviews($ctx, $e->httpStatus, $e);
         }
-        $notice = $answer === 'accept' ? ['notice' => 'accepted'] : ($back === null ? ['notice' => 'rejected_already'] : ['notice' => 'rejected', 'number' => $back->number]);
+        $notice = $answer === 'accept' ? ['notice' => is_string($back) ? $back : 'accepted'] : ($back === null ? ['notice' => 'rejected_already'] : ['notice' => 'rejected', 'number' => $back->number]);
         if (InboxController::from($ctx)) {
             return InboxController::answered($ctx, 'count', $notice['notice'], (string) ($notice['number'] ?? ''));
         }
@@ -984,7 +984,7 @@ final class CountsController
                 'time_unclear' => Words::say('COUNTS', 'why_oo_back_unclear', (string) ($r['order'] ?? '')),
                 default => Words::say('COUNTS', 'why_oo_back', (string) ($r['order'] ?? ''), $when($d['at'] ?? null), $when($d['counted_at'] ?? null)),
             },
-            default => Words::say('COUNTS', 'why_near', count((array) ($d['units'] ?? []))),
+            default => ($n = count((array) ($d['units'] ?? []))) === 1 ? Words::COUNTS['why_near_one'] : Words::say('COUNTS', 'why_near', $n),
         };
     }
 

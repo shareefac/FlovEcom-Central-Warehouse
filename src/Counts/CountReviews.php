@@ -247,12 +247,12 @@ final class CountReviews
 
     /**
      * Accepts an open review of the count engine: it is resolved, the count stays. 404 unknown_review, 409 not_open, 409 count_put_back (goods that came
-     * back: the count CW asked about does not stand any more). Audit count.accept.
+     * back: the count CW asked about does not stand any more). Audit count.accept. Returns the review's source.
      */
-    public function acceptEngine(Caller $caller, int $reviewId, string $note): void
+    public function acceptEngine(Caller $caller, int $reviewId, string $note): string
     {
         $note = self::note($note);
-        $this->db->transaction(function (Db $db) use ($caller, $reviewId, $note): void {
+        return $this->db->transaction(function (Db $db) use ($caller, $reviewId, $note): string {
             $me = $this->me($caller);
             [$review, $doc, $line] = $this->lockEngine($reviewId);
             if ($doc !== null && $line !== null) {
@@ -270,6 +270,7 @@ final class CountReviews
             }
             $this->settle((int) $review['id'], 'accepted', $me['id'], $note);
             Audit::write($db, $caller, 'count.accept', 'count_review', (string) $reviewId, null, ['source' => $review['source'], 'ref' => $review['ref'], 'note' => $note]);
+            return (string) $review['source'];
         });
     }
 
