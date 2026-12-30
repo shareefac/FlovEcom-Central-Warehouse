@@ -804,10 +804,12 @@ final class StoreQueuesController
     }
 
     /**
-     * What the names of a store's variant and of the item it is nearly the same as say differently, in plain words (SX9; SameItem::diff()):
-     * "Different: this one says Black Edition, CW-002039 does not." Null when the names say nothing different.
+     * What the names and the cards of a store's variant and of the item it is nearly the same as say differently, in plain words (SX9;
+     * StoreChoices::list()'s diff): "Different: this one says Black Edition, CW-002039 does not.", "Different: 10mg here, 20mg there; this one is pods,
+     * CW-002039 is a kit." Null when nothing says anything different.
      *
-     * @param array<string, mixed> $d here, there, twice_here, twice_there (words) and values ([here, there], null: not said)
+     * @param array<string, mixed> $d here, there, twice_here, twice_there (words), values ([here, there], null: not said) and cards ([kind, here,
+     *        there]: ItemSuggestions::differs())
      */
     private static function difference(array $d, string $code): ?string
     {
@@ -825,6 +827,15 @@ final class StoreQueuesController
             } elseif ($b !== null) {
                 $there[] = $b;
             }
+        }
+        foreach (array_filter(is_array($d['cards'] ?? null) ? $d['cards'] : [], is_array(...)) as $v) {
+            [$kind, $a, $b] = [(string) ($v[0] ?? ''), (string) ($v[1] ?? ''), (string) ($v[2] ?? '')];
+            $out[] = match ($kind) {
+                'kind' => Words::say('NEW_PRODUCTS', 'diff_kind', Words::of('NEW_PRODUCT_KIND', $a), Words::of('NEW_PRODUCT_KIND', $b), $code),
+                'nic' => Words::say('NEW_PRODUCTS', 'diff_values', lcfirst(Words::of('NIC_TYPE', $a)), lcfirst(Words::of('NIC_TYPE', $b))),
+                'page' => Words::say('NEW_PRODUCTS', 'diff_page', $a, $code),
+                default => Words::say('NEW_PRODUCTS', 'diff_' . $kind, $a, $b),
+            };
         }
         if ($here !== [] && $there !== []) {
             $out[] = Words::say('NEW_PRODUCTS', 'diff_both', implode(', ', $here), implode(', ', $there), $code);

@@ -18706,31 +18706,49 @@ the other lacks (a model, a range, a flavour); it holds nothing. `same`: the nam
 order, punctuation, accents, plurals, spellings, 10ml of a nic salt). `near`: anything else, mostly a word on one side only (RTA, Koko, Intense,
 Clearance stock, Expired). No product is named in the code: a word is telling unless it is in the short lists of `SameItem`; what a page says of all its
 options (its "Flavour Profile", the other choices) lends quantities only, never words. Normalizer, Veto and the nightly matching are not touched.
+Read closely (after the outside review, 29 Dec): (1) what the option CHOSE is its value: "Resistance 1.2ohm" on a page or in a name that lists 0.8 and
+1.2 is 1.2 (an item: the last one its name says); where both have such a value, the other values of the two lists prove nothing. (2) A word of one
+name that stands on the other side only in the card's range ("Standard & Nord") does not make the two agree when each has such a word. (3) Model
+numbers and letters are compared as they stand (RPM2S is not RPM2, LuxeXR not LuxeX). (4) A NAME that says disposable and one that says pod kit or
+pods: `near`. (5) 70VG/30PG and 30VG/70PG are two mixes; without the letters the larger half is compared, as before. (6) mg/g beside mg/pouch: `near`.
+(7) A word over 40 characters is only the same or not (no letter-by-letter comparing: two names of 512 characters took 56 MB, now 2).
 The job: `same` first; else THE NAME IN OTHER WORDS (`ItemSuggestions::sameNameItems()`): an item whose name is `same` though its card leaves
 out, or reads otherwise, what SX5 needs (no card yet, a strength only one side knows, a range read otherwise), unless what both sides know says two
-products (kind, strength, size, puffs, pack, nicotine type, no flavour in common, "tobacco" on one side, two brands of empty words that the names
-tell apart too: "by Bar Vape" | "by Bar Salts", whatever the brand field holds); else the closest `near`. Outcomes: `same_features`, and for the name in other words the older `close_name`, so a release back reads every row. `look` and
-`diff` in the row's detail are what the job saw; the pages always work them out from the two names as they are now (a name put right while the row
-waits), with no extra read; an option that lost its title shows as `near` with nothing to say. THE PAGE'S OTHER OPTIONS: a `near` item another option of the same
-product page at the same store sells one for one is that option's, and holds nothing, when that option is on sale by the website's word (SiteState,
-not older than `mapping.arrival_state_max_days`) and the two options' names differ. It never overrules `same`: 46 of today's own links would be
-hit, 43 because the OTHER option (a 10mg) stands on the wrong item (the 20mg), and a new item there would be a double.
+products (`ItemSuggestions::differs()`: kind, strength, size, puffs, pack, nicotine type, two flavours that each have a word the other side has
+nowhere, "tobacco" on one side, two brands that have no word in common with the other side, two brands of empty words that the names tell apart too:
+"by Bar Vape" | "by Bar Salts", or a model the page's title says and neither the option's title nor the item does: "Pro 2"); a "Refill Bottle 10ml" is
+a liquid there, not a pod; else the closest `near`. Outcomes: `same_features`, and for the name in other words the older `close_name`, so a release
+back reads every row. `look` and `diff` in the row's detail are what the job saw; the pages always work them out from the option and the item as they
+are now (a name or a card put right while the row waits), with no extra read, and ask the cards too (`differs()`): the item's card now says 20mg and
+the option is 10mg = `near`, "Different: 10mg here, 20mg there.", or "this one is pods, CW-002039 is a kit."; an option that lost its title shows as
+`near` with nothing to say. THE PAGE'S OTHER OPTIONS: a `near` item another option of the same product page at the same store sells one for one is
+that option's, and holds nothing, when that option AND its product are said to be Published by the website (SiteState, not older than
+`mapping.arrival_state_max_days`; not known is not proof), the two options' names differ, and that option itself agrees with the item (its name does
+not prove another product, `differs()` says nothing: a 20mg option on the 10mg item is a wrong link and proves nothing). It never overrules `same`. 64
+of today's own links have such another option on their item; in all 64 that other option does not agree with the item, so none could be lost by the
+rule.
 Approvals > New products: a `near` row says "Nearly the same as CW-..." and what differs ("Different: CW-002039 says RTA, this one does not."),
 its filled button is "Make a new item", its plain one "It is the same: use CW-..."; a `same` row is as in SX8. When all that differs is the state of
 the stock (Expired, Clearance stock, a date beside "Expired") and the VARIANT says it, the two buttons change places: 213 of today's own links differ
 only so, against 10 options where that item is not theirs. When the ITEM says it a fresh product would go to expired stock (8 right, 10 not): a new
 item stays the filled button. Whether expired stock is an item of its own is the owner's to say. GET /v1/item-suggestions keeps its shape:
-`same_details` and `strong` only for `same`; of the `similar_name`s an item with the very words of the variant's name comes first, then the `near`
+`same_details` and `strong` only for `same`; of the `similar_name`s an item whose name is the variant's in other words comes first (SameItem's `same`:
+"Drag S" is not "Drag X"), then the `near`
 ones, then the rest; `other` only if the name search finds it.
-Measured on the export of 29 Dec (30,585 linked options, one for one). By the details (SX5): own item found 22,086 before and after (21,469 `same`,
-617 `near`); own item taken away, something still called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link
-is wrong, 34 a clearance or renamed twin, 4 a likely double), 672 `near`, 1,241 no longer held by this check. By the job's whole look (every check but
-barcodes, which the export has not got), as if each option came today with its own item there: made at once, so a second item, 5,612 before; the names
-alone would have made it 5,650 (38 had waited only beside a wrong item); with the name in other words 2,094 (22 of the 38 among them). The name in
-other words finds the own item of 3,521 options and another item of 42. The price: 51 options are newly held when their own item is taken away: 24
+Measured on the export of 29 Dec (30,585 linked options, one for one). By the details (SX5): own item found 22,086 before and after (21,453 `same`,
+633 `near`; 16 of these are "Lost Mary BM600 Prefilled Pod Kit" options on items named "BM600 Disposable Vape"); own item taken away, something still
+called the same 2,030 -> 117 (none a different product: 79 the right strength where today's link is wrong, 34 a clearance or renamed twin, 4 a likely
+double), 665 `near`, 1,248 no longer held by this check. By the job's whole look (every check but barcodes, which the export has not got), as if each
+option came today with its own item there: made at once, so a second item, 5,612 before; the names alone would have made it 5,656 (44 had waited only
+beside a wrong item); with the name in other words 2,086 (22 of the 44 among them). The name in other words finds the own item of 3,529 options and
+another item of 42. The price: 51 options are newly held when their own item is taken away: 24
 beside the item their name says (today's link is another range), 27 beside a twin, a double, or a kit where the option does not say kit or pods.
 Tried on the same data and left out: a lone "x" as an empty word (8 of the 22, but "Cold Mint" and "Cold X Mint" pouches are two products), and a
-search that lets one word of the name miss (39 more own items, but "Vanilla" and "Banilla Fudge Sweets" are two products, for 8 times the items read).
+search that lets one word of the name miss (40 more own items, but "Vanilla" and "Banilla Fudge Sweets" are two products, for 8 times the items read).
+Also left out: "disposable" from the item's CARD (322 more own items `near`, 2,175 made at once: the cards of many kits say disposable), a word that
+only ONE side has in the card's range as `near` (47 more own items `near`, 35 more second items), two flavours where only one side has a word of its
+own ("Cherry" | "Cherry Ice", 31 more second items: "Passionfruit" | "Passion Fruit", for 4 finds of another item), and `near` where the option's
+choice says another value than its own name (2 own items, no wrong one found by it).
 
 Reviews (Codex, read only; reports in /root/cw_work/existing_20261119/codex/): round 1, three focused runs at once (a correctness, b security,
 c UX and the three shops): 1 HIGH (a CW rollback would read a waiting `existing` choice as New item: the undo steps now wait until none is

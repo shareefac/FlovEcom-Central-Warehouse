@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CW\Mapping;
 
+use CW\Matching\Form;
 use CW\Matching\Normalizer;
 use CW\Matching\Text;
 use CW\Matching\Veto;
@@ -13,18 +14,21 @@ use CW\Matching\Veto;
  * nearly one, or two (docs/decisions.md SX9; tracker CW-1333). The details alone said "the same" of "Finebar" and "Liora" pods (one brand,
  * one flavour) and of a 1.2ohm and a 0.8ohm pod: this class reads the two NAMES, word by word, and answers
  *
- *   other  proven to be two products: both names say an ohm, a size, a strength, a number of puffs, a pack or a VG/PG mix and they differ;
- *          or each name has a telling word the other lacks ("Finebar" | "Liora", "TPP" | "PnP", "F1" | "F2");
+ *   other  proven to be two products: both sides say an ohm, a size, a strength, a number of puffs, a pack or a VG/PG mix and they differ;
+ *          or each name has a telling word the other lacks ("Finebar" | "Liora", "TPP" | "PnP", "F1" | "F2"), or has only in its card's range,
+ *          which lists the page's products ("Standard" | "Nord");
  *   same   the names agree but for words that say nothing about which product it is, their order and punctuation;
- *   near   everything else: a telling word, a size or an ohm on ONE side only ("RTA", "Mood", "Black Edition", "Expired"), or words that
- *          differ on both sides but prove nothing (SOFT, words in brackets). `condition`: all that differs is the state of the stock ("Expired",
+ *   near   everything else: a telling word, a size or an ohm on ONE side only ("RTA", "Mood", "Black Edition", "Expired"), words that
+ *          differ on both sides but prove nothing (SOFT, words in brackets), a disposable and a kit or pods, a strength per gram and one per
+ *          pouch. `condition`: all that differs is the state of the stock ("Expired",
  *          "Clearance stock") and only the option says it, which is nearly always one product.
  *
  * How a name is read (read()): the quantities are taken out of it first (values()), then its words, lower case. A word is there on the
  * other side when that side's name, or what is known of it besides (its brand, its card, the option's attributes), has it: the same word,
- * its plural, one letter typed wrong in a long word (never in a word with a number), written as two words or as one, or without its vowels
- * ("Blck Edtn"). A page's list of choices in both names ("F1/F2/F3/M1 - F1" | "F1/F2/F3/M1 - M1") is told apart by counting: the option's
- * own choice is said once more.
+ * its plural, one letter typed wrong in a long word (alike(): never in a word with a number, never a letter more at its end), written as two
+ * words or as one, or without its vowels ("Blck Edtn"). A quantity the option's own choice says is the option's, and the last one an item's
+ * name says is the item's, whatever their names list beside it (`own`). A page's list of choices in both names ("F1/F2/F3/M1 - F1" |
+ * "F1/F2/F3/M1 - M1") is told apart by counting: the option's own choice is said once more.
  *
  * Pure: no I/O, no state. No product is named here: a word is telling unless it is in one of the lists below.
  */
@@ -67,8 +71,17 @@ final class SameItem
     /** Quantities the stores write for one product in more than one way: said on one side only they say nothing, and they never prove two products. */
     private const LOOSE = ['mah', 'watt'];
 
+    /** The quantities an option's own choice, or the last word of an item's name, settles: a list of others beside it says nothing. */
+    private const OWN = ['mg', 'ohm', 'ml', 'puffs', 'pack'];
+
+    /** What a strength is per, by how it is written. */
+    private const PER = ['ml' => 'ml', 'g' => 'g', 'gram' => 'g', 'pouch' => 'pouch', 'portion' => 'pouch'];
+
     /** At most this many words of a side are kept in the answer (what a person is told). */
     private const MAX_WORDS = 4;
+
+    /** The longest word (in bytes) compared letter by letter: a longer one is the same only when it is the very same (the work grows with its square). */
+    private const MAX_FUZZY = 40;
 
     /**
      * The answer for a pair: an option as a store names it (option()) and an item (item()), each read once.
@@ -77,7 +90,8 @@ final class SameItem
      * @param array<string, mixed> $b
      * @return array{look: string, here: list<string>, there: list<string>, twice_here: list<string>, twice_there: list<string>, values: list<array{0: string, 1: ?string, 2: ?string}>, telling: bool, condition: bool}
      *   here / there: the words only the option / only the item says, as written; twice_*: words one side says once more; values: [kind, here, there] as
-     *   people write them (null: that side does not say it); telling: a word or a value that says which product it is differs (not only SOFT ones);
+     *   people write them (null: that side does not say it), of the kinds of KINDS, `per` (what the strength is per) and `sort` (a disposable, a kit, pods);
+     *   telling: a word or a value that says which product it is differs (not only SOFT ones);
      *   condition: nearly the same, and all that differs is the state of the stock (CONDITION), which only the option says
      */
     public static function compare(array $a, array $b): array
@@ -88,11 +102,18 @@ final class SameItem
             $telling = $telling || ($v[1] !== null && $v[2] !== null);
         }
 
-        $onlyA = self::only($a['words'], $b);
-        $onlyB = self::only($b['words'], $a);
+        [$onlyA, $rangeA] = self::only($a['words'], $b);
+        [$onlyB, $rangeB] = self::only($b['words'], $a);
         $hard = static fn (array $ws): array => array_values(array_filter($ws, static fn (array $w): bool => !$w['soft']));
         $ha = $hard($onlyA);
         $hb = $hard($onlyB);
+        // A word the other side has only in its card's range is not agreement when each name has a word of its own ("Standard" | "Nord", both
+        // cards "rpm standard nord"): the range lists the page's products.
+        [$ra, $rb] = [$hard($rangeA), $hard($rangeB)];
+        if (($ra !== [] || $rb !== []) && ($ha !== [] || $ra !== []) && ($hb !== [] || $rb !== [])) {
+            $proof = true;
+            [$onlyA, $onlyB, $ha, $hb] = [[...$onlyA, ...$ra], [...$onlyB, ...$rb], [...$ha, ...$ra], [...$hb, ...$rb]];
+        }
         // "4 in 1" is a model's word too
         $in1 = array_values(array_filter($values, static fn (array $v): bool => $v[0] === 'in1'))[0] ?? null;
         $modelA = $ha !== [] || ($in1[1] ?? null) !== null;
@@ -108,8 +129,8 @@ final class SameItem
             $proof = true;
             $telling = true;
         }
-        $flavour = array_flip(array_map(Text::stem(...), array_merge($a['flavour'], $b['flavour'])));
-        $twice = static fn (array $ws): array => array_values(array_filter($ws, static fn (array $w): bool => isset($flavour[Text::stem($w['t'])])));
+        $flavour = array_flip(array_map(self::stem(...), array_merge($a['flavour'], $b['flavour'])));
+        $twice = static fn (array $ws): array => array_values(array_filter($ws, static fn (array $w): bool => isset($flavour[self::stem($w['t'])])));
         $twiceA = $proof ? $moreA : $twice($moreA);
         $twiceB = $proof ? $moreB : $twice($moreB);
 
@@ -133,6 +154,32 @@ final class SameItem
         // a date, only beside a word of an expiry
         $dated = array_filter($words, static fn (array $w): bool => str_starts_with($w['t'], 'exp')) !== [];
         return array_filter($rest, static fn (string $t): bool => !$dated || (!in_array($t, self::MONTHS, true) && preg_match('/^(?:\d{1,2}|20\d\d)$/', $t) !== 1)) === [];
+    }
+
+    /**
+     * Of these words, those a side says nowhere: not in its name, its brand, its own choice, its flavour or its range.
+     *
+     * @param array<string, mixed> $side option() or item()
+     * @param list<string> $words lower case
+     * @return list<string>
+     */
+    public static function lacks(array $side, array $words): array
+    {
+        return array_values(array_filter($words, static fn (string $w): bool => !self::has(self::SPELLING[$w] ?? $w, $side, true)));
+    }
+
+    /** Whether two short texts have a word in common, however each writes it (a letter wrong, "black jack" | "blackjack"). */
+    public static function share(string $x, string $y): bool
+    {
+        $side = static fn (string $t): array => ['seq' => array_column(self::words($t), 't'), 'known' => [], 'range' => [], 'values' => [], 'known_values' => []];
+        [$a, $b] = [$side($x), $side($y)];
+        return count(self::lacks($b, $a['seq'])) < count($a['seq']) || count(self::lacks($a, $b['seq'])) < count($b['seq']);
+    }
+
+    /** A quantity as people write it ("10mg", "pack of 5"). */
+    public static function write(string $kind, string $value): string
+    {
+        return sprintf(self::KINDS[$kind], $value);
     }
 
     /**
@@ -195,11 +242,12 @@ final class SameItem
         // The words of the option's own choice are known of it; what its page says of every option ("Flavour Profile: Candy, Fruity", the other
         // choices' values) is not: of that only the quantities are read ("PG/VG: 50/50").
         $known = [(string) ($p['brand'] ?? '')];
-        $facts = [];
+        $facts = $choices = [];
         foreach ($attrs as $a) {
             $v = Text::clean(is_scalar($a['value'] ?? null) ? (string) $a['value'] : '');
             if ((int) ($a['is_variable'] ?? 1) === 1) {
                 $known[] = $v;
+                $choices[] = [is_scalar($a['name'] ?? null) ? (string) $a['name'] : '', $v];
             } else {
                 $facts[] = $v;
             }
@@ -208,7 +256,44 @@ final class SameItem
         // An option title of its own ("Banana Ice / 10mg") is read with its page's name; one that names the product already is the whole
         // name, and the page's other words (its list of choices) are other options'.
         $page = $variant !== '' && $product !== '' && !self::whole($variant, $product, $family) ? $product : '';
-        return self::read($variant === '' ? $product : $variant, $page, $known, $facts, $card, $family);
+        $side = self::read($variant === '' ? $product : $variant, $page, $known, $facts, $card, $family);
+        $side['own'] = self::chosen($choices, $side['values']);
+        // The page's name is left out: what it says of the model, for ItemSuggestions::differs().
+        $side['page'] = $page !== '' || $variant === '' || $product === '' ? [] : self::pageModel($product, array_merge($side['seq'], ...array_values($side['values'])));
+        $side['sort'] = self::sort($variant, $product, $card['form'] ?? null);
+        return $side;
+    }
+
+    /**
+     * What an option's own choices say of each quantity: its value, whatever the page or the name lists beside it. A number alone in a field of
+     * resistances is an ohm. Not known when the choices say several, or when the option's name says it otherwise (the shop contradicts itself).
+     *
+     * @param list<array{0: string, 1: string}> $choices name, value
+     * @param array<string, list<string>> $said the values the option's name says
+     * @return array<string, string>
+     */
+    private static function chosen(array $choices, array $said): array
+    {
+        $has = [];
+        foreach ($choices as [$name, $value]) {
+            $v = self::values($value)[0];
+            if (!isset($v['ohm']) && preg_match('/resist|ohm/i', $name) === 1 && preg_match('/^\s*(\d+(?:[.,]\d+)?)\s*$/', $value, $m) === 1) {
+                $v['ohm'] = [Text::num($m[1])];
+            }
+            foreach (self::OWN as $kind) {
+                foreach ($v[$kind] ?? [] as $x) {
+                    $has[$kind][$x] = true;
+                }
+            }
+        }
+        $out = [];
+        foreach ($has as $kind => $xs) {
+            $x = (string) array_key_first($xs);
+            if (count($xs) === 1 && (!isset($said[$kind]) || in_array($x, $said[$kind], true))) {
+                $out[$kind] = $x;
+            }
+        }
+        return $out;
     }
 
     /**
@@ -219,7 +304,56 @@ final class SameItem
      */
     public static function item(array $s): array
     {
-        return self::read(Text::clean((string) ($s['name'] ?? '')), '', [(string) ($s['brand'] ?? '')], [], $s, self::brand((string) ($s['brand'] ?? '')));
+        $name = Text::clean((string) ($s['name'] ?? ''));
+        $side = self::read($name, '', [(string) ($s['brand'] ?? '')], [], $s, self::brand((string) ($s['brand'] ?? '')));
+        // of several values its name says, the last one is its own ("0.8ohm/1.2ohm - 0.8ohm")
+        $side['own'] = array_map(static fn (array $v): string => (string) end($v), array_intersect_key($side['values'], array_flip(self::OWN)));
+        $side['page'] = [];
+        $side['sort'] = self::sort($name, '', $s['form'] ?? null);
+        return $side;
+    }
+
+    /**
+     * Whether a thing is a disposable or a kit / pods for one, with how its name says it; null when its name says both or nothing. The card's word
+     * is taken for a kit or pods only: "disposable" stands on many cards of kits.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function sort(string $name, string $page, mixed $form): ?array
+    {
+        foreach ([$name, $page] as $text) {
+            $t = Text::tokens($text);
+            $once = array_intersect($t, ['disposable', 'disposables']) !== [];
+            $kit = array_intersect($t, ['kit', 'kits']) !== [];
+            $pods = array_intersect($t, ['pod', 'pods', 'prefilled', 'refill', 'refills', 'refillable', 'cartridge', 'cartridges']) !== [];
+            if ($once || $kit || $pods) {
+                return $once === ($kit || $pods) ? null : ($once ? ['once', 'disposable'] : ['kit', $kit ? ($pods ? 'pod kit' : 'kit') : 'pods']);
+            }
+        }
+        return match ($form) {
+            'pod_kit' => ['kit', 'pod kit'],
+            'prefilled_pod', 'refill_pod_cartridge' => ['kit', 'pods'],
+            default => null,
+        };
+    }
+
+    /**
+     * The model numbers and modifiers ("Pro", "2") a page's name says and the option's own name leaves out. A part of it that is a list ("Q4 | M4 | X6",
+     * "F1/F2/F3") names the other options' models: not read.
+     *
+     * @param list<string> $said the option's own words and quantities ("Range 100" of a 100ml bottle)
+     * @return list<array<string, mixed>>
+     */
+    private static function pageModel(string $page, array $said): array
+    {
+        $out = [];
+        $parts = array_filter(preg_split('/\s-\s/u', self::values($page)[1]) ?: [], static fn (string $x): bool => preg_match('~[|/,]~', $x) !== 1);
+        foreach (self::words(implode(' - ', $parts)) as $i => $w) {
+            if (!$w['soft'] && (in_array($w['t'], Normalizer::LINE_MODIFIERS, true) || preg_match('/\d/', $w['t']) === 1) && !in_array($w['t'], $said, true)) {
+                $out[] = $w + ['at' => $i];
+            }
+        }
+        return $out;
     }
 
     /** Whether an option's title names its product by itself: it holds the page's name, or a word of its brand. @param list<string> $brand */
@@ -251,8 +385,10 @@ final class SameItem
     // ------------------------------------------------------------------------------------------
 
     /**
-     * One side, read: values (the quantities its name says), known_values (those known of it besides), words (its name's, in order), seq
-     * (their texts), known (the words known of it besides), numbers (of its range), flavour (its card's flavour words), strength, family.
+     * One side, read: values (the quantities its name says), known_values (those known of it besides), vg (its VG share, where VG or PG is written
+     * beside the number), per (what its strength is per), words (its name's, in order), seq (their texts), known (the words known of it besides:
+     * its brand, its own choice, its flavour), range (those of its card's range), numbers (of its range), flavour (its card's flavour words),
+     * strength, liquid (whether it is one; null: not known), family.
      *
      * @param list<string> $known texts about the thing itself (its brand, the option's own choice)
      * @param list<string> $facts texts of its page, read for their quantities only
@@ -262,16 +398,24 @@ final class SameItem
      */
     private static function read(string $name, string $page, array $known, array $facts, array $card, array $family): array
     {
-        [$values, $rest] = self::values($name);
+        [$values, $rest, $more] = self::values($name);
         $words = self::words($rest);
         if ($page !== '') {
-            [$pv, $pr] = self::values($page);
+            [$pv, $pr, $pm] = self::values($page);
             $values += $pv;
+            $more += $pm;
             $words = array_merge(self::words($pr), $words);
         }
-        [$kv, $kr] = self::values(implode(' | ', [...$known, (string) ($card['line'] ?? ''), (string) ($card['flavour'] ?? '')]));
-        $kv += self::values(implode(' | ', $facts))[0];
+        [$kv, $kr, $km] = self::values(implode(' | ', [...$known, (string) ($card['flavour'] ?? '')]));
+        [$rv, $rr] = self::values((string) ($card['line'] ?? ''));
+        [$fv, , $fm] = self::values(implode(' | ', $facts));
+        foreach ($rv as $k => $v) {
+            $kv[$k] = array_merge($kv[$k] ?? [], $v);
+        }
+        $kv += $fv;
+        $more += $km + $fm;
         $besides = array_column(self::words($kr), 't');
+        $range = array_column(self::words($rr), 't');
         // what the card says of the quantities a name leaves out
         foreach (['mg' => 'strength_mg', 'ml' => 'volume_ml', 'puffs' => 'puffs', 'pack' => 'pack_units'] as $k => $field) {
             if (($card[$field] ?? null) !== null && $card[$field] !== '') {
@@ -280,37 +424,44 @@ final class SameItem
         }
         $seq = array_column($words, 't');
         $numbers = [];
-        foreach ([...$seq, ...$besides] as $t) {
+        foreach ([...$seq, ...$besides, ...$range] as $t) {
             if (preg_match('/^[a-z]*(\d{3,})[a-z]*$/', $t, $m) === 1) {
                 $numbers[] = $m[1];
             }
         }
-        return ['values' => $values, 'known_values' => $kv, 'words' => $words, 'seq' => $seq, 'known' => $besides, 'numbers' => $numbers,
-            'flavour' => Text::tokens(self::plain((string) ($card['flavour'] ?? ''))), 'strength' => (float) ($card['strength_mg'] ?? 0), 'family' => $family];
+        $class = Form::classOf(is_string($card['form'] ?? null) ? $card['form'] : null);
+        return ['values' => $values, 'known_values' => $kv, 'vg' => $more['vg'] ?? null, 'per' => $more['per'] ?? null, 'words' => $words, 'seq' => $seq, 'known' => $besides,
+            'range' => $range, 'numbers' => $numbers, 'flavour' => Text::tokens(self::plain((string) ($card['flavour'] ?? ''))), 'strength' => (float) ($card['strength_mg'] ?? 0),
+            'liquid' => $class !== null ? in_array($class, ['liquid', 'nic_shot'], true) : (preg_match('/\b(?:e?-?liquids?|e?-?juice|nic-?salts?|salts?|bottle)\b/iu', $name) === 1 ? true : null),
+            'family' => $family];
     }
 
     /**
-     * The quantities a text says, by kind (every value in its order), and the text without them.
+     * The quantities a text says, by kind (every value, in the order the text says them), the text without them, and what it says of two of them
+     * besides: vg = the VG share, where VG or PG is written beside the number ("70VG/30PG"); per = what its strength is per (g, pouch, ml).
      *
-     * @return array{0: array<string, list<string>>, 1: string}
+     * @return array{0: array<string, list<string>>, 1: string, 2: array{vg?: int, per?: string}}
      */
     private static function values(string $s): array
     {
         $w = ' ' . (preg_replace('/\br\s*(?:and|&|n)\s*m\b/iu', 'RandM', $s) ?? $s) . ' ';
         $w = preg_replace('/\b(?:e[\s-]*liquids?|e[\s-]*juice|vape\s*juice|(?:type|usb)[\s-]*c)\b/iu', ' ', $w) ?? $w;
         $w = preg_replace("/'(?=s\\b)/iu", '', $w) ?? $w;
-        $v = [];
+        $v = $more = [];
+        $pg = null;
         $take = static function (string $re, string $kind, ?callable $f = null) use (&$w, &$v): void {
-            $w = preg_replace_callback($re, static function (array $m) use (&$v, $kind, $f): string {
+            $w = preg_replace_callback($re, static function (array $at) use (&$v, $kind, $f): string {
+                $m = array_map(static fn (array $g): string => (string) $g[0], $at);
                 $x = $f === null ? Text::num($m[1]) : $f($m);
                 if ($x === null) {
                     return $m[0];
                 }
                 if ($x !== '') {
-                    $v[$kind][] = $x;
+                    $v[$kind][$at[0][1]] = $x;
                 }
-                return ' ';
-            }, $w) ?? $w;
+                // (as many spaces as it is long, so that what follows stays where it was)
+                return str_repeat(' ', strlen($m[0]));
+            }, $w, -1, $n, PREG_OFFSET_CAPTURE) ?? $w;
         };
         // packs first, while the text still says where an "x5" stands ("Coils 0.17ohm x5" is a pack, "Coils - X6 0.17ohm" a model)
         foreach (['/\bpack\s*of\s*(\d{1,3})\b/iu', '/\bbox\s*of\s*(\d{1,3})\b/iu', '/\b(\d{1,3})\s*\/\s*pack\b/iu', '/\b(\d{1,3})\s*(?:[a-z]+\s+)?per\s+pack\b/iu',
@@ -318,11 +469,27 @@ final class SameItem
             $take($re, 'pack');
         }
         // "70/30", "50-50", "70VG/30PG", "70% VG"
-        $take('/\b(\d{1,3})\s*%?\s*vg\b(?:\s*[\/-]?\s*\d{1,3}\s*%?\s*pg\b)?|\b\d{1,3}\s*%?\s*pg\b/iu', 'mix', static fn (array $m): string => ($m[1] ?? '') === '' ? '' : self::mix((int) $m[1]));
+        $take('/\b(\d{1,3})\s*%?\s*vg\b(?:\s*[\/-]?\s*\d{1,3}\s*%?\s*pg\b)?|\b(\d{1,3})\s*%?\s*pg\b/iu', 'mix', static function (array $m) use (&$more, &$pg): string {
+            if (($m[1] ?? '') === '') {
+                $pg ??= (int) $m[2];
+                return '';
+            }
+            $more['vg'] ??= (int) $m[1];
+            return self::mix((int) $m[1]);
+        });
+        if ($pg !== null && !isset($more['vg']) && $pg <= 100) {
+            $more['vg'] = 100 - $pg;
+            $v['mix'][0] = self::mix($more['vg']);
+        }
         $take('/\b(\d{2})\s*[\/-]\s*(\d{2})\b(?!\s*(?:mg|ml|%|k\b))/iu', 'mix', static fn (array $m): ?string => (int) $m[1] + (int) $m[2] === 100 ? self::mix((int) $m[1]) : null);
         $take('/\b(\d)\s*-?\s*in\s*-?\s*1\b/iu', 'in1');
         $take('/(?<![\d.])(\d+(?:[.,]\d+)?)\s*ohms?(?![a-z])/iu', 'ohm');
-        $take('/(?<![\d.])(\d+(?:\.\d+)?)\s*mg(?:\s*\/\s*(?:ml|g|pouch))?(?![a-z])/iu', 'mg');
+        $take('/(?<![\d.])(\d+(?:\.\d+)?)\s*mg(?:\s*(?:\/|\bper\b)\s*(ml|g|gram|pouch|portion))?(?![a-z])/iu', 'mg', static function (array $m) use (&$more): string {
+            if (($m[2] ?? '') !== '') {
+                $more['per'] ??= self::PER[Text::lower($m[2])];
+            }
+            return Text::num($m[1]);
+        });
         $take('/(?<![\d.])(\d+(?:\.\d+)?)\s*%/u', 'mg', static fn (array $m): ?string => (float) $m[1] <= 5.0 ? Text::num((float) $m[1] * 10) : null);
         $take('/\b(?:zero\s*nic\w*|nic(?:otine)?[\s-]*free|no\s*nicotine)\b/iu', 'mg', static fn (): string => '0');
         $take('/(?<![\d.])(\d+(?:\.\d+)?)\s*ml\b/iu', 'ml');
@@ -333,7 +500,11 @@ final class SameItem
         // a bare 0.4 is an ohm ("Sakers Coils - 0.4 Mesh"), "6K" is 6000
         $take('/(?<![\d.])(0\.\d{1,2})(?![\d.])/u', 'ohm');
         $w = preg_replace_callback('/\b(\d{1,3}(?:\.\d)?)\s*k\b\+?/iu', static fn (array $m): string => ' ' . Text::num((float) $m[1] * 1000) . ' ', $w) ?? $w;
-        return [$v, $w];
+        foreach ($v as $kind => $xs) {
+            ksort($xs);
+            $v[$kind] = array_values($xs);
+        }
+        return [$v, $w, $more];
     }
 
     /** A VG/PG mix by its larger half: "30/70" and "70/30" are written for one mix. */
@@ -435,9 +606,33 @@ final class SameItem
         foreach (self::KINDS as $kind => $write) {
             $x = $a['values'][$kind] ?? [];
             $y = $b['values'][$kind] ?? [];
+            // Each side's own value, when both are known, settles it: what else both names list is other options' ("0.8ohm/1.2ohm - 0.8ohm" |
+            // "0.8ohm/1ohm - 0.8ohm"). A value that only one of them says besides, and the other is not known to have, still makes doubt.
+            $ox = $a['own'][$kind] ?? null;
+            $oy = $b['own'][$kind] ?? null;
+            if ($ox !== null && $oy !== null) {
+                $moreX = array_values(array_diff($x, [$ox], $y, $b['known_values'][$kind] ?? []));
+                $moreY = array_values(array_diff($y, [$oy], $x, $a['known_values'][$kind] ?? []));
+                if ($ox !== $oy) {
+                    $proof = true;
+                    $out[] = [$kind, sprintf($write, $ox), sprintf($write, $oy)];
+                } elseif (($moreX === []) !== ($moreY === [])) {
+                    $out[] = [$kind, $moreX === [] ? null : sprintf($write, end($moreX)), $moreY === [] ? null : sprintf($write, end($moreY))];
+                }
+                continue;
+            }
+            // a VG/PG mix both sides label is compared by its VG
+            if ($kind === 'mix' && $a['vg'] !== null && $b['vg'] !== null) {
+                if ($a['vg'] !== $b['vg']) {
+                    $proof = true;
+                    $out[] = [$kind, $a['vg'] . 'VG/' . (100 - $a['vg']) . 'PG', $b['vg'] . 'VG/' . (100 - $b['vg']) . 'PG'];
+                }
+                continue;
+            }
             if ($x === [] && $y === []) {
                 continue;
             }
+            $x = $ox !== null && $x !== [] ? [$ox] : $x;
             $say = static fn (array $v): string => sprintf($write, $kind === 'mix' ? end($v) . '/' . (100 - (int) end($v)) : (string) end($v));
             if ($x === [] || $y === []) {
                 // One name does not say it: what is known of that side besides answers (the option's attributes, the item's card).
@@ -471,6 +666,14 @@ final class SameItem
                 $out[] = [$kind, null, $say($more)];
             }
         }
+        // one strength per gram and per pouch is not one strength; a disposable is not a kit, nor pods for one
+        if ($a['per'] !== null && $b['per'] !== null && $a['per'] !== $b['per'] && !in_array('mg', array_column($out, 0), true)) {
+            $mg = static fn (array $s): string => ($s['own']['mg'] ?? (string) (($s['values']['mg'] ?? $s['known_values']['mg'] ?? [''])[0])) . 'mg/' . $s['per'];
+            $out[] = ['per', $mg($a), $mg($b)];
+        }
+        if ($a['sort'] !== null && $b['sort'] !== null && $a['sort'][0] !== $b['sort'][0]) {
+            $out[] = ['sort', $a['sort'][1], $b['sort'][1]];
+        }
         return [$out, $proof];
     }
 
@@ -496,39 +699,56 @@ final class SameItem
         return array_values($x);
     }
 
-    /** A liquid with nicotine is sold in 10ml bottles only (the law): "10ml" said on one side only says nothing. */
+    /** A liquid with nicotine is sold in 10ml bottles only (the law): "10ml" said on one side only says nothing. Pods and kits have a size of their own. */
     private static function tenMl(array $a, array $b, array $said): bool
     {
-        return max($a['strength'], $b['strength']) > 0 && array_unique($said) === ['10'];
+        return max($a['strength'], $b['strength']) > 0 && array_unique($said) === ['10'] && $a['liquid'] !== false && $b['liquid'] !== false && ($a['liquid'] || $b['liquid']);
     }
 
-    /** The words of one side the other side does not have, each once. @param list<array<string, mixed>> $words @return list<array<string, mixed>> */
+    /**
+     * The words of one side the other side does not have, and those it has only in its card's range, each once.
+     *
+     * @param list<array<string, mixed>> $words
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
     private static function only(array $words, array $other): array
     {
-        $out = [];
+        $out = $range = [];
         $n = count($words);
         foreach ($words as $i => $w) {
-            if ($w['empty'] || isset($out[$w['t']]) || self::has($w['t'], $other)) {
+            if ($w['empty'] || isset($out[$w['t']]) || isset($range[$w['t']]) || self::has($w['t'], $other)) {
                 continue;
             }
             // two words here, one there ("gun metal" | "gunmetal")
-            if (($i + 1 < $n && self::joined($w['t'] . $words[$i + 1]['t'], $other)) || ($i > 0 && self::joined($words[$i - 1]['t'] . $w['t'], $other))) {
+            $next = $i + 1 < $n ? $w['t'] . $words[$i + 1]['t'] : null;
+            $last = $i > 0 ? $words[$i - 1]['t'] . $w['t'] : null;
+            if (self::joined($next, $other, ['seq', 'known']) || self::joined($last, $other, ['seq', 'known'])) {
                 continue;
             }
-            $out[$w['t']] = $w + ['at' => $i];
+            if (self::has($w['t'], $other, true) || self::joined($next, $other, ['range']) || self::joined($last, $other, ['range'])) {
+                $range[$w['t']] = $w + ['at' => $i];
+            } else {
+                $out[$w['t']] = $w + ['at' => $i];
+            }
         }
-        return array_values($out);
+        return [array_values($out), array_values($range)];
     }
 
-    private static function joined(string $t, array $other): bool
+    /** @param list<string> $where */
+    private static function joined(?string $t, array $other, array $where): bool
     {
-        return in_array($t, $other['seq'], true) || in_array($t, $other['known'], true);
+        foreach ($where as $k) {
+            if ($t !== null && in_array($t, $other[$k], true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    /** Whether a side has a word: in its name, or in what is known of it besides. */
-    private static function has(string $t, array $side): bool
+    /** Whether a side has a word: in its name, or in what is known of it besides (its brand, its own choice, its flavour; with $range, its card's range too). */
+    private static function has(string $t, array $side, bool $range = false): bool
     {
-        foreach (['seq', 'known'] as $where) {
+        foreach ($range ? ['seq', 'known', 'range'] : ['seq', 'known'] as $where) {
             foreach ($side[$where] as $i => $s) {
                 if (self::alike($t, (string) $s) || (isset($side[$where][$i + 1]) && $s . $side[$where][$i + 1] === $t)) {
                     return true;
@@ -539,8 +759,8 @@ final class SameItem
         if (ctype_digit($t)) {
             return in_array($t, $side['values']['puffs'] ?? $side['known_values']['puffs'] ?? [], true);
         }
-        $all = [...$side['seq'], ...$side['known']];
-        for ($k = 3, $len = strlen($t); $k <= $len - 3; $k++) {
+        $all = [...$side['seq'], ...$side['known'], ...($range ? $side['range'] : [])];
+        for ($k = 3, $len = strlen($t); $k <= $len - 2; $k++) {
             if (in_array(substr($t, 0, $k), $all, true) && in_array(substr($t, $k), $all, true)) {
                 return true;
             }
@@ -548,21 +768,21 @@ final class SameItem
         return false;
     }
 
-    /** Two spellings of one word: the same, its plural, one letter wrong in a long word without a number, or without its vowels ("blck"). */
+    /** Two spellings of one word: the same, its plural, one letter wrong in a long word, or without its vowels ("blck"); a word with a number only as it is. */
     private static function alike(string $a, string $b): bool
     {
         if ($a === $b) {
             return true;
+        }
+        if (preg_match('/\d/', $a . $b) === 1) {
+            return false;
         }
         $x = Text::stem($a);
         $y = Text::stem($b);
         if ($x === $y) {
             return true;
         }
-        if (preg_match('/\d/', $x . $y) === 1) {
-            return false;
-        }
-        if (min(strlen($x), strlen($y)) >= 5 && max(strlen($x), strlen($y)) >= 6 && Text::osa($x, $y, 1) <= 1) {
+        if (min(strlen($x), strlen($y)) >= 5 && max(strlen($x), strlen($y)) >= 6 && self::oneOff($x, $y)) {
             return true;
         }
         foreach ([[$x, $y], [$y, $x]] as [$short, $long]) {
@@ -575,6 +795,25 @@ final class SameItem
     }
 
     /**
+     * One letter typed wrong. Not a letter more at the END, which is how makers name another model ("LuxeX" | "LuxeXR"), unless it is the last one
+     * typed twice ("cloudd"); and never asked of a very long word (MAX_FUZZY).
+     */
+    private static function oneOff(string $x, string $y): bool
+    {
+        if (max(strlen($x), strlen($y)) > self::MAX_FUZZY || Text::osa($x, $y, 1) > 1) {
+            return false;
+        }
+        [$short, $long] = strlen($x) < strlen($y) ? [$x, $y] : [$y, $x];
+        return strlen($short) === strlen($long) || !str_starts_with($long, $short) || $long[-1] === $long[-2];
+    }
+
+    /** A word without its plural; one with a number as it is ("RPM2S" is a model). */
+    private static function stem(string $t): string
+    {
+        return preg_match('/\d/', $t) === 1 ? $t : Text::stem($t);
+    }
+
+    /**
      * The telling words both sides say, but one says once more, each side's (the brand's own words aside: "IVG Bar by IVG").
      *
      * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
@@ -584,17 +823,17 @@ final class SameItem
         $count = static function (array $ws): array {
             $c = [];
             foreach ($ws as $w) {
-                $c[Text::stem($w['t'])] = ($c[Text::stem($w['t'])] ?? 0) + 1;
+                $c[self::stem($w['t'])] = ($c[self::stem($w['t'])] ?? 0) + 1;
             }
             return $c;
         };
         $ca = $count($wa);
         $cb = $count($wb);
-        $brand = array_flip(array_map(Text::stem(...), $brand));
+        $brand = array_flip(array_map(self::stem(...), $brand));
         $side = static function (array $ws, array $mine, array $theirs) use ($brand): array {
             $out = [];
             foreach ($ws as $i => $w) {
-                $k = Text::stem($w['t']);
+                $k = self::stem($w['t']);
                 if (!$w['soft'] && !$w['empty'] && !isset($brand[$k]) && isset($theirs[$k]) && $mine[$k] > $theirs[$k]) {
                     $out[$k] ??= $w + ['at' => $i];
                 }
@@ -628,7 +867,7 @@ final class SameItem
         }
         [$x, $y] = [$ha[0]['t'], $hb[0]['t']];
         if (preg_match('/\d/', $x . $y) !== 1) {
-            return min(strlen($x), strlen($y)) >= 4 && Text::osa($x, $y, 1) <= 1;
+            return min(strlen($x), strlen($y)) >= 4 && self::oneOff($x, $y);
         }
         return preg_match('/^[a-z]*\d/', $x) === 1 && preg_match('/^[a-z]*\d/', $y) === 1 && (str_ends_with($x, $y) || str_ends_with($y, $x));
     }

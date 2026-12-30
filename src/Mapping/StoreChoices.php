@@ -77,6 +77,8 @@ final class StoreChoices
         'said_real', 'held', 'has_history'];
     /** A person's answers (answer()): the item found, a new item, not stock. */
     public const ANSWERS = ['same', 'new', 'none'];
+    /** What the look at an item reads of it (SameItem::item(), ItemSuggestions::differs()): columns of sku. */
+    private const ITEM = ['id', 'code', 'name', 'brand', 'strength_mg', 'nic_type', 'line', 'form', 'flavour', 'volume_ml', 'puffs', 'pack_units'];
     /** What key() leaves out of a name: everything but letters and digits (PCRE and MySQL's ICU read it alike). */
     private const KEY_DROP = '[^\\p{L}\\p{N}]';
     /** Refusals of DecisionService that only mean "something moved under the job": the row stays waiting for the next run. */
@@ -542,10 +544,11 @@ final class StoreChoices
 
     /**
      * Of these items, those another option of the variant's own page sells one for one: the same product page of the same store (the
-     * website's product number), an option that is on sale there by the website's own word (SiteState: Published and not too old; not known
-     * is not proof), linked to the item, and told apart from this variant by its name (SameItem::apart()). Such an item is that option's, so a
-     * nearly the same name does not make it this variant's (SX9). An item whose name IS the variant's is never asked about here: the other
-     * option's link is then the doubtful one, and a person decides.
+     * website's product number), an option that is on sale there by the website's own word (SiteState: it and its product both said to be Published,
+     * and not too old; not known is not proof), linked to the item, told apart from this variant by its name (SameItem::apart()), and one that
+     * may well be that item (its name does not prove another product, nothing known of the two does: a 20mg option on the 10mg item is a wrong link, and
+     * proves nothing). Such an item is that option's, so a nearly the same name does not make it this variant's (SX9). An item whose name IS the
+     * variant's is never asked about here: the other option's link is then the doubtful one, and a person decides.
      *
      * @param array<string, mixed> $p the variant's profile row, with site_product_id and channel_id
      * @param array<string, mixed> $card ItemSuggestions::card($p)
@@ -557,12 +560,13 @@ final class StoreChoices
         if ($skuIds === [] || $p['site_product_id'] === null || $p['site_product_id'] === '') {
             return [];
         }
-        $rows = $this->db->all('SELECT /*+ JOIN_ORDER(lp, cl) INDEX(lp ix_listing_profile_site_product) */ cl.sku_id, lp.product_title, lp.variant_title, lp.brand, '
-            . 'CAST(lp.attributes AS CHAR) AS attributes, NULL AS barcodes, lp.site_variant_status, lp.site_product_status, lp.site_state_at '
-            . 'FROM listing_profile lp JOIN channel_listing cl ON cl.id = lp.listing_id '
+        $rows = $this->db->all('SELECT /*+ JOIN_ORDER(lp, cl, s) INDEX(lp ix_listing_profile_site_product) */ cl.sku_id, lp.product_title, lp.variant_title, lp.brand, '
+            . 'CAST(lp.attributes AS CHAR) AS attributes, NULL AS barcodes, lp.site_variant_status, lp.site_product_status, lp.site_state_at, '
+            . implode(', ', array_map(static fn (string $k): string => "s.{$k} AS item_{$k}", self::ITEM))
+            . ' FROM listing_profile lp JOIN channel_listing cl ON cl.id = lp.listing_id JOIN sku s ON s.id = cl.sku_id '
             . "WHERE lp.site_product_id = ? AND cl.channel_id = ? AND cl.id <> ? AND cl.status IN ('mapped', 'quarantined') AND cl.units_per_item = 1 "
-            . 'AND lp.site_variant_status = ? AND cl.sku_id IN (' . implode(',', array_fill(0, count($skuIds), '?')) . ') ORDER BY cl.id LIMIT 200',
-            [(string) $p['site_product_id'], (int) $p['channel_id'], $listingId, SiteState::PUBLISHED, ...$skuIds]);
+            . 'AND lp.site_variant_status = ? AND lp.site_product_status = ? AND cl.sku_id IN (' . implode(',', array_fill(0, count($skuIds), '?')) . ') ORDER BY cl.id LIMIT 200',
+            [(string) $p['site_product_id'], (int) $p['channel_id'], $listingId, SiteState::PUBLISHED, SiteState::PUBLISHED, ...$skuIds]);
         if ($rows === []) {
             return [];
         }
@@ -575,8 +579,13 @@ final class StoreChoices
             if (isset($out[(int) $r['sku_id']]) || SiteState::notOnSale($state) !== null || SiteState::tooOld($state['as_of'], $maxDays, $now)) {
                 continue;
             }
-            $other = self::sideOf($r);
-            if ($other !== null && SameItem::apart($mine, $other)) {
+            $other = self::read($r);
+            if ($other === null || !SameItem::apart($mine, $other['side'])) {
+                continue;
+            }
+            $s = array_combine(self::ITEM, array_map(static fn (string $k): mixed => $r["item_{$k}"], self::ITEM));
+            $item = SameItem::item($s);
+            if (SameItem::compare($other['side'], $item)['look'] !== SameItem::OTHER && ItemSuggestions::differs($other['card'], $s, $other['side'], $item) === []) {
                 $out[(int) $r['sku_id']] = true;
             }
         }
@@ -585,29 +594,54 @@ final class StoreChoices
 
     /**
      * How an open row that waits by its details or its name looks now (SX9): `look` (the same, or nearly the same), `diff` (what the names say
-     * differently) and `condition` (only the state of the stock, which the variant says: expired, clearance). Always worked out from the two names as they are: the shop
-     * or CW may have put one right while the row waited (the row's detail keeps what the job saw). A row whose names prove two products by now
-     * shows as nearly the same; so does one that cannot be told (the variant has no title any more), with nothing to say.
+     * differently, and under `cards` what is known of the two besides: ItemSuggestions::differs(), as the job asks it) and `condition` (only the
+     * state of the stock, which the variant says: expired, clearance). Always worked out from the variant and the item as they are: the shop
+     * or CW may have put a name or a card right while the row waited (the row's detail keeps what the job saw). It is the same only when neither the
+     * names nor the cards say otherwise. A row whose names prove two products by now shows as nearly the same; so does one that cannot be told (the
+     * variant has no title any more), with nothing to say.
      *
      * @param array<string, mixed> $p the variant's product_title, variant_title, brand, attributes (JSON text)
-     * @param array<string, mixed> $s the item's sku row
+     * @param array<string, mixed> $s the item's sku row (ITEM)
      * @return array{look: string, diff: array<string, mixed>, condition: bool}
      */
     private static function lookOf(array $p, array $s): array
     {
-        $mine = self::sideOf($p);
+        $mine = self::read($p);
         if ($mine === null) {
             return ['look' => SameItem::NEAR, 'diff' => [], 'condition' => false];
         }
-        $r = SameItem::compare($mine, SameItem::item($s));
-        return ['look' => $r['look'] === SameItem::SAME ? SameItem::SAME : SameItem::NEAR, 'diff' => SameItem::diff($r), 'condition' => $r['condition']];
+        $item = SameItem::item($s);
+        $r = SameItem::compare($mine['side'], $item);
+        $diff = SameItem::diff($r);
+        $said = array_column($r['values'], 0);
+        $names = isset($diff['here'], $diff['there']);
+        $differs = ItemSuggestions::differs($mine['card'], $s, $mine['side'], $item);
+        foreach ($differs as $d) {
+            // (what the names say already is not said again)
+            if (in_array($d[0], $said, true) || ($d[0] === 'kind' && in_array('sort', $said, true)) || ($names && in_array($d[0], ['flavour', 'brand'], true))) {
+                continue;
+            }
+            if (in_array($d[0], ['mg', 'ml', 'puffs', 'pack'], true)) {
+                $diff['values'][] = [$d[1], $d[2]];
+            } else {
+                $diff['cards'][] = $d;
+            }
+        }
+        $same = $r['look'] === SameItem::SAME && $differs === [];
+        return ['look' => $same ? SameItem::SAME : SameItem::NEAR, 'diff' => $diff, 'condition' => $r['condition'] && $differs === []];
     }
 
-    /** An option as SameItem compares it, or null when it has no title to read (any more). @param array<string, mixed> $p @return array<string, mixed>|null */
-    private static function sideOf(array $p): ?array
+    /**
+     * An option as SameItem compares it (`side`) with its card, or null when it has no title to read (any more).
+     *
+     * @param array<string, mixed> $p
+     * @return array{card: array<string, mixed>, side: array<string, mixed>}|null
+     */
+    private static function read(array $p): ?array
     {
         try {
-            return SameItem::option($p, ItemSuggestions::card($p));
+            $card = ItemSuggestions::card($p);
+            return ['card' => $card, 'side' => SameItem::option($p, $card)];
         } catch (CwException) {
             return null;
         }
@@ -682,7 +716,7 @@ final class StoreChoices
             $r['found'] = null;
             if (is_int($r['detail']['sku_id'] ?? null)) {
                 $root = $this->ds->rootOf((int) $r['detail']['sku_id']);
-                $r['found'] = $this->db->one('SELECT s.id, s.code, s.name, s.brand, s.strength_mg, s.line, s.flavour, s.volume_ml, s.puffs, s.pack_units, '
+                $r['found'] = $this->db->one('SELECT s.' . implode(', s.', self::ITEM) . ', '
                     . 'COALESCE((SELECT SUM(b.on_hand) FROM stock_balance b WHERE b.sku_id = s.id), 0) AS on_hand '
                     . 'FROM sku s WHERE s.id = ?', [$root]);
             }
