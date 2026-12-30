@@ -18731,6 +18731,12 @@ title does not take the page's model with it ("XLIM Pro 2 Pod Kit | 2ml"). (14) 
 field labels is a doubt (`near`), never a proof, and tells no two options apart: of 2,131 items whose options say their mix 222 have it in two ways, 50 of
 them the same mix in both orders. (16) Words both names say as they stand are paired first, as often as both say them; only what is left is
 compared letter by letter, at most 40 words for each (the most in the export: 32).
+After the third (30 Dec): (17) the page's list counts for what the option chose, and two models make a list ("F1/F2"); two words do not ("Fruit
+Bomb/Cola"). (18) A decimal comma before ohm, mg or ml is a point ("1,2/0,8ohm", "9,6mg"). (19) A field "Strength (mg/g)" = "16mg" is per gram. (20) A pod kit
+sold with a bottle is a pod kit. (21) A name that says prefilled and one that says refillable: `near` ("Refill Pods" say nothing). Electrofag calls prefilled BM6000
+pods "Refillable Pod": 24 of the 30,585 options lose the filled button, none its item. (22) Pods "with coils" are pods whatever the card's kind says, as that is read from
+the name too. (23) Two brands of common words alone ("Bar Series" | "Bar Juice 5000") are two when neither name says one. (24) When a name lists the option's value beside
+others the page says the whole list: "0.8ohm here, 0.8ohm or 1.2ohm there".
 Known limit, as before this change: watts on ONE side only say nothing ("Smok Nord Pod Kit" | "Smok Nord 50W Pod Kit" = `same`), so staff compare the
 watts when a Nord 50W is offered (CW-001874 to CW-001877). As a doubt it would lose 64 right finds of today (55 `near`, 9 made a second time).
 The job: `same` first; else THE NAME IN OTHER WORDS (`ItemSuggestions::sameNameItems()`): an item whose name is `same` though its card leaves
