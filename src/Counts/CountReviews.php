@@ -12,6 +12,7 @@ use CW\CwException;
 use CW\Db;
 use CW\Documents\Document;
 use CW\Documents\Documents;
+use CW\Reservations;
 use CW\Staff\StaffRoles;
 use DateTimeImmutable;
 
@@ -253,6 +254,11 @@ final class CountReviews
             [$review, $doc, $line] = $this->lockEngine($reviewId);
             if ($doc !== null && $line !== null) {
                 $this->checkMay($me, $doc, $line);
+            }
+            if ($review['source'] === Reservations::REVIEW_BACK) {
+                // RW4: "the figure already has them" is said of the figure as it is now: of the count it stands on
+                $db->exec("UPDATE count_review SET detail = JSON_SET(detail, '$.accepted_count_id', ?) WHERE id = ?",
+                    [Reservations::standingCount($db, (int) $review['warehouse_id'], (int) $review['sku_id'])['id'] ?? 0, (int) $review['id']]);
             }
             $this->settle((int) $review['id'], 'accepted', $me['id'], $note);
             Audit::write($db, $caller, 'count.accept', 'count_review', (string) $reviewId, null, ['source' => $review['source'], 'ref' => $review['ref'], 'note' => $note]);

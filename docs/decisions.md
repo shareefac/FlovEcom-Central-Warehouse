@@ -23922,7 +23922,8 @@ plan's "in a note field"); a website's ship with a note is refused 400. A `shipp
 `orders_only_late`. Unship takes `at`, `earliest` (missing: the unit's own dispatch time) and `undo`, and is decided per unit UNDER THE ITEM'S
 BALANCE LOCK (the lock a count posts under): (1) CW asked for a count of this dispatch before (`orders_only_return`, one per unit and
 dispatch, its detail holds the balance's last ledger id then and the review's EVENT time: the label's cancel time `at` when it is a real time
-after the dispatch, else the moment CW asked) and a count was booked since AND taken after that event (its counted_at, R1 / Codex #2: a count
+after the dispatch, else the moment CW asked) and the count the figure stands on was booked since AND taken after that event (R1 / Codex #2; since CW-1327 by the item's own
+time and never one that was put back: RW1 (2) and (3), here and in (2) and (3) below: a count
 taken at 10:08 and posted at 10:20 does not clear a review of a 10:10 return; it stays open): only the hold returns (allocated +u, noted
 pre_count) -> `unshipped_pre_count`, the review resolved `counted`; (2) `at` missing / unreadable / outside the window / not after the
 dispatch, `earliest` after `at`, or the item's LAST count between `earliest` and `at`: nothing changes, review `orders_only_return` ->
@@ -26970,7 +26971,7 @@ answered these two shops 403 and the goods stayed "sent": off the shelf figure a
 **RW1. The return route takes them (HY2, HY15 narrowed).** POST /v1/reservations/{ref}/return with `at` (when a person said "they are back"), `earliest` (from when
 they may have been on the shelf; never before the unit's dispatch) and `note` (the shop's parcel, kept as the ship's: `doc_ref`), decided per sent unit under the
 item's balance lock like the unship of HY10, whose reading of the two times it shares: the item's last count between `earliest` and ten minutes after `at`
-(NEAR_COUNT_SEC), or a time that cannot be right: NOTHING changes, review `orders_only_back` (one per unit and dispatch) -> `needs_count`; a later last count has
+(NEAR_COUNT_SEC), or a time that cannot be right: NOTHING changes, review `orders_only_back` (one per unit, dispatch and figure: RW4) -> `needs_count`; a later last count has
 the goods: a zero return row, noted pre_count -> `returned_pre_count`; else on hand +u at `at` -> `returned`. Asked before, and the item was counted since (booked
 after the ask, taken after `at`) or a person accepted the question ("the figure already has them"): `returned_pre_count`, nothing added. The rest of the answers:
 `already_returned` (whatever the key), `not_shipped`, `unknown_unit`. A new try after `needs_count` needs a new Idempotency-Key and the SAME two times. Ten
@@ -26981,10 +26982,10 @@ through closes this one (`unshipped`). So nobody is asked to count for goods tha
 Made exact after the outside review of 30 Dec 2026: (1) a `note` that names another parcel ("wp:<id>") than the unit's newest dispatch does is `not_shipped`:
 nothing changes and a person looks (the shop's links were lost: that parcel's goods are not what the customer has now). A dispatch or a return with no such note is
 not compared. (2) The last count is judged by when the item ITSELF was counted: a sheet may book a line up to ten minutes before its own time (CT3), so a count at
-00:04 can stand under 23:58, the day before the goods were back; the ten minutes, and the count CW asked for, are judged the same way. Only the count the figure stands on
-is looked at, never an older one that another replaced. (3) A count that was put back (CT7: one line, or its whole sheet, whose cancellation books a copy
-of it) answers no question and has no goods: `needs_count`, until the item is counted again. A label cancel (HY10) reads its last count and its answer by the same three rules. A count
-put back AFTER the unit was marked back asks nobody again here: the page of the sheet says so to the person who puts it back ("count the item again").
+00:04 can stand under 23:58, the day before the goods were back; the ten minutes, and the count CW asked for, are judged the same way. (3) Only the count the figure
+STANDS ON is looked at (`standingCount()`): the last one booked that was not put back (CT7: one line, or its whole sheet, whose cancellation books a copy of it). Never an
+older one that another replaced; and when the last one was put back the figure is that of before it, so the count before it is judged, or none. A label cancel (HY10)
+reads its last count and its answer by (2) and (3); it has no ten minutes and compares no parcel. A count put back AFTER the unit was marked back asks nobody again here: the page of the sheet says so to the person who puts it back ("count the item again").
 
 **RW2. What came back costs its order nothing (`Profit\MoneyReturns`; MC5 narrowed).** Read from CW's own units, never sent by the shop; one order's by the start of
 its unit ids, for every letter, so a snapshot reads the same however much came back in the shop. A money row's number is its
@@ -27001,12 +27002,14 @@ that died or a release put back is caught by the next run. Per run with none bac
 **RW4. A merged item is never added by itself.** The item was merged into another after the goods were sent: the merge joined two shelf figures, and neither item's
 count says whether the goods were in one. So always `needs_count` on the KEPT item (`item_merged`), also when the old one was counted since; after that count the
 unit is back and nothing is added. A question is about one FIGURE: the item's since the last time another item's stock came onto it. After a merge, or its undo, the
-unit stands on another figure: the old question is closed (`moved`) and a new one asks on today's item, with a number of its own, so a screen that still shows the
-old one can answer nothing. A count of the kept item taken after the merge answers without being asked for: one count is enough. The other ways round are never added
+unit stands on another figure: at the shop's next try the old question is closed (`moved`) and a new one asks on today's item, with a number of its own, so what a person
+still answers to the old one is about the old figure only. A count of the kept item taken after the merge, more than ten minutes after `at`, answers without being asked
+for: one count is enough. The other ways round are never added
 to either: stock of another item that came onto this one since `earliest` (a merge into it, or a merge undone back to it) asks when the unit
 would have been added: that item's last count may have the goods. No count from before the last merge has the goods for sure, also when CW asked before
-that merge (it has one of the two items only). A person's "the figure already has them" is about the figure it was said of: when
-the unit stands on another one since, CW asks again. When items were joined is read from the applied decisions (`match_decision`), not from the
+that merge (it has one of the two items only). A person's "the figure already has them" is about the figure it was said of, and of the count that one stood on (kept
+with the question: `accepted_count_id`): counted since, or that count put back, or the items joined or taken apart: it says nothing any more, and CW judges, or asks, again.
+Known and left: a merge undone to a NEW item (not back to the one that was sent) asks on the kept item, so the new one stays short until it is counted. When items were joined is read from the applied decisions (`match_decision`), not from the
 ledger: a merge with nothing to move books no row. (A website's return still books on the item it was sold as.)
 
 **RW5. No taking back.** CW has no "un-return": a wrong press is a count of the item. The unit stays `returned`; the parcel sent again is a new commit with new units.

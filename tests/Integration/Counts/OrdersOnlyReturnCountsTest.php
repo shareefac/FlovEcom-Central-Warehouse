@@ -156,7 +156,7 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
     {
         [$site, $a] = $this->sent();
         $this->book('count', $a, 7, 'MAIN', '2026-09-26T14:00:00Z');
-        $cancel = fn (): string => (string) $this->ok($this->res->unship($site, 'W700.1', ['W700.1.1'], self::AT, $this->key('unship'), self::EARLY))->body['units'][0]['result'];
+        $cancel = fn (): string => $this->cancel($site);
         self::assertSame('needs_count', $cancel());
         $sc = $this->staffUser('stock_controller');
         $sheet = $this->counted($sc, $a, 8, '2026-09-26T18:10:00Z');
@@ -174,11 +174,78 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
         $sc = $this->staffUser('stock_controller');
         $sheet = $this->counted($sc, $a, 8, '2026-09-26T18:10:00Z'); // more than ten minutes after the goods were said to be back
         $this->reviews->rejectLine($sc, $sheet, 1, 'counted the wrong shelf');
-        self::assertSame('needs_count', $this->back($site), 'nobody asked yet, and the only count is taken back');
+        self::assertSame(7, $this->onHand($a), 'as if nobody had counted');
+        self::assertSame('returned', $this->back($site), 'the figure is that of before the count: it has not got the goods');
+        self::assertSame([8, []], [$this->onHand($a), self::questions()]);
+    }
+
+    /** The figure 8 has the goods (counted 13:05, booked under 12:56); a later sheet with an older look (12:58) set 7 and was put back: 8 stands again. */
+    private function anOlderLookPutBack(int $a): void
+    {
+        $this->countedUnder($a, 8, '2026-09-26T12:56:00Z', '2026-09-26T13:05:00Z');
+        $sc = $this->staffUser('stock_controller');
+        $sheet = $this->counted($sc, $a, 7, '2026-09-26T12:58:00Z');
         self::assertSame(7, $this->onHand($a));
-        $this->counted($sc, $a, 8, '2026-09-26T18:30:00Z');
-        self::assertSame('returned_pre_count', $this->back($site));
+        $this->now = new \DateTimeImmutable('2026-09-26T13:12:00Z');
+        $this->reviews->rejectLine($sc, $sheet, 1, 'an old look');
         self::assertSame(8, $this->onHand($a));
+        $this->now = new \DateTimeImmutable('2026-09-26T17:01:00Z');
+    }
+
+    public function testTheCountBeforeTheOnePutBackIsJudged(): void
+    {
+        [$site, $a] = $this->sent();
+        $this->anOlderLookPutBack($a);
+        self::assertSame('needs_count', $this->back($site), 'the count of 13:05 may have the goods (it has)');
+        self::assertSame([8, [[$a, 'open', null, 'count_between']]], [$this->onHand($a), self::questions()]);
+        $this->counted($this->staffUser('stock_controller'), $a, 8, '2026-09-26T18:30:00Z');
+        self::assertSame(['returned_pre_count', 8], [$this->back($site), $this->onHand($a)]);
+    }
+
+    public function testTheCountBeforeTheOnePutBackIsJudgedForALabelCancelToo(): void
+    {
+        [$site, $a] = $this->sent();
+        $this->anOlderLookPutBack($a);
+        self::assertSame(['needs_count', 8], [$this->cancel($site), $this->onHand($a)]);
+        $this->counted($this->staffUser('stock_controller'), $a, 8, '2026-09-26T18:30:00Z');
+        self::assertSame(['unshipped_pre_count', 8], [$this->cancel($site), $this->onHand($a)]);
+    }
+
+    /** "The figure already has them" was said of a figure of 8; then the count that made it 8 is put back. */
+    public function testAnAcceptedAnswerEndsWithTheCountItWasSaidOf(): void
+    {
+        [$site, $a] = $this->sent();
+        $sc = $this->staffUser('stock_controller');
+        $sheet = $this->counted($sc, $a, 8, '2026-09-26T17:05:00Z');
+        self::assertSame('needs_count', $this->back($site), 'counted within ten minutes');
+        $this->reviews->acceptEngine($sc, $this->reviews->open()['engine'][0]['id'], 'the 8 have it');
+        $this->reviews->rejectLine($sc, $sheet, 1, 'counted the wrong shelf');
+        self::assertSame(7, $this->onHand($a));
+        self::assertSame('returned', $this->back($site), 'no count left that could have it');
+        self::assertSame([8, [[$a, 'resolved', 'accepted', 'count_between']]], [$this->onHand($a), self::questions()]);
+    }
+
+    /** The same with a count of before that may have them: CW asks again, with a question of its own. */
+    public function testAnAcceptedAnswerThatEndedIsAskedAgain(): void
+    {
+        [$site, $a] = $this->sent();
+        $sc = $this->staffUser('stock_controller');
+        $this->counted($sc, $a, 7, '2026-09-26T14:00:00Z');
+        $sheet = $this->counted($sc, $a, 8, '2026-09-26T17:05:00Z');
+        self::assertSame('needs_count', $this->back($site));
+        $first = (int) $this->reviews->open()['engine'][0]['id'];
+        $this->reviews->acceptEngine($sc, $first, 'the 8 have it');
+        $this->reviews->rejectLine($sc, $sheet, 1, 'counted the wrong shelf');
+        self::assertSame(['needs_count', 7], [$this->back($site), $this->onHand($a)]);
+        self::assertSame([[$a, 'resolved', 'accepted', 'count_between'], [$a, 'open', null, 'count_between']], self::questions());
+        $this->counted($sc, $a, 8, '2026-09-26T18:30:00Z');
+        self::assertSame(['returned_pre_count', 8], [$this->back($site), $this->onHand($a)]);
+        self::assertSame(0, (int) self::$db->value("SELECT COUNT(*) FROM count_review WHERE source = 'orders_only_back' AND status = 'open'"));
+    }
+
+    private function cancel(Caller $site, string $early = self::EARLY): string
+    {
+        return (string) $this->ok($this->res->unship($site, 'W700.1', ['W700.1.1'], self::AT, $this->key('unship'), $early))->body['units'][0]['result'];
     }
 
     public function testAnAcceptedQuestionIsAskedAgainWhenTheMergeIsUndone(): void
@@ -269,9 +336,6 @@ final class OrdersOnlyReturnCountsTest extends CountsTestCase
     {
         [$site, $a] = $this->sent();
         $this->countedUnder($a, 8, '2026-09-26T16:58:00Z', '2026-09-26T17:05:00Z');
-        $cancel = fn (): string => (string) $this->ok($this->res->unship($site, 'W700.1', ['W700.1.1'], self::AT, $this->key('unship'), '2026-09-26T16:59:00Z'))->body['units'][0]['result'];
-        self::assertSame(['needs_count', 8], [$cancel(), $this->onHand($a)]);
-        $this->counted($this->staffUser('stock_controller'), $a, 8, '2026-09-26T18:30:00Z');
-        self::assertSame(['unshipped_pre_count', 8], [$cancel(), $this->onHand($a)]);
+        self::assertSame(['unshipped_pre_count', 8], [$this->cancel($site, '2026-09-26T16:59:00Z'), $this->onHand($a)], 'counted after the cancel: only the hold returns');
     }
 }
