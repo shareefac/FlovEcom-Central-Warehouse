@@ -159,7 +159,7 @@ final class ReorderEngineUnitTest extends TestCase
     public function testTheScheduleRunsEveryFiveMinutes(): void
     {
         $cron = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/staging/cw-staging.cron');
-        self::assertMatchesRegularExpression('#^\*/5 \* \* \* \*  root  cd /opt/cw-staging && php bin/reorder_refresh\.php --db=cw_staging >> /var/log/cw/reorder_refresh\.log 2>&1$#m', $cron);
+        self::assertMatchesRegularExpression('#^4-59/5 \* \* \* \*  root  cd /opt/cw-staging && nice -n 10 php bin/reorder_refresh\.php --db=cw_staging >> /var/log/cw/reorder_refresh\.log 2>&1$#m', $cron);
         self::assertSame(1, preg_match_all('#^[^\#\n]*reorder_refresh\.php#m', $cron));
         self::assertDoesNotMatchRegularExpression('#^[^\#\n]*reorder_refresh\.php[^\n]*--force#m', $cron);
     }

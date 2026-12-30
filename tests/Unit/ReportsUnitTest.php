@@ -93,7 +93,7 @@ final class ReportsUnitTest extends TestCase
     {
         $dir = dirname(__DIR__, 2) . '/deploy/staging';
         $cron = (string) file_get_contents($dir . '/cw-staging.cron');
-        self::assertMatchesRegularExpression('#^\*/15 \* \* \* \*  root  cd /opt/cw-staging && php bin/refresh_reports\.php --db=cw_staging >> /var/log/cw/refresh_reports\.log 2>&1$#m', $cron);
+        self::assertMatchesRegularExpression('#^13-59/15 \* \* \* \*  root  cd /opt/cw-staging && nice -n 10 php bin/refresh_reports\.php --db=cw_staging >> /var/log/cw/refresh_reports\.log 2>&1$#m', $cron);
         self::assertSame(1, preg_match_all('#^[^\#\n]*refresh_reports\.php#m', $cron), 'one line');
         $install = (string) file_get_contents($dir . '/install_cron.sh');
         self::assertMatchesRegularExpression('#^for job in [^\n]*"refresh_reports\.php --status"[^\n]*; do$#m', $install, 'the smoke reads only');
