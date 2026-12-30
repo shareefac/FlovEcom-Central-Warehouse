@@ -278,7 +278,7 @@ final class SameItem
         $side = self::read($variant === '' ? $product : $variant, $page, $known, $facts, $card, $family);
         $side['own'] = self::chosen($choices, $side['values']);
         // The page's name is left out: what it says of the model, for ItemSuggestions::differs().
-        $side['page'] = $page !== '' || $variant === '' || $product === '' ? [] : self::pageModel($product, array_merge($side['seq'], array_filter(array_merge(...array_values($side['values'])), static fn (string $x): bool => strlen($x) > 1)));
+        $side['page'] = $page !== '' || $variant === '' || $product === '' ? [] : self::pageModel($product, array_merge($side['seq'], array_filter(array_merge(...array_values($side['values'])), static fn (mixed $x): bool => strlen((string) $x) > 1)));
         $side['sort'] = self::sort($variant, $product, $card['form'] ?? null);
         $side['fill'] = self::fill($variant) ?? self::fill($product);
         $side['picked'] = self::picked(($page === '' ? '' : $page . ' - ') . ($variant === '' ? $product : $variant), implode(' | ', $choices));
@@ -538,8 +538,8 @@ final class SameItem
         $w = preg_replace('/\b(?:e[\s-]*liquids?|e[\s-]*juice|vape\s*juice|(?:type|usb)[\s-]*c)\b/iu', ' ', $w) ?? $w;
         $w = preg_replace("/'(?=s\\b)/iu", '', $w) ?? $w;
         $w = self::mixLetters(preg_replace(self::BOTTLE, '$1', $w) ?? $w);
-        // "0,8ohm", "1,2/0,8ohm", "9,6mg": a decimal comma
-        $w = preg_replace('~(?<![\d.,])(\d{1,2}),(\d{1,2})(?=\s*(?:[/&|]\s*\d{1,2},\d{1,2}\s*)*(?:ohm|mg|ml)s?\b)~iu', '$1.$2', $w) ?? $w;
+        // "0,8ohm", "0,15ohm", "1,2/0,8ohm", "9,6mg": a decimal comma ("10,20mg" is a list)
+        $w = preg_replace('~(?<![\d.,])(\d{1,2}),(\d|(?<=\b0,)\d\d)(?=\s*(?:[/&|]\s*\d{1,2},\d{1,2}\s*)*(?:ohm|mg|ml)s?\b)~iu', '$1.$2', $w) ?? $w;
         // numbers before one unit they share are a list of it: "1.6/1.8/2.1 ohm", "0.13 & 0.15 Ohm". With a decimal point only: a whole number before the
         // sign may be a model, a pack, a mix or a range ("XROS 4 / 0.6ohm", "Pack of 20 / 28mg", "50/50 / 100ml", "Elf Bar 600 / 20mg")
         $w = $whole = preg_replace_callback('~(?<![\w.])((?:\d\d?\.\d+\s*[/&|]\s*)+\d+(?:\.\d+)?)\s*(ohm|mg|ml)(?=s?\b)~iu',

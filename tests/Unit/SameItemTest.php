@@ -978,7 +978,10 @@ final class SameItemTest extends TestCase
             ['same', ...$smok('1,2/0,8ohm', '0,8'), $novo('1.2/0.8ohm - 0.8ohm'), true],
             ['other', ...$killa('Strength (mg/pouch)', '9,6'), $pouch('6mg/pouch'), false],
             ['same', ...$killa('Strength (mg/pouch)', '9,6'), $pouch('9.6mg/pouch'), true],
-            // "10,000" is no decimal comma
+            ['other', ...$smok('0,15ohm', '0,15ohm'), $novo('0,2ohm'), false],
+            ['same', ...$smok('0,15ohm', '0,15ohm'), $novo('0.15ohm'), true],
+            // "10,20mg" is a list, "10,000" is a thousand
+            ['other', ...$killa('Strength', '10.2mg'), $pouch('10,20mg'), false],
             ['same', 'Hayati Pro Max 10,000 Mango', 'Hayati Pro Max 10,000 Mango 20mg', 'Hayati', [], ['Hayati Pro Max 10,000 Mango 20mg', 'Hayati', 20, 'hayati pro max', 'prefilled_pod', null, 'mango', null, 10000, null], true],
             // the field's name says per gram though its value says mg
             ['near', ...$killa('Strength (mg/g)', '16mg'), $pouch('16mg/pouch'), false],
