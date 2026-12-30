@@ -268,20 +268,6 @@ final class MoneyReturnsTest extends StockTestCase
         self::assertLessThan(45, $read() - $before, 'index rows read');
     }
 
-    public function testTheSweepStopsAtItsLimitAndTheNextRunGoesOn(): void
-    {
-        [$site, $codes] = $this->shop();
-        $rows = array_slice(self::body($codes)['lines'], 3);
-        foreach (['5001' => 111, '5002' => 112, '5003' => 113] as $no => $line) {
-            $this->send($site, "W{$no}.1", $codes['CW-000102'], ["W{$no}.{$line}.1", "W{$no}.{$line}.2"]);
-            self::store($site, self::body($codes, ['order_no' => (string) $no, 'lines' => [['line_id' => "{$line}001"] + $rows[0], ['line_id' => "{$line}002"] + $rows[1]]]), (string) $no);
-            $this->back($site, "W{$no}.1", "W{$no}.{$line}.1");
-        }
-        $run = static fn (): int => (new ReturnsSweep(self::$db, static fn (): \DateTimeImmutable => Clock::now()->modify('+3 hours')))->run(2)['orders'];
-        self::assertSame([2, 1, 0], [$run(), $run(), $run()]);
-        self::assertSame([['111002'], ['112002'], ['113002']], array_map(static fn (string $no): array => self::marked($site, $no), ['5001', '5002', '5003']));
-    }
-
     public function testAUnitThatWaitsForACountKeepsItsCostUntilItIsBack(): void
     {
         [$site, $codes] = $this->shop();

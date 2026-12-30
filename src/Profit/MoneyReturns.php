@@ -75,8 +75,11 @@ final class MoneyReturns
     {
         $orders = [];
         $starts = [];
-        foreach ($db->column("SELECT unit_id FROM reservation_unit FORCE INDEX (ix_reservation_unit_store_state) WHERE channel_id = ? AND state = 'returned'"
-            . ($ref === null ? '' : ' AND unit_id LIKE ?'), $ref === null ? [$channelId] : [$channelId, '_' . addcslashes($ref, '\\%_') . '.%']) as $id) {
+        // one order: by the start of its unit ids, for every letter a shop's can begin with (which letter is whose is the connector's to know, not
+        // CW's): the same few index reads however much came back in the shop
+        $begin = $ref === null ? [] : array_map(static fn (string $letter): string => $letter . addcslashes($ref, '\\%_') . '.%', range('A', 'Z'));
+        foreach ($db->column('SELECT unit_id FROM reservation_unit FORCE INDEX (' . ($ref === null ? 'ix_reservation_unit_store_state' : 'PRIMARY') . ") WHERE channel_id = ? "
+            . "AND state = 'returned'" . ($ref === null ? '' : ' AND (' . implode(' OR ', array_fill(0, count($begin), 'unit_id LIKE ?')) . ')'), [$channelId, ...$begin]) as $id) {
             if (preg_match(self::UNIT, (string) $id, $m) === 1 && ($ref === null || $m[2] === $ref)) {
                 $orders[$m[2]][$m[3]] ??= ['back' => 0, 'out' => 0];
                 $orders[$m[2]][$m[3]]['back']++;
